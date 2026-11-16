@@ -481,4 +481,103 @@ public class ClientSenderLayoutNZTests {
         ReadsAll(prestige, w => { w.WriteByte(5); w.WriteInt(1); });
         ReadsAll(new StateReactHandler(), w => { w.WriteByte(2); w.WriteInt(1); });
     }
+
+    private static void Hall(ByteWriter w) {
+        w.WriteLong(1);     // hall serial
+        w.WriteInt(1);      // package
+        w.WriteInt(1);      // hall
+        w.WriteLong(1);     // time
+        w.WriteBool(true);  // public
+        w.WriteLong(1);     // booking account
+        w.WriteLong(1);     // booking character
+        w.WriteUnicodeString("groom");
+        w.WriteUnicodeString("bride");
+        for (int i = 0; i < 5; i++) {
+            w.WriteLong(0); // the fee: four values and the total
+        }
+        w.WriteInt(0);      // the reservation coupon
+    }
+
+    // Pvp (uiguilddialog.cpp, guildmanager.cpp, uiindividualpvpdialog.cpp:332, uirankpvpdialog.cpp, pvpmanager.cpp:118, the result
+    // dialogs): 9 the arena, every other mode the mode alone.
+    [Test]
+    public void Pvp_Modes() {
+        var handler = new PvpHandler();
+        ReadsAll(handler, w => { w.WriteByte(9); w.WriteInt(1); });
+        foreach (byte mode in new byte[] { 1, 2, 3, 4, 10, 11, 14, 15, 16, 104, 110 }) {
+            byte sent = mode;
+            ReadsAll(handler, w => w.WriteByte(sent));
+        }
+    }
+
+    // Wedding (weddingmanager.cpp, uiwedding*.cpp, WeddingHallTicket::Write weddingproxy.cpp:372 with
+    // WeddingHallReservationFee::WriteTo, WeddingGuest::Write :456): 3 a name, 4 answer short and id, 5 id, 7 none, 9 answer, 13 hall and the
+    // coupon flag, 14, 17, 18, 21 an answer short, 16 none, 20 hall, 26 id, 27 name, 28 count and guests (short, two longs, name), 30 type
+    // byte and flag, 34 message, 37 skill id. Modes 13 and 20 (the hall ticket) read it only after the wedding checks: compared by
+    // reading with WeddingHall.ReadFrom, not run; Pet modes 3, 5 and 6 read only with a pet out.
+    [Test]
+    public void Wedding_Modes() {
+        var handler = new WeddingHandler();
+        ReadsAll(handler, w => { w.WriteByte(3); w.WriteUnicodeString("name"); });
+        ReadsAll(handler, w => { w.WriteByte(4); w.WriteShort(1); w.WriteLong(1); });
+        ReadsAll(handler, w => { w.WriteByte(5); w.WriteLong(1); });
+        ReadsAll(handler, w => w.WriteByte(7));
+        ReadsAll(handler, w => { w.WriteByte(9); w.WriteShort(1); });
+        foreach (byte mode in new byte[] { 14, 17, 18, 21 }) {
+            byte sent = mode;
+            ReadsAll(handler, w => { w.WriteByte(sent); w.WriteShort(1); });
+        }
+        ReadsAll(handler, w => w.WriteByte(16));
+        ReadsAll(handler, w => { w.WriteByte(26); w.WriteLong(1); });
+        ReadsAll(handler, w => { w.WriteByte(27); w.WriteUnicodeString("name"); });
+        ReadsAll(handler, w => { w.WriteByte(28); w.WriteInt(1); w.WriteShort(1); w.WriteLong(1); w.WriteLong(2); w.WriteUnicodeString("guest"); });
+        ReadsAll(handler, w => { w.WriteByte(30); w.WriteByte(3); w.WriteBool(true); });
+        ReadsAll(handler, w => { w.WriteByte(34); w.WriteUnicodeString("message"); });
+        ReadsAll(handler, w => { w.WriteByte(37); w.WriteInt(1); });
+    }
+
+    // RequestPet (statesummon.cpp:322, 332, uipartydialog.cpp:3405, petmanager.cpp:1121, tabcontentspetinfo.cpp:659,
+    // tabcontentspetcompose.cpp:790, uiitemautouseoptiondialog.cpp:776 with Unk_PetOptions::Write, tabcontentspetevolution.cpp:912,
+    // 937, uiitemgetoptiondialog.cpp:382 with WritePetFlags): 0 1 3 the pet uid, 4 the name then the pet identity (id, value,
+    // level, state, extra: not read), 5 the potion options (count, then int, float, int), 6 the 13 loot flag bytes, 12 uid, short
+    // count and per pet uid and amount, 15 flag, 16 two uids, 17 uid, 18 uid, short count and uids.
+    [Test]
+    public void Pet_Modes() {
+        var handler = new PetHandler { BanWordStorage = TestGameSession.BanWords() };
+        foreach (byte mode in new byte[] { 0, 1, 17 }) {
+            byte sent = mode;
+            ReadsAll(handler, w => { w.WriteByte(sent); w.WriteLong(1); });
+        }
+        ReadsAll(handler, w => { w.WriteByte(12); w.WriteLong(1); w.WriteShort(1); w.WriteLong(2); w.WriteInt(1); });
+        ReadsAll(handler, w => { w.WriteByte(15); w.WriteBool(true); });
+        ReadsAll(handler, w => { w.WriteByte(16); w.WriteLong(1); w.WriteLong(2); });
+        ReadsAll(handler, w => { w.WriteByte(18); w.WriteLong(1); w.WriteShort(1); w.WriteLong(2); });
+    }
+
+    // Trade (trademanagerex_1.cpp:245-329): 0 2 3 4 14 the character id, 7 11 13 none, 8 item uid, count and slot (invenslot.cpp:1717),
+    // 9 uid and slot, 10 the mesos as a long. StateSkill (stateskill.cpp:2043, 2060): the function byte, cast uid, tick, skill id,
+    // level short, state int, elapsed time int, item uid. SidePopup (uisidepopuptalk_1.cpp:159): mode 1. RequestAdditionalEffect
+    // (GM only, compared by reading, not run: uiadditionalcontroldialog.cpp:150, 158; WriteAdditionalEffectRequest 0x1401fd400: 0 id,
+    // level as an int, value float; 1 none).
+    // Trigger (uitriggereditordialog.cpp:300, 350, 696): 11 and 22 the cube id, 13 the cube id and the script as an ASCII string.
+    [Test]
+    public void TradeStateSkillAndTheRest() {
+        var trade = new TradeHandler();
+        foreach (byte mode in new byte[] { 0, 2, 3, 4, 14 }) {
+            byte sent = mode;
+            ReadsAll(trade, w => { w.WriteByte(sent); w.WriteLong(1); });
+        }
+        foreach (byte mode in new byte[] { 7, 11, 13 }) {
+            byte sent = mode;
+            ReadsAll(trade, w => w.WriteByte(sent));
+        }
+        ReadsAll(trade, w => { w.WriteByte(8); w.WriteLong(1); w.WriteInt(1); w.WriteInt(0); });
+        ReadsAll(trade, w => { w.WriteByte(9); w.WriteLong(1); w.WriteInt(0); });
+        ReadsAll(trade, w => { w.WriteByte(10); w.WriteLong(1); });
+        ReadsAll(new StateSkillHandler(), w => { w.WriteByte(0); w.WriteLong(1); w.WriteInt(1); w.WriteInt(1); w.WriteShort(1); w.WriteInt(1); w.WriteInt(1); w.WriteLong(0); });
+        var trigger = new TriggerHandler();
+        ReadsAll(trigger, w => { w.WriteByte(11); w.WriteInt(1); });
+        ReadsAll(trigger, w => { w.WriteByte(22); w.WriteInt(1); });
+        ReadsAll(trigger, w => { w.WriteByte(13); w.WriteInt(1); w.WriteString("<xml/>"); });
+    }
 }
