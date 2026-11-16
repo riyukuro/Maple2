@@ -2167,4 +2167,57 @@ public class AiStateTests : TriggerTestBase {
             Assert.That(npc.SendControl, Is.True);
         });
     }
+
+    // The search window: within the radius, up to heightUp above and heightDown (less 10) below.
+    [TestCase(1000f, 0f, true)]
+    [TestCase(1000f, 150f, true)]
+    [TestCase(1000f, 151f, false)]
+    [TestCase(1000f, -105f, true)]
+    [TestCase(1000f, -111f, false)]
+    [TestCase(1500f, 0f, false)]
+    public void IsInRange_RadiusAndHeightWindow(float distance, float vertical, bool expected) {
+        Spawn([Standby(1200)]);
+
+        Assert.That(npc.BattleState.IsInRange(distance * distance, vertical, 1200 * 1200, 150, -100), Is.EqualTo(expected));
+    }
+
+    // A target node's window on the distance (from to to): rand, mid, near and far take an actor inside it only.
+    [TestCase(NodeTargetType.Rand, 500, 1500, 1000f, true)]
+    [TestCase(NodeTargetType.Rand, 500, 1500, 1800f, false)]
+    [TestCase(NodeTargetType.Rand, 0, 0, 1000f, false)]
+    [TestCase(NodeTargetType.Mid, 500, 1500, 1000f, true)]
+    [TestCase(NodeTargetType.Mid, 500, 1500, 400f, false)]
+    [TestCase(NodeTargetType.Near, 500, 1500, 1000f, true)]
+    [TestCase(NodeTargetType.Near, 500, 1500, 300f, false)]
+    [TestCase(NodeTargetType.Far, 500, 1500, 1000f, true)]
+    [TestCase(NodeTargetType.Far, 500, 1500, 1700f, false)]
+    public void TargetNodeWindow_TakesTheActorsInsideIt(NodeTargetType type, int from, int to, float distance, bool expected) {
+        Spawn([Standby(1200)]);
+        FieldPlayer other = AddPlayer(2, distance);
+        npc.BattleState.TargetNode = Target(type, from, to);
+
+        Assert.That(npc.BattleState.ShouldTargetActor(other, 3000 * 3000, 300, 300), Is.EqualTo(expected));
+    }
+
+    // Near keeps only a closer actor than the best so far; far only a farther one.
+    [Test]
+    public void NearAndFar_KeepTheBestSoFar() {
+        Spawn([Standby(1200)]);
+        FieldPlayer other = AddPlayer(2, 1000);
+        float best = 500 * 500;
+
+        npc.BattleState.TargetNode = Target(NodeTargetType.Near, 0, 2000);
+        bool nearer = npc.BattleState.ShouldTargetActor(other, 3000 * 3000, 300, 300, ref best, null);
+        best = 1500 * 1500;
+        bool nearerStill = npc.BattleState.ShouldTargetActor(other, 3000 * 3000, 300, 300, ref best, null);
+        Assert.Multiple(() => {
+            Assert.That(nearer, Is.False, "the best so far is closer");
+            Assert.That(nearerStill, Is.True);
+            Assert.That(best, Is.EqualTo(1000f * 1000f).Within(1));
+        });
+
+        npc.BattleState.TargetNode = Target(NodeTargetType.Far, 0, 2000);
+        best = 1500 * 1500;
+        Assert.That(npc.BattleState.ShouldTargetActor(other, 3000 * 3000, 300, 300, ref best, null), Is.False, "the best so far is farther");
+    }
 }
