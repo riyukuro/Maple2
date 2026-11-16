@@ -21,7 +21,7 @@ public class MarriageDivorceMySqlTests {
     private TestGameSession test = null!;
     private long marriageId;
 
-    private void Start(int marriedDaysAgo) {
+    private void Start(int marriedDaysAgo, bool engagedOnly = false) {
         if (Connection == null) {
             Assert.Ignore("the divorce's writes are bulk updates: set MS2_TEST_GAME_DB");
         }
@@ -39,7 +39,9 @@ public class MarriageDivorceMySqlTests {
             partner.ReturnMaps.Push(2000062);
             long partnerId = db.CreateCharacter(partner)!.Id;
             marriageId = db.CreateMarriage(test.CharacterId, partnerId)!.Id;
-            Assume.That(db.SetMarried(marriageId, DateTime.UtcNow.AddDays(-marriedDaysAgo)), Is.True);
+            if (!engagedOnly) {
+                Assume.That(db.SetMarried(marriageId, DateTime.UtcNow.AddDays(-marriedDaysAgo)), Is.True);
+            }
             test.Session.Marriage.Marriage = db.GetMarriage(test.CharacterId)!;
         }
         test.Session.Currency.Meso = 5000;
@@ -108,6 +110,85 @@ public class MarriageDivorceMySqlTests {
             Assert.That(cancelled, Is.True);
             Assert.That(StoredStatus(), Is.EqualTo(MaritalStatus.Married));
             Assert.That(test.Session.Marriage.Marriage.Id, Is.EqualTo(marriageId));
+        });
+    }
+
+    // An engagement older than a week lapses: the stored marriage is deleted and the player's copy of it is dropped.
+    [Test]
+    public void AnEngagementOlderThanAWeek_LapsesAndIsDeleted() {
+        Start(marriedDaysAgo: 0, engagedOnly: true);
+        Assume.That(test.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Engaged));
+        test.Session.Marriage.Marriage.CreationTime = DateTimeOffset.UtcNow.AddDays(-8).ToUnixTimeSeconds();
+
+        typeof(Maple2.Server.Game.Manager.MarriageManager)
+            .GetMethod("CheckEngagementExpiration", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(test.Session.Marriage, null);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(db.GetMarriage(test.CharacterId), Is.Null);
+            Assert.That(test.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Single));
+        });
+    }
+
+    // Inside the week the engagement stays.
+    [Test]
+    public void AFreshEngagement_Stays() {
+        Start(marriedDaysAgo: 0, engagedOnly: true);
+
+        typeof(Maple2.Server.Game.Manager.MarriageManager)
+            .GetMethod("CheckEngagementExpiration", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(test.Session.Marriage, null);
+
+        Assert.That(StoredStatus(), Is.EqualTo(MaritalStatus.Engaged));
+    }
+
+    private long NewCharacter(string tag) {
+        using GameStorage.Request db = test.Storage.Context();
+        Account account = db.CreateAccount(new Account { Username = $"{tag}{test.AccountId}" }, "pw");
+        var character = new Character { AccountId = account.Id, Name = $"{tag}{test.AccountId}", Mastery = new Mastery() };
+        character.ReturnMaps.Push(2000062);
+        return db.CreateCharacter(character)!.Id;
+    }
+
+    private void ReserveHall() {
+        using GameStorage.Request db = test.Storage.Context();
+        WeddingHall? hall = db.CreateWeddingHall(new WeddingHall {
+            Id = 0, MarriageId = marriageId, PackageId = 1, PackageHallId = 1,
+            CeremonyTime = DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds(),
+            ReserverAccountId = test.AccountId, ReserverCharacterId = test.CharacterId,
+            ReserverName = test.Session.PlayerName, PartnerName = test.Session.Marriage.Partner.Name,
+        }, test.Session.Marriage.Marriage);
+        Assume.That(hall, Is.Not.Null);
+        test.Session.Marriage.WeddingHall = hall!;
+    }
+
+    // Wedding 0x1c: the guests are stored on the hall, the price is taken per new guest and the sender is answered; short of
+    // mesos the invitation is refused with the wedding error, nothing stored and nothing taken.
+    [Test]
+    public void Invitations_StoreTheGuestsAndTakeThePrice_OrAreRefusedShortOfMesos() {
+        Start(marriedDaysAgo: 40);
+        ReserveHall();
+        long first = NewCharacter("guestone");
+        long second = NewCharacter("guesttwo");
+        test.Session.Currency.Meso = 1500;
+
+        WeddingError refused = test.Session.Marriage.SendInvitations([first, second]);
+
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.EqualTo(WeddingError.s_wedding_result_lack_meso_invitation));
+            Assert.That(test.Session.Currency.Meso, Is.EqualTo(1500));
+            Assert.That(test.Session.Marriage.WeddingHall.GuestList, Is.Empty);
+        });
+
+        test.Session.Currency.Meso = 5000;
+        WeddingError sent = test.Session.Marriage.SendInvitations([first, second]);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(sent, Is.EqualTo(WeddingError.none));
+            Assert.That(test.Session.Currency.Meso, Is.EqualTo(5000 - 2 * 1000));
+            Assert.That(db.GetWeddingHall(test.Session.Marriage.Marriage)!.GuestList.Keys, Is.EquivalentTo(new[] { first, second }));
         });
     }
 }
