@@ -1083,6 +1083,32 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(Condition("""<condition name="quest_user_detected" box_ids="1" quest_ids="100" quest_states="3" negate="1" />"""), Is.False);
     }
 
+    // quest_user_detected states 1 (started, not yet completable) and 2 (started and completable), 3 completed: a started
+    // quest with an open condition is state 1 only, one with every condition met state 2 only, and a quest the player
+    // does not hold matches none.
+    [Test]
+    public void QuestUserDetected_StartedStates() {
+        StartWithBoxes();
+        Quest open = test.StartQuest(TestGameSession.QuestData(100) with {
+            Conditions = [new ConditionMetadata(ConditionType.jump, 1, null, null)],
+        });
+        const string Xml = "<condition name=\"quest_user_detected\" box_ids=\"1\" quest_ids=\"100\" quest_states=\"{0}\" />";
+
+        Assert.Multiple(() => {
+            Assert.That(Condition(string.Format(Xml, 1)), Is.True);
+            Assert.That(Condition(string.Format(Xml, 2)), Is.False);
+            Assert.That(Condition(string.Format(Xml, 3)), Is.False);
+        });
+
+        open.Conditions[0].Counter = 1;
+
+        Assert.Multiple(() => {
+            Assert.That(Condition(string.Format(Xml, 1)), Is.False);
+            Assert.That(Condition(string.Format(Xml, 2)), Is.True);
+            Assert.That(Condition(string.Format(Xml, 3)), Is.False);
+        });
+    }
+
     // detect_liftable_object (4257): a placed liftable of the item inside one of the boxes.
     [Test]
     public void DetectLiftableObject_ItemInTheBox() {

@@ -127,9 +127,9 @@ public class MiniGameBonusSessionTests {
     }
 
     // The script's action as the trigger mapping reads it; winner box 0 is every player of the field.
-    private void EndMiniGame(string gameName) {
+    private void EndMiniGame(string gameName, int winnerBoxId = 0, bool onlyWinner = false) {
         var document = new XmlDocument();
-        document.LoadXml($"""<action name="end_mini_game" winner_box_id="0" game_name="{gameName}" />""");
+        document.LoadXml($"""<action name="end_mini_game" winner_box_id="{winnerBoxId}" game_name="{gameName}" is_only_winner="{(onlyWinner ? 1 : 0)}" />""");
         XmlElement node = document.DocumentElement!;
         TriggerFunctionMapping.ActionMap[node.GetAttribute("name")](node.Attributes).Execute(Context());
     }
@@ -158,6 +158,30 @@ public class MiniGameBonusSessionTests {
         byte[] result = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.DungeonReward);
         Assert.That(ResultItems(result), Is.EqualTo((1, BonusItemId, 40, 1)));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A player outside the winner box is a loser: its record ends and its result is sent without a bonus, unless the game
+    // names only the winner, whose absent losers keep their record.
+    [Test]
+    public void End_LoserGetsTheResultWithoutTheBonus_OnlyWinnerKeepsTheRecord() {
+        Start("oxquiz");
+        StartRecord();
+        // The winner box lies far from the player.
+        Context();
+        ((Dictionary<int, TriggerBox>) session.Field!.TriggerObjects.Boxes)[1] =
+            new TriggerBox(new Ms2TriggerBox(new Vector3(5000, 0, 0), new Vector3(300, 300, 300), 1, true));
+
+        EndMiniGame("oxquiz", winnerBoxId: 1, onlyWinner: true);
+        Assert.That(session.MiniGameRecord, Is.Not.Null);
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.DungeonReward), Is.Zero);
+
+        EndMiniGame("oxquiz", winnerBoxId: 1);
+
+        Assert.Multiple(() => {
+            Assert.That(Held(), Is.Zero);
+            Assert.That(session.MiniGameRecord, Is.Null);
+            Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.DungeonReward), Is.EqualTo(1));
+        });
     }
 
     // Another game, or a player whose record already ended (a second end_mini_game), gets nothing.
