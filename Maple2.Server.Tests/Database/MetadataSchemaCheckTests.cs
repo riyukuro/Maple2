@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Context;
+using Maple2.Model.Metadata;
+using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Database;
@@ -11,6 +13,19 @@ namespace Maple2.Server.Tests.Database;
 // scratch MySQL metadata database written by the current Maple2.File.Ingest.
 public class MetadataSchemaCheckTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_DATA_DB");
+
+    // The scratch database the way the ingest makes it (EnsureCreated on the model): an empty one gets its tables, and
+    // its item table one item with a client rank, as an ingest with the played client writes; an ingested one is left.
+    private static MetadataContext Scratch() {
+        var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options);
+        context.Database.EnsureCreated();
+        if (MetadataSchemaCheck.ItemClientRanks(context).Items == 0) {
+            ItemMetadata item = TestGameSession.Metadata(20000005);
+            context.ItemMetadata.Add(item with { Property = item.Property with { ClientRank = 1 } });
+            context.SaveChanges();
+        }
+        return context;
+    }
 
     private static MetadataContext InMemory() =>
         new(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -44,7 +59,7 @@ public class MetadataSchemaCheckTests {
         if (Connection == null) {
             Assert.Ignore("MS2_TEST_DATA_DB is not set");
         }
-        using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options);
+        using MetadataContext context = Scratch();
 
         Assert.That(MetadataSchemaCheck.StaleTables(context), Is.Empty);
     }
@@ -62,7 +77,7 @@ public class MetadataSchemaCheckTests {
         if (Connection == null) {
             Assert.Ignore("MS2_TEST_DATA_DB is not set");
         }
-        using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options);
+        using MetadataContext context = Scratch();
 
         (int items, int ranked) = MetadataSchemaCheck.ItemClientRanks(context);
         Assert.That(items, Is.GreaterThan(0));
@@ -76,7 +91,7 @@ public class MetadataSchemaCheckTests {
         if (Connection == null) {
             Assert.Ignore("MS2_TEST_DATA_DB is not set");
         }
-        using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options);
+        using MetadataContext context = Scratch();
 
         context.Database.ExecuteSqlRaw("ALTER TABLE `achievement` RENAME COLUMN `Locked` TO `LockedAway`");
         try {
