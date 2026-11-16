@@ -425,4 +425,60 @@ public class ClientSenderLayoutNZTests {
         ReadsAll(handler, w => { w.WriteByte(68); w.WriteLong(1); });                               // preview
         ReadsAll(handler, w => { w.WriteByte(70); w.WriteLong(1); });                               // apply
     }
+
+    // PartySearch (partymanager.cpp:1594-1616): 0 title, flag byte, size int (WriteLong is a 4 byte int), 1 none, 2 the
+    // CMatchPartyRecruitSchCond (matchpartyrecruitschcond.cpp:108: field, category, kind byte, text, page, page size).
+    [Test]
+    public void PartySearch_Modes() {
+        var handler = new PartySearchHandler { World = test.World, BanWordStorage = TestGameSession.BanWords() };
+        ReadsAll(handler, w => { w.WriteByte(0); w.WriteUnicodeString("title"); w.WriteByte(0); w.WriteInt(4); });
+        ReadsAll(handler, w => w.WriteByte(1));
+        ReadsAll(handler, w => { w.WriteByte(2); w.WriteInt(0); w.WriteInt(0); w.WriteByte(0); w.WriteUnicodeString(""); w.WriteInt(1); w.WriteInt(10); });
+    }
+
+    // PremiumClub (uivipdialog.cpp:156, 206, uivipgoodsshopdialog.cpp:182, 536): 1 none, 2 the benefit, 3 none, 4 the goods id.
+    [Test]
+    public void PremiumClub_Modes() {
+        var handler = new PremiumClubHandler { ItemMetadata = test.ItemMetadata, TableMetadata = test.TableMetadata };
+        ReadsAll(handler, w => w.WriteByte(1));
+        ReadsAll(handler, w => { w.WriteByte(2); w.WriteInt(1); });
+        ReadsAll(handler, w => w.WriteByte(3));
+        ReadsAll(handler, w => { w.WriteByte(4); w.WriteInt(1); });
+    }
+
+    // Wardrobe (uiclosetdialog.cpp, payloads 0x140201e50, 0x140201f10, 0x140202050, 0x1402020d0, 0x140202190): 0 index and layer,
+    // 1 index and layer, 2 index, 4 index and key, 6 index and name.
+    [Test]
+    public void Wardrobe_Modes() {
+        var handler = new WardrobeHandler { BanWordStorage = TestGameSession.BanWords() };
+        ReadsAll(handler, w => { w.WriteByte(0); w.WriteInt(0); w.WriteInt(0); });
+        ReadsAll(handler, w => { w.WriteByte(1); w.WriteInt(0); w.WriteInt(0); });
+        ReadsAll(handler, w => { w.WriteByte(2); w.WriteInt(0); });
+        ReadsAll(handler, w => { w.WriteByte(4); w.WriteInt(0); w.WriteInt(1); });
+        ReadsAll(handler, w => { w.WriteByte(6); w.WriteInt(0); w.WriteUnicodeString("tab"); });
+    }
+
+    // The small ones: SmartPush (smartpush.cpp:326, stateinteractdata.cpp:733: id, arg, recipe, accept flag), Vibrate
+    // (WriteVibrateInfo 0x1401fddd0: name, uid, skill, level, motion, attack, then an int and a point the server does not read),
+    // WorldChampion (uiworldchampionrewarddialog.cpp:279, 383: modes 8 and 9), TransferEnchant (the item uid), SkillBook (uiskillbook
+    // autodistributedialog.cpp: 0 none, 2 tab id and name, 4 dialog id and coupon flag), WorldMap (uiworldmapdialog.cpp:1142, 1848:
+    // 0 the mode byte and the world, 1 the world), Prestige (uiadventureleveldialog.cpp:535, 556: op byte 3 or 5 and an int),
+    // StateReact (reactor.cpp:384: mode 2 and the object id).
+    [Test]
+    public void SmallHandlers2() {
+        ReadsAll(new SmartPushHandler(), w => { w.WriteInt(1); w.WriteInt(1); w.WriteInt(0); w.WriteBool(true); });
+        ReadsAll(new WorldChampionHandler(), w => w.WriteByte(8));
+        ReadsAll(new WorldChampionHandler(), w => w.WriteByte(9));
+        ReadsAll(new TransferEnchantHandler { TableMetadata = test.TableMetadata }, w => w.WriteLong(1));
+        var book = new SkillBookHandler { BanWordStorage = TestGameSession.BanWords() };
+        ReadsAll(book, w => w.WriteByte(0));
+        ReadsAll(book, w => { w.WriteByte(2); w.WriteLong(1); w.WriteUnicodeString("tab"); });
+        ReadsAll(book, w => { w.WriteByte(4); w.WriteInt(1); w.WriteBool(false); });
+        ReadsAll(new WorldMapHandler(), w => { w.WriteByte(0); w.WriteByte(0); w.WriteInt(1); });
+        ReadsAll(new WorldMapHandler(), w => { w.WriteByte(1); w.WriteInt(1); });
+        var prestige = new PrestigeHandler { TableMetadata = test.TableMetadata };
+        ReadsAll(prestige, w => { w.WriteByte(3); w.WriteInt(1); });
+        ReadsAll(prestige, w => { w.WriteByte(5); w.WriteInt(1); });
+        ReadsAll(new StateReactHandler(), w => { w.WriteByte(2); w.WriteInt(1); });
+    }
 }
