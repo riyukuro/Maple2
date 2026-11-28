@@ -3,6 +3,7 @@ using M2dXmlGenerator;
 using Maple2.File.IO;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Enum;
+using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Quest;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
@@ -22,42 +23,94 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         this.language = language;
     }
 
-    // The data pack's quests, then the quests of the played client's table that the pack does not have, from the
-    // played client's own quest files. KR Live: 89 of the client's quests are not in the pack, 70000025 (the
+    // The data pack's quests, then the quests of the played client's table that the pack does not have (PlayedQuests).
+    // Restored KR client at Live (409 features on): 225 of the client's quests are not in the pack, 70000025 (the
     // level 70 guide quest of ExtendLevel80, autoStart) among them; the client lists it at every field entry
-    // (Quest 8) and the server never had it.
+    // (Quest 8) and the server never had it. 89 of them have a quest file, 136 are only in the table.
     private IEnumerable<(int Id, string Name, QuestData Data)> Quests(HashSet<int>? known, Action playedOnly) {
         M2dReader? played = playedReader;
         return PackThenPlayed(parser.Parse(), played == null ? null : () => PlayedQuests(played),
             quest => quest.Id, known, playedOnly);
     }
 
-    // The played client's quests: its own quest files, then the rows of its quest table (QuestTable,
-    // questdata/questdata.xml, which the client loads) whose feature is on. A newer client keeps some quests only in
-    // that table: the restored KR client has no quest file for 10003449-10003458 and 10003461 (the main quest after
-    // 10003448, EpicApocalypse03), so the server never had them and dropped the client's auto start of 10003449.
+    // The played client's quests: the rows of its quest table (QuestTable, questdata/questdata.xml, the only quest data
+    // the client loads: QuestDataTable::LoadQuestData, questdata.cpp:1800) whose feature is on, then its own quest files
+    // for the ids the table lacks (all of them when the pack has no table). A newer client keeps some quests only in that
+    // table: the restored KR client has no quest file for 10003449-10003458 and 10003461 (the main quest after 10003448,
+    // EpicApocalypse03), so the server never had them and dropped the client's auto start of 10003449.
     private IEnumerable<(int Id, string Name, QuestData Data)> PlayedQuests(M2dReader played) {
         var questParser = new QuestParser(played, language);
-        bool hasTable = played.Files.Any(file => string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
-        return PlayedQuests(questParser.Parse(), hasTable ? questParser.ParseNew() : null, FeatureLocaleFilter.FeatureEnabled);
+        Maple2.File.IO.Crypto.Common.PackFileEntry? table = played.Files.FirstOrDefault(file =>
+            string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
+        IEnumerable<(int Id, string Name, QuestDataNew Data)>? rows = null;
+        if (table != null) {
+            Dictionary<int, string> names = questParser.ParseQuestDescriptions();
+            rows = ReadQuestTable(played.GetString(table), FeatureLocaleFilter.FeatureEnabled)
+                .Select(row => (row.id, names.GetValueOrDefault(row.id, string.Empty), row));
+        }
+        return PlayedQuests(questParser.Parse(), rows, FeatureLocaleFilter.FeatureEnabled);
     }
 
-    // The quest files' entries, then the table rows whose feature is enabled (QuestDataTable::LoadQuestData keeps a
-    // row only when IsElementFeatureEnabled, without a locale test). An id is read once: the first entry wins.
+    private static readonly System.Xml.Serialization.XmlSerializer QuestTableSerializer = new(typeof(QuestDataRootNew));
+
+    // The rows of the played client's quest table, read from that exact entry (QuestParser.ParseNew opens the first
+    // entry whose name ends in questdata.xml, parser 2.3.7). The parser's quest file shape misses two things of a table
+    // row: the id is an attribute of <quest> (basic has no questID), and the reward items are <v> children
+    // (questdata.cpp:1425-1440, QuestRewardItem::LoadXml keeps an item whose feature is on, :895). The complete reward's
+    // items are one list the client shows to the jobs each item suits (FUN_140748050: uilevelupguidedialog.cpp:606), the
+    // server's essentialJobItem rows; the accept reward's items are given as they are, its essentialItem rows.
+    public static List<QuestDataNew> ReadQuestTable(string xml, Func<string, bool> featureEnabled) {
+        string sanitized = Sanitizer.SanitizeQuest(xml);
+        using var reader = System.Xml.XmlReader.Create(new StringReader(sanitized));
+        List<QuestDataNew> rows = (QuestTableSerializer.Deserialize(reader) as QuestDataRootNew)?.quests ?? [];
+        var document = new System.Xml.XmlDocument();
+        document.LoadXml(sanitized);
+        System.Xml.XmlNodeList? nodes = document.DocumentElement?.SelectNodes("quest");
+        if (nodes == null || nodes.Count != rows.Count) {
+            throw new InvalidDataException($"{PlayedClientQuests.QuestTable}: {rows.Count} rows read, {nodes?.Count ?? 0} quest nodes");
+        }
+        for (int i = 0; i < rows.Count; i++) {
+            QuestDataNew row = rows[i];
+            var node = (System.Xml.XmlElement) nodes[i]!;
+            row.basic.questID = row.id;
+            row.completeReward.essentialJobItem.AddRange(TableRewardItems(node, "completeReward", featureEnabled));
+            row.acceptReward.essentialItem.AddRange(TableRewardItems(node, "acceptReward", featureEnabled));
+        }
+        return rows;
+    }
+
+    private static IEnumerable<Reward.Item> TableRewardItems(System.Xml.XmlElement quest, string reward, Func<string, bool> featureEnabled) {
+        if (quest.SelectSingleNode(reward) is not System.Xml.XmlElement element) {
+            yield break;
+        }
+        foreach (System.Xml.XmlElement item in element.SelectNodes("v")!.OfType<System.Xml.XmlElement>()) {
+            if (!featureEnabled(item.GetAttribute("feature"))) {
+                continue;
+            }
+            yield return new Reward.Item {
+                code = int.TryParse(item.GetAttribute("code"), out int code) ? code : 0,
+                rank = int.TryParse(item.GetAttribute("rank"), out int rank) ? rank : 1,
+                count = int.TryParse(item.GetAttribute("count"), out int count) ? count : 0,
+            };
+        }
+    }
+
+    // The table rows whose feature is enabled (QuestDataTable::LoadQuestData keeps a row only when
+    // IsElementFeatureEnabled, without a locale test), then the quest files' entries. An id is read once: the table row
+    // wins over a quest file, as the client reads only the table.
     public static IEnumerable<(int Id, string Name, QuestData Data)> PlayedQuests(IEnumerable<(int Id, string Name, QuestData Data)> files,
             IEnumerable<(int Id, string Name, QuestDataNew Data)>? table, Func<string, bool> featureEnabled) {
         var ids = new HashSet<int>();
+        if (table != null) {
+            foreach ((int id, string name, QuestDataNew data) in table) {
+                if (featureEnabled(data.Feature) && ids.Add(id)) {
+                    yield return (id, name, data);
+                }
+            }
+        }
         foreach ((int Id, string Name, QuestData Data) quest in files) {
             if (ids.Add(quest.Id)) {
                 yield return quest;
-            }
-        }
-        if (table == null) {
-            yield break;
-        }
-        foreach ((int id, string name, QuestDataNew data) in table) {
-            if (featureEnabled(data.Feature) && ids.Add(id)) {
-                yield return (id, name, data);
             }
         }
     }
@@ -231,7 +284,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             );
         }
         if (known != null) {
-            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {playedOnly} from the played client's own quest files or quest table");
+            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {playedOnly} from the played client's quest table");
         }
     }
 

@@ -148,23 +148,31 @@ public class PlayedClientQuestsTests {
         });
     }
 
-    // The played client's quests are its quest files, then the rows of its quest table whose feature is on: a newer
-    // client keeps some quests only in the table (the restored KR client: 10003449, the main quest after 10003448, has
-    // no quest file), and the ingest used to drop them. A file entry wins over a table row; a table id is read once.
+    // The played client's quests are the rows of its quest table whose feature is on, then its quest files for the ids
+    // the table lacks: a newer client keeps some quests only in the table (the restored KR client: 10003449, the main
+    // quest after 10003448, has no quest file), and the ingest used to drop them. The client reads only the table, so a
+    // table row wins over a quest file (restored KR: 28 quest files say account 2 where the table says 1, 80000644
+    // among them); an id is read once.
     [Test]
-    public void Ingest_ReadsThePlayedQuestTableRowsWithoutAQuestFile() {
-        static Maple2.File.Parser.Xml.Quest.QuestDataNew Row(int id, string feature) =>
-            new() { id = id, _feature = feature };
+    public void Ingest_ReadsThePlayedQuestTableRowsBeforeTheQuestFiles() {
+        static Maple2.File.Parser.Xml.Quest.QuestDataNew Row(int id, string feature, int account = 0) {
+            var row = new Maple2.File.Parser.Xml.Quest.QuestDataNew { id = id, _feature = feature };
+            row.basic.account = account;
+            return row;
+        }
+        var fileQuest = new Maple2.File.Parser.Xml.Quest.QuestData();
+        fileQuest.basic.account = 2;
         var files = new (int, string, Maple2.File.Parser.Xml.Quest.QuestData)[] {
-            (70000025, "file", new Maple2.File.Parser.Xml.Quest.QuestData()),
+            (80000644, "file", fileQuest),
+            (70000026, "file", new Maple2.File.Parser.Xml.Quest.QuestData()),
         };
         var table = new (int, string, Maple2.File.Parser.Xml.Quest.QuestDataNew)[] {
-            (70000025, "table", Row(70000025, "")),
+            (80000644, "table", Row(80000644, "", account: 1)),
             (10003449, "table", Row(10003449, "EpicApocalypse03")),
             (10003449, "second", Row(10003449, "")),
             (10003462, "table", Row(10003462, "Off")),
         };
-        var known = new System.Collections.Generic.HashSet<int> { 10003408, 70000025, 10003449 };
+        var known = new System.Collections.Generic.HashSet<int> { 10003408, 80000644, 10003449 };
         var pack = new (int, string, Maple2.File.Parser.Xml.Quest.QuestData)[] { (10003408, "pack", new Maple2.File.Parser.Xml.Quest.QuestData()) };
 
         var played = Maple2.File.Ingest.Mapper.QuestMapper.PlayedQuests(files, table, feature => feature != "Off").ToList();
@@ -172,10 +180,44 @@ public class PlayedClientQuestsTests {
             .Select(quest => (quest.Item1, quest.Item2)).ToList();
 
         Assert.Multiple(() => {
-            Assert.That(played.Select(quest => (quest.Id, quest.Name)), Is.EqualTo(new[] { (70000025, "file"), (10003449, "table") }));
-            Assert.That(quests, Is.EqualTo(new[] { (10003408, "pack"), (70000025, "file"), (10003449, "table") }));
+            Assert.That(played.Select(quest => (quest.Id, quest.Name)),
+                Is.EqualTo(new[] { (80000644, "table"), (10003449, "table"), (70000026, "file") }));
+            Assert.That(played[0].Data.basic.account, Is.EqualTo(1), "the table's row, not the file's");
+            Assert.That(quests, Is.EqualTo(new[] { (10003408, "pack"), (80000644, "table"), (10003449, "table") }),
+                "70000026 is not in the table: not a quest of the played client");
             Assert.That(Maple2.File.Ingest.Mapper.QuestMapper.PlayedQuests(files, null, _ => true).Select(quest => quest.Id),
-                Is.EqualTo(new[] { 70000025 }), "no quest table: the quest files only");
+                Is.EqualTo(new[] { 80000644, 70000026 }), "no quest table: the quest files only");
+        });
+    }
+
+    // A quest table row keeps its id on <quest> and its reward items as <v> children (QuestDataTable::LoadQuestData,
+    // questdata.cpp:1425-1440), which the quest file shape the parser reads does not see: the table-only quests came
+    // in with no reward item. Complete items are the job rows (the client shows each to the jobs it suits), accept items
+    // are given as they are, and an item whose feature is off is left out (QuestRewardItem::LoadXml).
+    [Test]
+    public void ReadQuestTable_TakesTheRowIdAndTheRewardItems() {
+        const string xml = """
+            <ms2>
+              <quest id="70000025" feature="ExtendLevel80"><basic questType="3" autoStart="1" /><require maxLevel="99" /><completeReward exp="5"><v code="20302349" rank="1" count="1" /><v code="20302350" rank="2" count="3" feature="Off" /></completeReward><acceptReward><v code="20000001" rank="1" count="2" /></acceptReward><start npc="11000001" /><complete npc="11000002" /><condition type="level" target="70" value="1" /></quest>
+              <quest id="10003449" feature="EpicApocalypse03"><basic questType="0" /></quest>
+            </ms2>
+            """;
+
+        var rows = Maple2.File.Ingest.Mapper.QuestMapper.ReadQuestTable(xml, feature => feature != "Off");
+
+        Assert.Multiple(() => {
+            Assert.That(rows.Select(row => (row.id, row.basic.questID, row.Feature)),
+                Is.EqualTo(new[] { (70000025, 70000025, "ExtendLevel80"), (10003449, 10003449, "EpicApocalypse03") }));
+            Assert.That(rows[0].basic.autoStart, Is.True);
+            Assert.That(rows[0].require.maxLevel, Is.EqualTo(99));
+            Assert.That(rows[0].completeReward.exp, Is.EqualTo(5));
+            Assert.That(rows[0].completeReward.essentialJobItem.Select(item => (item.code, item.rank, item.count)),
+                Is.EqualTo(new[] { (20302349, 1, 1) }));
+            Assert.That(rows[0].completeReward.essentialItem, Is.Empty);
+            Assert.That(rows[0].acceptReward.essentialItem.Select(item => (item.code, item.rank, item.count)),
+                Is.EqualTo(new[] { (20000001, 1, 2) }));
+            Assert.That((rows[0].start.npc, rows[0].complete.npc), Is.EqualTo((11000001, 11000002)));
+            Assert.That(rows[1].completeReward.essentialJobItem, Is.Empty);
         });
     }
 }
