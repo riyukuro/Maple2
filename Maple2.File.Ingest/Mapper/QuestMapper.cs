@@ -28,8 +28,38 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
     // (Quest 8) and the server never had it.
     private IEnumerable<(int Id, string Name, QuestData Data)> Quests(HashSet<int>? known, Action playedOnly) {
         M2dReader? played = playedReader;
-        return PackThenPlayed(parser.Parse(), played == null ? null : () => new QuestParser(played, language).Parse(),
+        return PackThenPlayed(parser.Parse(), played == null ? null : () => PlayedQuests(played),
             quest => quest.Id, known, playedOnly);
+    }
+
+    // The played client's quests: its own quest files, then the rows of its quest table (QuestTable,
+    // questdata/questdata.xml, which the client loads) whose feature is on. A newer client keeps some quests only in
+    // that table: the restored KR client has no quest file for 10003449-10003458 and 10003461 (the main quest after
+    // 10003448, EpicApocalypse03), so the server never had them and dropped the client's auto start of 10003449.
+    private IEnumerable<(int Id, string Name, QuestData Data)> PlayedQuests(M2dReader played) {
+        var questParser = new QuestParser(played, language);
+        bool hasTable = played.Files.Any(file => string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
+        return PlayedQuests(questParser.Parse(), hasTable ? questParser.ParseNew() : null, FeatureLocaleFilter.FeatureEnabled);
+    }
+
+    // The quest files' entries, then the table rows whose feature is enabled (QuestDataTable::LoadQuestData keeps a
+    // row only when IsElementFeatureEnabled, without a locale test). An id is read once: the first entry wins.
+    public static IEnumerable<(int Id, string Name, QuestData Data)> PlayedQuests(IEnumerable<(int Id, string Name, QuestData Data)> files,
+            IEnumerable<(int Id, string Name, QuestDataNew Data)>? table, Func<string, bool> featureEnabled) {
+        var ids = new HashSet<int>();
+        foreach ((int Id, string Name, QuestData Data) quest in files) {
+            if (ids.Add(quest.Id)) {
+                yield return quest;
+            }
+        }
+        if (table == null) {
+            yield break;
+        }
+        foreach ((int id, string name, QuestDataNew data) in table) {
+            if (featureEnabled(data.Feature) && ids.Add(id)) {
+                yield return (id, name, data);
+            }
+        }
     }
 
     // The pack's entries, then the played entries whose id is in known and not in the pack (each id once).
@@ -201,7 +231,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             );
         }
         if (known != null) {
-            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {playedOnly} from the played client's own quest files");
+            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {playedOnly} from the played client's own quest files or quest table");
         }
     }
 

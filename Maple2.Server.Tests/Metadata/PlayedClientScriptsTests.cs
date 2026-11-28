@@ -158,4 +158,24 @@ public class PlayedClientScriptsTests {
             Assert.That(PlayedClientScripts.IsQuestFile(name), Is.EqualTo(quest));
         });
     }
+
+    // The quests only the played client has talk through its quest scripts (questscript_final.xml): the ingest adds a
+    // played quest script when the pack has none for that quest; a pack script stays the pack's.
+    [Test]
+    public void Ingest_AddsThePlayedQuestScriptsThePackLacks() {
+        static (int, Maple2.File.Parser.Xml.Script.QuestScript) Script(int id) => (id, new Maple2.File.Parser.Xml.Script.QuestScript { id = id });
+        var pack = new[] { Script(10003448) };
+        var playedPack = Script(10003448);
+        var played = new[] { playedPack, Script(10003449), Script(10003449) };
+        int added = 0;
+
+        var scripts = Maple2.File.Ingest.Mapper.ScriptMapper.PackThenPlayedScripts(pack, played, () => added++).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(scripts.Select(script => script.Item1), Is.EqualTo(new[] { 10003448, 10003449 }));
+            Assert.That(scripts[0].Item2, Is.SameAs(pack[0].Item2), "the pack's script");
+            Assert.That(added, Is.EqualTo(1));
+            Assert.That(Maple2.File.Ingest.Mapper.ScriptMapper.PackThenPlayedScripts(pack, null).Count(), Is.EqualTo(1));
+        });
+    }
 }

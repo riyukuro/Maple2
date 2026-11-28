@@ -14,9 +14,11 @@ namespace Maple2.File.Ingest.Mapper;
 public class ScriptMapper : TypeMapper<ScriptMetadata> {
     private readonly ScriptParser parser;
     private readonly M2dReader? playedReader;
+    private readonly string language;
 
     public ScriptMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
         parser = new ScriptParser(xmlReader, language);
+        this.language = language;
         this.playedReader = playedReader;
     }
 
@@ -81,7 +83,7 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
             yield return new ScriptMetadata(Id: id, Type: ScriptType.Npc, States: states);
         }
 
-        foreach ((int id, QuestScript script) in parser.ParseQuest()) {
+        foreach ((int id, QuestScript script) in QuestScripts()) {
             var states = new Dictionary<int, ScriptState>();
             foreach (QuestTalkScript talk in script.script) {
                 states.Add(talk.id, new ScriptState(
@@ -96,6 +98,43 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
             }
 
             yield return new ScriptMetadata(Id: id, Type: ScriptType.Quest, States: states);
+        }
+    }
+
+    // The data pack's quest scripts, then the played client's (script/quest/questscript_final.xml) for the quests
+    // the pack has no script for: the quests only the played client has (QuestMapper.PlayedQuests) talk through them.
+    private IEnumerable<(int Id, QuestScript Script)> QuestScripts() {
+        M2dReader? played = playedReader;
+        bool hasPlayed = played != null && played.Files.Any(file => PlayedClientScripts.IsQuestFile(file.Name)
+                                                                    && file.Name.EndsWith(PlayedQuestScriptFile, StringComparison.OrdinalIgnoreCase));
+        int added = 0;
+        foreach ((int Id, QuestScript Script) script in PackThenPlayedScripts(parser.ParseQuest(),
+                     hasPlayed ? new ScriptParser(played!, language).ParseQuestNew() : null, () => added++)) {
+            yield return script;
+        }
+        if (hasPlayed) {
+            Console.WriteLine($"scripts: {added} quest scripts only in the played client's scripts, read from them");
+        }
+    }
+
+    public const string PlayedQuestScriptFile = "questscript_final.xml";
+
+    // The pack's quest scripts, then the played ones whose quest the pack has none for (each quest once).
+    public static IEnumerable<(int Id, QuestScript Script)> PackThenPlayedScripts(IEnumerable<(int Id, QuestScript Script)> pack,
+            IEnumerable<(int Id, QuestScript Script)>? played, Action? playedOnly = null) {
+        var ids = new HashSet<int>();
+        foreach ((int Id, QuestScript Script) script in pack) {
+            ids.Add(script.Id);
+            yield return script;
+        }
+        if (played == null) {
+            yield break;
+        }
+        foreach ((int Id, QuestScript Script) script in played) {
+            if (ids.Add(script.Id)) {
+                playedOnly?.Invoke();
+                yield return script;
+            }
         }
     }
 

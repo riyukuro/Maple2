@@ -147,4 +147,35 @@ public class PlayedClientQuestsTests {
                 Is.EqualTo(pack));
         });
     }
+
+    // The played client's quests are its quest files, then the rows of its quest table whose feature is on: a newer
+    // client keeps some quests only in the table (the restored KR client: 10003449, the main quest after 10003448, has
+    // no quest file), and the ingest used to drop them. A file entry wins over a table row; a table id is read once.
+    [Test]
+    public void Ingest_ReadsThePlayedQuestTableRowsWithoutAQuestFile() {
+        static Maple2.File.Parser.Xml.Quest.QuestDataNew Row(int id, string feature) =>
+            new() { id = id, _feature = feature };
+        var files = new (int, string, Maple2.File.Parser.Xml.Quest.QuestData)[] {
+            (70000025, "file", new Maple2.File.Parser.Xml.Quest.QuestData()),
+        };
+        var table = new (int, string, Maple2.File.Parser.Xml.Quest.QuestDataNew)[] {
+            (70000025, "table", Row(70000025, "")),
+            (10003449, "table", Row(10003449, "EpicApocalypse03")),
+            (10003449, "second", Row(10003449, "")),
+            (10003462, "table", Row(10003462, "Off")),
+        };
+        var known = new System.Collections.Generic.HashSet<int> { 10003408, 70000025, 10003449 };
+        var pack = new (int, string, Maple2.File.Parser.Xml.Quest.QuestData)[] { (10003408, "pack", new Maple2.File.Parser.Xml.Quest.QuestData()) };
+
+        var played = Maple2.File.Ingest.Mapper.QuestMapper.PlayedQuests(files, table, feature => feature != "Off").ToList();
+        var quests = Maple2.File.Ingest.Mapper.QuestMapper.PackThenPlayed(pack, () => played, quest => quest.Item1, known)
+            .Select(quest => (quest.Item1, quest.Item2)).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(played.Select(quest => (quest.Id, quest.Name)), Is.EqualTo(new[] { (70000025, "file"), (10003449, "table") }));
+            Assert.That(quests, Is.EqualTo(new[] { (10003408, "pack"), (70000025, "file"), (10003449, "table") }));
+            Assert.That(Maple2.File.Ingest.Mapper.QuestMapper.PlayedQuests(files, null, _ => true).Select(quest => quest.Id),
+                Is.EqualTo(new[] { 70000025 }), "no quest table: the quest files only");
+        });
+    }
 }
