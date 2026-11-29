@@ -146,12 +146,26 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
         });
     }
 
+    // The spawn tiles in reach, less the ones with a cube right over them: such a tile is a one-cube gap inside a stack
+    // (a hollow under a hill's top layer), and a mob put there stands inside the blocks, under the top a player sees.
     public void QuerySpawns(Vector3 center, float radius, Action<FieldSpawnTile> callback) {
         CellsInSphere(center, radius, entity => {
-            if (entity is FieldSpawnTile spawn) {
+            if (entity is FieldSpawnTile spawn && !IsUnderCube(spawn.Position)) {
                 callback(spawn);
             }
         });
+    }
+
+    // Whether a cube (not a whitebox) fills the cell right over the cell of a point standing on a floor.
+    public bool IsUnderCube(Vector3 floorPoint) {
+        Vector3 above = floorPoint + new Vector3(0, 0, BLOCK_SIZE * 1.5f);
+        bool found = false;
+        QueryCells(above, above, entity => {
+            if (entity is FieldBoxColliderEntity { IsWhiteBox: false } box && box.Bounds.Contains(above)) {
+                found = true;
+            }
+        });
+        return found;
     }
 
     public List<FieldSpawnTile> QuerySpawnsList(Vector3 center, float radius) {

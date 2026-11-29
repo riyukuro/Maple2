@@ -28,6 +28,7 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
     private readonly RespawnQueue respawns = new();
     private bool spawned;
     private int spawnId;
+    private FieldAccelerationStructure? mapData;
 
     public FieldMobSpawn(FieldManager field, int objectId, MapMetadataSpawn metadata, WeightedSet<NpcMetadata> npcs, WeightedSet<ItemMetadata> pets) : base(field, objectId, metadata) {
         this.npcs = npcs;
@@ -60,9 +61,13 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
     }
 
     // A navmesh point within SPAWN_DISTANCE of tile that a mob can walk to from it (so never on top of a
-    // breakable), or the tile itself when the tile is off the mesh.
+    // breakable), or the tile itself when the tile is off the mesh or the point is in a one-cube gap under a cube
+    // (the mesh runs into such hollows; a tile there is never picked, see QuerySpawns).
     private Vector3 SpreadAround(Vector3 tile) {
-        return Field.RandomPointNear(tile, SPAWN_DISTANCE, out Vector3 point) ? point : tile;
+        if (!Field.RandomPointNear(tile, SPAWN_DISTANCE, out Vector3 point)) {
+            return tile;
+        }
+        return mapData?.IsUnderCube(point with { Z = point.Z + NpcGround.Depth }) == true ? tile : point;
     }
 
     private Vector3? GroundAt(Vector3 point) {
@@ -85,7 +90,7 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
             return;
         }
 
-        if (!Field.MapData.TryGet(map.XBlock, out FieldAccelerationStructure? mapData)) {
+        if (!Field.MapData.TryGet(map.XBlock, out mapData)) {
             Log.Logger.Error("Failed to get map xblock name for map {MapId}", Field.MapId);
 
             validSpawns.Add(Position);
