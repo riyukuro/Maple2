@@ -31,7 +31,10 @@ public static class SpawnPicker {
     // bridge, a roof), and spawn tiles are only made over ground cubes. The spots are the point and its 8 block
     // neighbours within range, each where ground(candidate) finds walkable ground (the navmesh) under it: no further
     // than half a block aside and one block up or down, so a neighbour past a ledge or inside a wall is left out.
-    public static List<Vector3> GroundSpots(Vector3 point, float block, float range, Func<Vector3, Vector3?> ground) {
+    // With covered, a spot it calls covered (a one-cube hollow under a cube, see FieldAccelerationStructure.IsUnderCube)
+    // is left out while any spot is open; when every spot is covered they are all kept.
+    public static List<Vector3> GroundSpots(Vector3 point, float block, float range, Func<Vector3, Vector3?> ground,
+                                            Func<Vector3, bool>? covered = null) {
         var spots = new List<Vector3>();
         for (int dx = -1; dx <= 1; dx++) {
             for (int dy = -1; dy <= 1; dy++) {
@@ -46,6 +49,12 @@ public static class SpawnPicker {
                     continue;
                 }
                 spots.Add(spot);
+            }
+        }
+        if (covered != null) {
+            List<Vector3> open = spots.FindAll(spot => !covered(spot));
+            if (open.Count > 0) {
+                return open;
             }
         }
         return spots;

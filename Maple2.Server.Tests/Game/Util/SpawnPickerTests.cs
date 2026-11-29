@@ -77,6 +77,18 @@ public class SpawnPickerTests {
     }
 
     [Test]
+    public void GroundSpots_LeaveOutCoveredSpotsWhileAnyIsOpen() {
+        // The point stands in a hollow under a cube (x <= 0); the spots east of it are open.
+        List<Vector3> spots = SpawnPicker.GroundSpots(Vector3.Zero, 150, 250, candidate => candidate, spot => spot.X <= 0);
+        Assert.That(spots, Is.EquivalentTo(new[] { new Vector3(150, -150, 0), new Vector3(150, 0, 0), new Vector3(150, 150, 0) }));
+    }
+
+    [Test]
+    public void GroundSpots_KeepEverySpotWhenAllAreCovered() {
+        Assert.That(SpawnPicker.GroundSpots(Vector3.Zero, 150, 250, candidate => candidate, _ => true), Has.Count.EqualTo(9));
+    }
+
+    [Test]
     public void NoTilesOrNoMobsPicksNothing() {
         Assert.That(SpawnPicker.Pick([], 3, new Random(1), _ => Spread), Is.Empty);
         Assert.That(SpawnPicker.Pick(Tiles(3), 0, new Random(1), _ => Spread), Is.Empty);

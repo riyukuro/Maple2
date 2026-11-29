@@ -106,8 +106,11 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
             return;
         }
 
-        // No ground cube in reach (the point stands on a mesh's floor): the walkable spots around the point.
-        validSpawns.AddRange(SpawnPicker.GroundSpots(Position, (float) Constant.BlockSize, SPAWN_DISTANCE, GroundAt));
+        // No ground cube in reach (the point stands on a mesh's floor, or every tile in reach is under a cube): the
+        // walkable spots around the point, past the ones in a hollow under a cube while any other is left.
+        FieldAccelerationStructure structure = mapData;
+        validSpawns.AddRange(SpawnPicker.GroundSpots(Position, (float) Constant.BlockSize, SPAWN_DISTANCE, GroundAt,
+            spot => structure.IsUnderCube(spot with { Z = spot.Z + NpcGround.Depth })));
         if (validSpawns.Count == 0) {
             Log.Logger.Warning("No spawn tile or walkable spot for spawn {SpawnId} in map {MapId}", spawnId, Field.MapId);
 
