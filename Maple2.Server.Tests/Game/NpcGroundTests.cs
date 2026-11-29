@@ -341,6 +341,24 @@ public class NpcGroundTests : TriggerTestBase {
         });
     }
 
+    // Queries far outside the map or with NaN coordinates find nothing and do not throw: the grid cell of such a point
+    // overflowed the int cast before.
+    [Test]
+    public void QueriesFarOutsideTheMap_FindNothing() {
+        var collision = new FieldCollision(Floor900, [Box(new Vector3(200, -100, 900), new Vector3(350, 100, 1500))], []);
+
+        Assert.Multiple(() => {
+            Assert.That(FieldCollision.CellOf(1e30f), Is.GreaterThan(0));
+            Assert.That(FieldCollision.CellOf(-1e30f), Is.LessThan(0));
+            Assert.That(collision.GroundAt(1e30f, 0, 900, 75, 1500), Is.Null);
+            Assert.That(collision.GroundAt(float.NaN, float.NaN, 900, 75, 1500), Is.Null);
+            Assert.That(collision.Inside(new Vector3(-1e30f, 1e30f, 900)), Is.False);
+            Assert.That(collision.Inside(new Vector3(float.NaN, 0, 900)), Is.False);
+            Assert.DoesNotThrow(() => collision.Blocked(new Vector3(-1e30f, 0, 901), new Vector3(float.NaN, 0, 901), 30, 140, 70, out _));
+            Assert.That(collision.GroundAt(0, 0, 1000, 75, 1500), Is.EqualTo(900));
+        });
+    }
+
     // The same push with no railing still steps down to the floor below.
     [Test]
     public void APushOffALedge_StepsDownWithNoRailing() {

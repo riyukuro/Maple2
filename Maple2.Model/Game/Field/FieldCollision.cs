@@ -85,7 +85,14 @@ public sealed class FieldCollision {
         BuildTree();
     }
 
-    public static int CellOf(float coordinate) => (int) MathF.Floor(coordinate / Block + 0.5f);
+    // Saturates far outside any map (and for NaN) so the cast and the origin offset cannot overflow.
+    public static int CellOf(float coordinate) {
+        float cell = MathF.Floor(coordinate / Block + 0.5f);
+        if (cell > -CellLimit && cell < CellLimit) return (int) cell;
+        return cell > 0 ? CellLimit : -CellLimit;
+    }
+
+    private const int CellLimit = 1 << 24;
 
     /// <summary>The bounds of everything solid; (0, 0) when empty.</summary>
     public (Vector3 Min, Vector3 Max) Extent() {
@@ -235,7 +242,7 @@ public sealed class FieldCollision {
         float best = float.NegativeInfinity;
 
         int cx = CellOf(x) - originX, cy = CellOf(y) - originY;
-        if ((uint) cx < (uint) width && (uint) cy < (uint) height) {
+        if (cx >= 0 && cx < width && cy >= 0 && cy < height) {
             int column = cy * width + cx;
             for (int i = columnStart[column]; i < columnStart[column + 1]; i++) {
                 float spanTop = spans[2 * i + 1] * Block;
@@ -345,7 +352,7 @@ public sealed class FieldCollision {
     /// </summary>
     public bool Inside(Vector3 point, float skin = 1) {
         int cx = CellOf(point.X) - originX, cy = CellOf(point.Y) - originY;
-        if ((uint) cx < (uint) width && (uint) cy < (uint) height) {
+        if (cx >= 0 && cx < width && cy >= 0 && cy < height) {
             int column = cy * width + cx;
             float centerX = (originX + cx) * Block, centerY = (originY + cy) * Block;
             if (MathF.Abs(point.X - centerX) < HalfBlock - skin && MathF.Abs(point.Y - centerY) < HalfBlock - skin) {
@@ -557,7 +564,7 @@ public sealed class FieldCollision {
         if (columnStart.Length != width * height + 1) {
             throw new InvalidDataException($"Collision columns {columnStart.Length} for a {width} x {height} grid");
         }
-        if ((uint) solidBoxes > (uint) boxes.Length) {
+        if (solidBoxes < 0 || solidBoxes > boxes.Length) {
             throw new InvalidDataException($"Collision solid boxes {solidBoxes} of {boxes.Length}");
         }
     }
