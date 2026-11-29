@@ -189,7 +189,8 @@ public sealed class SpawnGround {
         return world;
     }
 
-    private static (Vector3[] Triangles, BoundingBox3 Bounds)? Model(uint llid) {
+    /// <summary>The PhysX triangles of a NIF in model space, three vertices each, and their bounds; null when it has none.</summary>
+    internal static (Vector3[] Triangles, BoundingBox3 Bounds)? Model(uint llid) {
         lock (ModelTriangles) {
             if (ModelTriangles.TryGetValue(llid, out (Vector3[], BoundingBox3)? cached)) {
                 return cached;

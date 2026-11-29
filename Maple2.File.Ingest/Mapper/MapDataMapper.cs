@@ -148,7 +148,9 @@ public class MapDataMapper : TypeMapper<MapDataMetadata> {
             return new MapDataMetadata(xblock, GetEmptyMap());
         }
 
-        FieldAccelerationStructure mapData = ParseMapEntities(map.entities);
+        List<IMapEntity> entities = map.entities.ToList();
+        FieldAccelerationStructure mapData = ParseMapEntities(entities);
+        mapData.Collision = MapCollisionBuilder.Build(entities);
 
         var writer = new ByteWriter();
 
