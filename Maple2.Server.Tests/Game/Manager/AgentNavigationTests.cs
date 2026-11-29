@@ -439,12 +439,18 @@ public class AgentNavigationTests {
         Assert.That(AgentNavigation.NearestLinkedPoint(query, filter, originRef, new RcVec3f(9.5f, 0, 5), new RcVec3f(1, 1, 1), out _), Is.False);
     }
 
-    // The agent on a navmesh path of the given points (navmesh space, 1 unit = 100 map units), no crowd needed.
+    // The agent on a navmesh path of the given points (navmesh space, 1 unit = 100 map units), no crowd needed. The
+    // field's navmesh is the flat one at height 0 (a block top, no lift), so the npc stands at -1 (NpcGround).
     private static AgentNavigation OnPath(params RcVec3f[] points) {
         var navigation = (AgentNavigation) RuntimeHelpers.GetUninitializedObject(typeof(AgentNavigation));
         navigation.currentPath = points.ToList();
+        typeof(AgentNavigation).GetField("navigation", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(navigation, TriggerHallGameTests.FlatNavigation());
         return navigation;
     }
+
+    // Where an npc stands on a navmesh point of the flat navmesh.
+    private static Vector3 Stand(RcVec3f point) => DotRecastHelper.FromNavMeshSpace(point) with { Z = -NpcGround.Depth };
 
     // 10 navmesh units = 1000 map units: at 100 map units a second, 5 s is half the segment.
     [Test]
@@ -456,9 +462,9 @@ public class AgentNavigationTests {
 
         Assert.Multiple(() => {
             Assert.That(following, Is.True);
-            Assert.That(start, Is.EqualTo(DotRecastHelper.FromNavMeshSpace(new RcVec3f(0, 0, 0))));
-            Assert.That(Vector3.Distance(end, DotRecastHelper.FromNavMeshSpace(new RcVec3f(5, 0, 0))), Is.LessThan(0.5f));
-            Assert.That(Vector3.Distance(next, DotRecastHelper.FromNavMeshSpace(new RcVec3f(7, 0, 0))), Is.LessThan(0.5f), "the progress is kept");
+            Assert.That(start, Is.EqualTo(Stand(new RcVec3f(0, 0, 0))));
+            Assert.That(Vector3.Distance(end, Stand(new RcVec3f(5, 0, 0))), Is.LessThan(0.5f));
+            Assert.That(Vector3.Distance(next, Stand(new RcVec3f(7, 0, 0))), Is.LessThan(0.5f), "the progress is kept");
         });
     }
 
@@ -472,7 +478,7 @@ public class AgentNavigationTests {
 
         Assert.Multiple(() => {
             Assert.That(following, Is.True);
-            Assert.That(Vector3.Distance(end, DotRecastHelper.FromNavMeshSpace(new RcVec3f(1, 0, 1))), Is.LessThan(0.5f));
+            Assert.That(Vector3.Distance(end, Stand(new RcVec3f(1, 0, 1))), Is.LessThan(0.5f));
             Assert.That(followingAgain, Is.False);
             Assert.That((start, again), Is.EqualTo((default(Vector3), default(Vector3))));
         });

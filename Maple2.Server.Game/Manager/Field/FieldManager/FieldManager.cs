@@ -813,7 +813,7 @@ public partial class FieldManager : IField {
         var extents = new RcVec3f(reach / 100f, 1f, reach / 100f);
         return AgentNavigation.NearestLinkedPoint(Navigation.Crowd.GetNavMeshQuery(), Navigation.Crowd.GetFilter(0), originRef,
             DotRecastHelper.ToNavMeshSpace(point), extents, out RcVec3f floor)
-            ? DotRecastHelper.FromNavMeshSpace(floor)
+            ? Navigation.NpcPosition(floor)
             : point;
     }
 
@@ -856,7 +856,7 @@ public partial class FieldManager : IField {
                 DotRecastHelper.ToNavMeshSpace(center), radius / 100f, new RcRand(), out RcVec3f found)) {
             return false;
         }
-        point = DotRecastHelper.FromNavMeshSpace(found);
+        point = Navigation.NpcPosition(found);
         return true;
     }
 

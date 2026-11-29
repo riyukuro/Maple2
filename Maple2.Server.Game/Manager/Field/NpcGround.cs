@@ -1,0 +1,71 @@
+using DotRecast.Detour;
+using Maple2.Model.Metadata;
+using Maple2.Tools.DotRecast;
+
+namespace Maple2.Server.Game.Manager.Field;
+
+// The height an npc stands at on the navmesh, in map units.
+//
+// Retail puts an npc on the floor one unit under the block top: the z of the npc sync blocks (NpcControl) is 149 mod 150
+// in 1,776,521 of 1,957,167 blocks in the KMS2 recordings and 4,645,173 of 5,129,281 in the GMS2 ones (148 in 4 %, a
+// top itself in 2 %). The client draws the npc at that z plus 4 and does not drop it onto the ground itself.
+//
+// The navmesh lies above the block tops it was built from: Recast rounds a top up to its height grid (CELL_SIZE, 5 map
+// units), so a top lands from 0 to 5 units up, by the map's grid offset and float error. Over the 1,197 navmeshes the
+// commonest vertex height is 5 above a block top on 1,003 maps, the top itself on 124 and 1 to 4 on 45; a map can hold
+// both 0 and 5 (52010069_qd: 267 and 257 vertices). An npc that took the navmesh height stood 0 to 5 units above the
+// top, and 1 to 6 above retail.
+public static class NpcGround {
+    // How far under the block top an npc stands.
+    public const float Depth = 1;
+
+    // The navmesh's height grid in map units: a block top lies at most this far under the navmesh over it.
+    public const float Cell = DotRecastHelper.CELL_SIZE * 100;
+
+    // Float error allowed when a height is matched to a block top.
+    private const float Slack = 0.5f;
+
+    // The height an npc stands at over a navmesh height: a height at most one grid step above a block top is that top
+    // (the floors); any other height (slopes, props, tops off the block grid) drops by the map's lift.
+    public static float Stand(float meshZ, float lift) {
+        float above = AboveTop(meshZ);
+        float floor = above >= -Slack && above <= Cell + Slack ? meshZ - above : meshZ - lift;
+        return floor - Depth;
+    }
+
+    // The navmesh height under a standing height, for a query point (the query takes the nearest poly).
+    public static float MeshHeight(float standZ, float lift) {
+        return standZ + Depth + lift;
+    }
+
+    // The map's lift: the commonest height of the navmesh vertices within one grid step above a block top (0 when the
+    // navmesh has none).
+    public static float Lift(DtNavMesh navMesh) {
+        Span<int> counts = stackalloc int[(int) Cell + 1];
+        for (int t = 0; t < navMesh.GetMaxTiles(); t++) {
+            DtMeshData? data = navMesh.GetTile(t)?.data;
+            if (data == null) {
+                continue;
+            }
+            for (int i = 0; i < data.header.vertCount; i++) {
+                int above = (int) MathF.Round(AboveTop(data.verts[i * 3 + 1] * 100));
+                if (above >= 0 && above <= (int) Cell) {
+                    counts[above]++;
+                }
+            }
+        }
+
+        int lift = 0;
+        for (int i = 1; i < counts.Length; i++) {
+            if (counts[i] > counts[lift]) {
+                lift = i;
+            }
+        }
+        return lift;
+    }
+
+    // The height over the nearest block top, -75 to 75.
+    private static float AboveTop(float z) {
+        return z - MathF.Round(z / Constant.BlockSize) * Constant.BlockSize;
+    }
+}

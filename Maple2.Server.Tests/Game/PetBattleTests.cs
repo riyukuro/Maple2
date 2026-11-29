@@ -364,7 +364,8 @@ public class PetBattleTests : NpcCastFixture {
         test.Session.Player.Position = new Vector3(0, 0, 0);
         Assert.That(Search(), Is.SameAs(npc));
         pet.Update(searchTick);
-        Assert.That(pet.Position, Is.EqualTo(test.Session.Player.Position));
+        Vector3 owner = test.Session.Player.Position;
+        Assert.That(Vector3.Distance(pet.Position, owner with { Z = owner.Z - NpcGround.Depth }), Is.LessThan(0.01f));
     }
 
     // With no target node in its AI, a new search takes the nearest monster in sight, whichever the field lists last.

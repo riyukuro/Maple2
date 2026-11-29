@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Detour.Crowd;
 using DotRecast.Detour.Io;
@@ -53,7 +54,22 @@ public sealed class Navigation : IDisposable {
     }
 
     public AgentNavigation ForAgent(FieldNpc npc, DtCrowdAgent agent) {
-        return new AgentNavigation(npc, agent, Crowd);
+        return new AgentNavigation(npc, agent, Crowd, this);
+    }
+
+    // The navmesh's lift over the block tops (NpcGround.Lift), taken once from the loaded navmesh.
+    private float? lift;
+    public float Lift => lift ??= NpcGround.Lift(navMesh);
+
+    // Where an npc stands on the navmesh point (NpcGround.Stand).
+    public Vector3 NpcPosition(RcVec3f point) {
+        Vector3 position = DotRecastHelper.FromNavMeshSpace(point);
+        return position with { Z = NpcGround.Stand(position.Z, Lift) };
+    }
+
+    // The navmesh point of an npc's standing position, for queries (NpcGround.MeshHeight).
+    public RcVec3f MeshPoint(Vector3 npcPosition) {
+        return DotRecastHelper.ToNavMeshSpace(npcPosition with { Z = NpcGround.MeshHeight(npcPosition.Z, Lift) });
     }
 
     public DtCrowdAgent AddAgent(NpcMetadata metadata, Vector3 origin) {

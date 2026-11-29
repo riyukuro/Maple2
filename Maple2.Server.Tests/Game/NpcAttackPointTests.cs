@@ -281,7 +281,8 @@ public class NpcAttackPointTests : TriggerTestBase {
     [Test]
     public void APathThatDoesNotFlySendsItsTargetAndKeepsTheRangeHit() {
         Paths(Path(0, 0), Path(0, 0));
-        Player.Position = new Vector3(0, 200, 0);
+        // Level with the npc, which stands one under the floor (NpcGround).
+        Player.Position = new Vector3(0, 200, mob.Position.Z);
         SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, Arrow = Wave });
         test.TakeSent();
 

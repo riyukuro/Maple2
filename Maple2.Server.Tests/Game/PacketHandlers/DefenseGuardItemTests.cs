@@ -57,7 +57,7 @@ public class DefenseGuardItemTests : TriggerTestBase {
         FieldNpc[] placed = Field.Mobs.Values.Concat(Field.Npcs.Values).Where(npc => npc.Value.Id == BlockadeId).ToArray();
         Assert.That(placed, Has.Length.EqualTo(1));
         Assert.That(placed[0].PlayerSummon, Is.True);
-        Assert.That(Vector3.Distance(placed[0].Position, ahead), Is.LessThan(1f));
+        Assert.That(Vector3.Distance(placed[0].Position, ahead with { Z = ahead.Z - NpcGround.Depth }), Is.LessThan(1f));
         Assert.That(test.Session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(1));
         Assert.That(test.Errors, Is.Empty);
     }

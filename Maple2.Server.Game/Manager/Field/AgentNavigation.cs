@@ -17,19 +17,21 @@ public sealed class AgentNavigation {
     private FieldManager field => npc.Field;
     public readonly DtCrowdAgent agent;
     private readonly DtCrowd crowd;
+    private readonly Navigation navigation;
 
     public List<RcVec3f>? currentPath = [];
     private int currentPathIndex = 0;
     private float currentPathProgress = 0;
 
-    public AgentNavigation(FieldNpc fieldNpc, DtCrowdAgent dtAgent, DtCrowd dtCrowd) {
+    public AgentNavigation(FieldNpc fieldNpc, DtCrowdAgent dtAgent, DtCrowd dtCrowd, Navigation fieldNavigation) {
         npc = fieldNpc;
         agent = dtAgent;
         crowd = dtCrowd;
+        navigation = fieldNavigation;
     }
 
     public List<RcVec3f>? FindPath(Vector3 startVec, Vector3 targetVec) {
-        return FindPath(crowd, DotRecastHelper.ToNavMeshSpace(startVec), DotRecastHelper.ToNavMeshSpace(targetVec));
+        return FindPath(crowd, navigation.MeshPoint(startVec), navigation.MeshPoint(targetVec));
     }
 
     public List<RcVec3f>? FindPath(RcVec3f startVec, RcVec3f targetVec) {
@@ -415,7 +417,7 @@ public sealed class AgentNavigation {
     public bool DropOffBreakable(Vector3 breakablePosition, float topRadius, float topHeight, float floorReach, out Vector3 dropped) {
         float scale = DotRecastHelper.MapRotation.GetRightAxis().Length();
         dropped = npc.Position;
-        if (!FloorBelowBreakable(crowd.GetNavMeshQuery(), crowd.GetFilter(0), DotRecastHelper.ToNavMeshSpace(npc.Position),
+        if (!FloorBelowBreakable(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(npc.Position),
                 DotRecastHelper.ToNavMeshSpace(breakablePosition), topRadius * scale, topHeight * scale, floorReach * scale, out RcVec3f floor)) {
             return false;
         }
@@ -424,7 +426,7 @@ public sealed class AgentNavigation {
         currentPathIndex = 0;
         currentPathProgress = 0;
         agent.npos = floor;
-        npc.Position = DotRecastHelper.FromNavMeshSpace(floor);
+        npc.Position = navigation.NpcPosition(floor);
         dropped = npc.Position;
         return true;
     }
@@ -434,13 +436,13 @@ public sealed class AgentNavigation {
     // (LedgeMove). False when it could not move at all.
     public bool MoveStraight(Vector3 position, float maxDrop = 0) {
         float scale = DotRecastHelper.MapRotation.GetRightAxis().Length();
-        if (!LedgeMove(crowd.GetNavMeshQuery(), crowd.GetFilter(0), DotRecastHelper.ToNavMeshSpace(npc.Position),
-                DotRecastHelper.ToNavMeshSpace(position), maxDrop * scale, out RcVec3f end)) {
+        if (!LedgeMove(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(npc.Position),
+                navigation.MeshPoint(position), maxDrop * scale, out RcVec3f end)) {
             return false;
         }
 
         agent.npos = end;
-        npc.Position = DotRecastHelper.FromNavMeshSpace(end);
+        npc.Position = navigation.NpcPosition(end);
         return true;
     }
 
@@ -452,7 +454,7 @@ public sealed class AgentNavigation {
     // Moves the npc to the position's place on the navmesh. A position off the mesh (a walk or a skill's cast move
     // past a ledge, or a NaN one) is refused and the npc stays where it is; the caller decides on any fallback.
     public bool UpdatePosition(Vector3 position) {
-        if (!SnapToMesh(crowd.GetNavMeshQuery(), crowd.GetFilter(0), DotRecastHelper.ToNavMeshSpace(position), out RcVec3f rcPosition)) {
+        if (!SnapToMesh(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(position), out RcVec3f rcPosition)) {
             if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z)) {
                 Logger.Error("Invalid position {Position} for npc {NpcId} (object {ObjectId}) at {Source}",
                     position, npc.Value.Metadata.Id, npc.ObjectId, npc.Position);
@@ -461,12 +463,12 @@ public sealed class AgentNavigation {
         }
 
         agent.npos = rcPosition;
-        npc.Position = DotRecastHelper.FromNavMeshSpace(rcPosition);
+        npc.Position = navigation.NpcPosition(rcPosition);
         return true;
     }
 
     public Vector3 GetAgentPosition() {
-        return DotRecastHelper.FromNavMeshSpace(agent.npos);
+        return navigation.NpcPosition(agent.npos);
     }
 
     public (Vector3 Start, Vector3 End) Advance(TimeSpan timeSpan, float speed, out bool followSegment) {
@@ -475,7 +477,7 @@ public sealed class AgentNavigation {
             return default;
         }
 
-        Vector3 start = DotRecastHelper.FromNavMeshSpace(currentPath![currentPathIndex]);
+        Vector3 start = navigation.NpcPosition(currentPath![currentPathIndex]);
 
         if (currentPathIndex >= currentPath.Count - 1) {
             return default;
@@ -492,7 +494,7 @@ public sealed class AgentNavigation {
             currentPathProgress = 0;
 
             if (currentPathIndex >= currentPath.Count - 1) {
-                return (start, DotRecastHelper.FromNavMeshSpace(currentPath[^1]));
+                return (start, navigation.NpcPosition(currentPath[^1]));
             }
 
             distance = RcVec3f.Distance(currentPath[currentPathIndex], currentPath[currentPathIndex + 1]);
@@ -506,7 +508,7 @@ public sealed class AgentNavigation {
         }
         RcVec3f end = RcVec3f.Lerp(currentPath[currentPathIndex], currentPath[currentPathIndex + 1], currentPathProgress);
 
-        return (start, DotRecastHelper.FromNavMeshSpace(end));
+        return (start, navigation.NpcPosition(end));
     }
 
     /// <summary>
@@ -546,7 +548,7 @@ public sealed class AgentNavigation {
             return npc.Origin;
         }
 
-        return DotRecastHelper.FromNavMeshSpace(randomPt);
+        return navigation.NpcPosition(randomPt);
     }
 
     public Vector3 FindRandomPointAround(Vector3 point, int maxDistance, Vector3 fallback) {
@@ -561,11 +563,11 @@ public sealed class AgentNavigation {
             return fallback;
         }
 
-        return DotRecastHelper.FromNavMeshSpace(randomPt);
+        return navigation.NpcPosition(randomPt);
     }
 
     public Vector3 FindRandomPointAround(Vector3 point, int maxDistance) {
-        return FindRandomPointAround(point, maxDistance, DotRecastHelper.FromNavMeshSpace(agent.npos));
+        return FindRandomPointAround(point, maxDistance, navigation.NpcPosition(agent.npos));
     }
 
     public bool PathTo(Vector3 goal) {
@@ -600,7 +602,7 @@ public sealed class AgentNavigation {
         if (endRef == 0) {
             return true;
         }
-        Vector3 onMesh = DotRecastHelper.FromNavMeshSpace(end);
+        Vector3 onMesh = navigation.NpcPosition(end);
         return new Vector2(onMesh.X - goal.X, onMesh.Y - goal.Y).Length() > OffMeshDistance;
     }
 
@@ -695,7 +697,7 @@ public sealed class AgentNavigation {
         }
 
         // get target in navmesh space
-        RcVec3f target = DotRecastHelper.ToNavMeshSpace(goal);
+        RcVec3f target = navigation.MeshPoint(goal);
 
         if (distance <= 0) {
             return false;
@@ -721,7 +723,7 @@ public sealed class AgentNavigation {
         }
 
         if (awayRef == 0) {
-            LogOffMesh(DotRecastHelper.FromNavMeshSpace(positionAway));
+            LogOffMesh(navigation.NpcPosition(positionAway));
             return false;
         }
 

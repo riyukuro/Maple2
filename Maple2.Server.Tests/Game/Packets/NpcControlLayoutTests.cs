@@ -156,9 +156,11 @@ public class NpcControlLayoutTests : NpcLayoutTestBase {
         Assert.That(npc.Navigation!.MoveStraight(DotRecastHelper.FromNavMeshSpace(new RcVec3f(1.5f, 0, 5)), NpcControlRules.PushDrop(push)), Is.True);
         SetState(npc, ActorState.Hit, NpcControlRules.Hit(7, 0, push, true));
         Entry entry = Read(NpcControlPacket.Control(npc), false)[0];
+        // The lower floor's navmesh lies at -100, off the block grid: the npc stands one under it (NpcGround).
         Vector3 landed = DotRecastHelper.FromNavMeshSpace(new RcVec3f(1.5f, -1, 5));
+        landed.Z = NpcGround.Stand(landed.Z, 0);
         Assert.Multiple(() => {
-            Assert.That(landed.Z, Is.EqualTo(-100).Within(1));
+            Assert.That(landed.Z, Is.EqualTo(-101).Within(0.01f));
             Assert.That(entry.Position[0], Is.EqualTo(landed.X).Within(1));
             Assert.That(entry.Position[1], Is.EqualTo(landed.Y).Within(1));
             Assert.That(entry.Position[2], Is.EqualTo(landed.Z).Within(1));

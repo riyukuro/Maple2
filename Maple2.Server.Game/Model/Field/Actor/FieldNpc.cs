@@ -191,7 +191,7 @@ public class FieldNpc : Actor<Npc> {
         for (int i = 0; i < count; i++) {
             Vector3 position = AiSummon.Position(Position, node.SummonPos, node.SummonPosOffset, node.SummonRadius, Random.Shared);
             if (Field.FindNearestPoly(position, out long nearestRef, out DotRecast.Core.Numerics.RcVec3f point) && nearestRef != 0) {
-                position = DotRecastHelper.FromNavMeshSpace(point);
+                position = Field.Navigation.NpcPosition(point);
             }
 
             FieldNpc? summon = Field.SpawnNpc(npc, position, AiSummon.Rotation(Rotation, node.SummonPos, node.SummonRot));

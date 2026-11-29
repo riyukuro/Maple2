@@ -54,8 +54,8 @@ public class BirthdayNpcTests : TriggerTestBase {
 
         // The npc rotation comes back to within float rounding.
         Assert.That(Field.Npcs.Values.Select(npc => (npc.Value.Metadata.Id, npc.Position, MathF.Round(npc.Rotation.Z))), Is.EquivalentTo(new[] {
-            (CakeId, new Vector3(300, 0, 0), 90f),
-            (DuckyId, new Vector3(-300, 0, 0), 30f),
+            (CakeId, new Vector3(300, 0, -1), 90f),
+            (DuckyId, new Vector3(-300, 0, -1), 30f),
         }));
     }
 

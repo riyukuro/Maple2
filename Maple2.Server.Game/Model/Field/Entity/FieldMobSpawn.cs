@@ -67,7 +67,7 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
 
     private Vector3? GroundAt(Vector3 point) {
         if (Field.FindNearestPoly(point, out long nearestRef, out RcVec3f position) && nearestRef != 0) {
-            return DotRecastHelper.FromNavMeshSpace(position);
+            return Field.Navigation.NpcPosition(position);
         }
         return null;
     }

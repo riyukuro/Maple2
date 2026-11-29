@@ -80,7 +80,7 @@ public class NpcRevivalTests : TriggerTestBase {
 
         FieldNpc friend = Field.Npcs.Values.Single(npc => npc.Value.Metadata.Id == FriendId);
         Assert.Multiple(() => {
-            Assert.That(friend.Position, Is.EqualTo(new Vector3(100, 200, 0)));
+            Assert.That(friend.Position, Is.EqualTo(new Vector3(100, 200, -1)));
             Assert.That(friend.Rotation, Is.EqualTo(mano.Rotation));
             Assert.That(Field.Scheduler.Count, Is.EqualTo(queued + 1));
         });

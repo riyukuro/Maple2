@@ -92,9 +92,9 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
         Action("""<action name="spawn_npc_range" range_ids="5,6" is_auto_targeting="0" score="300" />""");
 
         Assert.That(Field.Mobs.Values.Select(npc => (npc.Value.Metadata.Id, npc.SpawnPointId, npc.TriggerScore, npc.Position)),
-            Is.EqualTo(new[] { (MobId, 5, 300, new Vector3(300, 0, 0)), (MobId, 5, 300, new Vector3(300, 0, 0)) }));
+            Is.EqualTo(new[] { (MobId, 5, 300, new Vector3(300, 0, -1)), (MobId, 5, 300, new Vector3(300, 0, -1)) }));
         Assert.That(Field.Npcs.Values.Select(npc => (npc.Value.Metadata.Id, npc.SpawnPointId, npc.TriggerScore, npc.Position)),
-            Is.EqualTo(new[] { (FriendId, 6, 300, new Vector3(-300, 0, 0)) }));
+            Is.EqualTo(new[] { (FriendId, 6, 300, new Vector3(-300, 0, -1)) }));
         Assert.That(Sent(SendOp.FieldAddNpc), Has.Count.EqualTo(3));
     }
 
@@ -257,7 +257,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
         Action("""<action name="move_user_path" patrol_name="MS2PatrolData_101" />""");
         FieldNpc dummy = Field.Npcs.Values.Single();
         int dummyId = test.Session.Player.Value.Character.Gender is Gender.Female ? Constant.DummyNpcFemale : Constant.DummyNpcMale;
-        Assert.That((dummy.Value.Metadata.Id, dummy.Position, dummy.Patrol), Is.EqualTo((dummyId, new Vector3(100, 200, 0), patrol)));
+        Assert.That((dummy.Value.Metadata.Id, dummy.Position, dummy.Patrol), Is.EqualTo((dummyId, new Vector3(100, 200, -1), patrol)));
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.FollowNpc).Select(packet => BitConverter.ToInt32(packet, 2)),
             Is.EqualTo(new[] { dummy.ObjectId }));
@@ -280,7 +280,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
 
         Action("""<action name="patrol_condition_user" patrol_name="MS2PatrolData_01" patrol_index="1" additional_effect_id="73000005" />""");
         FieldNpc dummy = Field.Npcs.Values.Single();
-        Assert.That((dummy.Position, dummy.Patrol), Is.EqualTo((new Vector3(100, 200, 0), patrol)));
+        Assert.That((dummy.Position, dummy.Patrol), Is.EqualTo((new Vector3(100, 200, -1), patrol)));
         Assert.That(Sent(SendOp.FollowNpc).Select(reader => reader.ReadInt()), Is.EqualTo(new[] { dummy.ObjectId }));
     }
 
@@ -301,7 +301,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
 
         Action("""<action name="wedding_user_to_patrol" patrol_name="MS2PatrolData_101" entry_type="Groom" patrol_index="1" />""");
         FieldNpc dummy = Field.Npcs.Values.Single();
-        Assert.That((dummy.Position, dummy.Patrol), Is.EqualTo((new Vector3(100, 200, 0), patrol)));
+        Assert.That((dummy.Position, dummy.Patrol), Is.EqualTo((new Vector3(100, 200, -1), patrol)));
         Assert.That(Sent(SendOp.FollowNpc).Select(reader => reader.ReadInt()), Is.EqualTo(new[] { dummy.ObjectId }));
     }
 
@@ -382,7 +382,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
 
         Action("""<action name="move_npc_to_pos" pos="-3743,294,1651" rot="0,0,45" spawn_id="101" />""");
         Assert.That(Field.EnumerateNpcs().OrderBy(npc => npc.SpawnPointId).Select(npc => (npc.Position, MathF.Round(npc.Rotation.Z))),
-            Is.EqualTo(new[] { (new Vector3(-3743, 294, 1651), 45f), (new Vector3(-300, 0, 0), 90f) }));
+            Is.EqualTo(new[] { (new Vector3(-3743, 294, 1651), 45f), (new Vector3(-300, 0, -1), 90f) }));
 
         Action("""<action name="move_npc_to_pos" pos="-13, 288, 1951" rot="0,0,45" spawn_id="101" />""");
         Assert.That(Field.EnumerateNpcs().Single(npc => npc.SpawnPointId == 101).Position, Is.EqualTo(new Vector3(-13, 288, 1951)));
