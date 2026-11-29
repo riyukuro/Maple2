@@ -1093,6 +1093,7 @@ public partial class FieldManager : IField {
                     Vector3 forward = dstPortal.Transform.FrontAxis;
 
                     position += forward * offset;
+                    position = PortalRules.OutOfBox(position, dstPortal.Position, dstPortal.Rotation, dstPortal.Value.Dimension, dstPortal.Value.Offset);
                 }
                 session.Send(PortalPacket.MoveByPortal(session.Player, position, rotation));
                 session.Player.PortalInvincible();

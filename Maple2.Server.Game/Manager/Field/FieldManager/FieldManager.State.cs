@@ -152,6 +152,9 @@ public partial class FieldManager {
             if (portal.RandomRadius > 0) {
                 fieldPlayer.Position += new Vector3(Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), 0);
             }
+            if (portal.ActionType is PortalActionType.Touch) {
+                fieldPlayer.Position = PortalRules.OutOfBox(fieldPlayer.Position, portal.Position, portal.Rotation, portal.Dimension, portal.Offset);
+            }
             fieldPlayer.Rotation = portal.Rotation;
         }
 
