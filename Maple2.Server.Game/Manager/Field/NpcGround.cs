@@ -6,9 +6,9 @@ namespace Maple2.Server.Game.Manager.Field;
 
 // The height an npc stands at on the navmesh, in map units.
 //
-// Retail puts an npc on the floor one unit under the block top: the z of the npc sync blocks (NpcControl) is 149 mod 150
-// in 1,776,521 of 1,957,167 blocks in the KMS2 recordings and 4,645,173 of 5,129,281 in the GMS2 ones (148 in 4 %, a
-// top itself in 2 %). The client draws the npc at that z plus 4 and does not drop it onto the ground itself.
+// Retail puts an npc on the floor one unit under the block top: retail npc z (NpcControl) sits at 149 mod 150 in about
+// 91 % of blocks, KMS2 and GMS2 alike (148 in 4 %, a top itself in 2 %). The client draws the npc at that z plus 4 and
+// does not drop it onto the ground itself.
 //
 // The navmesh lies above the block tops it was built from: Recast rounds a top up to its height grid (CELL_SIZE, 5 map
 // units), so a top lands from 0 to 5 units up, by the map's grid offset and float error. Over the 1,197 navmeshes the
