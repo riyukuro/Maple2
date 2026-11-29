@@ -277,12 +277,12 @@ public class NpcAttackPointTests : TriggerTestBase {
 
     // A magic path that does not fly: each path sends its target packet, the overlap arrow's first one naming the
     // target the AI passed in (the record's target id, the packet's last record), and the cast turns to that target.
-    // The hit is still the range at the npc.
+    // The hit is still the range at the npc. The player stands on the floor, the npc one under it (NpcGround), so the
+    // cast's direction to the player rises 1 in 200.
     [Test]
     public void APathThatDoesNotFlySendsItsTargetAndKeepsTheRangeHit() {
         Paths(Path(0, 0), Path(0, 0));
-        // Level with the npc, which stands one under the floor (NpcGround).
-        Player.Position = new Vector3(0, 200, mob.Position.Z);
+        Player.Position = new Vector3(0, 200, 0);
         SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, Arrow = Wave });
         test.TakeSent();
 
@@ -291,7 +291,10 @@ public class NpcAttackPointTests : TriggerTestBase {
         List<byte[]> targets = TargetPackets(test.TakeSent());
         Assert.That(targets, Has.Count.EqualTo(2));
         Assert.That(BitConverter.ToInt32(targets[0], targets[0].Length - 6), Is.EqualTo(Player.ObjectId));
-        Assert.That(cast.Direction.Y, Is.EqualTo(1).Within(1e-5));
+        Vector3 up = Vector3.Normalize(Player.Position - mob.Position);
+        Assert.That(mob.Position.Z, Is.EqualTo(-NpcGround.Depth).Within(1e-5));
+        Assert.That(cast.Direction.Y, Is.EqualTo(up.Y).Within(1e-6));
+        Assert.That(cast.Direction.Z, Is.EqualTo(up.Z).Within(1e-6));
         Assert.That(Health, Is.EqualTo(9700));
     }
 

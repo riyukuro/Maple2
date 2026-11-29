@@ -82,14 +82,17 @@ public class NpcGroundTests : TriggerTestBase {
         Assert.That(NpcGround.Stand(meshZ, lift), Is.EqualTo(stand).Within(0.01f));
     }
 
-    // A spawn point on a block top stands one under it, even where the navmesh over it reads higher than a grid step
-    // (a poly over a step); a point off the block grid takes the navmesh's standing height; a point far from it keeps
-    // its own.
+    // A spawn point on a block top stands one under it, even where the navmesh over it reads well over a grid step
+    // higher (a poly over a step: +11 here); a point off the block grid takes the navmesh's standing height; a point
+    // far from it (a flier's, also on a block top, or one under another floor) keeps its own.
     [TestCase(900f, 899f, 899f)]
     [TestCase(900f, 901.16f, 899f)]
+    [TestCase(900f, 907f, 899f)]
+    [TestCase(900f, 910f, 899f)]
     [TestCase(902.5f, 897.5f, 897.5f)]
     [TestCase(1200f, 899f, 1200f)]
-    [TestCase(900f, 907f, 900f)]
+    [TestCase(1050f, 899f, 1050f)]
+    [TestCase(900f, 1049f, 900f)]
     public void SpawnStand_PutsABlockTopPointOneUnderIt(float spawnZ, float navStand, float stand) {
         Assert.That(NpcGround.SpawnStand(spawnZ, navStand), Is.EqualTo(stand).Within(0.01f));
     }
@@ -142,5 +145,52 @@ public class NpcGroundTests : TriggerTestBase {
         FieldNpc npc = Spawn(new Vector3(100, 200, 1200));
 
         Assert.That(npc.Position.Z, Is.EqualTo(1200).Within(0.01f));
+    }
+
+    // The sight window is taken from the npc's floor: an npc with a sight height up of 0 sees a player standing on the
+    // block top it stands one under (it saw the player 1 above it as out of its window before).
+    [Test]
+    public void SightHeightUpZero_SeesAPlayerOnItsOwnFloor() {
+        StartField(FloorAt(9.05f));
+        FieldNpc npc = Spawn(new Vector3(100, 200, 900));
+        test.Session.Player.Position = new Vector3(400, 200, 900);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position.Z, Is.EqualTo(899).Within(0.01f));
+            Assert.That(npc.BattleState.ShouldTargetActor(test.Session.Player, 1000 * 1000, 0, 0), Is.True, "same floor");
+            test.Session.Player.Position = new Vector3(400, 200, 1050);
+            Assert.That(npc.BattleState.ShouldTargetActor(test.Session.Player, 1000 * 1000, 0, 0), Is.False, "a block up");
+        });
+    }
+
+    // A pet summoned beside its owner on a block top stands where an npc spawned there would, one under the top, as does
+    // a pet that goes to its owner's spot on landing.
+    [Test]
+    public void APet_StandsOneUnderItsOwnersBlockTop() {
+        StartField(FloorAt(9.05f));
+        // A field pet (type 2), with the field pet AI.
+        test.RegisterPet(MobId, type: 2);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiStateTests.AiTable(new AiMetadata(Constant.PetFieldAiPath, [], [], [], [])));
+        ItemMetadata metadata = TestGameSession.Metadata(MobId, type: 11, slotMax: 1);
+        var item = new Item(metadata with { Property = metadata.Property with { PetId = MobId } });
+
+        FieldPet? pet = Field.SpawnPet(item, new Vector3(100, 200, 900), Vector3.Zero, player: test.Session.Player);
+        Assert.That(pet, Is.Not.Null);
+        try {
+            float summoned = pet!.Position.Z;
+            pet.AwaitOwnerLanding(new Vector3(100, 200, 1000), 0);
+            pet.OwnerLanded(new Vector3(300, 400, 900), 10);
+            pet.Update(Field.FieldTick);
+
+            Assert.Multiple(() => {
+                Assert.That(summoned, Is.EqualTo(899).Within(0.01f), "summoned");
+                Assert.That(pet.Position.X, Is.EqualTo(300).Within(0.01f));
+                Assert.That(pet.Position.Z, Is.EqualTo(899).Within(0.01f), "landed");
+                Assert.That(pet.Origin.Z, Is.EqualTo(899).Within(0.01f), "landed origin");
+            });
+        } finally {
+            pet!.Dispose();
+        }
     }
 }

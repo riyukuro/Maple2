@@ -2,6 +2,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Serilog;
 using static Maple2.Model.Metadata.AiMetadata;
@@ -169,15 +170,19 @@ public class BattleState {
 
     public bool ShouldTargetActor(IActor target, float radiusSquared, float heightUp, float heightDown, ref float currentBestMatch, List<(float, IActor)>? targetCandidates) {
         Vector3 position = actor.Position;
+        // The height window is taken from the npc's floor: it stands NpcGround.Depth under the block top a player on
+        // the same floor stands on (GitHub issue #26), so a sightHeightUp of 0 still sees that player.
+        float eye = position.Z + NpcGround.Depth;
 
         if (TargetNode is not null && TargetType == NodeTargetType.Near) {
             if (TargetNode.From == 0 && TargetNode.To == 0) {
                 position = TargetNode.Center;
+                eye = position.Z;
             }
         }
 
         float distanceSquared = (target.Position - position).LengthSquared();
-        float verticalOffset = target.Position.Z - position.Z;
+        float verticalOffset = target.Position.Z - eye;
 
         // A battle pet takes a target in its sight radius that it can get to, whatever the height step (FieldPet.Reaches,
         // chosen here): its height window (sightHeightDown 0 on every KR pet) hid the monsters by its owner below it on a
@@ -330,7 +335,7 @@ public class BattleState {
 
         if (target == keptPastNode) {
             Vector3 offset = target.Position - actor.Position;
-            return IsInRange(offset.LengthSquared(), offset.Z, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius,
+            return IsInRange(offset.LengthSquared(), offset.Z - NpcGround.Depth, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius,
                 actor.Value.Metadata.Distance.SightHeightUp, -actor.Value.Metadata.Distance.SightHeightDown);
         }
 

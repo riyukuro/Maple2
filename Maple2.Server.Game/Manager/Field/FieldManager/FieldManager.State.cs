@@ -310,6 +310,8 @@ public partial class FieldManager {
             return null;
         }
 
+        // A pet stands where a spawned npc would (NpcStand): one under the block top its owner stands on.
+        position = NpcStand(position);
         DtCrowdAgent agent = Navigation.AddAgent(npc, position);
 
         // We use GlobalId if there is an owner because players can move between maps.

@@ -76,7 +76,7 @@ public sealed class Navigation : IDisposable {
         RcNavMeshBuildSettings settings = DotRecastHelper.NavMeshBuildSettings;
         // use metadata speed instead of settings?
         DtCrowdAgentParams agentParams = CreateAgentParams(0.3f, 1.4f, settings.agentMaxAcceleration, settings.agentMaxSpeed);
-        return Crowd.AddAgent(DotRecastHelper.ToNavMeshSpace(origin), agentParams);
+        return Crowd.AddAgent(MeshPoint(origin), agentParams);
     }
 
     private DtCrowdAgentParams CreateAgentParams(float agentRadius, float agentHeight, float agentMaxAcceleration, float agentMaxSpeed) {

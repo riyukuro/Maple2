@@ -610,7 +610,8 @@ public class AiState {
     }
 
     private void ProcessNode(TeleportNode node) {
-        actor.Position = node.Pos;
+        // A teleport point on a block top stands one under it, as a spawn does (FieldManager.NpcStand).
+        actor.Position = actor.Field.NpcStand(node.Pos);
 
         if (node.FacePos == new Vector3(0, 0, 0)) {
             return;

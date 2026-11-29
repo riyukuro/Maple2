@@ -206,10 +206,12 @@ public sealed class FieldPet : FieldNpc {
             landing = null;
         }
         if (ground is { } spot && owner?.Field == Field) {
-            // As SpawnPet puts a pet: the agent on the navmesh near the spot, the pet at the spot itself.
-            Navigation?.UpdatePosition(spot);
-            Position = spot;
-            Origin = spot;
+            // As SpawnPet puts a pet: the agent on the navmesh near the spot, the pet where an npc spawned at the spot
+            // stands (FieldManager.NpcStand).
+            Vector3 stand = Field.NpcStand(spot);
+            Navigation?.UpdatePosition(stand);
+            Position = stand;
+            Origin = stand;
             SendControl = true;
         }
         // A battle pet whose target it reaches only through its owner's floor (Reaches) walks to the edge of its own
@@ -307,7 +309,7 @@ public sealed class FieldPet : FieldNpc {
 
     private void WarpTo(Vector3 position) {
         if (Navigation == null || !Navigation.UpdatePosition(position)) {
-            Position = position;
+            Position = Field.NpcStand(position);
         }
         SendControl = true;
         // KMS2 sends the owner ResponsePet 2 with the warp; the client plays the pet summon sound.

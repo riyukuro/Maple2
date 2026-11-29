@@ -33,16 +33,18 @@ public static class NpcGround {
         return floor - Depth;
     }
 
-    // The height an npc spawned at spawnZ stands at, over the standing height of the navmesh under it (Stand). A spawn
-    // point more than one grid step off that (a flier's) keeps its height. A point on a block top stands one under the
-    // top: the navmesh over a top can read more than a grid step higher where its poly spans a step (7 over the top
-    // 1800 at 2550, -2550 on 02000086). Any other point takes the navmesh's standing height.
+    // The height an npc spawned at spawnZ stands at, over the standing height of the navmesh under it (Stand). A point
+    // on a block top whose navmesh floor reads at it or up to a block higher stands one under the top: the navmesh over
+    // a top can read well over a grid step higher where its poly spans a step (7 over the top 1800 at 2550, -2550 on
+    // 02000086, up to 13 for walkers there). Any other point more than one grid step off the navmesh floor (a flier's,
+    // or one under another floor) keeps its height; the rest take the navmesh's standing height.
     public static float SpawnStand(float spawnZ, float navStand) {
-        if (MathF.Abs(navStand + Depth - spawnZ) > Cell) {
-            return spawnZ;
-        }
+        float rise = navStand + Depth - spawnZ;
         float above = AboveTop(spawnZ);
-        return MathF.Abs(above) <= Slack ? spawnZ - above - Depth : navStand;
+        if (MathF.Abs(above) <= Slack && rise >= -Slack && rise < Constant.BlockSize) {
+            return spawnZ - above - Depth;
+        }
+        return MathF.Abs(rise) > Cell ? spawnZ : navStand;
     }
 
     // The navmesh height under a standing height, for a query point (the query takes the nearest poly).

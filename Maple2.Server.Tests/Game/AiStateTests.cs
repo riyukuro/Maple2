@@ -1028,7 +1028,8 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Stun));
     }
 
-    // teleport node: the npc stands at the node's position and faces facePos (none given: facing unchanged).
+    // teleport node: the npc stands at the node's position and faces facePos (none given: facing unchanged). A position
+    // on a block top (the floor here) stands one under it, as a spawn there does (NpcGround).
     [Test]
     public void TeleportNode_MovesTheNpc_AndFacesThePoint() {
         Spawn([new TeleportNode("teleport", [], new Vector3(200, 300, 0), 100, new Vector3(200, 900, 0), 0, 0, 0, false)]);
@@ -1036,7 +1037,7 @@ public class AiStateTests : TriggerTestBase {
         npc.AiState.Update(Field.FieldTick);
 
         Assert.Multiple(() => {
-            Assert.That(npc.Position, Is.EqualTo(new Vector3(200, 300, 0)));
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(200, 300, -NpcGround.Depth)));
             Assert.That(npc.Transform.FrontAxis.Y, Is.GreaterThan(0.99f));
         });
     }
@@ -1049,7 +1050,7 @@ public class AiStateTests : TriggerTestBase {
         npc.AiState.Update(Field.FieldTick);
 
         Assert.Multiple(() => {
-            Assert.That(npc.Position, Is.EqualTo(new Vector3(200, 300, 0)));
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(200, 300, -NpcGround.Depth)));
             Assert.That(npc.Transform.FrontAxis, Is.EqualTo(before));
         });
     }
