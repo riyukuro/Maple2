@@ -3,6 +3,7 @@ using DotRecast.Core;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Detour.Crowd;
+using Maple2.Model.Game.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.DotRecast;
 using Maple2.Tools.Extensions;
@@ -267,7 +268,10 @@ public sealed class AgentNavigation {
     // (FloorPastLedge) is where the npc lands, and the move goes on from there for the rest of its length. A move
     // that ends within the gap ends on that floor's near side. No such floor (a wall, or too far down) ends the
     // move at the edge. False only as StraightMove is.
-    public static bool LedgeMove(DtNavMeshQuery query, IDtQueryFilter filter, RcVec3f from, RcVec3f to, float maxDrop, out RcVec3f end) {
+    // With the map's collision, a floor past the ledge that has a wall between it and the edge (a railing or a thin
+    // wall, WallBetween) is not stepped down to: the move ends at the edge.
+    public static bool LedgeMove(DtNavMeshQuery query, IDtQueryFilter filter, RcVec3f from, RcVec3f to, float maxDrop, out RcVec3f end,
+            FieldCollision? collision = null) {
         if (!StraightMove(query, filter, from, to, out end)) {
             return false;
         }
@@ -275,7 +279,8 @@ public sealed class AgentNavigation {
             float restX = to.X - end.X;
             float restZ = to.Z - end.Z;
             float rest = MathF.Sqrt(restX * restX + restZ * restZ);
-            if (rest < 0.01f || !FloorPastLedge(query, filter, end, restX / rest, restZ / rest, maxDrop, out long floorRef, out RcVec3f floor)) {
+            if (rest < 0.01f || !FloorPastLedge(query, filter, end, restX / rest, restZ / rest, maxDrop, out long floorRef, out RcVec3f floor)
+                || WallBetween(collision, end, floor)) {
                 return true;
             }
             float done = MathF.Sqrt((floor.X - end.X) * (floor.X - end.X) + (floor.Z - end.Z) * (floor.Z - end.Z));
@@ -293,6 +298,26 @@ public sealed class AgentNavigation {
             end = next;
         }
         return true;
+    }
+
+    // The height over an npc's floor up to which a rise is stepped onto and not a wall (the navmesh's agentMaxClimb),
+    // the body height above it, and the half width of the line tested, in map units. The navmesh keeps the agent
+    // radius from walls already, so the line is thin.
+    public const float WALL_STEP = 70f;
+    public const float WALL_BODY = 140f;
+    public const float WALL_RADIUS = 1f;
+    // The agent radius the navmesh was eroded by (0.3), in map units.
+    private const float AGENT_RADIUS = 30f;
+
+    // Whether the map's collision has a wall across the way from a ledge's edge to the floor past it (both navmesh
+    // points), at the edge's height.
+    private static bool WallBetween(FieldCollision? collision, RcVec3f edge, RcVec3f floor) {
+        if (collision == null) {
+            return false;
+        }
+        Vector3 from = DotRecastHelper.FromNavMeshSpace(edge);
+        Vector3 to = DotRecastHelper.FromNavMeshSpace(floor) with { Z = from.Z };
+        return collision.Blocked(from, to, WALL_RADIUS, WALL_BODY, WALL_STEP, out _);
     }
 
     // The floor past an edge along (dirX, dirZ): of the polys more than LEDGE_MIN_DROP and at most maxDrop below the
@@ -434,16 +459,43 @@ public sealed class AgentNavigation {
     // Moves the npc in a straight line over the navmesh towards the position and stops it at the first wall or
     // ledge (StraightMove); with a maxDrop (map units) it steps down a ledge whose floor is at most that far below
     // (LedgeMove). False when it could not move at all.
+    // With the map's collision the move never ends inside a solid the navmesh runs through: it ends short of where
+    // the body first meets that solid, or does not move at all (InSolid).
     public bool MoveStraight(Vector3 position, float maxDrop = 0) {
         float scale = DotRecastHelper.MapRotation.GetRightAxis().Length();
-        if (!LedgeMove(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(npc.Position),
-                navigation.MeshPoint(position), maxDrop * scale, out RcVec3f end)) {
+        DtNavMeshQuery query = crowd.GetNavMeshQuery();
+        IDtQueryFilter filter = crowd.GetFilter(0);
+        RcVec3f from = navigation.MeshPoint(npc.Position);
+        if (!LedgeMove(query, filter, from, navigation.MeshPoint(position), maxDrop * scale, out RcVec3f end, navigation.Collision)) {
             return false;
         }
 
+        Vector3 stand = navigation.NpcPosition(end);
+        if (InSolid(stand)) {
+            Vector3 start = npc.Position;
+            if (!navigation.Collision!.Blocked(start, stand, WALL_RADIUS, WALL_BODY, WALL_STEP, out float fraction)
+                || !StraightMove(query, filter, from, navigation.MeshPoint(Vector3.Lerp(start, stand, ShortOf(start, stand, fraction))), out end)
+                || InSolid(stand = navigation.NpcPosition(end))) {
+                return false;
+            }
+        }
+
         agent.npos = end;
-        npc.Position = navigation.NpcPosition(end);
+        npc.Position = stand;
         return true;
+    }
+
+    // Whether an npc standing at the position has its body inside a solid of the map's collision (a pillar or a wall
+    // the navmesh runs through), tested a step over its floor.
+    private bool InSolid(Vector3 stand) {
+        return navigation.Collision?.Inside(stand with { Z = stand.Z + NpcGround.Depth + 0.5f * WALL_STEP }) == true;
+    }
+
+    // The fraction of a move from start to end that stops the agent radius short of where its line first meets a
+    // solid at the given fraction.
+    private static float ShortOf(Vector3 start, Vector3 end, float fraction) {
+        float length = Vector2.Distance(new Vector2(start.X, start.Y), new Vector2(end.X, end.Y));
+        return length < 1e-3f ? 0 : Math.Max(0, fraction - AGENT_RADIUS / length);
     }
 
     // Puts the npc on the navmesh at its position. Off the mesh it stays where it is.
@@ -548,7 +600,8 @@ public sealed class AgentNavigation {
             return npc.Origin;
         }
 
-        return navigation.NpcPosition(randomPt);
+        Vector3 point = navigation.NpcPosition(randomPt);
+        return InSolid(point) ? npc.Origin : point;
     }
 
     public Vector3 FindRandomPointAround(Vector3 point, int maxDistance, Vector3 fallback) {
@@ -563,7 +616,8 @@ public sealed class AgentNavigation {
             return fallback;
         }
 
-        return navigation.NpcPosition(randomPt);
+        Vector3 found = navigation.NpcPosition(randomPt);
+        return InSolid(found) ? fallback : found;
     }
 
     public Vector3 FindRandomPointAround(Vector3 point, int maxDistance) {

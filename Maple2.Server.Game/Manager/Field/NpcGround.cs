@@ -25,6 +25,25 @@ public static class NpcGround {
     // Float error allowed when a height is matched to a block top.
     private const float Slack = 0.5f;
 
+    // The window over and under a navmesh height in which the map's collision floor under it is looked for. The
+    // navmesh lies 0 to 13 over the floor (a poly spanning a step reads its height across the step), and up to a climb
+    // (agentMaxClimb 70) under the top of a step the npc has just stepped onto; a floor more than half a block above
+    // a navmesh point would leave no room for the agent there.
+    public const float MeshReachUp = 75;
+    public const float MeshReachDown = 90;
+
+    // How far over and under a spawn, teleport or landing point its floor is looked for: half a cube up, as the
+    // ingest places spawn points (SpawnGround), and down to the same depth.
+    public const float SpawnReachUp = 75;
+    public const float SpawnReachDown = 1500;
+
+    // The height an npc placed at z stands at over the collision floor under it: one under the floor, lifting a point
+    // that is inside the solid under that floor; a point more than one grid step over it (a flier) keeps its height.
+    public static float FloorStand(float z, float floor) {
+        float stand = floor - Depth;
+        return z - stand > Cell ? z : stand;
+    }
+
     // The height an npc stands at over a navmesh height: a height at most one grid step above a block top is that top
     // (the floors); any other height (slopes, props, tops off the block grid) drops by the map's lift.
     public static float Stand(float meshZ, float lift) {

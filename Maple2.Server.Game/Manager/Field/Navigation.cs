@@ -5,6 +5,7 @@ using DotRecast.Detour.Crowd;
 using DotRecast.Detour.Io;
 using DotRecast.Recast.Toolset;
 using DotRecast.Recast.Toolset.Builder;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.DotRecast;
@@ -61,9 +62,17 @@ public sealed class Navigation : IDisposable {
     private float? lift;
     public float Lift => lift ??= NpcGround.Lift(navMesh);
 
-    // Where an npc stands on the navmesh point (NpcGround.Stand).
+    // The map's world collision (blocks, boxes, mesh floors and walls), shared by every field of the map; null or empty
+    // when the map data has none, and heights then come from the navmesh alone.
+    public FieldCollision? Collision { get; set; }
+
+    // Where an npc stands on the navmesh point: one under the floor below it (NpcGround.MeshFloor), else, with no
+    // collision there, the height guessed back from the navmesh (NpcGround.Stand).
     public Vector3 NpcPosition(RcVec3f point) {
         Vector3 position = DotRecastHelper.FromNavMeshSpace(point);
+        if (Collision?.GroundAt(position.X, position.Y, position.Z, NpcGround.MeshReachUp, NpcGround.MeshReachDown) is float floor) {
+            return position with { Z = floor - NpcGround.Depth };
+        }
         return position with { Z = NpcGround.Stand(position.Z, Lift) };
     }
 

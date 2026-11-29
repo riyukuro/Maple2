@@ -262,8 +262,12 @@ public partial class FieldManager {
         return fieldNpc;
     }
 
-    // Where an npc spawned at the position stands (NpcGround.SpawnStand over the navmesh under it).
+    // Where an npc spawned at the position stands: over the map's collision floor under it (NpcGround.FloorStand),
+    // else, with no collision there, NpcGround.SpawnStand over the navmesh under it.
     public Vector3 NpcStand(Vector3 position) {
+        if (Navigation.Collision?.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.SpawnReachDown) is float floor) {
+            return position with { Z = NpcGround.FloorStand(position.Z, floor) };
+        }
         if (!FindNearestPoly(position, out long polyRef, out RcVec3f point) || polyRef == 0) {
             return position;
         }
