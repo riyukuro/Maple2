@@ -14,12 +14,7 @@ public class FieldCollisionTests {
     // A block floor (top 900) with a row of eight pillars and two floor triangles: ten shapes, so the tree has inner
     // nodes and more than one leaf.
     private static FieldCollision Sample() {
-        var cells = new List<(int, int, int)>();
-        for (int x = -4; x <= 4; x++) {
-            for (int y = -4; y <= 4; y++) {
-                cells.Add((x, y, 5));
-            }
-        }
+        List<(int, int, int)> cells = Floor();
         var boxes = new List<FieldCollision.Box>();
         for (int i = 0; i < 8; i++) {
             boxes.Add(Box(new Vector3(-500 + 120 * i, -20, 900), new Vector3(-460 + 120 * i, 20, 960 + 10 * i)));
@@ -29,6 +24,17 @@ public class FieldCollisionTests {
             new(new Vector3(-100, 300, 900), new Vector3(100, 500, 930), new Vector3(-100, 500, 900)),
         ];
         return new FieldCollision(cells, boxes, triangles, [Box(new Vector3(400, 400, 900), new Vector3(500, 500, 950))]);
+    }
+
+    // Block cells with their top at 900 over x and y from -675 to 675.
+    private static List<(int, int, int)> Floor() {
+        var cells = new List<(int, int, int)>();
+        for (int x = -4; x <= 4; x++) {
+            for (int y = -4; y <= 4; y++) {
+                cells.Add((x, y, 5));
+            }
+        }
+        return cells;
     }
 
     internal static FieldCollision.Box Box(Vector3 min, Vector3 max) {
@@ -139,6 +145,52 @@ public class FieldCollisionTests {
         }
 
         Assert.Throws<InvalidDataException>(() => Read(blob));
+    }
+
+    // A box turned 45 degrees about z (half 100 by 100, z 900 to 1050, centred at x 450) over the block floor: a point
+    // inside the turned square but past its unturned half width stands on it and is inside it, a point inside its
+    // bounds but outside the square is not, and a body moving along x meets its corner, not its bounds.
+    [Test]
+    public void ATurnedBox_IsQueriedInItsOwnAxes() {
+        float c = MathF.Sqrt(0.5f);
+        var turned = new FieldCollision.Box(new Vector3(450, 0, 975), new Vector3(c, c, 0), new Vector3(-c, c, 0), Vector3.UnitZ, new Vector3(100, 100, 75));
+        var collision = new FieldCollision(Floor(), [turned], []);
+
+        bool hit = collision.Blocked(new Vector3(200, 0, 900), new Vector3(700, 0, 900), 1, 140, 70, out float fraction);
+        bool beside = collision.Blocked(new Vector3(200, 150, 900), new Vector3(700, 150, 900), 1, 140, 70, out _);
+
+        Assert.Multiple(() => {
+            Assert.That(collision.GroundAt(570, 0, 1100, 75, 300), Is.EqualTo(1050).Within(0.01f), "inside the square");
+            Assert.That(collision.GroundAt(550, 100, 1100, 75, 300), Is.EqualTo(900), "in its bounds, outside the square");
+            Assert.That(collision.Inside(new Vector3(570, 0, 975)), Is.True);
+            Assert.That(collision.Inside(new Vector3(550, 100, 975)), Is.False);
+            Assert.That(hit, Is.True);
+            // The corner (x 450 - 100 * sqrt 2), less the body's half width along the turned axes.
+            Assert.That(200 + 500 * fraction, Is.EqualTo(450 - 101.41f * MathF.Sqrt(2)).Within(0.5f));
+            Assert.That(beside, Is.False, "past the corner at y 150, inside the bounds");
+        });
+    }
+
+    // A body moving along the row of pillars (more shapes than one leaf holds) is stopped by the first pillar it meets
+    // from either end, and each pillar is a floor and an inside of its own.
+    [Test]
+    public void ARowOfPillars_TheBodyMeetsTheNearestFromEitherEnd() {
+        FieldCollision collision = Sample();
+
+        bool east = collision.Blocked(new Vector3(-600, 0, 901), new Vector3(600, 0, 901), 1, 140, 10, out float fromWest);
+        bool west = collision.Blocked(new Vector3(600, 0, 901), new Vector3(-600, 0, 901), 1, 140, 10, out float fromEast);
+
+        Assert.Multiple(() => {
+            Assert.That(collision.NodeCount, Is.GreaterThanOrEqualTo(3));
+            Assert.That(east && west, Is.True);
+            Assert.That(-600 + 1200 * fromWest, Is.EqualTo(-501).Within(0.01f), "first pillar's west face");
+            Assert.That(600 - 1200 * fromEast, Is.EqualTo(381).Within(0.01f), "last pillar's east face");
+            for (int i = 0; i < 8; i++) {
+                Assert.That(collision.GroundAt(-480 + 120 * i, 0, 1000, 75, 200), Is.EqualTo(960 + 10 * i), $"pillar {i}");
+                Assert.That(collision.Inside(new Vector3(-480 + 120 * i, 0, 930)), Is.True, $"pillar {i}");
+                Assert.That(collision.Inside(new Vector3(-420 + 120 * i, 0, 930)), Is.False, $"between pillars {i}");
+            }
+        });
     }
 
     // The empty collision a map without colliders gets reads back.

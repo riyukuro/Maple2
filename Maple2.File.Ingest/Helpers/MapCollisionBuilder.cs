@@ -50,7 +50,7 @@ public sealed class MapCollisionBuilder {
     private readonly List<FieldCollision.Triangle> triangles = [];
     private readonly Census? census;
 
-    private MapCollisionBuilder(Census? census) {
+    internal MapCollisionBuilder(Census? census = null) {
         this.census = census;
     }
 
@@ -64,8 +64,12 @@ public sealed class MapCollisionBuilder {
             Matrix4x4 transformation = MapColliders.EntityTransform(placeable, transform);
             builder.Add(entity, placeable, transformation);
         }
-        census?.Add("cells", builder.cells.Count);
-        return new FieldCollision(builder.cells, builder.boxes, builder.triangles, builder.floorBoxes);
+        return builder.ToCollision();
+    }
+
+    internal FieldCollision ToCollision() {
+        census?.Add("cells", cells.Count);
+        return new FieldCollision(cells, boxes, triangles, floorBoxes);
     }
 
     private void Add(IMapEntity entity, IPlaceable placeable, Matrix4x4 transformation) {
@@ -80,13 +84,13 @@ public sealed class MapCollisionBuilder {
                 census?.Add("fluid-mesh");
                 return;
             case FieldBoxColliderEntity { IsWhiteBox: true } whitebox:
-                AddBox("whitebox", tok + disabled, floorOnly, placeable, transformation, -0.5f * whitebox.Size, 0.5f * whitebox.Size);
+                AddBox("whitebox", tok + disabled, floorOnly, placeable.Rotation, transformation, -0.5f * whitebox.Size, 0.5f * whitebox.Size);
                 return;
             case FieldBoxColliderEntity generated: {
                 Matrix4x4 standing = Matrix4x4.CreateRotationZ(placeable.Rotation.Z * MathF.PI / 180f)
                                      * Matrix4x4.CreateTranslation(placeable.Position);
                 Vector3 half = 0.5f * generated.Size;
-                AddBox("generated", tok + disabled, floorOnly, placeable, standing, new Vector3(-half.X, -half.Y, 0), new Vector3(half.X, half.Y, generated.Size.Z));
+                AddBox("generated", tok + disabled, floorOnly, placeable.Rotation, standing, new Vector3(-half.X, -half.Y, 0), new Vector3(half.X, half.Y, generated.Size.Z));
                 return;
             }
             case FieldMeshColliderEntity mesh:
@@ -95,7 +99,7 @@ public sealed class MapCollisionBuilder {
                     return;
                 }
                 if (BoxShaped(model.Triangles, model.Bounds)) {
-                    AddBox("meshbox", tok + disabled, floorOnly, placeable, transformation, model.Bounds.Min, model.Bounds.Max);
+                    AddBox("meshbox", tok + disabled, floorOnly, placeable.Rotation, transformation, model.Bounds.Min, model.Bounds.Max);
                     return;
                 }
                 AddMesh(tok + disabled, floorOnly, mesh.MeshLlid, model.Triangles, transformation);
@@ -108,7 +112,8 @@ public sealed class MapCollisionBuilder {
         }
     }
 
-    private void AddBox(string source, string tag, bool floorOnly, IPlaceable placeable, Matrix4x4 toWorld, Vector3 min, Vector3 max) {
+    // rotation is the entity's, for the census only.
+    internal void AddBox(string source, string tag, bool floorOnly, Vector3 rotation, Matrix4x4 toWorld, Vector3 min, Vector3 max) {
         Vector3 axisX = Vector3.TransformNormal(Vector3.UnitX, toWorld);
         Vector3 axisY = Vector3.TransformNormal(Vector3.UnitY, toWorld);
         Vector3 axisZ = Vector3.TransformNormal(Vector3.UnitZ, toWorld);
@@ -167,11 +172,11 @@ public sealed class MapCollisionBuilder {
         census?.Add($"{kind}|{source}|{tag}");
         census?.Add($"{kind}|size {Round(size.X)}x{Round(size.Y)}x{Round(size.Z)}");
         if (turned) {
-            census?.Add($"{kind}|rot {Round(placeable.Rotation.X)},{Round(placeable.Rotation.Y)},{Round(placeable.Rotation.Z)}");
+            census?.Add($"{kind}|rot {Round(rotation.X)},{Round(rotation.Y)},{Round(rotation.Z)}");
         }
     }
 
-    private void AddMesh(string tag, bool floorOnly, uint llid, Vector3[] model, Matrix4x4 toWorld) {
+    internal void AddMesh(string tag, bool floorOnly, uint llid, Vector3[] model, Matrix4x4 toWorld) {
         int up = 0, walls = 0, sloped = 0;
         var levels = new HashSet<int>();
         for (int i = 0; i + 2 < model.Length; i += 3) {
@@ -211,7 +216,7 @@ public sealed class MapCollisionBuilder {
     }
 
     // A mesh whose triangles all lie on faces of its bounds and that has a whole top face: a box cooked as a mesh.
-    private static bool BoxShaped(Vector3[] model, BoundingBox3 bounds) {
+    internal static bool BoxShaped(Vector3[] model, BoundingBox3 bounds) {
         Vector3 size = bounds.Max - bounds.Min;
         float epsilon = 0.01f * MathF.Max(size.X, MathF.Max(size.Y, size.Z)) + 1e-3f;
         float topArea = 0;

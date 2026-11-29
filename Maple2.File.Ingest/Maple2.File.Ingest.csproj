@@ -32,6 +32,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Maple2.Server.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
       <None Update="Utils/ai_translate.csv">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>

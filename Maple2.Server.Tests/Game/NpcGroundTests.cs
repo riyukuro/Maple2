@@ -341,6 +341,29 @@ public class NpcGroundTests : TriggerTestBase {
         });
     }
 
+    // The same push with the railing made of mesh triangles (an upright wall at x 68, up to 1040) and not a box also
+    // ends at the edge.
+    [Test]
+    public void APushOffALedgeIntoAMeshRailing_StopsAtTheEdge() {
+        var a = new Vector3(68, -2000, 900);
+        var b = new Vector3(68, 2000, 900);
+        var c = new Vector3(68, 2000, 1040);
+        var d = new Vector3(68, -2000, 1040);
+        Navigation navigation = WithCollision(Quads((-2000, 40, 9.05f, 9.05f), (110, 2000, 7.55f, 7.55f)),
+            Cells(-14, 0, -14, 14, 5).Concat(Cells(1, 14, -14, 14, 4)),
+            triangles: [new FieldCollision.Triangle(a, b, c), new FieldCollision.Triangle(a, c, d)]);
+        StartField(navigation);
+        FieldNpc npc = Spawn(new Vector3(-100, 0, 899));
+
+        Assert.That(npc.Navigation!.MoveStraight(new Vector3(400, 0, 899), 150), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(navigation.Collision!.Blocked(new Vector3(40, 0, 900), new Vector3(110, 0, 900), 1, 140, 70, out _), Is.True, "wall");
+            Assert.That(npc.Position.X, Is.LessThanOrEqualTo(41));
+            Assert.That(npc.Position.Z, Is.EqualTo(899).Within(0.01f));
+        });
+    }
+
     // Queries far outside the map or with NaN coordinates find nothing and do not throw: the grid cell of such a point
     // overflowed the int cast before.
     [Test]
