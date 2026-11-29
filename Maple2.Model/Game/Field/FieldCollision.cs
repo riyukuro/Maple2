@@ -567,6 +567,43 @@ public sealed class FieldCollision {
         if (solidBoxes < 0 || solidBoxes > boxes.Length) {
             throw new InvalidDataException($"Collision solid boxes {solidBoxes} of {boxes.Length}");
         }
+        CheckRanges();
+    }
+
+    // Every index a query follows, checked once at load so a bad blob fails here and not in a field tick: the column
+    // span ranges, each ref's triangle or box, each leaf's refs, and each inner node's children (after it, so the tree
+    // has no cycle, and shallow enough for the traversal stack).
+    private void CheckRanges() {
+        if (width < 0 || height < 0 || spans.Length % 2 != 0 || columnStart[0] != 0 || columnStart[^1] != spans.Length / 2) {
+            throw new InvalidDataException($"Collision columns of a {width} x {height} grid do not cover its {spans.Length / 2} spans");
+        }
+        for (int column = 0; column < columnStart.Length - 1; column++) {
+            if (columnStart[column] > columnStart[column + 1]) {
+                throw new InvalidDataException($"Collision column {column} starts after the next one");
+            }
+        }
+        foreach (int r in refs) {
+            if (r >= 0 ? r >= triangles.Length : ~r >= boxes.Length) {
+                throw new InvalidDataException($"Collision ref {r} past {triangles.Length} triangles and {boxes.Length} boxes");
+            }
+        }
+        if (nodes.Length == 0) {
+            return;
+        }
+        var level = new int[nodes.Length];
+        for (int i = 0; i < nodes.Length; i++) {
+            Node node = nodes[i];
+            bool inner = node.Count == 0;
+            bool inRange = inner
+                ? node.Start > i && node.Start < nodes.Length - 1 && level[i] <= StackSize - 2
+                : node.Count > 0 && node.Start >= 0 && node.Start <= refs.Length - node.Count;
+            if (!inRange) {
+                throw new InvalidDataException($"Collision node {i} (start {node.Start}, count {node.Count}) out of range");
+            }
+            if (inner) {
+                level[node.Start] = level[node.Start + 1] = level[i] + 1;
+            }
+        }
     }
 
     private static void WriteArray<T>(IByteWriter writer, T[] array) where T : unmanaged {
