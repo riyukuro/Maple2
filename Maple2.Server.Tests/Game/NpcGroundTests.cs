@@ -82,6 +82,18 @@ public class NpcGroundTests : TriggerTestBase {
         Assert.That(NpcGround.Stand(meshZ, lift), Is.EqualTo(stand).Within(0.01f));
     }
 
+    // A spawn point on a block top stands one under it, even where the navmesh over it reads higher than a grid step
+    // (a poly over a step); a point off the block grid takes the navmesh's standing height; a point far from it keeps
+    // its own.
+    [TestCase(900f, 899f, 899f)]
+    [TestCase(900f, 901.16f, 899f)]
+    [TestCase(902.5f, 897.5f, 897.5f)]
+    [TestCase(1200f, 899f, 1200f)]
+    [TestCase(900f, 907f, 900f)]
+    public void SpawnStand_PutsABlockTopPointOneUnderIt(float spawnZ, float navStand, float stand) {
+        Assert.That(NpcGround.SpawnStand(spawnZ, navStand), Is.EqualTo(stand).Within(0.01f));
+    }
+
     // A query point from a standing height lies on the navmesh again.
     [Test]
     public void MeshHeight_UndoesTheStandOffAGridTop() {

@@ -33,6 +33,18 @@ public static class NpcGround {
         return floor - Depth;
     }
 
+    // The height an npc spawned at spawnZ stands at, over the standing height of the navmesh under it (Stand). A spawn
+    // point more than one grid step off that (a flier's) keeps its height. A point on a block top stands one under the
+    // top: the navmesh over a top can read more than a grid step higher where its poly spans a step (7 over the top
+    // 1800 at 2550, -2550 on 02000086). Any other point takes the navmesh's standing height.
+    public static float SpawnStand(float spawnZ, float navStand) {
+        if (MathF.Abs(navStand + Depth - spawnZ) > Cell) {
+            return spawnZ;
+        }
+        float above = AboveTop(spawnZ);
+        return MathF.Abs(above) <= Slack ? spawnZ - above - Depth : navStand;
+    }
+
     // The navmesh height under a standing height, for a query point (the query takes the nearest poly).
     public static float MeshHeight(float standZ, float lift) {
         return standZ + Depth + lift;

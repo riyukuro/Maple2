@@ -262,14 +262,12 @@ public partial class FieldManager {
         return fieldNpc;
     }
 
-    // An npc spawned on the floor stands where a walking one does (NpcGround): a spawn point on the floor is the block
-    // top, the npc one unit under it. A spawn more than a grid step above the floor (a flier's point) keeps its height.
+    // Where an npc spawned at the position stands (NpcGround.SpawnStand over the navmesh under it).
     public Vector3 NpcStand(Vector3 position) {
         if (!FindNearestPoly(position, out long polyRef, out RcVec3f point) || polyRef == 0) {
             return position;
         }
-        float stand = Navigation.NpcPosition(point).Z;
-        return MathF.Abs(stand + NpcGround.Depth - position.Z) <= NpcGround.Cell ? position with { Z = stand } : position;
+        return position with { Z = NpcGround.SpawnStand(position.Z, Navigation.NpcPosition(point).Z) };
     }
 
     // NPCs spawned by a GM (create window 0x24, `npc` command). The field holds GmCreateRules.MaxNpcPerField
