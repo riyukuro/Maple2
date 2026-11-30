@@ -9,7 +9,7 @@ namespace Maple2.Server.Tests.Game;
 // When an npc's control block goes out. Out of battle an npc is sent about every 0.4 s, in battle (and while
 // spawning or casting) about every 0.2 s, while a player talks to it about every 0.1 s. A block goes out at once
 // when the npc starts or stops moving, turns or changes speed while moving, is moved off the line the client draws
-// (knockback, warp), or starts a skill. The client draws an npc on a straight line from the last block
+// (knockback, warp), changes state (stun, hit end, spawn end), or starts a skill. The client draws an npc on a straight line from the last block
 // (position + velocity * time), so anything else can wait for the next periodic block. In an AI jump the client flies
 // the arc itself, so only the period applies until the npc lands.
 public class NpcControlCadenceTests {
@@ -42,7 +42,7 @@ public class NpcControlCadenceTests {
             bool due = Cadence.Due(frame);
             if (due) {
                 Sends.Add(Tick);
-                Cadence.Sent(Tick, Position, Velocity, Skill);
+                Cadence.Sent(Tick, Position, Velocity, Skill, State);
                 sentPosition = Position;
                 sentVelocity = Velocity;
                 sentTick = Tick;
@@ -215,16 +215,31 @@ public class NpcControlCadenceTests {
     }
 
     [Test]
-    public void StandingStill_TurnStateOrBattleChange_WaitsForThePeriod() {
+    public void StandingStill_TurnOrBattleChange_WaitsForThePeriod() {
         var npc = new SimNpc();
         npc.Step();
         npc.Step();
         npc.Facing = Vector3.UnitY;
         Assert.That(npc.Step(), Is.False, "turn on the spot");
-        npc.State = ActorState.Emotion;
-        Assert.That(npc.Step(), Is.False, "state");
         npc.InBattle = true;
         Assert.That(npc.Step(), Is.False, "battle on");
+    }
+
+    // A stun on a standing npc changes neither its velocity nor its position, nor (with no hit reaction) does it send
+    // a hit entry: only the state tells the client.
+    [TestCase(ActorState.Idle, ActorState.Stun)]
+    [TestCase(ActorState.Stun, ActorState.Idle)]
+    [TestCase(ActorState.Hit, ActorState.Idle)]
+    [TestCase(ActorState.Regen, ActorState.Idle)]
+    [TestCase(ActorState.Idle, ActorState.SummonRevive)]
+    [TestCase(ActorState.Idle, ActorState.Emotion)]
+    public void StandingStill_StateChange_SentOnTheTick(ActorState from, ActorState to) {
+        var npc = new SimNpc { State = from, InBattle = true };
+        npc.Hold(1);
+        npc.Step();
+        npc.State = to;
+        Assert.That(npc.Step(), Is.True);
+        Assert.That(npc.Step(), Is.False, "once");
     }
 
     [Test]

@@ -24,11 +24,11 @@ public readonly record struct NpcControlFrame(
 /// so a block is needed when that line goes wrong, and otherwise only now and then:
 /// <list type="bullet">
 /// <item>at once when the npc starts or stops moving, turns or changes speed while moving, is moved off the drawn
-/// line (knockback, warp, a stuck walk), or starts a skill or skill motion;</item>
+/// line (knockback, warp, a stuck walk), changes state (stun, hit end, spawn end), or starts a skill or skill motion;</item>
 /// <item>else every <see cref="TalkIntervalMs"/> while a player talks to it, every <see cref="BattleIntervalMs"/>
 /// in battle, while spawning and while casting, and every <see cref="IdleIntervalMs"/> otherwise.</item>
 /// </list>
-/// A change of facing, state or animation while standing waits for the next periodic block. While the npc flies an AI
+/// A change of facing or animation while standing waits for the next periodic block. While the npc flies an AI
 /// jump the client does not place it from these blocks, so only the period applies until it lands.
 /// </summary>
 public sealed class NpcControlCadence {
@@ -47,6 +47,7 @@ public sealed class NpcControlCadence {
     private Vector3 sentPosition;
     private Vector3 sentVelocity;
     private object? sentSkill;
+    private ActorState sentState;
 
     /// <summary>
     /// The velocity the block reports: zero when the npc got less than a quarter of the way it should have this tick.
@@ -84,7 +85,7 @@ public sealed class NpcControlCadence {
         if (moving != (sentVelocity != Vector3.Zero)) {
             return true;
         }
-        if (frame.Skill != sentSkill) {
+        if (frame.Skill != sentSkill || frame.State != sentState) {
             return true;
         }
 
@@ -108,12 +109,13 @@ public sealed class NpcControlCadence {
     /// <summary>
     /// A block went out on this tick with these values.
     /// </summary>
-    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill) {
+    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill, ActorState state) {
         hasSent = true;
         sentTick = tick;
         sentPosition = position;
         sentVelocity = velocity;
         sentSkill = skill;
+        sentState = state;
     }
 
     private static bool VelocityChanged(Vector3 sent, Vector3 now) {

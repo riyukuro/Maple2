@@ -431,7 +431,7 @@ public partial class MovementState {
     /// Called when this npc's control block went out.
     /// </summary>
     public void ControlSent() {
-        controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill);
+        controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill, State);
     }
 
     private bool CanTransitionToState(ActorState state) {
