@@ -167,8 +167,9 @@ public static class SkillCastCheck {
             return false;
         }
         // The cast item meets its own use requirements as an item use does (ItemUseHandler.UseAllowed: expiry, PC bang,
-        // gender, job, level, premium club, wedding, owner bind): the client's cast path asks them of the item before
-        // it sends the cast (CanUseItem @0x140d1b610), so a cast of an item the player may not use is a changed client's.
+        // gender, job, level, premium club, wedding, owner bind): the quickslot and bag casts ask all of them of the item
+        // before they send (CanUseItem @0x140d1b610, invenslot FUN_14140dea0); the pet bag casts ask PC::CanUseItem and
+        // the auto-use picker the level, not the gender or job, which no KR or GMS2 item with an item skill limits.
         // The item is the inventory's or the pet bag's, as the cost takes it; one that is missing is refused by the cost.
         if (!laterMotion && record.ItemUid > 0
             && (session.Item.Inventory.Get(record.ItemUid) ?? session.Pet?.Get(record.ItemUid)) is { } castItem

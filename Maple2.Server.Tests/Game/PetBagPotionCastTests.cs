@@ -23,7 +23,7 @@ public class PetBagPotionCastTests : TriggerTestBase {
     private ItemCollection bag = null!;
     private Item potion = null!;
 
-    private void Setup(int amount) {
+    private void Setup(int amount, int levelLimit = 0) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
         SkillMetadata skill = QuestConditionWiringTests.CastSkill(PotionSkill);
@@ -32,6 +32,7 @@ public class PetBagPotionCastTests : TriggerTestBase {
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
         typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(test.Session.Player, Serilog.Log.ForContext<Player>());
         ItemMetadata potionData = TestGameSession.Metadata(Potion) with { Skill = new ItemMetadataSkill(PotionSkill, 1, 0, 0) };
+        potionData = potionData with { Limit = potionData.Limit with { Level = levelLimit } };
         test.Register(potionData, TestGameSession.Metadata(Juice));
 
         ItemMetadata petData = TestGameSession.Metadata(PetId, type: 11, slotMax: 1);
@@ -93,6 +94,20 @@ public class PetBagPotionCastTests : TriggerTestBase {
             Assert.That(bag.Contains(potion.Uid), Is.False);
             Assert.That(test.TakeSent().Select(System.Convert.ToHexString),
                 Does.Contain(System.Convert.ToHexString(PetInventoryPacket.Remove(potion.Uid).ToArray())));
+        });
+    }
+
+    // A pet bag potion above the owner's level is not cast and pays nothing (ItemUseHandler.UseAllowed, as for a bag
+    // potion): the client's pet bag and auto-use casts test the level first (FUN_140b11c20, CanUseAtLevel).
+    [TestCase(50, false)]
+    [TestCase(10, true)]
+    public void APetBagPotionAboveTheOwnersLevel_IsNotCast(int levelLimit, bool cast) {
+        Setup(3, levelLimit);
+        test.Session.Player.Value.Character.Level = 10;
+        Cast(potion.Uid);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.Player.ActiveSkills.Get(1) != null, Is.EqualTo(cast));
+            Assert.That(potion.Amount, Is.EqualTo(cast ? 2 : 3));
         });
     }
 
