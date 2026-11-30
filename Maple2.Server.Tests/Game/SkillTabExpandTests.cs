@@ -1,27 +1,32 @@
-﻿using System.Linq;
+﻿using System.Collections.Generic;
+using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
+using Maple2.Tools.Extensions;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
 
 // SkillManager.ExpandSkillTabs: one more tab in the skill book, paid with a skill tab coupon when asked for and owned,
-// otherwise with the price in merets (SkillBookTreeAddTabFeeMerat; uiskillbookautodistributedialog.cpp:1091-1115). Free
-// while a tab is open, refused at the cap (Constant.MaxSkillTabCount).
+// otherwise with the price in merets (SkillBookTreeAddTabFeeMerat, KR 990; uiskillbookautodistributedialog.cpp:1091-1115).
+// Free while a paid tab has no stored row, refused at the cap (Constant.MaxSkillTabCount). Every request is answered:
+// mode 4 when the tab is added, else Job 10 with the stored tree (the window waits for one of them).
 public class SkillTabExpandTests {
-    private const int Price = 1000;
+    private const int Price = 990;
     private TestGameSession test = null!;
     private GameSession session = null!;
 
-    private void Start(int tabs, int maxTabs, ItemMetadata? coupon = null) {
+    private void Start(int tabs, int maxTabs, ItemMetadata? coupon = null, int coupons = 1) {
         test = new TestGameSession();
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { SkillBookTreeAddTabFeeMerat = Price });
         if (coupon != null) {
-            test.Store(coupon);
+            test.Store(coupon, coupons);
         }
         test.Start();
         session = test.Session;
@@ -58,6 +63,20 @@ public class SkillTabExpandTests {
         });
     }
 
+    // What the request was answered with: mode 4 and its tab count, or the Job mode; notices are left out.
+    private List<string> Answers() => test.TakeSent()
+        .Where(packet => TestGameSession.Op(packet) != SendOp.Notice && TestGameSession.Op(packet) != SendOp.Meret)
+        .Select(packet => TestGameSession.Op(packet) switch {
+            SendOp.SkillBookTree => $"tree {packet[2]} {System.BitConverter.ToInt32(packet, 3)}",
+            SendOp.Job => $"job {packet[6]}",
+            SendOp op => op.ToString(),
+        }).ToList();
+
+    private ItemMetadata Coupon() {
+        ItemMetadata metadata = TestGameSession.Metadata(20000077);
+        return metadata with { Property = metadata.Property with { Tag = ItemTag.SkillBookTreeAddTabCoupon } };
+    }
+
     [Test]
     public void TheMeretPriceIsTakenAndATabAdded() {
         Start(tabs: 1, maxTabs: 1);
@@ -66,40 +85,128 @@ public class SkillTabExpandTests {
             Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
             Assert.That(Max, Is.EqualTo(2));
             Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
-            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.SkillBookTree));
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 4 2" }));
         });
     }
 
+    // Exactly the price: all of it is taken and the tab added.
     [Test]
-    public void WithoutTheMeretsOrAtTheCapNothingIsTaken() {
+    public void TheExactPricePays() {
+        Start(tabs: 1, maxTabs: 1);
+        session.Currency.Meret = Price;
+        test.TakeSent();
+
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+            Assert.That(Max, Is.EqualTo(2));
+            Assert.That(session.Currency.Meret, Is.EqualTo(0));
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 4 2" }));
+        });
+    }
+
+    // One meret short (with the coupon box ticked and no coupon held too): nothing is taken or added, the lack notice
+    // is sent and the window gets its Job 10 answer. Before, it got nothing and waited.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void OneMeretShortTakesNothing(bool couponTicked) {
         Start(tabs: 1, maxTabs: 1);
         session.Currency.Meret = Price - 1;
         test.TakeSent();
+
         Assert.Multiple(() => {
-            Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.False);
+            Assert.That(session.Config.Skill.ExpandSkillTabs(couponTicked), Is.False);
             Assert.That(Max, Is.EqualTo(1));
             Assert.That(session.Currency.Meret, Is.EqualTo(Price - 1));
-        });
-
-        Start(tabs: Constant.MaxSkillTabCount, maxTabs: Constant.MaxSkillTabCount);
-        Assert.Multiple(() => {
-            Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.False);
-            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+            Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.Notice, SendOp.Job }));
         });
     }
 
-    // A coupon is used only when asked for and owned: it is taken instead of the merets.
+    // At the cap of three tabs: nothing is taken, the coupon is kept, the Job 10 answer is sent.
+    [Test]
+    public void AtTheCapNothingIsTaken() {
+        Start(tabs: Constant.MaxSkillTabCount, maxTabs: Constant.MaxSkillTabCount, Coupon());
+
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.ExpandSkillTabs(useCoupon: true), Is.False);
+            Assert.That(Max, Is.EqualTo(Constant.MaxSkillTabCount));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+            Assert.That(session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(Answers(), Is.EqualTo(new[] { "job 10" }));
+        });
+    }
+
+    // A coupon is used only when asked for and owned: one is taken instead of the merets.
     [Test]
     public void ACouponPaysWhenAskedForAndOwned() {
-        ItemMetadata metadata = TestGameSession.Metadata(20000077);
-        ItemMetadata coupon = metadata with { Property = metadata.Property with { Tag = ItemTag.SkillBookTreeAddTabCoupon } };
-        Start(tabs: 1, maxTabs: 1, coupon);
+        Start(tabs: 1, maxTabs: 1, Coupon(), coupons: 2);
 
         Assert.Multiple(() => {
             Assert.That(session.Config.Skill.ExpandSkillTabs(useCoupon: true), Is.True);
             Assert.That(Max, Is.EqualTo(2));
             Assert.That(session.Currency.Meret, Is.EqualTo(5000));
-            Assert.That(session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon), Is.Empty);
+            Assert.That(session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(Answers(), Does.Contain("tree 4 2"));
+        });
+    }
+
+    // A coupon held but the box not ticked: the merets pay and the coupon is kept.
+    [Test]
+    public void AnUntickedCouponIsKept() {
+        Start(tabs: 1, maxTabs: 1, Coupon());
+
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.ExpandSkillTabs(useCoupon: false), Is.True);
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
+            Assert.That(session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon).Sum(item => item.Amount), Is.EqualTo(1));
+        });
+    }
+
+    // The client's save of the paid tab (AddPaidTab, uiskillbookautodistributedialog.cpp:715) whose row the database
+    // refuses: the tab is not stored and the stored tabs are sent (mode 0); the paid room stays and costs nothing
+    // again: the next request gets mode 4 with no charge, and the next save stores the tab. The price is taken once.
+    [Test]
+    public void APaidTabWhoseRowFailsIsKeptPaid() {
+        Start(tabs: 1, maxTabs: 1);
+        // What the save's tree check reads (the extra skill points).
+        var any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(ConfigManager).GetField("session", any)!.SetValue(session.Config, session);
+        typeof(ConfigManager).GetField("skillPoints", any)!.SetValue(session.Config, new SkillPoint());
+        Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+        test.TakeSent();
+
+        var handler = new SkillBookHandler { BanWordStorage = null! };
+        void Save() => handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(1);
+            writer.WriteLong(1);
+            writer.WriteLong(50);
+            writer.WriteInt(0);
+            writer.WriteInt(2);
+            writer.WriteClass<SkillTab>(new SkillTab("tab0") { Id = 1 });
+            writer.WriteClass<SkillTab>(new SkillTab("tab1") { Id = 50 });
+        }));
+
+        test.FailSave = _ => true;
+        Save();
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.SkillBook.SkillTabs.Select(tab => tab.Id), Is.EqualTo(new[] { 1L }));
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 0 2" }));
+            Assert.That(Max, Is.EqualTo(2));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
+        });
+
+        Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 4 2" }));
+            Assert.That(Max, Is.EqualTo(2));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
+        });
+
+        Save();
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.SkillBook.SkillTabs.Select(tab => tab.Id), Is.EqualTo(new[] { 1L, 50L }));
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 1 1" }));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
         });
     }
 }

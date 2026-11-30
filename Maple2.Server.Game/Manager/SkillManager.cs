@@ -3,6 +3,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -184,7 +185,12 @@ public class SkillManager {
             return true;
         }
 
+        // The paid tab (OnAddTabPayConfirm, uiskillbookautodistributedialog.cpp:1086-1117): the price is
+        // SkillBookTreeAddTabFeeMerat (KR 990) in plain merets (the box names the price in currency 3 while feature 0x43
+        // RedMerat is off, :2257, as in KR and NA), or one coupon (tag 0x76) when the coupon box is ticked and one is
+        // held. Each pay path takes in one step and only then adds the tab, so a refused request takes nothing.
         if (SkillBook.MaxSkillTabs >= Constant.MaxSkillTabCount) {
+            RefuseExpand(null);
             return false;
         }
         long price = Constants.SkillBookTreeAddTabFeeMerat;
@@ -192,21 +198,41 @@ public class SkillManager {
         switch (SkillBookRules.ExpandPaidBy(useCoupon, hasCoupon, session.Currency.Meret, price)) {
             case SkillBookRules.ExpandPayment.Coupon:
                 if (!session.Item.Inventory.Consume([new IngredientInfo(ItemTag.SkillBookTreeAddTabCoupon, 1)])) {
+                    RefuseExpand(null);
                     return false;
                 }
                 break;
             case SkillBookRules.ExpandPayment.Meret:
                 if (!session.Currency.TryTakeMeret(price)) {
+                    RefuseExpand(StringCode.s_err_lack_merat);
                     return false;
                 }
                 break;
             default:
+                RefuseExpand(StringCode.s_err_lack_merat);
                 return false;
         }
+        // The paid tab is the book's room for one more tab; its row is made by the save the client sends right after
+        // the answer (AddPaidTab, :715). A row the database refuses leaves the room paid and free: the refused save is
+        // answered with the stored tabs, the window then has a free tab to add, and a new paid-tab request is answered
+        // without a charge (above).
         SkillBook.MaxSkillTabs++;
         session.Send(SkillBookPacket.Expand(SkillBook));
 
         return true;
+    }
+
+    // A refused paid tab is still answered: the window waits after the request (:1116) and only mode 4 or a Job 9, 10
+    // or 11 answer clears it (:2019; CSceneStateGame::OnJob, scenestategame.cpp:7514). Mode 4 would add a tab
+    // (AddPaidTab), so the answer is Job 10 with the stored tree, which only re-reads the book and refreshes the window.
+    // Before, nothing was sent and the window waited until it was closed. A lack of merets also gets the client's
+    // notice for it (its own check shows the charge box instead, :1107).
+    private void RefuseExpand(StringCode? notice) {
+        logger.Information("Skill tab expansion refused for {CharacterId}", session.CharacterId);
+        if (notice != null) {
+            session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, notice.Value));
+        }
+        session.Send(JobPacket.Reset(session.Player, SkillInfo));
     }
 
     private bool CreateSkillTab(SkillTab skillTab) {
