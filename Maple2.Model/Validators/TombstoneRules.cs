@@ -73,6 +73,17 @@ public static class TombstoneRules {
         return hitsLeft && PetHelps(ownerDead, true, state, revivalBuff);
     }
 
+    // The model sequence the client's pet plays on its pet-hit Tombstone packet (StateIdlePet::PlayReviveAnimation,
+    // stateidle.cpp:972; OnTombstone puts the pet in idle sub state 0x11, scenestategame.cpp:9655). The client keeps
+    // the pet in that idle until the server's next control: the revive state is sent again once the sequence ends.
+    public const string PET_REVIVE_SEQUENCE = "Revive_A";
+
+    // How long after a pet hit its revive state is sent again: the length of the pet model's Revive_A (its end key),
+    // 0 for a model without one (the client then plays nothing).
+    public static long PetResendDelayMs(float? reviveSequenceSeconds) {
+        return reviveSequenceSeconds is > 0 and var seconds ? (long) Math.Ceiling(seconds * 1000) : 0;
+    }
+
     // The client's revive state sends one hit each time its 3000 ms run out, the first 3000 ms after it enters the
     // state (which is after the server put the pet in it). Hits are paced against that schedule, not against the last
     // arrival: a late packet followed by one on time (network jitter) both count, and only more hits than the time

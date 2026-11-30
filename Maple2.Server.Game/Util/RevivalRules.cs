@@ -113,6 +113,13 @@ public static class RevivalRules {
         return meso < cost || cost < 0 ? MesoReviveRefusal.LackMeso : MesoReviveRefusal.None;
     }
 
+    // A broken tombstone gets its owner up where it fell, as the paid revive does: the client's break only hides the
+    // tomb (PC::FUN_14165d300, pc.cpp:3464-3507). A map with doNotRevivalHere closes the revives in place, so there the
+    // break is the safe revive (the revival return field or the spawn point). Chosen here: the client gives no rule.
+    public static bool TombBreakRevivesInPlace(bool noRevivalHere) {
+        return !noRevivalHere;
+    }
+
     // A revive that stays in the field gives the lasting buffs back itself; one that sends the player to the
     // map's revivalReturnId gets them from the field entry there.
     public static bool RestoresLastingBuffs(bool instant, int revivalReturnId, int mapId) {

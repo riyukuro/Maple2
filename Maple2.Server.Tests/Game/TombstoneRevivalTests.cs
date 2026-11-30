@@ -97,6 +97,24 @@ public class TombstoneRevivalTests {
         });
     }
 
+    // A map with doNotRevivalHere closes the revives in place: there the break is the safe revive, to the spawn point.
+    [Test]
+    public void BrokenTombstone_OnAMapWithoutRevivalHere_GoesToTheSpawn() {
+        FieldManager field = session.Field!;
+        MapMetadata map = field.Metadata with { Property = field.Metadata.Property with { NoRevivalHere = true } };
+        typeof(FieldManager).GetField(nameof(FieldManager.Metadata))!.SetValue(field, map);
+        test.TakeSent();
+        BreakTombstone();
+
+        session.Player.UpdateDeath(field.FieldTick + 1);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.IsDead, Is.False);
+            Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.UserMoveByPortal));
+        });
+    }
+
     [Test]
     public void SafeRevive_StillGoesToTheSpawn() {
         Assert.That(session.Player.Revive(), Is.True);
@@ -162,6 +180,12 @@ public class TombstoneRevivalTests {
         var movement = (Maple2.Server.Game.Model.ActorStateComponent.MovementState) RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState));
         typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState).GetProperty("State")!.SetValue(movement, ActorState.SummonRevive);
         typeof(FieldNpc).GetField("MovementState", Any)!.SetValue(pet, movement);
+        // The pet's model: Revive_A ends at 1.066667 s, as the penguin and welsh corgi pet models (60000001, 60000002).
+        var animation = (AnimationManager) RuntimeHelpers.GetUninitializedObject(typeof(AnimationManager));
+        var revive = new AnimationSequenceMetadata(TombstoneRules.PET_REVIVE_SEQUENCE, 40, 1.066667f, []);
+        typeof(AnimationManager).GetField(nameof(AnimationManager.RigMetadata))!.SetValue(animation,
+            new AnimationMetadata("60000001_penguin_01", new Dictionary<string, AnimationSequenceMetadata> { [revive.Name] = revive }));
+        typeof(Actor<Npc>).GetField("<Animation>k__BackingField", Any)!.SetValue(pet, animation);
         return pet;
     }
 
@@ -173,13 +197,35 @@ public class TombstoneRevivalTests {
         Assert.That(pet.SendControl, Is.False);
         byte before = session.Player.Tombstone!.HitsRemaining;
 
-        bool hit = pet.TryReviveHit(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal);
+        long hitTick = 1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100;
+        bool hit = pet.TryReviveHit(hitTick, out string refusal);
+        bool atHit = pet.SendControl;
+        // The client plays the pet's Revive_A on the pet-hit Tombstone packet: the revive state goes again once it ends.
+        pet.NoteReviveState(hitTick + 1066);
+        bool beforeTheMotionEnds = pet.SendControl;
+        pet.NoteReviveState(hitTick + 1067);
 
         Assert.Multiple(() => {
             Assert.That(hit, Is.True, refusal);
             Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before - 1));
+            Assert.That(atHit, Is.False);
+            Assert.That(beforeTheMotionEnds, Is.False);
             Assert.That(pet.SendControl, Is.True);
         });
+    }
+
+    // Other players broke the tombstone while the pet's hit motion ran: no revive state is sent again.
+    [Test]
+    public void PetHit_NoControlWhenTheTombstoneBrokeDuringTheMotion() {
+        FieldPet pet = MakePet(1000);
+        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
+        long hitTick = 1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100;
+        Assert.That(pet.TryReviveHit(hitTick, out string refusal), Is.True, refusal);
+        BreakTombstone();
+
+        pet.NoteReviveState(hitTick + 1067);
+
+        Assert.That(pet.SendControl, Is.False);
     }
 
     [Test]
@@ -198,5 +244,7 @@ public class TombstoneRevivalTests {
             Assert.That(tombstone.HitsRemaining, Is.EqualTo(0));
             Assert.That(pet.SendControl, Is.False);
         });
+        pet.NoteReviveState(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100 + 5000);
+        Assert.That(pet.SendControl, Is.False);
     }
 }

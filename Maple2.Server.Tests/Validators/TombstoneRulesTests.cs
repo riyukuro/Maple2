@@ -151,4 +151,14 @@ public class TombstoneRulesTests {
     public void AnotherPlayersHitWhileRevivalIsNotBlocked(int hitsLeft, DeathState state, bool buff, bool expected) {
         Assert.That(TombstoneRules.PlayerCanHit((byte) hitsLeft, state, buff), Is.EqualTo(expected));
     }
+
+    // The re-sent revive state waits for the pet model's Revive_A: KMS pet models end it at 0.733333 to 2.666667 s.
+    [TestCase(1.066667f, 1067)]
+    [TestCase(0.733333f, 734)]
+    [TestCase(2.666667f, 2667)]
+    [TestCase(0f, 0)]
+    [TestCase(null, 0)]
+    public void ThePetsReviveStateWaitsForItsHitMotion(float? seconds, long expectedMs) {
+        Assert.That(TombstoneRules.PetResendDelayMs(seconds), Is.EqualTo(expectedMs));
+    }
 }

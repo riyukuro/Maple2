@@ -290,9 +290,8 @@ public class FieldPlayer : Actor<Player> {
             return;
         }
         if (Tombstone.HitsRemaining == 0) {
-            // The client's tombstone break only hides the tomb (PC::FUN_14165d300, pc.cpp:3464-3507): the
-            // player gets up where it fell, as for the paid revive.
-            Revive(instant: true);
+            // The player gets up where it fell, or by the safe revive on a map that closes the revives in place.
+            Revive(instant: RevivalRules.TombBreakRevivesInPlace(Field.Metadata.Property.NoRevivalHere));
             return;
         }
         if (autoReviveDelay > 0) {

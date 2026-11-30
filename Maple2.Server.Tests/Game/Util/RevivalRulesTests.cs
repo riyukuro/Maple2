@@ -268,4 +268,11 @@ public class RevivalRulesTests {
         Assert.That(DeathStreaks.Count(a, 199000, 180), Is.EqualTo(3));
         Assert.That(DeathStreaks.Count(a, 379000, 180), Is.EqualTo(1));
     }
+
+    // A tombstone break revives in place, except on a map with doNotRevivalHere, where it is the safe revive.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void ATombBreakRevivesInPlaceUnlessTheMapClosesIt(bool noRevivalHere, bool inPlace) {
+        Assert.That(RevivalRules.TombBreakRevivesInPlace(noRevivalHere), Is.EqualTo(inPlace));
+    }
 }
