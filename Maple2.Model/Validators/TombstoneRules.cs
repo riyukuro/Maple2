@@ -14,6 +14,12 @@ public static class TombstoneRules {
         return hitsRemaining > 0;
     }
 
+    // Another player's hit takes a tombstone that still has hits left and is no dark one: the dark tombstone (a death
+    // while the death penalty runs, PC::IsRevivalBlocked, pc.cpp:2009) is not broken by hits, as for the pet below.
+    public static bool PlayerCanHit(byte hitsRemaining, DeathState state) {
+        return CanHit(hitsRemaining) && state != DeathState.Metal;
+    }
+
     // timeResetDead when the constants have no row for it. Chosen here: the value of the KMS data.
     public const int DEFAULT_RESET_SECONDS = 180;
 

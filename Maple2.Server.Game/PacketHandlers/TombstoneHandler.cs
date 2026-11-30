@@ -25,7 +25,7 @@ public class TombstoneHandler : FieldPacketHandler {
         if (!TombstoneRules.IsHit(hits, objectId, session.Player.ObjectId)) {
             return;
         }
-        if (!TombstoneRules.CanHit(player.Tombstone.HitsRemaining)) {
+        if (!TombstoneRules.PlayerCanHit(player.Tombstone.HitsRemaining, player.DeathState)) {
             return;
         }
 

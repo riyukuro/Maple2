@@ -101,4 +101,30 @@ public class TombstoneRevivalTests {
         Assert.That(session.Player.Revive(), Is.True);
         Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
     }
+
+    [TestCase(DeathState.Metal, 3, false)]
+    [TestCase(DeathState.FirstDeath, 3, true)]
+    [TestCase(DeathState.FirstDeath, 0, false)]
+    [TestCase(DeathState.Metal, 0, false)]
+    public void AnotherPlayersHit_TakesNoDarkTombstone(DeathState state, int hitsLeft, bool hits) {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(other.Session.Player, 2);
+        session.Field!.Players[2] = other.Session.Player;
+        other.Session.Field = session.Field;
+        session.Player.DeathState = state;
+        Tombstone tombstone = session.Player.Tombstone!;
+        while (tombstone.HitsRemaining > hitsLeft) {
+            tombstone.Hit();
+        }
+        int before = tombstone.HitsRemaining;
+        Assume.That(before, Is.EqualTo(hitsLeft));
+
+        new TombstoneHandler().Handle(other.Session, TestGameSession.Packet(writer => {
+            writer.WriteInt(session.Player.ObjectId);
+            writer.WriteInt(1);
+        }));
+
+        Assert.That(tombstone.HitsRemaining, hits ? Is.EqualTo(before - 1) : Is.EqualTo(before));
+    }
 }
