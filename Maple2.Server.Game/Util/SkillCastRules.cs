@@ -368,6 +368,26 @@ public static class SkillCastRules {
         return (long) MathF.Round(keySeconds / speed * 1000) - MotionSlackMs;
     }
 
+    // How long past the key that lets the next cast in a cast's skill state is still counted as running: the client
+    // picks the next record of a held state at that key or when the held loop ends (MyPC::vfunc_104, stateskill.cpp:
+    // 2906), so a cast held for a loop or two comes later.
+    // Chosen here: one second.
+    public const long StateGraceMs = 1000;
+
+    // Whether a skill state of another cast is running at tick: the state skill the player is in, or the last motion
+    // within the time its keys let the next cast in plus StateGraceMs. A cast with no sequence (a potion, a firework)
+    // starts no state and keeps the last motion as it was (ConfigManager.SaveCastMotion).
+    public static bool StateRunning(LastMotion? last, bool stateSkillHeld, long attackSpeed, long tick) {
+        if (stateSkillHeld) {
+            return true;
+        }
+        if (last is not { } motion) {
+            return false;
+        }
+        float speed = MotionSpeed(motion.SequenceSpeed, Math.Max(motion.AttackSpeed, attackSpeed), motion.MoveType);
+        return tick - motion.ServerTick <= MotionRequiredGap(Math.Max(motion.NextKey, motion.SelfKey), speed) + MotionSlackMs + StateGraceMs;
+    }
+
     // The time a cast comes before the last cast's motion lets the next one in (ArrivalShortfall). A skill that is
     // active at once (ImmediateActive) is taken at any time, as in KMS2. The higher of the attack speed at the last
     // cast and now counts.

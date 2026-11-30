@@ -180,15 +180,17 @@ public static class SkillCastCheck {
         // (allowMapleSurvival, level, gender, job, stats and the rest; SkillCondition::Load, skilloverlapcompare.cpp:522),
         // and what it does read is checked above (HandsAndSpiritAllow included). KR: 83 of the 94 item skills lack allowMapleSurvival, so every potion
         // was refused in the Maple Survival fields (82000000-82000003, map type 15).
-        // A skill whose cooldown is not shown in the UI (useCoolDownShowUI 0) is cast by the client on cooldown when a
-        // skill state picks it as its next record (a held quickslot key, MyPC::vfunc_104 under SetCastAllowed(1),
-        // stateskill.cpp:2906): the cooldown check answers 0x23 only without that (CSkillSystem::FUN_14176a530). Such a
-        // cast cannot be told from another here, so the cooldown refuses none. KR: 18 item skills (90000121 and the other
-        // Maple Survival items with 3 s, 90000040 to 90000043 and others with 0.5 s).
-        if (!condition.CooldownShownInUi) {
-            return true;
-        }
+        // A skill whose cooldown is not shown in the UI (useCoolDownShowUI 0) is cast by the client on cooldown only as the
+        // next record of a skill state that picks it (a held quickslot key, MyPC::vfunc_104 under SetCastAllowed(1),
+        // stateskill.cpp:2906); the cooldown check answers 0x23 without that (CSkillSystem::FUN_14176a530, skillslot.cpp:
+        // 3109-3160). A potion has no motion sequence and starts no state, so two of them in a row are not that. A cast on
+        // cooldown is therefore taken only while another cast's skill state is running (SkillCastRules.StateRunning). KR:
+        // 18 item skills (90000121 and the other Maple Survival items with 3 s, 90000040 to 90000043 and others with 0.5 s).
         blocking = session.Config.BlockingCooldown(record.Metadata, tick);
+        if (!condition.CooldownShownInUi && blocking != null && session.Config.CastStateRunning(tick)) {
+            Logger.Debug("Item skill {SkillId}: a use on cooldown while a skill state runs is the held key's next record", record.SkillId);
+            blocking = null;
+        }
         if (blocking != null && session.Config.ItemCooldownLag.TryDraw(SkillCastRules.CooldownShortfallMs(tick, blocking.EndTick), tick)) {
             Logger.Debug("Item skill {SkillId}: a use {Ms} ms before its cooldown's end is taken on the lag allowance", record.SkillId,
                 blocking.EndTick - tick);

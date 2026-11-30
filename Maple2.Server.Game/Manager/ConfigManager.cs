@@ -453,6 +453,13 @@ public class ConfigManager {
         lastMotion = new SkillCastRules.LastMotion(skillId, keys.Next, keys.Self, motion.SequenceSpeed, AttackSpeed, tick, castTick, motion.MoveType);
     }
 
+    // Whether another cast's skill state is running at tick (SkillCastRules.StateRunning).
+    public bool CastStateRunning(long tick) {
+        lock (skillCooldowns) {
+            return SkillCastRules.StateRunning(lastMotion, session.Player.ActiveSkills.StateSkill != null, AttackSpeed, tick);
+        }
+    }
+
     // A cancelled cast's motion ends there: the next cast is not measured against it.
     public void ClearCastMotion(int skillId) {
         if (lastMotion?.SkillId == skillId) {
