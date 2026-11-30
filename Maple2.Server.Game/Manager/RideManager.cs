@@ -165,9 +165,10 @@ public sealed class RideManager {
         EndRide();
     }
 
-    // RideConsumeEp: the owner dashes on its mount.
+    // RideConsumeEp: the owner dashes on its mount. The client runs the stamina branch of a dash only on a field
+    // whose <ui> has useEPSkill (Ridee::UpdateRunEffects, ridee.cpp:756-770); a field without it takes none.
     public void ConsumeDashStamina() {
-        if (Ride == null || session.Field == null) {
+        if (Ride == null || session.Field == null || !session.Field.Metadata.Limit.Dash) {
             return;
         }
         int amount = RideShare.DashStamina(Ride.OwnerId == session.Player.ObjectId, Ride.Metadata.Basic.RunXStamina);

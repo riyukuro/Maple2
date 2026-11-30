@@ -1,10 +1,14 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -94,5 +98,54 @@ public class RideManagerTests {
     public void DashStamina_WithoutARide_TakesNothing() {
         session.Ride.ConsumeDashStamina();
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // A ride whose dash takes 15 stamina (runXConsumeEp), the owner's or a passenger's, on a field whose <ui> has
+    // useEPSkill as given.
+    private Stat DashRide(bool fieldUsesEp, bool owner = true) {
+        MapMetadata map = TestGameSession.Map(2000003) with {
+            Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, fieldUsesEp, true, true),
+        };
+        test.EnterMap(map);
+        // What a stamina use reads from the player: its field and its refill clock.
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", any)!.SetValue(session.Player, session.Field);
+        typeof(FieldPlayer).GetField("regenClock", any)!.SetValue(session.Player, new RegenClock());
+        session.Ride = new RideManager(session);
+        RideMetadata dasher = Duck with { Basic = Duck.Basic with { RunXStamina = 15 } };
+        Item item = test.Store(TestGameSession.Metadata(50600001));
+        session.Ride.Ride = new Ride(owner ? session.Player.ObjectId : session.Player.ObjectId + 1, dasher, new RideOnActionDefault(dasher.Id, 1, item));
+        Stat stamina = session.Player.Stats.Values[BasicAttribute.Stamina];
+        (stamina.Total, stamina.Current) = (120, 120);
+        test.TakeSent();
+        return stamina;
+    }
+
+    // KMS2 takes the ride's runXConsumeEp from stamina at each dash (a 15 ride: 120, 105, 90, 75).
+    [Test]
+    public void DashStamina_OnAFieldWithEpSkills_TakesTheRidesCost() {
+        Stat stamina = DashRide(fieldUsesEp: true);
+        session.Ride.ConsumeDashStamina();
+        Assert.That(stamina.Current, Is.EqualTo(105));
+        session.Ride.ConsumeDashStamina();
+        Assert.That(stamina.Current, Is.EqualTo(90));
+        Assert.That(test.TakeSentOps().Count(op => op == SendOp.Stat), Is.EqualTo(2));
+    }
+
+    // The client runs the stamina branch of a dash only on a field with useEPSkill (Ridee::UpdateRunEffects,
+    // ridee.cpp:756-770), so a field without it takes none.
+    [Test]
+    public void DashStamina_OnAFieldWithoutEpSkills_TakesNothing() {
+        Stat stamina = DashRide(fieldUsesEp: false);
+        session.Ride.ConsumeDashStamina();
+        Assert.That(stamina.Current, Is.EqualTo(120));
+        Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.Stat));
+    }
+
+    [Test]
+    public void DashStamina_ByAPassenger_TakesNothing() {
+        Stat stamina = DashRide(fieldUsesEp: true, owner: false);
+        session.Ride.ConsumeDashStamina();
+        Assert.That(stamina.Current, Is.EqualTo(120));
     }
 }
