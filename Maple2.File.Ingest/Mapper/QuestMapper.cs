@@ -140,8 +140,8 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         // playedNpcs: the start and complete npcs of that table, which the client's quest marks and talks follow.
         HashSet<int>? known = null;
         Dictionary<int, (int Start, int Complete)>? playedNpcs = null;
-        // playedRequires: the guildLevel, vip and equipment requires, which the parser does not read; without a played
-        // client no quest has them.
+        // playedRequires: the requires of the table's quests, which win over the pack's quest files; without a played
+        // client the pack's stand and guildLevel, vip and equipment (which its parser does not read) are not set.
         Dictionary<int, PlayedClientQuests.PlayedRequire>? playedRequires = null;
         Maple2.File.IO.Crypto.Common.PackFileEntry? entry = playedReader?.Files.FirstOrDefault(file =>
             string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
@@ -156,7 +156,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                 playedNpcs = null;
             }
         }
-        int notInPlayed = 0, inPlayed = 0, npcChanged = 0, playedOnly = 0;
+        int notInPlayed = 0, inPlayed = 0, npcChanged = 0, playedOnly = 0, requireChanged = 0;
         foreach ((int id, string name, QuestData data) in Quests(known, () => playedOnly++)) {
             bool notInPlayedClient = known != null && !known.Contains(id);
             if (known != null) {
@@ -208,7 +208,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                     GuideMinLevel: data.guide?.guideMinLevel ?? 0,
                     GuideMaxLevel: data.guide?.guideMaxLevel ?? 0
                 ),
-                Require: new QuestMetadataRequire(
+                Require: ApplyPlayed(new QuestMetadataRequire(
                     Level: data.require.level,
                     MaxLevel: data.require.maxLevel,
                     Job: data.require.job.Select(job => (JobCode) job).ToArray(),
@@ -233,12 +233,11 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                     EnterDungeon: data.require.enterDungeon,
                     DungeonBeginner: data.require.dungeonBeginner.Length > 0 ? data.require.dungeonBeginner : null,
                     SubJob: data.require.subJob.Length > 0 ? data.require.subJob.Select(job => (int) job).ToArray() : null,
-                    GuildLevel: playedRequire?.GuildLevel ?? -1,
                     Mentor: data.require.mentor != 0,
                     Mentee: data.require.mentee != 0,
-                    Vip: playedRequire?.Vip ?? false,
-                    Equipment: playedRequire is { Equipment.Length: > 0 } ? playedRequire.Equipment : null
-                ),
+                    Vip: false,
+                    Equipment: null
+                ), playedRequire, () => requireChanged++),
                 AcceptReward: Convert(data.acceptReward),
                 CompleteReward: Convert(data.completeReward),
                 RemoteAccept: new QuestRemoteAccept(
@@ -284,9 +283,28 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             );
         }
         if (known != null) {
-            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {playedOnly} from the played client's quest table");
+            Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {requireChanged} with a require of that table that differs from the quest file's, {playedOnly} from the played client's quest table");
         }
     }
+
+    // The require of the played client's table over the pack's (PlayedClientQuests.Apply); counted when it changes.
+    private static QuestMetadataRequire ApplyPlayed(QuestMetadataRequire require, PlayedClientQuests.PlayedRequire? played, Action changed) {
+        if (played == null) {
+            return require;
+        }
+        QuestMetadataRequire result = PlayedClientQuests.Apply(require, played);
+        if (!RequireEquals(require, result)) {
+            changed();
+        }
+        return result;
+    }
+
+    private static bool RequireEquals(QuestMetadataRequire a, QuestMetadataRequire b) =>
+        a.Level == b.Level && a.MaxLevel == b.MaxLevel && a.Job.SequenceEqual(b.Job) && a.Quest.SequenceEqual(b.Quest) &&
+        a.SelectableQuest.SequenceEqual(b.SelectableQuest) && a.Achievement == b.Achievement && a.AchievementGrade == b.AchievementGrade &&
+        a.GearScore == b.GearScore && (a.Unrequire ?? []).SequenceEqual(b.Unrequire ?? []) &&
+        (a.UnrequireGroup ?? []).SequenceEqual(b.UnrequireGroup ?? []) && (a.ProgressQuest ?? []).SequenceEqual(b.ProgressQuest ?? []) &&
+        a.GuildLevel == b.GuildLevel && a.Vip == b.Vip && (a.Equipment ?? []).SequenceEqual(b.Equipment ?? []);
 
     private static QuestMetadataReward Convert(Reward reward) {
         List<Reward.Item> essentialItem = reward.essentialItem;

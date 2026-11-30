@@ -1,4 +1,5 @@
 using System.Xml;
+using Maple2.Model.Enum;
 
 namespace Maple2.Model.Metadata;
 
@@ -44,8 +45,11 @@ public static class PlayedClientQuests {
         return npcs;
     }
 
-    // The requires the server's quest parser does not read, from the table's <require> of each quest: guildLevel (-1
-    // without the attribute, as QuestData keeps it; 0 is a require, no guild), vip and equipment.
+    // The requires of each quest of the table, from its <require> (a quest without one: every value at its default).
+    // The client loads only this table (QuestDataTable::LoadQuestData, commonfiles/questdata.cpp:1797;
+    // CQuestData::Load reads the attributes at :1324-1360) and offers a quest by it, so the server answers a quest
+    // start by the same values and not by the data pack's quest file, which can belong to another client version.
+    // guildLevel is -1 without the attribute, as QuestData keeps it; 0 is a require, no guild.
     public static Dictionary<int, PlayedRequire> Requires(XmlDocument questTable, Func<XmlElement, bool> available) {
         var requires = new Dictionary<int, PlayedRequire>();
         XmlNodeList? quests = questTable.SelectNodes("ms2/quest");
@@ -53,22 +57,49 @@ public static class PlayedClientQuests {
             return requires;
         }
         foreach (XmlNode node in quests) {
-            if (node is not XmlElement quest || !int.TryParse(quest.GetAttribute("id"), out int id) || id == 0 || !available(quest)
-                || quest.SelectSingleNode("require") is not XmlElement require) {
+            if (node is not XmlElement quest || !int.TryParse(quest.GetAttribute("id"), out int id) || id == 0 || !available(quest)) {
                 continue;
             }
-            int guildLevel = require.HasAttribute("guildLevel") && int.TryParse(require.GetAttribute("guildLevel"), out int level) ? level : -1;
-            bool vip = int.TryParse(require.GetAttribute("vip"), out int flag) && flag != 0;
-            int[] equipment = require.GetAttribute("equipment").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(item => int.TryParse(item, out int itemId) ? itemId : 0).Where(itemId => itemId != 0).ToArray();
-            if (guildLevel != -1 || vip || equipment.Length > 0) {
-                requires[id] = new PlayedRequire(guildLevel, vip, equipment);
-            }
+            XmlElement? require = quest.SelectSingleNode("require") as XmlElement;
+            string Attribute(string name) => require?.GetAttribute(name) ?? string.Empty;
+            int guildLevel = int.TryParse(Attribute("guildLevel"), out int level) ? level : -1;
+            requires[id] = new PlayedRequire(guildLevel, Number(Attribute("vip")) != 0, Ints(Attribute("equipment")),
+                Level: (short) Number(Attribute("level")), MaxLevel: (short) Number(Attribute("maxLevel")),
+                Job: Ints(Attribute("job")), Quest: Ints(Attribute("quest")), SelectableQuest: Ints(Attribute("selectableQuest")),
+                Achievement: Number(Attribute("achievement")), AchievementGrade: Number(Attribute("achievementGrade")),
+                GearScore: Number(Attribute("gearScore")), Unrequire: Ints(Attribute("unrequire")),
+                UnrequireGroup: Ints(Attribute("unrequireGroup")), ProgressQuest: Ints(Attribute("progressQuest")));
         }
         return requires;
     }
 
-    public record PlayedRequire(int GuildLevel, bool Vip, int[] Equipment);
+    public record PlayedRequire(int GuildLevel, bool Vip, int[] Equipment, short Level = 0, short MaxLevel = 0, int[]? Job = null,
+        int[]? Quest = null, int[]? SelectableQuest = null, int Achievement = 0, int AchievementGrade = 0, int GearScore = 0,
+        int[]? Unrequire = null, int[]? UnrequireGroup = null, int[]? ProgressQuest = null);
+
+    // The pack's require with the values the table row states laid over it: every field PlayedRequire holds. The
+    // others (alliance, mastery, dungeon, weekday, mentor ... ) are read from the pack, which the table agrees on.
+    public static QuestMetadataRequire Apply(QuestMetadataRequire require, PlayedRequire played) => require with {
+        Level = played.Level,
+        MaxLevel = played.MaxLevel,
+        Job = (played.Job ?? []).Select(job => (JobCode) job).ToArray(),
+        Quest = played.Quest ?? [],
+        SelectableQuest = played.SelectableQuest ?? [],
+        Achievement = played.Achievement,
+        AchievementGrade = played.AchievementGrade,
+        GearScore = played.GearScore,
+        Unrequire = played.Unrequire is { Length: > 0 } ? played.Unrequire : null,
+        UnrequireGroup = played.UnrequireGroup is { Length: > 0 } ? played.UnrequireGroup : null,
+        ProgressQuest = played.ProgressQuest is { Length: > 0 } ? played.ProgressQuest : null,
+        GuildLevel = played.GuildLevel,
+        Vip = played.Vip,
+        Equipment = played.Equipment.Length > 0 ? played.Equipment : null,
+    };
+
+    private static int Number(string value) => int.TryParse(value, out int number) ? number : 0;
+
+    private static int[] Ints(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(item => int.TryParse(item, out int number) ? number : 0).Where(number => number != 0).ToArray();
 
     private static int Npc(XmlElement quest, string element) =>
         quest.SelectSingleNode(element) is XmlElement node && int.TryParse(node.GetAttribute("npc"), out int npc) ? npc : 0;

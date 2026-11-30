@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Xml;
 using Maple2.Model.Enum;
@@ -39,8 +40,7 @@ public class PlayedClientQuestsTests {
         Assert.That(PlayedClientQuests.Ids(table, node => node.GetAttribute("feature") == ""), Is.EqualTo(new[] { 100 }));
     }
 
-    // The requires the parser does not read: guildLevel only with the attribute (0 is a require), vip and the
-    // equipment list; a quest without any of them has no row.
+    // guildLevel only with the attribute (0 is a require), vip and the equipment list; every enabled quest has a row.
     [Test]
     public void Requires_AreTheGuildLevelVipAndEquipment() {
         var table = new XmlDocument();
@@ -57,10 +57,59 @@ public class PlayedClientQuestsTests {
         var requires = PlayedClientQuests.Requires(table, Available);
 
         Assert.Multiple(() => {
-            Assert.That(requires.Keys.OrderBy(id => id), Is.EqualTo(new[] { 70700061, 90000720, 95000001 }));
+            Assert.That(requires.Keys.OrderBy(id => id), Is.EqualTo(new[] { 100, 70700061, 90000720, 95000001 }));
             Assert.That((requires[90000720].GuildLevel, requires[90000720].Vip), Is.EqualTo((0, false)));
             Assert.That((requires[70700061].GuildLevel, requires[70700061].Vip), Is.EqualTo((-1, true)));
             Assert.That(requires[95000001].Equipment, Is.EqualTo(new[] { 11850151, 11850152 }));
+        });
+    }
+
+    // The table's require values, not the pack's: the home quest the client offers from level 5 is level 12 in the
+    // pack, and the pack lists every base job where the table names none.
+    [Test]
+    public void Requires_AreTheValuesOfTheTable() {
+        var table = new XmlDocument();
+        table.LoadXml("""
+            <ms2>
+              <quest id="90000660"><require level="5" /></quest>
+              <quest id="90000661"><require level="5" maxLevel="40" quest="90000660" selectableQuest="7,8" job="10, 90" achievement="3" achievementGrade="2" gearScore="100" unrequire="9" unrequireGroup="4" progressQuest="6" /></quest>
+              <quest id="90000662" />
+            </ms2>
+            """);
+
+        var requires = PlayedClientQuests.Requires(table, Available);
+
+        Assert.Multiple(() => {
+            Assert.That(requires[90000660].Level, Is.EqualTo((short) 5));
+            Assert.That(requires[90000660].Job, Is.Empty);
+            PlayedClientQuests.PlayedRequire second = requires[90000661];
+            Assert.That((second.Level, second.MaxLevel, second.Quest, second.SelectableQuest, second.Job),
+                Is.EqualTo(((short) 5, (short) 40, new[] { 90000660 }, new[] { 7, 8 }, new[] { 10, 90 })));
+            Assert.That((second.Achievement, second.AchievementGrade, second.GearScore), Is.EqualTo((3, 2, 100)));
+            Assert.That((second.Unrequire, second.UnrequireGroup, second.ProgressQuest), Is.EqualTo((new[] { 9 }, new[] { 4 }, new[] { 6 })));
+            PlayedClientQuests.PlayedRequire third = requires[90000662];
+            Assert.That((third.GuildLevel, third.Vip, third.Level, third.MaxLevel, third.Job, third.Quest), Is.EqualTo((-1, false, (short) 0, (short) 0, Array.Empty<int>(), Array.Empty<int>())));
+        });
+    }
+
+    private static QuestMetadataRequire PackRequire() =>
+        new(Level: 12, MaxLevel: 0, Job: [JobCode.Knight, JobCode.Berserker], Quest: [90000660], SelectableQuest: [], Achievement: 0,
+            UnrequiredAchievement: (0, 0), GearScore: 0, FameGrade: 2, Weekdays: [1], Mentor: true);
+
+    // The table's values replace the pack's; what the table does not hold (here fameGrade, weekdays, mentor) stays.
+    [Test]
+    public void Apply_PutsTheTableOverThePack() {
+        var table = new XmlDocument();
+        table.LoadXml("""<ms2><quest id="90000661"><require level="5" guildLevel="3" vip="1" equipment="11850151" /></quest></ms2>""");
+
+        QuestMetadataRequire require = PlayedClientQuests.Apply(PackRequire(), PlayedClientQuests.Requires(table, Available)[90000661]);
+
+        Assert.Multiple(() => {
+            Assert.That(require.Level, Is.EqualTo((short) 5));
+            Assert.That(require.Job, Is.Empty);
+            Assert.That(require.Quest, Is.Empty);
+            Assert.That((require.GuildLevel, require.Vip, require.Equipment), Is.EqualTo((3, true, new[] { 11850151 })));
+            Assert.That((require.FameGrade, require.Weekdays, require.Mentor), Is.EqualTo((2, new[] { 1 }, true)));
         });
     }
 
