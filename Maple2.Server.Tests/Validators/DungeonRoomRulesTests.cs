@@ -414,7 +414,7 @@ public class DungeonRoomRulesTests {
         });
     }
 
-    // DungeonRoom mode 10 (banner, then the closing photo): not for a clear with one player.
+    // DungeonRoom mode 10 (banner, then the closing photo): not for a clear of a room one player entered.
     [TestCase(DungeonState.Clear, 1, false)]
     [TestCase(DungeonState.Clear, 2, true)]
     [TestCase(DungeonState.Clear, 4, true)]

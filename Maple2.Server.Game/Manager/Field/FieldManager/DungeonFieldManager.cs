@@ -135,7 +135,7 @@ public class DungeonFieldManager : FieldManager {
             compiledResults[result.CharacterId] = result;
         }
 
-        if (showResult && DungeonRoomRules.SendsClosingPhoto(DungeonRoomRecord.State, compiledResults.Count)) {
+        if (showResult && DungeonRoomRules.SendsClosingPhoto(DungeonRoomRecord.State, DungeonRoomRecord.UserResults.Count)) {
             Broadcast(DungeonRoomPacket.DungeonResult(DungeonRoomRecord.State, compiledResults));
         }
 

@@ -167,6 +167,40 @@ public class DungeonClosingPhotoTests {
         Assert.That(entries.Select(entry => entry.Rank), Is.EqualTo(new[] { rank, rank }));
     }
 
+    // A player who left the room's field before the clear: the one still there gets the photo (with only itself)
+    // and the result; the one who left gets neither, and its record stays with the room.
+    [Test]
+    public void MemberLeftBeforeTheClear_GetsNothingAndIsNotInThePhoto() {
+        var room = new TwoPlayers(withRankTable: true);
+        Fill(room.RecordA, 1000);
+        Fill(room.RecordB, 5000);
+        room.BLeaves();
+
+        room.Field.ChangeState(DungeonState.Clear);
+
+        List<byte[]> sentA = room.A.TakeSent();
+        List<byte[]> sentB = room.B.TakeSent();
+        Assert.Multiple(() => {
+            Assert.That(Photo(sentA)?.Entries.Select(entry => entry.CharacterId), Is.EqualTo(new[] { room.A.CharacterId }));
+            Assert.That(sentA.Count(packet => TestGameSession.Op(packet) == SendOp.DungeonReward && packet[2] == 0), Is.EqualTo(1));
+            Assert.That(sentB.Select(TestGameSession.Op), Has.None.EqualTo(SendOp.RoomDungeon).And.None.EqualTo(SendOp.DungeonReward));
+            Assert.That(room.Record.UserResults.Keys, Is.EquivalentTo(new[] { room.A.CharacterId, room.B.CharacterId }));
+            Assert.That(room.A.Errors.Concat(room.B.Errors), Is.Empty);
+        });
+    }
+
+    // A player alone in a room it entered alone: no photo (the KMS2 recordings: 17 solo clears, none with one).
+    [Test]
+    public void SoloRoom_SendsNoPhoto() {
+        var room = new TwoPlayers(withRankTable: true);
+        room.BLeaves();
+        room.Record.UserResults.TryRemove(room.B.CharacterId, out _);
+
+        room.Field.ChangeState(DungeonState.Clear);
+
+        Assert.That(Photo(room.A.TakeSent()), Is.Null);
+    }
+
     // The records the combat path adds: landed hits count (normal and critical, not a miss or a block), a critical
     // hit adds its damage to the critical total and raises the largest one; the hits a player takes count the same.
     [Test]
