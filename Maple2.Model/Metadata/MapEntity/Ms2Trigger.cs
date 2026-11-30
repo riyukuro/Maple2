@@ -68,7 +68,8 @@ public record Ms2TriggerSkill(
     Vector3 Rotation,
     int TriggerId,
     bool Visible,
-    int Count)
+    int Count,
+    int Interval = 0)
 : Ms2Trigger(TriggerId, Visible);
 
 public record Ms2TriggerSound(

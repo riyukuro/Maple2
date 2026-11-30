@@ -28,6 +28,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     public readonly bool UseDirection;
     private readonly long endTick;
     public long NextTick { get; private set; }
+    // Fires on the field's next update instead of one interval after it is placed.
+    public bool FiresAtOnce {
+        init {
+            if (value) {
+                NextTick = Field.FieldTick;
+            }
+        }
+    }
     // A region of a skill that fires only when made to (OnlyManualActiveSplash): it never fires on its own, and the
     // caster's attacks that name it (SplashActiveSkillIds) fire it through Invoke.
     public bool ManualOnly { get; }

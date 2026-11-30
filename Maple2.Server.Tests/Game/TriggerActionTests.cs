@@ -5,8 +5,10 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Xml;
 using Maple2.Database.Context;
+using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -1004,6 +1006,33 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(Field.DebugFieldSkills, Is.Empty);
         ByteReader removed = Sent(SendOp.RegionSkill).Single();
         Assert.That((removed.ReadByte(), removed.ReadInt()), Is.EqualTo(((byte) 1, region.ObjectId)));
+    }
+
+    // A block's own interval (Spring Beach's springs: 5000 ms) is the region's; without one it fires every 150 ms. The
+    // first fire comes on the field's next update, not one interval after set_skill: the springs are turned off 3 s
+    // after they are placed.
+    [TestCase(5000, 5000)]
+    [TestCase(0, FieldManager.TriggerSkillInterval)]
+    public void SetSkill_FiresAtOnceThenByTheBlockInterval(int blockInterval, int expected) {
+        StartWithTriggerSkill(new Ms2TriggerSkill(70000022, 1, new Vector3(10, 0, 0), Vector3.Zero, 801, false, 0, blockInterval));
+
+        FieldSkill region = Field.DebugFieldSkills.Single();
+        long placed = Field.FieldTick;
+        Assert.That((region.Interval, region.NextTick), Is.EqualTo((expected, placed)));
+        region.Update(placed);
+        Assert.That(region.NextTick, Is.EqualTo(placed + expected));
+    }
+
+    // The block's interval is kept in the map-entity row; a row written without it reads 0 (the 150 ms default).
+    [Test]
+    public void TriggerSkillRow_KeepsTheInterval() {
+        JsonSerializerOptions options = PropertyBuilderExtensions.Options;
+        var block = new Ms2TriggerSkill(70000022, 1, new Vector3(1, 2, 3), Vector3.Zero, 201, true, 0, 5000);
+        string row = JsonSerializer.Serialize<MapBlock>(block, options);
+        Assert.That(JsonSerializer.Deserialize<MapBlock>(row, options), Is.EqualTo(block));
+
+        var old = (Ms2TriggerSkill) JsonSerializer.Deserialize<MapBlock>(row.Replace("\"Interval\":5000,", "").Replace(",\"Interval\":5000", ""), options)!;
+        Assert.That((old.Interval, old.Count, old.TriggerId), Is.EqualTo((0, 0, 201)));
     }
 
     // A trigger skill placed by set_skill on a field already running, with a skill whose region hits nothing (no

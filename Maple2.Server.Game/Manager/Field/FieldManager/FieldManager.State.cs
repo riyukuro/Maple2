@@ -1156,7 +1156,10 @@ public partial class FieldManager {
         return fieldInteract;
     }
 
-    public void AddSkill(Ms2TriggerSkill triggerSkill, int interval, in Vector3 position, in Vector3 rotation = default, int triggerId = 0) {
+    // A trigger skill block without an interval of its own fires this often.
+    public const int TriggerSkillInterval = 150;
+
+    public void AddSkill(Ms2TriggerSkill triggerSkill, in Vector3 position, in Vector3 rotation = default, int triggerId = 0) {
         if (!SkillMetadata.TryGet(triggerSkill.SkillId, triggerSkill.Level, out SkillMetadata? skillMetadata)) {
             logger.Warning("Invalid skill: {Id}", triggerSkill.SkillId);
             return;
@@ -1164,8 +1167,12 @@ public partial class FieldManager {
 
         // The block's count is how many times it fires; 0 (the default, and most of these blocks) has no limit: the
         // region fires until a trigger turns it off.
+        // Its interval is the block's own (Spring Beach's springs: 5000 ms), and the first fire comes when it is
+        // placed, not one interval later: a trigger that turns a 5 s spring off after 3 s still sees it fire.
         int fireCount = triggerSkill.Count > 0 ? triggerSkill.Count : int.MaxValue;
+        int interval = triggerSkill.Interval > 0 ? triggerSkill.Interval : TriggerSkillInterval;
         var fieldSkill = new FieldSkill(this, NextLocalId(), FieldActor, skillMetadata, interval, fireCount, position) {
+            FiresAtOnce = true,
             Position = position,
             Rotation = rotation,
             TriggerId = triggerId,

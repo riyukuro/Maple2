@@ -387,7 +387,7 @@ public partial class TriggerContext {
                     continue;
                 }
 
-                Field.AddSkill(skill, (int) TimeSpan.FromMilliseconds(150).TotalMilliseconds, skill.Position, skill.Rotation, triggerId);
+                Field.AddSkill(skill, skill.Position, skill.Rotation, triggerId);
             } else {
                 Field.RemoveSkillByTriggerId(triggerId);
             }
