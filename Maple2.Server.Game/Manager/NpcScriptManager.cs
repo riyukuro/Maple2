@@ -375,10 +375,12 @@ public sealed class NpcScriptManager {
         }
 
         if (content.Distractors.Length > 0) {
-            return NpcTalkButton.SelectableDistractor;
+            // The client's GetTalkButtonSet answers 5 for every page of a select talk before it looks at the page's
+            // choices (talkscript.cpp:878-879).
+            return TalkType.HasFlag(NpcTalkType.Select) ? NpcTalkButton.SelectableTalk : NpcTalkButton.SelectableDistractor;
         }
 
-        if (Index < State.Contents.Length - 1 || State.GotoConditionTalkIds is { Length: > 0 }) {
+        if (Index < State.Contents.Length - 1|| State.GotoConditionTalkIds is { Length: > 0 }) {
             return NpcTalkButton.Next;
         }
 
@@ -400,6 +402,10 @@ public sealed class NpcScriptManager {
                         return NpcTalkButton.PenaltyResolve;
                     case 82:
                         return NpcTalkButton.TakeBoat;
+                    case 84: // Sell UGC map
+                        return NpcTalkButton.SellUgcMap;
+                    case 87:
+                        return NpcTalkButton.Stop;
                     case 501:
                         return NpcTalkButton.Roulette;
                 }
