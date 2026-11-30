@@ -228,6 +228,14 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
         if (this is FieldPlayer player && Field is DungeonFieldManager dungeonField && targetRecord.Damage.Any(hit => hit.Type != DamageType.Miss)) {
             dungeonField.CountMissions(player, mission => mission.AddSkillHit(damage.SkillId, damage.Level));
         }
+        // The closing photo's hit records of a dungeon room: a player's hits on an npc, and the hits a player takes.
+        if (Field is DungeonFieldManager) {
+            if (caster is FieldPlayer { Session.Dungeon.UserRecord: { } dealer } && this is FieldNpc) {
+                dealer.AddHits(targetRecord.Damage);
+            } else if (this is FieldPlayer { Session.Dungeon.UserRecord: { } taker } && caster != this) {
+                taker.AddHitsTaken(targetRecord.Damage);
+            }
+        }
     }
 
     /// <summary>

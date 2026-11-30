@@ -93,8 +93,9 @@ public enum DungeonAccumulationRecordType {
     MaximumCriticalDamage = 6,
     [Description("s_dungeon_record_accum_monster_kill - Defeated Monsters: {0}")]
     DefeatedMonsters = 7,
-    [Description("s_dungeon_record_accum_be_hit_count - Incoming Damage: {0}")]
-    IncomingDamage = 8,
+    // A count of hits taken, not damage: the GMS2 recordings send 11 to 304 for it.
+    [Description("s_dungeon_record_accum_be_hit_count - Hits Taken: {0}")]
+    HitsTaken = 8,
     [Description("s_dungeon_record_accum_default_skill_damage - Basic Attack Damage: {0}")]
     BasicAttackDamage = 9,
 }

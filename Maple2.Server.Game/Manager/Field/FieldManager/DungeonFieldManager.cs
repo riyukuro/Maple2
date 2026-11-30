@@ -127,27 +127,12 @@ public class DungeonFieldManager : FieldManager {
         // The run is over: the client stops offering the give-up vote. KMS2 sends this first on a clear.
         Broadcast(DungeonMissionPacket.Stage(1));
 
+        // The closing photo: the room's players in the field, each with one of its run's records and its rank
+        // (DungeonPhotoRules). A player who left the field is in no photo and gets no result.
         var compiledResults = new Dictionary<long, DungeonUserResult>();
-
-        // Get player's best record
-        foreach ((long characterId, DungeonUserRecord userRecord) in DungeonRoomRecord.UserResults) {
-            if (compiledResults.ContainsKey(characterId)) {
-                continue;
-            }
-
-            if (!TryGetPlayerById(characterId, out FieldPlayer? _)) {
-                continue;
-            }
-
-            List<KeyValuePair<DungeonAccumulationRecordType, int>> recordkvp = userRecord.AccumulationRecords.OrderByDescending(record => record.Value).ToList();
-            foreach (KeyValuePair<DungeonAccumulationRecordType, int> kvp in recordkvp) {
-                if (compiledResults.ContainsKey(characterId) || compiledResults.Values.Any(x => x.RecordType == kvp.Key)) {
-                    continue;
-                }
-
-                compiledResults.Add(characterId, new DungeonUserResult(characterId, kvp.Key, kvp.Value + 1));
-                break;
-            }
+        IEnumerable<DungeonUserRecord> present = DungeonRoomRecord.UserResults.Values.Where(record => TryGetPlayerById(record.CharacterId, out _));
+        foreach (DungeonUserResult result in DungeonPhotoRules.Entries(present, RankTable(), Random.Shared.Next)) {
+            compiledResults[result.CharacterId] = result;
         }
 
         if (showResult && DungeonRoomRules.SendsClosingPhoto(DungeonRoomRecord.State, compiledResults.Count)) {
@@ -191,6 +176,15 @@ public class DungeonFieldManager : FieldManager {
             }
         }
     }
+
+    // The room's rank table (DungeonScoreRules.RankTableId, DungeonConfig MissionRank), as UpdateRankScore takes it;
+    // null for a room without one.
+    private DungeonMissionRankMetadata? RankTable() {
+        int rankTableId = DungeonScoreRules.RankTableId(DungeonMetadata.RankTableId, DungeonMetadata.GroupType);
+        return rankTableId != 0 && TableMetadata.DungeonConfigTable.MissionRanks.TryGetValue(rankTableId, out DungeonMissionRankMetadata? table)
+            ? table : null;
+    }
+
     /// <summary>
     /// Counts a mission event of one player: in that player's user missions, and in the party missions of
     /// every player of the room. Returns the changed missions per character. Nothing counts once the room

@@ -38,12 +38,16 @@ public abstract class NpcCastFixture : TriggerTestBase {
     // The field's navigation: one flat mesh by default.
     protected virtual Navigation BuildNavigation() => TriggerHallGameTests.FlatNavigation();
 
+    // After the session started, before the field is set up: a test that needs another field puts the session in it.
+    protected virtual void OnStarted() { }
+
     // The npc has the given sequences in its model; the skills are known to the field.
     protected FieldNpc StartCaster(string[] sequences, params SkillMetadata[] skills) => StartCaster(sequences, null, skills);
 
     // Keys: the named keys of a sequence (name -> key name and time in seconds); the sequence lasts 5 s.
     protected FieldNpc StartCaster(string[] sequences, IReadOnlyDictionary<string, (string Name, float Time)[]>? keys, params SkillMetadata[] skills) {
         Start();
+        OnStarted();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, BuildNavigation());
         typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());

@@ -792,6 +792,7 @@ public class FieldNpc : Actor<Npc> {
             PlayerDamageCallback?.Invoke(hitPlayer, amount);
             if (Field is DungeonFieldManager dungeonField) {
                 dungeonField.CountMissions(hitPlayer, mission => mission.AddDamage(Value.Metadata.Id, amount));
+                hitPlayer.Session.Dungeon.UserRecord?.AddDamage(amount);
                 if (Value.IsBoss) {
                     dungeonField.DungeonRoomRecord.AddBossDamage(hitPlayer.Value.Character.Id, amount);
                 }
@@ -839,6 +840,9 @@ public class FieldNpc : Actor<Npc> {
             lastHitter.RestoreOnKill();
             if (Field is DungeonFieldManager dungeonField) {
                 dungeonField.CountMissions(lastHitter, mission => mission.AddLastHit(Value.Metadata.Id));
+                if (Value.IsBoss) {
+                    lastHitter.Session.Dungeon.UserRecord?.AddBossFinalBlow();
+                }
                 if (NpcKillRules.TimeAttackSeconds(dungeonField.DungeonRoomRecord.StartTick, Field.FieldTick) is long seconds) {
                     lastHitter.Session.ConditionUpdate(ConditionType.npc_timeattack, codeLong: Value.Id, targetLong: seconds);
                 }

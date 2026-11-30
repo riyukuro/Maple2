@@ -371,6 +371,10 @@ public class Buff : IUpdatable, IByteSerializable {
             health.Add(record.HpAmount);
             updated.Add(BasicAttribute.Health);
             SendDpsHealEffective(health.Current - before);
+            // The closing photo's healing record of a dungeon room: the health the caster's heal restored.
+            if (Field is DungeonFieldManager && Caster is FieldPlayer { Session.Dungeon.UserRecord: { } healer } && health.Current > before) {
+                healer.AddHealing(health.Current - before);
+            }
         }
         if (record.SpAmount != 0) {
             Owner.Stats.Values[BasicAttribute.Spirit].Add(record.SpAmount);

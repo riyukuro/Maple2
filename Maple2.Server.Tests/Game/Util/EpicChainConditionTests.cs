@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -11,6 +12,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
@@ -127,9 +129,9 @@ public class EpicChainConditionTests {
         Assert.That(condition.Check(null!, codeLong: 25004002), Is.False);
         Assert.That(DungeonFieldManager.TakesResult(DungeonState.None, DungeonGroupType.normal), Is.True);
         Assert.That(DungeonFieldManager.TakesResult(DungeonState.Clear, DungeonGroupType.normal), Is.False);
-        // Every player of the room gets a result row, so the clear reaches each one: a record has every type.
+        // Every player of the room gets a result row, so the clear reaches each one, a record with no values too.
         var record = new DungeonUserRecord(25004001, 1);
-        Assert.That(record.AccumulationRecords.Count, Is.EqualTo(Enum.GetValues<DungeonAccumulationRecordType>().Length));
+        Assert.That(DungeonPhotoRules.Entries([record], null, _ => 0).Select(entry => entry.CharacterId), Is.EqualTo(new[] { 1L }));
     }
 
     // lv29, 50001603: QuestScriptFunction_final moves the player to 52000136 portal 1 from scripts 104 (accept)

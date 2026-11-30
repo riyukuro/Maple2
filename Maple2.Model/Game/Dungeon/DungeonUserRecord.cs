@@ -1,5 +1,4 @@
-﻿using System.Collections.Concurrent;
-using Maple2.Model.Enum;
+﻿using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 
 namespace Maple2.Model.Game.Dungeon;
@@ -9,7 +8,11 @@ public class DungeonUserRecord : IUserContentRecord {
     public long CharacterId { get; init; }
     public bool IsDungeonSuccess;
     public bool WithParty { get; set; }
-    public readonly ConcurrentDictionary<DungeonAccumulationRecordType, int> AccumulationRecords;
+    // The run's records the closing photo shows one of (DungeonAccumulationRecordType, the client's record types 0-9,
+    // uidungeonclosingphotodialog.cpp:390-401), indexed by type. Added on the combat path of the player's field thread
+    // (a player is in one field at a time), with no lookup: one array slot per type.
+    private readonly long[] accumulation = new long[AccumulationTypes];
+    private static readonly int AccumulationTypes = System.Enum.GetValues<DungeonAccumulationRecordType>().Length;
     public Dictionary<int, DungeonMission> Missions = [];
     public Dictionary<DungeonRewardType, int> Rewards { get; init; } = [];
     public ICollection<RewardItem> RewardItems { get; init; } = [];
@@ -28,11 +31,6 @@ public class DungeonUserRecord : IUserContentRecord {
     public DungeonUserRecord(int dungeonId, long characterId) {
         DungeonId = dungeonId;
         CharacterId = characterId;
-        AccumulationRecords = [];
-        var accumulationEnumList = new List<DungeonAccumulationRecordType>((DungeonAccumulationRecordType[]) System.Enum.GetValues(typeof(DungeonAccumulationRecordType)));
-        foreach (DungeonAccumulationRecordType type in accumulationEnumList) {
-            AccumulationRecords[type] = 0;
-        }
         var rewardTypeEnumList = new List<DungeonRewardType>((DungeonRewardType[]) System.Enum.GetValues(typeof(DungeonRewardType)));
         // The guild raid lines are added only by a guild raid clear: every other result keeps its three lines.
         foreach (DungeonRewardType type in rewardTypeEnumList.Where(type => type < DungeonRewardType.GuildFund)) {
@@ -52,6 +50,47 @@ public class DungeonUserRecord : IUserContentRecord {
         }
         RewardItems.Clear();
         BonusRewardItems.Clear();
+    }
+
+    /// <summary>The run's value of one photo record type.</summary>
+    public long Accumulation(DungeonAccumulationRecordType type) => accumulation[(int) type];
+
+    /// <summary>Damage the player dealt to npcs of the room (a hit's or a dot's health taken).</summary>
+    public void AddDamage(long amount) => accumulation[(int) DungeonAccumulationRecordType.TotalDamage] += amount;
+
+    /// <summary>Health the player's heals restored.</summary>
+    public void AddHealing(long restored) => accumulation[(int) DungeonAccumulationRecordType.TotalHealing] += restored;
+
+    /// <summary>A boss (Npc.IsBoss) the player gave the killing blow.</summary>
+    public void AddBossFinalBlow() => accumulation[(int) DungeonAccumulationRecordType.BossFinalBlows]++;
+
+    /// <summary>
+    /// The hits of one attack of the player on an npc: each landed hit (normal or critical) counts, and a critical
+    /// hit adds its damage to the critical total and raises the largest critical hit.
+    /// </summary>
+    public void AddHits(IReadOnlyList<(DamageType Type, long Amount)> hits) {
+        for (int i = 0; i < hits.Count; i++) {
+            (DamageType type, long amount) = hits[i];
+            if (type == DamageType.Critical) {
+                accumulation[(int) DungeonAccumulationRecordType.TotalCriticalDamage] += amount;
+                ref long max = ref accumulation[(int) DungeonAccumulationRecordType.MaximumCriticalDamage];
+                if (amount > max) {
+                    max = amount;
+                }
+            } else if (type != DamageType.Normal) {
+                continue;
+            }
+            accumulation[(int) DungeonAccumulationRecordType.TotalHitCount]++;
+        }
+    }
+
+    /// <summary>The hits of one attack on the player: each landed hit (normal or critical) counts.</summary>
+    public void AddHitsTaken(IReadOnlyList<(DamageType Type, long Amount)> hits) {
+        for (int i = 0; i < hits.Count; i++) {
+            if (hits[i].Type is DamageType.Normal or DamageType.Critical) {
+                accumulation[(int) DungeonAccumulationRecordType.HitsTaken]++;
+            }
+        }
     }
 
     public void Add(RewardRecord record) {
