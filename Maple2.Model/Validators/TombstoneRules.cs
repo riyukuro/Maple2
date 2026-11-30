@@ -65,6 +65,12 @@ public static class TombstoneRules {
         return PetHolds(ownerDead, hasTombstone) && state != DeathState.Metal && !revivalBuff;
     }
 
+    // After a pet's hit the pet is sent its revive state again while it can still help: the client's pet leaves the
+    // state with the hit and sends the next only on entering it again.
+    public static bool PetRepeats(bool ownerDead, bool hitsLeft, DeathState state, bool revivalBuff) {
+        return hitsLeft && PetHelps(ownerDead, true, state, revivalBuff);
+    }
+
     // The client's revive state sends one hit each time its 3000 ms run out, the first 3000 ms after it enters the
     // state (which is after the server put the pet in it). Hits are paced against that schedule, not against the last
     // arrival: a late packet followed by one on time (network jitter) both count, and only more hits than the time

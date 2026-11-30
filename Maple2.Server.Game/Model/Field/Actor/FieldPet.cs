@@ -164,6 +164,12 @@ public sealed class FieldPet : FieldNpc {
 
         reviveHits++;
         tombstone.Hit(byPet: true);
+        // The client's pet leaves its revive state on the pet-hit Tombstone packet (OnTombstone, scenestategame.cpp:9655)
+        // and sends the next hit only on entering the state again. The packet above is already out; the control block
+        // that follows (a new serial) puts the pet back in the state while its owner still lies down.
+        if (TombstoneRules.PetRepeats(owner.IsDead, tombstone.HitsRemaining > 0, owner.DeathState, BuffManager.BlocksRevival(owner.Buffs.EnumerateBuffs()))) {
+            SendControl = true;
+        }
         return true;
     }
 

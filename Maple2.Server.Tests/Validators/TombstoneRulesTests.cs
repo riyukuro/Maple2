@@ -133,4 +133,13 @@ public class TombstoneRulesTests {
     public void TheDeathPenaltyDarkensTheTombstoneOnlyWhileItRuns(int count, long endTick, long tick, bool expected) {
         Assert.That(TombstoneRules.PenaltyRuns(count, endTick, tick), Is.EqualTo(expected));
     }
+
+    [TestCase(true, true, DeathState.FirstDeath, false, true)]
+    [TestCase(true, false, DeathState.FirstDeath, false, false)] // the hit broke the tombstone
+    [TestCase(true, true, DeathState.Metal, false, false)]
+    [TestCase(true, true, DeathState.FirstDeath, true, false)]
+    [TestCase(false, true, DeathState.FirstDeath, false, false)]
+    public void ThePetIsSentItsReviveStateAgainAfterAHit(bool dead, bool hitsLeft, DeathState state, bool buff, bool expected) {
+        Assert.That(TombstoneRules.PetRepeats(dead, hitsLeft, state, buff), Is.EqualTo(expected));
+    }
 }

@@ -7,6 +7,7 @@ using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
@@ -126,5 +127,53 @@ public class TombstoneRevivalTests {
         }));
 
         Assert.That(tombstone.HitsRemaining, hits ? Is.EqualTo(before - 1) : Is.EqualTo(before));
+    }
+
+    // The owner's pet: its revive hit takes one tombstone hit, and the pet is sent its revive state again (its control
+    // block, after the Tombstone packet) while the owner still lies down: the client's pet leaves the state with each hit.
+    private FieldPet MakePet(long enteredTick) {
+        var pet = (FieldPet) RuntimeHelpers.GetUninitializedObject(typeof(FieldPet));
+        typeof(FieldPet).GetField("owner", Any)!.SetValue(pet, session.Player);
+        typeof(Actor<Npc>).GetField("<Field>k__BackingField", Any)!.SetValue(pet, session.Field);
+        typeof(FieldPet).GetField("reviveEnterTick", Any)!.SetValue(pet, enteredTick);
+        var movement = (Maple2.Server.Game.Model.ActorStateComponent.MovementState) RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState));
+        typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState).GetProperty("State")!.SetValue(movement, ActorState.SummonRevive);
+        typeof(FieldNpc).GetField("MovementState", Any)!.SetValue(pet, movement);
+        return pet;
+    }
+
+    [Test]
+    public void PetHit_SendsThePetItsReviveStateAgain() {
+        FieldPet pet = MakePet(1000);
+        // Make the pet's buffs readable: an empty manager.
+        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
+        Assert.That(pet.SendControl, Is.False);
+        byte before = session.Player.Tombstone!.HitsRemaining;
+
+        bool hit = pet.TryReviveHit(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal);
+
+        Assert.Multiple(() => {
+            Assert.That(hit, Is.True, refusal);
+            Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before - 1));
+            Assert.That(pet.SendControl, Is.True);
+        });
+    }
+
+    [Test]
+    public void PetHit_TheLastHitSendsNoMoreControl() {
+        FieldPet pet = MakePet(1000);
+        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
+        Tombstone tombstone = session.Player.Tombstone!;
+        while (tombstone.HitsRemaining > 1) {
+            tombstone.Hit();
+        }
+
+        bool hit = pet.TryReviveHit(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal);
+
+        Assert.Multiple(() => {
+            Assert.That(hit, Is.True, refusal);
+            Assert.That(tombstone.HitsRemaining, Is.EqualTo(0));
+            Assert.That(pet.SendControl, Is.False);
+        });
     }
 }
