@@ -231,10 +231,14 @@ public sealed class NpcScriptManager {
     /// The page's choices as the client shows them. It drops a choice whose goto names no script of the npc (or of the
     /// quest) when it loads the script (CCinematicContent::vfunc_3 and vfunc_4, scriptcontent.cpp:301-365), and the
     /// pick the client sends is an index into what is left. A choice without a goto stays; so does one with a goto
-    /// that names any script (gotoFail is not read). Of an npc's states only its &lt;script&gt; elements count.
+    /// that names any script (gotoFail is not read). Of an npc's states only its &lt;script&gt; elements count, and only
+    /// their pages are filtered: the client runs the filter over the npc's talk list (FUN_1408559b0,
+    /// talkscript.cpp:788-803), which holds no &lt;select&gt; or &lt;job&gt; (those go to s_pick, :735-760), so a job page keeps
+    /// its choice (the beauty npcs' job page goes back to the select state 0).
     /// </summary>
     private CinematicDistractor[] Choices(CinematicContent content) {
-        if (content.Distractors.Length == 0 || metadata == null) {
+        if (content.Distractors.Length == 0 || metadata == null
+            || (metadata.Type == ScriptType.Npc && State?.Type != ScriptStateType.Script)) {
             return content.Distractors;
         }
 
@@ -391,25 +395,23 @@ public sealed class NpcScriptManager {
         if (content == null) {
             return NpcTalkButton.None;
         }
+        // The client's GetTalkButtonSet answers 5 for every page of a select talk before it reads the page's buttonSet,
+        // its choices or whether it is the last page (talkscript.cpp:878-879): a select state of two pages (11000410)
+        // shows the select list on its first page, not Next.
+        if (TalkType.HasFlag(NpcTalkType.Select)) {
+            return NpcTalkButton.SelectableTalk;
+        }
+
         if (content.ButtonType != NpcTalkButton.None) {
             return content.ButtonType;
         }
 
         if (Choices(content).Length > 0) {
-            // The client's GetTalkButtonSet answers 5 for every page of a select talk before it looks at the page's
-            // choices (talkscript.cpp:878-879).
-            return TalkType.HasFlag(NpcTalkType.Select) ? NpcTalkButton.SelectableTalk : NpcTalkButton.SelectableDistractor;
+            return NpcTalkButton.SelectableDistractor;
         }
 
-        if (Index < State.Contents.Length - 1|| State.GotoConditionTalkIds is { Length: > 0 }) {
+        if (Index < State.Contents.Length - 1 || State.GotoConditionTalkIds is { Length: > 0 }) {
             return NpcTalkButton.Next;
-        }
-
-        if (TalkType.HasFlag(NpcTalkType.Select)) {
-            if (State.Contents.Length > 0) {
-                return NpcTalkButton.SelectableTalk;
-            }
-            return NpcTalkButton.None;
         }
 
         switch (State.Type) {

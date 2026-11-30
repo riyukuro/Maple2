@@ -15,8 +15,10 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // A choice whose goto names none of the script's ids is dropped when the client loads the script
 // (CCinematicContent::vfunc_3 for an npc, vfunc_4 for a quest; scriptcontent.cpp:301-365). The client shows the
-// choices left and sends an index into them, and a page with none left is a plain page. In the KR data one npc page
-// is shaped so: a script whose single page has one choice that goes to a script that does not exist.
+// choices left and sends an index into them, and a page with none left is a plain page. In the KR and NA data one npc
+// page has such a choice: the first of the two pages of a script, whose one choice goes to a script that does not
+// exist, so that page is a Next page (ADeadChoiceOnAMiddlePage_IsANextPage). Only <script> pages are filtered: the
+// client runs the filter over the npc's talk list, which holds no <select> or <job> (talkscript.cpp:735-803).
 // The npc, quest and script ids are made up.
 public class NpcTalkDeadChoiceTests {
     private const int NpcId = 11900003;
@@ -32,6 +34,7 @@ public class NpcTalkDeadChoiceTests {
         test = new TestGameSession();
         test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>>()));
         test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new JobConditionTable(new Dictionary<int, JobConditionMetadata>()));
         GameSession session = test.Start();
 
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -58,8 +61,8 @@ public class NpcTalkDeadChoiceTests {
     private static CinematicDistractor Dead => new([99], []);
     private static CinematicDistractor To(int id) => new([id], []);
 
-    // The shape of the KR page: one page, one choice to a script the npc does not have. The client shows no choice and
-    // a Close button; a pick (the client sends 0) closes the talk.
+    // A last page whose only choice goes to a script the npc does not have: the client shows no choice and a Close
+    // button; a pick (the client sends 0) closes the talk.
     [Test]
     public void APageWhoseOnlyChoiceIsDead_IsAPlainClosingPage() {
         GameSession session = Start(ScriptType.Npc, State(10, ScriptStateType.Script, Page(), Page(Dead)));
@@ -120,6 +123,20 @@ public class NpcTalkDeadChoiceTests {
         GameSession session = Start(ScriptType.Npc, State(10, ScriptStateType.Script, Page(To(20), To(11))),
             State(11, ScriptStateType.Script, Page()), State(20, ScriptStateType.Job, Page()));
         Assert.That(session.NpcScript!.HasPick(1), Is.False);
+    }
+
+    // A job page is not in the client's talk list, so its choice stays: the beauty npcs' job page (one page, one choice
+    // to the select state 0) goes back to the select state on the pick, as before the filter.
+    [Test]
+    public void AJobPageChoiceToTheSelectState_Stays() {
+        GameSession session = Start(ScriptType.Npc, State(1, ScriptStateType.Job, Page(To(0))), State(0, ScriptStateType.Select, Page()));
+        NpcScriptManager talk = session.NpcScript!;
+        Assert.Multiple(() => {
+            Assert.That(talk.HasPick(0), Is.True);
+            Assert.That(talk.HasPick(1), Is.False);
+        });
+        Assert.That(talk.Continue(0), Is.True);
+        Assert.That(talk.State!.Id, Is.EqualTo(0));
     }
 
     // A quest script is filtered by the quest's own script ids (vfunc_4).

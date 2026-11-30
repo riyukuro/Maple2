@@ -12,7 +12,7 @@ using Maple2.Server.Game.Session;
 namespace Maple2.Server.Tests.Game;
 
 // The button set of a page, as the client's GetTalkButtonSet picks it (talkscript.cpp:866-909): a select talk is
-// always 5; a job talk of an npc of kind 84 (sell UGC map) is 15, of kind 87 is 2; a page with a choice shows the
+// always 5, before the page's buttonSet and whether it is the last page; a job talk of an npc of kind 84 (sell UGC map) is 15, of kind 87 is 2; a page with a choice shows the
 // choice list (9) unless the talk is a select talk. A choice whose goto names no script of the npc is dropped when
 // the client loads the script (scriptcontent.cpp:301-333), so a page whose only choice is dead has none and is a
 // plain page (Next, or Close on the last page).
@@ -71,6 +71,24 @@ public class NpcTalkButtonSetTests {
         (NpcScriptManager talk, _) = Talk(20, NpcTalkType.Select,
             State(10, ScriptStateType.Select, Page(), Page(Choice(11))),
             State(11, ScriptStateType.Script, Page()));
+        Assert.That(talk.Continue(0), Is.True);
+        Assert.That(talk.Button, Is.EqualTo(NpcTalkButton.SelectableTalk));
+    }
+
+    // A select state of more pages than one (11000410 in the KR and NA data): every page is 5, not Next.
+    [Test]
+    public void ASelectPageThatIsNotTheLast_IsTheSelectButton() {
+        (NpcScriptManager talk, _) = Talk(20, NpcTalkType.Select, State(10, ScriptStateType.Select, Page(), Page(), Page()));
+        Assert.That(talk.Continue(0), Is.True);
+        Assert.That(talk.Index, Is.EqualTo(1));
+        Assert.That(talk.Button, Is.EqualTo(NpcTalkButton.SelectableTalk));
+    }
+
+    // The select check comes before the page's buttonSet (talkscript.cpp:878 before :880).
+    [Test]
+    public void ASelectPageWithAButtonSet_IsTheSelectButton() {
+        (NpcScriptManager talk, _) = Talk(20, NpcTalkType.Select,
+            State(10, ScriptStateType.Select, Page(), new CinematicContent("", NpcTalkButton.Close, 0, [], [])));
         Assert.That(talk.Continue(0), Is.True);
         Assert.That(talk.Button, Is.EqualTo(NpcTalkButton.SelectableTalk));
     }
