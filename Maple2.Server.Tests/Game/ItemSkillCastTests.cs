@@ -232,6 +232,24 @@ public class ItemSkillCastTests : TriggerTestBase {
         });
     }
 
+    // RequestItemUse (0x19) for an item that has a <skill> and no <function>: the client never sends it. Its use paths
+    // (Unk_Inventory::RequestUseItem, inventory.cpp:1201, reached only for an item with a function, inventory.cpp:1403-1409,
+    // and the instrument send) cast such an item's skill through Skill 0x20 instead. The server leaves a forged one a no-op:
+    // no cast, no piece taken, no answer.
+    [Test]
+    public void AnItemUseOfAnItemWithOnlyASkill_DoesNothing() {
+        var handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
+        handler.Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteLong(Uid(Potion));
+            writer.WriteUnicodeString("0");
+        }));
+        Assert.Multiple(() => {
+            Assert.That(Held(Potion), Is.EqualTo(5));
+            Assert.That(test.Session.Player.ActiveSkills.GetMostRecent(), Is.Null, "no cast runs");
+            Assert.That(test.TakeSent(), Is.Empty, "no answer");
+        });
+    }
+
     [Test]
     public void AnItemWithNoSkill_PaysForNothing() {
         Cast(PotionSkill, Uid(Junk));
