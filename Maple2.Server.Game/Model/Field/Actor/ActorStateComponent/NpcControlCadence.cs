@@ -1,7 +1,5 @@
 using System.Numerics;
-using Maple2.Model.Metadata;
 using Maple2.Model.Enum;
-using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Model.ActorStateComponent;
 
@@ -22,55 +20,116 @@ public readonly record struct NpcControlFrame(
 
 /// <summary>
 /// Decides on which ticks an npc's control block (NpcControl) goes out.
+/// The client draws an npc on a straight line from its last block (position + velocity * time, CNpc::ApplySyncBlock),
+/// so a block is needed when that line goes wrong, and otherwise only now and then:
+/// <list type="bullet">
+/// <item>at once when the npc starts or stops moving, turns or changes speed while moving, is moved off the drawn
+/// line (knockback, warp, a stuck walk), or starts a skill or skill motion;</item>
+/// <item>else every <see cref="TalkIntervalMs"/> while a player talks to it, every <see cref="BattleIntervalMs"/>
+/// in battle, while spawning and while casting, and every <see cref="IdleIntervalMs"/> otherwise.</item>
+/// </list>
+/// A change of facing, state or animation while standing waits for the next periodic block. While the npc flies an AI
+/// jump the client does not place it from these blocks, so only the period applies until it lands.
 /// </summary>
 public sealed class NpcControlCadence {
-    private float lastSpeed;
-    private Vector3 lastVelocity;
-    private ActorState lastState;
-    private Vector3 lastPosition;
-    private Vector3 lastFacing;
-    private object? lastSkill;
-    private long lastControlTick;
+    public const long IdleIntervalMs = 400;
+    public const long BattleIntervalMs = 200;
+    public const long TalkIntervalMs = 100;
+    // Off the drawn line by more than this many units along the floor, or this many in height: send.
+    public const float DriftTolerance = 12f;
+    public const float HeightTolerance = 5f;
+    // Turn of more than 3 degrees, or speed change of more than 3%, while moving: send.
+    private const float TurnCosine = 0.99863f;
+    private const float SpeedTolerance = 0.03f;
+
+    private bool hasSent;
+    private long sentTick;
+    private Vector3 sentPosition;
+    private Vector3 sentVelocity;
+    private object? sentSkill;
 
     /// <summary>
-    /// The velocity the block reports: zero when the npc did not get anywhere this tick.
+    /// The velocity the block reports: zero when the npc got less than a quarter of the way it should have this tick.
     /// </summary>
     public static Vector3 ReportedVelocity(Vector3 velocity, Vector3 position, Vector3 previousPosition, long tickDelta) {
-        if (position.IsNearlyEqual(previousPosition, 1) && velocity != Vector3.Zero) {
+        if (velocity == Vector3.Zero || tickDelta <= 0) {
+            return velocity;
+        }
+        float expected = velocity.Length() * tickDelta / 1000f;
+        if (Vector3.DistanceSquared(position, previousPosition) < 0.0625f * expected * expected) {
             return Vector3.Zero;
         }
         return velocity;
+    }
+
+    public static long IntervalMs(in NpcControlFrame frame) {
+        if (frame.Talking) {
+            return TalkIntervalMs;
+        }
+        if (frame.InBattle || frame.State is ActorState.Spawn or ActorState.Regen or ActorState.PcSkill) {
+            return BattleIntervalMs;
+        }
+        return IdleIntervalMs;
     }
 
     /// <summary>
     /// True when a block is due on this tick.
     /// </summary>
     public bool Due(in NpcControlFrame frame) {
-        bool due = false;
-        if (lastControlTick < frame.Tick) {
-            due = true;
-            lastControlTick = frame.Tick + Constant.MaxNpcControlDelay;
+        if (!hasSent) {
+            return true;
         }
 
-        due |= Math.Abs(frame.Speed - lastSpeed) > 0.01f;
-        due |= frame.Velocity != lastVelocity;
-        due |= frame.State != lastState;
-        // The client does not place the npc from a sync packet while it flies the jump arc.
-        due |= frame.Position != lastPosition && !frame.Jumping;
-        due |= frame.Facing != lastFacing;
-        due |= frame.Skill != lastSkill;
+        bool moving = frame.Velocity != Vector3.Zero;
+        if (moving != (sentVelocity != Vector3.Zero)) {
+            return true;
+        }
+        if (frame.Skill != sentSkill) {
+            return true;
+        }
 
-        lastSpeed = frame.Speed;
-        lastVelocity = frame.Velocity;
-        lastState = frame.State;
-        lastPosition = frame.Position;
-        lastFacing = frame.Facing;
-        lastSkill = frame.Skill;
-        return due;
+        long elapsed = frame.Tick - sentTick;
+        if (frame.Jumping) {
+            return elapsed >= IntervalMs(frame);
+        }
+        if (moving && VelocityChanged(sentVelocity, frame.Velocity)) {
+            return true;
+        }
+
+        Vector3 drawn = sentPosition + sentVelocity * (elapsed / 1000f);
+        Vector3 off = frame.Position - drawn;
+        if (off.X * off.X + off.Y * off.Y > DriftTolerance * DriftTolerance || MathF.Abs(off.Z) > HeightTolerance) {
+            return true;
+        }
+
+        return elapsed >= IntervalMs(frame);
     }
 
     /// <summary>
     /// A block went out on this tick with these values.
     /// </summary>
-    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill) { }
+    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill) {
+        hasSent = true;
+        sentTick = tick;
+        sentPosition = position;
+        sentVelocity = velocity;
+        sentSkill = skill;
+    }
+
+    private static bool VelocityChanged(Vector3 sent, Vector3 now) {
+        float sentSpeed = sent.Length();
+        if (MathF.Abs(now.Length() - sentSpeed) > SpeedTolerance * sentSpeed) {
+            return true;
+        }
+        // Direction on the floor; the height part is left to the drift check, since floor points
+        // tilt the velocity a little on every walk segment.
+        var sentFlat = new Vector2(sent.X, sent.Y);
+        var nowFlat = new Vector2(now.X, now.Y);
+        float sentFlatLength = sentFlat.Length();
+        float nowFlatLength = nowFlat.Length();
+        if (sentFlatLength < 1f || nowFlatLength < 1f) {
+            return sentFlatLength >= 1f || nowFlatLength >= 1f;
+        }
+        return Vector2.Dot(sentFlat, nowFlat) < TurnCosine * sentFlatLength * nowFlatLength;
+    }
 }
