@@ -61,7 +61,12 @@ public record AdditionalEffectMetadataProperty(
     bool Hide = false, // the client's Motion hide: the holder is no target of a range without applyTarget bit 4 (BuffManager.Hidden)
     // MotionProperty clearCondition: the holder's states that end the effect when the holder takes one (BuffManager.ClearOnState).
     // The client loads the list (MotionProperty +0x90, additionalactionadditional.cpp:1101) and no client code reads it.
-    ActorState[]? ClearConditions = null);
+    ActorState[]? ClearConditions = null,
+    // MotionProperty confusionMove and noFly: the holder's move keys turn the other way, and it cannot glide or fly.
+    // The client applies both to its own player (AdditionalCliList::FUN_140972a00 sums them over the enabled buffs
+    // that are not suspended); the server only shows them (PlayerControlRules).
+    bool ConfusionMove = false,
+    bool NoFly = false);
 
 // BasicProperty attackPossibleSkillIDs, attackPossibleDotEffectIDs and attackPossibleEffectID (additionalactionadditional.cpp:1080):
 // the skills and the damage over time effects that still hit the holder, and an effect whose holders hit it with anything.

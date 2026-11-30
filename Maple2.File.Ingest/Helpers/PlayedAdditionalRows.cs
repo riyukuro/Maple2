@@ -72,7 +72,7 @@ public static class PlayedAdditionalRows {
                 property.KeepCondition, property.ResetCondition, property.DotCondition, property.ClearOnDistanceFromCaster, property.DisableRevivalHere,
                 property.IgnoreReduceTime, property.ClearCooldownOnPvpZone, property.ForceApplyTarget,
             }),
-            ["Motion"] = Json(new object?[] { property.ImmuneBreak, property.Stun, property.SkillUseDisableIds, property.SuperArmor, property.SuperArmorApplyField, property.ClearConditions }),
+            ["Motion"] = Json(new object?[] { property.ImmuneBreak, property.Stun, property.SkillUseDisableIds, property.SuperArmor, property.SuperArmorApplyField, property.ClearConditions, property.ConfusionMove, property.NoFly }),
             ["Exp"] = Json(property.Exp),
             ["Ridee"] = Json(property.RideId),
             ["Condition"] = Json(metadata.Condition),
@@ -378,6 +378,8 @@ public static class PlayedAdditionalRows {
                 SuperArmor = client.SuperArmor,
                 SuperArmorApplyField = client.SuperArmorApplyField,
                 ClearConditions = client.ClearConditions,
+                ConfusionMove = client.ConfusionMove,
+                NoFly = client.NoFly,
             };
         }
         if (taken.Contains("Exp")) {

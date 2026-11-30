@@ -280,14 +280,7 @@ public class PlayedTakeOverTests {
         var document = new XmlDocument();
         document.LoadXml(Played);
         Dictionary<int, PlayedClientAdditionalEffects.Entry> played = PlayedClientAdditionalEffects.Read([document], _ => true);
-        var mapper = (AdditionalEffectMapper) RuntimeHelpers.GetUninitializedObject(typeof(AdditionalEffectMapper));
-        typeof(AdditionalEffectMapper).GetField("played", Any)!.SetValue(mapper, played);
-        var rates = (CooldownGroupRates) RuntimeHelpers.GetUninitializedObject(typeof(CooldownGroupRates));
-        typeof(CooldownGroupRates).GetField("rates", Any)!.SetValue(rates, System.Activator.CreateInstance(typeof(CooldownGroupRates).GetField("rates", Any)!.FieldType));
-        typeof(AdditionalEffectMapper).GetField("groupRates", Any)!.SetValue(mapper, rates);
-        var specials = (SpecialEffects) RuntimeHelpers.GetUninitializedObject(typeof(SpecialEffects));
-        typeof(SpecialEffects).GetField("effects", Any)!.SetValue(specials, System.Activator.CreateInstance(typeof(SpecialEffects).GetField("effects", Any)!.FieldType));
-        typeof(AdditionalEffectMapper).GetField("specialEffects", Any)!.SetValue(mapper, specials);
+        AdditionalEffectMapper mapper = Mapper(played);
         MethodInfo build = typeof(AdditionalEffectMapper).GetMethod("Build", Any)!;
         MethodInfo complete = typeof(AdditionalEffectMapper).GetMethod("Complete", Any, [typeof(XmlElement)])!;
 
@@ -300,6 +293,39 @@ public class PlayedTakeOverTests {
         AdditionalEffectData playedData = AdditionalEffectMapper.PlayedOnly(played[id], 1, unread, packRow);
         var mapped = (AdditionalEffectMetadata) build.Invoke(mapper, [id, playedData, 0, pack.Status])!;
         return (pack, mapped, unread, played[id].Rows[1], packRow);
+    }
+
+    private static AdditionalEffectMapper Mapper(Dictionary<int, PlayedClientAdditionalEffects.Entry> played) {
+        var mapper = (AdditionalEffectMapper) RuntimeHelpers.GetUninitializedObject(typeof(AdditionalEffectMapper));
+        typeof(AdditionalEffectMapper).GetField("played", Any)!.SetValue(mapper, played);
+        var rates = (CooldownGroupRates) RuntimeHelpers.GetUninitializedObject(typeof(CooldownGroupRates));
+        typeof(CooldownGroupRates).GetField("rates", Any)!.SetValue(rates, System.Activator.CreateInstance(typeof(CooldownGroupRates).GetField("rates", Any)!.FieldType));
+        typeof(AdditionalEffectMapper).GetField("groupRates", Any)!.SetValue(mapper, rates);
+        var specials = (SpecialEffects) RuntimeHelpers.GetUninitializedObject(typeof(SpecialEffects));
+        typeof(SpecialEffects).GetField("effects", Any)!.SetValue(specials, System.Activator.CreateInstance(typeof(SpecialEffects).GetField("effects", Any)!.FieldType));
+        typeof(AdditionalEffectMapper).GetField("specialEffects", Any)!.SetValue(mapper, specials);
+        var hides = (MotionHide) RuntimeHelpers.GetUninitializedObject(typeof(MotionHide));
+        typeof(MotionHide).GetField("hidden", Any)!.SetValue(hides, new HashSet<(int, short)>());
+        typeof(AdditionalEffectMapper).GetField("hides", Any)!.SetValue(mapper, hides);
+        return mapper;
+    }
+
+    // <MotionProperty confusionMove noFly> are read into the property (KR 50002106 has confusionMove, 50001401 noFly);
+    // a level without them has neither. The client applies both to its own player (AdditionalCliList::FUN_140972a00).
+    [Test]
+    public void ReadsConfusionMoveAndNoFly() {
+        AdditionalEffectMetadata Map(string motion) {
+            var row = new XmlDocument();
+            row.LoadXml($"""<level><BasicProperty level="1" buffType="2" buffSubType="8" durationTick="5000" />{motion}</level>""");
+            var data = (AdditionalEffectData) typeof(AdditionalEffectMapper).GetMethod("Complete", Any, [typeof(XmlElement)])!.Invoke(null, [row.DocumentElement!])!;
+            return (AdditionalEffectMetadata) typeof(AdditionalEffectMapper).GetMethod("Build", Any)!.Invoke(Mapper([]), [1, data, 0, null])!;
+        }
+        Assert.Multiple(() => {
+            Assert.That(Map("""<MotionProperty confusionMove="1" />""").Property.ConfusionMove, Is.True);
+            Assert.That(Map("""<MotionProperty confusionMove="1" />""").Property.NoFly, Is.False);
+            Assert.That(Map("""<MotionProperty noFly="1" />""").Property.NoFly, Is.True);
+            Assert.That(Map("""<MotionProperty stun="3" />""").Property.ConfusionMove, Is.False);
+        });
     }
 
     [Test]

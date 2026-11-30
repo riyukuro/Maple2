@@ -407,7 +407,9 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 PvpOnOff: data.BasicProperty.pvpOnOff,
                 SpecialEffect: specialEffects.Get(id, data.BasicProperty.level),
                 Hide: Hide(id, data.BasicProperty.level),
-                ClearConditions: ClearConditions(data.MotionProperty.clearCondition)),
+                ClearConditions: ClearConditions(data.MotionProperty.clearCondition),
+                ConfusionMove: data.MotionProperty.confusionMove,
+                NoFly: data.MotionProperty.noFly),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),
