@@ -256,12 +256,21 @@ public class SkillManager {
     }
 
     // The client's own check of a tree (JobSkillRules.Check) against the character's level, extra points and
-    // completed quests now.
+    // rewarded quests now.
     public JobSkillError Check(IReadOnlyCollection<JobSkillState> tree) {
         return JobSkillRules.Check(tree, session.Player.Value.Character.Level,
             Constants.SkillPointLimitLevel1, Constants.SkillPointLimitLevel2, session.Config.ExtraSkillPoints(),
             (skillId, level) => session.SkillMetadata.TryGet(skillId, level, out SkillMetadata? metadata) ? metadata.Data.Upgrade : null,
-            questId => session.Quest.TryGetQuest(questId, out Quest? quest) && quest.State == QuestState.Completed);
+            QuestRewarded);
+    }
+
+    // The skill's required quest as the client's simulator asks it (CSkillPointSimulator::CheckRequirements,
+    // skillpointsimulator.cpp:306): CQuestManagerCommon::IsQuestRewarded (questdata.cpp:419), a held quest whose state
+    // is 2 (CQuest::IsRewarded, questmanager_1.cpp:120). The server's Completed is that state: it is set when the
+    // reward is given and sent to the client as 2 (Quest.WriteTo). A started quest whose goals are all met is the
+    // client's IsQuestComplete (state 1, questmanager_1.cpp:106), which the tree does not take, and neither does this.
+    public bool QuestRewarded(int questId) {
+        return session.Quest.TryGetQuest(questId, out Quest? quest) && quest.State == QuestState.Completed;
     }
 
     public void ResetSkills(SkillRank rank = SkillRank.Both) {
