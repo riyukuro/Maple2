@@ -284,6 +284,25 @@ public class FieldPlayer : Actor<Player> {
         }
     }
 
+    // The tick of a dead player: a broken tombstone gets the player up, else the auto revive counts down.
+    internal void UpdateDeath(long tickCount) {
+        if (Tombstone == null) {
+            return;
+        }
+        if (Tombstone.HitsRemaining == 0) {
+            // The client's tombstone break only hides the tomb (PC::FUN_14165d300, pc.cpp:3464-3507): the
+            // player gets up where it fell, as for the paid revive.
+            Revive(instant: true);
+            return;
+        }
+        if (autoReviveDelay > 0) {
+            autoReviveTick = tickCount + autoReviveDelay;
+            autoReviveDelay = 0;
+        } else if (autoReviveTick != 0 && tickCount >= autoReviveTick) {
+            Revive();
+        }
+    }
+
     public override void Update(long tickCount) {
         base.Update(tickCount);
         UpdateHealthSync(tickCount);
@@ -320,19 +339,7 @@ public class FieldPlayer : Actor<Player> {
         }
 
         if (IsDead) {
-            if (Tombstone == null) {
-                return;
-            }
-            if (Tombstone.HitsRemaining == 0) {
-                Revive();
-                return;
-            }
-            if (autoReviveDelay > 0) {
-                autoReviveTick = tickCount + autoReviveDelay;
-                autoReviveDelay = 0;
-            } else if (autoReviveTick != 0 && tickCount >= autoReviveTick) {
-                Revive();
-            }
+            UpdateDeath(tickCount);
             return;
         }
 

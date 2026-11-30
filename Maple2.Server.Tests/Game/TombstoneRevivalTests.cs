@@ -1,0 +1,104 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Numerics;
+using System.Reflection;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Config;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
+
+namespace Maple2.Server.Tests.Game;
+
+// The tombstone of a dead player: the break by other players revives in place (the client's break only hides the tomb,
+// PC::FUN_14165d300, pc.cpp:3464-3507), and the dark tombstone (a death inside the death penalty) takes no hit of
+// another player, as it takes none of the pet.
+public class TombstoneRevivalTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const int Map = 2000001;
+
+    private TestGameSession test = null!;
+    private GameSession session => test.Session;
+
+    [SetUp]
+    public void SetUp() {
+        test = new TestGameSession();
+        test.Start();
+        test.EnterMap(TestGameSession.Map(Map));
+        // Five hits for a first death (constants hitPerDeadCount).
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { hitPerDeadCount = 5, maxDeadCount = 1 });
+        FieldManager field = session.Field!;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(session.Player, field);
+        typeof(ConfigManager).GetField("session", Any)!.SetValue(session.Config, session);
+        session.Party = new PartyManager(test.World, session);
+        session.Ride = new RideManager(session);
+        typeof(FieldPlayer).GetField("healthSync", Any)!.SetValue(session.Player, new HealthSyncClock());
+        StubSkillTree();
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        test.SetTable(new CharacterAbilityTable(new Dictionary<int, CharacterAbilityTable.Entry>()));
+        test.SetTable(new InsigniaTable(new Dictionary<int, InsigniaTable.Entry>()));
+        typeof(GuildManager).GetField("session", Any)!.SetValue(session.Guild, session);
+        var spawns = new ConcurrentDictionary<int, FieldPlayerSpawnPoint>();
+        typeof(FieldManager).GetField("fieldPlayerSpawnPoints", Any)!.SetValue(field, spawns);
+        spawns[1] = new FieldPlayerSpawnPoint(field, 9001, new SpawnPointPC(1, new Vector3(300, 0, 0), Vector3.Zero, true, true), 1);
+        session.Player.Position = new Vector3(40, 50, 60);
+        typeof(FieldPlayer).GetProperty(nameof(FieldPlayer.IsDead))!.SetValue(session.Player, true);
+        session.Player.Tombstone = new Tombstone(session.Player, 0);
+    }
+
+    // A revive gives the lasting buffs back: an empty skill tree, so no passive is asked for.
+    private void StubSkillTree() {
+        var info = (SkillInfo) RuntimeHelpers.GetUninitializedObject(typeof(SkillInfo));
+        IDictionary<int, SkillInfo.Skill>[,] Empty() {
+            var tree = new IDictionary<int, SkillInfo.Skill>[SkillInfo.SKILL_TYPES, SkillInfo.SKILL_RANKS];
+            for (int type = 0; type < SkillInfo.SKILL_TYPES; type++) {
+                for (int rank = 0; rank < SkillInfo.SKILL_RANKS; rank++) {
+                    tree[type, rank] = new Dictionary<int, SkillInfo.Skill>();
+                }
+            }
+            return tree;
+        }
+        typeof(SkillInfo).GetField("Skills", Any)!.SetValue(info, Empty());
+        typeof(SkillInfo).GetField("SubSkills", Any)!.SetValue(info, Empty());
+        var skill = (SkillManager) RuntimeHelpers.GetUninitializedObject(typeof(SkillManager));
+        typeof(SkillManager).GetField("session", Any)!.SetValue(skill, session);
+        typeof(SkillManager).GetField("passiveBuffs", Any)!.SetValue(skill, new Dictionary<int, short>());
+        typeof(SkillManager).GetField(nameof(SkillManager.SkillInfo), Any)!.SetValue(skill, info);
+        typeof(ConfigManager).GetField(nameof(ConfigManager.Skill), Any)!.SetValue(session.Config, skill);
+    }
+
+    private void BreakTombstone() {
+        Tombstone tombstone = session.Player.Tombstone!;
+        while (tombstone.HitsRemaining > 0) {
+            tombstone.Hit();
+        }
+    }
+
+    [Test]
+    public void BrokenTombstone_RevivesWhereThePlayerFell() {
+        test.TakeSent();
+        BreakTombstone();
+
+        session.Player.UpdateDeath(session.Field!.FieldTick + 1);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.IsDead, Is.False);
+            Assert.That(session.Player.Position, Is.EqualTo(new Vector3(40, 50, 60)));
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.UserMoveByPortal));
+        });
+    }
+
+    [Test]
+    public void SafeRevive_StillGoesToTheSpawn() {
+        Assert.That(session.Player.Revive(), Is.True);
+        Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
+    }
+}
