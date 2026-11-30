@@ -922,15 +922,26 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private JobTable ParseJobTable() {
         var results = new Dictionary<JobCode, JobTable.Entry>();
+        Maple2.File.IO.Crypto.Common.PackFileEntry? playedJobs = playedReader?.Files.FirstOrDefault(file => file.Name == "table/job.xml");
+        Dictionary<int, Dictionary<int, int[]>> playedSubs = playedJobs == null ? []
+            : JobSubSkills.Played(playedReader!.GetXmlDocument(playedJobs), ClientListedRows.Available);
+        int added = 0;
         foreach (Parser.Xml.Table.JobTable data in parser.ParseJobTable()) {
+            HashSet<int> taken = JobSubSkills.Taken(data.skills.skill.Select(skill => (skill.main, skill.sub)));
+            Dictionary<int, int[]>? jobSubs = playedSubs.GetValueOrDefault(data.code);
+            int[] Sub(int main, int[] pack) {
+                int[] sub = JobSubSkills.Merge(pack, jobSubs?.GetValueOrDefault(main), taken);
+                added += sub.Length - pack.Length;
+                return sub;
+            }
             var skills = new Dictionary<SkillRank, JobTable.Skill[]> {
                 [SkillRank.Basic] = data.skills.skill
                     .Where(skill => skill.subJobCode <= data.code) // This is not actually correct, but works.
-                    .Select(skill => new JobTable.Skill(skill.main, skill.sub, skill.maxLevel, skill.quickSlotPriority))
+                    .Select(skill => new JobTable.Skill(skill.main, Sub(skill.main, skill.sub), skill.maxLevel, skill.quickSlotPriority))
                     .ToArray(),
                 [SkillRank.Awakening] = data.skills.skill
                     .Where(skill => skill.subJobCode > data.code) // This is not actually correct, but works.
-                    .Select(skill => new JobTable.Skill(skill.main, skill.sub, skill.maxLevel, skill.quickSlotPriority))
+                    .Select(skill => new JobTable.Skill(skill.main, Sub(skill.main, skill.sub), skill.maxLevel, skill.quickSlotPriority))
                     .ToArray(),
             };
 
@@ -948,6 +959,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
                     .ToArray());
         }
 
+        Console.WriteLine($"Job table sub skills only the played client's job.xml has, added: {added}");
         return new JobTable(results);
     }
 
