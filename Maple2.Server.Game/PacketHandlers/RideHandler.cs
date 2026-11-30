@@ -59,8 +59,9 @@ public class RideHandler : FieldPacketHandler {
     private void HandleStart(GameSession session, IByteReader packet) {
         Logger.Information("RequestRide Start: map={Map} limitRide={Limit} alreadyRiding={Riding}", session.Field?.MapId, session.Field?.Metadata.Limit.Ride, session.Ride.Ride != null);
         // The client asks the home's ground mount row before any ride item (WorldService::FUN_141bcb210).
+        // A ride while stunned is logged, and refused only with the switch on (PlayerControlRules).
         if (session.Field == null || !RideShare.CanStart(session.Player.IsDead, session.Field.Metadata.Limit.Ride, session.Ride.Ride != null)
-            || HomeRowCheck.Blocks(session, HomePermission.GroundMount)) {
+            || HomeRowCheck.Blocks(session, HomePermission.GroundMount) || PlayerControlRules.Stunned(session.Player, "RequestRide Start")) {
             session.Send(NoticePacket.MessageBox(StringCode.s_action_cant_ride));
             return;
         }
@@ -184,6 +185,9 @@ public class RideHandler : FieldPacketHandler {
 
         int otherId = packet.ReadInt();
         if (!session.Field.TryGetPlayer(otherId, out FieldPlayer? other)) {
+            return;
+        }
+        if (PlayerControlRules.Stunned(session.Player, "RequestRide Join")) {
             return;
         }
         if (other.Session.Ride.Ride == null) {

@@ -116,6 +116,10 @@ public class ItemUseHandler : FieldPacketHandler {
         if (!UseAllowed(session, item)) {
             return;
         }
+        // An item use while stunned is logged, and refused only with the switch on (PlayerControlRules).
+        if (PlayerControlRules.Stunned(session.Player, $"RequestItemUse {item.Id}")) {
+            return;
+        }
 
         switch (item.Metadata.Function?.Type) {
             case ItemFunction.OpenUGCEvent:
