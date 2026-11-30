@@ -337,6 +337,8 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
+        // The flag is saved with the quest and sent in its list, so a relog shows the toggle the player left.
+        quest.Track = tracking;
         session.Send(QuestPacket.SetTracking(questId, tracking));
     }
 

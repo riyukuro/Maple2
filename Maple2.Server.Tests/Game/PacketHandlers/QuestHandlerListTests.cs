@@ -98,6 +98,23 @@ public class QuestHandlerListTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(QuestPacket.SetTracking(Plain, tracked)) }));
     }
 
+    // The toggle is kept on the quest, which is what the save and the next login's quest list carry.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Tracking_IsKeptOnTheQuest(bool tracked) {
+        GameSession session = Login();
+        Quest quest = Hold(Plain, basic => basic);
+        quest.Track = !tracked;
+
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(9);
+            writer.WriteInt(Plain);
+            writer.WriteBool(tracked);
+        }));
+
+        Assert.That(session.Quest.TryGetQuest(Plain, out Quest? held) && held.Track, Is.EqualTo(tracked));
+    }
+
     // A completed quest, a quest not held and a quest the played client lacks are not tracked.
     [TestCase(false, QuestState.Completed)]
     [TestCase(true, QuestState.Started)]
