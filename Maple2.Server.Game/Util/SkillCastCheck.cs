@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Enum;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -163,6 +164,16 @@ public static class SkillCastCheck {
         }
         if (RecoveryFull(session, record) is { } full) {
             Logger.Debug("Cast refused, item skill {SkillId}: the client's check answers {Answer} for a full pool", record.SkillId, full);
+            return false;
+        }
+        // The cast item meets its own use requirements as an item use does (ItemUseHandler.UseAllowed: expiry, PC bang,
+        // gender, job, level, premium club, wedding, owner bind): the client's cast path asks them of the item before
+        // it sends the cast (CanUseItem @0x140d1b610), so a cast of an item the player may not use is a changed client's.
+        // The item is the inventory's or the pet bag's, as the cost takes it; one that is missing is refused by the cost.
+        if (!laterMotion && record.ItemUid > 0
+            && (session.Item.Inventory.Get(record.ItemUid) ?? session.Pet?.Get(record.ItemUid)) is { } castItem
+            && !ItemUseHandler.UseAllowed(session, castItem)) {
+            Logger.Debug("Cast refused, item skill {SkillId}: item {ItemId} is not usable by this player", record.SkillId, castItem.Id);
             return false;
         }
         // The pack's beginCondition is not tested here: the client's cast check reads none of what only it holds

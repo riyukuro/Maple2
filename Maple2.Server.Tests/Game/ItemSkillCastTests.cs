@@ -178,6 +178,38 @@ public class ItemSkillCastTests : TriggerTestBase {
         });
     }
 
+    // The cast item meets the item use's requirements (ItemUseHandler.UseAllowed): one the player is too low for, of
+    // another gender, outside the job list or bound to another character is not cast, and pays nothing.
+    [TestCase(50, 10, Gender.All, 0L, false)]
+    [TestCase(10, 10, Gender.All, 0L, true)]
+    [TestCase(0, 10, Gender.Male, 0L, false)]
+    [TestCase(0, 10, Gender.Female, 0L, false)]
+    [TestCase(0, 10, Gender.All, 999L, false)]
+    public void ACastItemTheCasterMayNotUse_IsNotCast(int itemLevel, short level, Gender gender, long boundTo, bool cast) {
+        const int Locked = 20000903;
+        test.Session.Player.Value.Character.Level = level;
+        // The player is of the other gender than a gendered item names.
+        test.Session.Player.Value.Character.Gender = gender == Gender.Male ? Gender.Female : Gender.Male;
+        ItemMetadata data = TestGameSession.Metadata(Locked) with {
+            Skill = new ItemMetadataSkill(PotionSkill, 1, 0, 0),
+            Limit = TestGameSession.Metadata(Locked).Limit with { Level = itemLevel, Gender = gender },
+        };
+        test.Register(data);
+        var item = new Item(data, amount: 5);
+        if (boundTo != 0) {
+            item.Transfer = new ItemTransfer(binding: new ItemBinding(boundTo, "name"));
+        }
+        Assert.That(test.Session.Item.Inventory.Add(item, commit: true), Is.True);
+        test.TakeSent();
+
+        Cast(PotionSkill, Uid(Locked));
+
+        Assert.Multiple(() => {
+            Assert.That(Held(Locked), Is.EqualTo(cast ? 4 : 5));
+            Assert.That(test.Session.Player.ActiveSkills.Get(1) != null, Is.EqualTo(cast));
+        });
+    }
+
     [Test]
     public void AnItemWithNoSkill_PaysForNothing() {
         Cast(PotionSkill, Uid(Junk));
