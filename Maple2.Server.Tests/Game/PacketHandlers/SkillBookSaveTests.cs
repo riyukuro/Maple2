@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -121,8 +121,9 @@ public class SkillBookSaveTests {
         Assert.That(BitConverter.ToInt32(reply, 19), Is.EqualTo(clientRank));
     }
 
+    // An unknown rank stores nothing; the answer is the stored tab list (mode 0), as for every refused save.
     [Test]
-    public void Save_UnknownRankIsIgnored() {
+    public void Save_UnknownRankIsAnsweredWithTheStoredTabs() {
         var test = new TestGameSession();
         GameSession session = Setup(test);
         new SkillBookHandler { BanWordStorage = null! }.Handle(session, TestGameSession.Packet(writer => {
@@ -131,28 +132,36 @@ public class SkillBookSaveTests {
             writer.WriteLong(0);
             writer.WriteInt(3);
         }));
-        Assert.That(test.TakeSentOps(), Is.Empty);
+        Assert.That(Answer(test), Is.EqualTo(0));
     }
 
     // Job 10 (the skill reset box): one rank alone is offered only with JobChange_01 on; with it off only 0, every
-    // rank, is answered.
-    [TestCase(1, true, ExpectedResult = 1)]
-    [TestCase(1, false, ExpectedResult = 0)]
-    [TestCase(2, false, ExpectedResult = 0)]
-    [TestCase(0, false, ExpectedResult = 1)]
-    public int Reset_OneRankNeedsJobChange(int clientRank, bool on) {
+    // rank, resets. Every request is answered once with Job 10 and the stored tree: the client waits for it
+    // (uiskillbookautodistributedialog.cpp:979) and before, a refused one got no answer.
+    [TestCase(1, true, true)]
+    [TestCase(1, false, false)]
+    [TestCase(2, false, false)]
+    [TestCase(0, false, true)]
+    [TestCase(9, true, false)]
+    public void Reset_OneRankNeedsJobChange(int clientRank, bool on, bool reset) {
         var test = new TestGameSession();
         GameSession session = Setup(test);
         if (!on) {
             test.SetFeaturesOff(JobHandler.RankResetFeature);
         }
+        session.Config.Skill.UpdateSkill(SkillId, 3, true);
 
         new JobHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(10);
             writer.WriteInt(clientRank);
         }));
 
-        return test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.Job);
+        byte[][] answers = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Job).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(answers, Has.Length.EqualTo(1));
+            Assert.That(answers[0][6], Is.EqualTo(10), "Job mode");
+            Assert.That(session.Config.Skill.SkillInfo.GetMainSkill(SkillId)!.Level, Is.EqualTo(reset ? 0 : 3));
+        });
     }
 
     // A tab save is the tree the client's simulator checked, so it passes the Job 9 check: points from the level
@@ -182,7 +191,12 @@ public class SkillBookSaveTests {
         }));
     }
 
-    private static bool Answered(TestGameSession test) => test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.SkillBookTree);
+    // The mode of the one SkillBookTree answer, -1 for none.
+    internal static int Answer(TestGameSession test) {
+        byte[][] answers = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.SkillBookTree).ToArray();
+        Assert.That(answers, Has.Length.LessThanOrEqualTo(1));
+        return answers.Length == 0 ? -1 : answers[0][2];
+    }
 
     // Level 15 gives 6 points, a trophy 4 more: the skill at its max level 10 is an honest tree and is stored.
     [Test]
@@ -194,10 +208,11 @@ public class SkillBookSaveTests {
         SaveTab7(session, 10);
 
         Assert.That(session.Config.Skill.SkillBook.SkillTabs[0].Skills[SkillId], Is.EqualTo(10));
-        Assert.That(Answered(test), Is.True);
+        Assert.That(Answer(test), Is.EqualTo(1));
     }
 
-    // One point more than level 15 and the trophy give: dropped, nothing stored or answered.
+    // One point more than level 15 and the trophy give: dropped, nothing stored; the answer is the stored tab list
+    // (mode 0), which makes the client drop the tab it sent. Before, no answer came and the window kept it.
     [Test]
     public void Save_MorePointsThanTheCharacterHasIsRefused() {
         var test = new TestGameSession();
@@ -207,7 +222,7 @@ public class SkillBookSaveTests {
         SaveTab7(session, 10);
 
         Assert.That(session.Config.Skill.SkillBook.SkillTabs[0].Skills, Is.Empty);
-        Assert.That(Answered(test), Is.False);
+        Assert.That(Answer(test), Is.EqualTo(0));
     }
 
     // Past the skill's max level, or below 0: no client tab holds such a count (checked even with no point limits).
@@ -221,7 +236,7 @@ public class SkillBookSaveTests {
         SaveTab7(session, points);
 
         Assert.That(session.Config.Skill.SkillBook.SkillTabs[0].Skills, Is.Empty);
-        Assert.That(Answered(test), Is.False);
+        Assert.That(Answer(test), Is.EqualTo(0));
     }
 
     // A new tab is checked the same way (before, it was stored as sent, any ids and points).
@@ -234,7 +249,7 @@ public class SkillBookSaveTests {
         SaveTab7(session, 10, tabExists: false);
 
         Assert.That(session.Config.Skill.SkillBook.SkillTabs, Is.Empty);
-        Assert.That(Answered(test), Is.False);
+        Assert.That(Answer(test), Is.EqualTo(0));
     }
 
     // The save names tab 7 as the active one: a refused save leaves tab 3 active, a taken one makes 7 active.

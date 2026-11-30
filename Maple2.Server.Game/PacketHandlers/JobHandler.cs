@@ -133,12 +133,14 @@ public class JobHandler : FieldPacketHandler {
     private void HandleReset(GameSession session, IByteReader packet) {
         // The client sends its job rank number: 0 every rank, 1 base job, 2 awakening.
         SkillRank? rank = JobRules.ReadResetRank(packet);
-        if (rank == null) {
-            return;
-        }
         // The reset box offers one rank only with JobChange_01 on (UISkillBookTreeDialog::OnResetConfirm,
-        // uiskillbookautodistributedialog.cpp:956); with it off the client always sends 0, every rank.
-        if (rank != SkillRank.Both && !session.ServerTableMetadata.FeatureTable.IsOn(RankResetFeature)) {
+        // uiskillbookautodistributedialog.cpp:956); with it off the client always sends 0, every rank. A rank it could
+        // not send resets nothing, but is still answered with the stored tree: the client sets its wait flag after
+        // this send (:979) and clears it only on a Job 9, 10 or 11 answer (CSceneStateGame::OnJob, scenestategame.cpp:7514,
+        // RefreshSlotsIfShown) or a close, so with no answer every button of the skill window stayed dead.
+        if (rank == null || (rank != SkillRank.Both && !session.ServerTableMetadata.FeatureTable.IsOn(RankResetFeature))) {
+            Logger.Information("Skill reset of rank {Rank} refused for {CharacterId}", rank, session.CharacterId);
+            session.Send(JobPacket.Reset(session.Player, session.Config.Skill.SkillInfo));
             return;
         }
         session.Config.Skill.ResetSkills(rank.Value);

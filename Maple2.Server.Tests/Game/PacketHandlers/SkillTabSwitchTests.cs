@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
@@ -95,9 +95,10 @@ public class SkillTabSwitchTests {
             writer.WriteInt(1);
             writer.WriteClass<SkillTab>(new SkillTab("new") { Id = -1 });
         }));
+        // Refused: the answer is the stored tab list (mode 0), so the client drops the tab it added.
         Assert.Multiple(() => {
             Assert.That(Skill.SkillBook.SkillTabs, Has.Count.EqualTo(2));
-            Assert.That(Answered(), Is.False);
+            Assert.That(SkillBookSaveTests.Answer(test), Is.EqualTo(0));
         });
     }
 }

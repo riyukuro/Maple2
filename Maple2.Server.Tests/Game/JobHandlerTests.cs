@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Maple2.Model.Enum;
@@ -101,20 +101,21 @@ public class JobHandlerTests {
         Assert.That(Ops().Count(op => op == SendOp.Job), Is.EqualTo(1));
     }
 
+    // A reset the server refuses still gets its Job 10 answer (the stored tree): the skill window waits for it.
     [Test]
-    public void Reset_OneRankNeedsTheFeature() {
+    public void Reset_OneRankWithoutTheFeatureIsAnswered() {
         test.SetFeaturesOff(JobHandler.RankResetFeature);
 
         Send(10, writer => writer.WriteInt(1));
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(Ops(), Is.EqualTo(new[] { SendOp.Job }));
     }
 
     [Test]
-    public void Reset_UnknownRankIsIgnored() {
+    public void Reset_UnknownRankIsAnswered() {
         Send(10, writer => writer.WriteInt(9));
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(Ops(), Is.EqualTo(new[] { SendOp.Job }));
     }
 
     [Test]

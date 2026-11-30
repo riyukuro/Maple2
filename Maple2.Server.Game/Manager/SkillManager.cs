@@ -173,7 +173,14 @@ public class SkillManager {
     }
 
     public bool ExpandSkillTabs(bool useCoupon = false) {
+        // The client asks only when its own tabs fill its book (UISkillBookTreeDialog onAddTab,
+        // uiskillbookautodistributedialog.cpp:2249) and then waits for mode 4 (:1116, cleared at :2019). The book has a
+        // tab with no stored row when a tab of the window was never stored (a paid tab whose row could not be
+        // created): that tab is already paid for, so it is answered with the book as it is and nothing is taken; the
+        // client adds the tab (AddPaidTab) and its save fills the free one. Before, nothing was sent and the window
+        // waited until it was closed.
         if (SkillBook.SkillTabs.Count < SkillBook.MaxSkillTabs) {
+            session.Send(SkillBookPacket.Expand(SkillBook));
             return true;
         }
 

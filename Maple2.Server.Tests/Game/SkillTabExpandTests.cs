@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -42,15 +42,19 @@ public class SkillTabExpandTests {
 
     private int Max => session.Config.Skill.SkillBook.MaxSkillTabs;
 
+    // A book with a tab that has no stored row (paid for, its row never made): nothing is taken and the client gets
+    // its mode 4 answer with the book as it is, which it waits for (uiskillbookautodistributedialog.cpp:1116, :2019).
+    // Before, nothing was sent and the window stayed waiting.
     [Test]
-    public void AnOpenTabCostsNothing() {
+    public void AnOpenTabCostsNothingAndIsAnswered() {
         Start(tabs: 1, maxTabs: 2);
 
         Assert.Multiple(() => {
             Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
             Assert.That(Max, Is.EqualTo(2));
             Assert.That(session.Currency.Meret, Is.EqualTo(5000));
-            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.TakeSent().Select(packet => (TestGameSession.Op(packet), packet[2], System.BitConverter.ToInt32(packet, 3))),
+                Is.EqualTo(new[] { (SendOp.SkillBookTree, (byte) 4, 2) }));
         });
     }
 
