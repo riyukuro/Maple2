@@ -447,6 +447,8 @@ public class TriggerHallGameTests : TriggerTestBase {
 
         Action("""<action name="move_to_portal" user_tag_id="2" portal_id="3" box_id="1" />""");
         Assert.That(Moves(), Is.EqualTo(new[] { (test.Session.Player.ObjectId, new Vector3(1000, 0, 25)) }));
+        // The move took the player out of box 1 (the server keeps the position it sent): back in it for the next one.
+        test.Session.Player.Position = Vector3.Zero;
         Action("""<action name="move_to_portal" portal_id="3" box_id="1" />""");
         Assert.That(Moves(), Is.EqualTo(new[] { (test.Session.Player.ObjectId, new Vector3(1000, 0, 25)) }));
     }
