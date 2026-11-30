@@ -995,6 +995,23 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(Sent(SendOp.RegionSkill), Is.Empty);
     }
 
+    // A count-0 region spends no fires, not even the ones a field that did not run owes it, and set_skill off takes
+    // it away at once.
+    [Test]
+    public void SetSkill_CountZeroGoesWhenTurnedOff() {
+        StartWithTriggerSkill(new Ms2TriggerSkill(70000022, 1, new Vector3(10, 0, 0), Vector3.Zero, 801, false, 0));
+
+        FieldSkill region = Field.DebugFieldSkills.Single();
+        long late = region.NextTick + 100L * region.Interval;
+        region.Update(late);
+        Assert.That((region.FireCount, region.Enabled, region.NextTick > late), Is.EqualTo((int.MaxValue, true, true)));
+
+        Action("""<action name="set_skill" trigger_ids="801" enable="0" />""");
+        Assert.That(Field.DebugFieldSkills, Is.Empty);
+        ByteReader removed = Sent(SendOp.RegionSkill).Single();
+        Assert.That((removed.ReadByte(), removed.ReadInt()), Is.EqualTo(((byte) 1, region.ObjectId)));
+    }
+
     [Test]
     public void SetSkill_CountOneFiresOnce() {
         StartWithTriggerSkill(new Ms2TriggerSkill(70000022, 1, new Vector3(10, 0, 0), Vector3.Zero, 801, false, 1));
