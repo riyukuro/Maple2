@@ -1115,6 +1115,7 @@ public sealed partial class GameSession : Core.Network.Session {
             CharacterId = CharacterId,
             MapId = Field.MapId,
             RoomId = Field.RoomId,
+            DungeonId = Field.DungeonId,
             Async = true,
         });
 

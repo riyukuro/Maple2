@@ -17,7 +17,7 @@ public class PartyMember : IByteSerializable, IDisposable {
     public CancellationTokenSource? TokenSource;
 
     public void WriteTo(IByteWriter writer) {
-        writer.WriteClass<PlayerInfo>(Info);
+        Info.WriteParty(writer);
     }
 
     public void WriteDungeonEligibility(IByteWriter writer) {

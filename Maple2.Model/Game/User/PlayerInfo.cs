@@ -57,7 +57,14 @@ public class PlayerInfo : CharacterInfo, IPlayerInfo, IByteSerializable {
         return clone;
     }
 
-    public void WriteTo(IByteWriter writer) {
+    public void WriteTo(IByteWriter writer) => Write(writer, Channel);
+
+    // The party record: the client reads channel 0 as "in a dungeon" (the party row shows the dungeon word and the
+    // world map leaves the member out), so a member standing in a dungeon room is written with 0. The held Channel
+    // stays the real channel for login and world routing; an offline member (-1) stays offline.
+    public void WriteParty(IByteWriter writer) => Write(writer, Online && DungeonId != 0 ? (short) 0 : Channel);
+
+    private void Write(IByteWriter writer, short channel) {
         writer.WriteLong(AccountId);
         writer.WriteLong(CharacterId);
         writer.WriteUnicodeString(Name);
@@ -69,7 +76,7 @@ public class PlayerInfo : CharacterInfo, IPlayerInfo, IByteSerializable {
         writer.WriteInt(MapId);
         writer.WriteInt(RoomId); // instance (room) id, as FieldAddUser writes it
         writer.WriteShort(Level);
-        writer.WriteShort(Channel);
+        writer.WriteShort(channel);
         writer.WriteInt((int) Job.Code());
         writer.Write<Job>(Job);
         writer.WriteInt((int) TotalHp);
