@@ -111,6 +111,25 @@ public class StatsResetTests {
         Assert.That(stats[BasicAttribute.Spirit].Current, Is.EqualTo(100));
     }
 
+    // A level up fills health and spirit only (Stats.EndReset). Stamina keeps its share of its total, so a player
+    // at 70 / 120 EP stays at 70 after a level up. Whether KMS2 fills EP there is not known: the client has no reader of it
+    // and no capture of a level up shows an EP value (FORK.md, Level up: EP).
+    [Test]
+    public void LevelUpLeavesStamina() {
+        var stats = new Stats(new Dictionary<BasicAttribute, long> { { BasicAttribute.Health, 1 }, { BasicAttribute.Stamina, 120 } }, JobCode.Newbie);
+        Stat stamina = stats[BasicAttribute.Stamina];
+        stamina.Add(70 - stamina.Current);
+        stats.Reset(new Dictionary<BasicAttribute, long> {
+            { BasicAttribute.Health, 2751 },
+            { BasicAttribute.Spirit, 100 },
+            { BasicAttribute.Stamina, 120 },
+        }, JobCode.Newbie);
+        stats.Total();
+        stats.EndReset(false, levelUp: true);
+        Assert.That(stats[BasicAttribute.Health].Current, Is.EqualTo(stats[BasicAttribute.Health].Total));
+        Assert.That((stamina.Total, stamina.Current), Is.EqualTo((120, 70)));
+    }
+
     [Test]
     public void DeadStaysAtZero() {
         Stats stats = At(3000, 0, 0);
