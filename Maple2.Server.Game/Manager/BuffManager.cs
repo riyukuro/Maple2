@@ -141,6 +141,8 @@ public class BuffManager : IUpdatable {
             CooldownTimes[id] = startTick + additionalEffect.Property.CooldownTime;
         }
         Buff? existing = GetBuff(id, additionalEffect.Property.CasterIndividualBuff ? caster.ObjectId : 0);
+        int replacedObjectId = 0;
+        Buff? replaced = null;
         long endTick = startTick + durationMs;
 
         switch (additionalEffect.Property.ResetCondition) {
@@ -163,8 +165,15 @@ public class BuffManager : IUpdatable {
         }
         if (existing != null) {
             if (existing.Level < level) {
-                // Technically in sniffs it should just update the buff level. This should still be the same?
-                Remove(existing.Id, existing.Caster.ObjectId);
+                // A higher level replaces the held buff. The client handles a level change in a buff update (its state record
+                // names the id and level, AdditionalCli::DecodeModifyPacket additionalcli_1.cpp:162-172) and keeps the
+                // icon, so the held buff's object id goes to the new one and the field gets one update in place of the
+                // remove and the add. Chosen here (FORK.md).
+                if (notifyField) {
+                    replacedObjectId = existing.ObjectId;
+                    replaced = existing;
+                }
+                Remove(existing.Id, existing.Caster.ObjectId, broadcast: !notifyField);
             } else {
                 bool timeChanged = Buff.RestartsOnReapply(additionalEffect.Property, durationMs)
                     ? existing.Refresh(startTick, endTick)
@@ -188,10 +197,14 @@ public class BuffManager : IUpdatable {
             }
         }
 
-        var buff = new Buff(additionalEffect, NextLocalId(), caster, owner, startTick, endTick, stacks);
+        var buff = new Buff(additionalEffect, replacedObjectId > 0 ? replacedObjectId : NextLocalId(), caster, owner, startTick, endTick, stacks);
 
         if (!TryAdd(buff)) {
             logger.Error("Could not add buff {Id} to {Object}", buff.Id, Actor.ObjectId);
+            if (replaced != null) {
+                // The client still holds the icon of the buff taken off without a remove.
+                owner.Field.Broadcast(BuffPacket.Remove(replaced));
+            }
             return false;
         }
 
@@ -228,7 +241,7 @@ public class BuffManager : IUpdatable {
             player.Session.Dungeon.UpdateDungeonEnterLimit();
         }
         if (notifyField) {
-            owner.Field.Broadcast(BuffPacket.Add(buff));
+            owner.Field.Broadcast(replacedObjectId > 0 ? BuffPacket.Update(buff) : BuffPacket.Add(buff));
         }
         SetMount(buff);
         return true;
@@ -876,7 +889,8 @@ public class BuffManager : IUpdatable {
         return !casterIndividual || buffCasterId == casterId;
     }
 
-    public bool Remove(int id, int casterId) {
+    // broadcast false: the client keeps its icon of the buff (a higher level put in its place, sent as an update).
+    public bool Remove(int id, int casterId, bool broadcast = true) {
         //TODO: Check if buff is removable/should be removed
         bool refreshStats = false;
         List<Buff> buffsToRemove = [];
@@ -902,7 +916,9 @@ public class BuffManager : IUpdatable {
         foreach (Buff buff in buffsToRemove) {
             RemoveInternal(buff);
             lostTicks[buff.Id] = Actor.Field.FieldTick;
-            Actor.Field.Broadcast(BuffPacket.Remove(buff));
+            if (broadcast) {
+                Actor.Field.Broadcast(BuffPacket.Remove(buff));
+            }
             if (buff.Metadata.Property.RideId > 0) {
                 refreshStats = true;
                 if (Actor is FieldPlayer player && player.Session.Ride.Ride?.Action is RideOnActionBattle battle && battle.SkillId == buff.Id) {

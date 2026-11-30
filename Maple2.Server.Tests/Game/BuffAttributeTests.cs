@@ -309,6 +309,40 @@ public class BuffAttributeTests {
         });
     }
 
+    // A higher level put on a held buff reaches the field as one buff update that keeps the buff's object id and names the
+    // new level, so the client keeps the icon (no remove, no add). A lower level, or the same one, sends no add or remove either.
+    [Test]
+    public void Level_HigherIsOneUpdate() {
+        AdditionalEffectMetadata effect = Effect(10200032, Plain with { DurationTick = 7000, MaxCount = 10, ResetCondition = BuffResetCondition.Reset2 });
+        Start(MapType.None, effect, effect with { Level = 2 });
+        Add(10200032, tick: 1000, level: 1);
+        int objectId = Only(10200032).ObjectId;
+        test.TakeSent();
+
+        Add(10200032, tick: 1500, level: 2);
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent, Has.Count.EqualTo(1));
+        var reader = new Maple2.PacketLib.Tools.ByteReader(sent[0], 2);
+        Assert.That(reader.ReadByte(), Is.EqualTo(2), "an update, not an add or a remove");
+        Assert.That(reader.ReadInt(), Is.EqualTo(Player.ObjectId));
+        Assert.That(reader.ReadInt(), Is.EqualTo(objectId));
+        reader.ReadInt(); // caster
+        Assert.That(reader.ReadInt() & 1, Is.EqualTo(1), "the buff state follows");
+        reader.ReadInt(); // start
+        reader.ReadInt(); // end
+        Assert.That(reader.ReadInt(), Is.EqualTo(10200032));
+        Assert.That(reader.ReadShort(), Is.EqualTo(2));
+        Assert.That(Only(10200032).ObjectId, Is.EqualTo(objectId));
+        Assert.That(Only(10200032).Level, Is.EqualTo(2));
+
+        // A lower level stacks on the held one: an update of the held buff, as before.
+        test.TakeSent();
+        Add(10200032, tick: 2000, level: 1);
+        sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent, Has.Count.EqualTo(1));
+        Assert.That(sent[0][2], Is.EqualTo(2));
+    }
+
     // A saved buff comes back on login with the time it had left (the World takes the time out of play off one not
     // on game time); one with no time left does not come back. 90000080 (KR: useInGameTime 1, 1 h), 10000051 (not set).
     [TestCase(10000051, 250000, 250000)]
