@@ -101,6 +101,22 @@ public class StoredJsonMembersTests {
         Assert.That(RoundTrip(default(Matrix4x4)), Is.EqualTo(default(Matrix4x4)));
     }
 
+    // Poses of a nif row stored in format 2 (before a re-ingest): the matrix's properties, not its values. They read
+    // back as they did then (a zero matrix, only the translation set) and do not fail the row.
+    [Test]
+    public void MatrixStoredBeforeReadsAsBefore() {
+        Assert.That(JsonSerializer.Deserialize<Matrix4x4>("{\"IsIdentity\": true}", Options), Is.EqualTo(default(Matrix4x4)));
+        Assert.That(JsonSerializer.Deserialize<Matrix4x4>("{}", Options), Is.EqualTo(default(Matrix4x4)));
+        Matrix4x4 read = JsonSerializer.Deserialize<Matrix4x4>("{\"Translation\": {\"X\": 0.20577998, \"Y\": 0.091845, \"Z\": 0.00000024145498}}", Options);
+        Assert.That(read.Translation, Is.EqualTo(new Vector3(0.20577998f, 0.091845f, 0.00000024145498f)));
+        Assert.That(read with { M41 = 0, M42 = 0, M43 = 0 }, Is.EqualTo(default(Matrix4x4)));
+        var nif = JsonSerializer.Deserialize<NifMetadata.NifBlockMetadata[]>(
+            "[{\"!\": \"NiPhysXActorDescMetadata\", \"Name\": \"\", \"Index\": 12, \"Poses\": [{\"IsIdentity\": true}], \"ActorName\": \"Bounding\", " +
+            "\"ShapeDescriptions\": [13]}, {\"!\": \"NiPhysXShapeDescMetadata\", \"Mesh\": 14, \"Name\": \"\", \"Index\": 13, \"LocalPose\": {\"IsIdentity\": true}, \"ShapeType\": 6}]",
+            Options)!;
+        Assert.That(((NifMetadata.NiPhysXActorDescMetadata) nif[0]).Poses[0], Is.EqualTo(default(Matrix4x4)));
+    }
+
     [Test]
     public void BoundsRoundTrip() {
         var bounds = new BoundingBox3(new Vector3(-1f, -2f, -3f), new Vector3(4f, 5f, 6f));

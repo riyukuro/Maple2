@@ -22,6 +22,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Maple2.Server.Tests" />
+        <InternalsVisibleTo Include="Maple2.File.Ingest" />
     </ItemGroup>
 
     <ItemGroup>

@@ -47,13 +47,15 @@ public class SmartPushHandler : FieldPacketHandler {
 
         int successCount = 0;
         for (int i = 0; i < amount; i++) {
-            if (!TakeRequiredItem(session, metadata)) {
-                // Out of items part way: the gathers already done are still reported.
+            // The recipe's count today is tested before the item is taken: a gather past the recipe's max count
+            // (a count the client did not ask for, smartpush.cpp: min(items held, gathers left)) costs nothing.
+            float successRate = session.Mastery.GatherSuccessRate(recipeMetadata);
+            if (successRate <= 0.0f) {
                 break;
             }
 
-            float successRate = session.Mastery.GatherSuccessRate(recipeMetadata);
-            if (successRate <= 0.0f) {
+            if (!TakeRequiredItem(session, metadata)) {
+                // Out of items part way: the gathers already done are still reported.
                 break;
             }
 
