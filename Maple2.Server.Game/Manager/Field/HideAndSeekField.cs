@@ -545,6 +545,7 @@ public sealed class HideAndSeekField {
         long characterId = player.Value.Character.Id;
         if (skillSet.Remove(characterId)) {
             player.Session.Send(HideAndSeekPacket.RemoveSkillSet(player.ObjectId, state.Int("SeekTeamSkillSetID")));
+            player.Session.SkillSets.Remove(state.Int("SeekTeamSkillSetID"));
         }
         if (state.HiderOf(characterId) is { Caught: false } && player.Session.Ride.RideType == RideOnType.Object) {
             player.Session.Ride.Dismount(RideOffType.HideAndSeek);
@@ -640,6 +641,7 @@ public sealed class HideAndSeekField {
                 foreach (FieldPlayer seeker in TeamPlayers(HideAndSeekState.SeekTeam)) {
                     skillSet.Add(seeker.Value.Character.Id);
                     seeker.Session.Send(HideAndSeekPacket.AddSkillSet(seeker.ObjectId, state.Int("SeekTeamSkillSetID")));
+                    seeker.Session.SkillSets.Add(state.Int("SeekTeamSkillSetID"));
                     int lives = state.Lives(seeker.Value.Character.Id);
                     seeker.Session.Send(HideAndSeekPacket.LifeBar(seeker.ObjectId, SeekerBarType, lives, lives, HideAndSeekState.SeekerLives));
                     // The invincible time's message (MAIN__6: the seekers are invincible and lose no lives yet),

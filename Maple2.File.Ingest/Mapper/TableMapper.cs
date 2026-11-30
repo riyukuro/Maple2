@@ -131,6 +131,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.USER_CONDITION_EVENT, Table = ParseUserConditionEventTable() };
         yield return new TableMetadata { Name = TableNames.PAYBACK, Table = ParsePayback() };
         yield return new TableMetadata { Name = TableNames.MENTORING_CONFIG, Table = ParseMentoringConfig() };
+        yield return new TableMetadata { Name = TableNames.SKILL_SET, Table = ParseSkillSetTable() };
 
         // Marriage/Wedding
         yield return new TableMetadata { Name = TableNames.WEDDING, Table = ParseWeddingTable() };
@@ -360,6 +361,54 @@ public class TableMapper : TypeMapper<TableMetadata> {
             return table;
         }
         return PaybackTable.Empty;
+    }
+
+    // The parser has no reader for this table either; the played client's file wins, as it is the one the client
+    // loads (the KR file has sets 99911001-99911011 and the wedding sets the data pack's lacks).
+    private SkillSetTable ParseSkillSetTable() {
+        foreach (M2dReader? reader in new[] { playedReader, xmlReader }) {
+            Maple2.File.IO.Crypto.Common.PackFileEntry? entry = reader?.Files.FirstOrDefault(file => file.Name == $"table/{TableNames.SKILL_SET}");
+            if (reader == null || entry == null) {
+                continue;
+            }
+            SkillSetTable table = ReadSkillSets(reader.GetXmlDocument(entry), out int dropped);
+            Console.WriteLine($"{TableNames.SKILL_SET}: {table.Entries.Count} sets ({(reader == playedReader ? "the played client's" : "the data pack's")}; {dropped} rows whose ids and levels differ in count left out)");
+            return table;
+        }
+        return SkillSetTable.Empty;
+    }
+
+    // CSkillSetTable::Load (commonfiles/skillset.cpp:131-178): rows the feature and locale filter keep
+    // (IsElementAvailable), keyed by id, a later row replacing an earlier one; skillIDs with skillLevels and
+    // learnSkillIDs with learnSkillLevels, split at commas. The client gives up the whole table at a row whose two
+    // lists differ in count; such a row is left out here (none in the KR or the data pack's file).
+    public static SkillSetTable ReadSkillSets(XmlDocument document, out int dropped, Func<XmlElement, bool>? available = null) {
+        available ??= node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
+        var sets = new Dictionary<int, SkillSetTable.Entry>();
+        dropped = 0;
+        foreach (XmlElement node in (document.SelectNodes("/ms2/skillSet")?.OfType<XmlElement>() ?? [])) {
+            if (!available(node) || !int.TryParse(node.GetAttribute("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)) {
+                continue;
+            }
+            SkillSetTable.SkillLevel[]? skills = Pairs(node.GetAttribute("skillIDs"), node.GetAttribute("skillLevels"));
+            SkillSetTable.SkillLevel[]? learn = Pairs(node.GetAttribute("learnSkillIDs"), node.GetAttribute("learnSkillLevels"));
+            if (skills == null || learn == null) {
+                dropped++;
+                continue;
+            }
+            sets[id] = new SkillSetTable.Entry(id, skills, learn);
+        }
+        return new SkillSetTable(sets);
+
+        static SkillSetTable.SkillLevel[]? Pairs(string ids, string levels) {
+            int[] idList = Split(ids);
+            int[] levelList = Split(levels);
+            return idList.Length != levelList.Length ? null : idList.Zip(levelList, (skill, level) => new SkillSetTable.SkillLevel(skill, (short) level)).ToArray();
+        }
+
+        static int[] Split(string value) => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(part => int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) ? number : 0)
+            .ToArray();
     }
 
     // PaybackTable::Load: rows the feature and locale filter keep (IsElementAvailable), adventure_level and

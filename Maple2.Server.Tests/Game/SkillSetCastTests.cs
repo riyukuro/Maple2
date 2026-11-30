@@ -3,7 +3,9 @@ using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.PacketHandlers;
@@ -69,6 +71,47 @@ public class SkillSetCastTests : TriggerTestBase {
     }
 
     private bool Ran() => test.Session.Player.ActiveSkills.Get(1) != null;
+
+    // KR effect 99910231 (additional/999.xml): <Basic skillSetID="99910231"/>, cleared at logout and on leaving the field.
+    private void HoldEffect() {
+        AdditionalEffectMetadata effect = BuffAttributeTests.Effect(WizardSet, DisabledBuffTests.Property with {
+            DurationTick = 60000000, RemoveOnLogout = true, RemoveOnLeaveField = true, SkillSetId = WizardSet,
+        });
+        object cache = typeof(SkillMetadataStorage).GetField("EffectCache", Any)!.GetValue(Field.SkillMetadata)!;
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(effect.Id, effect.Level), effect]);
+        Assert.That(test.Session.Player.Buffs.AddBuff(test.Session.Player, test.Session.Player, WizardSet, 1, Field.FieldTick), Is.True);
+    }
+
+    [Test]
+    public void HoldingTheEffect_HoldsItsSet_AndTheTreeSkillRuns() {
+        Enter();
+        HoldEffect();
+        Assert.That(test.Session.SkillSets.Current, Is.EqualTo(WizardSet));
+        Cast();
+        Assert.That(Ran(), Is.True);
+    }
+
+    [Test]
+    public void TheEffectTakenOff_TakesItsSetOff() {
+        Enter();
+        HoldEffect();
+        test.Session.Player.Buffs.Remove(WizardSet, test.Session.Player.ObjectId);
+        Assert.That(test.Session.SkillSets.Current, Is.EqualTo(0));
+        Cast();
+        Assert.That(Ran(), Is.False);
+    }
+
+    // The ridee's set is held from the get-on to the ride-off (MyPC::vfunc_120 and vfunc_121).
+    [Test]
+    public void TheRide_HoldsItsSetUntilTheRideOff() {
+        Enter();
+        var metadata = new RideMetadata(99910030, "", new RideMetadataBasic(RideOnType.Battle, 99910030, 0, 0, false, 0, 0),
+            new RideMetadataSpeed(1, 1, 1, 1), new Dictionary<BasicAttribute, long>());
+        test.Session.Ride.Ride = new Ride(test.Session.Player.ObjectId, metadata, new RideOnActionBattle(metadata.Id, 1, 0, 1));
+        Assert.That(test.Session.SkillSets.Current, Is.EqualTo(99910030));
+        test.Session.Ride.Ride = null;
+        Assert.That(test.Session.SkillSets.Current, Is.EqualTo(0));
+    }
 
     [Test]
     public void TreeSkillAtLevel0_IsRefusedWithoutASet() {

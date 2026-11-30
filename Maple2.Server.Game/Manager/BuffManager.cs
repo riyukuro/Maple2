@@ -214,6 +214,10 @@ public class BuffManager : IUpdatable {
             }
             return false;
         }
+        // The client holds the level's skill set while it has the effect (AdditionalCliList::Add, additionalcli_2.cpp:208).
+        if (Actor is FieldPlayer setHolder) {
+            setHolder.Session.SkillSets.Add(additionalEffect.Property.SkillSetId);
+        }
 
         // A player gaining a buff: the GainBuff missions of a dungeon room.
         if (Actor is FieldPlayer missionPlayer && Actor.Field is DungeonFieldManager dungeonField) {
@@ -927,6 +931,10 @@ public class BuffManager : IUpdatable {
 
         foreach (Buff buff in buffsToRemove) {
             RemoveInternal(buff);
+            // AdditionalCliList::Remove (additionalcli_2.cpp:259-265) takes the level's skill set off.
+            if (Actor is FieldPlayer setHolder) {
+                setHolder.Session.SkillSets.Remove(buff.Metadata.Property.SkillSetId);
+            }
             lostTicks[buff.Id] = Actor.Field.FieldTick;
             if (broadcast) {
                 Actor.Field.Broadcast(BuffPacket.Remove(buff));

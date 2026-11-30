@@ -69,7 +69,10 @@ public record AdditionalEffectMetadataProperty(
     bool NoFly = false,
     // MotionProperty keepEffect: the effect the client plays on the holder while the effect is on (null: none). An update does
     // not restart it (additionalcli_1.cpp:184-193), so a level whose name differs is applied by a remove and an add (BuffManager).
-    string? KeepEffect = null);
+    string? KeepEffect = null,
+    // BasicProperty skillSetID (the played client's <Basic skillSetID> where it has the level): the skill set the holder's
+    // client holds while it has the effect (AdditionalCliList::Add and Remove, additionalcli_2.cpp:208-264), 0 for none.
+    int SkillSetId = 0);
 
 // BasicProperty attackPossibleSkillIDs, attackPossibleDotEffectIDs and attackPossibleEffectID (additionalactionadditional.cpp:1080):
 // the skills and the damage over time effects that still hit the holder, and an effect whose holders hit it with anything.

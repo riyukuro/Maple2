@@ -126,6 +126,20 @@ public class HideAndSeekFieldTests {
         Assert.That(sent.Any(packet => packet.SequenceEqual(HideAndSeekPacket.Watch(game.Seeker.ObjectId, 0, true, false).ToArray())), Is.True);
     }
 
+    // The seekers hold the seek skill set (mode 5) until it is taken back (mode 6), as their client does.
+    [Test]
+    public void SeekSkillSet_IsHeldWhileSeeking() {
+        Game game = Start(HideAndSeekStep.LookingForATeams);
+        Assert.That(game.SeekerTest.Session.SkillSets.Current, Is.EqualTo(99930041));
+        Assert.That(game.HiderTest.Session.SkillSets.Current, Is.Zero);
+        for (int i = 0; i < 4; i++) {
+            game.Hider.Position = new Vector3(100_000, 0, 0);
+            game.Rules.Landed(game.Seeker, game.Seeker.Position);
+        }
+        Assert.That(game.State.Lives(game.Seeker.Value.Character.Id), Is.Zero);
+        Assert.That(game.SeekerTest.Session.SkillSets.Current, Is.Zero);
+    }
+
     [Test]
     public void Message_GoesToOneTeamOnly() {
         Game game = Start(HideAndSeekStep.LookingForATeams);

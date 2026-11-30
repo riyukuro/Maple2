@@ -18,6 +18,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     private readonly SpecialEffects specialEffects;
     private readonly MotionHide hides;
     private readonly MotionKeepEffects keepEffects;
+    private readonly EffectSkillSets skillSets;
     private readonly FinalStatusRows finals;
     private readonly ClientSpecialAbility specialAbility;
     // The same table for the played levels' own <SpecialAbility> (PlayedAdditionalRows.SpecialAbility), apart so its
@@ -43,6 +44,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         Console.WriteLine($"Additional effect levels that hide their holder: {hides.Count}");
         keepEffects = new MotionKeepEffects(xmlReader);
         Console.WriteLine($"Additional effect levels with a keep effect: {keepEffects.Count}");
+        skillSets = new EffectSkillSets(xmlReader);
+        Console.WriteLine($"Additional effect levels with a skill set in the data pack: {skillSets.Count}");
         specialAbility = new ClientSpecialAbility(playedReader, xmlReader);
         if (playedReader != null) {
             playedParser = new AdditionalEffectParser(playedReader);
@@ -69,6 +72,12 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     // 71000068 and 71000074: 2 where the client has none), and the server refused casts the client sends.
     private int SkillUseDisableMask(int id, short level, int pack) {
         return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.SkillUseDisable.TryGetValue(level, out int mask) ? mask : pack;
+    }
+
+    // The skill set the level gives its holder: the played client's level's <Basic skillSetID> (0 where its level has
+    // none); the data pack's <BasicProperty skillSetID> for a level the client does not have.
+    private int SkillSetId(int id, short level) {
+        return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.SkillSet.TryGetValue(level, out int set) ? set : skillSets.Get(id, level);
     }
 
     // Whether the level hides its holder: the played client's level's <Motion hide> (false where its level has
@@ -421,7 +430,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 ClearConditions: ClearConditions(data.MotionProperty.clearCondition),
                 ConfusionMove: data.MotionProperty.confusionMove,
                 NoFly: data.MotionProperty.noFly,
-                KeepEffect: KeepEffect(id, data.BasicProperty.level)),
+                KeepEffect: KeepEffect(id, data.BasicProperty.level),
+                SkillSetId: SkillSetId(id, data.BasicProperty.level)),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),

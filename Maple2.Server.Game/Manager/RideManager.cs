@@ -13,7 +13,24 @@ namespace Maple2.Server.Game.Manager;
 
 public sealed class RideManager {
     private readonly GameSession session;
-    public Ride? Ride { get; set; }
+    private Ride? ride;
+    // The ridee's skill set is held from the get-on (MyPC::vfunc_120, mypc.cpp:3299-3306) to the ride-off (vfunc_121,
+    // :3351-3361), a passenger's too (GetRidee is the ridee whatever the seat).
+    public Ride? Ride {
+        get => ride;
+        set {
+            if (ReferenceEquals(ride, value)) {
+                return;
+            }
+            if (ride != null) {
+                session.SkillSets.Remove(ride.Metadata.Basic.SkillSetId);
+            }
+            ride = value;
+            if (value != null) {
+                session.SkillSets.Add(value.Metadata.Basic.SkillSetId);
+            }
+        }
+    }
     public RideOnType RideType => Ride?.Action.Type ?? RideOnType.None;
 
 
