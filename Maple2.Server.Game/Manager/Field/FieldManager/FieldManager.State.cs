@@ -1162,7 +1162,10 @@ public partial class FieldManager {
             return;
         }
 
-        var fieldSkill = new FieldSkill(this, NextLocalId(), FieldActor, skillMetadata, interval, triggerSkill.Count, position) {
+        // The block's count is how many times it fires; 0 (the default, and most of these blocks) has no limit: the
+        // region fires until a trigger turns it off.
+        int fireCount = triggerSkill.Count > 0 ? triggerSkill.Count : int.MaxValue;
+        var fieldSkill = new FieldSkill(this, NextLocalId(), FieldActor, skillMetadata, interval, fireCount, position) {
             Position = position,
             Rotation = rotation,
             TriggerId = triggerId,

@@ -975,6 +975,59 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That((removed.ReadByte(), removed.ReadInt()), Is.EqualTo(((byte) 1, objectId)));
     }
 
+    // A trigger skill block's count is how many times its region fires. 0, the default (629 of the 1451 trigger skill
+    // blocks), has no limit: the region stays and fires until set_skill turns it off. A count of 1 fires once, then
+    // the region goes.
+    [Test]
+    public void SetSkill_CountZeroKeepsFiring() {
+        StartWithTriggerSkill(new Ms2TriggerSkill(70000022, 1, new Vector3(10, 0, 0), Vector3.Zero, 801, false, 0));
+
+        FieldSkill region = Field.DebugFieldSkills.Single();
+        for (int fire = 0; fire < 5; fire++) {
+            long next = region.NextTick;
+            region.Update(next);
+            Assert.That(region.NextTick, Is.GreaterThan(next), $"fire {fire}");
+            region.Update(region.NextTick - 1);
+        }
+        Assert.That(Field.DebugFieldSkills, Is.EqualTo(new[] { region }));
+        Assert.That(Sent(SendOp.RegionSkill), Is.Empty);
+    }
+
+    [Test]
+    public void SetSkill_CountOneFiresOnce() {
+        StartWithTriggerSkill(new Ms2TriggerSkill(70000022, 1, new Vector3(10, 0, 0), Vector3.Zero, 801, false, 1));
+
+        FieldSkill region = Field.DebugFieldSkills.Single();
+        region.Update(region.NextTick);
+        Assert.That(region.NextTick, Is.EqualTo(long.MaxValue));
+        region.Update(Field.FieldTick);
+        Assert.That(Field.DebugFieldSkills, Is.Empty);
+        ByteReader removed = Sent(SendOp.RegionSkill).Single();
+        Assert.That((removed.ReadByte(), removed.ReadInt()), Is.EqualTo(((byte) 1, region.ObjectId)));
+    }
+
+    // A trigger skill placed by set_skill on a field already running, with a skill whose region hits nothing (no
+    // motions): the add packet is taken, so a test sees only what comes after.
+    private void StartWithTriggerSkill(Ms2TriggerSkill block) {
+        StartWithBoxes(block);
+        FieldInfo removed = typeof(FieldManager).GetField("removedSkills", Any)!;
+        removed.SetValue(Field, Activator.CreateInstance(removed.FieldType));
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, 1_000_000L);
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", Any)!.GetValue(skills)!;
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel));
+        typeof(SkillMetadataLevel).GetField("<Motions>k__BackingField", Any)!.SetValue(level, Array.Empty<SkillMetadataMotion>());
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(block.SkillId, block.Level), new SkillMetadata(block.SkillId, block.Level, null, property, null!, level)]);
+        typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, skills);
+        var actor = (FieldActor) RuntimeHelpers.GetUninitializedObject(typeof(FieldActor));
+        GC.SuppressFinalize(actor);
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), Any)!.SetValue(Field, actor);
+
+        Action($"""<action name="set_skill" trigger_ids="{block.TriggerId}" enable="1" />""");
+        Assert.That(Sent(SendOp.RegionSkill).Single().ReadByte(), Is.EqualTo(0));
+    }
+
     // add_buff (977), remove_buff (173), check_any_user_additional_effect (86): the players in the boxes get the
     // effect, cast by the field; a far box gives none; remove_buff takes it off again.
     [Test]
