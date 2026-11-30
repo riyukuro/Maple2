@@ -219,7 +219,27 @@ public sealed class NpcScriptManager {
     /// </summary>
     public bool HasPick(int pick) {
         CinematicContent? content = State?.Contents.ElementAtOrDefault(Index);
-        return content != null && (content.Distractors.Length == 0 || (uint) pick < (uint) content.Distractors.Length);
+        if (content == null) {
+            return false;
+        }
+
+        int count = Choices(content).Length;
+        return count == 0 || (uint) pick < (uint) count;
+    }
+
+    /// <summary>
+    /// The page's choices as the client shows them. It drops a choice whose goto names no script of the npc (or of the
+    /// quest) when it loads the script (CCinematicContent::vfunc_3 and vfunc_4, scriptcontent.cpp:301-365), and the
+    /// pick the client sends is an index into what is left. A choice without a goto stays; so does one with a goto
+    /// that names any script (gotoFail is not read). Of an npc's states only its &lt;script&gt; elements count.
+    /// </summary>
+    private CinematicDistractor[] Choices(CinematicContent content) {
+        if (content.Distractors.Length == 0 || metadata == null) {
+            return content.Distractors;
+        }
+
+        return content.Distractors.Where(distractor => distractor.Goto.Length == 0 || distractor.Goto.Any(id =>
+            metadata.States.TryGetValue(id, out ScriptState? state) && (metadata.Type != ScriptType.Npc || state.Type == ScriptStateType.Script))).ToArray();
     }
 
     private ScriptState? NextState(int pick) {
@@ -232,8 +252,9 @@ public sealed class NpcScriptManager {
             return null;
         }
 
-        if (content.Distractors.Length > 0) {
-            CinematicDistractor? distractor = content.Distractors.ElementAtOrDefault(pick);
+        CinematicDistractor[] choices = Choices(content);
+        if (choices.Length > 0) {
+            CinematicDistractor? distractor = choices.ElementAtOrDefault(pick);
             if (distractor == null) {
                 return null;
             }
@@ -280,7 +301,7 @@ public sealed class NpcScriptManager {
         }
 
         if (Index >= State.Contents.Length - 1) {
-            return content.Distractors.Length == 0 ? GotoConditionState() : null;
+            return choices.Length == 0 ? GotoConditionState() : null;
         }
 
         return State;
@@ -374,7 +395,7 @@ public sealed class NpcScriptManager {
             return content.ButtonType;
         }
 
-        if (content.Distractors.Length > 0) {
+        if (Choices(content).Length > 0) {
             // The client's GetTalkButtonSet answers 5 for every page of a select talk before it looks at the page's
             // choices (talkscript.cpp:878-879).
             return TalkType.HasFlag(NpcTalkType.Select) ? NpcTalkButton.SelectableTalk : NpcTalkButton.SelectableDistractor;

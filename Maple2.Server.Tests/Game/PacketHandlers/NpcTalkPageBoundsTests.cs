@@ -43,7 +43,9 @@ public class NpcTalkPageBoundsTests {
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", any)!.SetValue(npc, new Npc(metadata, null));
 
         var state = new ScriptState(10, ScriptStateType.Script, false, null, [Page(choices)]);
-        var script = new ScriptMetadata(NpcId, ScriptType.Npc, new Dictionary<int, ScriptState> { [10] = state });
+        var script = new ScriptMetadata(NpcId, ScriptType.Npc, new Dictionary<int, ScriptState> {
+            [10] = state, [20] = new ScriptState(20, ScriptStateType.Script, false, null, [new CinematicContent("", NpcTalkButton.None, 0, [], [])]),
+        });
         session.NpcScript = new NpcScriptManager(session, npc, script, state, NpcTalkType.Talk);
         test.TakeSent();
         return session;
