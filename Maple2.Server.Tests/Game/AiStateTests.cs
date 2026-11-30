@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
@@ -1137,6 +1138,45 @@ public class AiStateTests : TriggerTestBase {
         npc.MovementState.SetStunned(true);
         npc.MovementState.SetSummonRevive(true);
         Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Stun));
+    }
+
+    // A snare (stun 4) holds a mob that walks to its target: it stands in the stun state with no task while the buff
+    // is held, and its trace walk starts again once the buff leaves. The client stands the npc stunned for any nonzero
+    // stun value (AdditionalCliList::FUN_1409713b0); before, only 1 and 3 held the AI, so a snared mob walked and cast on.
+    [Test]
+    public void Snare_HoldsAWalkingNpcUntilItLeaves() {
+        Spawn([Trace(410)], sequences: ["Idle_A", "Walk_A", "Run_A"]);
+        var held = (ConcurrentDictionary<int, List<Buff>>) typeof(BuffManager).GetField("buffs", Any)!.GetValue(npc.Buffs)!;
+        MethodInfo invalidate = typeof(BuffManager).GetMethod("InvalidateSums", Any)!;
+        AdditionalEffectMetadata snare = BuffAttributeTests.Effect(50000170, DisabledBuffTests.Property with { Stun = 4, ImmuneBreak = 5, DurationTick = 600_000 }) with {
+            Dot = new AdditionalEffectMetadataDot(null, null),
+        };
+        long tick = Field.FieldTick;
+        held[snare.Id] = [new Buff(snare, 9001, npc, npc, tick, tick + 600_000, 1)];
+        invalidate.Invoke(npc.Buffs, null);
+
+        // The first update ends the spawn state; the stun takes the npc on the next.
+        for (int i = 1; i <= 3; i++) {
+            SetTick(tick + i * 100);
+            npc.Update(Field.FieldTick);
+        }
+        Vector3 stunned = npc.Position;
+        for (int i = 4; i <= 10; i++) {
+            SetTick(tick + i * 100);
+            npc.Update(Field.FieldTick);
+        }
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Stun));
+        Assert.That(npc.Position, Is.EqualTo(stunned));
+        Assert.That(CurrentTask, Is.Null);
+
+        held.TryRemove(snare.Id, out _);
+        invalidate.Invoke(npc.Buffs, null);
+        SetTick(tick + 1100);
+        npc.Update(Field.FieldTick);
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Walk));
+        Assert.That(CurrentTask, Is.InstanceOf<MovementState.NpcMoveTargetDistanceTask>());
     }
 
     // teleport node: the npc stands at the node's position and faces facePos (none given: facing unchanged). A position

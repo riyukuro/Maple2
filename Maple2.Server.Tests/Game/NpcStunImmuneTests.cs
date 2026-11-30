@@ -55,11 +55,11 @@ public class NpcStunImmuneTests {
         AdditionalEffectMetadata Stun(int id, int stun, int immuneBreak) =>
             DisabledBuffTests.Effect(id, property: DisabledBuffTests.Property with { Stun = stun, ImmuneBreak = immuneBreak });
         Assert.That(new BuffSums([]).StunBreak, Is.EqualTo(-1));
-        Assert.That(new BuffSums([(Stun(1, 2, 99), 1)]).StunBreak, Is.EqualTo(-1));
+        Assert.That(new BuffSums([(Stun(1, 0, 99), 1)]).StunBreak, Is.EqualTo(-1));
         Assert.That(new BuffSums([(Stun(1, 1, 5), 1)]).StunBreak, Is.EqualTo(5));
         Assert.That(new BuffSums([(Stun(1, 1, 5), 1), (Stun(2, 3, 99), 1)]).StunBreak, Is.EqualTo(99));
         // A non-stun value's break does not count.
-        Assert.That(new BuffSums([(Stun(1, 1, 5), 1), (Stun(2, 2, 99), 1)]).StunBreak, Is.EqualTo(5));
+        Assert.That(new BuffSums([(Stun(1, 1, 5), 1), (Stun(2, 0, 99), 1)]).StunBreak, Is.EqualTo(5));
     }
 
     [Test]
@@ -98,7 +98,25 @@ public class NpcStunImmuneTests {
     [Test]
     public void NoStunBuffNoStun() {
         FieldNpc mob = Npc(0);
-        Give(mob, 10, 2, 99);
+        Give(mob, 10, 0, 99);
         Assert.That(mob.TakesStun(), Is.False);
+    }
+
+    // A snare (4), vomit (5), lie (6), frozen (7), stuck (8) or custom (99) buff takes a mob as a stun does: the client
+    // stands the npc in its stun state for them (AdditionalCliList::FUN_1409713b0). Before, only 1 and 3 held its AI.
+    [TestCase(2)]
+    [TestCase(4)]
+    [TestCase(5)]
+    [TestCase(6)]
+    [TestCase(7)]
+    [TestCase(8)]
+    [TestCase(99)]
+    public void EveryStunValueTakesAMob(int stun) {
+        FieldNpc mob = Npc(1);
+        Give(mob, 10, stun, 5);
+        Assert.That(mob.TakesStun(), Is.True);
+        FieldNpc boss = Npc(99);
+        Give(boss, 10, stun, 5);
+        Assert.That(boss.TakesStun(), Is.False);
     }
 }

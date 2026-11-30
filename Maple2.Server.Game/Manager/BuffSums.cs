@@ -16,7 +16,7 @@ public sealed class BuffSums {
     public bool Invincible { get; }
     // One of them has the invincible value 2. Chosen here for a holder of buffs of both values: this one counts.
     public bool InvincibleReflect { get; }
-    // One of them has a stun value that stuns a monster (NpcControlRules.Stuns).
+    // One of them has a stun value that stuns a monster (NpcControlRules.Stuns: any nonzero one).
     public bool Stun { get; }
     // The highest abnormalImmuneBreak among those stun buffs; -1 when none is held (NpcControlRules.StunTakes).
     public int StunBreak { get; } = -1;

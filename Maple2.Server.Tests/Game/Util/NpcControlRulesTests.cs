@@ -310,12 +310,13 @@ public class NpcControlRulesTests {
         Assert.That(NpcControlRules.WireSequence(ActorState.SummonRevive, 12, null), Is.EqualTo(-1));
     }
 
+    // The client's npc enters its stun state for every nonzero stun value of an enabled buff (AdditionalCliList::
+    // FUN_1409713b0): 1 to 8 and 99 are the values in the data.
     [Test]
-    public void StunValuesOneAndThreeStun() {
+    public void EveryNonzeroStunValueStuns() {
         Assert.That(NpcControlRules.Stuns(0), Is.False);
-        Assert.That(NpcControlRules.Stuns(1), Is.True);
-        Assert.That(NpcControlRules.Stuns(2), Is.False);
-        Assert.That(NpcControlRules.Stuns(3), Is.True);
-        Assert.That(NpcControlRules.Stuns(99), Is.False);
+        foreach (int stun in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 99 }) {
+            Assert.That(NpcControlRules.Stuns(stun), Is.True, $"stun {stun}");
+        }
     }
 }

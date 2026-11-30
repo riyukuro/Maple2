@@ -99,7 +99,10 @@ public class BuffSumsTests {
         Assert.That(new BuffSums(Held).Stun, Is.False);
         Assert.That(new BuffSums([.. Held, (Effect(6, stun: 1), 1)]).Stun, Is.True);
         Assert.That(new BuffSums([.. Held, (Effect(6, stun: 3), 1)]).Stun, Is.True);
-        Assert.That(new BuffSums([.. Held, (Effect(6, stun: 2), 1)]).Stun, Is.False);
+        Assert.That(new BuffSums([.. Held, (Effect(6, stun: 2), 1)]).Stun, Is.True);
+        Assert.That(new BuffSums([.. Held, (Effect(6, stun: 4), 1)]).Stun, Is.True);
+        Assert.That(new BuffSums([.. Held, (Effect(6, stun: 99), 1)]).Stun, Is.True);
+        Assert.That(new BuffSums([.. Held, (Effect(6, stun: 0), 1)]).Stun, Is.False);
     }
 
     [Test]

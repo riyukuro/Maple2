@@ -87,9 +87,14 @@ public static class NpcControlRules {
     // 0.8 in 2,059 of them), which is the hit's sequence speed here. The server's own clock keeps each sequence's speed.
     public static short WireAnimSpeed(float sequenceSpeed, bool hit) => hit ? (short) (sequenceSpeed * 100) : (short) 100;
 
-    // The additional effect stun values that put a monster in the stun state. KMS2 sends the state for 1 and 3;
-    // nothing shows it for the other values (2, 4..8, 99), so they are left out.
-    public static bool Stuns(int stun) => stun is 1 or 3;
+    // The additional effect stun values that put a monster in the stun state: every nonzero one. The client's npc
+    // enters its stun state for any nonzero stun of an enabled buff it holds (AdditionalCliList::FUN_1409713b0,
+    // additionalcli_2.cpp:803-831: 3, 4, 5, 7, 8 and 99 pick their own sub state, the rest StateStun_Standing), so a
+    // snare (4), vomit (5), lie (6), frozen (7), stuck (8) or custom (99) mob stood stunned on the screen while the
+    // server walked it and cast its skills. KMS2 packets show the state for 1 and 3 only; none holds a mob under
+    // another value. KR: 72 levels of 66 effects have a value other than 1 and 3 (2 in 19, 4 in 6, 5 in 2, 6 in 9,
+    // 7 in 12, 8 in 2, 99 in 22).
+    public static bool Stuns(int stun) => stun != 0;
 
     // A held stun buff takes a monster only when its abnormalImmuneBreak is above the npc's abnormalImmune; an equal
     // value does not break it. The buff stays held either way. The client loads both values and reads neither, so the
