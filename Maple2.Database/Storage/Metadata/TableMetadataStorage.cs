@@ -75,6 +75,7 @@ public class TableMetadataStorage {
     private readonly Lazy<UserConditionEventTable> userConditionEventTable;
     private readonly Lazy<PaybackTable> paybackTable;
     private readonly Lazy<MentoringConfigTable> mentoringConfigTable;
+    private readonly Lazy<SkillSetTable> skillSetTable;
 
     private readonly Lazy<EnchantScrollTable> enchantScrollTable;
     private readonly Lazy<ItemRemakeScrollTable> itemRemakeScrollTable;
@@ -168,6 +169,7 @@ public class TableMetadataStorage {
     public UserConditionEventTable UserConditionEventTable => userConditionEventTable.Value;
     public PaybackTable PaybackTable => paybackTable.Value;
     public MentoringConfigTable MentoringConfigTable => mentoringConfigTable.Value;
+    public SkillSetTable SkillSetTable => skillSetTable.Value;
 
     public EnchantScrollTable EnchantScrollTable => enchantScrollTable.Value;
     public ItemRemakeScrollTable ItemRemakeScrollTable => itemRemakeScrollTable.Value;
@@ -286,6 +288,8 @@ public class TableMetadataStorage {
         paybackTable = Retrieve(context, TableNames.PAYBACK, PaybackTable.Empty);
         // A metadata db ingested before this table has no row: the KMS2 file's values, which the server held before.
         mentoringConfigTable = Retrieve(context, TableNames.MENTORING_CONFIG, MentoringConfigTable.Kms2);
+        // A metadata db ingested before this table has no row: no skill set gives a skill.
+        skillSetTable = Retrieve(context, TableNames.SKILL_SET, SkillSetTable.Empty);
 
     }
 

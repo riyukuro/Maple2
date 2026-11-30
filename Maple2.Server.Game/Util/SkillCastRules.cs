@@ -821,8 +821,19 @@ public static class SkillCastRules {
     // A cast of a skill that is in a job's skill tree is refused when the caster's own tree lacks it or holds
     // it at a lower level. A skill in no tree (mount, lift-up, a skill a buff gives or changes to) is not checked.
     // learnedLevel: the level in the caster's tree (a sub skill's is its main skill's), null when not in it.
-    public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel) {
+    public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel) => TreeRefuses(inAnyTree, learnedLevel, castLevel, 0);
+
+    // setLevel: the level the caster's current skill set gives the skill (SkillSetTable.Level), 0 for none. The client
+    // takes a tree skill the current set has as learnt (JobSystemCli::vfunc_2, jobsystemcli.cpp:80-95) and casts it at
+    // the set's level before the tree's (vfunc_1, :58-77): KR set 99910231, which effect 99910231 gives, holds six
+    // Wizard tree skills at level 1, cast by a holder whose tree has them at 0. Only the skill id the set lists counts,
+    // not its sub skills, as in the client. A cast within the tree's level still passes: the set may have been taken
+    // off just before the cast arrived.
+    public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel, short setLevel) {
         if (!inAnyTree) {
+            return false;
+        }
+        if (setLevel > 0 && castLevel <= setLevel) {
             return false;
         }
         return learnedLevel == null || learnedLevel <= 0 || castLevel > learnedLevel;

@@ -108,6 +108,9 @@ public static class TableNames {
     public const string PAYBACK = "paybacktable.xml";
     public const string MENTORING_CONFIG = "mentoringconfig.xml";
 
+    // Skills
+    public const string SKILL_SET = "skillset.xml";
+
     // Strings (string/<language>/)
     public const string STRING_COMMON = "stringcommon.xml";
     // The default guild rank names, from the same file (a table row of its own).

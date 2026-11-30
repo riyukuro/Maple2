@@ -227,6 +227,9 @@ public sealed partial class GameSession : Core.Network.Session {
     public DungeonManager Dungeon { get; set; } = null!;
     public AnimationManager Animation { get; set; } = null!;
     public RideManager Ride { get; set; } = null!;
+    // The skill sets the client holds (an effect's, the ridee's, Hide and Seek's), for the cast's tree check.
+    private SkillSetStack? skillSets;
+    public SkillSetStack SkillSets => skillSets ??= new SkillSetStack();
     public PcBangManager PcBang { get; set; } = null!;
     public MentoringManager Mentoring { get; set; } = null!;
     public AdventureProtectManager AdventureProtect { get; set; } = null!;
