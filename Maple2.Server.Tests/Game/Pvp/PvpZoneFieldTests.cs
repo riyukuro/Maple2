@@ -311,7 +311,7 @@ public class PvpZoneFieldTests {
         arena.Field.PvpZone!.Update(now + 10);
         List<string> start = Pvp(arena.Tests[0]);
         Assert.That(start.Count(packet => packet.StartsWith("B60064") && packet.EndsWith("C9000000" + "00" + "03")), Is.EqualTo(2));
-        Assert.That(start.Count(packet => packet.StartsWith("B60064") && packet.EndsWith("CA000000" + "00" + "03")), Is.EqualTo(1));
+        Assert.That(start.Count(packet => packet.StartsWith("B60064") && packet.EndsWith("CA000000" + "01" + "03")), Is.EqualTo(1));
         Assert.That(start.Count(packet => packet.StartsWith("B6006D")), Is.EqualTo(3));
         Assert.That(start.TakeLast(3), Is.EqualTo(new[] { "B600" + "6C" + "00000000" + "00000000", "B600" + "6F" + "00000000" + "F4010000", "B600" + "6B" }));
         int teamOf0 = start.Any(packet => packet == "B600" + "64" + Int(arena.Player(0).ObjectId) + "C9000000" + "00" + "03") ? 0xC9 : 0xCA;
@@ -373,7 +373,7 @@ public class PvpZoneFieldTests {
         List<byte[]> fightStart = arena.Tests[2].TakeSent();
         // Points 101 and 102: the client never hits a PC of team 2 and lets one hit anyone (basecollision.cpp).
         Assert.That(fightStart.Select(Convert.ToHexString).Where(packet => packet.StartsWith("B60064")).Select(packet => packet[14..]).Order(),
-            Is.EqualTo(new[] { "65000000" + "00" + "01", "66000000" + "00" + "01" }));
+            Is.EqualTo(new[] { "65000000" + "00" + "01", "66000000" + "01" + "01" }));
         // The spectator gets the fighters' observer dialog (Trigger dialog kind 2) with both fighters.
         string observer = fightStart.Select(Convert.ToHexString).Single(packet => packet.StartsWith("4E000F02"));
         Assert.That(observer, Does.Contain(Long(arena.Tests[0].CharacterId)).And.Contain(Long(arena.Tests[1].CharacterId)));

@@ -125,7 +125,7 @@ public sealed class RankDuelField {
             int point = PvpPoints.First;
             foreach (long duelist in new[] { state.First, state.Second }) {
                 if (field.TryGetPlayerById(duelist, out FieldPlayer? fighter)) {
-                    player.Session.Send(PvpPacket.Point(fighter.ObjectId, point, 0, 0));
+                    player.Session.Send(PvpPacket.Point(fighter.ObjectId, point, PvpPoints.DuelTeam(point), 0));
                 }
                 point++;
             }
@@ -427,10 +427,11 @@ public sealed class RankDuelField {
                 point++;
                 continue;
             }
-            field.Broadcast(PvpPacket.Point(player.ObjectId, point++, 0, 0));
+            field.Broadcast(PvpPacket.Point(player.ObjectId, point, PvpPoints.DuelTeam(point), 0));
             foreach (int buffId in Buffs()) {
                 player.Buffs.AddBuff(field.FieldActor, player, buffId, 1, field.FieldTick);
             }
+            point++;
         }
     }
 

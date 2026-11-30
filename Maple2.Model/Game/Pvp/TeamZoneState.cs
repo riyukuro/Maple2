@@ -38,6 +38,9 @@ public sealed class TeamZoneEntry {
 public sealed class TeamZoneState {
     public const int Red = 201;
     public const int Blue = 202;
+
+    // The team byte of Pvp 0x64 (the death pose entry, statedead.cpp:118): red 0, blue 1.
+    public static byte TeamByte(int team) => (byte) (team == Blue ? 1 : 0);
     public const long CaptureMs = 5_000;
     public const long ScoreTickMs = 5_000;
     public const long PlunderCooldownMs = 30_000;

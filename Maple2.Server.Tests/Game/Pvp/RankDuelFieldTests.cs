@@ -108,6 +108,25 @@ public class RankDuelFieldTests {
         }
     }
 
+    // The fight's Point packets carry the duelist's team byte: the first duelist 0, the second 1 (the entry of the
+    // client's death and win/loss poses).
+    [Test]
+    public void Fight_PointPacketsCarryTheTeamByte() {
+        Duel duel = Start();
+        duel.A.TakeSent();
+        duel.B.TakeSent();
+        duel.Bystander.TakeSent();
+        Fight(duel);
+
+        List<string> points = Pvp(duel.Bystander).Where(hex => hex.StartsWith("B60064", StringComparison.Ordinal)).ToList();
+        string Point(FieldPlayer fighter, int point, int team) =>
+            "B60064" + Convert.ToHexString(BitConverter.GetBytes(fighter.ObjectId)) + Convert.ToHexString(BitConverter.GetBytes(point)) + team.ToString("X2") + "00";
+        Assert.That(points, Is.EqualTo(new[] {
+            Point(duel.PlayerA, PvpPoints.First, 0),
+            Point(duel.PlayerB, PvpPoints.Second, 1),
+        }));
+    }
+
     // B dies in round 1: the round's win and lose intros (Pvp 28, 29), no result; after the break both are at full
     // health and get the round 2 intro with its number.
     [Test]
@@ -159,7 +178,7 @@ public class RankDuelFieldTests {
 
         duel.Field.RankDuel.Update(duel.Field.FieldTick + 10_000 + RankDuelMatchState.CountdownMs);
         // The fight intro, then each duelist's PvP point (A 101, B 102: the client's enemies; 1 and 2 are its own teams), seen by the whole field.
-        string points = "B600" + "64" + Int(duel.PlayerA.ObjectId) + "65000000" + "00" + "00" + "|" + "B600" + "64" + Int(duel.PlayerB.ObjectId) + "66000000" + "00" + "00";
+        string points = "B600" + "64" + Int(duel.PlayerA.ObjectId) + "65000000" + "00" + "00" + "|" + "B600" + "64" + Int(duel.PlayerB.ObjectId) + "66000000" + "01" + "00";
         Assert.That(string.Join("|", Pvp(duel.A)), Is.EqualTo("B600" + "1A" + "DC050000" + "|" + points));
         Assert.That(string.Join("|", Pvp(duel.B)), Is.EqualTo("B600" + "1A" + "DC050000" + "|" + points));
         Assert.That(string.Join("|", Pvp(duel.Bystander)), Is.EqualTo(points));
@@ -406,7 +425,7 @@ public class RankDuelFieldTests {
         Assert.That(Convert.ToHexString(entered[0]), Is.EqualTo("B600" + "13" + "00"));
         // The duelists' points, so the client follows their health into the dialog.
         Assert.That(Convert.ToHexString(entered[1]), Is.EqualTo("B600" + "64" + Int(duel.PlayerA.ObjectId) + "65000000" + "0000"));
-        Assert.That(Convert.ToHexString(entered[2]), Is.EqualTo("B600" + "64" + Int(duel.PlayerB.ObjectId) + "66000000" + "0000"));
+        Assert.That(Convert.ToHexString(entered[2]), Is.EqualTo("B600" + "64" + Int(duel.PlayerB.ObjectId) + "66000000" + "0100"));
         string dialog = Convert.ToHexString(entered[3]);
         Assert.That(dialog, Does.Contain(Long(duel.B.CharacterId) + "00000000" + "00000000" + "00" + "E8030000"));
         Assert.That(dialog[..8], Is.EqualTo("4E00" + "0F" + "05"));

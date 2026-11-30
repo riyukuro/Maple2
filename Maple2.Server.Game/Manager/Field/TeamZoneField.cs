@@ -70,7 +70,7 @@ public sealed class TeamZoneField : IPvpZoneField {
         field.Broadcast(PvpPacket.ClearRanking());
         foreach (TeamZoneEntry entry in entries) {
             if (field.TryGetPlayerById(entry.CharacterId, out FieldPlayer? player)) {
-                field.Broadcast(PvpPacket.Point(player.ObjectId, entry.Team, 0, Mode));
+                field.Broadcast(PvpPacket.Point(player.ObjectId, entry.Team, TeamZoneState.TeamByte(entry.Team), Mode));
                 if (additionalEffectId > 0) {
                     player.Buffs.AddBuff(field.FieldActor, player, additionalEffectId, 1, tick);
                 }
@@ -127,11 +127,11 @@ public sealed class TeamZoneField : IPvpZoneField {
             }
             state.SetHere(player.Value.Character.Id, true);
             if (state.Entry(player.Value.Character.Id) is { } own) {
-                field.Broadcast(PvpPacket.Point(player.ObjectId, own.Team, 0, Mode), player.Session);
+                field.Broadcast(PvpPacket.Point(player.ObjectId, own.Team, TeamZoneState.TeamByte(own.Team), Mode), player.Session);
             }
             foreach (TeamZoneEntry entry in state.Entries) {
                 if (field.TryGetPlayerById(entry.CharacterId, out FieldPlayer? other)) {
-                    player.Session.Send(PvpPacket.Point(other.ObjectId, entry.Team, 0, Mode));
+                    player.Session.Send(PvpPacket.Point(other.ObjectId, entry.Team, TeamZoneState.TeamByte(entry.Team), Mode));
                 }
                 player.Session.Send(PvpPacket.TeamRecord(entry.CharacterId, entry.Kill, entry.Death));
             }

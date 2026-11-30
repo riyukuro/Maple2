@@ -7,4 +7,9 @@ namespace Maple2.Model.Game.Pvp;
 public static class PvpPoints {
     public const int First = 101;
     public const int Second = 102;
+
+    // The team byte of Pvp 0x64: the client's own team of a PC (CPvPInfo::m_nTeam, 0 or 1) is the entry it takes
+    // for the MODEPVP_DEAD and win/loss poses (statedead.cpp:118, statepvpwinlose.cpp:44), while the point above
+    // says who is an enemy. Two sides: the first fighter 0, the second 1.
+    public static byte DuelTeam(int point) => (byte) (point == Second ? 1 : 0);
 }

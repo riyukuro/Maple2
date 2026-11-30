@@ -51,6 +51,18 @@ public class PvpLayoutTests {
         Assert.That(Hex(PvpPacket.ClearRanking()), Is.EqualTo("B600" + "66"));
     }
 
+    // The client reads the team byte of the Point packet as the entry of the death and win/loss poses (0 or 1;
+    // statedead.cpp:118, statepvpwinlose.cpp:44): the second duelist's point and the blue team give 1, the rest 0.
+    [Test]
+    public void PointTeamByte() {
+        Assert.That(PvpPoints.DuelTeam(PvpPoints.First), Is.EqualTo(0));
+        Assert.That(PvpPoints.DuelTeam(PvpPoints.Second), Is.EqualTo(1));
+        Assert.That(TeamZoneState.TeamByte(TeamZoneState.Red), Is.EqualTo(0));
+        Assert.That(TeamZoneState.TeamByte(TeamZoneState.Blue), Is.EqualTo(1));
+        Assert.That(Hex(PvpPacket.Point(7, PvpPoints.Second, PvpPoints.DuelTeam(PvpPoints.Second), 0)),
+            Is.EqualTo("B600" + "64" + "07000000" + "66000000" + "01" + "00"));
+    }
+
     // Unk_PvpTimer::OnMessage: 0x67 i64, i32 x4; 0x68 i32; 0x69 i32, wstr; 0x6a i64, i32.
     [Test]
     public void Ranking() {

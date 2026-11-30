@@ -135,7 +135,7 @@ public sealed class RedArenaZoneField : IPvpZoneField {
                     int point = PvpPoints.First;
                     foreach (long characterId in new[] { @event.First, @event.Second }) {
                         if (field.TryGetPlayerById(characterId, out FieldPlayer? fighter)) {
-                            field.Broadcast(PvpPacket.Point(fighter.ObjectId, point, 0, Mode));
+                            field.Broadcast(PvpPacket.Point(fighter.ObjectId, point, PvpPoints.DuelTeam(point), Mode));
                             if (additionalEffectId > 0) {
                                 fighter.Buffs.AddBuff(field.FieldActor, fighter, additionalEffectId, 1, field.FieldTick);
                             }
