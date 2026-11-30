@@ -31,7 +31,8 @@ public static class TrophyMoveRules {
 /// honest move goes in the time since the last one, with up to HeldMs of that time kept for positions that arrive
 /// together; the jump of a move the server makes itself (a portal, the return from out of the map, a trigger) does
 /// not count, nor do the client's positions for MoveRules.ServerMoveGraceMs after it, nor its first position after it
-/// however late (the server does not take the place it sends the player to as the player's position). Locked: the server's own moves
+/// however late (most of those moves leave the stored position at the old place until that position arrives, so its distance
+/// is the jump; the ones through FieldPlayer.MoveToPosition and MoveToPortal store the place sent). Locked: the server's own moves
 /// can come from another thread than the syncs.
 /// </summary>
 public sealed class TrophyMoveBudget {
