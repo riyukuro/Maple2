@@ -13,7 +13,12 @@ public static class DungeonRoomPacket {
         Load = 5,
         Update = 6,
         Modify = 7,
-        DungeonResult = 10, // OnClosingPhoto (dungeonrecordcli.cpp:299); 11 only opens a dialog (:306)
+        DungeonResult = 10, // OnClosingPhoto (dungeonrecordcli.cpp:299)
+        // Mode 11 (OnOpenDialog, dungeonrecordcli.cpp:306) only opens the reward window (UIDungeonRewardDialog),
+        // and no path here needs it: the closing photo opens that window when it closes (vfunc_67,
+        // uidungeonclosingphotodialog.cpp:221), and the reward packet (DungeonReward mode 0) opens it by itself,
+        // with or without a photo. The KMS2 recordings carry no mode 11 (634 sessions); the GMS2 ones use 11
+        // for their closing photo, a different numbering.
         Error = 18,
         RankRewards = 19, // the whole map
         RankReward = 20, // one reward (OnAddReward, dungeonrecordcli.cpp:451)
