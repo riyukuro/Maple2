@@ -14,10 +14,12 @@ public static class TombstoneRules {
         return hitsRemaining > 0;
     }
 
-    // Another player's hit takes a tombstone that still has hits left and is no dark one: the dark tombstone (a death
-    // while the death penalty runs, PC::IsRevivalBlocked, pc.cpp:2009) is not broken by hits, as for the pet below.
-    public static bool PlayerCanHit(byte hitsRemaining, DeathState state) {
-        return CanHit(hitsRemaining) && state != DeathState.Metal;
+    // Another player's hit takes a tombstone that still has hits left while its owner's revival is not blocked
+    // (PC::IsRevivalBlocked, pc.cpp:2009, as for the pet below): not the dark tombstone (a death while the death penalty
+    // runs) and not while a disableRevivalHere buff is on the owner. For a blocked owner the client shows no tombstone
+    // bar (PC::FUN_141657730, pc.cpp:1625), and a break would revive in place, which that buff refuses.
+    public static bool PlayerCanHit(byte hitsRemaining, DeathState state, bool revivalBuff) {
+        return CanHit(hitsRemaining) && state != DeathState.Metal && !revivalBuff;
     }
 
     // timeResetDead when the constants have no row for it. Chosen here: the value of the KMS data.

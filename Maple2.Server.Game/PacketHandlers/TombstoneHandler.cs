@@ -2,6 +2,7 @@
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
@@ -25,7 +26,7 @@ public class TombstoneHandler : FieldPacketHandler {
         if (!TombstoneRules.IsHit(hits, objectId, session.Player.ObjectId)) {
             return;
         }
-        if (!TombstoneRules.PlayerCanHit(player.Tombstone.HitsRemaining, player.DeathState)) {
+        if (!TombstoneRules.PlayerCanHit(player.Tombstone.HitsRemaining, player.DeathState, BuffManager.BlocksRevival(player.Buffs.EnumerateBuffs()))) {
             return;
         }
 

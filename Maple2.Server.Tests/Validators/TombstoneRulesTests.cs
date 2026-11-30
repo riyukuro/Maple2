@@ -142,4 +142,13 @@ public class TombstoneRulesTests {
     public void ThePetIsSentItsReviveStateAgainAfterAHit(bool dead, bool hitsLeft, DeathState state, bool buff, bool expected) {
         Assert.That(TombstoneRules.PetRepeats(dead, hitsLeft, state, buff), Is.EqualTo(expected));
     }
+
+    // Another player's hit: not on a broken tombstone, the dark one, or while a disableRevivalHere buff blocks revival.
+    [TestCase(3, DeathState.FirstDeath, false, true)]
+    [TestCase(0, DeathState.FirstDeath, false, false)]
+    [TestCase(3, DeathState.Metal, false, false)]
+    [TestCase(3, DeathState.FirstDeath, true, false)]
+    public void AnotherPlayersHitWhileRevivalIsNotBlocked(int hitsLeft, DeathState state, bool buff, bool expected) {
+        Assert.That(TombstoneRules.PlayerCanHit((byte) hitsLeft, state, buff), Is.EqualTo(expected));
+    }
 }

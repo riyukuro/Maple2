@@ -129,6 +129,29 @@ public class TombstoneRevivalTests {
         Assert.That(tombstone.HitsRemaining, hits ? Is.EqualTo(before - 1) : Is.EqualTo(before));
     }
 
+    // A disableRevivalHere buff on the owner blocks revival as the dark tombstone does (PC::IsRevivalBlocked, pc.cpp:2009):
+    // the client shows no tombstone bar, and a break would revive in place where that buff refuses it.
+    [Test]
+    public void AnotherPlayersHit_TakesNoTombstoneWhileABuffBlocksRevival() {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(other.Session.Player, 2);
+        session.Field!.Players[2] = other.Session.Player;
+        other.Session.Field = session.Field;
+        session.Player.DeathState = DeathState.FirstDeath;
+        AdditionalEffectMetadata noRevive = DisabledBuffTests.Effect(50005500, property: DisabledBuffTests.Property with { DisableRevivalHere = true });
+        var held = (System.Collections.Concurrent.ConcurrentDictionary<int, List<Buff>>) typeof(BuffManager).GetField("buffs", Any)!.GetValue(session.Player.Buffs)!;
+        held[50005500] = [DisabledBuffTests.Held(noRevive, true)];
+        byte before = session.Player.Tombstone!.HitsRemaining;
+
+        new TombstoneHandler().Handle(other.Session, TestGameSession.Packet(writer => {
+            writer.WriteInt(session.Player.ObjectId);
+            writer.WriteInt(1);
+        }));
+
+        Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before));
+    }
+
     // The owner's pet: its revive hit takes one tombstone hit, and the pet is sent its revive state again (its control
     // block, after the Tombstone packet) while the owner still lies down: the client's pet leaves the state with each hit.
     private FieldPet MakePet(long enteredTick) {
