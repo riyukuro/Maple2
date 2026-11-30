@@ -6,7 +6,6 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
-using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -96,14 +95,15 @@ public class ItemSkillCastTests : TriggerTestBase {
         });
     }
 
-    // A second use on cooldown is refused, whether the cooldown is shown in the UI or not. The client sends one on a cooldown
-    // it does not show only as the next record of a skill state a held quickslot key picks (SetCastAllowed(1),
-    // CSkillSystem::FUN_14176a530), so it is taken only while another cast's skill state is running.
-    [TestCase(true, false, 4)]
-    [TestCase(false, false, 4)]
-    [TestCase(true, true, 4)]
-    [TestCase(false, true, 3)]
-    public void ASecondUseOnCooldown_IsTakenOnlyAsTheNextRecordOfARunningState(bool shown, bool stateRunning, int left) {
+    // A second use on cooldown is refused, whether the cooldown is shown in the UI or not, and also while a skill state
+    // runs: the quickslot key that picks a state's next record asks CanUseItem first, which refuses the item on any
+    // cooldown of its skill (MyPC::vfunc_104, itemfunctiondispatch @0x140d1b610), so the client sends no item cast on
+    // its cooldown.
+    [TestCase(true, false)]
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    [TestCase(false, true)]
+    public void ASecondUseOnCooldown_IsRefusedShownOrNot(bool shown, bool stateRunning) {
         SkillMetadata potion = ItemSkill(PotionSkill);
         QuestConditionWiringTests.SetSkills(test, potion with { Data = potion.Data with { Condition = potion.Data.Condition with { CooldownTime = 5f, CooldownShownInUi = shown } } });
         Cast(PotionSkill, Uid(Potion), castId: 1);
@@ -111,22 +111,7 @@ public class ItemSkillCastTests : TriggerTestBase {
             test.Session.Player.ActiveSkills.StateSkill = test.Session.Player.ActiveSkills.Get(1);
         }
         Cast(PotionSkill, Uid(Potion), castId: 2);
-        Assert.That(Held(Potion), Is.EqualTo(left));
-    }
-
-    // The last motion counts as a running state for the time its keys let the next cast in, plus the grace, and not after.
-    [TestCase(0L, true)]
-    [TestCase(1500L, true)]
-    [TestCase(2400L, true)]
-    [TestCase(2700L, false)]
-    public void ALastMotion_CountsAsARunningStateForItsKeysAndTheGrace(long sinceCast, bool running) {
-        // Next key 1 s, self key 1.5 s, speed 1, attack speed 100: the keys let a cast in 1.4 s after, the grace 1 s more.
-        var last = new SkillCastRules.LastMotion(10100001, 1f, 1.5f, 1f, 100, ServerTick: 5000, CastTick: 5000);
-        Assert.Multiple(() => {
-            Assert.That(SkillCastRules.StateRunning(last, false, 100, 5000 + sinceCast), Is.EqualTo(running));
-            Assert.That(SkillCastRules.StateRunning(null, false, 100, 5000 + sinceCast), Is.False, "no motion kept");
-            Assert.That(SkillCastRules.StateRunning(null, true, 100, 5000 + sinceCast), Is.True, "a state skill held");
-        });
+        Assert.That(Held(Potion), Is.EqualTo(4));
     }
 
     // The client starts a potion's cooldown at its use, the server at the use's arrival: a first use the link held up
