@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.Commands;
 
@@ -24,6 +25,7 @@ public class BuffCommand : GameCommand {
         var all = new Option<bool>(["--all", "-a"], () => false, "Apply to all players in the field.");
         var target = new Option<string>(["--target", "-t"], () => string.Empty, "Target player by name.");
         var remove = new Option<bool>(["--remove", "-r"], () => false, "Remove buff from target.");
+        var npc = new Option<int?>(["--npc", "-n"], () => null, "Apply to a monster instead: its object id, or 0 for the nearest living one.");
 
         AddArgument(id);
         AddOption(level);
@@ -32,10 +34,11 @@ public class BuffCommand : GameCommand {
         AddOption(all);
         AddOption(target);
         AddOption(remove);
-        this.SetHandler<InvocationContext, int, int, int, int, bool, string, bool>(Handle, id, level, stack, duration, all, target, remove);
+        AddOption(npc);
+        this.SetHandler<InvocationContext, int, int, int, int, bool, string, bool, int?>(Handle, id, level, stack, duration, all, target, remove, npc);
     }
 
-    private void Handle(InvocationContext ctx, int buffId, int level, int stack, int duration, bool all, string target, bool remove) {
+    private void Handle(InvocationContext ctx, int buffId, int level, int stack, int duration, bool all, string target, bool remove, int? npcObjectId) {
         if (session.Field is null) return;
         try {
             if (!skillStorage.TryGetEffect(buffId, (short) level, out AdditionalEffectMetadata? _)) {
@@ -48,6 +51,10 @@ public class BuffCommand : GameCommand {
             }
 
             long startTick = session.Field.FieldTick;
+            if (npcObjectId is not null) {
+                HandleNpc(ctx, npcObjectId.Value, buffId, level, stack, duration, remove, startTick);
+                return;
+            }
             if (all) {
                 foreach (FieldPlayer player in session.Field.Players.Values) {
                     if (remove) {
@@ -83,5 +90,26 @@ public class BuffCommand : GameCommand {
             ctx.Console.Error.WriteLine(ex.Message);
             ctx.ExitCode = 1;
         }
+    }
+
+    // A test way to put an effect on a monster (a snare, a freeze) as a player's skill would, with the GM as its
+    // caster: the monster asked for by object id, else the living one nearest to the GM.
+    private void HandleNpc(InvocationContext ctx, int objectId, int buffId, int level, int stack, int duration, bool remove, long startTick) {
+        IEnumerable<MobAttackRules.Candidate> candidates = session.Field!.Mobs.Values
+            .Select(mob => new MobAttackRules.Candidate(mob.ObjectId, mob.Position, mob.IsDead));
+        int picked = MobAttackRules.Pick(candidates, objectId == 0 ? null : objectId, session.Player.Position);
+        if (picked == 0 || !session.Field.Mobs.TryGetValue(picked, out FieldNpc? npc)) {
+            ctx.Console.Error.WriteLine(objectId == 0 ? "No living monster on this map." : $"No monster with object id {objectId}.");
+            return;
+        }
+
+        if (remove) {
+            npc.Buffs.Remove(buffId, session.Player.ObjectId);
+        } else {
+            npc.Buffs.AddBuff(session.Player, npc, buffId, (short) level, startTick, stacks: stack, durationMs: duration);
+        }
+        bool held = npc.Buffs.EnumerateBuffs(buffId).Count > 0;
+        ctx.Console.Out.WriteLine($"{npc.Value.Metadata.Name} (Id: {npc.Value.Metadata.Id}, ObjectId: {npc.ObjectId}): buff {buffId} {(held ? "held" : "not held")}, state {npc.MovementState.State}");
+        ctx.ExitCode = 0;
     }
 }
