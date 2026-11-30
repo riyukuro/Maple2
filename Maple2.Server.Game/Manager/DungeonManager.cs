@@ -1201,9 +1201,13 @@ public class DungeonManager {
         return items;
     }
 
+    // A reward item goes to the bag first, and by system mail when the bag does not take it (a full bag, or a player who
+    // left the field after the clear was stored). The mail write leaves nothing behind when it fails (MailItem), so
+    // the item is then named in the log rather than lost without a trace.
     private void GiveItem(Item item) {
-        if (!session.Item.Inventory.Add(item, true)) {
-            session.Item.MailItem(item);
+        if (!session.Item.Inventory.Add(item, true) && !session.Item.MailItem(item)) {
+            logger.Error("Dungeon {DungeonId}: reward item {ItemId} x{Amount} of {CharacterId} neither added nor mailed",
+                Metadata?.Id, item.Id, item.Amount, session.CharacterId);
         }
     }
 
