@@ -64,4 +64,18 @@ public class QuestAchievementRequireTests {
         Clear(cleared);
         Assert.That(CanStart(Require() with { UnrequiredAchievement = (Trophy, grade) }), Is.EqualTo(canStart));
     }
+
+    // The quest table stores its require as JSON: the pair must come back with its values, or the check has none
+    // (it stored {}, which reads back (0, 0), and the quest started whatever the player held).
+    [TestCase(0, 2, true)]
+    [TestCase(2, 2, false)]
+    [TestCase(3, 3, false)]
+    public void UnrequiredAchievement_KeptInTheStoredJson(int cleared, int grade, bool canStart) {
+        Clear(cleared);
+        var options = Maple2.Database.Extensions.PropertyBuilderExtensions.Options;
+        string json = System.Text.Json.JsonSerializer.Serialize(Require() with { UnrequiredAchievement = (Trophy, grade) }, options);
+        QuestMetadataRequire stored = System.Text.Json.JsonSerializer.Deserialize<QuestMetadataRequire>(json, options)!;
+        Assert.That(stored.UnrequiredAchievement, Is.EqualTo((Trophy, grade)));
+        Assert.That(CanStart(stored), Is.EqualTo(canStart));
+    }
 }

@@ -12,8 +12,9 @@ namespace Maple2.Database.Extensions;
 // the checksum is of the mapped records, so a change in how a record is stored (PropertyBuilderExtensions.Options)
 // with the same records would leave every table "up-to-date" and its rows in the old JSON. Raise it with such a change.
 // 2: non-zero constructor defaults are written (the quest rank).
+// 3: a ValueTuple pair, a Matrix4x4, a BoundingBox3 and an IngredientInfo are written (they hold fields, which were left out).
 public static class StoredJson {
-    public const int Format = 2;
+    public const int Format = 3;
 }
 
 internal static class PropertyBuilderExtensions {
@@ -29,6 +30,8 @@ internal static class PropertyBuilderExtensions {
     static PropertyBuilderExtensions() {
         Options.Converters.Add(new Vector3Converter());
         Options.Converters.Add(new SpecialOptionConverter());
+        Options.Converters.Add(new Matrix4x4Converter());
+        Options.Converters.Add(new ValueTupleConverterFactory());
     }
 
     private static void WriteNonZeroParameterDefaults(JsonTypeInfo typeInfo) {

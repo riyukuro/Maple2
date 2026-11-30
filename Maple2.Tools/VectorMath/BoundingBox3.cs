@@ -3,15 +3,17 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace Maple2.Tools.VectorMath;
 
 public struct BoundingBox3 {
-    public Vector3 Min;
-    public Vector3 Max;
+    // Fields: stored JSON writes them only when marked (Size and Center follow from them).
+    [JsonInclude] public Vector3 Min;
+    [JsonInclude] public Vector3 Max;
 
-    public Vector3 Size => Max - Min;
-    public Vector3 Center => 0.5f * (Max + Min);
+    [JsonIgnore] public Vector3 Size => Max - Min;
+    [JsonIgnore] public Vector3 Center => 0.5f * (Max + Min);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public BoundingBox3(Vector3 min = new Vector3()) {
