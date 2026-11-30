@@ -16,17 +16,11 @@ public partial class MovementState {
     public float Speed { get; private set; }
     public Vector3 Velocity { get; private set; }
     private AnimationSequenceMetadata? stateSequence;
-    #region LastTickData
-    private float lastSpeed;
-    private Vector3 lastVelocity;
-    private ActorState lastState;
+    private readonly NpcControlCadence controlCadence = new();
     private Vector3 lastPosition;
-    private Vector3 lastFacing;
-    private SkillRecord? lastCastSkill;
-    #endregion
+    private bool talking;
     private bool hasIdleA;
     private long lastTick;
-    private long lastControlTick;
     private float speedOverride;
     private float baseSpeed;
     private readonly float aniSpeed;
@@ -418,33 +412,23 @@ public partial class MovementState {
 
         lastTick = tickCount;
 
-        UpdateControl();
+        UpdateControl(tickDelta);
     }
 
-    private void UpdateControl() {
-        if (actor.Position.IsNearlyEqual(lastPosition, 1) && Velocity != new Vector3(0, 0, 0)) {
-            Velocity = new Vector3(0, 0, 0);
-        }
-
-        if (lastControlTick < actor.Field.FieldTick) {
-            actor.SendControl = true;
-            lastControlTick = actor.Field.FieldTick + Constant.MaxNpcControlDelay;
-        }
-
-        actor.SendControl |= Math.Abs(Speed - lastSpeed) > 0.01f;
-        actor.SendControl |= Velocity != lastVelocity;
-        actor.SendControl |= State != lastState;
-        // The client does not place the npc from a sync packet while it flies the jump arc.
-        actor.SendControl |= actor.Position != lastPosition && !IsJumping;
-        actor.SendControl |= actor.Transform.FrontAxis != lastFacing;
-        actor.SendControl |= castSkill != lastCastSkill;
-
-        lastSpeed = Speed;
-        lastVelocity = Velocity;
-        lastState = State;
+    private void UpdateControl(long tickDelta) {
+        Velocity = NpcControlCadence.ReportedVelocity(Velocity, actor.Position, lastPosition, tickDelta);
         lastPosition = actor.Position;
-        lastFacing = actor.Transform.FrontAxis;
-        lastCastSkill = castSkill;
+
+        var frame = new NpcControlFrame(actor.Field.FieldTick, actor.Position, Velocity, actor.Transform.FrontAxis,
+            State, Speed, castSkill, actor.BattleState.InBattle, talking, IsJumping);
+        actor.SendControl |= controlCadence.Due(frame);
+    }
+
+    /// <summary>
+    /// Called when this npc's control block went out.
+    /// </summary>
+    public void ControlSent() {
+        controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill);
     }
 
     private bool CanTransitionToState(ActorState state) {

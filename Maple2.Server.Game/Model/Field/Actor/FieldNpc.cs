@@ -500,6 +500,7 @@ public class FieldNpc : Actor<Npc> {
             lastWireState = wireState;
             Field.BroadcastNpcControl(this);
             MovementState.HitSent();
+            MovementState.ControlSent();
             SendControl = false;
         }
         lastUpdate = tickCount;

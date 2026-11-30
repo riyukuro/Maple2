@@ -12,11 +12,13 @@ public partial class MovementState {
         }
 
         protected override void TaskResumed() {
+            movement.talking = true;
             movement.walkTask?.Pause();
             movement.emoteActionTask?.Pause();
         }
 
         protected override void TaskFinished(bool isCompleted) {
+            movement.talking = false;
             movement.walkTask?.Resume();
             movement.emoteActionTask?.Resume();
         }
