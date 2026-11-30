@@ -103,9 +103,7 @@ public class AnimationManager {
     /// Resets the current animation sequence.
     /// </summary>
     private void ResetSequence() {
-        if (Current?.Sequence != null && Actor is FieldNpc npc) {
-            npc.SendControl = true;
-        }
+        // An npc's new sequence goes out with its next control block (NpcControlCadence).
         Current = null;
         lastSequenceTime = 0;
         lastTick = 0;
@@ -176,11 +174,6 @@ public class AnimationManager {
     /// <param name="type">The type of animation (Move, Skill, or Misc)</param>
     /// <param name="skill">Optional skill metadata associated with this animation</param>
     private void PlaySequence(AnimationSequenceMetadata sequenceMetadata, float speed, AnimationType type, SkillMetadata? skill = null) {
-        // For NPCs, set SendControl flag when changing sequences
-        if (Current?.Sequence != sequenceMetadata && Actor is FieldNpc npc) {
-            npc.SendControl = true;
-        }
-
         // Log the sequence change
         DebugPrint($"Playing sequence '{sequenceMetadata.Name}' at x{speed} speed, previous: '{PlayingSequence?.Name ?? "none"}' x{SequenceSpeed}");
 
