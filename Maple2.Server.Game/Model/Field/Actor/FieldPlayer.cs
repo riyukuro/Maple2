@@ -1050,6 +1050,7 @@ public class FieldPlayer : Actor<Player> {
         }
 
         Session.Send(PortalPacket.MoveByPortal(this, position, rotation));
+        PlacedByServer(position, rotation);
     }
 
     public void MoveToPortal(FieldPortal portal) {
@@ -1058,6 +1059,15 @@ public class FieldPlayer : Actor<Player> {
         }
 
         Session.Send(PortalPacket.MoveByPortal(this, portal.Position, portal.Rotation));
+        PlacedByServer(portal.Position, portal.Rotation);
+    }
+
+    // The stored position follows what was sent (25 above the point, as the packet writer adds), so the server does
+    // not keep the player at the old spot until the next client sync: a trigger box check right after a move (a
+    // user_detected or a mini game start in the target box) sees the player where it was sent.
+    private void PlacedByServer(Vector3 position, Vector3 rotation) {
+        Position = position + new Vector3(0, 0, 25);
+        Rotation = rotation;
     }
 
     public void FallDamage(float distance) {
