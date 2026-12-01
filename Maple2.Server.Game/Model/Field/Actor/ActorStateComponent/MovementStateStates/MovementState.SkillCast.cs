@@ -97,7 +97,7 @@ public partial class MovementState {
     // at 0.27 s, DevilHugeBlue's 50100405 p99 at 2.2 s after the end at 2 s). Chosen here: such a point fires at the
     // end key as a keyless one does, and not at its own key.
     public static IEnumerable<byte> AttacksAtKey(SkillMetadataMotion motion, AnimationSequenceMetadata? sequence, string keyName) {
-        if (keyName == "end" || sequence is null || KeyedBeforeEnd(sequence, keyName)) {
+        if (keyName == "end" || sequence is null || !KeyedOnlyFromEnd(sequence, keyName)) {
             foreach (byte attack in AttacksNamed(motion, keyName)) {
                 yield return attack;
             }
@@ -115,15 +115,24 @@ public partial class MovementState {
         }
     }
 
-    private static bool KeyedBeforeEnd(AnimationSequenceMetadata sequence, string point) {
+    private static float EndTime(AnimationSequenceMetadata sequence) {
         float end = float.MaxValue;
         foreach (AnimationKey key in sequence.Keys) {
             if (key.Name == "end") {
                 end = Math.Min(end, key.Time);
             }
         }
+        return end;
+    }
+
+    private static bool KeyedBeforeEnd(AnimationSequenceMetadata sequence, string point) {
+        float end = EndTime(sequence);
         return sequence.Keys.Exists(key => key.Name == point && key.Time < end);
     }
+
+    // The sequence has keys of the name, none of them before the end key: its point fired at the end key already.
+    private static bool KeyedOnlyFromEnd(AnimationSequenceMetadata sequence, string point) =>
+        sequence.Keys.Exists(key => key.Name == point) && !KeyedBeforeEnd(sequence, point);
 
     private static IEnumerable<byte> AttacksNamed(SkillMetadataMotion motion, string point) {
         if (!motion.AttackPoints.TryGetValue(point, out byte index)) {
