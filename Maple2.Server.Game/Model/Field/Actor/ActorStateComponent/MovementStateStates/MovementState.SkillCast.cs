@@ -40,22 +40,10 @@ public partial class MovementState {
             actor.AppendDebugMessage(actor.Animation.PlayingSequence.Name);
         }
 
-        if (castSkill.Motion.AttackPoints.TryGetValue(keyName, out byte point)) {
-            List<IActor> targets = CastTargets();
-
-            if (point != 0xFF) {
-                actor.SkillState.SkillCastAttack(castSkill, point, targets);
-            } else {
-                // motion has multiple attack points with the name
-                point = 0;
-                foreach (SkillMetadataAttack attack in castSkill.Motion.Attacks) {
-                    if (attack.Point == keyName) {
-
-                        actor.SkillState.SkillCastAttack(castSkill, point, targets);
-                    }
-                    ++point;
-                }
-            }
+        List<IActor>? targets = null;
+        foreach (byte attack in AttacksAtKey(castSkill.Motion, actor.Animation.PlayingSequence, keyName)) {
+            targets ??= CastTargets();
+            actor.SkillState.SkillCastAttack(castSkill, attack, targets);
         }
 
         switch (keyName) {
@@ -92,6 +80,48 @@ public partial class MovementState {
                 break;
             default:
                 break;
+        }
+    }
+
+    // The attacks of the motion that fire at a key of its sequence, by their place in the motion: the attack named by
+    // the key (each of them when the motion names the point more than once). An attack whose point the sequence has no
+    // key for fires at the sequence's end key, before the next motion starts. The client's npc never searches its own
+    // hits (the server sends them) and its player cast fires an attack only on a text key named like its point
+    // (StateSkill::TextKeyEvent, stateskill.cpp:980-987), so the data has npc motions whose point never comes: Alvanos
+    // 21421218's grab 40600128 plays Attack_02_F of 23000085_B_Mevidic, whose keys are emo_skill and end only. Retail
+    // GMS2 hit with it at the end key: motion 0 (Attack_01_F, end 1.2 s) damaged 1.255 s after its use and motion 1
+    // (Attack_02_F, end 0.7 s) 0.671 s after its own, each damage going out with the next motion's use; Venom Spirit's
+    // 40600306 motion 0 (Attack_01_A, end 1.5 s, no p0 key) damaged 1.481 s and 1.558 s after its use.
+    public static IEnumerable<byte> AttacksAtKey(SkillMetadataMotion motion, AnimationSequenceMetadata? sequence, string keyName) {
+        foreach (byte attack in AttacksNamed(motion, keyName)) {
+            yield return attack;
+        }
+        if (keyName != "end") {
+            yield break;
+        }
+        foreach (string point in motion.AttackPoints.Keys) {
+            if (point == "end" || sequence?.Keys.Exists(key => key.Name == point) == true) {
+                continue;
+            }
+            foreach (byte attack in AttacksNamed(motion, point)) {
+                yield return attack;
+            }
+        }
+    }
+
+    private static IEnumerable<byte> AttacksNamed(SkillMetadataMotion motion, string point) {
+        if (!motion.AttackPoints.TryGetValue(point, out byte index)) {
+            yield break;
+        }
+        if (index != 0xFF) {
+            yield return index;
+            yield break;
+        }
+        // The motion has several attack points of the name.
+        for (int i = 0; i < motion.Attacks.Length; i++) {
+            if (motion.Attacks[i].Point == point) {
+                yield return (byte) i;
+            }
         }
     }
 
