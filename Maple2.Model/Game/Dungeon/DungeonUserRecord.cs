@@ -9,8 +9,9 @@ public class DungeonUserRecord : IUserContentRecord {
     public bool IsDungeonSuccess;
     public bool WithParty { get; set; }
     // The run's records the closing photo shows one of (DungeonAccumulationRecordType, the client's record types 0-9,
-    // uidungeonclosingphotodialog.cpp:390-401), indexed by type. Added on the combat path of the player's field thread
-    // (a player is in one field at a time), with no lookup: one array slot per type.
+    // uidungeonclosingphotodialog.cpp:390-401), indexed by type: one array slot per type, no lookup. A slot is added
+    // from two threads: the session's packet thread (the player's own skill hits, SkillHandler) and the field's
+    // update thread (dots, pet damage, npc hits on the player, heal ticks), so each add is atomic (Interlocked).
     private readonly long[] accumulation = new long[AccumulationTypes];
     private static readonly int AccumulationTypes = System.Enum.GetValues<DungeonAccumulationRecordType>().Length;
     public Dictionary<int, DungeonMission> Missions = [];
@@ -53,16 +54,16 @@ public class DungeonUserRecord : IUserContentRecord {
     }
 
     /// <summary>The run's value of one photo record type.</summary>
-    public long Accumulation(DungeonAccumulationRecordType type) => accumulation[(int) type];
+    public long Accumulation(DungeonAccumulationRecordType type) => Interlocked.Read(ref accumulation[(int) type]);
 
     /// <summary>Damage the player dealt to npcs of the room (a hit's or a dot's health taken).</summary>
-    public void AddDamage(long amount) => accumulation[(int) DungeonAccumulationRecordType.TotalDamage] += amount;
+    public void AddDamage(long amount) => Interlocked.Add(ref accumulation[(int) DungeonAccumulationRecordType.TotalDamage], amount);
 
     /// <summary>Health the player's heals restored.</summary>
-    public void AddHealing(long restored) => accumulation[(int) DungeonAccumulationRecordType.TotalHealing] += restored;
+    public void AddHealing(long restored) => Interlocked.Add(ref accumulation[(int) DungeonAccumulationRecordType.TotalHealing], restored);
 
     /// <summary>A boss (Npc.IsBoss) the player gave the killing blow.</summary>
-    public void AddBossFinalBlow() => accumulation[(int) DungeonAccumulationRecordType.BossFinalBlows]++;
+    public void AddBossFinalBlow() => Interlocked.Increment(ref accumulation[(int) DungeonAccumulationRecordType.BossFinalBlows]);
 
     /// <summary>
     /// The hits of one attack of the player on an npc: each landed hit (normal or critical) counts, and a critical
@@ -72,15 +73,20 @@ public class DungeonUserRecord : IUserContentRecord {
         for (int i = 0; i < hits.Count; i++) {
             (DamageType type, long amount) = hits[i];
             if (type == DamageType.Critical) {
-                accumulation[(int) DungeonAccumulationRecordType.TotalCriticalDamage] += amount;
+                Interlocked.Add(ref accumulation[(int) DungeonAccumulationRecordType.TotalCriticalDamage], amount);
                 ref long max = ref accumulation[(int) DungeonAccumulationRecordType.MaximumCriticalDamage];
-                if (amount > max) {
-                    max = amount;
+                long seen = Interlocked.Read(ref max);
+                while (amount > seen) {
+                    long was = Interlocked.CompareExchange(ref max, amount, seen);
+                    if (was == seen) {
+                        break;
+                    }
+                    seen = was;
                 }
             } else if (type != DamageType.Normal) {
                 continue;
             }
-            accumulation[(int) DungeonAccumulationRecordType.TotalHitCount]++;
+            Interlocked.Increment(ref accumulation[(int) DungeonAccumulationRecordType.TotalHitCount]);
         }
     }
 
@@ -88,7 +94,7 @@ public class DungeonUserRecord : IUserContentRecord {
     public void AddHitsTaken(IReadOnlyList<(DamageType Type, long Amount)> hits) {
         for (int i = 0; i < hits.Count; i++) {
             if (hits[i].Type is DamageType.Normal or DamageType.Critical) {
-                accumulation[(int) DungeonAccumulationRecordType.HitsTaken]++;
+                Interlocked.Increment(ref accumulation[(int) DungeonAccumulationRecordType.HitsTaken]);
             }
         }
     }

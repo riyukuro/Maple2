@@ -231,4 +231,30 @@ public class DungeonClosingPhotoTests {
         Assert.That(entries.Select(entry => entry.MissionRank), Has.All.EqualTo(DungeonMissionRank.None));
         Assert.That(entries[0].Value, Is.EqualTo(int.MaxValue));
     }
+
+    // The slots are added from the session's packet thread (the player's own hits) and the field's update thread (dots,
+    // pet damage, heal ticks) at once: no add is lost and the largest critical hit is the largest one sent.
+    [Test]
+    public void Records_TwoThreadsAddingAtOnce_LoseNothing() {
+        const int Adds = 200_000;
+        var record = new DungeonUserRecord(Room, 1);
+        using var start = new System.Threading.Barrier(2);
+        void Add(long critical) {
+            start.SignalAndWait();
+            for (int i = 0; i < Adds; i++) {
+                record.AddDamage(1);
+                record.AddHits([(DamageType.Critical, critical + i % 3)]);
+            }
+        }
+        var other = new System.Threading.Thread(() => Add(1_000));
+        other.Start();
+        Add(2_000);
+        other.Join();
+
+        Assert.Multiple(() => {
+            Assert.That(record.Accumulation(DungeonAccumulationRecordType.TotalDamage), Is.EqualTo(2L * Adds));
+            Assert.That(record.Accumulation(DungeonAccumulationRecordType.TotalHitCount), Is.EqualTo(2L * Adds));
+            Assert.That(record.Accumulation(DungeonAccumulationRecordType.MaximumCriticalDamage), Is.EqualTo(2_002));
+        });
+    }
 }
