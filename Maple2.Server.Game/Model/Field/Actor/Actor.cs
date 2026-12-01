@@ -33,8 +33,10 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
 
     protected readonly ConcurrentDictionary<int, DamageRecordTarget> DamageDealers = new();
     // Held while a hit (session thread) credits its dealer and takes its health, and while the field thread's leash heal
-    // (FieldNpc.RestoreHealthForReturn) checks and sets the health, so neither undoes the other.
-    internal readonly object HealthLock = new();
+    // (FieldNpc.RestoreHealthForReturn) checks and sets the health, so neither undoes the other. Made on first use
+    // (one object for every thread), also on an actor built without its constructor.
+    internal object HealthLock => LazyInitializer.EnsureInitialized(ref healthLock);
+    private object? healthLock;
     // The damage taken so far from every caster (trigger condition npc_damage).
     public long DamageTaken => DamageDealers.Values.Sum(record => record.Damage.Sum(entry => entry.Amount));
     // The damage each caster dealt so far, by its object id (AI target rankAssociate).
