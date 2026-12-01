@@ -304,7 +304,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                         SkillIds: level.upgrade.skillIDs,
                         SkillLevels: level.upgrade.skillLevels,
                         QuestIds: level.upgrade.questIDs),
-                    OnlyManualActiveSplash: level.splashManualActiveProperty?.onlyManualActiveSplash == true
+                    OnlyManualActiveSplash: level.splashManualActiveProperty?.onlyManualActiveSplash == true,
+                    Sensor: ConvertSensor(level.sensorProperty)
                 ));
 
             // The played client's levels of the skill that the data pack lacks (PlayedClientSkills.BuildLevel), with
@@ -863,6 +864,25 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             IgnoreNpcClasses: region.applyTargetIgnoreNpcRanks.Length > 0 ? region.applyTargetIgnoreNpcRanks : null,
             HasNotBuffId: region.targetHasNotBuffID
         );
+    }
+
+    // The level's sensorProperty (SkillMetadataSensor), none when it gives no shape. The client's sensor loads its buff
+    // fields whatever targetSelectType is (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181), and neither the
+    // party, guild and stat fields nor the npc ranks.
+    private static SkillMetadataSensor? ConvertSensor(RegionSkill? sensor) {
+        if (sensor == null || RegionType(sensor.rangeType) == SkillRegion.None) {
+            return null;
+        }
+        return new SkillMetadataSensor(
+            Range: Convert(sensor) with {
+                Select = sensor.targetHasBuffID == 0 ? null
+                    : new SkillMetadataRangeSelect(2, sensor.targetHasBuffID, sensor.targetHasBuffOwner, false, false, default, 0),
+                IgnoreNpcClasses = null,
+                HasNotBuffId = sensor.targetHasNotBuffID,
+            },
+            StartDelay: sensor.sensorStartDelay,
+            SplashStartDelay: sensor.sensorSplashStartDelay,
+            ForceInvokeByInterval: sensor.sensorForceInvokeByInterval);
     }
 
     // The client loads the buff, party and guild fields only when targetSelectType is set, and the stat sort always

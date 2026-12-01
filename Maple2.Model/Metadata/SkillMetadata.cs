@@ -82,7 +82,22 @@ public record SkillMetadataLevel(
     SkillMetadataUpgrade? Upgrade = null,
     // splashManualActiveProperty onlyManualActiveSplash: a region this level places never fires on its own; the
     // caster's attacks that name the skill in splashActiveSkillID make it fire (SkillMetadataAttack.SplashActiveSkillIds).
-    bool OnlyManualActiveSplash = false);
+    bool OnlyManualActiveSplash = false,
+    // The skill's sensor (SkillMetadataSensor), none when it gives no shape.
+    SkillMetadataSensor? Sensor = null);
+
+// The sensor of a region skill that fires only once something enters it (onlySensingActive): basic/sensor, in the
+// data pack each level's sensorProperty (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181: the range shape,
+// sensorStartDelay, sensorSplashStartDelay, sensorForceInvokeByInterval and the targetHasBuff fields). The client only
+// loads it, so the server's region (FieldSkill) uses it: the region looks in this range, not its attacks', for a target
+// that holds the buff Range.Select names (from the caster with targetHasBuffOwner) and not Range.HasNotBuffId; it first
+// looks StartDelay ms after it is placed, fires SplashStartDelay ms after a look finds someone, and with
+// ForceInvokeByInterval fires at its first interval even when no one came.
+public record SkillMetadataSensor(
+    SkillMetadataRange Range,
+    int StartDelay,
+    int SplashStartDelay,
+    bool ForceInvokeByInterval);
 
 // What a skill needs to be at this level in the skill tree (the level's upgrade element): the character
 // level, other skills of the tree at a level, and quests. Null in metadata ingested before it was added.

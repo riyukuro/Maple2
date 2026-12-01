@@ -113,7 +113,26 @@ public static partial class PlayedClientSkills {
                 Distance: Real(Child(level, "detectProperty"), "distance")),
             Recovery: new SkillMetadataRecovery(0, 0f),
             Skills: [],
-            Motions: Children(level, "motion").Select(BuildMotion).ToArray());
+            Motions: Children(level, "motion").Select(BuildMotion).ToArray(),
+            Sensor: BuildSensor(Child(Child(skill, "basic"), "sensor")));
+    }
+
+    // basic/sensor (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181), as the data pack's
+    // (SkillMapper.ConvertSensor): none without a shape.
+    private static SkillMetadataSensor? BuildSensor(XmlElement? sensor) {
+        if (sensor == null || ShapeType(sensor.GetAttribute("rangeType")) == SkillRegion.None) {
+            return null;
+        }
+        int buff = Number(sensor, "targetHasBuffID");
+        return new SkillMetadataSensor(
+            Range: BuildRange(sensor, null) with {
+                Select = buff == 0 ? null : new SkillMetadataRangeSelect(2, buff, Number(sensor, "targetHasBuffOwner") != 0, false, false, default, 0),
+                IgnoreNpcClasses = null,
+                HasNotBuffId = Number(sensor, "targetHasNotBuffID"),
+            },
+            StartDelay: Number(sensor, "sensorStartDelay"),
+            SplashStartDelay: Number(sensor, "sensorSplashStartDelay"),
+            ForceInvokeByInterval: Number(sensor, "sensorForceInvokeByInterval") != 0);
     }
 
     // Of a data pack skill's level values (in order), the one a level the pack lacks takes the rest from: the highest

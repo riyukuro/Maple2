@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 
 namespace Maple2.Server.Game.Util;
 
@@ -25,6 +25,12 @@ public static class SplashTiming {
     public static long SensingLife(int delay, int interval, int removeDelay, int fireCount) {
         return delay + removeDelay + (long) Math.Max(1, fireCount) * interval;
     }
+
+    // When a sensing region whose sensor has sensorForceInvokeByInterval fires though no one came, in ms after it is
+    // placed: at its first interval (its Delay and one Interval), not before its sensor starts. Chosen here: the client
+    // only loads the flag; in GMS2 packets a Booby Trap 10600292 (interval 20000) that reaches no one is removed at
+    // 20.2 s, the 0.2 s after a fire a sensing region is removed at.
+    public static long ForcedFire(int sensorStartDelay, int delay, int interval) => Math.Max(sensorStartDelay, (long) delay + interval);
 
     // Whether a region that fires only when made to (onlyManualActiveSplash) fires now: within its splashLifeTick and
     // splashInvokeCoolTick after its last fire. Chosen here: an invoke at the very tick the cool time or the life

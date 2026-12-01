@@ -111,6 +111,57 @@ public class SkillRuleDataTests {
         return failures;
     }
 
+    // sensorProperty (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181; SkillSensorTests): every level with a
+    // sensor shape stores it with its delays, force flag and buff filters, a level without one stores none, and every
+    // region that fires only when something enters it and has a sensor in the pack has it stored. The played client's
+    // npc skill 44110061 (basic/sensor, not in the pack) keeps its sensor when the played client is given.
+    [Test]
+    public void EverySensor_IsStored() {
+        var failures = new List<string>();
+        int rows = 0;
+        var sensing = new HashSet<int>(data!.Skills.SelectMany(skill => skill.Data.level).SelectMany(level => level.conditionSkill
+                .Concat(level.motion.SelectMany(motion => motion.attack).SelectMany(attack => attack.conditionSkill)))
+            .Where(trigger => trigger.onlySensingActive).SelectMany(trigger => trigger.skillID));
+        var sensed = new HashSet<int>();
+        foreach (var group in data.Skills.SelectMany(skill => skill.Data.level.Select(level => (skill.Id, Level: level)))
+                     .GroupBy(row => (row.Id, row.Level.value))) {
+            if (!data.Mapped.TryGetValue(group.Key.Id, out StoredSkillMetadata? skill) || !skill.Levels.TryGetValue(group.Key.value, out SkillMetadataLevel? level)) {
+                continue;
+            }
+            HashSet<string> values = group.Select(row => Pack(row.Level.sensorProperty)).ToHashSet();
+            string stored = level.Sensor == null ? "none" : Stored(level.Sensor);
+            if (stored != "none") {
+                rows++;
+                sensed.Add(group.Key.Id);
+            }
+            if (!values.Contains(stored)) {
+                failures.Add($"{group.Key.Id} level {group.Key.value}: stored {stored}, the pack's {string.Join(" / ", values)}");
+            }
+        }
+        var packSensed = data.Skills.Where(skill => skill.Data.level.Any(level => Pack(level.sensorProperty) != "none")).Select(skill => skill.Id).ToHashSet();
+        TestContext.Out.WriteLine($"{rows} stored sensors on {sensed.Count} skills; sensing regions with one: "
+                                  + string.Join(", ", packSensed.Where(sensing.Contains).Order()));
+        Assert.Multiple(() => {
+            Assert.That(rows, Is.GreaterThan(0));
+            Assert.That(failures, Is.Empty);
+            Assert.That(packSensed.Where(sensing.Contains).Where(id => !sensed.Contains(id)), Is.Empty, "sensing regions without their sensor");
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML")) && data.Mapped.TryGetValue(44110061, out StoredSkillMetadata? npc)) {
+                Assert.That(npc.Levels.Values.Select(level => level.Sensor), Has.Some.Not.Null, "44110061 from the played client");
+            }
+        });
+    }
+
+    private static readonly HashSet<string> Shapes = ["box", "cylinder", "circle", "frustum", "hole_cylinder"];
+
+    private static string Pack(RegionSkill? sensor) => sensor == null || !Shapes.Contains(sensor.rangeType) ? "none"
+        : $"{sensor.distance}x{sensor.height} kind {sensor.applyTarget} caster {sensor.includeCaster} start {sensor.sensorStartDelay} splash {sensor.sensorSplashStartDelay}"
+          + $" force {sensor.sensorForceInvokeByInterval} buff {sensor.targetHasBuffID} owner {sensor.targetHasBuffID != 0 && sensor.targetHasBuffOwner} not {sensor.targetHasNotBuffID}";
+
+    private static string Stored(SkillMetadataSensor sensor) =>
+        $"{sensor.Range.Distance}x{sensor.Range.Height} kind {(int) sensor.Range.ApplyTarget} caster {(int) sensor.Range.IncludeCaster} start {sensor.StartDelay}"
+        + $" splash {sensor.SplashStartDelay} force {sensor.ForceInvokeByInterval} buff {sensor.Range.Select?.BuffId ?? 0}"
+        + $" owner {sensor.Range.Select?.BuffFromCaster ?? false} not {sensor.Range.HasNotBuffId}";
+
     // damageEventDisable (skillattackdata.cpp:290; DamageEventDisableTests): every attack row keeps it, and every skill
     // with such a hit is one a trigger fires (a proc or a region), never one cast on its own.
     [Test]

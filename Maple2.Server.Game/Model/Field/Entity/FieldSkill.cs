@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Manager.Field;
@@ -45,6 +46,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
     // the region does not move.
     private Prism[][][]? sensingPrisms;
+    // The skill's sensor (SkillMetadataSensor): the range the region looks in, and its prisms made on the first look.
+    private readonly SkillMetadataSensor? sensor;
+    private SkillMetadataRange? sensorRange;
+    private Prism[]? sensorPrisms;
+    // When a sensing region with sensorForceInvokeByInterval fires though no one came, and whether its fire is owed:
+    // a fire the sensor has started is not dropped by the region's life ending before it.
+    private readonly long forceTick = long.MaxValue;
+    private bool owed;
     private readonly int invokeCoolTick;
     private long nextInvokeTick;
     private readonly ILogger logger = Log.ForContext<FieldSkill>();
@@ -155,8 +164,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         }
         if (splash.OnlySensingActive) {
             FireCount = Math.Max(1, fireCount);
-            NextTick = baseTick;
+            sensor = value.Data.Sensor;
+            NextTick = baseTick + (sensor?.StartDelay ?? 0);
             endTick = baseTick + SplashTiming.SensingLife(splash.Delay, splash.Interval, splash.RemoveDelay, FireCount);
+            if (sensor is { ForceInvokeByInterval: true } && splash.Interval > 0) {
+                forceTick = baseTick + SplashTiming.ForcedFire(sensor.StartDelay, splash.Delay, splash.Interval);
+            }
             Active = false;
             sensing = true;
         }
@@ -196,9 +209,32 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
         // Check Activation for OnlySensingActive
         if (!Active) {
+            if (tickCount >= forceTick) {
+                Active = true;
+                owed = true;
+                NextTick = tickCount;
+                goto activated;
+            }
             if (tickCount > endTick) {
                 FireCount = 0;
                 NextTick = long.MaxValue;
+                return;
+            }
+            if (sensor != null) {
+                sensorRange ??= SensorRange(sensor, Value.Data.Motions);
+                sensorPrisms ??= SensorPrisms(sensorRange);
+                if (Field.GetTargets(Caster, sensorPrisms, sensorRange, 1).Any()) {
+                    Active = true;
+                    // Its first fire follows sensorSplashStartDelay after the look that found the target, and its
+                    // fires every Interval from there.
+                    NextTick = tickCount + sensor.SplashStartDelay;
+                    if (sensor.SplashStartDelay > 0) {
+                        owed = true;
+                        return;
+                    }
+                    goto activated;
+                }
+                NextTick = tickCount + 1;
                 return;
             }
             sensingPrisms ??= SensingPrisms();
@@ -225,11 +261,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     activated:
         // A sensing region's fires end with its life, fires left or not: Mesla Coil 10600262 (30 fires, 15 s) found
         // at 14 s fires twice more, not 30 times.
-        if (sensing && tickCount > endTick) {
+        if (sensing && tickCount > endTick && !owed) {
             FireCount = 0;
             NextTick = long.MaxValue;
             return;
         }
+        owed = false;
         Fire();
         if (Interval == 0) {
             FireCount = 0;
@@ -262,6 +299,23 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         if (sensing && NextTick == long.MaxValue) {
             endTick = Math.Min(endTick, tickCount);
         }
+    }
+
+    // The range the sensor looks in: its shape, includeCaster and buff filters, for the target kinds its region's
+    // attacks hit. Chosen here (the client never reads the sensor): the sensor's own kind is 0 on Ice Cream Time
+    // 10300193 (attacks hostile) and friendly on a pet snare 93000002 (attacks hungry mobs) and on Mesla Coil 10600262
+    // (attacks hostile), so a snare that took its kind would fire on its player at once, not on a pet coming near.
+    private static SkillMetadataRange SensorRange(SkillMetadataSensor sensor, SkillMetadataMotion[] motions) {
+        ApplyTargetType kinds = ApplyTargetType.None;
+        foreach (SkillMetadataAttack attack in motions.SelectMany(motion => motion.Attacks)) {
+            kinds |= attack.Range.ApplyTarget;
+        }
+        return kinds == ApplyTargetType.None ? sensor.Range : sensor.Range with { ApplyTarget = kinds };
+    }
+
+    private Prism[] SensorPrisms(SkillMetadataRange range) {
+        float skillAngle = UseDirection ? Rotation.Z : 0;
+        return Points.Select(point => range.GetPrism(point + range.RangeOffset, skillAngle + range.RotateZDegree, range.ApplyTarget, placed: false)).ToArray();
     }
 
     private Prism[][][] SensingPrisms() {
