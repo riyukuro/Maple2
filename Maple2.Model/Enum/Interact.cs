@@ -31,8 +31,9 @@ public enum InteractResult : byte {
     s_interact_result_quest = 2,
     [Description("Only the party leader has the power to do that.")]
     s_interact_result_party = 3,
-    [Description("That cannot be done on this map.")]
-    s_tutorial_dialog_limit = 4,
+    // The client shows 0x7c9 with the name of the row's <item> (CSceneStateGame::OnInteractObject): the object needs
+    // an item the player does not hold, or not enough of it.
+    s_interact_result_item = 4,
     [Description("You don't have permission to do that.")]
     s_interact_result_privilege = 5,
     [Description("You don't have permission to do that.")]

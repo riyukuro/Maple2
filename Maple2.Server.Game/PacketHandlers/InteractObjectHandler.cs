@@ -141,6 +141,12 @@ public class InteractObjectHandler : FieldPacketHandler {
             return;
         }
 
+        // The row's item: refused with its notice and nothing changed when the bag does not hold it.
+        if (ItemTake(session, interact.Value.Item) is not { } take) {
+            session.Send(InteractObjectPacket.Result(InteractResult.s_interact_result_item, interact));
+            return;
+        }
+
         if (interact.Value.Type == InteractType.Gathering) {
             // A gathered object answers every end. One that cannot give yet (this character's respawn
             // has not passed) answers as a failed try with no count: chosen here.
@@ -149,17 +155,31 @@ public class InteractObjectHandler : FieldPacketHandler {
                 session.Send(InteractObjectPacket.Result(InteractResult.none, interact));
                 return;
             }
+            // No gathered row names an item; one that did gives nothing when it cannot be taken.
+            if (!TakeItem(session, take)) {
+                return;
+            }
         } else if (InteractRules.KeepsState(interact.Value.Type)) {
             // A telescope or a UI object stays as it is: KMS2 sends no state for its end.
             if (interact.State != InteractState.Reactable) {
                 return;
             }
+            if (!TakeItem(session, take)) {
+                session.Send(InteractObjectPacket.Result(InteractResult.s_interact_result_item, interact));
+                return;
+            }
         } else {
+            // The item is taken once the object is known to be usable and before anything is given: the handler runs
+            // on the field thread, so the object is still reactable at React below. A used or hidden object takes none.
+            if (interact.State != InteractState.Reactable) {
+                return;
+            }
+            if (!TakeItem(session, take)) {
+                session.Send(InteractObjectPacket.Result(InteractResult.s_interact_result_item, interact));
+                return;
+            }
             // A map treasure chest drops its items before its state and result, as KMS2 sends them.
             if (interact.Chest != MapChestRules.Kind.None) {
-                if (interact.State != InteractState.Reactable) {
-                    return;
-                }
                 DropItems(session, interact);
             }
             if (!interact.React()) {
@@ -246,6 +266,33 @@ public class InteractObjectHandler : FieldPacketHandler {
         if (interact.Value.AdditionalEffect.ModifyCode > 0) {
             session.Buffs.ModifyDuration(interact.Value.AdditionalEffect.ModifyCode, interact.Value.AdditionalEffect.ModifyTime);
         }
+    }
+
+    // The stacks the row's <item code rank consume> takes (none when it names no item or consume is 0), or null when the
+    // object is refused. The client uses the object only while it holds the item at the row's rank, or the item's own
+    // rank when the row's is 0, and at least consume of it (CInteractObject::CheckItemRequirement @0x1413fde40, from
+    // vfunc_4 and InteractAction::vfunc_2, which shows notice 0x7c9 with the item's name); a row with consume 0 needs
+    // one held and takes none. checkCount is not read by the client. The client looks at one stack; the bag's stacks
+    // of that item and rank are counted together here, and the take is spread over them.
+    internal static IReadOnlyList<(long Uid, int Amount)>? ItemTake(GameSession session, InteractObjectMetadataItem item) {
+        if (item.Id == 0) {
+            return [];
+        }
+        if (!session.ItemMetadata.TryGet(item.Id, out ItemMetadata? metadata)) {
+            return null;
+        }
+        int rarity = item.Rarity != 0 ? item.Rarity : Item.DefaultRarity(metadata);
+        List<(long Uid, int Amount, int Rarity)>? stacks = session.Item.Inventory.PlanConsume(item.Id, rarity, Math.Max(1, item.Amount));
+        if (stacks == null) {
+            return null;
+        }
+        return item.Amount > 0 ? stacks.Select(stack => (stack.Uid, stack.Amount)).ToList() : [];
+    }
+
+    // Takes the planned stacks, stored at once (a crash after the object gave its drops or exp keeps no key). False
+    // when they are no longer in the bag or the save is refused: the object is then not used and gives nothing.
+    private static bool TakeItem(GameSession session, IReadOnlyList<(long Uid, int Amount)> take) {
+        return take.Count == 0 || session.Item.Inventory.ConsumeNow(take);
     }
 
     private static void DropItems(GameSession session, FieldInteract interact) {
