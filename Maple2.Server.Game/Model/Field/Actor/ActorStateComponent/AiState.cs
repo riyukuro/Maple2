@@ -802,6 +802,14 @@ public class AiState {
             return;
         }
 
+        // A facePos is the point the npc runs to, for the node's limit (KR and NA: the four runaway nodes of
+        // AI_MushMom, which after three hops to one side of the room run toward the other side). The client has no AI
+        // code and no capture has these nodes; chosen here: the run goes to the point instead of away from the target.
+        if (node.FacePos != Vector3.Zero) {
+            SetNodeTask(actor.MovementState.TryMoveTo(node.FacePos, true, node.Animation, 1), node.Limit);
+            return;
+        }
+
         float? skillDistance = null;
 
         if (node.SkillIdx != 0) {
