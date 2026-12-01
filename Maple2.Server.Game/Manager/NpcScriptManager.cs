@@ -136,6 +136,15 @@ public sealed class NpcScriptManager {
             Button = GetButton();
             return;
         }
+        // The alliance npcs (kinds 100 to 108) open their own window (CNpc::GetTalkUiId 0x4f50): a Dialog answer with
+        // no script finds no job talk on the client (UITalkManager::FindTalkScript, flag 1) and opens the window
+        // (ShowCurrentPage, client/ms2/uitalkcinematic.cpp:1657). Their pick script is the select list's Talk entry.
+        if (Npc?.Value.Metadata.Basic.Kind is >= 100 and <= 108) {
+            TalkType = NpcTalkType.Dialog;
+            State = null;
+            Button = GetButton();
+            return;
+        }
 
         EnterTalk();
     }

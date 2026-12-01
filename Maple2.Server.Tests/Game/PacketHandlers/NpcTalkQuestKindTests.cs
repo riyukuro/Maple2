@@ -115,6 +115,58 @@ public class NpcTalkQuestKindTests {
         Assert.That(session.NpcScript?.State?.Type, Is.EqualTo(ScriptStateType.Quest));
     }
 
+    // Every kind 100-108 npc of the KR and NA data has a shop, a select state (0) and a pick script (10): its npc
+    // script here, with the shop named as a beauty shop so no shop is loaded.
+    private static void AllianceNpcScript(TestGameSession test) {
+        var page = new CinematicContent[] { new("", NpcTalkButton.None, 0, [], []) };
+        test.Register(new ScriptMetadata(Npc, ScriptType.Npc, new Dictionary<int, ScriptState> {
+            [0] = new(0, ScriptStateType.Select, false, null, page),
+            [10] = new(10, ScriptStateType.Script, true, null, page),
+        }));
+    }
+
+    // With a quest the talk is the select list (quest, window, talk) on the select state, as for any npc with a shop.
+    // Its window entry (the pick after the quests) answers Dialog with no script, which opens the npc's window on the
+    // client (UITalkManager::FindTalkScript flag 1 finds no job talk, ShowCurrentPage opens GetTalkUiId's 0x4f50);
+    // the pick script there played the npc's chat instead, and the window could not be opened while a quest was listed.
+    [Test]
+    public void AnAllianceNpcWithAQuest_ListsItAndItsWindowEntryOpensTheWindow() {
+        (TestGameSession test, GameSession session, FieldNpc npc) = Start(Npc, 105, shopId: 255);
+        AllianceNpcScript(test);
+        Offer(test, session, Quest(QuestId, Npc, 0), null);
+        Talk(session, npc);
+        NpcScriptManager? list = session.NpcScript;
+        Assert.Multiple(() => {
+            Assert.That(list?.TalkType, Is.EqualTo(NpcTalkType.Select | NpcTalkType.Quest | NpcTalkType.Dialog | NpcTalkType.Talk));
+            Assert.That(list?.State?.Id, Is.EqualTo(0));
+        });
+        test.TakeSent();
+
+        var handler = new NpcTalkHandler { NpcMetadata = null!, ScriptMetadata = null!, ServerTableMetadata = test.ServerTableMetadata };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteInt(1); // one quest, then the window
+        }));
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk).ToList();
+        Assert.Multiple(() => {
+            Assert.That(session.NpcScript?.TalkType, Is.EqualTo(NpcTalkType.Dialog));
+            Assert.That(session.NpcScript?.State, Is.Null);
+            Assert.That(sent.Select(packet => (packet[2], packet[3])), Is.EqualTo(new[] { ((byte) 2, (byte) NpcTalkType.Dialog) }));
+        });
+    }
+
+    // With no quest the same npc answers with its window on the select state (flags Dialog), as before.
+    [Test]
+    public void AnAllianceNpcWithNoQuest_AnswersWithItsWindowOnTheSelectState() {
+        (TestGameSession test, GameSession session, FieldNpc npc) = Start(Npc, 105, shopId: 255);
+        AllianceNpcScript(test);
+        Talk(session, npc);
+        Assert.Multiple(() => {
+            Assert.That(session.NpcScript?.TalkType, Is.EqualTo(NpcTalkType.Dialog));
+            Assert.That(session.NpcScript?.State?.Id, Is.EqualTo(0));
+        });
+    }
+
     // With no quest the npc answers with its own window (flags Dialog, no script), as before.
     [Test]
     public void ANpcOfKind105WithNoQuest_AnswersWithItsWindow() {
