@@ -1,6 +1,10 @@
 ﻿using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Xml;
 using Maple2.File.Ingest.Helpers;
+using Maple2.File.Ingest.Mapper;
+using Maple2.Model.Metadata;
 using M2dXmlGenerator;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -62,5 +66,38 @@ public class MotionKeepEffectsTests {
             """);
 
         Assert.That(keepEffects.Get(60152001, 1), Is.EqualTo("Eff_First"));
+    }
+
+    // The played client's own row wins for a level it has, as the client plays its own keep effect: 40600060 (the
+    // client's only, levels 1-3 each with its own) and a pack level the client has without one; the data pack's
+    // name stays for a level the client does not have.
+    [Test]
+    public void ThePlayedClientsLevel_Wins_AndThePackFillsTheRest() {
+        var played = new XmlDocument();
+        played.LoadXml("""
+            <ms2>
+              <additional id="40600060">
+                <level level="1"><Motion keepEffect="Eff_BlueLuke_Scatter_Keep" /></level>
+                <level level="2"><Motion keepEffect="Eff_BlueLuke_Scatter_Keep_Lv2" /></level>
+              </additional>
+              <additional id="60152001">
+                <level level="1"><Motion /></level>
+              </additional>
+            </ms2>
+            """);
+        var mapper = (AdditionalEffectMapper) RuntimeHelpers.GetUninitializedObject(typeof(AdditionalEffectMapper));
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(AdditionalEffectMapper).GetField("played", any)!.SetValue(mapper, PlayedClientAdditionalEffects.Read([played], _ => true));
+        typeof(AdditionalEffectMapper).GetField("keepEffects", any)!.SetValue(mapper, Read("""
+            <level><BasicProperty level="1" /><MotionProperty keepEffect="Eff_Laoz_Additional_ScreenMasking_1_Keep" /></level>
+            <level><BasicProperty level="2" /><MotionProperty keepEffect="Eff_Laoz_Additional_ScreenMasking_2_Keep" /></level>
+            """));
+        MethodInfo keepEffect = typeof(AdditionalEffectMapper).GetMethod("KeepEffect", any)!;
+        string? Get(int id, short level) => (string?) keepEffect.Invoke(mapper, [id, level]);
+
+        Assert.That(Get(40600060, 1), Is.EqualTo("Eff_BlueLuke_Scatter_Keep"));
+        Assert.That(Get(40600060, 2), Is.EqualTo("Eff_BlueLuke_Scatter_Keep_Lv2"));
+        Assert.That(Get(60152001, 1), Is.Null, "the client's level has none");
+        Assert.That(Get(60152001, 2), Is.EqualTo("Eff_Laoz_Additional_ScreenMasking_2_Keep"), "a level the client does not have");
     }
 }

@@ -77,6 +77,14 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Hide.TryGetValue(level, out bool hide) ? hide : hides.Get(id, level);
     }
 
+    // The level's keep effect: the played client's level's <Motion keepEffect> (none where its level has none), as the
+    // client plays its own; the data pack's <MotionProperty keepEffect> for a level the client does not have. The
+    // client's own effects 40600060 and 40600070 (not in the data pack) change it by level.
+    private string? KeepEffect(int id, short level) {
+        return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.KeepEffect.TryGetValue(level, out string? name)
+            ? name : keepEffects.Get(id, level);
+    }
+
     // The states of MotionProperty clearCondition, 0 (no state) left out; null when none is left.
     public static ActorState[]? ClearConditions(int[]? clearCondition) {
         ActorState[] states = (clearCondition ?? []).Where(state => state != 0).Distinct().Select(state => (ActorState) state).ToArray();
@@ -413,7 +421,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 ClearConditions: ClearConditions(data.MotionProperty.clearCondition),
                 ConfusionMove: data.MotionProperty.confusionMove,
                 NoFly: data.MotionProperty.noFly,
-                KeepEffect: keepEffects.Get(id, data.BasicProperty.level)),
+                KeepEffect: KeepEffect(id, data.BasicProperty.level)),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),
