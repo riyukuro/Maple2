@@ -571,7 +571,7 @@ public class PartyManager : IDisposable {
     // The set room's maxUserCount (0: none set, or not known).
     public int DungeonMaxUsers { get; private set; }
 
-    public PartyError SetDungeon(long requestorId, int dungeonId, bool set, int dungeonRoomId = 0, bool matched = false, int maxUsers = 0) {
+    public PartyError SetDungeon(long requestorId, int dungeonId, bool set, int dungeonRoomId = 0, bool matched = false, int maxUsers = 0, bool runEnded = false) {
         if (requestorId != Party.LeaderCharacterId) {
             return PartyError.s_party_err_not_chief;
         }
@@ -593,9 +593,26 @@ public class PartyManager : IDisposable {
                 DungeonRoomId = dungeonRoomId,
                 Set = set,
                 Matched = matched,
+                RunEnded = runEnded,
             },
         });
 
         return PartyError.none;
+    }
+
+    /// <summary>
+    /// The run of a room got its result: the party's room is cleared when it is still that room, so the party can
+    /// make a room or search again (a set room refuses the search with error 43, SearchDungeonMatch). The client
+    /// offers its set room only for entering and resetting it: Enter Dungeon while matchmaking
+    /// (UIPartyDialog::UpdateEnterDungeonButton, uipartydialog.cpp:1118) and the leader's Reset
+    /// (UIDungeonRoomInfo::RefreshResetButton, uidungeonroomdialog.cpp:1141). Chosen here: an ended run's room is no
+    /// longer offered. A newer room the leader set in the meantime stays. Players still inside keep the room they
+    /// stand in (DungeonManager.SetDungeon), and a relog finds it by the saved map, not by the party.
+    /// </summary>
+    public bool EndDungeonRoom(int dungeonRoomId) {
+        if (!Party.DungeonSet || dungeonRoomId == 0 || Party.DungeonLobbyRoomId != dungeonRoomId) {
+            return false;
+        }
+        return SetDungeon(Party.LeaderCharacterId, 0, false, runEnded: true) == PartyError.none;
     }
 }

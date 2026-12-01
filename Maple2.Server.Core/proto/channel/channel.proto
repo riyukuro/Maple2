@@ -356,6 +356,8 @@ message PartyRequest {
     bool set = 4;
     // The room was made by the dungeon matchmaker: every member gets the enter box (Party 0x1f).
     bool matched = 5;
+    // The room was cleared because its run got its result, not by the leader's reset: no reset notice.
+    bool run_ended = 6;
   }
   // The party's dungeon match search started (registered) or ended.
   message DungeonMatch {

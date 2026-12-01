@@ -469,6 +469,19 @@ public class ChannelPartyNoticeTests {
         }));
     }
 
+    // The room cleared because its run got its result: the party window drops the room, with no reset notice.
+    [Test]
+    public void SetDungeon_ClearedAtTheRunEnd_HasNoResetNotice() {
+        Party party = Join(leaderIsSelf: false);
+        party.DungeonId = 23050401;
+        party.DungeonSet = true;
+
+        Notify(request => request.SetDungeon = new PartyRequest.Types.SetDungeon { PartyId = PartyId, RunEnded = true });
+
+        Assert.That((party.DungeonId, party.DungeonSet), Is.EqualTo((0, false)));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartyPacket.DungeonReset(false, 0)) }));
+    }
+
     [Test]
     public void SetDungeon_OfAnotherParty_IsDropped() {
         Party party = Join();

@@ -62,6 +62,8 @@ public partial class WorldService {
                 return Task.FromResult(DungeonRecruit(request.RequestorId, request.DungeonRecruit));
             case PartyRequest.PartyOneofCase.JoinDungeonRecruit:
                 return Task.FromResult(JoinDungeonRecruit(request.RequestorId, request.JoinDungeonRecruit));
+            case PartyRequest.PartyOneofCase.DungeonRoomEnded:
+                return Task.FromResult(DungeonRoomEnded(request.DungeonRoomEnded));
             default:
                 return Task.FromResult(new PartyResponse { Error = (int) PartyError.none });
         }
@@ -236,6 +238,16 @@ public partial class WorldService {
         PartyError error = partyLookup.DungeonMatchStep(() => manager.SetDungeon(requestorId, setDungeon.DungeonId, setDungeon.Set, setDungeon.DungeonRoomId, maxUsers: setDungeon.MaxUsers));
 
         return new PartyResponse { Error = (int) error };
+    }
+
+    // The channel tells that the run of a party's room got its result; no leader check, the server sends it.
+    private PartyResponse DungeonRoomEnded(PartyRequest.Types.DungeonRoomEnded ended) {
+        if (!partyLookup.TryGet(ended.PartyId, out PartyManager? manager)) {
+            return new PartyResponse { Error = (int) PartyError.s_party_err_not_found };
+        }
+
+        partyLookup.DungeonMatchStep(() => manager.EndDungeonRoom(ended.DungeonRoomId));
+        return new PartyResponse();
     }
 
     private PartyResponse Recall(long requestorId, PartyRequest.Types.Recall recall) {

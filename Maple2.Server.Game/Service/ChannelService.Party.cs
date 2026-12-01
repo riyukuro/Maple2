@@ -272,7 +272,7 @@ public partial class ChannelService {
                 continue;
             }
 
-            session.Party.SetDungeon(setDungeon.DungeonId, setDungeon.DungeonRoomId, setDungeon.Set, setDungeon.Matched);
+            session.Party.SetDungeon(setDungeon.DungeonId, setDungeon.DungeonRoomId, setDungeon.Set, setDungeon.Matched, setDungeon.RunEnded);
         }
 
         return new PartyResponse();

@@ -676,6 +676,12 @@ message PartyRequest {
     int32 party_id = 1;
     int32 room_id = 2;
   }
+  // The run of a party's room got its result (a clear or a fail; DungeonFieldManager.ChangeState): the party's room
+  // flag is cleared when the party still has this room set, so it can make a room or search again.
+  message DungeonRoomEnded {
+    int32 party_id = 1;
+    int32 dungeon_room_id = 2;
+  }
 
   int64 requestor_id = 1;
   oneof party {
@@ -696,6 +702,7 @@ message PartyRequest {
     CancelDungeonMatch cancel_dungeon_match = 16;
     DungeonRecruit dungeon_recruit = 17;
     JoinDungeonRecruit join_dungeon_recruit = 18;
+    DungeonRoomEnded dungeon_room_ended = 19;
   }
 }
 

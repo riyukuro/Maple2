@@ -7,8 +7,11 @@ using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.Model;
+using Grpc.Core;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.World.Service;
 using Serilog;
+using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Game.Manager.Field;
 
@@ -174,6 +177,34 @@ public class DungeonFieldManager : FieldManager {
                     player.Session.Dungeon.FailDungeon();
                 }
             }
+        }
+        EndPartyRoom();
+    }
+
+    /// <summary>
+    /// The run of the party's room has its result: World clears the party's room flag when the party still has
+    /// this room set (PartyManager.EndDungeonRoom), so the party can make a room or search again; the set flag
+    /// refuses the search with error 43. Players inside keep the room they stand in.
+    /// </summary>
+    private void EndPartyRoom() {
+        int roomId = (Lobby ?? this).RoomId;
+        if (PartyId == 0 || roomId == 0) {
+            return;
+        }
+        // The factory's World; a field made without the factory asks through one of its players.
+        WorldClient? world = FieldFactory?.World ?? Players.Values.Select(player => player.Session.World).FirstOrDefault();
+        if (world == null) {
+            return;
+        }
+        try {
+            world.Party(new PartyRequest {
+                DungeonRoomEnded = new PartyRequest.Types.DungeonRoomEnded {
+                    PartyId = PartyId,
+                    DungeonRoomId = roomId,
+                },
+            });
+        } catch (RpcException ex) {
+            resultLogger.Error(ex, "Party {PartyId} room {RoomId} not cleared after its run", PartyId, roomId);
         }
     }
 

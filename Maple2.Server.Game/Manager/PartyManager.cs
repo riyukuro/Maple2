@@ -400,7 +400,7 @@ public class PartyManager : IDisposable {
     private long VoteEndTime(long startTime) =>
         startTime + session.ServerTableMetadata.ConstantsTable.PartyVoteReadyDurationSeconds;
 
-    public void SetDungeon(int dungeonId, int dungeonRoomId, bool set, bool matched = false) {
+    public void SetDungeon(int dungeonId, int dungeonRoomId, bool set, bool matched = false, bool runEnded = false) {
         if (Party == null) {
             return;
         }
@@ -418,7 +418,8 @@ public class PartyManager : IDisposable {
             // The leader made a dungeon room: the client asks this member whether to enter it.
             session.Send(PartyPacket.DungeonRoomCreate(dungeonId));
         }
-        if (Party.DungeonId == 0) {
+        // A room cleared because its run ended was not reset by the leader: no reset notice (chosen here).
+        if (Party.DungeonId == 0 && !runEnded) {
             session.Send(PartyPacket.PartyNotice(PartyMessage.s_field_enteracne_party_notify_reset_dungeon, "Field_Enterance_Reset_Dungeon"));
         }
     }
