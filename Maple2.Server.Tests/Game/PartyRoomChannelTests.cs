@@ -1,11 +1,14 @@
 ﻿using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Party;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Sync;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -96,6 +99,36 @@ public class PartyRoomChannelTests {
 
         Enter(held, member, new PlayerUpdateRequest { MapId = 2000001, RoomId = 79, DungeonId = 0 });
         Assert.That(Channel(PartyPacket.Update(member), member), Is.EqualTo(1));
+    }
+
+    // The game server's own field-entry update (GameSession.FieldEntryUpdate, sent on every field entry) names the
+    // field's dungeon id: entering a dungeon room moves the member into the dungeon row, and the next field (dungeon
+    // id 0, sent as a set value) brings the real channel back.
+    [Test]
+    public void GameSessionFieldEntryUpdate_CarriesTheFieldsDungeonId() {
+        PartyMember member = Member(1, dungeonId: 0);
+        PlayerInfo held = member.Info.Clone();
+
+        PlayerUpdateRequest enter = GameSession.FieldEntryUpdate(held.AccountId, held.CharacterId, Field(2000066, 78, 23000001));
+        Assert.That(enter.HasDungeonId, Is.True);
+        Enter(held, member, enter);
+        Assert.That(member.Info.DungeonId, Is.EqualTo(23000001));
+        Assert.That(Channel(PartyPacket.Update(member), member), Is.EqualTo(0));
+
+        PlayerUpdateRequest leave = GameSession.FieldEntryUpdate(held.AccountId, held.CharacterId, Field(2000066, 79, 0));
+        Assert.That(leave.HasDungeonId, Is.True);
+        Enter(held, member, leave);
+        Assert.That(member.Info.DungeonId, Is.EqualTo(0));
+        Assert.That(Channel(PartyPacket.Update(member), member), Is.EqualTo(1));
+    }
+
+    // A field with only the ids the update reads (no map data is loaded).
+    private static FieldManager Field(int mapId, int roomId, int dungeonId) {
+        var field = (FieldManager) RuntimeHelpers.GetUninitializedObject(typeof(FieldManager));
+        typeof(FieldManager).GetProperty(nameof(FieldManager.MapId))!.SetValue(field, mapId);
+        typeof(FieldManager).GetProperty(nameof(FieldManager.RoomId))!.SetValue(field, roomId);
+        typeof(FieldManager).GetProperty(nameof(FieldManager.DungeonId))!.SetValue(field, dungeonId);
+        return field;
     }
 
     private static void Enter(PlayerInfo held, PartyMember member, PlayerUpdateRequest request) {

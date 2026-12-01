@@ -1110,14 +1110,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // Survival match items do not outlive the match (SurvivalItemRules, Chosen here).
         Item.Inventory.ClearSurvivalItems(Field.Metadata.Property.Survival, Field.MapId, Field.Survival?.InRunningGame(CharacterId) == true);
 
-        PlayerInfo.SendUpdate(new PlayerUpdateRequest {
-            AccountId = AccountId,
-            CharacterId = CharacterId,
-            MapId = Field.MapId,
-            RoomId = Field.RoomId,
-            DungeonId = Field.DungeonId,
-            Async = true,
-        });
+        PlayerInfo.SendUpdate(FieldEntryUpdate(AccountId, CharacterId, Field));
 
         SendEntryStats(leftDungeonGroup, leftField.MapId);
         leftDungeonGroup = null;
@@ -1732,6 +1725,18 @@ public sealed partial class GameSession : Core.Network.Session {
             }
         }
     }
+
+    // The update to the World on entering a field: the map, the room and the field's dungeon id (0 outside a dungeon
+    // room), so the World's copy, and the party's copy of it, know when the player is in a dungeon (the party record
+    // writes channel 0 then, PlayerInfo.WriteParty) and when they have left one.
+    internal static PlayerUpdateRequest FieldEntryUpdate(long accountId, long characterId, FieldManager field) => new() {
+        AccountId = accountId,
+        CharacterId = characterId,
+        MapId = field.MapId,
+        RoomId = field.RoomId,
+        DungeonId = field.DungeonId,
+        Async = true,
+    };
 
     // A move the World server refuses or answers without an address: the client shows its move error box
     // (CNetworkService::OnGameToGame, kind 2) and plays on in this field, so the session stays, as on a refused channel
