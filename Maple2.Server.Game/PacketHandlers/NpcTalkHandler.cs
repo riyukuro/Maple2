@@ -198,13 +198,18 @@ public class NpcTalkHandler : FieldPacketHandler {
             case >= 100 and <= 104: // Sky Fortress
             case >= 105 and <= 107: // Kritias
             case 108: // Humanitas
-                talkType = NpcTalkType.Dialog;
+                // These npcs open their own window (CNpc::GetTalkUiId) only when the talk has no script; a quest the npc
+                // offers is still played for any npc kind (UITalkManager::OnTalkPacket mode 1 plays the server's script,
+                // client/ms2/uitalkcinematic.cpp:973, :1456), so the quest keeps its place and the window answers the rest.
+                if (questState == null) {
+                    talkType = NpcTalkType.Dialog;
+                }
                 break;
         }
 
         // Determine which script to use.
         ScriptState? selectedState;
-        if (npc.Value.Metadata.Basic.Kind is >= 100 and <= 108 || talkType.HasFlag(NpcTalkType.Select)) {
+        if ((npc.Value.Metadata.Basic.Kind is >= 100 and <= 108 && questState == null) || talkType.HasFlag(NpcTalkType.Select)) {
             selectedState = selectState;
         } else if (talkType.HasFlag(NpcTalkType.Quest)) {
             if (questState == null) {
