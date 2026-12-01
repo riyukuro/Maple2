@@ -31,7 +31,14 @@ public class BattleState {
     }
     public bool KeepBattle = false;
     public bool CanBattle = true;
-    public bool InBattle { get => TargetId != 0 || KeepBattle; }
+    public bool InBattle { get => TargetId != 0 || KeepBattle || (spawnBattle && CanBattle); }
+
+    // An npc with the battle_on_spawn property tag is in battle from its spawn, with no target (the client only parses
+    // the tag, npcdata.cpp Unk_ParsePropertyTag, so the rule is the server's, read from its name): it runs its battle
+    // tree and the clients show it in its battle stance. Chosen here: that first battle ends as any battle does, when
+    // the npc lets go of a target it took, or at its death.
+    public const string BattleOnSpawnTag = "battle_on_spawn";
+    private bool spawnBattle;
 
     // Why the last target was dropped, for the battle end log line (AiState): "dropped" when the path that dropped it
     // names no reason (SetTarget(null), a ranked pick of nobody), else the reason that path sets after the drop.
@@ -43,6 +50,9 @@ public class BattleState {
         private set {
             if (value != target) {
                 keptPastNode = null;
+                if (value == null) {
+                    spawnBattle = false;
+                }
                 LostReason = value == null ? "dropped" : "";
                 if (actor is FieldNpc npc) {
                     Logger.Verbose("Npc {NpcId} object {ObjectId} target -> {TargetId}", npc.Value.Id, npc.ObjectId, value?.ObjectId ?? 0);
@@ -62,6 +72,7 @@ public class BattleState {
 
     public BattleState(FieldNpc actor) {
         this.actor = actor;
+        spawnBattle = actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(BattleOnSpawnTag);
     }
 
     // A GM's mob-attack command aims the npc at its player (debug only); the npc's own update may drop it again.
@@ -113,6 +124,7 @@ public class BattleState {
     public void Update(long tickCount) {
         if (actor.IsDead) {
             Target = null;
+            spawnBattle = false;
             LostReason = "dead";
 
             return;

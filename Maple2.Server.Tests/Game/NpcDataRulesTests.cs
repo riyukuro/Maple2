@@ -303,6 +303,58 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
 
+    // An npc with the battle_on_spawn tag is in battle from its spawn, before it has a target, and its control says so;
+    // the battle ends when it lets go of a target it took. An npc without the tag is not in battle until it has one.
+    [Test]
+    public void BattleOnSpawn_InBattleFromTheSpawn() {
+        Spawn(KeepWindowNpc());
+        npc.MovementState.Update(Field.FieldTick);
+        Tick(600);
+        Assert.That(npc.BattleState.InBattle, Is.False, "without the tag");
+
+        Spawn(Tagged(KeepWindowNpc(), "keep_battle", BattleState.BattleOnSpawnTag));
+        Assert.That(npc.BattleState.InBattle, Is.True, "at the spawn");
+        Assert.That(npc.ControlFlags, Is.EqualTo(NpcControlRules.Flags(true, false)), "control at the spawn");
+        npc.MovementState.Update(Field.FieldTick);
+        Tick(600);
+        Assert.That(npc.BattleState.TargetId, Is.Zero);
+        Assert.That(npc.BattleState.InBattle, Is.True, "with no target");
+
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(Keeps(player, 200), Is.True, "target taken");
+        player.Position = npc.Position + new Vector3(npc.Value.Metadata.Distance.LastSightRadius + 500, 0, 0);
+        Tick(600);
+        Assert.That(npc.BattleState.TargetId, Is.Zero, "target let go");
+        Assert.That(npc.BattleState.InBattle, Is.False, "after the target is let go");
+    }
+
+    // Every npc row of the data pack, spawned: it is in battle at its spawn exactly when it has the battle_on_spawn tag.
+    [Test]
+    public void BattleOnSpawn_EveryRow_InBattleAtTheSpawn() {
+        List<NpcMetadata> all = Rows();
+        // The rows spawn with the dummy's model and skill list: the test field holds neither the animations nor the
+        // skills, and only the battle state is under test.
+        NpcMetadata dummy = Spawn(KeepWindowNpc()).Value.Metadata;
+        int tagged = 0, skipped = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            bool has = row.Basic.HasPropertyTag(BattleState.BattleOnSpawnTag);
+            if (has) tagged++;
+            // The test field has no model data: the row spawns with the test npc's model (the rule reads only the tags).
+            FieldNpc? spawned = Field.SpawnNpc(row with { Model = dummy.Model, Skill = dummy.Skill }, new Vector3(3000, 0, 0), Vector3.Zero, disableAi: true);
+            if (spawned is null) {
+                // Not in the played client's npc data (PlayedClientNpcs).
+                skipped++;
+                continue;
+            }
+            if (spawned.BattleState.InBattle != has) failures.Add($"{row.Id} in battle {!has}");
+            Field.RemoveNpc(spawned.ObjectId);
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with battle_on_spawn, {skipped} not spawned (not in the played client's data)");
+        Assert.That(tagged, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
     // The ingest reads the <combat> block the file parser skips.
     [Test]
     public void Ingest_ReadsTheCombatBlock() {
