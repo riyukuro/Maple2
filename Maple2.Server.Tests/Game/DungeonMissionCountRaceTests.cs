@@ -9,7 +9,8 @@ using Maple2.Server.Game.Manager.Field;
 namespace Maple2.Server.Tests.Game;
 
 // The room's missions are counted from several threads (a field thread per room field, and the hits counted where
-// the skill packet is handled): a party mission is one counter for the whole room, and no count is lost.
+// the skill packet is handled): a party mission of a player's record counts every player's steps, so one record is
+// counted from several threads, and no count is lost.
 public class DungeonMissionCountRaceTests {
     private const int Threads = 4;
     private const int Counts = 8000; // Threads * Counts stays below the short counter's maximum
