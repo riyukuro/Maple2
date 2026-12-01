@@ -1179,6 +1179,12 @@ public class FieldNpc : Actor<Npc> {
             }
 
             player.Session.ConditionUpdate(ConditionType.npc, codeLong: Value.Id, targetLong: Field.MapId);
+            // An elite (class 3) or a field boss (class 4) kill also counts for its own type, with the npc's level as the code.
+            if (BossKillRules.Elite(basic.Class)) {
+                player.Session.ConditionUpdate(ConditionType.npc_field_elite, codeLong: basic.Level);
+            } else if (BossKillRules.FieldBoss(basic.Class)) {
+                player.Session.ConditionUpdate(ConditionType.npc_field_boss, codeLong: basic.Level);
+            }
             Field.Survival?.NpcKill(player);
             foreach (string race in NpcKillRules.RaceCodes(Value.Metadata.Basic)) {
                 player.Session.ConditionUpdate(ConditionType.npc_race, codeString: race);

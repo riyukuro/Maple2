@@ -41,6 +41,14 @@ public static class ConditionUtil {
                     return true;
                 }
                 break;
+            case ConditionType.npc_field_elite:
+            case ConditionType.npc_field_boss:
+                // code: the least level of the npc ("elite monsters in level 10+ maps" lists code 10); the client
+                // sets no rule for it (CConditionParam::Matches only finds an id), so a listed level counts from there up.
+                if (InRange(code, (int) longValue) || (code.Integers != null && code.Integers.Any(least => longValue >= least))) {
+                    return true;
+                }
+                break;
             case ConditionType.trophy_point:
                 if (InRange(code, (int) longValue)) {
                     return true;

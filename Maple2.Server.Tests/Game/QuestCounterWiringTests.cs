@@ -1,9 +1,16 @@
-﻿using System.Collections.Generic;
+﻿using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.File.Ingest;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
@@ -11,6 +18,7 @@ namespace Maple2.Server.Tests.Game;
 // The quest counters of condition types that had no writer, with the KR and NA quest rows' conditions as the ingest
 // reads them (QuestMapper: ConvertCodes of the code and the target). Each test fails when its report is taken out.
 public class QuestCounterWiringTests : TriggerTestBase {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int QuestId = 91000001;
 
     private static ConditionMetadata Condition(ConditionType type, long value, string[] code, string[] target) =>
@@ -59,6 +67,81 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(test.Session.Quest.Complete(Completed(73000050, basic with { Repeat = 3 })), Is.True);
 
         Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+    #endregion
+
+    #region npc_field_elite and npc_field_boss (FieldNpc.HandleDamageDealers)
+    private static NpcMetadata Ranked(int id, int npcClass, short level) {
+        NpcMetadata npc = QuestConditionWiringTests.Npc(id);
+        return npc with { Basic = npc.Basic with { Class = npcClass, Level = level } };
+    }
+
+    // The field of QuestConditionWiringTests' kill tests: the flat test navmesh, the npcs given, the player on it.
+    private void StartField(params NpcMetadata[] npcs) {
+        Start();
+        typeof(FieldManager).GetField("<MapId>k__BackingField", Any)!.SetValue(Field, 2000001);
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
+        typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
+        typeof(FieldManager).GetField("fieldBreakables", Any)!.SetValue(Field, new ConcurrentDictionary<string, FieldBreakable>());
+        typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(Field,
+            new InstanceFieldMetadata(0, InstanceType.none, 0, false, 0, true, 0, 0, 0, 0));
+        test.Register(TestGameSession.Metadata(30000071), TestGameSession.Metadata(50300014), TestGameSession.Metadata(30000084));
+        test.SetServerTable(new NpcStatFactorTable(new Dictionary<int, IReadOnlyDictionary<int, IReadOnlyDictionary<int, NpcStatFactorMetadata>>>()));
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, QuestConditionWiringTests.NpcTable(npcs));
+        test.TakeSent();
+    }
+
+    private void Kill(int npcId) {
+        Assert.That(Field.NpcMetadata.TryGet(npcId, out NpcMetadata? metadata), Is.True);
+        FieldNpc npc = Field.SpawnNpc(metadata!, new Vector3(100, 0, 0), Vector3.Zero)!;
+        var dealers = (ConcurrentDictionary<int, DamageRecordTarget>) typeof(Actor<Npc>).GetField("DamageDealers", Any)!.GetValue(npc)!;
+        dealers[test.Session.Player.ObjectId] = new DamageRecordTarget(test.Session.Player);
+        typeof(FieldNpc).GetMethod("HandleDamageDealers", Any)!.Invoke(npc, []);
+    }
+
+    // 89060048 (NA): <condition type="npc_field_elite" code="10" value="20" />: an elite (class 3) of level 10 or more
+    // counts; a field boss, a plain monster, or an elite below level 10 does not.
+    [Test]
+    public void NpcFieldElite_89060048_AnEliteOfLevelTenUp() {
+        StartField(Ranked(21000001, 3, 12), Ranked(21000002, 3, 9), Ranked(21000003, 4, 30), Ranked(21000004, 0, 30));
+        Quest quest = StartQuest(Condition(ConditionType.npc_field_elite, 20, ["10"], []));
+
+        Kill(21000002);
+        Kill(21000003);
+        Kill(21000004);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        Kill(21000001);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+
+    // 89050128 (KR and NA): <condition type="npc_field_boss" value="10" />, a field boss (class 4) of any level;
+    // 89060049 adds code="10". An elite does not count.
+    [Test]
+    public void NpcFieldBoss_89050128_AFieldBoss() {
+        StartField(Ranked(21000001, 4, 3), Ranked(21000002, 3, 30));
+        Quest quest = StartQuest(Condition(ConditionType.npc_field_boss, 10, [], []));
+
+        Kill(21000002);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        Kill(21000001);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void NpcFieldBoss_89060049_ABossOfLevelTenUp() {
+        StartField(Ranked(21000001, 4, 3), Ranked(21000002, 4, 30));
+        Quest quest = StartQuest(Condition(ConditionType.npc_field_boss, 20, ["10"], []));
+
+        Kill(21000001);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        Kill(21000002);
+
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
     #endregion
