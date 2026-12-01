@@ -238,18 +238,22 @@ public class SkillBookLearnTests {
 
     // The client check's other refusals, each with its box: another job's book, a level below the item's, an expired
     // book. A skill of another job's tree is refused as the job's (the cast check takes a tree skill only from the
-    // own tree), a tree skill not learned yet is refused with no box (the tree's points decide it). Nothing is taken.
+    // own tree), a tree skill not learned yet is refused with no box (the tree's points decide it), and so is a book the
+    // item's other use rules refuse (no box of the learn check names them). Nothing is taken.
     [TestCase("job", true)]
     [TestCase("level", true)]
     [TestCase("expired", true)]
     [TestCase("otherTree", true)]
     [TestCase("ownTree", false)]
+    [TestCase("gender", false)]
     public void TheClientChecksRefuseAndKeepTheBook(string why, bool box) {
         Item book = Start(why switch {
             "job" => Book(jobs: [JobCode.Knight]),
             "level" => Book(level: 11),
             "otherTree" => Book(skillId: OtherJobSkill),
             "ownTree" => Book(skillId: TreeSkill),
+            // The item's other use rules (ItemUseHandler.UseAllowed): a book for the other gender.
+            "gender" => Book() with { Limit = Book().Limit with { Gender = Gender.Female } },
             _ => Book(),
         })[0];
         if (why == "expired") {
