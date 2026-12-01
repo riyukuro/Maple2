@@ -22,6 +22,11 @@ public class AnimationManager {
     public float SequenceSpeed => Current?.Speed ?? 1.0f;
 
     private bool isHandlingKeyframe;
+    // The sequence has had no update yet: its keys at its start time come on that update. The client's sequence throws
+    // its first update's keys including the start frame (NiControllerSequence::ThrowAllTextKeys: m_bNeedFirstTextKey,
+    // set on every Activate, passes bIncludeFirst to ThrowTextKeysBetween, which takes [0, t] instead of (0, t]), so a
+    // key at 0 s fires once each time the sequence starts: Alon 60000201's attack points at 0 s, move0 at 0 s.
+    private bool firstUpdate = true;
     private bool IsPlayerAnimation => Actor is FieldPlayer;
     public float MoveSpeed { get; set; } = 1f;
     public float AttackSpeed { get; set; } = 1f;
@@ -107,6 +112,7 @@ public class AnimationManager {
         Current = null;
         lastSequenceTime = 0;
         lastTick = 0;
+        firstUpdate = true;
     }
 
     /// <summary>
@@ -241,6 +247,7 @@ public class AnimationManager {
                     HitKeyframe(sequenceTime, key, speed);
                 }
             }
+            firstUpdate = false;
         }
 
         // Handle sequence looping
@@ -306,9 +313,16 @@ public class AnimationManager {
     /// <returns>True if the keyframe has been hit, false otherwise</returns>
     private bool HasHitKeyframe(float sequenceTime, AnimationKey key) {
         bool keyBeforeLoop = !Current?.IsLooping ?? true || Current?.Loop.end == 0 || key.Time <= Current?.Loop.end + 0.001f;
-        bool hitKeySinceLastTick = key.Time > lastSequenceTime && key.Time <= sequenceTime;
 
-        return keyBeforeLoop && hitKeySinceLastTick;
+        return keyBeforeLoop && KeyComes(key.Time, lastSequenceTime, sequenceTime, firstUpdate);
+    }
+
+    /// <summary>
+    /// Whether a key at keyTime comes in an update from lastTime to time: keys after the last time up to this one, and
+    /// on a sequence's first update also the key at the start time (a key at 0 s).
+    /// </summary>
+    public static bool KeyComes(float keyTime, float lastTime, float time, bool firstUpdate) {
+        return (keyTime > lastTime || firstUpdate && keyTime == lastTime) && keyTime <= time;
     }
 
     /// <summary>

@@ -10,6 +10,7 @@ using Maple2.File.IO;
 using Maple2.File.Parser.Tools;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
@@ -153,6 +154,9 @@ public class NpcKeylessPointTests : NpcCastFixture {
 
         var failures = new List<string>();
         var atZero = new List<string>();
+        var twice = new List<string>();
+        var zeroKeys = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var dashAtZero = new SortedSet<string>(StringComparer.Ordinal);
         var keyless = new HashSet<(string Model, int Skill, short Level, int Motion)>();
         int motions = 0;
         int noEnd = 0;
@@ -181,13 +185,30 @@ public class NpcKeylessPointTests : NpcCastFixture {
                     if (motion.AttackPoints.Keys.Any(point => !sequence.Keys.Exists(key => key.Name == point))) {
                         keyless.Add((row.Model.Name, entry.Id, entry.Level, m));
                     }
-                    // The keys as the animation plays them (AnimationManager.HasHitKeyframe): a key at 0 s never
-                    // comes, and the end key starts the next motion, so a key after it never comes either.
+                    foreach (AnimationKey key in sequence.Keys.Where(key => key.Time <= 0)) {
+                        zeroKeys[key.Name] = zeroKeys.GetValueOrDefault(key.Name) + 1;
+                    }
+                    if (motion.MotionProperty.MoveDistance != 0 && sequence.Keys.Exists(key => key.Name == "move0" && key.Time <= 0)) {
+                        dashAtZero.Add($"{entry.Id}/{entry.Level}/{m}");
+                    }
+                    // The keys as the animation plays them (AnimationManager.KeyComes over the whole sequence from its
+                    // first update): the end key starts the next motion, so a key after it never comes.
                     var fired = new HashSet<byte>();
-                    foreach (AnimationKey key in sequence.Keys.Where(key => key.Time > 0).OrderBy(key => key.Time)) {
-                        fired.UnionWith(MovementState.AttacksAtKey(motion, sequence, key.Name));
+                    var counts = new Dictionary<byte, int>();
+                    foreach (AnimationKey key in sequence.Keys.Where(key => AnimationManager.KeyComes(key.Time, 0, float.MaxValue, true)).OrderBy(key => key.Time)) {
+                        foreach (byte attack in MovementState.AttacksAtKey(motion, sequence, key.Name)) {
+                            fired.Add(attack);
+                            counts[attack] = counts.GetValueOrDefault(attack) + 1;
+                        }
                         if (key.Name == "end") {
                             break;
+                        }
+                    }
+                    // A point fires once per key of its name; more than once only where the sequence lists its key more than once.
+                    foreach ((byte attack, int count) in counts) {
+                        int keys = sequence.Keys.Count(key => key.Name == motion.Attacks[attack].Point);
+                        if (count > Math.Max(1, keys)) {
+                            twice.Add($"{row.Id} {entry.Id}/{entry.Level}/{m} attack {attack} x{count}");
                         }
                     }
                     var expected = new HashSet<byte>();
@@ -202,13 +223,12 @@ public class NpcKeylessPointTests : NpcCastFixture {
                             }
                         }
                     }
-                    expected.ExceptWith(fired);
-                    // A key at 0 s is never sent (HasHitKeyframe takes keys after the last time, which starts at 0):
-                    // such points are counted, not failed (open: 23 KR motions, 19 of them the 600002xx and 600003xx npcs; 3 NA).
-                    if (expected.Count > 0 && expected.All(index => sequence.Keys.Exists(key => key.Name == motion.Attacks[index].Point && key.Time <= 0))) {
+                    // Points keyed at 0 s: they fire on the sequence's first update (KR 23 motions, 19 of them the
+                    // 600002xx and 600003xx npcs; NA 3), listed here and checked like every other point.
+                    if (motion.Attacks.Any(attack => sequence.Keys.Exists(key => key.Name == attack.Point && key.Time <= 0))) {
                         atZero.Add($"{row.Id} {entry.Id}/{entry.Level}/{m}");
-                        continue;
                     }
+                    expected.ExceptWith(fired);
                     if (expected.Count > 0) {
                         failures.Add($"{row.Id} {row.Model.Name} {entry.Id}/{entry.Level} motion {m} {sequence.Name}: attacks {string.Join(",", expected)} never fire; keys "
                                      + string.Join(",", sequence.Keys.Select(key => $"{key.Name}@{key.Time}")) + "; points " + string.Join(",", motion.Attacks.Select(attack => attack.Point)));
@@ -220,8 +240,22 @@ public class NpcKeylessPointTests : NpcCastFixture {
         TestContext.Out.WriteLine($"npc skill motions with attack points played on their model: {motions} ({noEnd} on a sequence without an end key); "
                                   + $"{keyless.Count} with a point the sequence has no key for, {keyless.Select(row => row.Skill).Distinct().Count()} skills: "
                                   + string.Join(", ", keyless.Select(row => $"{row.Skill}/{row.Level}/{row.Motion}").Distinct().Take(40)));
-        TestContext.Out.WriteLine($"points keyed at 0 s only (never sent): {atZero.Count}: {string.Join(", ", atZero)}");
-        Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(50)));
+        var rigZero = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (AnimationMetadata rig in rigs.Values) {
+            foreach (AnimationSequenceMetadata sequence in rig.Sequences.Values) {
+                foreach (AnimationKey key in sequence.Keys.Where(key => key.Time <= 0)) {
+                    rigZero[key.Name] = rigZero.GetValueOrDefault(key.Name) + 1;
+                }
+            }
+        }
+        TestContext.Out.WriteLine($"keys at 0 s on every rig sequence by name: {string.Join(", ", rigZero.Select(pair => $"{pair.Key} {pair.Value}"))}");
+        TestContext.Out.WriteLine($"motions with a point keyed at 0 s: {atZero.Count}: {string.Join(", ", atZero)}");
+        TestContext.Out.WriteLine($"keys at 0 s on npc skill sequences by name: {string.Join(", ", zeroKeys.Select(pair => $"{pair.Key} {pair.Value}"))}");
+        TestContext.Out.WriteLine($"motions with a movedistance whose move0 key is at 0 s (the dash starts on the first update): {dashAtZero.Count}: {string.Join(", ", dashAtZero.Take(60))}");
+        Assert.Multiple(() => {
+            Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(50)));
+            Assert.That(twice, Is.Empty, string.Join("\n", twice.Take(50)));
+        });
         // Alvanos 21421218's grab, where the pack has him (not the NA pack).
         if (npcs.Any(row => row.Id == 21421218 && row.Skill.Entries.Any(entry => entry.Id == 40600128))) {
             Assert.That(keyless.Select(row => (row.Skill, row.Motion)), Does.Contain((40600128, 1)), "Alvanos' grab motion has no p0 key");
