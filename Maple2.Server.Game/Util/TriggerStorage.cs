@@ -54,8 +54,12 @@ public class TriggerCache : LRUCache<(string, string), Trigger.Helpers.Trigger> 
         return false;
     }
 
-    // An action or condition whose attributes do not read (a bad id list) is logged with its script, state, name and
-    // attributes and left out: the rest of the script still loads and runs. The same text goes to failures when given.
+    // An action whose attributes do not read (a bad id list) is logged with its script, state, name and attributes and
+    // left out: the rest of the script still loads and runs. A condition whose attributes do not read throws instead,
+    // so the whole script is not loaded: a state without one of its conditions, or an all_of without one of its parts,
+    // would take its transition and run its actions when the script says it should not (an all_of left with no part
+    // passes on every tick). The same text goes to failures when given. A condition without a name or with an unknown
+    // one is still skipped with an error (no KR or NA script has one).
     internal static Trigger.Helpers.Trigger ParseTrigger(string xBlock, string triggerName, XmlDocument doc, ICollection<string>? failures = null) {
         XmlElement? root = doc.DocumentElement;
         if (root is null || root.Name != "ms2") {
@@ -105,13 +109,7 @@ public class TriggerCache : LRUCache<(string, string), Trigger.Helpers.Trigger> 
                         continue;
                     }
 
-                    ICondition condition;
-                    try {
-                        condition = conditionMap(conditionNode.Attributes);
-                    } catch (Exception ex) {
-                        ReportFailure(failures, "condition", conditionName, conditionNode, stateName, triggerName, xBlock, ex);
-                        continue;
-                    }
+                    ICondition condition = BuildCondition(conditionMap, "condition", conditionName, conditionNode, stateName, triggerName, xBlock, failures);
                     if (condition is IGroupCondition group) {
                         // <condition name="all_of"><group><condition .../>...</group><transition/><action/></condition>:
                         // the inner conditions are the group's, the transition and actions stay on the outer node.
@@ -162,13 +160,21 @@ public class TriggerCache : LRUCache<(string, string), Trigger.Helpers.Trigger> 
                 Log.Error("Unknown condition type '{ConditionType}' in a group of trigger state '{StateName}' for trigger '{TriggerName}' in {MapXBlock}", name, stateName, triggerName, xBlock);
                 continue;
             }
-            try {
-                conditions.AddLast(map(node.Attributes));
-            } catch (Exception ex) {
-                ReportFailure(failures, "group condition", name, node, stateName, triggerName, xBlock, ex);
-            }
+            conditions.AddLast(BuildCondition(map, "group condition", name, node, stateName, triggerName, xBlock, failures));
         }
         return conditions;
+    }
+
+    // One condition, or, when its attributes do not read, the throw that drops the script (see ParseTrigger). An
+    // ArgumentException: the test trigger loader (TestTriggers.Load) reports it as a script that does not parse.
+    private static ICondition BuildCondition(Func<XmlAttributeCollection?, ICondition> map, string kind, string name, XmlNode node, string stateName, string triggerName, string xBlock, ICollection<string>? failures) {
+        try {
+            return map(node.Attributes);
+        } catch (Exception ex) {
+            string text = $"{xBlock}/{triggerName} state '{stateName}' {kind} '{name}' ({Attributes(node)}): {ex.Message}; the script is not loaded";
+            failures?.Add(text);
+            throw new ArgumentException(text, ex);
+        }
     }
 
     private static LinkedList<IAction> ParseActions(XmlNode parentNode, string stateName, string triggerName, string xBlock, string context, ICollection<string>? failures) {
@@ -193,8 +199,12 @@ public class TriggerCache : LRUCache<(string, string), Trigger.Helpers.Trigger> 
         return actions;
     }
 
+    private static string Attributes(XmlNode node) {
+        return string.Join(' ', node.Attributes?.Cast<XmlAttribute>().Where(attribute => attribute.Name != "name").Select(attribute => $"{attribute.Name}=\"{attribute.Value}\"") ?? []);
+    }
+
     private static void ReportFailure(ICollection<string>? failures, string kind, string name, XmlNode node, string stateName, string triggerName, string xBlock, Exception ex) {
-        string attributes = string.Join(' ', node.Attributes?.Cast<XmlAttribute>().Where(attribute => attribute.Name != "name").Select(attribute => $"{attribute.Name}=\"{attribute.Value}\"") ?? []);
+        string attributes = Attributes(node);
         Log.Error("Left out {Kind} '{Name}' ({Attributes}) in state '{StateName}' of trigger '{TriggerName}' in {MapXBlock}: {Reason}", kind, name, attributes, stateName, triggerName, xBlock, ex.Message);
         failures?.Add($"{xBlock}/{triggerName} state '{stateName}' {kind} '{name}' ({attributes}): {ex.Message}");
     }

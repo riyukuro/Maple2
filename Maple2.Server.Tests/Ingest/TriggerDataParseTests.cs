@@ -46,12 +46,16 @@ public class TriggerDataParseTests {
         Assert.That(scripts!, Is.Not.Empty);
         var failures = new List<string>();
         foreach (TriggerMetadata script in scripts!) {
+            int before = failures.Count;
             try {
                 var document = new XmlDocument();
                 document.LoadXml(script.Xml);
                 TriggerCache.ParseTrigger(script.MapXBlock, script.Name, document, failures);
             } catch (Exception ex) {
-                failures.Add($"{script.MapXBlock}/{script.Name}: {ex.GetType().Name} {ex.Message}");
+                // A condition that drops the script has already said so.
+                if (failures.Count == before) {
+                    failures.Add($"{script.MapXBlock}/{script.Name}: {ex.GetType().Name} {ex.Message}");
+                }
             }
         }
         Assert.That(failures, Is.Empty, $"{failures.Count} failures in {scripts.Count} scripts:\n" + string.Join("\n", failures.Take(40)));

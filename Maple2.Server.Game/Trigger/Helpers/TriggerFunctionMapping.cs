@@ -379,7 +379,8 @@ public static class TriggerFunctionMapping {
     // An id list: ids separated by "," or "." (KR scripts write both: set_agent lists "8300.8301...8312" in the
     // _bf dungeons), with ranges "5000-5003", "all" for every id, and empty parts skipped ("90101,90103," ends in a
     // separator). The client has no reader of these scripts (the server runs them), so the separators are the data's.
-    // A part that is none of these throws, which drops the one action that wrote it (TriggerCache.ParseTrigger).
+    // A part that is none of these throws (the comma-only reader before skipped it), which drops the one action that
+    // wrote it, or the whole script when a condition wrote it (TriggerCache.ParseTrigger).
     public static int[] ParseIntArray(string? value) {
         if (string.IsNullOrEmpty(value)) return [];
         // Special case for "all" to indicate all IDs; KR scripts also write "All".
@@ -422,9 +423,13 @@ public static class TriggerFunctionMapping {
         return string.IsNullOrEmpty(value) ? absent : ParseBool(value);
     }
 
+    // A flag: "1" or "true"; any other number than 0 reads as set too. The NA 52000135_qd main script writes
+    // select_camera_path return_view="11000032" where the KR copy of the same row writes "1"; no other flag in the KR or
+    // NA scripts holds anything but 0, 1, true or false.
     public static bool ParseBool(string? value) {
         if (string.IsNullOrEmpty(value)) return false;
-        return value == "1" || value.Equals("true", StringComparison.CurrentCultureIgnoreCase);
+        if (value == "1" || value.Equals("true", StringComparison.CurrentCultureIgnoreCase)) return true;
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number != 0;
     }
 
     // The light fade flag: "1" in the KR scripts that fade; two SetAmbientLight rows write a colour ("0,0,0") in its
