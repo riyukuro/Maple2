@@ -1145,6 +1145,26 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(test.Session.Player.Buffs.HasBuff(70000107), Is.False);
     }
 
+    // add_buff with ignore_player names npc spawn points, not trigger boxes: every one of the 235 KR (226 NA) rows does
+    // (Zakum's body in 02000426_bf is spawn point 2011 / 2012 with no box of the id), so the monsters that came from
+    // the spawn points take the effect wherever they stand; a monster of another point does not.
+    [Test]
+    public void AddBuff_IgnorePlayerNamesSpawnPoints() {
+        StartWithBoxes();
+        WithEffect(70000107);
+        typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
+        FieldNpc body = BuffableMob(9001, new Vector3(5000, 0, 0));
+        body.SpawnPointId = 2011;
+        FieldNpc arm = BuffableMob(9002, new Vector3(5000, 0, 0));
+        arm.SpawnPointId = 2012;
+        FieldNpc other = BuffableMob(9003, new Vector3(5000, 0, 0));
+        other.SpawnPointId = 2013;
+
+        Action("""<action name="add_buff" box_ids="2011,2012" skill_id="70000107" level="1" ignore_player="1" />""");
+        Assert.That(test.Session.Player.Buffs.HasBuff(70000107), Is.False);
+        Assert.That((body.Buffs.HasBuff(70000107), arm.Buffs.HasBuff(70000107), other.Buffs.HasBuff(70000107)), Is.EqualTo((true, true, false)));
+    }
+
     // A monster of the field at the position, with its own buffs.
     private FieldNpc BuffableMob(int objectId, Vector3 position) {
         var npc = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));

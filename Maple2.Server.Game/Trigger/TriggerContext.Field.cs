@@ -439,7 +439,9 @@ public partial class TriggerContext {
                 player.Buffs.AddBuff(Field.FieldActor, player, buffId, (short) level, startTick);
             }
         } else {
-            foreach (IActor monster in MonstersInBox(boxIds)) {
+            // The ids are npc spawn points (every ignore_player row of the KR and NA scripts: Zakum's body is point
+            // 2011 / 2012), plus the trigger boxes the ids may name for their monsters.
+            foreach (IActor monster in MonstersOfSpawnPointsOrInBox(boxIds)) {
                 monster.Buffs.AddBuff(Field.FieldActor, monster, buffId, (short) level, startTick);
             }
         }
