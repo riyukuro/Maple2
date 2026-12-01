@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -184,6 +184,27 @@ public class TeamZoneFieldTests {
         // Only an arena match's field pays: 30 to the winners, 10 to the others.
         Assert.That(zone.Tests[red].Session.Item.Inventory.Find(RewardItem).Sum(item => item.Amount), Is.EqualTo(arena ? 30 : 0));
         Assert.That(zone.Tests[blue].Session.Item.Inventory.Find(RewardItem).Sum(item => item.Amount), Is.EqualTo(arena ? 10 : 0));
+    }
+
+    // The point an interact object's <arena canInteractTeamId> is compared with: the player's team (201, 202) while
+    // the match runs, 0 before it and for one outside it.
+    [Test]
+    public void Point_IsTheTeamWhileTheMatchRuns() {
+        Zone zone = Start();
+        Assert.That(((IPvpZoneField) zone.Rules).Point(zone.Player(0)), Is.EqualTo(0));
+
+        zone.Rules.Update(zone.Start + 1);
+        int red = zone.Team(TeamZoneState.Red)[0];
+        int blue = zone.Team(TeamZoneState.Blue)[0];
+        Assert.Multiple(() => {
+            Assert.That(((IPvpZoneField) zone.Rules).Point(zone.Player(red)), Is.EqualTo(TeamZoneState.Red));
+            Assert.That(((IPvpZoneField) zone.Rules).Point(zone.Player(blue)), Is.EqualTo(TeamZoneState.Blue));
+            Assert.That(new[] { TeamZoneState.Red, TeamZoneState.Blue }, Is.EquivalentTo(new[] { 201, 202 }));
+        });
+
+        var outsider = new TestGameSession(zone.Tests[0].Options);
+        outsider.Start();
+        Assert.That(((IPvpZoneField) zone.Rules).Point(outsider.Session.Player), Is.EqualTo(0));
     }
 
     private static void Set(object target, string field, object? value) {

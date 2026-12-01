@@ -1071,10 +1071,44 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 Spawn: spawn,
                 Ui: string.IsNullOrEmpty(info.ui?.swf) ? null : new InteractObjectMetadataUi(info.ui.swf, info.ui.value ?? ""),
                 InteractionDistance: info.validate?.interactionDistance ?? 0,
-                WebOpen: string.IsNullOrEmpty(info.webOpen?.url) ? null : new InteractObjectMetadataWebOpen((byte) info.webOpen.type, info.webOpen.url)
+                WebOpen: string.IsNullOrEmpty(info.webOpen?.url) ? null : new InteractObjectMetadataWebOpen((byte) info.webOpen.type, info.webOpen.url),
+                Gates: new InteractObjectMetadataGates(
+                    HomePrivilege: info.homePrivilege?.check is > 0,
+                    ArenaTeam: info.arena?.canInteractTeamId ?? 0,
+                    Quest: InteractQuestMask(info.quest),
+                    MasteryType: (MasteryType) (info.mastery?.type ?? 0),
+                    MasteryGrade: info.mastery?.value ?? 0,
+                    FieldId: info.validate?.fieldID ?? 0)
             );
         }
         return results;
+
+        // <quest maskQuestID="a,b|..." maskQuestState="c,d|...">: one range per "|" part, start quest a in mode c and end
+        // quest b in mode d (ParseQuestMask @0x140764310, FUN_140764760). Lists of different lengths give no range
+        // at all, a part whose two lists differ gives none; the mask shows (QuestMask's m_result 1). A mask without a
+        // valid range (QuestMaskRules.Valid) gates nothing and is left out.
+        static QuestMaskNpcTable.Mask? InteractQuestMask(InteractObject.Quest? quest) {
+            if (quest == null || quest.maskQuestID.Length != quest.maskQuestState.Length) {
+                return null;
+            }
+            var ranges = new List<QuestMaskNpcTable.Range>();
+            for (int i = 0; i < quest.maskQuestID.Length; i++) {
+                int[] ids = Ints(quest.maskQuestID[i]);
+                int[] states = Ints(quest.maskQuestState[i]);
+                if (ids.Length != states.Length) {
+                    continue;
+                }
+                ranges.Add(new QuestMaskNpcTable.Range(ids.ElementAtOrDefault(0), states.ElementAtOrDefault(0),
+                    ids.ElementAtOrDefault(1), states.ElementAtOrDefault(1)));
+            }
+            var mask = new QuestMaskNpcTable.Mask(true, ranges);
+            return QuestMaskRules.Valid(mask) ? mask : null;
+
+            static int[] Ints(string text) {
+                return text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(part => int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0).ToArray();
+            }
+        }
 
         InteractObjectMetadataEffect.ConditionEffect[] ParseConditional(InteractObject.ConditionAdditionalEffect additionalEffect) {
             if (additionalEffect.id.Length == 0 || additionalEffect.id[0] == 0) {

@@ -1,4 +1,4 @@
-using Maple2.Model.Enum;
+﻿using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Pvp;
 using Maple2.Model.Metadata;
@@ -46,6 +46,10 @@ public sealed class TeamZoneField : IPvpZoneField {
 
     public bool Hostile(FieldPlayer caster, FieldPlayer target) {
         lock (mutex) return state.Hostile(caster.Value.Character.Id, target.Value.Character.Id);
+    }
+
+    public int Point(FieldPlayer player) {
+        lock (mutex) return state.Active && !state.Ended && state.Entry(player.Value.Character.Id) is { } entry ? entry.Team : 0;
     }
 
     public bool IsParticipant(FieldPlayer player) {

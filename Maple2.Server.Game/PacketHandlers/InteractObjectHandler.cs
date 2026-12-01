@@ -141,9 +141,20 @@ public class InteractObjectHandler : FieldPacketHandler {
             return;
         }
 
-        // The row's item: refused with its notice and nothing changed when the bag does not hold it.
+        // The row's gates in the client's order (CInteractObject::vfunc_4), all before anything changes: the home
+        // privilege, the arena team, the buff condition, the quest mask, the item (refused with its notice and nothing
+        // changed when the bag does not hold it), then the mastery.
+        if (Refusal(session, interact) is { } refused) {
+            session.Send(InteractObjectPacket.Result(refused, interact));
+            return;
+        }
         if (ItemTake(session, interact.Value.Item) is not { } take) {
             session.Send(InteractObjectPacket.Result(InteractResult.s_interact_result_item, interact));
+            return;
+        }
+        if (interact.Value.Gates is { MasteryType: not MasteryType.Unknown and var masteryType, MasteryGrade: > 0 and var grade }
+            && session.Mastery.GetLevel(masteryType) < grade) {
+            session.Send(InteractObjectPacket.Result(InteractResult.s_interact_result_mastery, interact));
             return;
         }
 
@@ -274,6 +285,45 @@ public class InteractObjectHandler : FieldPacketHandler {
     // vfunc_4 and InteractAction::vfunc_2, which shows notice 0x7c9 with the item's name); a row with consume 0 needs
     // one held and takes none. checkCount is not read by the client. The client looks at one stack; the bag's stacks
     // of that item and rank are counted together here, and the take is spread over them.
+    // The first gate before the item that refuses the player, with its result: the client shows a notice for the
+    // home privilege (5) and the quest (2) and none for the arena team and the buff (6). Null when all pass.
+    internal static InteractResult? Refusal(GameSession session, FieldInteract interact) {
+        InteractObjectMetadata row = interact.Value;
+        InteractObjectMetadataGates? gates = row.Gates;
+        if (gates is { HomePrivilege: true } && !HomePrivileged(session, row.Id)) {
+            return InteractResult.s_interact_result_privilege;
+        }
+        if (gates is { ArenaTeam: not 0 } && (session.Field?.PvpZone?.Point(session.Player) ?? 0) != gates.ArenaTeam) {
+            return InteractResult.s_interact_result_silent;
+        }
+        if (!HasConditionBuff(session, row.AdditionalEffect.Condition)) {
+            return InteractResult.s_interact_result_silent;
+        }
+        if (gates?.Quest is { } mask && !QuestMaskRules.Visible(mask, session.Quest.MaskState)) {
+            return InteractResult.s_interact_result_quest;
+        }
+        return null;
+    }
+
+    // CHomePrivilege::FUN_14050d890: in the field of the player's own plot, the plot's UGC group lists the row.
+    private static bool HomePrivileged(GameSession session, int interactId) {
+        Home home = session.Player.Value.Home;
+        return home.PlotMapId != 0 && session.Field?.MapId == home.PlotMapId
+               && session.MapMetadata.TryGetUgc(home.PlotMapId, out UgcMapMetadata? ugc)
+               && ugc.Plots.TryGetValue(home.PlotNumber, out UgcMapGroup? plot)
+               && plot.PrivilegeInteract?.Contains(interactId) == true;
+    }
+
+    // CInteractObject::HasAnyRequiredItem: a row with buff conditions needs one of them enabled on the player at
+    // exactly its level (any level for 0); AdditionalCliList::FUN_140970020 with no count.
+    private static bool HasConditionBuff(GameSession session, IReadOnlyList<InteractObjectMetadataEffect.ConditionEffect> conditions) {
+        if (conditions.Count == 0) {
+            return true;
+        }
+        return conditions.Any(condition => session.Player.Buffs.EnumerateBuffs(condition.Id)
+            .Any(buff => buff.Enabled && (condition.Level == 0 || buff.Level == condition.Level)));
+    }
+
     internal static IReadOnlyList<(long Uid, int Amount)>? ItemTake(GameSession session, InteractObjectMetadataItem item) {
         if (item.Id == 0) {
             return [];

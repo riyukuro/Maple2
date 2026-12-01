@@ -1754,9 +1754,15 @@ public sealed class QuestManager {
             || !masks.TryGetValue(npcId, out QuestMaskNpcTable.Mask? mask)) {
             return true;
         }
-        return QuestMaskRules.Visible(mask, questId => TryGetQuest(questId, out Quest? quest) && quest.State != QuestState.None
+        return QuestMaskRules.Visible(mask, MaskState);
+    }
+
+    // A quest as a quest mask reads it (QuestMaskRules.Visible): its state and whether its conditions are met, null
+    // when the player has none.
+    public (QuestState? State, bool ConditionsMet) MaskState(int questId) {
+        return TryGetQuest(questId, out Quest? quest) && quest.State != QuestState.None
             ? (quest.State, CanComplete(quest))
-            : (null, false));
+            : (null, false);
     }
 
     public bool TryGetQuest(int questId, [NotNullWhen(true)] out Quest? quest) {

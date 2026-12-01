@@ -1,4 +1,4 @@
-using Maple2.Server.Game.Model;
+﻿using Maple2.Server.Game.Model;
 
 namespace Maple2.Server.Game.Manager.Field;
 
@@ -17,4 +17,8 @@ public interface IPvpZoneField {
     void Leave(FieldPlayer player);
     // A player of the field revived (before its HP fill).
     void Revived(FieldPlayer player) { }
+    // The player's PvP point the zone sent the field (PvpPacket.Point), which an interact object's <arena
+    // canInteractTeamId> is compared with (CInteractObject::CheckArenaTeam); 0 for none. Only the team zone's teams
+    // (201, 202) are named by the data.
+    int Point(FieldPlayer player) => 0;
 }

@@ -37,7 +37,8 @@ public class UgcMapMapper : TypeMapper<UgcMapMetadata> {
                             Maid: group.maidCount,
                             Trigger: group.triggerCount,
                             InstallNpc: group.installNpcCount,
-                            InstallBuilding: group.installableBuildingCount)
+                            InstallBuilding: group.installableBuildingCount),
+                        PrivilegeInteract: group.privilegeInteract?.Where(id => id != 0).ToArray() ?? []
                     )
                 )
             );

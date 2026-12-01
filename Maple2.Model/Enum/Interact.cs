@@ -36,6 +36,9 @@ public enum InteractResult : byte {
     s_interact_result_item = 4,
     [Description("You don't have permission to do that.")]
     s_interact_result_privilege = 5,
+    // The client shows nothing for it (CSceneStateGame::OnInteractObject): sent here for a gate it checks without a
+    // notice before it starts the object, the arena team and the buff condition (CInteractObject::vfunc_4).
+    s_interact_result_silent = 6,
     [Description("You don't have permission to do that.")]
     s_interact_result_auth = 7,
     // 12

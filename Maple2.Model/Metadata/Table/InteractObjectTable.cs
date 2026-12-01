@@ -23,7 +23,23 @@ public record InteractObjectMetadata(
     float InteractionDistance = 0,
     // The row's <webOpen type url>: the page the server opens on the client when the object is used (WebOpen 0x9b);
     // null when the row has no url.
-    InteractObjectMetadataWebOpen? WebOpen = null);
+    InteractObjectMetadataWebOpen? WebOpen = null,
+    // The row's gates other than its item, which the client tests before it starts the object (CInteractObject::vfunc_4
+    // @0x1413fd740); null when not ingested. Its buff gate is AdditionalEffect.Condition.
+    InteractObjectMetadataGates? Gates = null);
+
+// <homePrivilege check>: usable only by the owner of a plot in the plot's field whose UGC group lists the row
+// (UgcMapGroup.PrivilegeInteract; CHomePrivilege::FUN_14050d890). <arena canInteractTeamId>: usable only by a player
+// whose PvP point is that team (CPvPInfo::GetPoint; 201 red, 202 blue), 0 for anyone. <quest maskQuestID
+// maskQuestState>: the quest mask the player's quests must pass (QuestMaskRules.Visible), null for none. <mastery type
+// value>: the life skill and the grade it must reach. <validate fieldID>: read by the client and never tested.
+public record InteractObjectMetadataGates(
+    bool HomePrivilege,
+    int ArenaTeam,
+    QuestMaskNpcTable.Mask? Quest,
+    MasteryType MasteryType,
+    int MasteryGrade,
+    int FieldId);
 
 // The page of an object's <webOpen>: the WebOpen kind (0 the system browser, 1 the maview browser, 2 the adventure
 // bar; CSceneStateGame::OnWebOpen) and the url, e.g. 1 "maview:/Rank/Guild" for the guild ranking boards in town.

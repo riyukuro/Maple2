@@ -9,7 +9,10 @@ public record UgcMapGroup(
     int Type,
     UgcMapGroup.Cost ContractCost,
     UgcMapGroup.Cost ExtensionCost,
-    UgcMapGroup.Limits Limit) {
+    UgcMapGroup.Limits Limit,
+    // The group's privilegeInteract: the interact objects with <homePrivilege check="1"> the plot's owner may use in
+    // the plot's field (CHomePrivilege::FUN_14050d890). Null when not ingested.
+    IReadOnlyList<int>? PrivilegeInteract = null) {
 
     public record Cost(
         int Amount,
