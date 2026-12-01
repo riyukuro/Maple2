@@ -186,4 +186,39 @@ public static class InteractRules {
         }
         return -1;
     }
+    // <drop objectLevel> as the client reads it (iodata.cpp:222-240): "mapLevel" is -1, anything else the number it
+    // starts with (atoi), 0 for none and for "DungeonLevel".
+    public static int ObjectLevel(string? text) {
+        if (string.IsNullOrEmpty(text)) {
+            return 0;
+        }
+        if (text == "mapLevel") {
+            return -1;
+        }
+        int end = 0;
+        while (end < text.Length && (char.IsAsciiDigit(text[end]) || (end == 0 && text[end] is '-' or '+'))) {
+            end++;
+        }
+        return int.TryParse(text.AsSpan(0, end), out int level) ? level : 0;
+    }
+
+    // The object's level (<drop objectLevel>): the field's level for mapLevel (-1), the row's own level, the
+    // character's when the row names none. Its global drop boxes roll their groups at it, as a monster's at the
+    // monster's level: a golden chest (objectLevel 50) rolls its level 50 groups (keys, crystals) for any character.
+    public static int SourceLevel(int objectLevel, int fieldLevel, int characterLevel) {
+        return objectLevel switch {
+            -1 => fieldLevel,
+            > 0 => objectLevel,
+            _ => characterLevel,
+        };
+    }
+
+    // The level an object's exp is taken at: its level, never above the character's (as CommonExpRules.FieldLevel).
+    // Chosen here: a level 30 character opening a level 48 boss chest takes the level 30 exp.
+    public static int RewardLevel(int objectLevel, int fieldLevel, int characterLevel) {
+        return Math.Min(SourceLevel(objectLevel, fieldLevel, characterLevel), characterLevel);
+    }
+
+    // ExpInfo::IsValid (iodata.cpp:96-117): an exp type counts when it is set and its rate is above 0.
+    public static bool ExpValid(ExpType type, float rate) => type != ExpType.none && rate > 0;
 }

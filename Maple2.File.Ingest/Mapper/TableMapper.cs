@@ -1036,11 +1036,42 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private InteractObjectTable ParseInteractObject() {
         var results = new Dictionary<int, InteractObjectMetadata>();
-        results = MergeInteractObjectTable(results, parser.ParseInteractObjectMastery());
-        results = MergeInteractObjectTable(results, parser.ParseInteractObject().Select(entry => (entry.Id, entry.Info)));
+        results = MergeInteractObjectTable(results, parser.ParseInteractObjectMastery(), new Dictionary<int, int>());
+        results = MergeInteractObjectTable(results, parser.ParseInteractObject().Select(entry => (entry.Id, entry.Info)),
+            ReadInteractObjectLevels(xmlReader.GetXmlDocument(xmlReader.GetEntry("table/interactobject.xml"))));
         return new InteractObjectTable(results);
     }
-    private Dictionary<int, InteractObjectMetadata> MergeInteractObjectTable(Dictionary<int, InteractObjectMetadata> results, IEnumerable<(int Id, InteractObject Info)> parser) {
+
+    // <interact id><drop objectLevel> as the client reads it (InteractRules.ObjectLevel), by id, a later row replacing an
+    // earlier one. Read from the XML: the parser keeps only the levels its enum names and loses 48 (13000010-13000014).
+    public static Dictionary<int, int> ReadInteractObjectLevels(XmlDocument document, Func<XmlElement, bool>? available = null) {
+        available ??= node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
+        var results = new Dictionary<int, int>();
+        foreach (XmlElement node in document.SelectNodes("/ms2/interact")!.OfType<XmlElement>()) {
+            if (!available(node) || !int.TryParse(node.GetAttribute("id"), out int id)) {
+                continue;
+            }
+            results[id] = InteractRules.ObjectLevel((node.SelectSingleNode("drop") as XmlElement)?.GetAttribute("objectLevel"));
+        }
+        return results;
+    }
+
+    // <reward>, null when it gives nothing. The parser's exp types are named as ours.
+    private static InteractObjectMetadataReward? InteractReward(InteractObject.Reward? reward) {
+        if (reward == null) {
+            return null;
+        }
+        var result = new InteractObjectMetadataReward(reward.exp, ToModelExpType(reward.firstExpType), reward.firstRelativeExpRate,
+            ToModelExpType(reward.expType), reward.relativeExpRate);
+        return result.Exp != 0 || InteractRules.ExpValid(result.FirstExpType, result.FirstRate) || InteractRules.ExpValid(result.ExpType, result.Rate)
+            ? result : null;
+
+        static Maple2.Model.Enum.ExpType ToModelExpType(Maple2.File.Parser.Enum.ExpType type) =>
+            System.Enum.TryParse(type.ToString(), out Maple2.Model.Enum.ExpType value) ? value : Maple2.Model.Enum.ExpType.none;
+    }
+
+    private Dictionary<int, InteractObjectMetadata> MergeInteractObjectTable(Dictionary<int, InteractObjectMetadata> results, IEnumerable<(int Id, InteractObject Info)> parser,
+                                                                            IReadOnlyDictionary<int, int> objectLevels) {
         foreach ((int id, InteractObject info) in parser) {
             var spawn = new InteractObjectMetadataSpawn[info.spawn.code.Length];
             for (int i = 0; i < spawn.Length; i++) {
@@ -1062,7 +1093,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 WeaponItemId: info.weapon.weaponItemId,
                 Item: new InteractObjectMetadataItem(info.item.code, info.item.consume, info.item.rank, info.item.checkCount, info.gathering.receipeID),
                 Time: new InteractObjectMetadataTime(info.time.resetTime, info.time.reactTime, info.time.hideTime),
-                Drop: new InteractObjectMetadataDrop(info.drop.objectDropRank, info.drop.globalDropBoxId ?? [], info.drop.individualDropBoxId ?? [], info.drop.dropHeight, info.drop.dropDistance),
+                Drop: new InteractObjectMetadataDrop(info.drop.objectDropRank, info.drop.globalDropBoxId ?? [], info.drop.individualDropBoxId ?? [], info.drop.dropHeight, info.drop.dropDistance,
+                    ObjectLevel: objectLevels.GetValueOrDefault(id)),
                 AdditionalEffect: new InteractObjectMetadataEffect(
                     Condition: ParseConditional(info.conditionAdditionalEffect),
                     Invoke: ParseInvoke(info.additionalEffect),
@@ -1078,7 +1110,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
                     Quest: InteractQuestMask(info.quest),
                     MasteryType: (MasteryType) (info.mastery?.type ?? 0),
                     MasteryGrade: info.mastery?.value ?? 0,
-                    FieldId: info.validate?.fieldID ?? 0)
+                    FieldId: info.validate?.fieldID ?? 0),
+                Reward: InteractReward(info.reward)
             );
         }
         return results;

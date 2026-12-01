@@ -3,16 +3,19 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
 
 // Every row of the data pack's interact object tables (table/interactobject.xml, table/interactobject_mastery.xml)
-// as the ingest maps it, against the row's own XML: its <item code consume rank> and its <quest maskQuestID
-// maskQuestState> ranges. Only rows held once and with no feature or locale are compared, the ones the ingest takes
+// as the ingest maps it, against the row's own XML: its <item code consume rank>, its <quest maskQuestID
+// maskQuestState> ranges, its <reward> and its <drop objectLevel>. Only rows held once and with no feature or locale are compared, the ones the ingest takes
 // whatever its filter. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d): the test calls Assert.Ignore
 // without it, so CI runs none of it.
 [NonParallelizable]
@@ -99,6 +102,68 @@ public class InteractObjectDataTests {
             Assert.That(failures, Is.Empty);
             Assert.That(rows, Has.Count.GreaterThan(3000));
             Assert.That(quests, Is.GreaterThan(500));
+        });
+    }
+    // The exp type the XML names; an unknown name or a number fails the row.
+    private static ExpType Type(XmlElement reward, string attribute, List<string> failures, int id) {
+        string text = reward.GetAttribute(attribute);
+        if (text.Length == 0) {
+            return ExpType.none;
+        }
+        if (text.All(char.IsAsciiDigit) || !Enum.TryParse(text, ignoreCase: true, out ExpType type)) {
+            failures.Add($"{id}: exp type {text}");
+            return ExpType.none;
+        }
+        return type;
+    }
+
+    private static float Rate(XmlElement reward, string attribute) =>
+        float.TryParse(reward.GetAttribute(attribute), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 0;
+
+    // <reward exp expType relativeExpRate firstExpType firstRelativeExpRate> (iodata.cpp:222-240), none when it gives
+    // nothing; <drop objectLevel> as atoi reads it ("mapLevel" -1), 48 included.
+    [Test]
+    public void EveryRow_ItsRewardAndObjectLevel() {
+        (Dictionary<int, XmlElement> rows, InteractObjectTable table) = Load();
+        var failures = new List<string>();
+        int fixedExp = 0, typed = 0, dungeonBoss = 0, level48 = 0;
+        foreach ((int id, XmlElement row) in rows) {
+            if (!table.Entries.TryGetValue(id, out InteractObjectMetadata? metadata)) {
+                failures.Add($"{id}: not mapped");
+                continue;
+            }
+            InteractObjectMetadataReward? expected = null;
+            if (row["reward"] is { } reward) {
+                long exp = long.TryParse(reward.GetAttribute("exp"), out long value) ? value : 0;
+                var full = new InteractObjectMetadataReward(exp, Type(reward, "firstExpType", failures, id), Rate(reward, "firstRelativeExpRate"),
+                    Type(reward, "expType", failures, id), Rate(reward, "relativeExpRate"));
+                bool first = full.FirstExpType != ExpType.none && full.FirstRate > 0;
+                bool main = full.ExpType != ExpType.none && full.Rate > 0;
+                if (exp != 0 || first || main) {
+                    expected = full;
+                }
+                fixedExp += exp != 0 ? 1 : 0;
+                typed += main ? 1 : 0;
+                dungeonBoss += main && full.ExpType == ExpType.dungeonBoss ? 1 : 0;
+            }
+            if (metadata.Reward != expected) {
+                failures.Add($"{id}: reward {expected} mapped {metadata.Reward}");
+            }
+
+            string text = row["drop"]?.GetAttribute("objectLevel") ?? "";
+            Match number = Regex.Match(text, "^[+-]?[0-9]+");
+            int level = text == "mapLevel" ? -1 : number.Success ? int.Parse(number.Value) : 0;
+            level48 += level == 48 ? 1 : 0;
+            if (metadata.Drop.ObjectLevel != level) {
+                failures.Add($"{id}: objectLevel {text} mapped {metadata.Drop.ObjectLevel}");
+            }
+        }
+        TestContext.Out.WriteLine($"{fixedExp} with a fixed exp, {typed} with an exp type ({dungeonBoss} dungeon boss), {level48} at objectLevel 48");
+        Assert.Multiple(() => {
+            Assert.That(failures, Is.Empty);
+            Assert.That(fixedExp, Is.GreaterThanOrEqualTo(15));
+            Assert.That(dungeonBoss, Is.GreaterThan(10));
+            Assert.That(level48, Is.GreaterThan(0));
         });
     }
 }

@@ -220,6 +220,8 @@ public class InteractObjectHandler : FieldPacketHandler {
                     ExpType chestExp = MapChestRules.Exp(interact.Chest, firstOpen);
                     session.Exp.AddExp(chestExp);
                     GiveChestDropBoxes(session, chestExp);
+                } else {
+                    GiveRowExp(session, interact);
                 }
                 break;
             case InteractType.Ui:
@@ -345,6 +347,34 @@ public class InteractObjectHandler : FieldPacketHandler {
         return take.Count == 0 || session.Item.Inventory.ConsumeNow(take);
     }
 
+    // The row's <reward> (iodata.cpp:222-240) for an object that is not a map chest: its fixed exp, and the exp of its
+    // exp type times its rate. A dungeon boss object (13000001-13000014, 11000011-11000012) has no common exp row: its
+    // exp is the monster exp table's dungeon boss column at the object's level, as a kill of that boss would give.
+    // The npc class whose monster exp column is the dungeon boss one (MonsterExpMetadata.ForClass).
+    private const int DungeonBossClass = 6;
+
+    private static void GiveRowExp(GameSession session, FieldInteract interact) {
+        if (interact.Value.Reward is not { } reward || session.Field == null) {
+            return;
+        }
+        if (reward.Exp > 0) {
+            session.Exp.AddExp(reward.Exp);
+        }
+        if (!InteractRules.ExpValid(reward.ExpType, reward.Rate)) {
+            return;
+        }
+        if (reward.ExpType == ExpType.dungeonBoss) {
+            int level = InteractRules.RewardLevel(interact.Value.Drop.ObjectLevel, session.Field.Metadata.Drop.Level, session.Player.Value.Character.Level);
+            // In decimal: the rate as written (0.329), not its float (0.32899999...), which takes 1 off 109152 x 0.329.
+            long amount = (long) (session.Exp.MobExp(level, DungeonBossClass) * (decimal) reward.Rate);
+            if (amount > 0) {
+                session.Exp.AddExp(amount, ExpMessageCode.s_msg_take_exp, ExpType.dungeonBoss);
+            }
+            return;
+        }
+        session.Exp.AddExp(reward.ExpType, reward.Rate);
+    }
+
     private static void DropItems(GameSession session, FieldInteract interact) {
         if (session.Field == null) {
             return;
@@ -357,21 +387,20 @@ public class InteractObjectHandler : FieldPacketHandler {
             items.AddRange(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, individualDropBoxId));
         }
 
+        // A global box rolls its groups at the object's level (drop objectLevel), as a monster's at the monster's.
         var globalDropBoxItems = new List<Item>();
-        foreach (int globalDropBoxId in interact.Value.Drop.GlobalDropBoxIds) {
-            globalDropBoxItems.AddRange(session.Field.ItemDrop.GetGlobalDropItems(globalDropBoxId, session.Player.Value.Character.Level, session));
+        if (interact.Value.Drop.GlobalDropBoxIds.Length > 0) {
+            int level = InteractRules.SourceLevel(interact.Value.Drop.ObjectLevel, session.Field.Metadata.Drop.Level, session.Player.Value.Character.Level);
+            foreach (int globalDropBoxId in interact.Value.Drop.GlobalDropBoxIds) {
+                globalDropBoxItems.AddRange(session.Field.ItemDrop.GetGlobalDropItems(globalDropBoxId, level, session));
+            }
         }
 
-        foreach (Item item in globalDropBoxItems) {
-            session.Field.DropItem(interact.Position with {
-                Z = interact.Position.Z + interact.Value.Drop.DropHeight,
-            }, interact.Rotation, item, characterId: session.CharacterId, dropKind: ItemDropKind.InteractObject);
-        }
-
-        foreach (Item item in items) {
-            session.Field.DropItem(interact.Position with {
-                Z = interact.Position.Z + interact.Value.Drop.DropHeight,
-            }, interact.Rotation, item, characterId: session.CharacterId, dropKind: ItemDropKind.InteractObject);
+        // Dropped at the object: the client finds the object under an interact drop (kind 33) and starts the drop at
+        // the row's dropHeight above it, thrown dropDistance out (CDropItem::SetState, dropitem.cpp:451-462; the object
+        // lookup, worldservice_1.cpp:4558). Adding the height here raised it twice and could lose the object.
+        foreach (Item item in globalDropBoxItems.Concat(items)) {
+            session.Field.DropItem(interact.Position, interact.Rotation, item, characterId: session.CharacterId, dropKind: ItemDropKind.InteractObject);
         }
     }
 
