@@ -10,8 +10,15 @@ using Maple2.Server.Game.Packets;
 namespace Maple2.Server.Game.Util;
 
 public static class DamageCalculator {
-    // Npcs (not pets) use their own factor; players and pets keep the unconfirmed 4.
+    // Npcs (not pets) use their own factor; players and pets keep the unconfirmed one.
     internal static double AttackDamageFactor(bool npcCaster) => npcCaster ? Constant.NpcAttackDamageFactor : Constant.AttackDamageFactor;
+
+    // The share of the target's defense a hit counts: the caster's piercing rate (stat 0x1f in thousandths, so 0.15 is
+    // 15 %), lowered by the target's piercing resistance and capped at 30 %. The client's offense score divides by the
+    // same 1 - min(rate, 0.3). No piercing counts the whole defense.
+    internal static double DefensePierce(double piercing, double piercingResistance) {
+        return 1 - Math.Min(0.3, piercing / (1 + piercingResistance));
+    }
 
     // The part of its full hit an npc (not a pet) deals, for a roll in [0, 1): even between 0.96 and 1.
     internal static double NpcAttackRoll(double roll) => 1 - Constant.NpcAttackDamageSpread * roll;
@@ -254,7 +261,7 @@ public static class DamageCalculator {
 
         double damageMultiplier = damageBonus * (1 + invokeRate) * (property.Rate + invokeValue);
 
-        double defensePierce = 1 - Math.Min(0.3, (1 / (1 + target.Buffs.GetResistance(BasicAttribute.Piercing)) * (caster.Stats.Values[BasicAttribute.Piercing].Multiplier() - 1)));
+        double defensePierce = DefensePierce(caster.Stats.Values[BasicAttribute.Piercing].Multiplier(), target.Buffs.GetResistance(BasicAttribute.Piercing));
         damageMultiplier *= 1 / (Math.Max(target.Stats.Values[BasicAttribute.Defense].Total, 1) * defensePierce);
 
         // Check resistances

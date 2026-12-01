@@ -6,7 +6,7 @@ using Maple2.Server.Game.Util;
 namespace Maple2.Server.Tests.Game.Util;
 
 public class NpcAttackFactorTests {
-    // The npc-caster part of the damage formula: factor x Rate x pap x res / defense (made-up numbers).
+    // The npc-caster part of the damage formula without piercing: factor x Rate x pap x res / defense (made-up numbers).
     private static double Hit(bool npcCaster, double rate, double pap, double defense, double par) {
         return DamageCalculator.AttackDamageFactor(npcCaster) * rate * pap * Damage.CalculateResistance(par, 0) / defense;
     }
@@ -15,7 +15,7 @@ public class NpcAttackFactorTests {
     public void NpcCasterUsesItsOwnFactor() {
         Assert.That(DamageCalculator.AttackDamageFactor(true), Is.EqualTo(Constant.NpcAttackDamageFactor));
         Assert.That(DamageCalculator.AttackDamageFactor(false), Is.EqualTo(Constant.AttackDamageFactor));
-        Assert.That(Constant.NpcAttackDamageFactor, Is.EqualTo(2.85));
+        Assert.That(Constant.NpcAttackDamageFactor, Is.EqualTo(1.425));
     }
 
     [Test]
@@ -29,10 +29,10 @@ public class NpcAttackFactorTests {
 
     [Test]
     public void NpcHitScalesWithRatePapResistanceAndDefense() {
-        Assert.That(Hit(true, 1.0, 1000, 100, 0), Is.EqualTo(28.5).Within(1e-9));
-        Assert.That(Hit(false, 1.0, 1000, 100, 0), Is.EqualTo(40).Within(1e-9));
-        Assert.That(Hit(true, 0.5, 1000, 100, 0), Is.EqualTo(14.25).Within(1e-9));
-        Assert.That(Hit(true, 1.0, 1000, 200, 0), Is.EqualTo(14.25).Within(1e-9));
-        Assert.That(Hit(true, 1.0, 1000, 100, 300), Is.EqualTo(22.8).Within(1e-9));
+        Assert.That(Hit(true, 1.0, 1000, 100, 0), Is.EqualTo(14.25).Within(1e-9));
+        Assert.That(Hit(false, 1.0, 1000, 100, 0), Is.EqualTo(20).Within(1e-9));
+        Assert.That(Hit(true, 0.5, 1000, 100, 0), Is.EqualTo(7.125).Within(1e-9));
+        Assert.That(Hit(true, 1.0, 1000, 200, 0), Is.EqualTo(7.125).Within(1e-9));
+        Assert.That(Hit(true, 1.0, 1000, 100, 300), Is.EqualTo(11.4).Within(1e-9));
     }
 }

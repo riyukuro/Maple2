@@ -94,9 +94,9 @@ public static class Constant {
     public const long MaxNpcControlDelay = 500;
     public const float BlackMarketPremiumClubDiscount = 0.2f;
     public const double PetAttackMultiplier = 0.394;
-    public const double AttackDamageFactor = 4; // Unconfirmed
+    public const double AttackDamageFactor = 2; // Unconfirmed
     // An npc hitting a player: fitted to recorded KMS hits (max hit vs Rate x pap x res / defense) of ordinary field mobs.
-    public const double NpcAttackDamageFactor = 2.85;
+    public const double NpcAttackDamageFactor = 1.425;
     // An npc's hit is spread evenly from the full amount down to this much less.
     public const double NpcAttackDamageSpread = 0.04;
     public const double CriticalConstant = 5.3;

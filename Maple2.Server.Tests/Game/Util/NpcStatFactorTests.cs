@@ -104,7 +104,7 @@ public class NpcStatFactorTests {
 
     [Test]
     public void NpcDamageFactorIsUntouched() {
-        Assert.That(Constant.NpcAttackDamageFactor, Is.EqualTo(2.85));
-        Assert.That(DamageCalculator.AttackDamageFactor(true), Is.EqualTo(2.85));
+        Assert.That(Constant.NpcAttackDamageFactor, Is.EqualTo(1.425));
+        Assert.That(DamageCalculator.AttackDamageFactor(true), Is.EqualTo(1.425));
     }
 }
