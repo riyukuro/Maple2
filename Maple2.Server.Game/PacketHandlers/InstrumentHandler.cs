@@ -384,8 +384,8 @@ public class InstrumentHandler : FieldPacketHandler {
         int skillId = packet.ReadInt();
         switch (skillId) {
             case 90210001: // Applaud
-                break;
             case 90210002: // Glowstick
+                session.ConditionUpdate(ConditionType.music_concert_cheer_up);
                 break;
         }
     }

@@ -8,7 +8,9 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
@@ -143,6 +145,32 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Kill(21000002);
 
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+    #endregion
+
+    #region music_concert_cheer_up (InstrumentHandler emote)
+    private void ConcertEmote(int mapId, int skillId) {
+        typeof(FieldManager).GetField("<MapId>k__BackingField", Any)!.SetValue(Field, mapId);
+        new InstrumentHandler { TableMetadata = null!, BanWordStorage = null! }.Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(15);
+            writer.WriteInt(skillId);
+        }));
+    }
+
+    // 89000006 (KR and NA): <condition type="music_concert_cheer_up" value="1" />: the applaud (90210001) and the
+    // glowstick (90210002) of the concert map count; the same emote on another map, or another emote, does not.
+    [TestCase(Constant.PerformanceMapId, 90210001, 1)]
+    [TestCase(Constant.PerformanceMapId, 90210002, 1)]
+    [TestCase(Constant.PerformanceMapId, 90210003, 0)]
+    [TestCase(2000001, 90210001, 0)]
+    public void MusicConcertCheerUp_89000006_AnEmoteOnTheConcertMap(int mapId, int skillId, int counted) {
+        Start();
+        Quest quest = StartQuest(Condition(ConditionType.music_concert_cheer_up, 1, [], []));
+
+        ConcertEmote(mapId, skillId);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
     }
     #endregion
 }
