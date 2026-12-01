@@ -6,16 +6,24 @@ namespace Maple2.Server.Game.Util;
 public static class SplashTiming {
     // immediateActive: at once, Delay is not used.
     // otherwise: Delay + Interval; the later fires follow every Interval.
-    // onlySensingActive: the region starts looking for a target one Interval after it is placed and Delay only
-    // bounds how long it looks (chosen here).
+    // onlySensingActive: the region looks for a target from the moment it is placed (SensingLife bounds how long).
+    // The client only loads the flag (SkillActionSkill), so the server decides; in KMS2 and GMS2 packets a sensing
+    // region fires on the first target to come near, well before its Delay or Interval: Med Kit 10600092
+    // (interval 30000) after 1 s, Ice Cream Time 10300193 (interval 10000) at once, Mirror Image 10800162
+    // (delay 10000) after 0.8 s.
     public static int FirstFire(bool immediateActive, bool onlySensingActive, int delay, int interval) {
-        if (immediateActive) {
+        if (immediateActive || onlySensingActive) {
             return 0;
         }
-        if (onlySensingActive) {
-            return interval;
-        }
         return delay + interval;
+    }
+
+    // How long a sensing region (onlySensingActive) looks for a target, in ms after it is placed: its Delay, its
+    // fires' Intervals and its RemoveDelay. Its rows give the time in Delay (a snare's 93000002, 30000) or in
+    // Interval (Booby Trap 10600292, 20000: in GMS2 packets the region with no target is removed after 20.2 s),
+    // and a row without fireCount fires once.
+    public static long SensingLife(int delay, int interval, int removeDelay, int fireCount) {
+        return delay + removeDelay + (long) Math.Max(1, fireCount) * interval;
     }
 
     // Whether a region that fires only when made to (onlyManualActiveSplash) fires now: within its splashLifeTick and

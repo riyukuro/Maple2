@@ -26,7 +26,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
     public readonly Vector3[] Points;
     public readonly bool UseDirection;
-    private readonly long endTick;
+    private long endTick;
     public long NextTick { get; private set; }
     // Fires on the field's next update instead of one interval after it is placed.
     public bool FiresAtOnce {
@@ -39,6 +39,8 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // A region of a skill that fires only when made to (OnlyManualActiveSplash): it never fires on its own, and the
     // caster's attacks that name it (SplashActiveSkillIds) fire it through Invoke.
     public bool ManualOnly { get; }
+    // A region that fires only once something enters it (onlySensingActive): it ends once its fires are spent.
+    private readonly bool sensing;
     private readonly int invokeCoolTick;
     private long nextInvokeTick;
     private readonly ILogger logger = Log.ForContext<FieldSkill>();
@@ -148,8 +150,11 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
             endTick = baseTick + splash.Delay + splash.RemoveDelay + FireCount * splash.Interval;
         }
         if (splash.OnlySensingActive) {
-            endTick = baseTick + splash.Delay + splash.RemoveDelay;
+            FireCount = Math.Max(1, fireCount);
+            NextTick = baseTick;
+            endTick = baseTick + SplashTiming.SensingLife(splash.Delay, splash.Interval, splash.RemoveDelay, FireCount);
             Active = false;
+            sensing = true;
         }
         if (value.Data.OnlyManualActiveSplash) {
             SkillMetadataMotionProperty? motion = value.Data.Motions.FirstOrDefault()?.MotionProperty;
@@ -200,14 +205,16 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                         .ToArray();
                     if (Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount).Any()) {
                         Active = true;
+                        // Its fires follow every Interval from the one that found the target.
+                        NextTick = tickCount;
                         goto activated;
                     }
                 }
             }
 
-            // Not reached yet: it keeps looking until its life ends (a snare, 93000002, has no interval), and a
-            // look that finds no one takes none of its fires.
-            NextTick = Field.FieldTick + Interval;
+            // Not reached yet: it looks again on the field's next update until its life ends, and a look that finds
+            // no one takes none of its fires.
+            NextTick = tickCount + 1;
             return;
         }
 
@@ -237,6 +244,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
             if (FireCount <= 0) {
                 NextTick = long.MaxValue;
             }
+        }
+
+        // A sensing region is removed once its fires are spent (in KMS2 and GMS2 packets 0.2 to 0.3 s after its
+        // last fire), not left until its life ends.
+        if (sensing && NextTick == long.MaxValue) {
+            endTick = Math.Min(endTick, tickCount);
         }
     }
 

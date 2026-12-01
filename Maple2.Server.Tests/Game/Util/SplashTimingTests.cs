@@ -25,9 +25,13 @@ public class SplashTimingTests {
     }
 
     [Test]
-    public void SensingSplashKeepsItsInterval() {
+    public void ASensingSplashLooksAtOnceForItsWholeLife() {
         Assert.That(SplashTiming.FirstFire(false, true, 10000, 0), Is.EqualTo(0));
-        Assert.That(SplashTiming.FirstFire(false, true, 0, 10000), Is.EqualTo(10000));
+        Assert.That(SplashTiming.FirstFire(false, true, 0, 10000), Is.EqualTo(0), "Ice Cream Time 10300193 fires at once");
+        Assert.That(SplashTiming.SensingLife(30000, 0, 0, 1), Is.EqualTo(30000), "a snare's 93000002");
+        Assert.That(SplashTiming.SensingLife(0, 20000, 0, -1), Is.EqualTo(20000), "Booby Trap 10600292");
+        Assert.That(SplashTiming.SensingLife(0, 500, 0, 30), Is.EqualTo(15000), "Mesla Coil 10600262");
+        Assert.That(SplashTiming.SensingLife(1500, 10000, 0, 1), Is.EqualTo(11500), "44110061");
     }
 
     [Test]
