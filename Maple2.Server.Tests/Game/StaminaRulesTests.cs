@@ -14,8 +14,8 @@ using Maple2.Server.Game.Util;
 namespace Maple2.Server.Tests.Game;
 
 // The player's stamina (EP) rules: a cast with an EP cost takes it when it is paid, the first refill comes one
-// StaminaRegenInterval (500 ms) after a use with no RecoveryEPWaitTick on top, full EP stays full, and a held state
-// skill pays its cost at entry and again each second (SkillCastRules.StateSkillTickMs).
+// StaminaRegenInterval (500 ms) after a use with no RecoveryEPWaitTick on top, and full EP stays full. A held state
+// skill's EP (entry and each second) is pinned through the handler in StateSkillCastTests.
 public class StaminaRulesTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int Interval = 500; // userStat ep_inv
@@ -98,30 +98,5 @@ public class StaminaRulesTests {
         player.ConsumeStamina(10);
         player.CheckRegen();
         Assert.That(regenStats.ContainsKey(BasicAttribute.Stamina), Is.True);
-    }
-
-    // A held state skill pays at entry (StateSkillHandler, SkillCastConsume) and again at each tick
-    // (FieldPlayer.UpdateStateSkill, SkillCastConsume), 1000 ms apart. The client's own check once a second takes
-    // nothing: it leaves the state when the EP shown is under the level's ep (StateMoveSkill, statemanager.cpp:794-801).
-    // So the first second of a 20 EP state costs 40 here: the entry charge and the first tick's.
-    [Test]
-    public void AHeldStateSkill_PaysAtEntryAndAtEachTick() {
-        SkillRecord state = Skill(20);
-        Assert.That(player.SkillCastConsume(state), Is.True);
-        Assert.That(stamina.Current, Is.EqualTo(100));
-        Assert.That(player.SkillCastConsume(state), Is.True);
-        Assert.That(stamina.Current, Is.EqualTo(80));
-    }
-
-    // Entering with 39 EP pays 20 and leaves 19: the first tick finds less than the level's ep and ends the state,
-    // where the client's check of the same 19 would end it too (it checks the EP the server reports, 19 < 20).
-    [Test]
-    public void AHeldStateSkillEnteredWithLessThanTwiceItsCost_EndsAtTheFirstTick() {
-        Set(120, 39);
-        SkillRecord state = Skill(20);
-        Assert.That(player.SkillCastConsume(state), Is.True);
-        Assert.That(stamina.Current, Is.EqualTo(19));
-        Assert.That(player.SkillCastConsume(state), Is.False);
-        Assert.That(stamina.Current, Is.EqualTo(19));
     }
 }

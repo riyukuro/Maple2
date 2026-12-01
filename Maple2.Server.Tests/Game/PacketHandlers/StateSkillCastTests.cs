@@ -202,4 +202,63 @@ public class StateSkillCastTests : TriggerTestBase {
             Assert.That(SkillCastRules.StateRefuses(ActorState.Glide, 0, ActorState.Glide, 0), Is.True);
         });
     }
+
+    // A held state skill pays its EP at entry (the handler's SkillCastConsume) and again every StateSkillTickMs while
+    // it is held (FieldPlayer's state skill tick). The client's own check once a second takes nothing; it leaves the
+    // state when the EP shown is under the level's ep (StateMoveSkill::FUN_1417df6a0, statemanager.cpp:782-793).
+    private Stat BeginEpState(long ep, long current) {
+        SkillMetadata skill = StateSkill(ActorState.Climb);
+        Begin(skill with {
+            Data = skill.Data with { Consume = skill.Data.Consume with { Stat = new Dictionary<BasicAttribute, long> { [BasicAttribute.Stamina] = ep } } },
+        });
+        Stat stamina = test.Session.Player.Stats.Values[BasicAttribute.Stamina];
+        (stamina.Total, stamina.Current) = (120, current);
+        test.Session.Player.State = ActorState.Climb;
+        // What a stamina use reads from the player: its field and its refill clock.
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, test.Session.Field);
+        typeof(FieldPlayer).GetField("regenClock", Any)!.SetValue(test.Session.Player, new RegenClock());
+        typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(test.Session.Player, Serilog.Log.Logger.ForContext<FieldPlayer>());
+        return stamina;
+    }
+
+    // The state tick of the player's field update at tick.
+    private void StateTick(long tick) {
+        MethodInfo update = typeof(FieldPlayer).GetMethods(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
+            .Single(method => method.Name.Contains("UpdateStateSkill"));
+        ParameterInfo[] parameters = update.GetParameters();
+        object closure = Activator.CreateInstance(parameters[0].ParameterType.GetElementType()!)!;
+        closure.GetType().GetField("tickCount")!.SetValue(closure, tick);
+        object[] args = [closure];
+        update.Invoke(test.Session.Player, args);
+    }
+
+    [Test]
+    public void AHeldEpState_PaysAtEntryAndEverySecond() {
+        Stat stamina = BeginEpState(ep: 20, current: 120);
+        long entry = test.Session.Field!.FieldTick;
+        Assert.That(Send(ActorState.Climb), Is.True);
+        Assert.That(stamina.Current, Is.EqualTo(100));
+        StateTick(entry + SkillCastRules.StateSkillTickMs - 1);
+        Assert.That(stamina.Current, Is.EqualTo(100));
+        StateTick(entry + SkillCastRules.StateSkillTickMs);
+        Assert.That(stamina.Current, Is.EqualTo(80));
+        StateTick(entry + 2 * SkillCastRules.StateSkillTickMs);
+        Assert.That(stamina.Current, Is.EqualTo(60));
+        Assert.That(test.Session.Player.ActiveSkills.StateSkill, Is.Not.Null);
+    }
+
+    // A tick that finds less than the level's ep ends the state, takes nothing and cancels the cast (the client's check
+    // of the same EP ends it too). No refill comes between the two here; on the field one +10 does (FORK.md).
+    [Test]
+    public void AHeldEpStateTickWithTooLittleEp_EndsTheStateAndTakesNothing() {
+        Stat stamina = BeginEpState(ep: 20, current: 39);
+        long entry = test.Session.Field!.FieldTick;
+        Assert.That(Send(ActorState.Climb), Is.True);
+        Assert.That(stamina.Current, Is.EqualTo(19));
+        test.TakeSent();
+        StateTick(entry + SkillCastRules.StateSkillTickMs);
+        Assert.That(stamina.Current, Is.EqualTo(19));
+        Assert.That(test.Session.Player.ActiveSkills.StateSkill, Is.Null);
+        Assert.That(test.TakeSentOps(), Does.Contain(SendOp.SkillCancel));
+    }
 }

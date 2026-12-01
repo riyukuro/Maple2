@@ -113,7 +113,7 @@ public class StatsResetTests {
 
     // A level up fills health and spirit only (Stats.EndReset). Stamina keeps its share of its total, so a player
     // at 70 / 120 EP stays at 70 after a level up. Whether KMS2 fills EP there is not known: the client has no reader of it
-    // and no capture of a level up shows an EP value (FORK.md, Level up: EP).
+    // and no retail record of a level up shows an EP value (FORK.md, Level up: EP).
     [Test]
     public void LevelUpLeavesStamina() {
         var stats = new Stats(new Dictionary<BasicAttribute, long> { { BasicAttribute.Health, 1 }, { BasicAttribute.Stamina, 120 } }, JobCode.Newbie);
