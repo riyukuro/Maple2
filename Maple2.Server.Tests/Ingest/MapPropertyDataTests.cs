@@ -102,7 +102,7 @@ public class MapPropertyDataTests {
                 Assert.That(maps.TryGetValue(id, out MapMetadata? map), Is.True, $"map {id} is ingested");
                 Assert.That(map!.Property.CubeSkillIntervalTime, Is.EqualTo(seconds), $"map {id} cubeSkillIntervalTime");
                 Assert.That(CubeSkillRules.Interval(map.Property.CubeSkillIntervalTime, global),
-                    Is.EqualTo(TimeSpan.FromSeconds(Math.Max(seconds, CubeSkillRules.MinIntervalSeconds))), $"map {id} cube skill interval");
+                    Is.EqualTo(TimeSpan.FromMilliseconds(Math.Round(Math.Max(seconds, CubeSkillRules.MinIntervalSeconds) * 1000d))), $"map {id} cube skill interval");
             }
         });
         int[] plain = rows.Keys.Where(id => rows[id].property.cubeSkillIntervalTime == 0 && maps.ContainsKey(id)).ToArray();

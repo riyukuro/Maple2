@@ -10,6 +10,7 @@ public static class CubeSkillRules {
         if (MathF.Abs(mapSeconds) < 1e-6f) {
             return global;
         }
-        return TimeSpan.FromSeconds(MathF.Max(mapSeconds, MinIntervalSeconds));
+        // Rounded to whole milliseconds: the field skill ticks in milliseconds, and 0.7f seconds is 699.99998 of them.
+        return TimeSpan.FromMilliseconds(Math.Round(MathF.Max(mapSeconds, MinIntervalSeconds) * 1000d));
     }
 }
