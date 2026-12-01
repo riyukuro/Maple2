@@ -13,8 +13,6 @@ namespace Maple2.Server.Tests.Game;
 // leaves the member out). A member who stands in a dungeon room is written with channel 0; the held record keeps
 // the real channel for login and world routing. An offline member stays offline.
 public class PartyRoomChannelTests {
-
-
     private static PartyMember Member(short channel, int dungeonId) => new() {
         PartyId = 5,
         Info = new PlayerInfo(new CharacterInfo(1001, 1, "Member", "", "", Gender.Male, Job.Newbie, 20), "", new AchievementInfo(), []) {
