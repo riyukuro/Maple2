@@ -336,10 +336,12 @@ public class BattleState {
         if (target == keptPastNode) {
             Vector3 offset = target.Position - actor.Position;
             return IsInRange(offset.LengthSquared(), offset.Z - NpcGround.Depth, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius,
-                actor.Value.Metadata.Distance.SightHeightUp, -actor.Value.Metadata.Distance.SightHeightDown);
+                actor.Value.Metadata.Distance.LastSightHeightUp, -actor.Value.Metadata.Distance.LastSightHeightDown);
         }
 
-        return ShouldTargetActor(target, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius, actor.Value.Metadata.Distance.SightHeightUp, actor.Value.Metadata.Distance.SightHeightDown);
+        // A target taken is kept inside the last-sight window: its radius and its own heights up and down
+        // (distance@customLastSightHeightUp/Down, else the constants), not the sight heights it was found with.
+        return ShouldTargetActor(target, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius, actor.Value.Metadata.Distance.LastSightHeightUp, actor.Value.Metadata.Distance.LastSightHeightDown);
     }
 
     private int GetTargetType() {
