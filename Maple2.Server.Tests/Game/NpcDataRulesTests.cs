@@ -390,7 +390,7 @@ public class NpcDataRulesTests : TriggerTestBase {
         return stat.Current;
     }
 
-    // An npc with the always_full_hp tag (the training dummies) keeps its full health under hits and dot ticks; the
+    // An npc with the always_full_hp tag (training dummies, the Archeon cannons, a raid boss) keeps its full health under hits and dot ticks; the
     // damage still counts as its dealer's. An npc without the tag loses it.
     [Test]
     public void AlwaysFullHp_KeepsItsHealth() {
