@@ -38,7 +38,7 @@ public class DelayedUpdateDataTests {
     // The held buff of a cancelled category: an id no effect has.
     private const int CategoryBuff = 999_000_000;
 
-    private sealed record Row(int Id, short Level, int Delay, AdditionalEffectMetadataUpdate Update, AdditionalEffectMetadataModifyOverlapCount[] Overlap);
+    private sealed record Row(int Id, short Level, int Delay, int Duration, int Interval, AdditionalEffectMetadataUpdate Update, AdditionalEffectMetadataModifyOverlapCount[] Overlap);
 
     private static List<Row> Rows() {
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
@@ -67,7 +67,7 @@ public class DelayedUpdateDataTests {
                 if (mapped.Cancel == null && overlap.Length == 0) {
                     continue;
                 }
-                rows.Add(new Row(id, data.BasicProperty.level, data.BasicProperty.delayTick, mapped, overlap));
+                rows.Add(new Row(id, data.BasicProperty.level, data.BasicProperty.delayTick, data.BasicProperty.durationTick, data.BasicProperty.intervalTick, mapped, overlap));
             }
         }
         return rows;
@@ -112,14 +112,16 @@ public class DelayedUpdateDataTests {
                 Know(BuffAttributeTests.Effect(id, held with { Category = category }) with { Dot = new AdditionalEffectMetadataDot(null, null) });
                 buffs.AddBuff(player, player, id, 1, Start, stacks: Stacks);
             }
-            AdditionalEffectMetadata effect = BuffAttributeTests.Effect(row.Id, DisabledBuffTests.Property with { DurationTick = row.Delay + 1000, DelayTick = row.Delay }) with {
+            // The level's own duration and interval: 17 KR levels last shorter than their delay (Taunting Feint's 11000284:
+            // 1000 ms, delay 1600) and are held until their first proc, at the delay.
+            AdditionalEffectMetadata effect = BuffAttributeTests.Effect(row.Id, DisabledBuffTests.Property with { DurationTick = row.Duration, IntervalTick = row.Interval, DelayTick = row.Delay }) with {
                 Level = 1,
                 Dot = new AdditionalEffectMetadataDot(null, null),
                 Update = row.Update with { ImmuneIds = [], ImmuneCategories = [], ResetCooldown = [], Duration = [], RemoveRecharge = null },
                 ModifyOverlapCount = row.Overlap,
             };
             Know(effect);
-            string name = $"{row.Id} level {row.Level} (delay {row.Delay})";
+            string name = $"{row.Id} level {row.Level} (delay {row.Delay}, duration {row.Duration}, interval {row.Interval})";
             if (targets.Count == 0) {
                 continue;
             }
