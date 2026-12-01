@@ -17,8 +17,9 @@ namespace Maple2.Server.Tests.Ingest;
 
 // Every item the ingest maps from the data pack (with the played client's itemdata when MS2_PLAYED_CLIENT_XML names
 // one) keeps its life termTag (ItemPeriod::Load, commonfiles/itemdatastruct.cpp:811) as its own item file (or the
-// played client's row for an item the pack lacks) gives it. Needs MS2_DATA_FOLDER (the data pack's folder, with
-// Xml.m2d): the test calls Assert.Ignore without it, so CI runs none of it.
+// played client's row for an item the pack lacks) gives it, and the end of the server pack's TermTag term of that name
+// (ItemMetadataLife.TermEnd). Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d and Server.m2d): the test
+// calls Assert.Ignore without it, so CI runs none of it.
 [NonParallelizable]
 public class ItemTermTagIngestDataTests {
     // Any environment's life termTag of an item element.
@@ -29,10 +30,11 @@ public class ItemTermTagIngestDataTests {
     [Test]
     public void EveryItem_KeepsItsTermTag() {
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
-        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
-            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d")) || !System.IO.File.Exists(Path.Combine(root, "Server.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d and Server.m2d");
         }
         using var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        using var server = new M2dReader(Path.Combine(root!, "Server.m2d"));
         string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
         M2dReader? played = !string.IsNullOrEmpty(playedPath) && System.IO.File.Exists(playedPath) ? new M2dReader(playedPath) : null;
         Dictionary<string, int> features = FeatureLocaleFilter.Features;
@@ -70,26 +72,33 @@ public class ItemTermTagIngestDataTests {
                     : string.Empty;
             }
 
-            var items = new ItemMapper(reader, "en", false, played);
+            var items = new ItemMapper(reader, "en", false, played, serverReader: server);
             items.Process();
+            // The term's end each item keeps, from the server pack's TermTag table (the one the servers load).
+            TermTagTable terms = ServerTableMapper.ReadTermTag(server);
             var wrong = new List<string>();
-            int checkedRows = 0, withTag = 0;
+            int checkedRows = 0, withTag = 0, withEnd = 0;
             foreach (ItemMetadata item in items.Results) {
                 if (!raw.TryGetValue(item.Id, out string? expected)) {
                     continue;
                 }
                 checkedRows++;
                 withTag += expected.Length > 0 ? 1 : 0;
+                withEnd += item.Life.TermEnd > 0 ? 1 : 0;
                 if (item.Life.TermTag != expected) {
                     wrong.Add($"{item.Id}: '{item.Life.TermTag}', xml '{expected}'");
                 }
+                if (item.Life.TermEnd != ItemTermTags.End(terms, expected)) {
+                    wrong.Add($"{item.Id}: term end {item.Life.TermEnd}, table {ItemTermTags.End(terms, expected)}");
+                }
             }
             TestContext.Progress.WriteLine($"items {items.Results.Count()}, checked {checkedRows}, with a termTag {withTag}: "
-                + string.Join(", ", items.Results.Where(item => item.Life.TermTag.Length > 0).Select(item => $"{item.Id} {item.Life.TermTag}")));
+                + string.Join(", ", items.Results.Where(item => item.Life.TermTag.Length > 0).Select(item => $"{item.Id} {item.Life.TermTag} (ends {item.Life.TermEnd})")));
             Assert.Multiple(() => {
                 Assert.That(checkedRows, Is.GreaterThan(0));
                 if (played != null) {
                     Assert.That(withTag, Is.GreaterThan(0), "no item of the played client has a termTag");
+                    Assert.That(withEnd, Is.GreaterThan(0), "no item of a termTag found its term in the server pack's TermTag table");
                 }
                 Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(20)));
             });

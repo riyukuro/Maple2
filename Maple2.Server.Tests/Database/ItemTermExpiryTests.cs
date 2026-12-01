@@ -1,8 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
-using Maple2.Server.Game.Manager.Items;
+using Maple2.File.Ingest.Utils;
 using Maple2.Server.Tests.Game;
 
 namespace Maple2.Server.Tests.Database;
@@ -15,8 +15,9 @@ public class ItemTermExpiryTests {
     private const string Term = "202203_EventCoin";
     private const long Week = 7 * 24 * 3600;
 
-    private static ItemMetadata Metadata(string termTag, long duration = 0) =>
-        TestGameSession.Metadata(Coin) with { Life = new ItemMetadataLife(duration, 0, TermTag: termTag) };
+    // The item data's row as the ingest gives it: the term's name and the end of the data's term of that name.
+    private static ItemMetadata Metadata(string termTag, long termEnd, long duration = 0) =>
+        TestGameSession.Metadata(Coin) with { Life = new ItemMetadataLife(duration, 0, TermTag: termTag, TermEnd: termEnd) };
 
     [Test]
     public void TermExpiry_IsTheTermsEndWhileAhead() {
@@ -34,47 +35,51 @@ public class ItemTermExpiryTests {
     public void MadeExpiry_TakesTheTermLast() {
         const long now = 1700000000;
         Assert.Multiple(() => {
-            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, 0, TermTag: Term), now, termEnd: now + 60), Is.EqualTo(now + 60));
-            Assert.That(Item.MadeExpiry(new ItemMetadataLife(Week, 0, TermTag: Term), now, termEnd: now + 60), Is.EqualTo(now + Week));
-            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, now + 10, TermTag: Term), now, termEnd: now + 60), Is.EqualTo(now + 10));
-            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, 0, 2, 1, Term), now, TimeZoneInfo.Utc, now + 60),
+            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, 0, TermTag: Term, TermEnd: now + 60), now), Is.EqualTo(now + 60));
+            Assert.That(Item.MadeExpiry(new ItemMetadataLife(Week, 0, TermTag: Term, TermEnd: now + 60), now), Is.EqualTo(now + Week));
+            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, now + 10, TermTag: Term, TermEnd: now + 60), now), Is.EqualTo(now + 10));
+            Assert.That(Item.MadeExpiry(new ItemMetadataLife(0, 0, 2, 1, Term, now + 60), now, TimeZoneInfo.Utc),
                 Is.EqualTo(Item.CalendarExpiry(2, 1, now, TimeZoneInfo.Utc)));
         });
     }
 
-    // The item as ItemDropManager.Create makes it: new, then its term's expiry from the TermTag table.
-    private static Item? Made(ItemMetadata metadata, params TermTagTable.Entry[] terms) {
-        var entries = new Dictionary<int, TermTagTable.Entry>();
-        foreach (TermTagTable.Entry entry in terms) {
-            entries[entry.Id] = entry;
-        }
-        var item = new Item(metadata);
-        ItemDropManager.SetTermExpiry(item, new TermTagTable(entries), DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        return item;
-    }
-
+    // The item as every path makes it new: the constructor gives it its expiry (ItemCreationPathTests walks the paths).
     [Test]
     public void MadeItemOfARunningTerm_ExpiresAtTheTermsEnd() {
         long end = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
-        Item? item = Made(Metadata(Term), new TermTagTable.Entry(200, Term, 1000, end), new TermTagTable.Entry(198, "202202_EventCoin", 1000, end + 60));
-        Assert.That(item?.ExpiryTime, Is.EqualTo(end));
+        Assert.Multiple(() => {
+            Assert.That(new Item(Metadata(Term, end)).ExpiryTime, Is.EqualTo(end));
+            Assert.That(new Item(Metadata(Term, end), 4, 10).ExpiryTime, Is.EqualTo(end));
+        });
     }
 
     [Test]
     public void MadeItemOfAnEndedOrMissingTerm_HasNoExpiry() {
         Assert.Multiple(() => {
-            Assert.That(Made(Metadata(Term), new TermTagTable.Entry(200, Term, 1000, 2000))?.ExpiryTime, Is.EqualTo(0));
-            Assert.That(Made(Metadata(Term))?.ExpiryTime, Is.EqualTo(0));
-            // The client's term map is keyed by the exact name.
-            long end = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
-            Assert.That(Made(Metadata(Term), new TermTagTable.Entry(200, Term.ToLowerInvariant(), 1000, end))?.ExpiryTime, Is.EqualTo(0));
+            Assert.That(new Item(Metadata(Term, 2000)).ExpiryTime, Is.EqualTo(0), "a term already ended");
+            Assert.That(new Item(Metadata(Term, 0)).ExpiryTime, Is.EqualTo(0), "no term of that name");
         });
     }
 
     [Test]
     public void MadeItemWithAUsePeriod_KeepsIt() {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        Item? item = Made(Metadata(Term, Week), new TermTagTable.Entry(200, Term, 1000, now + 3600));
-        Assert.That(item?.ExpiryTime, Is.InRange(now + Week, now + Week + 60));
+        Item item = new Item(Metadata(Term, now + 3600, Week));
+        Assert.That(item.ExpiryTime, Is.InRange(now + Week, now + Week + 60));
+    }
+
+    // The ingest's lookup of a term's end (ItemMetadataLife.TermEnd): the exact name, as the client's term map keys it.
+    [Test]
+    public void TermEnd_IsTheTermOfThatExactName() {
+        var terms = new TermTagTable(new Dictionary<int, TermTagTable.Entry> {
+            [198] = new(198, "202202_EventCoin", 1000, 5000),
+            [200] = new(200, Term, 1000, 6000),
+        });
+        Assert.Multiple(() => {
+            Assert.That(ItemTermTags.End(terms, Term), Is.EqualTo(6000));
+            Assert.That(ItemTermTags.End(terms, Term.ToLowerInvariant()), Is.EqualTo(0));
+            Assert.That(ItemTermTags.End(terms, "203001_None"), Is.EqualTo(0));
+            Assert.That(ItemTermTags.End(terms, ""), Is.EqualTo(0));
+        });
     }
 }

@@ -3786,14 +3786,19 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     }
 
     private TermTagTable ParseTermTag() {
-        Maple2.File.IO.Crypto.Common.PackFileEntry? entry = xmlReader.Files.FirstOrDefault(file =>
-            file.Name.Equals("table/Server/TermTag.xml", StringComparison.OrdinalIgnoreCase));
-        if (entry == null) {
-            return new TermTagTable(new Dictionary<int, TermTagTable.Entry>());
-        }
-        TermTagTable table = MapTermTag(xmlReader.GetXmlDocument(entry), ClientListedRows.Available);
+        TermTagTable table = ReadTermTag(xmlReader);
         Console.WriteLine($"TermTag: {table.Entries.Count} terms");
         return table;
+    }
+
+    // The server pack's TermTag table (Server.m2d table/Server/TermTag.xml); no terms without the file. The item
+    // ingest reads it too, for the end of an item's term (ItemMetadataLife.TermEnd).
+    public static TermTagTable ReadTermTag(M2dReader serverReader) {
+        Maple2.File.IO.Crypto.Common.PackFileEntry? entry = serverReader.Files.FirstOrDefault(file =>
+            file.Name.Equals("table/Server/TermTag.xml", StringComparison.OrdinalIgnoreCase));
+        return entry == null
+            ? new TermTagTable(new Dictionary<int, TermTagTable.Entry>())
+            : MapTermTag(serverReader.GetXmlDocument(entry), ClientListedRows.Available);
     }
 
     // KST: the KMS2 term load (0x137) sends startDate "2022-03-17-08-00" as 1647471600, 08:00 at UTC+9.

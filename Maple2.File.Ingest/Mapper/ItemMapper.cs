@@ -18,6 +18,7 @@ namespace Maple2.File.Ingest.Mapper;
 public class ItemMapper : TypeMapper<ItemMetadata> {
     private readonly ItemParser parser;
     private readonly M2dReader xmlReader;
+    private readonly M2dReader? serverReader;
     private readonly TableParser tableParser;
     private readonly bool newXml;
     private readonly M2dReader? playedReader;
@@ -27,9 +28,12 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
 
     public static Dictionary<int, ItemMetadata> ItemMetadataById { get; } = new();
 
-    public ItemMapper(M2dReader xmlReader, string language, bool newXml, M2dReader? playedReader = null, IReadOnlySet<int>? globalBoxes = null) {
+    // serverReader: the server pack (Server.m2d), for the TermTag table's term ends; none without it.
+    public ItemMapper(M2dReader xmlReader, string language, bool newXml, M2dReader? playedReader = null, IReadOnlySet<int>? globalBoxes = null,
+                      M2dReader? serverReader = null) {
         parser = new ItemParser(xmlReader, language);
         this.xmlReader = xmlReader;
+        this.serverReader = serverReader;
         tableParser = PackTables.NewParser(xmlReader, language);
         this.newXml = newXml;
         this.playedReader = playedReader;
@@ -96,6 +100,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         HashSet<int> packIds = [];
         // The terms the pack's items last to (life termTag), which ItemData lacks.
         Dictionary<int, string> packTermTags = ItemTermTags.Pack(xmlReader, available);
+        // The terms' ends, from the server pack's TermTag table (the one the servers load).
+        TermTagTable terms = serverReader != null ? ServerTableMapper.ReadTermTag(serverReader) : new TermTagTable(new Dictionary<int, TermTagTable.Entry>());
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
             ItemMetadata itemMetadata = Build(id, name, data, false, packTermTags.GetValueOrDefault(id, string.Empty));
@@ -344,7 +350,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                     ExpirationTimestamp: expirationTimestamp,
                     ExpirationType: data.life.expirationType is 1 or 2 ? data.life.expirationType : 0,
                     WeeksMonths: data.life.expirationType is 1 or 2 ? data.life.numberOfWeeksMonths : 0,
-                    TermTag: termTag
+                    TermTag: termTag,
+                    TermEnd: ItemTermTags.End(terms, termTag)
                 ),
                 Property: new ItemMetadataProperty(
                     IsSkin: data.property.skin,

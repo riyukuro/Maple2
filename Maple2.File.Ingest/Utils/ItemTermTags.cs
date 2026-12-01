@@ -2,6 +2,7 @@
 using M2dXmlGenerator;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
+using Maple2.Model.Metadata;
 
 namespace Maple2.File.Ingest.Utils;
 
@@ -11,6 +12,12 @@ namespace Maple2.File.Ingest.Utils;
 // environment.
 public static class ItemTermTags {
     public static string Read(XmlElement? environment) => environment?["life"]?.GetAttribute("termTag") ?? string.Empty;
+
+    // The end of the TermTag table's term of this name, matched by the exact name as the client's term map keys it
+    // (TermTagState.Find); 0 for no name or no term of that name. The item keeps it (ItemMetadataLife.TermEnd), so
+    // every item made new takes it (Item.MadeExpiry).
+    public static long End(TermTagTable terms, string name) =>
+        name.Length == 0 ? 0 : terms.Entries.Values.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.Ordinal))?.End ?? 0;
 
     // The pack's items of a term, by id. Only files that name a termTag are parsed.
     public static Dictionary<int, string> Pack(M2dReader reader, Func<XmlElement, bool> available) {
