@@ -316,7 +316,8 @@ public static partial class PlayedClientSkills {
             Direction: direction == 3 ? null : direction,
             AttackMethodType: Number(attack, "attackMethodType"),
             SplashActiveSkillIds: splashActive.Length > 0 ? splashActive : null,
-            UnrideOnHit: Number(attack, "unrideOnHit"));
+            UnrideOnHit: Number(attack, "unrideOnHit"),
+            KeepObjectWeaponOnHit: Number(attack, "releaseObjectWeaponOnHit", 1) == 0);
     }
 
     // Unk_RangeProperty::LoadElement (unit_1408001f0_skillrangeandtarget.cpp:150): the shape, the target properties,

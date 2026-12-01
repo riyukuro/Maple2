@@ -127,4 +127,15 @@ public class SkillRuleDataTests {
                 .SelectMany(motion => motion.Attacks).Count(attack => attack.Damage.DamageEventDisable), Is.GreaterThan(0));
         });
     }
+
+    // releaseObjectWeaponOnHit (skillattackdata.cpp:587, 1 when not given; HitRuleTests): every attack row with 0 keeps
+    // the target's object weapon, every other row lets it go.
+    [Test]
+    public void EveryReleaseObjectWeaponOnHitRow_IsStored() {
+        var values = PackAttacks().GroupBy(row => row.Pack.releaseObjectWeaponOnHit).ToDictionary(group => group.Key, group => group.Count());
+        TestContext.Out.WriteLine("attack rows by releaseObjectWeaponOnHit: " + string.Join(", ", values.OrderBy(value => value.Key).Select(value => $"{value.Key}: {value.Value}")));
+        Assert.That(values.Keys, Does.Contain(0).And.Contain(1));
+        List<string> failures = Mismatches(attack => attack.releaseObjectWeaponOnHit == 0, attack => attack.KeepObjectWeaponOnHit, out int rows);
+        Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
+    }
 }

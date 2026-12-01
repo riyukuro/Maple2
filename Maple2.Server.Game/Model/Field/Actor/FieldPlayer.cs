@@ -649,6 +649,13 @@ public class FieldPlayer : Actor<Player> {
                 Stats.Values[BasicAttribute.Health].Current < healthBefore)) {
             Session.Ride.Dismount(RideOffType.UnRideSkill);
         }
+        // A hit that takes health makes the player let go of the object weapon it holds, unless the attack keeps it
+        // (releaseObjectWeaponOnHit 0, as on most npc attacks). The client drops it only on its own states (death, a
+        // mount, a glide), so the drop goes to the field as the drop request's answer does.
+        if (Session.HeldLiftup != null && !attack.KeepObjectWeaponOnHit && Stats.Values[BasicAttribute.Health].Current < healthBefore) {
+            Session.HeldLiftup = null;
+            Field.Broadcast(CubePacket.LiftupDrop(this));
+        }
         if (Stats.Values[BasicAttribute.Health].Current != healthBefore) {
             // The health a hit takes goes to the world like any other health change, so the party frames of
             // members in other fields follow it (only heals, regen and non-skill damage were sent). Hits in a

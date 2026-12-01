@@ -9,6 +9,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -18,10 +19,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
 
-// damageEventDisable (SkillDamage::Load, skillattackdata.cpp:290; the client never reads it): a hit that carries it
-// fires none of the hit events. Shaped on the Thief's 10700301, whose OnOwnerAttackHit proc casts 10700302, a hit
-// that carries it: without it, the proc's own hit would fire the proc again.
-public class DamageEventDisableTests {
+// What an attack's flags make a hit on a player do; the client loads both and never reads them.
+// damageEventDisable (SkillDamage::Load, skillattackdata.cpp:290): a hit that carries it fires none of the hit events.
+// Shaped on the Thief's 10700301, whose OnOwnerAttackHit proc casts 10700302, a hit that carries it: without it, the
+// proc's own hit would fire the proc again.
+// releaseObjectWeaponOnHit (skillattackdata.cpp:587, 1 when not given): a hit makes its target let go of the object
+// weapon it holds unless the attack gives 0.
+public class HitRuleTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int OwnerProc = 10700301, OwnerProcBuff = 10700399, AttackedProc = 10500281, AttackedProcBuff = 10500282;
 
@@ -81,14 +85,15 @@ public class DamageEventDisableTests {
         buffs.GetOrAdd(metadata.Id, _ => []).Add(buff);
     }
 
-    // A normal hit of 10 from the attacker, with or without damageEventDisable.
-    private void Hit(bool eventDisable) {
+    // A normal hit of 10 from the attacker, with or without damageEventDisable and releaseObjectWeaponOnHit 0.
+    private void Hit(bool eventDisable, bool keepObjectWeapon = false) {
         var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
         var skill = new SkillMetadata(10700302, 1, null, property, null!, null!);
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
             CompulsionTypes = [],
             Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: true, Value: 10,
                 DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null, DamageEventDisable: eventDisable),
+            KeepObjectWeaponOnHit = keepObjectWeapon,
         };
         var record = new DamageRecord(skill, attack) { SkillId = 10700302 };
         Player.ApplyDamage(Attacker, record, attack);
@@ -111,6 +116,32 @@ public class DamageEventDisableTests {
             Assert.That(Player.Buffs.EnumerateBuffs(OwnerProcBuff), Is.Empty, "OnOwnerAttackHit");
             Assert.That(Player.Buffs.EnumerateBuffs(AttackedProcBuff), Is.Empty, "OnAttacked");
             Assert.That(Player.Stats.Values[BasicAttribute.Health].Current, Is.EqualTo(10000 - 10), "the damage still lands");
+        });
+    }
+
+    private void HoldObjectWeapon() {
+        var weapon = (ObjectWeapon) RuntimeHelpers.GetUninitializedObject(typeof(ObjectWeapon));
+        test.Session.HeldLiftup = new LiftupWeapon(weapon, 0, 0, 1);
+        test.TakeSent();
+    }
+
+    [Test]
+    public void AHit_LetsGoOfTheHeldObjectWeapon() {
+        HoldObjectWeapon();
+        Hit(eventDisable: false);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.HeldLiftup, Is.Null);
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.ResponseCube), "the drop goes to the field");
+        });
+    }
+
+    [Test]
+    public void AHitWithReleaseObjectWeaponOnHit0_KeepsTheHeldObjectWeapon() {
+        HoldObjectWeapon();
+        Hit(eventDisable: false, keepObjectWeapon: true);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.HeldLiftup, Is.Not.Null);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.ResponseCube));
         });
     }
 }

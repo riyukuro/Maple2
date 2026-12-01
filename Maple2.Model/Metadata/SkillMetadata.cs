@@ -181,7 +181,12 @@ public record SkillMetadataAttack(
     // unrideOnHit (SkillAttackData +0x7c, skillattackdata.cpp:586; the client only reads it, the server decides): the
     // mounts a hit of this attack knocks its target off, read as bits of the ride type (1 a mount item, 2 a battle
     // mount, 4 an object mount; RideShare.DismountsOnHit). KR: 1 on most attacks, 5 on 204 player attacks, 2 on 2.
-    int UnrideOnHit = 0);
+    int UnrideOnHit = 0,
+    // releaseObjectWeaponOnHit (SkillAttackData +0x80, skillattackdata.cpp:587; 1 when not given, :502; the client
+    // only loads it, the server decides): a hit of an attack with 0 leaves its target the object weapon it holds, any
+    // other value makes it let go (FieldPlayer.ApplyDamage). Stored as its opposite so that the default is false. KR:
+    // 0 on 4633 attack rows, most of them npc attacks.
+    bool KeepObjectWeaponOnHit = false);
 
 public record SkillMetadataPet(
     int TamingGroup,

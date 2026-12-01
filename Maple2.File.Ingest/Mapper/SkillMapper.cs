@@ -700,7 +700,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             Direction: directions.Get(id, level, motionIndex, packIndex),
             AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType),
             SplashActiveSkillIds: SplashActive(id, level, motionIndex, attackIndex, attack.point),
-            UnrideOnHit: Unride(id, level, motionIndex, attackIndex, attack.point)
+            UnrideOnHit: Unride(id, level, motionIndex, attackIndex, attack.point),
+            KeepObjectWeaponOnHit: attack.releaseObjectWeaponOnHit == 0
         );
     }
 
