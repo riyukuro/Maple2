@@ -50,7 +50,8 @@ public class SkillBookLearnTests {
     private Item[] StartWith(int amount, params ItemMetadata[] items) {
         test = new TestGameSession();
         Item[] stored = items.Select(item => test.Store(item, amount)).ToArray();
-        session = test.Start();
+        test.Start();
+        session = test.Session;
         session.Player.Value.Character.Level = 10;
         ProgressionOrderTests.LoadConfig(test, session);
         test.SetTable(new JobTable(new Dictionary<JobCode, JobTable.Entry> {
@@ -166,6 +167,22 @@ public class SkillBookLearnTests {
         }
         using (GameStorage.Request db = test.Storage.Context()) {
             Assert.That(db.LoadCharacterConfig(test.CharacterId).Item15?.ExtraSkills, Is.EqualTo(new Dictionary<int, short> { [BookSkill] = 1 }));
+        }
+    }
+
+    // A row stored before the column held anything (a character made before the migration, or never taught a book):
+    // the column is null and loads as no extra skills, and the book made from it writes none.
+    [Test]
+    public void ARowWithNoExtraSkillsLoadsNone() {
+        Start();
+        using (var context = new Maple2.Database.Context.Ms2Context(test.Options)) {
+            Assert.That(context.CharacterConfig.AsNoTracking().Single(config => config.CharacterId == test.CharacterId).ExtraSkills, Is.Null);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            SkillBook? book = db.LoadCharacterConfig(test.CharacterId).Item15;
+            Assert.That(book?.ExtraSkills, Is.Empty);
+            var manager = new SkillManager(session, book!);
+            Assert.That(manager.SkillInfo.HasExtraSkill(BookSkill), Is.False);
         }
     }
 
