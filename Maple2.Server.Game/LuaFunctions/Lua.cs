@@ -78,7 +78,12 @@ public static class Lua {
         return (float) result;
     }
 
+    // An npc's crit rate. A resistance of 0 or less counts as 1, as in the player's rate: 0 gave NaN (no crit rate)
+    // or the 0.5 cap from a division by 0, and a negative one a rate below 0.
     public static float CalcNpcCritRate(float luk, float critRate, float critResistance) {
+        if (critResistance <= 0) {
+            critResistance = 1;
+        }
         float result = critRate * 5.3f;
         result /= critResistance * 2;
         result *= CorrectCritical;
