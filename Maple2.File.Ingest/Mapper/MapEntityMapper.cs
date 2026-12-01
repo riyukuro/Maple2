@@ -89,7 +89,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                 case IPortal portal:
                     if (!FeatureEnabled(portal.feature) || !HasLocale(portal.locale)) continue;
                     yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
-                        Block = new Portal(portal.PortalID, portal.TargetFieldSN, portal.TargetPortalID, (PortalType) portal.PortalType, (PortalActionType) portal.ActionType, portal.Position, portal.Rotation, portal.PortalDimension, portal.frontOffset, portal.RandomDestRadius, portal.IsVisible, portal.MinimapIconVisible, portal.PortalEnable, portal.PortalOffset),
+                        Block = MapPortal(portal),
                     };
                     continue;
                 case ISpawnPoint spawn:
@@ -290,6 +290,12 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
     // barricade fight the script waits on, and 02000294_bf 3002/3009/3013). A plain point spawns at field create,
     // and the plain points at 0 are switched-off copies (02000487_bf lists 11003988 on a second point that is on), so
     // they stay out.
+    // The portal block of an xblock portal, with its own quest mask (MaskQuestID and MaskQuestState) as the xblock
+    // gives it (CPortal::FUN_14169b650, portal.cpp:158-171).
+    public static Portal MapPortal(IPortal portal) {
+        return new Portal(portal.PortalID, portal.TargetFieldSN, portal.TargetPortalID, (PortalType) portal.PortalType, (PortalActionType) portal.ActionType, portal.Position, portal.Rotation, portal.PortalDimension, portal.frontOffset, portal.RandomDestRadius, portal.IsVisible, portal.MinimapIconVisible, portal.PortalEnable, portal.PortalOffset, portal.MaskQuestID ?? string.Empty, portal.MaskQuestState ?? string.Empty);
+    }
+
     public static bool KeepsNpcSpawn(bool eventPoint, uint npcCount, int listCount) {
         return listCount > 0 && (npcCount > 0 || eventPoint);
     }

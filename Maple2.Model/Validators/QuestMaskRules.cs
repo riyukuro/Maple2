@@ -91,4 +91,43 @@ public static class QuestMaskRules {
             }
         }
     }
+
+    // A portal's own quest mask (the xblock's MaskQuestID and MaskQuestState) as ParseQuestMask reads it
+    // (commonfiles/questmasktable.cpp:167): both split on '|' (a count mismatch gives no range), each pair on ','
+    // (FUN_140764760, :144: a count mismatch skips that range); the ids are the start and end quest, the states their
+    // modes. A value that is not a number reads 0. The mask's Enable is QuestMask's default 1.
+    public static QuestMaskNpcTable.Mask ParsePortalMask(string questIds, string questStates) {
+        string[] ids = questIds.Split('|');
+        string[] states = questStates.Split('|');
+        var ranges = new List<QuestMaskNpcTable.Range>();
+        if (ids.Length == states.Length) {
+            for (int i = 0; i < ids.Length; i++) {
+                int[] quest = Ints(ids[i]);
+                int[] mode = Ints(states[i]);
+                if (quest.Length != mode.Length) {
+                    continue;
+                }
+                ranges.Add(new QuestMaskNpcTable.Range(quest.ElementAtOrDefault(0), mode.ElementAtOrDefault(0),
+                    quest.ElementAtOrDefault(1), mode.ElementAtOrDefault(1)));
+            }
+        }
+        return new QuestMaskNpcTable.Mask(true, ranges);
+
+        static int[] Ints(string value) => value.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => int.TryParse(part.Trim(), out int number) ? number : 0)
+            .ToArray();
+    }
+
+    // Whether the player's client lets the player use this portal. A portal with a valid own quest mask
+    // (CQuestMaskTable::HasPortalMask, commonfiles/questmasktable.cpp:254) is shown and usable exactly while the mask
+    // passes: CPortal::FUN_14169d0e0 (client/ms2/portal.cpp:477) sets its shown and enable flags from CheckPortal
+    // (questmasktable.cpp:294) when the portal is added (worldservice_1.cpp:9111) and again for every portal of the
+    // field (:7106), whatever the portal's own Visible and Enable, and the action key and the mouse pick take only an
+    // enabled portal (actionkeyobject.cpp:887, mouseinteract.cpp:406). Any other portal: its enable flag.
+    // Chosen here: table/questmaskportal.xml, CheckPortal's second mask, is not ingested; no portal with its own mask
+    // has a row there in the KR or NA data.
+    public static bool PortalOpen(Portal portal, bool enabled, Func<int, (QuestState? State, bool ConditionsMet)> quest) {
+        QuestMaskNpcTable.Mask mask = ParsePortalMask(portal.MaskQuestId, portal.MaskQuestState);
+        return Valid(mask) ? Visible(mask, quest) : enabled;
+    }
 }

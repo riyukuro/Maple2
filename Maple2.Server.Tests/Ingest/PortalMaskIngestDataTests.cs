@@ -1,0 +1,72 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Xml;
+using Maple2.File.Flat.maplestory2library;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.IO;
+using Maple2.File.IO.Crypto.Common;
+using Maple2.File.Parser.Flat;
+using Maple2.File.Parser.MapXBlock;
+using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// Every portal of every xblock of the data (MS2Portal and MS2TriggerPortal entities) keeps the entity's own
+// MaskQuestID and MaskQuestState as the xblock gives them (CPortal::FUN_14169b650, portal.cpp:158-171) through the
+// ingest's MapEntityMapper.MapPortal. Needs MS2_DATA_FOLDER (the client's Data folder, with Resource/Exported.m2d):
+// the test calls Assert.Ignore without it, so CI runs none of it.
+[NonParallelizable]
+public class PortalMaskIngestDataTests {
+    private sealed record Raw(string? Ids, string? States);
+
+    [Test]
+    public void EveryPortal_KeepsItsQuestMask() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Resource/Exported.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder");
+        }
+        using var exported = new M2dReader(Path.Combine(root!, "Resource/Exported.m2d"));
+
+        // The raw values: the entity's own MaskQuestID and MaskQuestState properties, by xblock and entity id.
+        var raw = new Dictionary<(string, string), Raw>();
+        foreach (PackFileEntry file in exported.Files.Where(file => file.Name.StartsWith("xblock/", StringComparison.OrdinalIgnoreCase))) {
+            string xblock = Path.GetFileNameWithoutExtension(file.Name).ToLowerInvariant();
+            foreach (XmlElement entity in exported.GetXmlDocument(file).SelectNodes("//entity")?.OfType<XmlElement>() ?? []) {
+                string? Value(string name) => (entity.SelectSingleNode($"property[@name='{name}']/set") as XmlElement)?.GetAttribute("value");
+                string? ids = Value("MaskQuestID");
+                string? states = Value("MaskQuestState");
+                if (ids != null || states != null) {
+                    raw[(xblock, entity.GetAttribute("id").ToLowerInvariant())] = new Raw(ids, states);
+                }
+            }
+        }
+
+        List<(string XBlock, string EntityId, Portal Mapped)> portals = new XBlockParser(exported, new FlatTypeIndex(exported)).Parallel()
+            .SelectMany(map => map.entities.OfType<IPortal>()
+                .Select(portal => (map.xblock.ToLowerInvariant(), portal.EntityId.ToLowerInvariant(), MapEntityMapper.MapPortal(portal)))
+                .ToList())
+            .ToList();
+
+        var wrong = new List<string>();
+        int masked = 0, valid = 0;
+        foreach ((string xblock, string entityId, Portal mapped) in portals) {
+            if (!raw.TryGetValue((xblock, entityId), out Raw? expected)) {
+                continue;
+            }
+            masked++;
+            valid += QuestMaskRules.Valid(QuestMaskRules.ParsePortalMask(mapped.MaskQuestId, mapped.MaskQuestState)) ? 1 : 0;
+            if (expected.Ids != null && mapped.MaskQuestId != expected.Ids || expected.States != null && mapped.MaskQuestState != expected.States) {
+                wrong.Add($"{xblock} portal {mapped.Id}: '{mapped.MaskQuestId}'/'{mapped.MaskQuestState}', xblock '{expected.Ids}'/'{expected.States}'");
+            }
+        }
+        TestContext.Progress.WriteLine($"portals {portals.Count}, with a mask property {masked}, valid masks {valid}");
+        Assert.Multiple(() => {
+            Assert.That(portals, Is.Not.Empty);
+            Assert.That(masked, Is.GreaterThan(0), "no portal of the data has a quest mask");
+            Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(20)));
+        });
+    }
+}
