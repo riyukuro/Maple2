@@ -8,7 +8,8 @@ namespace Maple2.Server.Tests.Game;
 
 // The keys the animation sends while an npc casts (AnimationManager.Update): a key at 0 s comes on the sequence's
 // first update, as the client's sequence throws its start frame's keys on its first update
-// (NiControllerSequence::ThrowAllTextKeys, m_bNeedFirstTextKey).
+// (NiControllerSequence::ThrowAllTextKeys, m_bNeedFirstTextKey), and once a key started the next motion the old
+// sequence's later keys are not sent.
 [NonParallelizable]
 public class AnimationKeyTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Attack_01_F", "Attack_02_F"];
@@ -16,6 +17,12 @@ public class AnimationKeyTests : NpcCastFixture {
     // Alon 60000201's motions: the attack point at 0 s, the end key later.
     private static readonly Dictionary<string, (string Name, float Time)[]> ZeroKeys = new() {
         ["Attack_01_F"] = [("p0", 0f), ("end", 1.2f)],
+    };
+
+    // The first motion's sequence lists a key of the second motion's point after its end key, at the same time.
+    private static readonly Dictionary<string, (string Name, float Time)[]> AfterEndKeys = new() {
+        ["Attack_01_F"] = [("p1", 0.3f), ("end", 1.0f), ("p1", 1.0f)],
+        ["Attack_02_F"] = [("p1", 0.5f), ("end", 1.0f)],
     };
 
     // move0 at 0 s, as on 42 KR npc motions with a movedistance (skill 49301531's first motion among them).
@@ -67,5 +74,23 @@ public class AnimationKeyTests : NpcCastFixture {
         Play(1600);
 
         Assert.That(Vector3.Distance(npc.Position, start), Is.EqualTo(300).Within(5));
+    }
+
+    [Test]
+    public void KeysAfterTheEndKey_DoNotReachTheNextMotion() {
+        StartCaster(Rig, AfterEndKeys, Skill(50100032, ("Attack_01_F", "p0"), ("Attack_02_F", "p1")));
+        NpcTask task = Cast(50100032);
+        InTheBox();
+
+        Play(1100);
+        int atEnd = Sent(SendOp.SkillDamage, out _);
+        Play(1500);
+        int second = Sent(SendOp.SkillDamage, out _);
+
+        Assert.Multiple(() => {
+            Assert.That(atEnd, Is.EqualTo(1), "the first motion's keyless point at its end key, not the second motion's point");
+            Assert.That(second, Is.EqualTo(1), "the second motion's point at its own key");
+            Assert.That(task.IsDone, Is.True);
+        });
     }
 }

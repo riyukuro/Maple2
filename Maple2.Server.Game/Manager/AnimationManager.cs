@@ -22,6 +22,9 @@ public class AnimationManager {
     public float SequenceSpeed => Current?.Speed ?? 1.0f;
 
     private bool isHandlingKeyframe;
+    // A key event played or cancelled a sequence: the rest of this update's keys belong to the old sequence and are
+    // not sent (the client's actor manager ends the old sequence there; the next motion starts with its own keys).
+    private bool sequenceChanged;
     // The sequence has had no update yet: its keys at its start time come on that update. The client's sequence throws
     // its first update's keys including the start frame (NiControllerSequence::ThrowAllTextKeys: m_bNeedFirstTextKey,
     // set on every Activate, passes bIncludeFirst to ThrowTextKeysBetween, which takes [0, t] instead of (0, t]), so a
@@ -134,6 +137,7 @@ public class AnimationManager {
         // If we're currently processing a keyframe event, queue this sequence for later
         if (isHandlingKeyframe) {
             queued = new AnimationRecord(sequence, speed, type, skill);
+            sequenceChanged = true;
             return true;
         }
 
@@ -205,6 +209,7 @@ public class AnimationManager {
         // If we're processing a keyframe event, queue the reset for later
         if (isHandlingKeyframe) {
             queued = null;
+            sequenceChanged = true;
             return;
         }
 
@@ -245,9 +250,16 @@ public class AnimationManager {
             foreach (AnimationKey key in PlayingSequence.Keys) {
                 if (HasHitKeyframe(sequenceTime, key)) {
                     HitKeyframe(sequenceTime, key, speed);
+                    if (sequenceChanged) {
+                        break;
+                    }
                 }
             }
             firstUpdate = false;
+        }
+        if (sequenceChanged) {
+            EndKeyEvents();
+            return;
         }
 
         // Handle sequence looping
@@ -266,8 +278,15 @@ public class AnimationManager {
                     foreach (AnimationKey key in PlayingSequence.Keys) {
                         if (HasHitKeyframe(sequenceTime, key)) {
                             HitKeyframe(sequenceTime, key, speed);
+                            if (sequenceChanged) {
+                                break;
+                            }
                         }
                     }
+                }
+                if (sequenceChanged) {
+                    EndKeyEvents();
+                    return;
                 }
             }
         }
@@ -288,6 +307,19 @@ public class AnimationManager {
         if (queued != null) {
             PlaySequence(queued.Sequence!, queued.Speed, queued.Type);
             queued = null;
+        }
+    }
+
+    // A key event played another sequence (or cancelled this one): start it now, or reset.
+    private void EndKeyEvents() {
+        isHandlingKeyframe = false;
+        sequenceChanged = false;
+        if (queued != null) {
+            AnimationRecord next = queued;
+            queued = null;
+            PlaySequence(next.Sequence!, next.Speed, next.Type);
+        } else {
+            ResetSequence();
         }
     }
 
