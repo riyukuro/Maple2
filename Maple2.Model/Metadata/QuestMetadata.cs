@@ -63,7 +63,10 @@ public record QuestMetadataBasic(
     // lists the quest, both ends included; 0 for none. The server grants the guide's quests by it (DailyQuestGrant).
     int GuideGroup = 0,
     int GuideMinLevel = 0,
-    int GuideMaxLevel = 0);
+    int GuideMaxLevel = 0,
+    // basic exceptChapterClear (CQuestData m_2f, questdata.cpp:1286): the quest does not count toward its chapter's
+    // clear (CQuestManager::AreGroupQuestsComplete, questmanager_2.cpp:1249, skips it).
+    bool ExceptChapterClear = false);
 
 public record QuestMetadataRequire(
     short Level,

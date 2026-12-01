@@ -860,8 +860,9 @@ public sealed class QuestManager {
 
     // Whether the Maple guide window can offer the move of this learning row (Quest 16, QuestRules.GuideOffered).
     // The chapter's quests are those the played client has, in id order as its chapter list (QuestDataTable
-    // m_chapter, questdata.cpp:2415). exceptChapterClear is not ingested, so those quests count toward a complete
-    // chapter here: the server finds a chapter complete later than the client, never sooner.
+    // m_chapter, questdata.cpp:2415). A quest with exceptChapterClear does not count toward a complete chapter
+    // (CQuestManager::AreGroupQuestsComplete, questmanager_2.cpp:1249); it still counts as a held quest of the chapter
+    // (HasQuestInGroup) and as the chapter's first quest.
     public bool GuideOffered(int rowId) {
         IReadOnlyDictionary<int, LearningQuestTable.Entry> rows = session.TableMetadata.LearningQuestTable.Entries;
         if (!rows.TryGetValue(rowId, out LearningQuestTable.Entry? row) ||
@@ -874,7 +875,8 @@ public sealed class QuestManager {
             .Where(metadata => PlayedClientQuests.Known(metadata.Basic))
             .OrderBy(metadata => metadata.Id)
             .ToList();
-        bool chapterComplete = chapterQuests.All(metadata => TryGetQuest(metadata.Id, out Quest? held) && held.State == QuestState.Completed);
+        bool chapterComplete = chapterQuests.All(metadata => metadata.Basic.ExceptChapterClear ||
+            TryGetQuest(metadata.Id, out Quest? held) && held.State == QuestState.Completed);
         int firstRow = rows.Where(entry => session.QuestMetadata.TryGet(entry.Value.QuestId, out QuestMetadata? metadata) && metadata.Basic.ChapterId == chapter)
             .Min(entry => entry.Key);
 

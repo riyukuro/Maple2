@@ -206,7 +206,8 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                     GuideType: (int) (data.guide?.guideType ?? 0),
                     GuideGroup: (int) (data.guide?.guideGroup ?? 0),
                     GuideMinLevel: data.guide?.guideMinLevel ?? 0,
-                    GuideMaxLevel: data.guide?.guideMaxLevel ?? 0
+                    GuideMaxLevel: data.guide?.guideMaxLevel ?? 0,
+                    ExceptChapterClear: data.basic.exceptChapterClear
                 ),
                 Require: ApplyPlayed(new QuestMetadataRequire(
                     Level: data.require.level,

@@ -22,22 +22,25 @@ public class QuestGuideTests {
         test = new TestGameSession();
     }
 
-    private static QuestMetadata Quest(int id, bool startable) {
+    private static QuestMetadata Quest(int id, bool startable, bool exceptChapterClear = false) {
         QuestMetadata quest = TestGameSession.QuestData(id);
         return quest with {
-            Basic = quest.Basic with { ChapterId = Chapter },
+            Basic = quest.Basic with { ChapterId = Chapter, ExceptChapterClear = exceptChapterClear },
             Require = quest.Require with { Level = startable ? (short) 0 : (short) 99 },
         };
     }
 
     // started / completed: the held quests by id; startable: the quests the player may start.
-    private GameSession Start(Dictionary<int, QuestState> held, params int[] startable) {
+    private GameSession Start(Dictionary<int, QuestState> held, params int[] startable) => StartExcepted(held, 0, startable);
+
+    // excepted: a quest of the chapter with exceptChapterClear (0 none).
+    private GameSession StartExcepted(Dictionary<int, QuestState> held, int excepted, params int[] startable) {
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(90000100));
         session.Player.Value.Home.Indoor.Name = "home";
         session.QuestMetadata.GetQuests();
         foreach (int id in new[] { First, Second, Third }) {
-            QuestMetadata quest = Quest(id, System.Array.IndexOf(startable, id) >= 0);
+            QuestMetadata quest = Quest(id, System.Array.IndexOf(startable, id) >= 0, id == excepted);
             test.Register(quest);
             if (held.TryGetValue(id, out QuestState state)) {
                 test.StartQuest(quest).State = state;
@@ -106,6 +109,32 @@ public class QuestGuideTests {
             [First] = QuestState.Completed, [Second] = QuestState.Completed, [Third] = QuestState.Completed,
         }, First, Second, Third);
         Assert.That(Moves(session, row), Is.False);
+    }
+
+    // A quest with exceptChapterClear left undone does not keep the chapter open: the client's AreGroupQuestsComplete
+    // (questmanager_2.cpp:1249) skips it, so the window offers no held row of the chapter (old code moved). The
+    // excepted quest's own row, not held and startable, is still offered as any startable row is.
+    [TestCase(1)]
+    [TestCase(2)]
+    public void CompleteChapter_WithAnExceptedQuestUndone_DoesNotMove(int row) {
+        GameSession session = StartExcepted(new() { [First] = QuestState.Completed, [Second] = QuestState.Completed }, Third, Third);
+        Assert.That(Moves(session, row), Is.False);
+    }
+
+    // The excepted quest held keeps its row: the chapter is complete, so the window still offers none.
+    [Test]
+    public void ExceptedQuestStarted_InACompleteChapter_DoesNotMove() {
+        GameSession session = StartExcepted(new() {
+            [First] = QuestState.Completed, [Second] = QuestState.Completed, [Third] = QuestState.Started,
+        }, Third, []);
+        Assert.That(Moves(session, 3), Is.False);
+    }
+
+    // A quest that is not excepted and undone keeps the chapter open.
+    [Test]
+    public void OpenChapter_WithAnExceptedQuestDone_Moves() {
+        GameSession session = StartExcepted(new() { [First] = QuestState.Completed, [Third] = QuestState.Completed }, Third, Second);
+        Assert.That(Moves(session, 2), Is.True);
     }
 
     // An unknown row, or a row whose quest has no data, does nothing.
