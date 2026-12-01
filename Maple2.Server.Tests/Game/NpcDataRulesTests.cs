@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
@@ -15,6 +16,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -29,7 +31,7 @@ public class NpcDataRulesTests : TriggerTestBase {
 
     private FieldNpc npc = null!;
 
-    private FieldNpc Spawn(NpcMetadata metadata) {
+    private FieldNpc Spawn(NpcMetadata metadata, string[]? sequences = null) {
         Start();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
@@ -40,7 +42,8 @@ public class NpcDataRulesTests : TriggerTestBase {
         test.Register(TestGameSession.Metadata(30000071), TestGameSession.Metadata(50300014), TestGameSession.Metadata(30000084));
         test.SetServerTable(new NpcStatFactorTable(new Dictionary<int,
             IReadOnlyDictionary<int, IReadOnlyDictionary<int, NpcStatFactorMetadata>>>()));
-        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, TriggerNpcSpawnTests.NpcTable(metadata));
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field,
+            sequences != null ? AiStateTests.NpcTable(sequences, metadata) : TriggerNpcSpawnTests.NpcTable(metadata));
         SetTick(1_000_000);
         npc = Field.SpawnNpc(metadata, new Vector3(1000, 0, 0), Vector3.Zero)!;
         Assert.That(npc, Is.Not.Null);
@@ -275,5 +278,84 @@ public class NpcDataRulesTests : TriggerTestBase {
             $"{all.Count(row => row.Combat?.CanShowHideTarget == true)} canShowHideTarget, " +
             $"{all.Count(row => row.Combat?.IgnoreExtendLifeTime == true)} ignoreExtendLifeTime, " +
             $"{all.Count(row => row.Combat?.AbandonTick > 0)} with an abandon tick");
+    }
+
+    // A type 1 push of 200 from the origin (the npc stands at x 1000), breaking any hitImmune.
+    private const float PushDistance = 200;
+    private static readonly NpcControlRules.HitSource FromTheOrigin = new(Vector3.Zero, Vector3.Zero, Vector3.UnitX);
+
+    private static SkillMetadataAttack PushAttack() {
+        return (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            HitImmuneBreak = 100_000,
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 1, HitSpeed: 1, HitDelay: 0, IsConstDamage: false, Value: 0,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false,
+                Push: new SkillMetadataPush(Type: 1, EaseType: 1, ApplyField: 1, Distance: PushDistance, UpDistance: 50, Down: 0,
+                    Fall: false, Duration: 0.4f, Probability: 1, Priority: 0, PriorityHitImmune: 0)),
+        };
+    }
+
+    private static NpcMetadata Pushable(float? knockback) => TriggerNpcSpawnTests.Npc(MobId, 0) with {
+        Push = knockback is { } value ? new NpcMetadataPush(Back: 1, Up: 1, Knockback: value) : null,
+    };
+
+    // The npc is hit by PushAttack from where it stands at x 1000: how far it moved and the hit's lift.
+    private (float Moved, float Lift) Pushed() {
+        npc.Position = new Vector3(1000, 0, 0);
+        npc.MovementState.QueueHit(FromTheOrigin, PushAttack());
+        npc.MovementState.ApplyHits();
+        return (npc.Position.X - 1000, npc.MovementState.HitEntry?.Lift ?? -1);
+    }
+
+    // The npc's <push knockback> scales a hit's push: 1 moves it the skill's distance, 0.5 half of it, 0 not at all
+    // (the heavy statues, golems and shield soldiers). A row without a push row is pushed the full distance.
+    [Test]
+    public void Knockback_ScalesTheHitPush() {
+        string[] sequences = ["Idle_A", "Damg_A", "Damg_B"];
+        var cases = new (float? Knockback, float Moved, float Lift)[] { (null, 200, 50), (1, 200, 50), (0.5f, 100, 25), (0, 0, 0) };
+        foreach ((float? knockback, float moved, float lift) in cases) {
+            Spawn(Pushable(knockback), sequences);
+            npc.MovementState.Update(Field.FieldTick); // no Regen_A: out of the spawn state
+            (float actualMoved, float actualLift) = Pushed();
+            Assert.Multiple(() => {
+                Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Hit), $"knockback {knockback}");
+                Assert.That(actualMoved, Is.EqualTo(moved).Within(1), $"knockback {knockback}");
+                Assert.That(actualLift, Is.EqualTo(lift).Within(0.01f), $"knockback {knockback}");
+            });
+        }
+    }
+
+    // The ingest reads the <push> row the file parser skips.
+    [Test]
+    public void Ingest_ReadsThePushRow() {
+        Assert.That(NpcMapper.ParsePush("<npc><environment><push back=\"0.5\" up=\"1\" knockback=\"0.5\" /><pushprob /></environment></npc>"),
+            Is.EqualTo(new NpcMetadataPush(0.5f, 1, 0.5f)));
+        Assert.That(NpcMapper.ParsePush("<npc><push back=\"1\" /></npc>"), Is.EqualTo(new NpcMetadataPush(1, 0, 0)));
+        Assert.That(NpcMapper.ParsePush("<npc><basic /></npc>"), Is.Null);
+    }
+
+    // Every row the data has: a monster that reacts to the hit (friendly 0, class below 3) moves the push distance
+    // times its knockback; any other row is not moved.
+    [Test]
+    public void Knockback_EveryRow_ScalesThePush() {
+        List<NpcMetadata> all = Rows();
+        Spawn(Pushable(1), ["Idle_A", "Damg_A", "Damg_B"]);
+        npc.MovementState.Update(Field.FieldTick); // no Regen_A: out of the spawn state
+        var failures = new List<string>();
+        var counts = new Dictionary<string, int>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool reacts = row.Basic.Friendly == 0 && row.Basic.Class < 3;
+            float expected = reacts ? PushDistance * (row.Push?.Knockback ?? 1) : 0;
+            (float moved, _) = Pushed();
+            string key = reacts ? $"knockback {row.Push?.Knockback.ToString() ?? "none"}" : "does not react";
+            counts[key] = counts.GetValueOrDefault(key) + 1;
+            if (Math.Abs(moved - expected) > 1) {
+                failures.Add($"{row.Id} knockback {row.Push?.Knockback}: moved {moved}, expected {expected}");
+            }
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: " + string.Join(", ", counts.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key} {pair.Value}")));
+        Assert.That(counts.Keys.Any(key => key.StartsWith("knockback 0")), Is.True, "rows with knockback below 1");
+        Assert.That(failures, Is.Empty, $"{failures.Count} rows: " + string.Join("; ", failures.Take(20)));
     }
 }

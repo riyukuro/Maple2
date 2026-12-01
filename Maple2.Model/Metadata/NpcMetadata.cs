@@ -19,7 +19,8 @@ public record NpcMetadata(
     NpcMetadataCorpse? Corpse,
     NpcMetadataLookAtTarget LookAtTarget,
     NpcMetadataInteract? Interact = null,
-    NpcMetadataCombat? Combat = null) : ISearchResult;
+    NpcMetadataCombat? Combat = null,
+    NpcMetadataPush? Push = null) : ISearchResult;
 
 public record NpcMetadataModel(
     string Name,
@@ -152,6 +153,15 @@ public record NpcMetadataCombat(
     int ImpossibleAbandonTick,
     bool IgnoreExtendLifeTime,
     bool CanShowHideTarget);
+
+// The npc's <push back up knockback/> row (CNpcData, commonfiles/npcdata.cpp:1661-1667). The client reads Back and
+// Up only for the launch of a dead body (MakeDeadPhysXActor, npcactorandvibrate.cpp:1709-1710) and never reads
+// Knockback; the server moves an npc hit by a push, so Knockback scales that push (1 = the skill's distance, 0.5 =
+// half, 0 = not moved). Null when the row has no push element or was ingested before the field existed.
+public record NpcMetadataPush(
+    float Back,
+    float Up,
+    float Knockback);
 
 public record NpcMetadataLookAtTarget(
     string TargetDummy,

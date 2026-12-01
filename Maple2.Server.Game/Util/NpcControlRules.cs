@@ -238,9 +238,14 @@ public static class NpcControlRules {
 
     public static float PushDrop(SkillMetadataPush push) => push.Fall ? float.PositiveInfinity : PUSH_DROP;
 
-    // PushTime is 0 when the npc did not move (no push, or it stands against a wall or a ledge already).
-    public static HitEntry Hit(short sequenceId, float hitDelay, SkillMetadataPush? push, bool moved) {
-        return new HitEntry(sequenceId, hitDelay, moved && push != null ? push.Duration : 0, push?.UpDistance ?? 0, push is { Down: not 0 });
+    // How much of a hit's push moves the npc: its <push knockback> (NpcMetadataPush), 1 for a row without one.
+    public static float Knockback(NpcMetadataPush? push) => push?.Knockback ?? 1;
+
+    // PushTime is 0 when the npc did not move (no push, or it stands against a wall or a ledge already). Chosen
+    // here: the npc's knockback scales the lift as it scales the push distance.
+    public static HitEntry Hit(short sequenceId, float hitDelay, SkillMetadataPush? push, bool moved, float knockback = 1) {
+        return new HitEntry(sequenceId, hitDelay, moved && push != null ? push.Duration : 0, (push?.UpDistance ?? 0) * knockback,
+            push is { Down: not 0 });
     }
 
     // How long the npc holds still after a hit, in ms. Client (StateHitNPC): the state ends at the later of the

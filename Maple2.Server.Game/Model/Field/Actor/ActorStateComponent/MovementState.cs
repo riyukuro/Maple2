@@ -218,7 +218,7 @@ public partial class MovementState {
     // and emote end (no cancel packet, as for a stun). Chosen here: pushprob below 1 is rolled per hit, and an
     // npc in a jump arc or without the sequences is left alone (its cast goes on). The push runs straight over the
     // navmesh, steps down a ledge whose floor is within NpcControlRules.PushDrop below, and stops at the first wall
-    // or other ledge. Field thread only: see QueueHit.
+    // or other ledge. The npc's knockback (NpcControlRules.Knockback) scales the push. Field thread only: see QueueHit.
     private bool TryHit(NpcControlRules.HitSource source, SkillMetadataAttack attack) {
         MapType mapType = actor.Field.Metadata.Property.Type;
         SkillMetadataPush? push = SuperArmorRules.PushOn(attack.Damage.Push, mapType) is { } p
@@ -248,14 +248,15 @@ public partial class MovementState {
         stateSequence = sequence;
 
         bool moved = false;
+        float knockback = NpcControlRules.Knockback(actor.Value.Metadata.Push);
         if (push != null) {
             Vector3 from = actor.Position;
-            Vector3 offset = NpcControlRules.PushOffset(push.Type, source, from, push.Distance);
+            Vector3 offset = NpcControlRules.PushOffset(push.Type, source, from, push.Distance) * knockback;
             moved = offset != default && actor.Navigation != null && actor.Navigation.MoveStraight(from + offset, NpcControlRules.PushDrop(push))
                     && Vector2.DistanceSquared(new Vector2(from.X, from.Y), new Vector2(actor.Position.X, actor.Position.Y)) > 1;
         }
 
-        HitEntry = NpcControlRules.Hit(sequence.Id, attack.Damage.HitDelay, push, moved);
+        HitEntry = NpcControlRules.Hit(sequence.Id, attack.Damage.HitDelay, push, moved, knockback);
         float getUp = HitEntry.Value.Down && sequences!.TryGetValue("Damg_C", out AnimationSequenceMetadata? down) ? down.Time : 0;
         hitEndTick = actor.Field.FieldTick + NpcControlRules.HitHold(sequence.Time, aniSpeed, HitEntry.Value.PushTime, HitEntry.Value.Delay, getUp);
         Velocity = new Vector3(0, 0, 0);

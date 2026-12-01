@@ -30,10 +30,10 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         this.language = language;
     }
 
-    // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs and the <combat>
-    // block. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,
+    // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs, the <combat>
+    // block and the <push> row. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,
     // 2 only in propertyTags), so the first match is read.
-    public record RawFields(int[]? SummonNpcIds, NpcMetadataCombat? Combat);
+    public record RawFields(int[]? SummonNpcIds, NpcMetadataCombat? Combat, NpcMetadataPush? Push = null);
 
     private Dictionary<int, RawFields> ReadRawFields() {
         var result = new Dictionary<int, RawFields>();
@@ -49,7 +49,20 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         return result;
     }
 
-    public static RawFields ParseRawFields(string xml) => new(ParseSummonNpcIds(xml), ParseCombat(xml));
+    public static RawFields ParseRawFields(string xml) => new(ParseSummonNpcIds(xml), ParseCombat(xml), ParsePush(xml));
+
+    // <push back up knockback/>; null without it. A missing attribute reads 0, as in the client (npcdata.cpp:1661-1667).
+    public static NpcMetadataPush? ParsePush(string xml) {
+        Match match = Regex.Match(xml, "<push\\b([^>]*)>");
+        if (!match.Success) {
+            return null;
+        }
+        string attributes = match.Groups[1].Value;
+        return new NpcMetadataPush(
+            Back: RawFloat(attributes, "back"),
+            Up: RawFloat(attributes, "up"),
+            Knockback: RawFloat(attributes, "knockback"));
+    }
 
     // <combat combatAbandonTick impossibleCombatAbandonTick ignoreExtendLifeTime canShowHideTarget/>; null without it.
     public static NpcMetadataCombat? ParseCombat(string xml) {
@@ -72,6 +85,10 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
 
     private static int RawInt(string attributes, string name) =>
         int.TryParse(RawAttribute(attributes, name), out int value) ? value : 0;
+
+    private static float RawFloat(string attributes, string name) =>
+        float.TryParse(RawAttribute(attributes, name), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out float value) ? value : 0;
 
     private static bool RawBool(string attributes, string name) =>
         RawAttribute(attributes, name) is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
@@ -280,7 +297,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 data.lookattarget.useTalkMotion == 1),
             Interact: NpcInteractRules.Parse(data.interact?.interactFunction, data.interact?.interactCastingTime ?? 0,
                 data.interact?.interactCoolTime ?? 0),
-            Combat: raw?.Combat
+            Combat: raw?.Combat,
+            Push: raw?.Push
         );
         return metadata;
     }
