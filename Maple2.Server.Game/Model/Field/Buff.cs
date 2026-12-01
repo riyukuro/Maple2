@@ -459,6 +459,9 @@ public class Buff : IUpdatable, IByteSerializable {
             if (Owner is FieldNpc { MinimumHealth: > 0 } floored) {
                 healthChange = NpcTargetRules.FloorChange(Owner.Stats.Values[BasicAttribute.Health].Current, healthChange, floored.MinimumHealth);
             }
+            if (Owner is FieldNpc { AlwaysFullHp: true }) {
+                healthChange = Math.Max(healthChange, 0);
+            }
             Owner.Stats.Values[BasicAttribute.Health].Add(healthChange);
             targetUpdated.Add(BasicAttribute.Health);
             if (record.HpAmount < 0 && caster != Owner) {

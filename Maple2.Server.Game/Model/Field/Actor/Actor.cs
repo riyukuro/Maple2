@@ -193,6 +193,9 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
                 if (this is FieldNpc { MinimumHealth: > 0 } floored) {
                     healthChange = NpcTargetRules.FloorChange(Stats.Values[BasicAttribute.Health].Current, healthChange, floored.MinimumHealth);
                 }
+                if (this is FieldNpc { AlwaysFullHp: true }) {
+                    healthChange = Math.Max(healthChange, 0);
+                }
                 Stats.Values[BasicAttribute.Health].Add(healthChange);
                 Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             }

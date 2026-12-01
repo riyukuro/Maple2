@@ -301,6 +301,10 @@ public class FieldNpc : Actor<Npc> {
         Value.Metadata.Basic.HasPropertyTag("big_hp_bar") || Value.Metadata.Basic.HasPropertyTag("always_display_hp_bar"));
     // KeepAlive: an npc whose health another server keeps (the world champion, WorldChampionSync) is not killed here.
     public bool NoDie => this is not FieldPet && (KeepAlive || Value.Metadata.Basic.HasPropertyTag("no_die"));
+    // An npc with the always_full_hp property tag (the training dummies, all no_die too) loses no health to hits or
+    // dot ticks; the damage still counts as its dealers'. The client only parses the tag (npcdata.cpp
+    // Unk_ParsePropertyTag), so the rule is the server's, read from its name.
+    public bool AlwaysFullHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("always_full_hp");
     public bool KeepAlive { get; set; }
     // The health an AI MinimumHp node holds the npc at against damage (NpcTargetRules.FloorChange); 0 for none.
     // The AI MinimumHp node's percent (0 for none). The floor follows the npc's current full health, so a later

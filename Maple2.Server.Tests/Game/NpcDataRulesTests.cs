@@ -17,6 +17,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
@@ -351,6 +352,71 @@ public class NpcDataRulesTests : TriggerTestBase {
             Field.RemoveNpc(spawned.ObjectId);
         }
         TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with battle_on_spawn, {skipped} not spawned (not in the played client's data)");
+        Assert.That(tagged, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    private const long FullHealth = 100000;
+
+    // A const hit of 5000 and a const dot tick of 5000 from the second player on the npc at FullHealth; its health after.
+    private long HitAndTick(FieldPlayer caster) {
+        Stat stat = npc.Stats.Values[BasicAttribute.Health];
+        stat.Total = FullHealth;
+        stat.Current = FullHealth;
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var skill = new SkillMetadata(1, 1, null, property, null!, null!);
+        var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: true, Value: 5000,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
+        };
+        npc.ApplyDamage(caster, new DamageRecord(skill, attack), attack);
+
+        AdditionalEffectMetadata poison = DisabledBuffTests.Effect(1) with {
+            Dot = new AdditionalEffectMetadataDot(new AdditionalEffectMetadataDot.DotDamage(AttackType.None, Element.None, UseGrade: false,
+                Rate: 0, HpValue: 5000, SpValue: 0, EpValue: 0, DamageByTargetMaxHp: 0, RecoverHpByDamage: 0, IsConstDamage: true, NotKill: false), null),
+        };
+        Buff tick = DisabledBuffTests.Held(poison, true);
+        typeof(Buff).GetField("<Caster>k__BackingField", Any)!.SetValue(tick, caster);
+        typeof(Buff).GetField("<Owner>k__BackingField", Any)!.SetValue(tick, npc);
+        typeof(Buff).GetMethod("ApplyDotDamage", Any)!.Invoke(tick, null);
+
+        // The hit's reaction is not under test: it leaves the queue.
+        var hits = (NpcControlRules.PendingHits) typeof(MovementState).GetField("pendingHits", Any)!.GetValue(npc.MovementState)!;
+        hits.Apply((_, _) => true);
+        return stat.Current;
+    }
+
+    // An npc with the always_full_hp tag (the training dummies) keeps its full health under hits and dot ticks; the
+    // damage still counts as its dealer's. An npc without the tag loses it.
+    [Test]
+    public void AlwaysFullHp_KeepsItsHealth() {
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(HitAndTick(player), Is.EqualTo(FullHealth - 10000), "without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "keep_battle", "no_die", "always_full_hp"));
+        Assert.That(HitAndTick(player), Is.EqualTo(FullHealth), "with the tag");
+        Assert.That(npc.CreditedDamage().Single(dealer => dealer.ObjectId == player.ObjectId).Damage, Is.GreaterThanOrEqualTo(20000));
+    }
+
+    // Every npc row: a hit and a dot tick leave its health full exactly when it has the always_full_hp tag.
+    [Test]
+    public void AlwaysFullHp_EveryRow_KeepsItsHealth() {
+        List<NpcMetadata> all = Rows();
+        // The rows keep the dummy's drop info: the test field holds no drop tables, and only the health is under test.
+        NpcMetadataDropInfo drops = Spawn(KeepWindowNpc()).Value.Metadata.DropInfo;
+        FieldPlayer player = SecondPlayer().Session.Player;
+        int tagged = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row with { DropInfo = drops });
+            bool has = row.Basic.HasPropertyTag("always_full_hp");
+            if (has) tagged++;
+            long after = HitAndTick(player);
+            if ((after == FullHealth) != has) failures.Add($"{row.Id} health {after} of {FullHealth}");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with always_full_hp");
         Assert.That(tagged, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
