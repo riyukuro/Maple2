@@ -93,6 +93,19 @@ public class DungeonRoomHandlerTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    // The change makes the room's enter state Veteran (the room list's expert mark) at once.
+    [Test]
+    public void ChangeExpert_SendsTheVeteranEnterState() {
+        Setup(helperClears: 5);
+        test.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { TotalClears = 5 };
+        test.Session.Player.Value.Character.DungeonEnterLimits[Room] = DungeonEnterLimit.Rookie;
+
+        Send(17, Room);
+
+        Assert.That(test.Session.Player.Value.Character.DungeonEnterLimits[Room], Is.EqualTo(DungeonEnterLimit.Veteran));
+        Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Contain(SendOp.FieldEntrance));
+    }
+
     [Test]
     public void ChangeExpert_RoomWithoutHelperCountIsIgnored() {
         Setup(helperClears: 0);

@@ -224,6 +224,8 @@ public class DungeonRoomHandler : FieldPacketHandler {
         record.Flag |= DungeonRecordFlag.Veteran;
         session.Send(DungeonRoomPacket.Update(record));
         session.Send(DungeonRoomPacket.Modify(DungeonRoomModify.ChangeToExpert, dungeonId));
+        // The room's enter state turns Veteran.
+        session.Dungeon.UpdateDungeonEnterLimit();
     }
 
     private void HandleEnterField(GameSession session) {

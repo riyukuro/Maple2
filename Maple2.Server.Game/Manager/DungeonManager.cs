@@ -842,6 +842,9 @@ public class DungeonManager {
             UserRecord.ClearResult();
             session.Send(DungeonRoomPacket.Load(Records));
         }
+        // A clear can open a room that needs it (a cleared dungeon, enter state 16): the client keeps the table the
+        // server sends (FieldEntrance result 0, CSceneStateGame::OnFieldEntrance, scenestategame.cpp:2366).
+        UpdateDungeonEnterLimit();
         if (UserRecord.IsDungeonSuccess) {
             UpdateRankScore(clearTimestamp);
         }
