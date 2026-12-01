@@ -74,6 +74,16 @@ public partial class MovementState {
         actor.Transform.LookTo(offset);
     }
 
+    // The level's own effects (skilldata <level><actionAdditional>, the data pack's level conditionSkill) go on when the
+    // cast starts, once per cast, as a player's do (SkillHandler.CastStartEffects). The client loads the list into the
+    // level (SkillLevelData m_vAdditional, skillleveldata.cpp:943-950) and only preloads its effects with the skill
+    // (SkillDataTableCli, skilldatatablecli.cpp:186), for npc skills as for player ones; the server gives them. Skull
+    // Crabby 21000058's 40050011 puts its +300% defense shell 50000419 on itself, Turka 23000132's 50101304, 50101307
+    // and 50101308 their 50001093, 50004570 and 50001094.
+    private void CastStartEffects(SkillRecord cast) {
+        actor.ApplyEffects(cast.Metadata.Data.Skills, actor, actor, EventConditionType.Activate, skillId: cast.SkillId, targets: [actor]);
+    }
+
     private void SkillCast(NpcSkillCastTask task, int id, short level, long uid, byte motion) {
         if (CastTask != task) {
             CastTask?.Cancel();
@@ -121,6 +131,10 @@ public partial class MovementState {
         CastTask = task;
         castSkill = cast;
         task.Cast = cast;
+
+        if (motion == 0) {
+            CastStartEffects(cast);
+        }
 
         if (start == SkillCastRules.CastStart.FireNow) {
             // No animation and no state: the first attack goes out with the cast.
