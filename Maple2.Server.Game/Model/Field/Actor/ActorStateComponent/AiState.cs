@@ -862,8 +862,10 @@ public class AiState {
     // a missing level is the effect's first level.
     public static short BuffNodeLevel(short level) => level > 0 ? level : (short) 1;
 
+    // NpcNotice mode 1 sets the owner effect of the npc with the id (the client reads FindNpcById, CNpc::SetOwnerEffect,
+    // scenestategame.cpp OnNpcNotice), so the id is this npc's, not the id of the player it targets.
     private void ProcessNode(TargetEffectNode node) {
-        actor.Field.Broadcast(NpcNoticePacket.TargetEffect(actor.BattleState.TargetId, node.EffectName));
+        actor.Field.Broadcast(NpcNoticePacket.TargetEffect(actor.ObjectId, node.EffectName));
     }
 
     // The group's hidden vibrate objects fade in and drop onto their place (AiVibrate).

@@ -14,6 +14,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
@@ -1356,6 +1357,23 @@ public class AiStateTests : TriggerTestBase {
         npc.AiState.Update(Field.FieldTick);
 
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.NpcNotice), Is.EqualTo(2));
+    }
+
+    // targetEffect: NpcNotice mode 1 names the npc that carries the effect (the client finds it with FindNpcById and
+    // sets its owner effect), so the packet holds the acting npc's object id, not the id of the player it fights.
+    [Test]
+    public void TargetEffectNode_NamesTheActingNpc() {
+        Spawn([new TargetEffectNode("targetEffect", [], "Eff_Test.xml")]);
+        typeof(Actor<Maple2.Model.Game.Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(test.Session.Player, 777);
+        npc.BattleState.ForceTarget(test.Session.Player);
+        Assert.That(npc.BattleState.TargetId, Is.EqualTo(777));
+        test.TakeSent();
+
+        npc.AiState.Update(Field.FieldTick);
+
+        byte[][] notices = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcNotice).ToArray();
+        Assert.That(notices, Has.Length.EqualTo(1));
+        Assert.That(notices[0], Is.EqualTo(NpcNoticePacket.TargetEffect(npc.ObjectId, "Eff_Test.xml").ToArray()));
     }
 
     private void KnowEffect(int id) {
