@@ -202,7 +202,9 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
             OnDamageReceived(caster, positiveDamage);
         }
 
-        foreach ((DamageType damageType, long amount) in targetRecord.Damage) {
+        // damageEventDisable: the hit fires no hit events, so a proc's own hit (10700302 from 10700301's
+        // OnOwnerAttackHit) never fires that proc again.
+        foreach ((DamageType damageType, long amount) in attack.Damage.DamageEventDisable ? Array.Empty<(DamageType, long)>() : targetRecord.Damage) {
             switch (damageType) {
                 // The client only loads eventCondition (AdditionalLevelData::LoadCondition); the server fires every event.
                 // OnAttacked is any landed hit, normal or critical, and its event target is the attacker: KR's procs on

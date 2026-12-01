@@ -691,7 +691,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                     PriorityHitImmune: attack.damageProperty.pushPriorityHitImmune
                 ) : null),
                 ConstDamageByTargetHp: attack.damageProperty.constDamageByTargetHP,
-                ConstDamageByTargetSp: attack.damageProperty.constDamageByTargetSP
+                ConstDamageByTargetSp: attack.damageProperty.constDamageByTargetSP,
+                DamageEventDisable: attack.damageProperty.damageEventDisable
             ),
             Skills: attack.conditionSkill.Where(skill => !skill.dependOnDamageCount).Select(skill => skill.Convert()).ToArray(),
             SkillsOnDamage: attack.conditionSkill.Where(skill => skill.dependOnDamageCount).Select(skill => skill.Convert()).ToArray(),

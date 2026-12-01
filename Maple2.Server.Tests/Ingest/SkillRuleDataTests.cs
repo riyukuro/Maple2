@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using M2dXmlGenerator;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
+using Maple2.File.IO;
+using Maple2.File.Parser;
+using Maple2.File.Parser.Tools;
+using Maple2.File.Parser.Xml.AdditionalEffect;
+using Maple2.File.Parser.Xml.Skill;
+using Maple2.Model.Metadata;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// Every skill and effect row of the data pack that carries one of the skill rules below, against the skills as the
+// ingest maps them (SkillMapper, with the played client when MS2_PLAYED_CLIENT_XML is set). Needs MS2_DATA_FOLDER (the
+// data pack's folder, with Xml.m2d), LOCALE and MS2_FEATURE_ENV as the ingest takes them: Assert.Ignore without the
+// data pack, so CI runs none of it.
+[NonParallelizable]
+public class SkillRuleDataTests {
+    private sealed record Data(
+        List<(int Id, SkillData Data)> Skills,
+        List<(int Id, AdditionalEffectData Data)> Effects,
+        Dictionary<int, StoredSkillMetadata> Mapped);
+
+    private static Data? data;
+
+    [OneTimeSetUp]
+    public void Load() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        if (data != null) {
+            return;
+        }
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+
+        Dictionary<string, int> features = FeatureLocaleFilter.Features;
+        try {
+            using var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+            using M2dReader? played = string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath) ? null : new M2dReader(playedPath);
+            Filter.Load(reader, locale, env);
+            FeatureLevels.Apply();
+            if (played != null) {
+                Dictionary<string, int>? enabled = FeatureLevels.PlayedEnabled(played, locale, env, out int _);
+                if (enabled != null) {
+                    FeatureLocaleFilter.Features = enabled;
+                }
+            }
+            List<(int, SkillData)> skills = new SkillParser(reader, "en").Parse().Select(skill => (skill.Item1, skill.Item3)).ToList();
+            List<(int, AdditionalEffectData)> effects = new AdditionalEffectParser(reader).Parse()
+                .SelectMany(effect => effect.Item2.Select(level => (effect.Item1, level))).ToList();
+            var mapper = new SkillMapper(reader, "en", played);
+            mapper.Process();
+            data = new Data(skills, effects, mapper.Results.ToDictionary(skill => skill.Id));
+        } finally {
+            FeatureLocaleFilter.Features = features;
+        }
+    }
+
+    // Each attack of the pack by skill, level, motion and attack, with every value a level held under several features
+    // gives; and the stored attack at the same place.
+    private static IEnumerable<(int Id, short Level, int Motion, int Attack, SkillAttackData Pack)> PackAttacks() {
+        foreach ((int id, SkillData skill) in data!.Skills) {
+            foreach (SkillLevelData level in skill.level) {
+                for (int i = 0; i < level.motion.Count; i++) {
+                    for (int j = 0; j < level.motion[i].attack.Count; j++) {
+                        yield return (id, level.value, i, j, level.motion[i].attack[j]);
+                    }
+                }
+            }
+        }
+    }
+
+    private static SkillMetadataAttack? Stored(int id, short level, int motion, int attack) {
+        if (!data!.Mapped.TryGetValue(id, out StoredSkillMetadata? skill) || !skill.Levels.TryGetValue(level, out SkillMetadataLevel? stored)
+            || motion >= stored.Motions.Length || attack >= stored.Motions[motion].Attacks.Length) {
+            return null;
+        }
+        return stored.Motions[motion].Attacks[attack];
+    }
+
+    // Every skill some trigger fires: a skill's or an attack's conditionSkill, an effect's conditionSkill or splashSkill.
+    private static HashSet<int> Fired() {
+        IEnumerable<TriggerSkill> triggers = data!.Skills.SelectMany(skill => skill.Data.level).SelectMany(level => level.conditionSkill
+                .Concat(level.motion.SelectMany(motion => motion.attack).SelectMany(attack => attack.conditionSkill)))
+            .Concat(data.Effects.SelectMany(effect => effect.Data.conditionSkill.Concat(effect.Data.splashSkill)));
+        return triggers.SelectMany(trigger => trigger.skillID).ToHashSet();
+    }
+
+    // Checks each pack attack against its stored attack: the stored value is one the pack gives at that place.
+    private static List<string> Mismatches<T>(Func<SkillAttackData, T> pack, Func<SkillMetadataAttack, T> stored, out int rows) {
+        var failures = new List<string>();
+        rows = 0;
+        foreach (var group in PackAttacks().GroupBy(row => (row.Id, row.Level, row.Motion, row.Attack))) {
+            SkillMetadataAttack? attack = Stored(group.Key.Id, group.Key.Level, group.Key.Motion, group.Key.Attack);
+            if (attack == null) {
+                continue;
+            }
+            rows++;
+            HashSet<T> values = group.Select(row => pack(row.Pack)).ToHashSet();
+            if (!values.Contains(stored(attack))) {
+                failures.Add($"{group.Key.Id} level {group.Key.Level} motion {group.Key.Motion} attack {group.Key.Attack}: stored {stored(attack)}, the pack's {string.Join("/", values)}");
+            }
+        }
+        return failures;
+    }
+
+    // damageEventDisable (skillattackdata.cpp:290; DamageEventDisableTests): every attack row keeps it, and every skill
+    // with such a hit is one a trigger fires (a proc or a region), never one cast on its own.
+    [Test]
+    public void EveryDamageEventDisableHit_IsStoredAndFiredByATrigger() {
+        var flagged = PackAttacks().Where(row => row.Pack.damageProperty.damageEventDisable).ToList();
+        TestContext.Out.WriteLine($"{flagged.Count} attack rows on {string.Join(", ", flagged.Select(row => row.Id).Distinct())}");
+        Assert.That(flagged, Is.Not.Empty);
+        List<string> failures = Mismatches(attack => attack.damageProperty.damageEventDisable, attack => attack.Damage.DamageEventDisable, out int rows);
+        HashSet<int> fired = Fired();
+        Assert.Multiple(() => {
+            Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
+            Assert.That(flagged.Select(row => row.Id).Distinct().Where(id => !fired.Contains(id)), Is.Empty, "not fired by a trigger");
+            Assert.That(data!.Mapped.Values.SelectMany(skill => skill.Levels.Values).SelectMany(level => level.Motions)
+                .SelectMany(motion => motion.Attacks).Count(attack => attack.Damage.DamageEventDisable), Is.GreaterThan(0));
+        });
+    }
+}

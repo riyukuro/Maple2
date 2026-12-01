@@ -255,7 +255,11 @@ public record SkillMetadataDamage(
     // constDamageByTargetHP / constDamageByTargetSP: a hit takes the target's health down to this value (never below
     // it, never a kill) and its spirit, where it has spirit, down to the other; 0 when not given. See Actor.ApplyDamage.
     long ConstDamageByTargetHp = 0,
-    long ConstDamageByTargetSp = 0);
+    long ConstDamageByTargetSp = 0,
+    // damageEventDisable (SkillDamage::Load, skillattackdata.cpp:290): the hit fires none of the hit events (owner hit
+    // or crit, attacked, block, miss, evade). The client loads it and never reads it, so it is the server's: a proc
+    // whose own hit would fire its proc again carries it (10700301 fires 10700302 on OnOwnerAttackHit).
+    bool DamageEventDisable = false);
 
 public record SkillMetadataPush(
     int Type, // 0, 1, 2, 3, 4, 5, -1

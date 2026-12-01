@@ -379,7 +379,9 @@ public static partial class PlayedClientSkills {
                 Priority: Number(damage, "pushPriority"),
                 PriorityHitImmune: Number(damage, "pushPriorityHitImmune")) : null,
             ConstDamageByTargetHp: Long(damage, "constDamageByTargetHP"),
-            ConstDamageByTargetSp: Long(damage, "constDamageByTargetSP"));
+            ConstDamageByTargetSp: Long(damage, "constDamageByTargetSP"),
+            // Only 1 sets it: the one other value, 51 on 10600043 lv4 p2 in the client's file, is 0 in the server's.
+            DamageEventDisable: Number(damage, "damageEventDisable") == 1);
     }
 
     // SkillActionSkill::Load (skillleveldata.cpp:293; overlap count 1, fire count 1 and chain distance 150 when not
