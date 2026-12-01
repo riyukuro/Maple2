@@ -143,7 +143,10 @@ public record SkillMetadataMotionProperty(
     int SplashInvokeCoolTick = 0,
     // keyMove: how far, in units, the motion's attacks reach past a box or frustum's distance when the cast moves
     // by key (SkillUtils.KeyMoveReach). Only the played client gives it.
-    float KeyMove = 0);
+    float KeyMove = 0,
+    // moveangle: the turn, in degrees about the up axis, from the caster's facing to the way its movedistance moves it
+    // (180 moves it straight back).
+    float MoveAngle = 0);
 
 public record SkillMetadataAttack(
     string Point,

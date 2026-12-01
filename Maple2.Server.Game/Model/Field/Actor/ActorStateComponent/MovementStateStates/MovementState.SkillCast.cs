@@ -8,6 +8,18 @@ namespace Maple2.Server.Game.Model.ActorStateComponent;
 
 public partial class MovementState {
     private SkillRecord? castSkill = null;
+
+    // A motion's movedistance moves the caster along its facing turned by the motion's moveangle about the up axis: the
+    // client turns the motion's direction by MakeZRotation(moveangle) before it moves (CMotionController::vfunc_5
+    // @0x141488080, CArcMotionController::vfunc_2 @0x141488520, moveangle read into SkillMotionData +0xb4). Retail
+    // GMS2: Orde 29000218's 49301532 (moveangle 180, movedistance 450) moved it 449 units straight back from its
+    // facing, 49301533 (135, 250) 248 units at 134.9 degrees counter-clockwise from it.
+    public static Vector3 CastMoveDirection(Vector3 front, float moveAngle) {
+        if (moveAngle == 0) {
+            return front;
+        }
+        return Vector3.Transform(front, Matrix4x4.CreateRotationZ(moveAngle * MathF.PI / 180f));
+    }
     public NpcTask? CastTask { get; private set; } = null;
     private Vector3 castMoveOffset;
     private string castMoveStartKeyframe = string.Empty;
@@ -67,7 +79,7 @@ public partial class MovementState {
                 }
 
                 castMoveLastTick = 0;
-                castMoveOffset = moveDistance * actor.Transform.FrontAxis;
+                castMoveOffset = moveDistance * CastMoveDirection(actor.Transform.FrontAxis, castSkill.Motion.MotionProperty.MoveAngle);
                 castMoveStartKeyframe = "move0";
                 castMoveEndKeyframe = "move1";
                 castMoveFinished = false;

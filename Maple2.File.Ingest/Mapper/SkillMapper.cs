@@ -546,6 +546,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 SequenceName: motion.motionProperty.sequenceName,
                 SequenceSpeed: motion.motionProperty.sequenceSpeed,
                 MoveDistance: motion.motionProperty.movedistance,
+                MoveAngle: motion.motionProperty.moveangle,
                 FaceTarget: motion.motionProperty.faceTarget,
                 MoveType: moveTypes.Get(id, level, motionIndex),
                 SplashLifeTick: motion.motionProperty.splashLifeTick,
@@ -718,6 +719,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             SequenceName = PlayedClientSkills.SequenceName(played, pack.SequenceName),
             SequenceSpeed = played.SequenceSpeed,
             MoveDistance = played.MoveDistance,
+            MoveAngle = played.MoveAngle,
             SplashLifeTick = played.SplashLifeTick,
             KeyMove = played.KeyMove,
         };

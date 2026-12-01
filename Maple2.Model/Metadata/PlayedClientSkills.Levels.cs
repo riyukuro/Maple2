@@ -175,6 +175,7 @@ public static partial class PlayedClientSkills {
                 SequenceName: motion.GetAttribute("sequenceName"),
                 SequenceSpeed: Real(motion, "sequenceSpeed", 1f),
                 MoveDistance: Real(motion, "movedistance"),
+                MoveAngle: Real(motion, "moveangle"),
                 FaceTarget: Number(motion, "faceTarget", 1) != 0,
                 MoveType: Number(motion, "movetype"),
                 SplashLifeTick: Number(motion, "splashLifeTick"),
