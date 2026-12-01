@@ -906,6 +906,15 @@ public class DungeonManager {
         session.ConditionUpdate(ConditionType.dungeon_rank_clear, codeLong: Metadata.Id);
 
         DungeonRecord record = GetRecord(Metadata.Id);
+        // A room without missions has no score: the result keeps Score -1, and the best score stays as it was. The
+        // reward window shows its rank panel only for a run whose missions have a maximum score
+        // (UIDungeonRewardDialog::OnLoadComplete, uidungeonrewarddialog.cpp:333), and retail evidence sends -1 for
+        // every clear of such a room (normal rooms 20005001, 21002001, 25004001 and others). The rank conditions
+        // name mission rooms only, so they are not counted for it.
+        if (UserRecord.Missions.Count == 0) {
+            UserRecord.HighestScore = record.LifetimeRecord;
+            return;
+        }
         short score = DungeonScoreRules.RunScore(UserRecord.Missions.Values.Select(mission => mission.Score), rankTable.MaxScore);
         // The result dialog's score fields: the best before this clear and the run's (new record when it is higher).
         UserRecord.HighestScore = record.LifetimeRecord;
