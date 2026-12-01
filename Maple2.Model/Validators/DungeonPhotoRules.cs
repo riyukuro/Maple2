@@ -32,10 +32,12 @@ public static class DungeonPhotoRules {
 
     /// <summary>
     /// The rank of the player's run as the result sends it (DungeonManager.UpdateRankScore): the rank of the run's
-    /// score in the room's rank table, None (-1) for a room without one.
+    /// score in the room's rank table, None (-1) for a room without one and for a run without missions: it has no
+    /// score (the GMS2 retail evidence sends -1 with no score), and a group type's default table (every KR normal
+    /// room, none of which has missions) would otherwise rank its 0 as a rank clip.
     /// </summary>
     public static DungeonMissionRank Rank(DungeonUserRecord record, DungeonMissionRankMetadata? rankTable) {
-        if (rankTable == null) {
+        if (rankTable == null || record.Missions.Count == 0) {
             return DungeonMissionRank.None;
         }
         short score = DungeonScoreRules.RunScore(record.Missions.Values.Select(mission => mission.Score), rankTable.MaxScore);

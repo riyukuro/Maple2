@@ -167,6 +167,21 @@ public class DungeonClosingPhotoTests {
         Assert.That(entries.Select(entry => entry.Rank), Is.EqualTo(new[] { rank, rank }));
     }
 
+    // A room whose runs have no missions (every KR normal room) has no score, though its group type gives it a rank
+    // table: -1, the photo hides the rank clip, as with no score in the GMS2 retail evidence. Ranking the 0 showed a
+    // rank on every normal room's photo.
+    [Test]
+    public void Clear_RunWithoutMissions_SendsNoRank() {
+        var room = new TwoPlayers(withRankTable: true);
+        Fill(room.RecordA, 1000);
+        Fill(room.RecordB, 5000);
+
+        room.Field.ChangeState(DungeonState.Clear);
+
+        Assert.That(Photo(room.A.TakeSent())!.Value.Entries.Select(entry => entry.Rank),
+            Is.EqualTo(new[] { (int) DungeonMissionRank.None, (int) DungeonMissionRank.None }));
+    }
+
     // A player who left the room's field before the clear: the one still there gets the photo (with only itself)
     // and the result; the one who left gets neither, and its record stays with the room.
     [Test]
