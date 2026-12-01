@@ -1153,6 +1153,8 @@ public class TriggerFieldStateTests : TriggerTestBase {
         typeof(Actor<Npc>).GetField("<Field>k__BackingField", Any)!.SetValue(npc, Field);
         var metadata = (NpcMetadata) RuntimeHelpers.GetUninitializedObject(typeof(NpcMetadata));
         typeof(NpcMetadata).GetField("<Property>k__BackingField", Any)!.SetValue(metadata, new NpcMetadataProperty([], new NpcMetadataCapsule(10, 100), null));
+        // No property tags: the tag rules (FieldNpc.ImmuneDebuff, BattleState battle_on_spawn) read Basic.
+        typeof(NpcMetadata).GetField("<Basic>k__BackingField", Any)!.SetValue(metadata, RuntimeHelpers.GetUninitializedObject(typeof(NpcMetadataBasic)));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", Any)!.SetValue(npc, new Npc(metadata, null));
         typeof(Actor<Npc>).GetField("<Transform>k__BackingField", Any)!.SetValue(npc, new Transform());
         typeof(Actor<Npc>).GetField("Logger", Any)!.SetValue(npc, Log.Logger);
@@ -1370,6 +1372,8 @@ public class TriggerNpcTests : TriggerTestBase {
         var metadata = (NpcMetadata) RuntimeHelpers.GetUninitializedObject(typeof(NpcMetadata));
         typeof(NpcMetadata).GetField("<Property>k__BackingField", Any)!.SetValue(metadata,
             new NpcMetadataProperty([], new NpcMetadataCapsule(10, 100), null));
+        // No property tags: the tag rules (FieldNpc.ImmuneDebuff, BattleState battle_on_spawn) read Basic.
+        typeof(NpcMetadata).GetField("<Basic>k__BackingField", Any)!.SetValue(metadata, RuntimeHelpers.GetUninitializedObject(typeof(NpcMetadataBasic)));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", Any)!.SetValue(npc, new Npc(metadata, animation));
         typeof(FieldNpc).GetField(nameof(FieldNpc.AiExtraData), Any)!.SetValue(npc, new ConcurrentDictionary<string, int>());
         typeof(FieldNpc).GetField(nameof(FieldNpc.BattleState), Any)!.SetValue(npc, new BattleState(npc));
