@@ -1,0 +1,88 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using M2dXmlGenerator;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
+using Maple2.File.IO;
+using Maple2.File.Parser;
+using Maple2.File.Parser.Tools;
+using Maple2.File.Parser.Xml.Map;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Server.Game.Util;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// Every map row of the data pack (map/*.xml) with a property the server acts on, read as the ingest maps it
+// (MapMapper) and put through the server's rule. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d), LOCALE
+// and MS2_FEATURE_ENV as the ingest takes them, and MS2_PLAYED_CLIENT_XML when the ingest uses one: the test calls
+// Assert.Ignore without the data pack.
+[NonParallelizable]
+public class MapPropertyDataTests {
+    private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps)? loaded;
+
+    private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
+        if (loaded != null) {
+            return loaded.Value;
+        }
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+
+        using var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        using M2dReader? played = string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath) ? null : new M2dReader(playedPath);
+        Filter.Load(reader, locale, env);
+        FeatureLevels.Apply();
+        var rows = new Dictionary<int, MapData>();
+        foreach ((int id, string _, MapData data) in new MapParser(reader, "en").Parse()) {
+            rows[id] = data;
+        }
+        var mapper = new MapMapper(reader, "en", played);
+        mapper.Process();
+        loaded = (rows, mapper.Results.ToDictionary(map => map.Id));
+        return loaded.Value;
+    }
+
+    // Every map with a requireQuest (02000424 and 02000425 need quests 60110005 and 60110035): the ingest keeps the
+    // quest, and a portal into the map takes a player only once that quest is rewarded (actionkeyobject.cpp:1117-1121).
+    [Test]
+    public void EveryRequireQuestMap_GatesItsPortals() {
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
+        int[] ids = rows.Where(row => row.Value.property.requireQuest != 0).Select(row => row.Key).Order().ToArray();
+        Assert.That(ids, Is.Not.Empty, "the data pack has requireQuest maps (02000424)");
+        TestContext.Out.WriteLine($"requireQuest maps: {ids.Length} ({string.Join(", ", ids)})");
+        Assert.Multiple(() => {
+            foreach (int id in ids) {
+                int quest = rows[id].property.requireQuest;
+                Assert.That(maps.TryGetValue(id, out MapMetadata? map), Is.True, $"map {id} is ingested");
+                Assert.That(map!.Limit.RequireQuest, Is.EqualTo(quest), $"map {id} requireQuest");
+                Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, id, map.Limit.RequireQuest, _ => false), Is.False, $"map {id} without quest {quest}");
+                Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, id, map.Limit.RequireQuest, q => q == quest), Is.True, $"map {id} with quest {quest}");
+            }
+        });
+    }
+
+    // Every map whose survival element lists entrance buffs (the Maple Survival maps): the buffs the server puts on at
+    // entry (MapMetadata.EntranceBuffs, BuffManager.EnterField) hold each of them at its level, so the survival list
+    // needs no field of its own.
+    [Test]
+    public void EverySurvivalEntranceBuff_IsAnEntranceBuff() {
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
+        int[] ids = rows.Where(row => row.Value.survival?.enteranceBuffIDs is { Length: > 0 }).Select(row => row.Key).Order().ToArray();
+        Assert.That(ids, Is.Not.Empty, "the data pack has survival maps with entrance buffs (82000000)");
+        TestContext.Out.WriteLine($"survival entrance buff maps: {ids.Length} ({string.Join(", ", ids)})");
+        Assert.Multiple(() => {
+            foreach (int id in ids) {
+                MapData data = rows[id];
+                var expected = data.survival.enteranceBuffIDs.Zip(data.survival.enteranceBuffLevels, (skillId, level) => new MapEntranceBuff(skillId, level));
+                Assert.That(maps[id].EntranceBuffs, Is.SupersetOf(expected), $"map {id}");
+            }
+        });
+    }
+}

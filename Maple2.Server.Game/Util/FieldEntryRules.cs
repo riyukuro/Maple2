@@ -245,6 +245,18 @@ public static class FieldEntryRules {
         return characterName ?? string.Empty;
     }
 
+    // A portal into a map with a requireQuest (02000424 and 02000425) takes only a player whose quest is rewarded
+    // (state completed). The client checks this in PortalAction before it sends the move and shows
+    // s_quest_error_field_enter_limit instead (actionkeyobject.cpp:1117-1121, IsQuestRewarded), for every portal type
+    // its UsePortal sends that way: not the dungeon room portals 8, 9, 12 and 14, the leave portal 13 (no target),
+    // the OX stadium portal 16 or type 17 (actionkeyobject.cpp:1044-1071), and not a portal with no target map.
+    public static bool PortalQuestAllowed(PortalType type, int targetMapId, int requireQuest, Func<int, bool> rewarded) {
+        if (targetMapId == 0 || requireQuest == 0 || (byte) type is 8 or 9 or 12 or 13 or 14 or 16 or 17) {
+            return true;
+        }
+        return rewarded(requireQuest);
+    }
+
     // A field with enterAdminLevel above 0 can be entered, or picked as a taxi destination, by a GM account only.
     public static bool AdminFieldAllowed(int enterAdminLevel, bool gm) {
         return enterAdminLevel <= 0 || gm;

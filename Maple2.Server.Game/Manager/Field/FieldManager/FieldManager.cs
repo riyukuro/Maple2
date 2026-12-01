@@ -997,6 +997,16 @@ public partial class FieldManager : IField {
             return false;
         }
 
+        // The client sends no move through a portal into a map whose requireQuest is not rewarded, and waits for no answer.
+        int requireQuest = fieldPortal.Value.TargetMapId != 0 && MapMetadata.TryGet(fieldPortal.Value.TargetMapId, out MapMetadata? targetMap)
+            ? targetMap.Limit.RequireQuest : 0;
+        if (!FieldEntryRules.PortalQuestAllowed(fieldPortal.Value.Type, fieldPortal.Value.TargetMapId, requireQuest,
+                questId => session.Quest.TryGetQuest(questId, out Quest? quest) && quest.State == QuestState.Completed)) {
+            logger.Debug("Refused portal {PortalId} into map {MapId} by {CharacterId}: quest {QuestId} not rewarded",
+                portalId, fieldPortal.Value.TargetMapId, session.CharacterId, requireQuest);
+            return false;
+        }
+
         if (fieldPortal.RandomRoom is { } randomRoom) {
             return UseRoomPortal(session, fieldPortal, randomRoom.MaxUserCount, randomRoom.AutoClosing, randomRoom.DurationTick);
         }

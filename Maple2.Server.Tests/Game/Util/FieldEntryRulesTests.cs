@@ -52,6 +52,22 @@ public class FieldEntryRulesTests {
         Assert.That(FieldEntryRules.ArrivalMap(900001, true, 900002, 900009, _ => false), Is.EqualTo(0), "nothing usable");
     }
 
+    // A portal into a requireQuest map (02000424 needs quest 60110005) takes a player whose quest is rewarded, as the
+    // client's PortalAction does; the dungeon room, leave and OX stadium portals and a portal with no target are not checked.
+    [Test]
+    public void PortalQuestAllowed_NeedsTheTargetMapQuestRewarded() {
+        Func<int, bool> none = _ => false;
+        Func<int, bool> rewarded = id => id == 60110005;
+        Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, 2000424, 60110005, none), Is.False);
+        Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Quest, 2000424, 60110005, none), Is.False);
+        Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, 2000424, 60110005, rewarded), Is.True);
+        Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, 2000001, 0, none), Is.True, "no requireQuest");
+        Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, 0, 60110005, none), Is.True, "no target map");
+        foreach (PortalType type in new[] { PortalType.Boss, PortalType.DungeonEnter, PortalType.LeaveDungeon, PortalType.UgcOx, (PortalType) 12, (PortalType) 14, (PortalType) 17 }) {
+            Assert.That(FieldEntryRules.PortalQuestAllowed(type, 2000424, 60110005, none), Is.True, type.ToString());
+        }
+    }
+
     [Test]
     public void NotInPlayedClientNotice_NamesTheMap() {
         Assert.That(FieldEntryRules.NotInPlayedClientNotice(900001, "Test Park"), Is.EqualTo("Map Test Park (900001) is not in this client version. Entry refused."));

@@ -197,7 +197,8 @@ public class MapMapper : TypeMapper<MapMetadata> {
                 Medic: !data.cashCall.cashCallMedicProhibit,
                 Market: !data.cashCall.cashCallMarketProhibit,
                 Recall: !data.cashCall.RecallOtherUserProhibit),
-            // TODO: There are also EntranceBuffs for Survival
+            // The survival element's enteranceBuffIDs are the property list on every survival map of the KR and NA packs
+            // (MapPropertyDataTests), so this list covers them.
             EntranceBuffs: data.property.enteranceBuffIDs.Zip(data.property.enteranceBuffLevels,
                     (skillId, level) => new MapEntranceBuff(skillId, level)).ToArray());
         survivalMaps += HasSurvival(data.survival) ? 1 : 0;
