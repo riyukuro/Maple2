@@ -94,11 +94,15 @@ public class BattleState {
             return;
         }
 
+        // The search does not set the target until it is known: a search that found nobody used to drop the target and
+        // take it back, so a friendly npc whose node window reaches past its sight (AI_KritiasSlime_MiniPuzzle: near 10
+        // to 600, sight 300) logged its target as 0 and back at every run of the node.
         IActor? previous = Target;
-        FindNewTarget();
-        if (Target is null && previous is not null) {
-            Target = previous;
+        IActor? found = SearchTarget();
+        if (found is null && previous is not null) {
             keptPastNode = previous;
+        } else {
+            Target = found;
         }
         if (Target != previous) {
             actor.AppendDebugMessage($"New target '{GetTargetName()}' (target node)\n");
@@ -408,12 +412,13 @@ public class BattleState {
     // picks as its plain type (near, rand), so an npc nobody has hit still finds a target.
     private HashSet<int>? scanDealers;
 
-    private void FindNewTarget(bool dealersFirst = true) {
+    private void FindNewTarget() => Target = SearchTarget();
+
+    private IActor? SearchTarget(bool dealersFirst = true) {
         // Chosen here: with nobody at the rank (no player has dealt damage yet), an npc with no target looks for
         // one in its sight as with no node, and Retarget keeps the one it has.
         if (TargetType == NodeTargetType.RankAssociated && RankedTarget() is { } ranked) {
-            Target = ranked;
-            return;
+            return ranked;
         }
 
         scanDealers = null;
@@ -501,10 +506,9 @@ public class BattleState {
         }
 
         if (nextTarget is null && scanDealers is not null) {
-            FindNewTarget(dealersFirst: false);
-            return;
+            return SearchTarget(dealersFirst: false);
         }
         scanDealers = null;
-        Target = nextTarget;
+        return nextTarget;
     }
 }
