@@ -119,6 +119,24 @@ public class PartyLookupTests {
         Assert.That(lookup.DungeonMatch.IsMatching(party.Party.Id), Is.False);
     }
 
+    // A member whose enter state for the matched room blocks it (10 and above, changed while the group waited) ends
+    // the search with no room made, the matching mark ended; the party may search again.
+    [Test]
+    public void AMatchedMemberWhoCannotEnterGetsNoRoom() {
+        PartyManager party = Party(2);
+        var room = new DungeonMatchRoom(100, 1, 2, false);
+        DungeonMatchResult result = Start(party, room);
+        party.Party.Members.Values.Last().Info.DungeonEnterLimits[100] = DungeonEnterLimit.MinLevel;
+
+        lookup.CompleteDungeonMatch(party, result);
+
+        Assert.That(lookup.Made, Is.Empty);
+        Assert.That(party.Party.DungeonSet, Is.False);
+        Assert.That(lookup.DungeonMatch.IsMatching(party.Party.Id), Is.False);
+        party.Party.Members.Values.Last().Info.DungeonEnterLimits[100] = DungeonEnterLimit.Veteran;
+        Assert.That(Start(party, room).Outcome, Is.EqualTo(DungeonMatchOutcome.Matched));
+    }
+
     // rv42 MINOR 6: the party went while its room was being made: the room is destroyed.
     [Test]
     public void ARoomForAPartyGoneMeanwhileIsDestroyed() {

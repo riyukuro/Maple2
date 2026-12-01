@@ -2,10 +2,12 @@
 using System.Diagnostics.CodeAnalysis;
 using Grpc.Core;
 using Maple2.Database.Storage;
+using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.World.Service;
 using Serilog;
 
@@ -539,6 +541,17 @@ public class PartyLookup : IDisposable {
         switch (result.Outcome) {
             case DungeonMatchOutcome.Matched:
                 BroadcastDungeonMatch(manager, result.Kind, false);
+                // Every member of the matched party must still be able to enter the room: each searcher's enter
+                // states were checked at its own search, but a state can change while the group waits (a level,
+                // gear or buff change, FieldEntrance limits 12..18). A member who cannot enter ends the search with
+                // no room, as a room that could not be made does (CPartyManager::CanEnterDungeonRoom,
+                // partymanager.cpp:561, tests every member's state).
+                if (DungeonRoomRules.PartyBlockingLimit(manager.Party.Members.Values.OrderBy(member => member.JoinTime)
+                        .Select(member => (IReadOnlyDictionary<int, DungeonEnterLimit>) member.Info.DungeonEnterLimits), result.RoomId) != null) {
+                    DungeonMatch.EndMatching(manager.Party.Id);
+                    EndSearchParty(manager);
+                    break;
+                }
                 int size = manager.Party.Members.Count;
                 int partyId = manager.Party.Id;
                 long leaderId = manager.Party.LeaderCharacterId;

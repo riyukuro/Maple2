@@ -482,6 +482,32 @@ public class PartyHandlerTests {
         Assert.That(asked, Is.Empty);
     }
 
+    // Another member's enter state of 10 or more refuses the party's search as the requester's own does
+    // (CPartyManager::CanEnterDungeonRoom tests every member, partymanager.cpp:561).
+    [Test]
+    public void DungeonMatch_AMembersBlockingEnterStateLacksTheRequirement() {
+        Maple2.Model.Game.Party.Party party = Join(2, leaderIsSelf: true);
+        party.Members.Values.First(member => member.CharacterId != session.CharacterId).Info.DungeonEnterLimits[101] = DungeonEnterLimit.Gearscore;
+        Rooms(Room(101, DungeonGroupType.normal));
+
+        Search(1, 101);
+
+        Assert.That(MatchErrors(), Is.EqualTo(new[] { (DungeonMatchError.s_dungeonMatch_error_lackRequire, 0) }));
+        Assert.That(asked, Is.Empty);
+    }
+
+    // A member's state under 10 (a rookie or veteran) does not refuse it.
+    [Test]
+    public void DungeonMatch_AMembersRookieStateSearches() {
+        Maple2.Model.Game.Party.Party party = Join(2, leaderIsSelf: true);
+        party.Members.Values.First(member => member.CharacterId != session.CharacterId).Info.DungeonEnterLimits[101] = DungeonEnterLimit.Rookie;
+        Rooms(Room(101, DungeonGroupType.normal));
+
+        Search(1, 101);
+
+        Assert.That(asked.Single().DungeonMatch.Rooms.Select(room => room.Id), Is.EqualTo(new[] { 101 }));
+    }
+
     [Test]
     public void DungeonMatch_APartyOverTheRoomSizeGetsTheSmallestCount() {
         Join(4, leaderIsSelf: true);

@@ -406,12 +406,18 @@ public class PartyHandler : FieldPacketHandler {
         }
 
         int members = session.Party.Party?.Members.Count ?? 1;
-        IDictionary<int, DungeonEnterLimit> limits = session.Player.Value.Character.DungeonEnterLimits;
+        // Every member's enter state, as the client tests the party's entry (CanEnterDungeonRoom,
+        // partymanager.cpp:561): the requester's own, then each member's from the party's member info.
+        var limits = new List<IReadOnlyDictionary<int, DungeonEnterLimit>> { session.Player.Value.Character.DungeonEnterLimits };
+        if (session.Party.Party != null) {
+            limits.AddRange(session.Party.Party.Members.Values.OrderBy(member => member.JoinTime)
+                .Select(member => (IReadOnlyDictionary<int, DungeonEnterLimit>) member.Info.DungeonEnterLimits));
+        }
         var accepted = new List<DungeonRoomMetadata>();
         var refused = new List<(DungeonMatchError Error, int MaxUsers)>();
         foreach (DungeonRoomMetadata? room in candidates) {
             bool closed = room != null && session.Dungeon.ClosedError(room) != null;
-            DungeonEnterLimit? limit = room != null && limits.TryGetValue(room.Id, out DungeonEnterLimit value) ? value : null;
+            DungeonEnterLimit? limit = room != null ? DungeonRoomRules.PartyBlockingLimit(limits, room.Id) : null;
             DungeonMatchError error = DungeonMatchRules.RoomError(room, kind, level, members, closed, limit);
             if (error == DungeonMatchError.ok) {
                 accepted.Add(room!);
