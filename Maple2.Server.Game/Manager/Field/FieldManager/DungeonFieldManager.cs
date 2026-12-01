@@ -78,6 +78,15 @@ public class DungeonFieldManager : FieldManager {
         SetRoomTimer(new RoomTimer(this, type, RoomClock(), DungeonMetadata.IsExpireTimeOut));
     }
 
+    // The run's start (StartTick, read for the play time and the result's seconds): the first entry into one of the
+    // room's fields, whichever way the player came (the lobby's enter button, DungeonManager.EnterInitField, or a warp
+    // straight into a field of the room). A lobby that is not one of the fields does not start it.
+    public void StartRun() {
+        if (DungeonMetadata.FieldIds.Contains(MapId)) {
+            DungeonRoomRecord.Start(Environment.TickCount64);
+        }
+    }
+
     // The lobby returned its players at the room's close (LobbyExpiry).
     private bool lobbyExpiryHandled;
 

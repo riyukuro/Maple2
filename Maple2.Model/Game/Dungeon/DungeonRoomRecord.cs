@@ -7,7 +7,12 @@ namespace Maple2.Model.Game.Dungeon;
 public class DungeonRoomRecord {
     public ConcurrentDictionary<long, DungeonUserRecord> UserResults = [];
     public readonly DungeonRoomMetadata Metadata;
-    public long StartTick { get; set; }
+    // The run's clock (Environment.TickCount64, as FieldTick); 0 before the run started.
+    private long startTick;
+    public long StartTick {
+        get => Interlocked.Read(ref startTick);
+        set => Interlocked.Exchange(ref startTick, value);
+    }
     public long EndTick { get; set; }
     public DungeonState State { get; set; } = DungeonState.None;
     // The trigger dungeon variables of this instance (set_dungeon_variable, dungeon_variable). One record is shared
@@ -26,6 +31,9 @@ public class DungeonRoomRecord {
     }
 
     public void SetFirstUser(long characterId) => Interlocked.CompareExchange(ref firstCharacterId, characterId, 0);
+
+    // The run starts once, at the first entry into one of the room's fields; the room's fields run on their own threads.
+    public void Start(long tick) => Interlocked.CompareExchange(ref startTick, tick, 0);
 
     // The room's clear is kept for its boss board once (a second clear of the instance keeps nothing).
     private int bossClearKept;

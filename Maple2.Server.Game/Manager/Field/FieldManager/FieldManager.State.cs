@@ -2216,9 +2216,12 @@ public partial class FieldManager {
         Players[added.ObjectId] = added;
         // After the add: Players and arriving are never both without the player in between (TryRetire).
         arriving.TryRemove(added.ObjectId, out _);
-        // A dungeon room's timer starts with its first player; later players get the running one.
-        if (RoomTimer == null && this is DungeonFieldManager dungeonField) {
-            dungeonField.StartRoomTimer();
+        // A dungeon room's run and timer start with its first player; later players get the running one.
+        if (this is DungeonFieldManager dungeonField) {
+            dungeonField.StartRun();
+            if (RoomTimer == null) {
+                dungeonField.StartRoomTimer();
+            }
         }
         RoomTimer?.Load(added);
         StartFieldWarCountdown();

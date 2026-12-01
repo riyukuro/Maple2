@@ -725,10 +725,8 @@ public class DungeonManager {
             return;
         }
 
-        if (firstField.DungeonRoomRecord.StartTick == 0) {
-            // The clock every FieldTick reads; Lobby.FieldTick stops while the lobby is empty.
-            firstField.DungeonRoomRecord.StartTick = Environment.TickCount64;
-        }
+        // The clock every FieldTick reads; Lobby.FieldTick stops while the lobby is empty.
+        firstField.DungeonRoomRecord.Start(Environment.TickCount64);
         session.SendFieldEnter(session.PrepareField(firstField.MapId, roomId: firstField.RoomId));
     }
 
