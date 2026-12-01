@@ -232,7 +232,10 @@ public class BuffManager : IUpdatable {
         SetReflect(buff);
         SetShield(buff);
         SetUpdates(buff);
-        ModifyBuffStackCount(buff);
+        // A level with a delayTick cancels and changes stacks once the delay is over (Buff.Update), not on the add.
+        if (buff.Metadata.Property.DelayTick <= 0) {
+            ModifyBuffStackCount(buff);
+        }
 
         // The buff's constructor took its enabled flag from the condition; it keeps its procs for when it is enabled.
         if (!buff.Enabled) {
@@ -652,7 +655,9 @@ public class BuffManager : IUpdatable {
         }
     }
 
-    private void ModifyBuffStackCount(Buff buff) {
+    // <ModifyOverlapCountProperty>: each held copy of a named effect gains or loses stacks, and goes at 0. Run on the
+    // add, or by Buff.Update once the level's delayTick is over.
+    internal void ModifyBuffStackCount(Buff buff) {
         if (buff.Metadata.ModifyOverlapCount.Length <= 0) {
             return;
         }
@@ -679,7 +684,11 @@ public class BuffManager : IUpdatable {
     }
 
     private void SetUpdates(Buff buff) {
-        if (buff.Metadata.Update.Cancel != null) {
+        // <CancelEffectProperty> takes the named buffs on the add only for a level without a delayTick; a delayed level
+        // cancels when its delay is over (Buff.Update). The client loads delayTick (additionalactionadditional.cpp:1057,
+        // AdditionalLevelData +0x3c) and reads it nowhere else, so the server times it. Taunting Feint's 11000284 (KR:
+        // delayTick 1600) takes the feint 11000281-11000283 1.6 s after the cast, not with it.
+        if (buff.Metadata.Update.Cancel != null && buff.Metadata.Property.DelayTick <= 0) {
             CancelBuffs(buff, buff.Metadata.Update.Cancel);
         }
 

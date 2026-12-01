@@ -91,6 +91,8 @@ public class Buff : IUpdatable, IByteSerializable {
     // dotCondition 0 procs as soon as the delay is over (dots, recovery and splash land on the add), 1 waits one
     // interval first. In KMS2 the first dot of every dotCondition-0 buff comes with its add, the first dot of
     // a dotCondition-1 buff one interval later.
+    public static long ActivateTick(long startTick, AdditionalEffectMetadataProperty property) => startTick + Math.Max(0, property.DelayTick);
+
     public static long FirstProcTick(AdditionalEffectMetadataProperty property, long startTick, long intervalTick) {
         long first = startTick + property.DelayTick;
         return property.DotCondition == BuffDotCondition.Default ? first : first + intervalTick;
@@ -226,8 +228,13 @@ public class Buff : IUpdatable, IByteSerializable {
     }
 
     public virtual void Update(long tickCount) {
-        if (!activated) {
+        // Its start's cancel and stack change wait for the level's delayTick (BuffManager.SetUpdates); a level without
+        // one had them on the add, and cancels once more here.
+        if (!activated && tickCount >= ActivateTick(StartTick, Metadata.Property)) {
             ApplyCancel();
+            if (Metadata.Property.DelayTick > 0) {
+                Owner.Buffs.ModifyBuffStackCount(this);
+            }
 
             activated = true;
         }

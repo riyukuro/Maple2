@@ -150,13 +150,22 @@ public class SkillHandler : FieldPacketHandler {
         session.Send(StatsPacket.Init(session.Player));
         session.Field.Broadcast(StatsPacket.Update(session.Player), session);
 
-        session.Player.ApplyEffects(record.Metadata.Data.Skills, session.Player, session.Player, EventConditionType.Activate, skillId: record.SkillId, targets: [session.Player]);
-        session.Buffs.TriggerEvent(session.Player, session.Player, session.Player, EventConditionType.OnSkillCasted, skillId: record.SkillId);
+        CastStartEffects(session.Player, record.Metadata, record.SkillId);
 
         session.ConditionUpdate(ConditionType.skill, codeLong: skillId, targetLong: session.Field.MapId);
         session.Config.SaveSkillCooldown(record.Metadata, startTick);
         session.Config.SaveCastTime(record.Metadata, record.Motion.MotionProperty, serverTick, startTick);
         session.Config.SaveCastMotion(record.Motion.MotionProperty, record.SkillId, serverTick, startTick);
+    }
+
+    // A cast tells the buffs held before it (ownerEvent 7) and then puts on its own: a buff the cast gives does not see
+    // that cast. The client loads eventCondition (additionalactionadditional.cpp) and acts on none of it, so the server
+    // orders them (chosen here). Dark Cloak 10800051 gives 10800055, which on any cast casts 10800057 (cancels the cloak
+    // 10800052, 10800054 and 10800055 after 500 ms); told after its own add it would end the cloak on the cast, and the
+    // cloak's ambush stun 10800053 could never land.
+    internal static void CastStartEffects(FieldPlayer player, SkillMetadata metadata, int skillId) {
+        player.Buffs.TriggerEvent(player, player, player, EventConditionType.OnSkillCasted, skillId: skillId);
+        player.ApplyEffects(metadata.Data.Skills, player, player, EventConditionType.Activate, skillId: skillId, targets: [player]);
     }
 
     private void HandlePoint(GameSession session, IByteReader packet) {

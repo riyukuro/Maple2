@@ -16,6 +16,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using Microsoft.EntityFrameworkCore;
@@ -1366,5 +1367,78 @@ public class BuffAttributeTests {
         Buffs.Clear();
 
         Assert.That(Held(), Is.Empty);
+    }
+
+    // An effect that procs with no dot, recovery or skill.
+    private static AdditionalEffectMetadata Quiet(int id, AdditionalEffectMetadataProperty property) =>
+        Effect(id, property) with { Dot = new AdditionalEffectMetadataDot(null, null) };
+
+    // delayTick: a level's cancel waits for its delay, as its first proc does. Taunting Feint 11000284 (KR: delayTick
+    // 1600, cancels 11000281-11000283) takes the feint 11000281 1.6 s after the cast; before, it went with the add.
+    [Test]
+    public void DelayTick_CancelWaitsForTheDelay() {
+        Start(MapType.None, Quiet(11000281, Plain), Quiet(11000284, Plain with { DurationTick = 2000, DelayTick = 1600 }) with {
+            Update = new AdditionalEffectMetadataUpdate(new AdditionalEffectMetadataUpdate.CancelEffect(false, true, [11000281, 11000282, 11000283], []), [], [], [], []),
+        });
+        Add(11000281);
+        Add(11000284);
+        Assert.That(Held(), Is.EqualTo(new[] { 11000281, 11000284 }), "on the add");
+        Buffs.Update(1000);
+        Buffs.Update(2599);
+        Assert.That(Held(), Is.EqualTo(new[] { 11000281, 11000284 }), "during the delay");
+        Buffs.Update(2600);
+        Assert.That(Held(), Is.EqualTo(new[] { 11000284 }), "once the delay is over");
+    }
+
+    // delayTick: a level's stack change waits for its delay too, and one without a delay changes the stacks once, on
+    // the add. 11100281 (KR: delayTick 100) gives 11100266 four stacks.
+    [TestCase(100, 1)]
+    [TestCase(0, 5)]
+    public void DelayTick_StackChangeWaitsForTheDelay(int delay, int onAdd) {
+        Start(MapType.None, Quiet(11100266, Plain with { MaxCount = 10, ResetCondition = BuffResetCondition.Reset2 }),
+            Quiet(11100281, Plain with { DurationTick = 1000, DelayTick = delay }) with { ModifyOverlapCount = [new AdditionalEffectMetadataModifyOverlapCount(11100266, 4)] });
+        Add(11100266);
+        Add(11100281);
+        Assert.That(Only(11100266).Stacks, Is.EqualTo(onAdd), "on the add");
+        Buffs.Update(1000 + delay - 1);
+        Assert.That(Only(11100266).Stacks, Is.EqualTo(onAdd), "during the delay");
+        Buffs.Update(1000 + delay);
+        Buffs.Update(1500);
+        Assert.That(Only(11100266).Stacks, Is.EqualTo(5), "once the delay is over, once");
+    }
+
+    // A cast tells the buffs held before it and then puts on its own (SkillHandler.CastStartEffects). Dark Cloak
+    // 10800051 gives 10800055, which on a cast gives 10800057 (cancels the cloak 10800052 after 500 ms): the cloak's own
+    // cast does not, the next cast does.
+    [Test]
+    public void ACastsOwnBuffDoesNotSeeThatCast() {
+        BeginCondition always = Effect(0, Plain).Condition;
+        var onCast = new BeginConditionTarget([], new BeginConditionTarget.EventCondition(EventConditionType.OnSkillCasted, false, [], [], []), [],
+            [], [], new Dictionary<MasteryType, int>(), [], []);
+        SkillEffectMetadata Gives(int id, BeginCondition condition) =>
+            new(0, [new SkillEffectMetadata.Skill(id, 1)], new SkillEffectMetadataCondition(condition, SkillTargetType.Owner, SkillTargetType.Owner, 1, false), null);
+        Start(MapType.None, Quiet(10800052, Plain with { DurationTick = 12000 }),
+            Quiet(10800055, Plain with { DurationTick = 12000 }) with { Skills = [Gives(10800057, always with { Owner = onCast })] },
+            Quiet(10800057, Plain with { DurationTick = 1000, DelayTick = 500 }) with {
+                Update = new AdditionalEffectMetadataUpdate(new AdditionalEffectMetadataUpdate.CancelEffect(false, false, [10800052, 10800054, 10800055], []), [], [], [], []),
+            });
+        SkillMetadata Skill(int id, params SkillEffectMetadata[] effects) => new(id, 1, null,
+            (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)), null!,
+            (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with { Skills = effects });
+
+        SetTick(1000);
+        SkillHandler.CastStartEffects(Player, Skill(10800051, Gives(10800052, always), Gives(10800055, always)), 10800051);
+        Buffs.Update(1000);
+        Buffs.Update(2000);
+        Assert.That(Held(), Is.EqualTo(new[] { 10800052, 10800055 }), "the cloak stays after its own cast");
+
+        SetTick(3000);
+        SkillHandler.CastStartEffects(Player, Skill(10800001), 10800001);
+        Buffs.Update(3000);
+        Assert.That(Held(), Is.EqualTo(new[] { 10800052, 10800055, 10800057 }), "the next cast's cancel waits 500 ms");
+        Buffs.Update(3500);
+        Assert.That(Held(), Is.EqualTo(new[] { 10800057 }), "then the cloak goes");
+
+        void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
     }
 }
