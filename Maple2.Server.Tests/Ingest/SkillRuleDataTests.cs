@@ -166,7 +166,7 @@ public class SkillRuleDataTests {
         + $" splash {sensor.SplashStartDelay} force {sensor.ForceInvokeByInterval} buff {sensor.Range.Select?.BuffId ?? 0}"
         + $" owner {sensor.Range.Select?.BuffFromCaster ?? false} not {sensor.Range.HasNotBuffId}";
 
-    // damageEventDisable (skillattackdata.cpp:290; DamageEventDisableTests): every attack row keeps it, and every skill
+    // damageEventDisable (skillattackdata.cpp:290; HitRuleTests): every attack row keeps it, and every skill
     // with such a hit is one a trigger fires (a proc or a region), never one cast on its own.
     [Test]
     public void EveryDamageEventDisableHit_IsStoredAndFiredByATrigger() {
