@@ -227,9 +227,10 @@ public sealed partial class GameSession : Core.Network.Session {
     public DungeonManager Dungeon { get; set; } = null!;
     public AnimationManager Animation { get; set; } = null!;
     public RideManager Ride { get; set; } = null!;
-    // The skill sets the client holds (an effect's, the ridee's, Hide and Seek's), for the cast's tree check.
+    // The skill sets the client holds (an effect's, the ridee's, Hide and Seek's), for the cast's tree check. Made on
+    // first use by whichever thread comes first (the field's adds, a packet handler's cast check), so made once.
     private SkillSetStack? skillSets;
-    public SkillSetStack SkillSets => skillSets ??= new SkillSetStack();
+    public SkillSetStack SkillSets => LazyInitializer.EnsureInitialized(ref skillSets);
     public PcBangManager PcBang { get; set; } = null!;
     public MentoringManager Mentoring { get; set; } = null!;
     public AdventureProtectManager AdventureProtect { get; set; } = null!;

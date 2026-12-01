@@ -174,8 +174,12 @@ public class BuffManager : IUpdatable {
                 // against the old level's maximum. A level whose keep effect differs from the held one's also keeps them: the keep
                 // effect starts only on an add while none is playing and ends only on a remove (additionalcli_1.cpp:269-310), an
                 // update with a level change restarts it only for an enabled flip (:184-193), so the old level's would play on.
+                // A level whose skill set differs keeps them too: the client adds and removes a set only with the effect
+                // (AdditionalCliList::Add and Remove, additionalcli_2.cpp:208-264), an update leaves it (DecodeModifyPacket,
+                // :278-307), so it would keep the old level's set and the server, holding the new one, would check casts by another.
                 bool inPlace = notifyField && existing.Metadata.Shield == null && additionalEffect.Shield == null
-                               && !ChangesKeepEffect(existing.Metadata, additionalEffect);
+                               && !ChangesKeepEffect(existing.Metadata, additionalEffect)
+                               && existing.Metadata.Property.SkillSetId == additionalEffect.Property.SkillSetId;
                 if (inPlace) {
                     replacedObjectId = existing.ObjectId;
                     replaced = existing;

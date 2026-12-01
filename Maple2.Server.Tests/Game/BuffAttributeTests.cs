@@ -392,6 +392,29 @@ public class BuffAttributeTests {
         Assert.That(Only(60152001).Level, Is.EqualTo(2));
     }
 
+    // A higher level whose skill set differs from the held level's keeps the remove and the add: the client takes a set on
+    // and off only with the effect (AdditionalCliList::Add and Remove, additionalcli_2.cpp:208-264), an update leaves it
+    // (DecodeModifyPacket, :278-307), so after an update it would hold the old level's set while the server holds the new
+    // one. Levels with the same set stay one update. No KR effect has levels with other sets (11 effects have one, each
+    // with one level); the ids here are made up.
+    [TestCase(0, 99910231, 2)]
+    [TestCase(99910231, 0, 2)]
+    [TestCase(99910231, 99910050, 2)]
+    [TestCase(99910231, 99910231, 1)]
+    public void Level_HigherWithOtherSkillSetIsRemoveAndAdd(int held, int next, int packets) {
+        AdditionalEffectMetadata effect = Effect(60152001, Plain with { DurationTick = 7000, MaxCount = 10, ResetCondition = BuffResetCondition.Reset2, SkillSetId = held });
+        Start(MapType.None, effect, effect with { Level = 2, Property = effect.Property with { SkillSetId = next } });
+        Add(60152001, tick: 1000, level: 1);
+        test.TakeSent();
+
+        Add(60152001, tick: 1500, level: 2);
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent.Select(packet => (int) packet[2]), Is.EqualTo(packets == 1 ? new[] { 2 } : new[] { 1, 0 }),
+            "an update for the same set, else a remove, then an add");
+        Assert.That(test.Session.SkillSets.Current, Is.EqualTo(next), "the server holds the new level's set, as the client does after the add");
+        Assert.That(Only(60152001).Level, Is.EqualTo(2));
+    }
+
     // A level that ends the keep effect (the higher one has none) is applied the same way; levels with the same keep effect, or
     // a held level with none (the client starts a keep effect on its next frame), stay one update.
     [TestCase("Eff_A_Keep", null, 2)]

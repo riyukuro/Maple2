@@ -30,6 +30,8 @@ public class SkillRequirementDataTests {
     private sealed record Upgrade(int Level, int[] SkillIds, int[] SkillLevels, int[] QuestIds);
 
     private static List<Row>? rows;
+    // The row count and the two pinned rows are KR Live's; another locale's played client compares its rows only.
+    private static bool kr;
     private static Dictionary<int, Dictionary<short, Upgrade?>>? upgrades;
 
     [OneTimeSetUp]
@@ -44,6 +46,7 @@ public class SkillRequirementDataTests {
             return;
         }
         Assert.That(Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        kr = locale == "KR";
         Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
 
         Dictionary<string, int> features = FeatureLocaleFilter.Features;
@@ -92,7 +95,9 @@ public class SkillRequirementDataTests {
 
     [Test]
     public void EveryJobRow_HasTheClientsRequirementsAtEachLevel() {
-        Assert.That(rows, Has.Count.EqualTo(337));
+        if (kr) {
+            Assert.That(rows, Has.Count.EqualTo(337));
+        }
         var differences = new List<string>();
         int levels = 0;
         foreach (Row row in rows!) {
@@ -138,6 +143,9 @@ public class SkillRequirementDataTests {
     // The two rows the feature names decide (see the class comment).
     [Test]
     public void TheFeaturePick_GivesTheClientsSkillLevels() {
+        if (!kr) {
+            Assert.Ignore("the two rows are KR Live's");
+        }
         Upgrade? archer = Stored(10500021, 1);
         Upgrade? thief = Stored(10700091, 1);
         Assert.Multiple(() => {
