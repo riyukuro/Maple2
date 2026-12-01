@@ -92,21 +92,37 @@ public partial class MovementState {
     // GMS2 hit with it at the end key: motion 0 (Attack_01_F, end 1.2 s) damaged 1.255 s after its use and motion 1
     // (Attack_02_F, end 0.7 s) 0.671 s after its own, each damage going out with the next motion's use; Venom Spirit's
     // 40600306 motion 0 (Attack_01_A, end 1.5 s, no p0 key) damaged 1.481 s and 1.558 s after its use.
+    // A key at or after the end key counts as none: the end key starts the next motion (or ends the cast) first, so the
+    // key never comes in this motion (KR: 29 npc motions, e.g. Barkhant 23000068's 50101114 p0 at 0.5 s with the end
+    // at 0.27 s, DevilHugeBlue's 50100405 p99 at 2.2 s after the end at 2 s). Chosen here: such a point fires at the
+    // end key as a keyless one does, and not at its own key.
     public static IEnumerable<byte> AttacksAtKey(SkillMetadataMotion motion, AnimationSequenceMetadata? sequence, string keyName) {
-        foreach (byte attack in AttacksNamed(motion, keyName)) {
-            yield return attack;
+        if (keyName == "end" || sequence is null || KeyedBeforeEnd(sequence, keyName)) {
+            foreach (byte attack in AttacksNamed(motion, keyName)) {
+                yield return attack;
+            }
         }
         if (keyName != "end") {
             yield break;
         }
         foreach (string point in motion.AttackPoints.Keys) {
-            if (point == "end" || sequence?.Keys.Exists(key => key.Name == point) == true) {
+            if (point == "end" || sequence is null || KeyedBeforeEnd(sequence, point)) {
                 continue;
             }
             foreach (byte attack in AttacksNamed(motion, point)) {
                 yield return attack;
             }
         }
+    }
+
+    private static bool KeyedBeforeEnd(AnimationSequenceMetadata sequence, string point) {
+        float end = float.MaxValue;
+        foreach (AnimationKey key in sequence.Keys) {
+            if (key.Name == "end") {
+                end = Math.Min(end, key.Time);
+            }
+        }
+        return sequence.Keys.Exists(key => key.Name == point && key.Time < end);
     }
 
     private static IEnumerable<byte> AttacksNamed(SkillMetadataMotion motion, string point) {

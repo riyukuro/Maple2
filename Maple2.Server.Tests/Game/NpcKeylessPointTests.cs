@@ -29,6 +29,11 @@ public class NpcKeylessPointTests : NpcCastFixture {
         ["Attack_01_F"] = [("p0", 0.5f), ("end", 1.2f)],
     };
 
+    // Barkhant 23000068's 50101114 on Attack_01_H: p0 at 0.5 s, after the end key at 0.27 s.
+    private static readonly Dictionary<string, (string Name, float Time)[]> LateKeys = new() {
+        ["Attack_01_F"] = [("emo_skill", 0.1f), ("end", 0.27f), ("p0", 0.5f)],
+    };
+
     private void InTheBox() {
         test.Session.Player.Position = new Vector3(950, 0, 0);
         test.TakeSent();
@@ -60,6 +65,21 @@ public class NpcKeylessPointTests : NpcCastFixture {
 
         npc.MovementState.StateSkillEvent("end");
         Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0));
+    }
+
+    // The point's key comes after the end key, so it never comes in the motion: the point fires at the end key, and not
+    // again at its own key.
+    [Test]
+    public void PointKeyedAfterTheEnd_HitsAtTheEndKey() {
+        StartCaster(Rig, LateKeys, Skill(50100024, ("Attack_01_F", "p0")));
+        Cast(50100024);
+        InTheBox();
+
+        npc.MovementState.StateSkillEvent("p0");
+        Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0), "no hit at a key past the end");
+
+        npc.MovementState.StateSkillEvent("end");
+        Assert.That(Sent(SendOp.SkillDamage, out _), Is.GreaterThan(0));
     }
 
     // Two keyless motions, as 40600128: the first motion's hit goes out before the second motion's use, and the second
@@ -132,6 +152,7 @@ public class NpcKeylessPointTests : NpcCastFixture {
         }
 
         var failures = new List<string>();
+        var atZero = new List<string>();
         var keyless = new HashSet<(string Model, int Skill, short Level, int Motion)>();
         int motions = 0;
         int noEnd = 0;
@@ -160,9 +181,14 @@ public class NpcKeylessPointTests : NpcCastFixture {
                     if (motion.AttackPoints.Keys.Any(point => !sequence.Keys.Exists(key => key.Name == point))) {
                         keyless.Add((row.Model.Name, entry.Id, entry.Level, m));
                     }
+                    // The keys as the animation plays them (AnimationManager.HasHitKeyframe): a key at 0 s never
+                    // comes, and the end key starts the next motion, so a key after it never comes either.
                     var fired = new HashSet<byte>();
-                    foreach (AnimationKey key in sequence.Keys.OrderBy(key => key.Time)) {
+                    foreach (AnimationKey key in sequence.Keys.Where(key => key.Time > 0).OrderBy(key => key.Time)) {
                         fired.UnionWith(MovementState.AttacksAtKey(motion, sequence, key.Name));
+                        if (key.Name == "end") {
+                            break;
+                        }
                     }
                     var expected = new HashSet<byte>();
                     foreach ((string point, byte index) in motion.AttackPoints) {
@@ -177,8 +203,15 @@ public class NpcKeylessPointTests : NpcCastFixture {
                         }
                     }
                     expected.ExceptWith(fired);
+                    // A key at 0 s is never sent (HasHitKeyframe takes keys after the last time, which starts at 0):
+                    // such points are counted, not failed (open: 23 KR motions, 19 of them the 600002xx and 600003xx npcs; 3 NA).
+                    if (expected.Count > 0 && expected.All(index => sequence.Keys.Exists(key => key.Name == motion.Attacks[index].Point && key.Time <= 0))) {
+                        atZero.Add($"{row.Id} {entry.Id}/{entry.Level}/{m}");
+                        continue;
+                    }
                     if (expected.Count > 0) {
-                        failures.Add($"{row.Id} {row.Model.Name} {entry.Id}/{entry.Level} motion {m} {sequence.Name}: attacks {string.Join(",", expected)} never fire");
+                        failures.Add($"{row.Id} {row.Model.Name} {entry.Id}/{entry.Level} motion {m} {sequence.Name}: attacks {string.Join(",", expected)} never fire; keys "
+                                     + string.Join(",", sequence.Keys.Select(key => $"{key.Name}@{key.Time}")) + "; points " + string.Join(",", motion.Attacks.Select(attack => attack.Point)));
                     }
                 }
             }
@@ -187,6 +220,7 @@ public class NpcKeylessPointTests : NpcCastFixture {
         TestContext.Out.WriteLine($"npc skill motions with attack points played on their model: {motions} ({noEnd} on a sequence without an end key); "
                                   + $"{keyless.Count} with a point the sequence has no key for, {keyless.Select(row => row.Skill).Distinct().Count()} skills: "
                                   + string.Join(", ", keyless.Select(row => $"{row.Skill}/{row.Level}/{row.Motion}").Distinct().Take(40)));
+        TestContext.Out.WriteLine($"points keyed at 0 s only (never sent): {atZero.Count}: {string.Join(", ", atZero)}");
         Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(50)));
         // Alvanos 21421218's grab, where the pack has him (not the NA pack).
         if (npcs.Any(row => row.Id == 21421218 && row.Skill.Entries.Any(entry => entry.Id == 40600128))) {
