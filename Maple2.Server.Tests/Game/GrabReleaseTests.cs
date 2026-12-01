@@ -67,6 +67,14 @@ public class GrabReleaseTests {
 public class GrabberDeathOrderTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
 
+    private void RemoveNow() {
+        Assert.That(Field.Mobs.ContainsKey(npc.ObjectId) || Field.Npcs.ContainsKey(npc.ObjectId), Is.True);
+        // The test field is built without its constructor.
+        typeof(Maple2.Server.Game.Manager.Field.FieldManager).GetField(nameof(Field.NpcEffects), Any)!.SetValue(Field,
+            new System.Collections.Concurrent.ConcurrentDictionary<int, (string NifPath, bool IsOutline, float Scale, float RotateZ)>());
+        typeof(Maple2.Server.Game.Manager.Field.FieldManager).GetMethod("RemoveNpcNow", Any)!.Invoke(Field, [npc.ObjectId]);
+    }
+
     [Test]
     public void ReleaseGoesOutBeforeTheDeath() {
         StartCaster(Rig);
@@ -95,5 +103,39 @@ public class GrabberDeathOrderTests : NpcCastFixture {
             Assert.That(deadAt, Is.GreaterThanOrEqualTo(0), "the death is sent");
             Assert.That(releaseAt, Is.LessThan(deadAt), "the release comes first");
         });
+    }
+
+    // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node): the held client would fall when the
+    // grabber's object goes (statedatagrabtarget.cpp:118-128), so the release goes out before the removal.
+    [Test]
+    public void ReleaseGoesOutBeforeALiveGrabbersRemoval() {
+        StartCaster(Rig);
+        FieldPlayer player = test.Session.Player;
+        typeof(FieldPlayer).GetField("state", Any)!.SetValue(player, ActorState.GrabTarget);
+        typeof(FieldPlayer).GetField("<StateActorId>k__BackingField", Any)!.SetValue(player, npc.ObjectId);
+        RemoveNow();
+
+        List<byte[]> sent = test.TakeSent();
+        byte[] release = SkillDamagePacket.GrabRelease(npc.ObjectId, [player.ObjectId]).ToArray();
+        int releaseAt = sent.FindIndex(packet => packet.SequenceEqual(release));
+        int removeAt = sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.FieldRemoveNpc);
+        Assert.Multiple(() => {
+            Assert.That(releaseAt, Is.GreaterThanOrEqualTo(0), "the release is sent");
+            Assert.That(removeAt, Is.GreaterThanOrEqualTo(0), "the removal is sent");
+            Assert.That(releaseAt, Is.LessThan(removeAt), "the release comes first");
+        });
+    }
+
+    // A dead grabber sent its release at its death; the corpse's removal does not send it again.
+    [Test]
+    public void DeadGrabbersRemovalSendsNoSecondRelease() {
+        StartCaster(Rig);
+        FieldPlayer player = test.Session.Player;
+        typeof(FieldPlayer).GetField("state", Any)!.SetValue(player, ActorState.GrabTarget);
+        typeof(FieldPlayer).GetField("<StateActorId>k__BackingField", Any)!.SetValue(player, npc.ObjectId);
+        typeof(Actor<Maple2.Model.Game.Npc>).GetProperty(nameof(FieldNpc.IsDead), Any)!.SetValue(npc, true);
+        RemoveNow();
+
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.SkillDamage), Is.EqualTo(0));
     }
 }

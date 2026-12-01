@@ -2154,6 +2154,11 @@ public partial class FieldManager {
         NpcEffects.TryRemove(objectId, out _);
         ShadowGaugeRemoved(objectId);
         npc.RemoveSummons();
+        // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node, a lifetime): the release goes out before
+        // the removal, as at its death (GrabReleaseRules); a dead one sent it at its death.
+        if (!npc.IsDead) {
+            GrabReleaseRules.OnGrabberDeath(this, objectId);
+        }
         Broadcast(FieldPacket.RemoveNpc(objectId));
         Broadcast(ProxyObjectPacket.RemoveNpc(objectId));
         npc.Dispose();
