@@ -18,14 +18,19 @@ public partial class MovementState {
         public long SkillUid { get; init; }
         public int FaceTarget;
         public Vector3 FacePos;
+        // The AI skill node's faceTargetTick (ms): with faceTarget 3 the npc keeps turning to its target that long from
+        // the cast start (FaceTrackUntil, field tick), as AI_Primadonna's rose vines aim at the player while they grow.
+        public int FaceTargetTick;
+        public long FaceTrackUntil;
 
-        public NpcSkillCastTask(TaskState queue, MovementState movement, int id, short level, int faceTarget, Vector3 facePos, long uid) : base(queue, NpcTaskPriority.BattleAction) {
+        public NpcSkillCastTask(TaskState queue, MovementState movement, int id, short level, int faceTarget, Vector3 facePos, long uid, int faceTargetTick = 0) : base(queue, NpcTaskPriority.BattleAction) {
             this.movement = movement;
             SkillId = id;
             SkillLevel = level;
             SkillUid = uid;
             FaceTarget = faceTarget;
             FacePos = facePos;
+            FaceTargetTick = faceTargetTick;
         }
 
         protected override void TaskResumed() {
@@ -137,6 +142,9 @@ public partial class MovementState {
 
         if (motion == 0) {
             CastStartEffects(cast);
+            if (task is { FaceTarget: 3, FaceTargetTick: > 0 } && task.FacePos == Vector3.Zero) {
+                task.FaceTrackUntil = actor.Field.FieldTick + task.FaceTargetTick;
+            }
         }
 
         if (start == SkillCastRules.CastStart.FireNow) {

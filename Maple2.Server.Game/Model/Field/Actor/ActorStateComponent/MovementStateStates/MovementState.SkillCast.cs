@@ -190,6 +190,20 @@ public partial class MovementState {
     }
 
     private void StateSkillCastUpdate(long tickCount, long tickDelta) {
+        FaceTrackUpdate();
         StateSkillCastMoveUpdate(tickCount, tickDelta, (float) tickDelta / 1000);
+    }
+
+    // faceTarget 3 with a faceTargetTick: the casting npc keeps facing its battle target until the tick runs out
+    // (NpcSkillCastTask.FaceTrackUntil). The turn goes out in the next NpcControl block (NpcControlCadence sends one
+    // every 200 ms while the npc casts); the client takes each block's rotation as the npc's target yaw
+    // (CNpc::ApplySyncBlock SetTargetYaw, unit_14108e1e0_npcactorandvibrate.cpp:883), so the npc turns there too.
+    private void FaceTrackUpdate() {
+        if (CastTask is not NpcSkillCastTask { FaceTrackUntil: > 0 } task || actor.Field.FieldTick >= task.FaceTrackUntil
+            || actor.BattleState.Target is not { } target
+            || AiStandbyFace.Direction(actor.Position, target.Position) is not { } direction) {
+            return;
+        }
+        actor.Transform.LookTo(direction);
     }
 }

@@ -130,11 +130,11 @@ public partial class MovementState {
     //}
 
 
-    public NpcTask TryCastSkill(int id, short level, int faceTarget, Vector3 facePos, long uid) {
+    public NpcTask TryCastSkill(int id, short level, int faceTarget, Vector3 facePos, long uid, int faceTargetTick = 0) {
         walkTask?.Cancel();
         emoteActionTask?.Cancel();
 
-        return new NpcSkillCastTask(actor.TaskState, this, id, level, faceTarget, facePos, uid);
+        return new NpcSkillCastTask(actor.TaskState, this, id, level, faceTarget, facePos, uid, faceTargetTick);
     }
 
     public NpcTask CleanupPatrolData(FieldPlayer player) {

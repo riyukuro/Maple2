@@ -1149,8 +1149,8 @@ public class FieldNpc : Actor<Npc> {
         return base.CastSkill(id, level, uid, castTick, position, direction, rotation, rotateZ, motionPoint);
     }
 
-    public NpcTask CastAiSkill(int id, short level, int faceTarget, Vector3 facePos, long uid = 0) {
-        return MovementState.TryCastSkill(id, level, faceTarget, facePos, uid);
+    public NpcTask CastAiSkill(int id, short level, int faceTarget, Vector3 facePos, long uid = 0, int faceTargetTick = 0) {
+        return MovementState.TryCastSkill(id, level, faceTarget, facePos, uid, faceTargetTick);
     }
 
     // mob drops, exp, etc.

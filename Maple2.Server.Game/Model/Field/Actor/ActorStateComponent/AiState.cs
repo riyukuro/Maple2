@@ -600,7 +600,7 @@ public class AiState {
             lastSkillCastTick = actor.Field.FieldTick;
         }
 
-        NpcTask task = actor.CastAiSkill(skill.Id, skill.Level, node.FaceTarget, node.FacePos);
+        NpcTask task = actor.CastAiSkill(skill.Id, skill.Level, node.FaceTarget, node.FacePos, faceTargetTick: node.FaceTargetTick);
 
         if (node.IsKeepBattle) {
             HoldBattle();

@@ -7,9 +7,9 @@ public static class AiStandbyFace {
     /// faceTarget="1" on a standby node turns the npc to its battle target when the standby starts. AI_Default has it on
     /// the standby after each skill, so the next skill starts facing the target (skills such as a lunge with motion
     /// faceTarget="0" do not turn the caster themselves).
-    /// faceTarget="3" (KR: 11 standby and 107 skill nodes, the skill ones mostly with a faceTargetTick) faces the target
-    /// too; whatever more it means over the faceTargetTick (its values mix 0.9, 2.0 and 1200, so no unit is sure) is not
-    /// done here, but it starts facing the target.
+    /// faceTarget="3" faces the target too. On a skill node with a faceTargetTick (KR and NA: the 12 rose vine casts of
+    /// the AI_Primadonna files, all 1200; the older commented-out values 0.9 to 2.0 were seconds) the casting npc keeps
+    /// facing its target for that many ms from the cast start (MovementState.FaceTrackUpdate).
     /// </summary>
     public static bool FacesTarget(int faceTarget) => faceTarget is 1 or 3;
 
