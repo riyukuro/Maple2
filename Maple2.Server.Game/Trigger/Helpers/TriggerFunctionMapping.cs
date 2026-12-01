@@ -376,35 +376,33 @@ public static class TriggerFunctionMapping {
         return new Trigger.SpawnItemGroup(groups, ParseInt(attrs?["random_pick_count"]?.Value), ParseFloat(attrs?["life_time"]?.Value));
     }
 
+    // An id list: ids separated by "," or "." (KR scripts write both: set_agent lists "8300.8301...8312" in the
+    // _bf dungeons), with ranges "5000-5003", "all" for every id, and empty parts skipped ("90101,90103," ends in a
+    // separator). The client has no reader of these scripts (the server runs them), so the separators are the data's.
+    // A part that is none of these throws, which drops the one action that wrote it (TriggerCache.ParseTrigger).
     public static int[] ParseIntArray(string? value) {
         if (string.IsNullOrEmpty(value)) return [];
         // Special case for "all" to indicate all IDs; KR scripts also write "All".
         if (value.Equals("all", StringComparison.OrdinalIgnoreCase)) return [-1];
-        // Handles ranges and comma-separated values and mixed usage.
-        if (value.Contains(',')) {
-            var result = new List<int>();
-            foreach (string part in value.Split(',')) {
-                if (part.Contains('-')) {
-                    string[] rangeParts = part.Split('-');
-                    if (rangeParts.Length == 2 && int.TryParse(rangeParts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && int.TryParse(rangeParts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int end)) {
-                        if (start > end) (start, end) = (end, start);
-                        result.AddRange(Enumerable.Range(start, end - start + 1));
-                    }
-                } else if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int singleValue)) {
-                    result.Add(singleValue);
-                }
-            }
-            return result.ToArray();
-        }
-        if (value.Contains('-')) {
-            string[] parts = value.Split('-');
-            if (parts.Length == 2 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int end)) {
+        var result = new List<int>();
+        foreach (string raw in value.Split(IdSeparators)) {
+            string part = raw.Trim();
+            if (part.Length == 0) continue;
+            // A range has its "-" after the first character (a leading one is a sign).
+            int dash = part.IndexOf('-', 1);
+            if (dash > 0) {
+                int start = int.Parse(part.AsSpan(0, dash), NumberStyles.Integer, CultureInfo.InvariantCulture);
+                int end = int.Parse(part.AsSpan(dash + 1), NumberStyles.Integer, CultureInfo.InvariantCulture);
                 if (start > end) (start, end) = (end, start);
-                return Enumerable.Range(start, end - start + 1).ToArray();
+                result.AddRange(Enumerable.Range(start, end - start + 1));
+            } else {
+                result.Add(int.Parse(part, NumberStyles.Integer, CultureInfo.InvariantCulture));
             }
         }
-        return value.Split(',').Select(part => int.Parse(part, NumberStyles.Integer, CultureInfo.InvariantCulture)).ToArray();
+        return result.ToArray();
     }
+
+    private static readonly char[] IdSeparators = [',', '.'];
 
     public static int ParseInt(string? value) => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : 0;
 
