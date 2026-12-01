@@ -22,6 +22,8 @@ internal class CharacterConfig {
     public int InstantRevivalCount { get; set; }
     public IDictionary<int, int>? GatheringCounts { get; set; }
     public IDictionary<int, int>? GuideRecords { get; set; }
+    // The skill book's skills learned from skill book items (skill id to level).
+    public IDictionary<int, short>? ExtraSkills { get; set; }
     public int ExplorationProgress { get; set; }
 
     public DateTime LastModified { get; set; }
@@ -52,6 +54,7 @@ internal class CharacterConfig {
         builder.Property(config => config.Lapenshards).HasJsonConversion();
         builder.Property(config => config.GatheringCounts).HasJsonConversion();
         builder.Property(config => config.GuideRecords).HasJsonConversion();
+        builder.Property(config => config.ExtraSkills).HasJsonConversion();
 
         builder.Property(unlock => unlock.LastModified).IsRowVersion();
     }

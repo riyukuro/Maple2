@@ -557,6 +557,9 @@ namespace Maple2.Server.World.Migrations
                     b.Property<int>("ExplorationProgress")
                         .HasColumnType("int");
 
+                    b.Property<string>("ExtraSkills")
+                        .HasColumnType("json");
+
                     b.Property<string>("FavoriteDesigners")
                         .HasColumnType("json");
 

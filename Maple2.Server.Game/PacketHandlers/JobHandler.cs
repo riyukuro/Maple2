@@ -24,7 +24,7 @@ public class JobHandler : FieldPacketHandler {
 
     private enum Command : byte {
         Advance = 2,
-        Unknown = 7,
+        Learn = 7,
         Load = 8,
         Update = 9,
         Reset = 10,
@@ -37,11 +37,8 @@ public class JobHandler : FieldPacketHandler {
             case Command.Advance:
                 HandleAdvance(session, packet);
                 return;
-            case Command.Unknown:
-                packet.ReadInt();
-                packet.ReadLong();
-                packet.ReadInt();
-                packet.ReadShort();
+            case Command.Learn:
+                HandleLearn(session, packet);
                 return;
             case Command.Load:
                 HandleLoad(session);
@@ -104,6 +101,16 @@ public class JobHandler : FieldPacketHandler {
         session.Field.Broadcast(JobPacket.Advance(session.Player, session.Config.Skill.SkillInfo));
         session.ConditionUpdate(ConditionType.job, codeLong: (int) session.NpcScript.JobCondition.ChangeToJobCode);
         session.Player.Flag |= PlayerObjectFlag.Job;
+    }
+
+    // A skill book item's learn box (UIMessageBox::HandleLearnSkillButton, uimessagebox.cpp:1294, sends it with the item's
+    // skill and level; JobSystemCli::SendRequest, jobsystemcli.cpp:169).
+    private void HandleLearn(GameSession session, IByteReader packet) {
+        (int job, long itemUid, int skillId, short level) = SkillBookRules.ReadLearn(packet);
+        SkillBookRules.LearnError error = session.Config.Skill.LearnSkillBook(job, itemUid, skillId, level);
+        if (error != SkillBookRules.LearnError.None) {
+            Logger.Information("Skill book learn of item {ItemUid} refused ({Error}) for {CharacterId}", itemUid, error, session.CharacterId);
+        }
     }
 
     private void HandleLoad(GameSession session) {

@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -33,6 +34,69 @@ public class SkillManager {
         JobTable jobTable = session.TableMetadata.JobTable;
         Job job = session.Player.Value.Character.Job;
         SkillInfo = new SkillInfo(jobTable, session.SkillMetadata, job, GetActiveTab());
+        foreach ((int skillId, short level) in SkillBook.ExtraSkills) {
+            SkillInfo.AddExtraSkill(skillId, level, notify: false);
+        }
+    }
+
+    // Job 7: a skill book item teaches its skill as an extra skill of the book (JobSystem::vfunc_3, guess/jobsystem.cpp:224:
+    // changed, learned and extra, kept only when the book does not hold it). The item is checked as the GMS2 client checks
+    // it before its learn box (the check @0x14057d8b0: a skill book, the job, the level, the item's use rules, expiry, the
+    // skill not learned), one is taken, and then the skill is added and the book sent as Job 7, whose reader shows the
+    // "learned skill" notice. A refusal takes nothing and adds nothing; the reasons the client's check names get its box.
+    public SkillBookRules.LearnError LearnSkillBook(int job, long itemUid, int skillId, short level) {
+        lock (session.Item) {
+            Item? item = session.Item.Inventory.Get(itemUid);
+            SkillBookRules.LearnError error = LearnRefusal(item, job, skillId, level);
+            if (error == SkillBookRules.LearnError.None && !session.Item.Inventory.Consume(itemUid, 1)) {
+                error = SkillBookRules.LearnError.NoItem;
+            }
+            if (error != SkillBookRules.LearnError.None) {
+                StringCode? box = error switch {
+                    SkillBookRules.LearnError.Job => StringCode.s_msg_skillbook_error_job,
+                    SkillBookRules.LearnError.Level => StringCode.s_msg_skillbook_error_level,
+                    SkillBookRules.LearnError.Expired => StringCode.s_msg_skillbook_error_expired,
+                    SkillBookRules.LearnError.Held => StringCode.s_msg_skillbook_error_master,
+                    _ => null,
+                };
+                if (box != null) {
+                    session.Send(NoticePacket.MessageBox(box.Value));
+                }
+                return error;
+            }
+
+            SkillInfo.AddExtraSkill(skillId, level, notify: true);
+            SkillBook.ExtraSkills[skillId] = level;
+            session.Send(JobPacket.Learn(session.Player, SkillInfo));
+            return SkillBookRules.LearnError.None;
+        }
+    }
+
+    private SkillBookRules.LearnError LearnRefusal(Item? item, int job, int skillId, short level) {
+        Character character = session.Player.Value.Character;
+        if (item?.Metadata is not { Property: { Type: SkillBookRules.BookType, SubType: SkillBookRules.BookSubType }, Skill: { Id: > 0 } skill }
+            || skill.Id != skillId || skill.Level != level || job != (int) character.Job.Code()
+            || !session.SkillMetadata.TryGet(skillId, level, out _)) {
+            return SkillBookRules.LearnError.NoItem;
+        }
+        // A skill of another job's tree: the cast check takes a tree skill only from the own tree.
+        if (!SkillBookRules.LearnJobAllowed(item.Metadata.Limit.JobLimits, item.Metadata.Limit.DisableJobLimits, character.Job.Code())
+            || (SkillInfo.InAnyTree(skillId) && SkillInfo.TreeLevel(skillId) == null)) {
+            return SkillBookRules.LearnError.Job;
+        }
+        if (character.Level < item.Metadata.Limit.Level) {
+            return SkillBookRules.LearnError.Level;
+        }
+        if (item.IsExpired()) {
+            return SkillBookRules.LearnError.Expired;
+        }
+        if (!PacketHandlers.ItemUseHandler.UseAllowed(session, item)) {
+            return SkillBookRules.LearnError.NotUsable;
+        }
+        if (SkillInfo.HasExtraSkill(skillId) || SkillInfo.TreeLevel(skillId) > 0) {
+            return SkillBookRules.LearnError.Held;
+        }
+        return SkillInfo.TreeLevel(skillId) != null ? SkillBookRules.LearnError.InTree : SkillBookRules.LearnError.None;
     }
 
     public void LoadSkillBook() {

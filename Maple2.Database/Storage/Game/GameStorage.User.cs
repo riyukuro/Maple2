@@ -1073,6 +1073,7 @@ public partial class GameStorage {
                 SkillTabs = Context.SkillTab.Where(tab => tab.CharacterId == characterId)
                     .Select<Model.SkillTab, SkillTab>(tab => tab)
                     .ToList(),
+                ExtraSkills = config.ExtraSkills == null ? [] : new Dictionary<int, short>(config.ExtraSkills),
             };
 
             var skillPoint = new SkillPoint();
@@ -1150,6 +1151,7 @@ public partial class GameStorage {
                 MaxSkillTabs = skillBook.MaxSkillTabs,
                 ActiveSkillTabId = skillBook.ActiveSkillTabId,
             };
+            config.ExtraSkills = new Dictionary<int, short>(skillBook.ExtraSkills);
             Context.CharacterConfig.Update(config);
 
             foreach (SkillTab skillTab in skillBook.SkillTabs) {

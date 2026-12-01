@@ -53,8 +53,9 @@ public class JobHandlerTests {
         Assert.That(Ops().Count(op => op == SendOp.Job), Is.EqualTo(1));
     }
 
+    // Job 7 (a skill book's learn) of an item not held: nothing is learned or sent (SkillBookLearnTests).
     [Test]
-    public void UnknownCommandSevenReadsItsFieldsAndSendsNothing() {
+    public void LearnOfAnItemNotHeldSendsNothing() {
         Send(7, writer => {
             writer.WriteInt(1);
             writer.WriteLong(2);
@@ -62,7 +63,10 @@ public class JobHandlerTests {
             writer.WriteShort(4);
         });
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(session.Config.Skill.SkillBook.ExtraSkills, Is.Empty);
+        });
     }
 
     [Test]

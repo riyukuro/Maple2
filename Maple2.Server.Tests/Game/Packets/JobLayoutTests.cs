@@ -49,7 +49,7 @@ public class JobLayoutTests {
                      (() => JobPacket.Notify(player, Info()), 0),
                      (() => JobPacket.Basic(player, Info()), 1),
                      (() => JobPacket.Advance(player, Info()), 2),
-                     (() => JobPacket.Unknown(player, Info()), 7),
+                     (() => JobPacket.Learn(player, Info()), 7),
                      (() => JobPacket.Load(player, Info()), 8),
                      (() => JobPacket.Update(player, Info()), 9),
                      (() => JobPacket.Reset(player, Info()), 10),

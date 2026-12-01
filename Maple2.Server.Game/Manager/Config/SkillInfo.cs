@@ -29,6 +29,10 @@ public class SkillInfo : IByteSerializable {
     // The job table's sub skills that have no skill file, warned of once per process, not at each login: the KR job.xml
     // rows JobChange_01/02 list 10700082 under Haste (10700081), and only an additional effect has that id.
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> MissingSubSkills = new();
+    // The skills learned from skill book items (Job 7), outside the job tree, in the order learned. The client keeps
+    // them in its book as extra skills (JobSystem::vfunc_3, guess/jobsystem.cpp:224; JobSkill::Init lets an extra
+    // skill in that is in no tree, :44).
+    private readonly Dictionary<int, Skill> extraSkills = new();
 
     public SkillInfo(JobTable jobTable, SkillMetadataStorage skillMetadata, Job job, SkillTab? skillTab) {
         this.jobTable = jobTable;
@@ -205,6 +209,22 @@ public class SkillInfo : IByteSerializable {
         return null;
     }
 
+    // A skill learned from a skill book item; false when the skill is already held. Not checked here: the item.
+    public bool AddExtraSkill(int skillId, short level, bool notify) {
+        if (extraSkills.ContainsKey(skillId) || mainOf.ContainsKey(skillId) || !skillMetadata.TryGet(skillId, level, out SkillMetadata? metadata)) {
+            return false;
+        }
+        extraSkills[skillId] = new Skill(skillId, level, Math.Max(metadata.Property.MaxLevel, level), extra: true) { Notify = notify };
+        return true;
+    }
+
+    public bool HasExtraSkill(int skillId) => extraSkills.ContainsKey(skillId);
+
+    // The extra skills written in the book: one the own tree holds as well (after a job change) is written once,
+    // as the tree's; the count is one byte (JobSystem::vfunc_7, guess/jobsystem.cpp:281).
+    private IEnumerable<Skill> WrittenExtraSkills(int treeCount) =>
+        extraSkills.Values.Where(skill => !mainOf.ContainsKey(skill.Id)).Take(Math.Max(0, byte.MaxValue - treeCount));
+
     // Whether the skill is in any job's skill tree.
     public bool InAnyTree(int skillId) => treeSkills.Contains(skillId);
 
@@ -223,7 +243,8 @@ public class SkillInfo : IByteSerializable {
                 count += Skills[i, j].Count + SubSkills[i, j].Count;
             }
         }
-        writer.WriteByte((byte) count);
+        List<Skill> extras = WrittenExtraSkills(count).ToList();
+        writer.WriteByte((byte) (count + extras.Count));
         for (int i = 0; i < SKILL_TYPES; i++) {
             for (int j = 0; j < SKILL_RANKS; j++) {
                 foreach (Skill skill in Skills[i, j].Values) {
@@ -234,6 +255,9 @@ public class SkillInfo : IByteSerializable {
                 }
             }
         }
+        foreach (Skill extra in extras) {
+            writer.WriteClass<Skill>(extra);
+        }
     }
 
     public class Skill : IByteSerializable {
@@ -242,18 +266,21 @@ public class SkillInfo : IByteSerializable {
         public readonly short MaxLevel;
         public short Level { get; private set; }
         public bool Notify;
+        // Learned from a skill book item, not from the tree.
+        public readonly bool Extra;
 
         private readonly Skill[] subSkills;
 
-        public Skill(int id, Skill[] subSkills, short baseLevel, short maxLevel) {
+        public Skill(int id, Skill[] subSkills, short baseLevel, short maxLevel, bool extra = false) {
             Id = id;
             this.subSkills = subSkills;
             BaseLevel = baseLevel;
             MaxLevel = maxLevel;
             Level = baseLevel;
+            Extra = extra;
         }
 
-        public Skill(int id, short baseLevel, short maxLevel) : this(id, [], baseLevel, maxLevel) { }
+        public Skill(int id, short baseLevel, short maxLevel, bool extra = false) : this(id, [], baseLevel, maxLevel, extra) { }
 
         public void Reset() {
             Level = BaseLevel;
@@ -273,14 +300,14 @@ public class SkillInfo : IByteSerializable {
 
         // JobSkill::Read (jobsystem.cpp:129): the level, then changed, learned and extra. Changed is the skill learned
         // just now: the client's "learned skill" reward notice and the tree's newSkill mark. Extra is a skill granted
-        // outside the job tree, which the skill tree leaves out (UISkillBookTreeDialog::RefreshAll); the server grants
-        // none.
+        // outside the job tree, which the skill tree leaves out (UISkillBookTreeDialog::RefreshAll): a skill learned
+        // from a skill book item.
         public void WriteTo(IByteWriter writer) {
             writer.WriteInt(Id);
             writer.WriteInt(Math.Max((int) Level, 1));
             writer.WriteBool(Notify);
             writer.WriteBool(Level > 0);
-            writer.WriteBool(false);
+            writer.WriteBool(Extra);
 
             Notify = false;
         }

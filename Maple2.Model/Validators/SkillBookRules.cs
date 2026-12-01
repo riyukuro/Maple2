@@ -1,3 +1,4 @@
+using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 
 namespace Maple2.Model.Validators;
@@ -52,6 +53,52 @@ public static class SkillBookRules {
             return ExpandPayment.Coupon;
         }
         return price >= 0 && meret >= price ? ExpandPayment.Meret : ExpandPayment.None;
+    }
+
+    // Job 7, a skill book item's learn (JobSystemCli::SendRequest, jobsystemcli.cpp:169): i32 the job (the client's job
+    // group, JobSystem::GetJobGroupID), i64 the item uid, i32 the item's skill, u16 its level.
+    public static (int Job, long ItemUid, int SkillId, short Level) ReadLearn(IByteReader packet) {
+        int job = packet.ReadInt();
+        long itemUid = packet.ReadLong();
+        int skillId = packet.ReadInt();
+        short level = packet.ReadShort();
+        return (job, itemUid, skillId, level);
+    }
+
+    // A skill book item: type 2, subtype 8, with a skill (the GMS2 client tests the subtype, @0x140343fa0).
+    public const int BookType = 2;
+    public const int BookSubType = 8;
+
+    public enum LearnError {
+        None,
+        // No such item, not a skill book, or the request names another job, skill or level than the item and the
+        // character (the client sends its own; JobSystem::vfunc_3, guess/jobsystem.cpp:224, drops another job).
+        NoItem,
+        Job,
+        Level,
+        Expired,
+        // The item's other use requirements (gender, PC bang, premium, wedding, owner bind).
+        NotUsable,
+        // The skill is learned already: in the own tree at a level, or from a book before.
+        Held,
+        // A skill of the own tree that is not learned: the client adds a book's skill only when its book does not hold
+        // it (vfunc_3), so it would not show it, and the tree's points decide its level.
+        InTree,
+    }
+
+    // The GMS2 client's job test of a skill book (@0x140350640, the check @0x14057d8b0's job step): no job never, a
+    // disabled job no, then a limit entry of 0, 1 or the job yes, else only an empty limit list. Unlike
+    // ItemLimit::IsJobAllowed a beginner is not counted as a knight.
+    public static bool LearnJobAllowed(JobCode[] jobLimits, JobCode[]? disabled, JobCode job) {
+        if (job == JobCode.None || disabled?.Contains(job) == true) {
+            return false;
+        }
+        foreach (JobCode entry in jobLimits) {
+            if ((uint) entry <= 1 || entry == job) {
+                return true;
+            }
+        }
+        return jobLimits.Length == 0;
     }
 
     // Mode 1: the counted tab list holds at most the tabs a book can have.

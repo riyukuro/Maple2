@@ -15,7 +15,7 @@ public static class JobPacket {
         Basic = 1,
         Advance = 2,
         Error = 3,
-        Unknown = 7,
+        Learn = 7,
         Load = 8,
         Update = 9,
         Reset = 10,
@@ -68,12 +68,13 @@ public static class JobPacket {
         return pWriter;
     }
 
-    // CSceneStateGame::OnJob (scenestategame.cpp:7503): the skill book with no job change, then for the own player the status
-    // and "learned skill" notices. No caller: nothing shows when KMS2 sends it.
-    public static ByteWriter Unknown(IActor<Player> player, SkillInfo skillInfo) {
+    // The answer to a skill book item's learn (Job 7): CSceneStateGame::OnJob (scenestategame.cpp:7503) reads the skill book
+    // with no job change, then for the own player sends the status and "learned skill" notices (the learned skill is the one
+    // written as changed).
+    public static ByteWriter Learn(IActor<Player> player, SkillInfo skillInfo) {
         var pWriter = Packet.Of(SendOp.Job);
         pWriter.WriteInt(player.ObjectId);
-        pWriter.WriteByte((byte) Command.Unknown);
+        pWriter.WriteByte((byte) Command.Learn);
         pWriter.WriteClass<SkillInfo>(skillInfo);
 
         return pWriter;
