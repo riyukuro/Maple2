@@ -341,6 +341,13 @@ public class BuffAttributeTests {
         sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
         Assert.That(sent, Has.Count.EqualTo(1));
         Assert.That(sent[0][2], Is.EqualTo(2));
+
+        // The same level: an update of the held buff, as before.
+        Add(10200032, tick: 2500, level: 2);
+        sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent, Has.Count.EqualTo(1));
+        Assert.That(sent[0][2], Is.EqualTo(2));
+        Assert.That(Only(10200032).ObjectId, Is.EqualTo(objectId));
     }
 
     // A higher level of a shield keeps the remove and the add: the client takes the shield bar's maximum only from an add,
