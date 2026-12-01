@@ -134,7 +134,10 @@ public class DungeonFieldManager : FieldManager {
             KeepBossClear(seconds);
             KeepColosseumRun(seconds);
         }
-        DungeonRoomRecord.State = state;
+        // Under the missions' lock: a count running on another thread ends before the result, and none starts after it.
+        lock (DungeonRoomRecord.MissionLock) {
+            DungeonRoomRecord.State = state;
+        }
         DungeonRoomRecord.EndTick = FieldTick;
         // The run is over: the client stops offering the give-up vote. KMS2 sends this first on a clear.
         Broadcast(DungeonMissionPacket.Stage(1));
@@ -232,19 +235,21 @@ public class DungeonFieldManager : FieldManager {
     /// </summary>
     public static Dictionary<long, List<DungeonMission>> CountMissions(DungeonRoomRecord room, long characterId, Func<DungeonMission, bool> step) {
         var changed = new Dictionary<long, List<DungeonMission>>();
-        if (room.State != DungeonState.None) {
-            return changed;
-        }
-        foreach ((long recordId, DungeonUserRecord record) in room.UserResults) {
-            foreach (DungeonMission mission in record.Missions.Values) {
-                if (mission.IsUserMission && recordId != characterId) {
-                    continue;
-                }
-                if (step(mission)) {
-                    if (!changed.TryGetValue(recordId, out List<DungeonMission>? list)) {
-                        changed[recordId] = list = [];
+        lock (room.MissionLock) {
+            if (room.State != DungeonState.None) {
+                return changed;
+            }
+            foreach ((long recordId, DungeonUserRecord record) in room.UserResults) {
+                foreach (DungeonMission mission in record.Missions.Values) {
+                    if (mission.IsUserMission && recordId != characterId) {
+                        continue;
                     }
-                    list.Add(mission);
+                    if (step(mission)) {
+                        if (!changed.TryGetValue(recordId, out List<DungeonMission>? list)) {
+                            changed[recordId] = list = [];
+                        }
+                        list.Add(mission);
+                    }
                 }
             }
         }
@@ -362,13 +367,15 @@ public class DungeonFieldManager : FieldManager {
     /// <summary>PlayTime missions of every player of the room, scored at the clear. Returns the changed missions.</summary>
     public static Dictionary<long, List<DungeonMission>> ScorePlayTime(DungeonRoomRecord room, long seconds) {
         var changed = new Dictionary<long, List<DungeonMission>>();
-        foreach ((long characterId, DungeonUserRecord record) in room.UserResults) {
-            foreach (DungeonMission mission in record.Missions.Values) {
-                if (mission.ScorePlayTime(seconds)) {
-                    if (!changed.TryGetValue(characterId, out List<DungeonMission>? list)) {
-                        changed[characterId] = list = [];
+        lock (room.MissionLock) {
+            foreach ((long characterId, DungeonUserRecord record) in room.UserResults) {
+                foreach (DungeonMission mission in record.Missions.Values) {
+                    if (mission.ScorePlayTime(seconds)) {
+                        if (!changed.TryGetValue(characterId, out List<DungeonMission>? list)) {
+                            changed[characterId] = list = [];
+                        }
+                        list.Add(mission);
                     }
-                    list.Add(mission);
                 }
             }
         }

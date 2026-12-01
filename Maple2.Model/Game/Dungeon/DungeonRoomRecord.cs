@@ -14,6 +14,9 @@ public class DungeonRoomRecord {
         set => Interlocked.Exchange(ref startTick, value);
     }
     public long EndTick { get; set; }
+    // The room's missions and its result: the missions of every record are counted from the threads of the room's
+    // fields and of the packets, and a count is made wholly before the result or not at all.
+    public readonly object MissionLock = new();
     public DungeonState State { get; set; } = DungeonState.None;
     // The trigger dungeon variables of this instance (set_dungeon_variable, dungeon_variable). One record is shared
     // by the lobby and every room field of the instance; an id never set reads 0.
