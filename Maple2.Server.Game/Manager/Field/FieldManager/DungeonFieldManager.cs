@@ -120,7 +120,7 @@ public class DungeonFieldManager : FieldManager {
     /// clear still counts, so a Colosseum run that ends after some rounds keeps them.
     /// </summary>
     public void ChangeState(DungeonState state, bool showResult = true) {
-        if (!TakeResult(state)) {
+        if (!TakeResult(state, out Dictionary<long, List<DungeonMission>> playTime)) {
             return;
         }
         DungeonRoomRecord.EndTick = FieldTick;
@@ -132,6 +132,11 @@ public class DungeonFieldManager : FieldManager {
         DungeonFieldManager[] otherFields = fields.Values.Where(field => field != this).Distinct().ToArray();
         DungeonState result = DungeonRoomRecord.State;
 
+        // The play-time missions the clear scored, to each player in the field it stands in, before the result.
+        foreach ((long characterId, List<DungeonMission> missions) in playTime) {
+            DungeonMission[] updated = missions.ToArray();
+            OnPlayerField(fields, characterId, player => player.Session.Send(DungeonMissionPacket.Update(updated)));
+        }
         // The run is over: the client stops offering the give-up vote. KMS2 sends this first on a clear.
         Broadcast(DungeonMissionPacket.Stage(1));
         foreach (DungeonFieldManager other in otherFields) {
@@ -174,8 +179,9 @@ public class DungeonFieldManager : FieldManager {
 
     // The check that the room takes a result and the result's set are one step for the room's fields, which run on
     // their own threads: of two fields ending the room at once, one takes the result and the other is ignored, as a
-    // later result is (TakesResult). No lock is held: the play-time update is sent from inside the step.
-    private bool TakeResult(DungeonState state) {
+    // later result is (TakesResult). playTime: the play-time missions a clear scored, per player.
+    private bool TakeResult(DungeonState state, out Dictionary<long, List<DungeonMission>> playTime) {
+        playTime = [];
         if (!DungeonRoomRecord.TryBeginResult()) {
             resultLogger.Debug("Dungeon {DungeonId} result taken by another field of the room; {NewState} ignored", DungeonId, state);
             return false;
@@ -187,11 +193,7 @@ public class DungeonFieldManager : FieldManager {
             }
             if (state == DungeonState.Clear && DungeonRoomRecord.State == DungeonState.None) {
                 long seconds = (FieldTick - DungeonRoomRecord.StartTick) / 1000;
-                foreach ((long characterId, List<DungeonMission> missions) in ScorePlayTime(DungeonRoomRecord, seconds)) {
-                    if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                        player.Session.Send(DungeonMissionPacket.Update(missions.ToArray()));
-                    }
-                }
+                playTime = ScorePlayTime(DungeonRoomRecord, seconds);
                 KeepBossClear(seconds);
                 KeepColosseumRun(seconds);
             }

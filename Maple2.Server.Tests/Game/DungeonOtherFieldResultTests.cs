@@ -74,6 +74,23 @@ public class DungeonOtherFieldResultTests {
         Assert.That(test.TakeSentOps().Count(op => op == SendOp.DungeonReward), Is.EqualTo(1));
     }
 
+    // The play-time mission the clear scores reaches the player in the lobby too, on the lobby's thread and before
+    // the result. Before, only the players of the field that took the result got the mission update.
+    [Test]
+    public void ThePlayTimeScoreReachesAPlayerInTheLobby() {
+        var metadata = new DungeonMissionMetadata(1, DungeonMissionType.PlayTime, [], long.MaxValue, 100, 1, false);
+        test.Session.Dungeon.UserRecord!.Missions[metadata.Id] = new DungeonMission(metadata);
+
+        stage.ChangeState(DungeonState.Clear);
+        int queued = test.TakeSentOps().Count(op => op == SendOp.DungeonMission);
+        lobby.RunFieldActions();
+        lobby.RunFieldActions();
+        List<SendOp> sent = test.TakeSentOps();
+
+        Assert.That((queued, sent.Count(op => op == SendOp.DungeonMission)), Is.EqualTo((0, 2)));
+        Assert.That(sent.IndexOf(SendOp.DungeonMission), Is.LessThan(sent.IndexOf(SendOp.DungeonReward)));
+    }
+
     // A player who left the room (in no field of it) gets no clear.
     [Test]
     public void APlayerWhoLeftTheRoomGetsNothing() {
