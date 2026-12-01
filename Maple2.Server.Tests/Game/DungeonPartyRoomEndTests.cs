@@ -4,6 +4,7 @@ using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.World.Service;
 
@@ -85,6 +86,25 @@ public class DungeonPartyRoomEndTests {
         field.ChangeState(DungeonState.Fail);
 
         Assert.That(Ended(), Is.Empty);
+    }
+
+    // Another field of the room is taking the result at the same moment (its own thread): this field's result is
+    // ignored, so the room's players are paid once. Before, both fields passed the check and both paid every player.
+    [Test]
+    public void AResultWhileAnotherFieldTakesOneIsIgnored() {
+        DungeonFieldManager field = Enter(PartyId);
+        typeof(DungeonFieldManager).GetField("resultLogger", Any)!.SetValue(field, Serilog.Log.Logger);
+        Assert.That(field.DungeonRoomRecord.TryBeginResult(), Is.True);
+
+        field.ChangeState(DungeonState.Clear);
+
+        Assert.That((field.DungeonRoomRecord.State, Ended().Length), Is.EqualTo((DungeonState.None, 0)));
+        Assert.That(test.TakeSentOps().Count(op => op == SendOp.DungeonReward), Is.Zero);
+
+        // Once the other field is done, the room takes a result again.
+        field.DungeonRoomRecord.EndResult();
+        field.ChangeState(DungeonState.Clear);
+        Assert.That((field.DungeonRoomRecord.State, Ended().Length), Is.EqualTo((DungeonState.Clear, 1)));
     }
 
     [Test]

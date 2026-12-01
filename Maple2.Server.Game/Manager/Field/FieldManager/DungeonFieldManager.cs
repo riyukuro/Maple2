@@ -120,23 +120,8 @@ public class DungeonFieldManager : FieldManager {
     /// clear still counts, so a Colosseum run that ends after some rounds keeps them.
     /// </summary>
     public void ChangeState(DungeonState state, bool showResult = true) {
-        if (!TakesResult(DungeonRoomRecord.State, DungeonMetadata.GroupType)) {
-            resultLogger.Debug("Dungeon {DungeonId} already has its result {State}; {NewState} ignored", DungeonId, DungeonRoomRecord.State, state);
+        if (!TakeResult(state)) {
             return;
-        }
-        if (state == DungeonState.Clear && DungeonRoomRecord.State == DungeonState.None) {
-            long seconds = (FieldTick - DungeonRoomRecord.StartTick) / 1000;
-            foreach ((long characterId, List<DungeonMission> missions) in ScorePlayTime(DungeonRoomRecord, seconds)) {
-                if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                    player.Session.Send(DungeonMissionPacket.Update(missions.ToArray()));
-                }
-            }
-            KeepBossClear(seconds);
-            KeepColosseumRun(seconds);
-        }
-        // Under the missions' lock: a count running on another thread ends before the result, and none starts after it.
-        lock (DungeonRoomRecord.MissionLock) {
-            DungeonRoomRecord.State = state;
         }
         DungeonRoomRecord.EndTick = FieldTick;
         // The room's players in any field of the room: those in this field, and those in its lobby or another of its
@@ -185,6 +170,39 @@ public class DungeonFieldManager : FieldManager {
             }
         }
         EndPartyRoom();
+    }
+
+    // The check that the room takes a result and the result's set are one step for the room's fields, which run on
+    // their own threads: of two fields ending the room at once, one takes the result and the other is ignored, as a
+    // later result is (TakesResult). No lock is held: the play-time update is sent from inside the step.
+    private bool TakeResult(DungeonState state) {
+        if (!DungeonRoomRecord.TryBeginResult()) {
+            resultLogger.Debug("Dungeon {DungeonId} result taken by another field of the room; {NewState} ignored", DungeonId, state);
+            return false;
+        }
+        try {
+            if (!TakesResult(DungeonRoomRecord.State, DungeonMetadata.GroupType)) {
+                resultLogger.Debug("Dungeon {DungeonId} already has its result {State}; {NewState} ignored", DungeonId, DungeonRoomRecord.State, state);
+                return false;
+            }
+            if (state == DungeonState.Clear && DungeonRoomRecord.State == DungeonState.None) {
+                long seconds = (FieldTick - DungeonRoomRecord.StartTick) / 1000;
+                foreach ((long characterId, List<DungeonMission> missions) in ScorePlayTime(DungeonRoomRecord, seconds)) {
+                    if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                        player.Session.Send(DungeonMissionPacket.Update(missions.ToArray()));
+                    }
+                }
+                KeepBossClear(seconds);
+                KeepColosseumRun(seconds);
+            }
+            // Under the missions' lock: a count running on another thread ends before the result, and none starts after it.
+            lock (DungeonRoomRecord.MissionLock) {
+                DungeonRoomRecord.State = state;
+            }
+            return true;
+        } finally {
+            DungeonRoomRecord.EndResult();
+        }
     }
 
     // The clear of one player of the room: its reward and the clear conditions.

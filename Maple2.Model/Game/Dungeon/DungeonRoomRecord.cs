@@ -38,6 +38,12 @@ public class DungeonRoomRecord {
     // The run starts once, at the first entry into one of the room's fields; the room's fields run on their own threads.
     public void Start(long tick) => Interlocked.CompareExchange(ref startTick, tick, 0);
 
+    // One field at a time takes the room's result (DungeonFieldManager.ChangeState): the result reaches the players
+    // of every field of the room, so two fields that both found the room without a result would both pay it.
+    private int takingResult;
+    public bool TryBeginResult() => Interlocked.CompareExchange(ref takingResult, 1, 0) == 0;
+    public void EndResult() => Volatile.Write(ref takingResult, 0);
+
     // The room's clear is kept for its boss board once (a second clear of the instance keeps nothing).
     private int bossClearKept;
     public bool TryKeepBossClear() => Interlocked.Exchange(ref bossClearKept, 1) == 0;
