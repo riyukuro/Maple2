@@ -3,6 +3,9 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -14,10 +17,8 @@ using NUnit.Framework;
 
 namespace Maple2.Server.Tests.Game;
 
-// An npc's hit on a player, the whole damage formula: Rate x pap x (1500 - par) / 1500 / defense x the npc factor,
-// spread over its top 4 %. The examples are npcs of the KR and NA npc tables against knights of their level (defense and
-// physical resistance of userStat), the npc's attack after its npcStatFactorByPlayerCount rate.
-public class NpcHitTests : TriggerTestBase {
+// A field with one npc of the given attacks and the test player as its target: the harness of the npc hit tests.
+public abstract class NpcHitFixture : TriggerTestBase {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int NpcId = 21000041;
 
@@ -83,7 +84,12 @@ public class NpcHitTests : TriggerTestBase {
         }
         return (min, max);
     }
+}
 
+// An npc's hit on a player, the whole damage formula: Rate x pap x (1500 - par) / 1500 / defense x the npc factor,
+// spread over its top 4 %. The examples are npcs of the KR and NA npc tables against knights of their level (defense and
+// physical resistance of userStat), the npc's attack after its npcStatFactorByPlayerCount rate.
+public class NpcHitTests : NpcHitFixture {
     // npc, pap (after its player count rate), skill rate, the knight's defense and physical resistance, the hit range.
     [TestCase(21000041, 182, 0.5f, 60, 10, 2, 2)] // Stump, skill 40038001, Lv 10 knight
     [TestCase(23000011, 769_098, 1f, 1500, 150, 631, 657)] // Pyrros Fard, KR table, skill 50100781, Lv 50 knight
@@ -121,5 +127,56 @@ public class NpcHitTests : TriggerTestBase {
         Assert.That(DamageCalculator.DefensePierce(0.6, 0), Is.EqualTo(0.7).Within(1e-9));
         // The target's piercing resistance divides the rate: 30 % against 100 % resistance counts 85 % of the defense.
         Assert.That(DamageCalculator.DefensePierce(0.3, 1), Is.EqualTo(0.85).Within(1e-9));
+    }
+
+    // An attack of neither type (attacktype 0) hits with the npc's higher attack, against that type's resistance; it
+    // dealt the least hit, 1, before. An attack of both types counts half the higher attack.
+    [TestCase(1_000_000, 900_000, AttackType.Physical)]
+    [TestCase(900_000, 1_000_000, AttackType.Magic)]
+    public void AnAttackOfNeitherTypeHitsWithTheHigherAttack(long pap, long map, AttackType higher) {
+        FieldNpc npc = Spawn(pap, map);
+        FieldPlayer knight = Knight(1000, 100, 200);
+        (long low, long high) = Hits(npc, knight, Attack(1, higher));
+        (long noneLow, long noneHigh) = Hits(npc, knight, Attack(1, AttackType.None));
+        (_, long bothHigh) = Hits(npc, knight, Attack(1, AttackType.All));
+        Assert.That(noneLow, Is.EqualTo(low).Within(high / 25));
+        Assert.That(noneHigh, Is.EqualTo(high).Within(1));
+        Assert.That(bothHigh, Is.EqualTo(high / 2.0).Within(1));
+    }
+
+    // The hit's type is its attack's own (attacktype), not the skill's ui attackType, which only names the type in the
+    // tooltip: skill 40501214 of GMS2 is magic by its ui and its damaging attacks are physical. Metadata ingested
+    // before the attack's type was read has none: the skill's type then.
+    [TestCase(AttackType.Physical, AttackType.Magic, AttackType.Magic)]
+    [TestCase(AttackType.Magic, AttackType.None, AttackType.None)]
+    [TestCase(AttackType.None, AttackType.Physical, AttackType.Physical)]
+    [TestCase(AttackType.Magic, null, AttackType.Magic)]
+    public void TheHitTakesItsAttacksType(AttackType skill, AttackType? attack, AttackType hit) {
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)) with { AttackType = skill };
+        var metadata = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 1, HitSpeed: 0, HitDelay: 0, IsConstDamage: false, Value: 0,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null, ConstDamageByTargetHp: 0, ConstDamageByTargetSp: 0),
+            AttackType = attack,
+        };
+        var record = new DamageRecord(new SkillMetadata(40501214, 1, null, property, null!, null!), metadata);
+        Assert.That(record.Properties.AttackType, Is.EqualTo(hit));
+    }
+
+    // The metadata JSON leaves out values equal to their type's default: an attack of neither type still reads back
+    // as one, and one ingested before the type was read as none.
+    [Test]
+    public void TheAttacksTypeSurvivesTheMetadataJson() {
+        var options = (JsonSerializerOptions) typeof(GameStorage).Assembly
+            .GetType("Maple2.Database.Extensions.PropertyBuilderExtensions", true)!
+            .GetField("Options", BindingFlags.NonPublic | BindingFlags.Static)!
+            .GetValue(null)!;
+        SkillMetadataAttack RoundTrip(string json) => JsonSerializer.Deserialize<SkillMetadataAttack>(
+            JsonSerializer.Serialize(JsonSerializer.Deserialize<SkillMetadataAttack>(json, options)!, options), options)!;
+        Assert.Multiple(() => {
+            Assert.That(RoundTrip($"{{\"AttackType\":{(int) AttackType.None}}}").AttackType, Is.EqualTo(AttackType.None));
+            Assert.That(RoundTrip($"{{\"AttackType\":{(int) AttackType.All}}}").AttackType, Is.EqualTo(AttackType.All));
+            Assert.That(RoundTrip("{}").AttackType, Is.Null);
+        });
     }
 }

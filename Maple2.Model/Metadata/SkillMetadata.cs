@@ -203,7 +203,13 @@ public record SkillMetadataAttack(
     // only loads it, the server decides): a hit of an attack with 0 leaves its target the object weapon it holds, any
     // other value makes it let go (FieldPlayer.ApplyDamage). Stored as its opposite so that the default is false. KR:
     // 0 on 4633 attack rows, most of them npc attacks.
-    bool KeepObjectWeaponOnHit = false);
+    bool KeepObjectWeaponOnHit = false,
+    // attacktype (SkillAttackData, skillattackdata.cpp:581; 0 when not given): the attack's own type, the one its hit
+    // deals (DamageRecord). The skill's ui attackType is only its tooltip's text (astooltip.cpp:4008), and differs from
+    // its attacks' in many npc skills: GMS2 has 437 damaging npc attacks of another type than their skill's, KMS2 542,
+    // and KMS2 ~263 more in skills with no ui attackType. Null in metadata ingested before it was read: the skill's
+    // type then.
+    AttackType? AttackType = null);
 
 public record SkillMetadataPet(
     int TamingGroup,

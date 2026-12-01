@@ -268,7 +268,7 @@ public static class DamageCalculator {
         double attackTypeAmount = 0;
         double resistance = 0;
         double damageRate = 0;
-        // Physical or magical, for the target's damage taken rate; neither when the attack type is neither.
+        // Physical or magical, for the target's damage taken rate.
         bool? physicalHit = null;
         switch (property.AttackType) {
             case AttackType.Physical:
@@ -283,7 +283,12 @@ public static class DamageCalculator {
                 damageRate = caster.Stats.Values[SpecialAttribute.OffensiveMagicalDamage].Multiplier();
                 physicalHit = false;
                 break;
-            // If all, calculate the higher of the two
+            // An attack of neither type (attacktype 0) or of both (3): the caster's higher attack, with that type's
+            // resistance and damage rate. Neither the client nor the data says what an attack of neither type deals; the
+            // 23 such attacks of GMS2 npcs with a damage rate (rates 1 to 2.7, KMS2 has 29) are cast by npcs whose two
+            // attacks are within 0.1 % of each other, so they hit like the npc's other attacks. Before, it dealt 1.
+            // An attack of both types counts half of the higher attack (unconfirmed: no recording of one).
+            case AttackType.None:
             case AttackType.All:
                 BasicAttribute attackTypeAttribute = caster.Stats.Values[BasicAttribute.PhysicalAtk].Total >= caster.Stats.Values[BasicAttribute.MagicalAtk].Total
                     ? BasicAttribute.PhysicalAtk
@@ -294,7 +299,8 @@ public static class DamageCalculator {
                 SpecialAttribute damageRateAttribute = attackTypeAttribute == BasicAttribute.PhysicalAtk
                     ? SpecialAttribute.OffensivePhysicalDamage
                     : SpecialAttribute.OffensiveMagicalDamage;
-                attackTypeAmount = Math.Max(caster.Stats.Values[BasicAttribute.PhysicalAtk].Total, caster.Stats.Values[BasicAttribute.MagicalAtk].Total) * 0.5f;
+                attackTypeAmount = Math.Max(caster.Stats.Values[BasicAttribute.PhysicalAtk].Total, caster.Stats.Values[BasicAttribute.MagicalAtk].Total)
+                    * (property.AttackType == AttackType.All ? 0.5f : 1);
                 resistance = Damage.CalculateResistance(target.Stats.Values[SkillCastRules.ResistanceOf(attackTypeAttribute)].Total, caster.Stats.Values[piercingAttribute].Multiplier());
                 damageRate = caster.Stats.Values[damageRateAttribute].Multiplier();
                 physicalHit = attackTypeAttribute == BasicAttribute.PhysicalAtk;

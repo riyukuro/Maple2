@@ -703,7 +703,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType),
             SplashActiveSkillIds: SplashActive(id, level, motionIndex, attackIndex, attack.point),
             UnrideOnHit: Unride(id, level, motionIndex, attackIndex, attack.point),
-            KeepObjectWeaponOnHit: attack.releaseObjectWeaponOnHit == 0
+            KeepObjectWeaponOnHit: attack.releaseObjectWeaponOnHit == 0,
+            AttackType: (AttackType) attack.attacktype
         );
     }
 

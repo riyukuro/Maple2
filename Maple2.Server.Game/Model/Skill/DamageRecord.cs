@@ -40,7 +40,7 @@ public class DamageRecord {
             SkillId = skillMetadata.Id,
             SkillGroup = skillMetadata.Property.SkillGroup,
             RangeType = skillMetadata.Property.RangeType,
-            AttackType = skillMetadata.Property.AttackType,
+            AttackType = attackMetadata.AttackType ?? skillMetadata.Property.AttackType,
             CompulsionTypes = attackMetadata.CompulsionTypes,
             Rate = attackMetadata.Damage.Rate,
             Value = attackMetadata.Damage.Value,
