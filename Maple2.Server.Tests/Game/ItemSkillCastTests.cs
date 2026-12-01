@@ -96,9 +96,9 @@ public class ItemSkillCastTests : TriggerTestBase {
     }
 
     // A second use on cooldown is refused, whether the cooldown is shown in the UI or not, and also while a skill state
-    // runs: the quickslot key that picks a state's next record asks CanUseItem first, which refuses the item on any
-    // cooldown of its skill (MyPC::vfunc_104, itemfunctiondispatch @0x140d1b610), so the client sends no item cast on
-    // its cooldown.
+    // runs: a record the skill state picks on its cooldown is cast through MyPC::vfunc_102 (@0x141521fc0), which checks
+    // the cooldown again and queues it until the cooldown is 0 (SetChargeRecord, StateSkill::FUN_1417f11d0), so the
+    // client sends no item cast on its cooldown.
     [TestCase(true, false)]
     [TestCase(false, false)]
     [TestCase(true, true)]

@@ -177,9 +177,11 @@ public static class SkillCastCheck {
             return false;
         }
         // The cast item meets its own use requirements as an item use does (ItemUseHandler.UseAllowed: expiry, PC bang,
-        // gender, job, level, premium club, wedding, owner bind): the quickslot and bag casts ask all of them of the item
-        // before they send (CanUseItem @0x140d1b610, invenslot FUN_14140dea0); the pet bag casts ask PC::CanUseItem and
-        // the auto-use picker the level, not the gender or job, which no KR or GMS2 item with an item skill limits.
+        // gender, job, level, premium club, wedding, owner bind): the bag cast asks all of them of the item before it sends
+        // (invenslot FUN_14140dea0); the quickslot key asks only PC::CanUseItem (MyPC::vfunc_104, pc.cpp:4683: expiry, PC
+        // bang, premium club, wedding, owner bind), and the pet bag casts PC::CanUseItem and the auto-use picker the level;
+        // no KR or GMS2 item with an item skill limits the gender or job. STILL-OPEN: a quick slot takes an item with no
+        // level test (FUN_14092f690), so a stock client below the item's level sends a quickslot cast this refuses.
         // The item is the inventory's or the pet bag's, as the cost takes it; one that is missing is refused by the cost.
         if (!laterMotion && record.ItemUid > 0
             && (session.Item.Inventory.Get(record.ItemUid) ?? session.Pet?.Get(record.ItemUid)) is { } castItem
@@ -192,11 +194,13 @@ public static class SkillCastCheck {
         // and what it does read is checked above (HandsAndSpiritAllow included). KR: 83 of the 94 item skills lack allowMapleSurvival, so every potion
         // was refused in the Maple Survival fields (82000000-82000003, map type 15).
         // A skill whose cooldown is not shown in the UI (useCoolDownShowUI 0) is refused on cooldown as a shown one is: no
-        // client path sends an item cast on its cooldown. The quickslot key (MyPC::vfunc_104, also when a running skill
-        // state picks its next record under SetCastAllowed(1), stateskill.cpp:2906) asks CanUseItem first, which refuses
-        // the item while any cooldown of its skill or group runs, shown or not (itemfunctiondispatch @0x140d1b610,
-        // CSkillSystem::FUN_141765fe0); the bag, pet bag and pet auto-use casts go through the cast check outside a state,
-        // which answers 0x23 (CSkillSystem::FUN_14176a530, skillslot.cpp:3109-3160). KR: 18 item skills (90000121 and the
+        // client path sends an item cast on its cooldown. A running skill state picks the quickslot key's record under
+        // SetCastAllowed(1) (MyPC::vfunc_104, stateskill.cpp:639 and 2906), where the cast check passes such a cooldown,
+        // but the record is cast through MyPC::vfunc_102 (@0x141521fc0, mypc.cpp:1152-1166, the one caller of the send),
+        // which checks the cooldown of the skill or its group again (CSkillSystem::FUN_141765fe0) and queues the record
+        // in the skill state (SetChargeRecord) or drops it; StateSkill::FUN_1417f11d0 casts the queued record once that
+        // cooldown is 0. The bag, pet bag and pet auto-use casts go through the cast check outside a state, which
+        // answers 0x23 (CSkillSystem::FUN_14176a530, skillslot.cpp:3109-3160). KR: 18 item skills (90000121 and the
         // other Maple Survival items with 3 s, 90000040 to 90000043 and others with 0.5 s).
         blocking = session.Config.BlockingCooldown(record.Metadata, tick);
         if (blocking != null && session.Config.ItemCooldownLag.TryDraw(SkillCastRules.CooldownShortfallMs(tick, blocking.EndTick), tick)) {
