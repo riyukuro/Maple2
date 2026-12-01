@@ -35,6 +35,12 @@ public static class NpcTargetRules {
         return Math.Max(change, Math.Min(0, 1 - current));
     }
 
+    // A mob whose battle ended and that starts its walk home is healed to full (FieldNpc.RestoreHealthForReturn): not a
+    // dead one, not a linked member (its health is the link's), not one already at full health or with none left, and
+    // not one with a dealer of its damage still near it (dealerNear: the fight goes on, only the target was lost).
+    public static bool HealsOnReturn(bool dead, bool linked, long current, long total, bool dealerNear) =>
+        !dead && !linked && !dealerNear && current > 0 && current < total;
+
     // The floor health of a MinimumHp node: percent of the full health, rounded down (no float rounding of a large
     // total); none for a bare node.
     public static long MinimumHealth(float percent, long total) {

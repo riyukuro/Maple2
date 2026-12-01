@@ -27,6 +27,19 @@ public class NpcTargetRulesTests {
         Assert.That(NpcTargetRules.FightsNpc(attackerFriendly, attackGroup, targetFriendly, defenseGroup), Is.EqualTo(expected));
     }
 
+    // The walk home heals a living mob that is below full health: not a dead one, not one killed before the walk
+    // started (no health left), not a linked member, not one already at full health, not one with a dealer still near.
+    [TestCase(false, false, 50L, 100L, false, true)]
+    [TestCase(false, false, 1L, 100L, false, true)]
+    [TestCase(false, false, 100L, 100L, false, false)]
+    [TestCase(false, false, 0L, 100L, false, false)]
+    [TestCase(true, false, 50L, 100L, false, false)]
+    [TestCase(false, true, 50L, 100L, false, false)]
+    [TestCase(false, false, 50L, 100L, true, false)]
+    public void HealsOnReturn_OnlyALivingDamagedMobOutsideALink(bool dead, bool linked, long current, long total, bool dealerNear, bool expected) {
+        Assert.That(NpcTargetRules.HealsOnReturn(dead, linked, current, total, dealerNear), Is.EqualTo(expected));
+    }
+
     // A no_die npc is held at 1 health by damage; healing and npcs without the tag are unchanged.
     [TestCase(100, -500, true, -99)]
     [TestCase(100, -20, true, -20)]

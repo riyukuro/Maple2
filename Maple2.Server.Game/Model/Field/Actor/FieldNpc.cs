@@ -532,6 +532,7 @@ public class FieldNpc : Actor<Npc> {
 
             idleTask = MovementState.TryMoveTo(spawnPoint, false);
             hasBeenBattling = false;
+            RestoreHealthForReturn();
         }
 
         if (idleTask is MovementState.NpcStandbyTask && idleTaskLimitTick == 0) {
@@ -547,6 +548,37 @@ public class FieldNpc : Actor<Npc> {
 
             idleTask = NextRoutine(tickCount);
         }
+    }
+
+    /// <summary>
+    /// A mob whose battle ended and that walks home is healed to full as the walk starts, and the health goes to every
+    /// client; one that was killed before the walk started stays dead, and one pulled again on the way keeps the full
+    /// health. Done at the start, not on arrival, so a player cannot keep a mob low by waiting for it to return.
+    /// A linked member's health belongs to its link. A mob with a dealer of its damage still near it only lost its
+    /// target (a ranged dealer outside its sight, a pet, a dead party member waiting to revive) and is not healed.
+    /// The heal ends the fight: the earlier damage no longer counts for the kill's loot, exp and quest credit.
+    /// </summary>
+    private void RestoreHealthForReturn() {
+        Stat health = Stats.Values[BasicAttribute.Health];
+        if (!NpcTargetRules.HealsOnReturn(IsDead, HealthLink is not null, health.Current, health.Total, DealerNear())) {
+            return;
+        }
+
+        health.Current = health.Total;
+        DamageDealers.Clear();
+        Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
+    }
+
+    // A dealer of this mob's damage (a player, alive or dead, a pet, an npc) still in the field within the mob's last
+    // sight radius.
+    private bool DealerNear() {
+        float radius = Value.Metadata.Distance.LastSightRadius;
+        foreach (int dealerId in DamageDealers.Keys) {
+            if (Field.TryGetActor(dealerId, out IActor? dealer) && Vector3.DistanceSquared(dealer.Position, Position) <= radius * radius) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public override void KeyframeEvent(string keyName) {

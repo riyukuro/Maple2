@@ -850,6 +850,64 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.AiExtraData["Ended"], Is.EqualTo(1));
     }
 
+    // A damaged mob whose battle ended and that walks home is healed to full as the walk starts, and the health goes to
+    // the field; it stays at full health when pulled again on the way, and a hit still kills it.
+    [Test]
+    public void ReturnWalk_HealsToFullAtTheStartAndBroadcastsTheHealth() {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        long tick = Field.FieldTick;
+        for (int i = 0; i < 5; i++) {
+            npc.Update(++tick);
+        }
+        Assert.That(npc.BattleState.InBattle, Is.True);
+        health.Current = 50;
+        test.TakeSent();
+
+        // The player leaves the npc's sight, so the npc does not pick it up again.
+        EndBattle();
+        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+        for (int i = 0; i < 3; i++) {
+            npc.Update(++tick);
+        }
+
+        Assert.That(health.Current, Is.EqualTo(health.Total));
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.Stat), Is.EqualTo(1));
+
+        npc.BattleState.ForceTarget(test.Session.Player);
+        npc.Update(++tick);
+        Assert.That(health.Current, Is.EqualTo(health.Total), "pulled again on the way");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A dealer still near the mob when its battle ends (here one it cannot target) keeps the fight on: no heal, and the
+    // damage stays credited. With the dealer gone from near it, the walk heals the mob and its earlier damage no longer
+    // counts for the kill.
+    [TestCase(500f, false)]
+    [TestCase(5000f, true)]
+    public void ReturnWalk_HealsOnlyWithNoDealerNear(float dealerDistance, bool heals) {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        long tick = Field.FieldTick;
+        for (int i = 0; i < 5; i++) {
+            npc.Update(++tick);
+        }
+        FieldPlayer dealer = AddPlayer(9001, dealerDistance);
+        dealer.InvisibleFromNpc = true;
+        npc.RecordDamage(dealer, 50);
+        health.Current = 50;
+
+        EndBattle();
+        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+        for (int i = 0; i < 3; i++) {
+            npc.Update(++tick);
+        }
+
+        Assert.That(health.Current, Is.EqualTo(heals ? health.Total : 50));
+        Assert.That(npc.DamageByDealer.Any(), Is.EqualTo(!heals));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // <battleEnd onlyDead="true">: no run when a battle ends with the npc alive.
     [Test]
     public void BattleEnd_OnlyDead_DoesNotRunWhenTheBattleEndsAlive() {
