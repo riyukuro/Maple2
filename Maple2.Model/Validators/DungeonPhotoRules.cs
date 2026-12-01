@@ -8,7 +8,7 @@ namespace Maple2.Model.Validators;
 // uidungeonclosingphotodialog.cpp:377-421): per player one record type with its value, and the run's rank, which the
 // photo shows as the rank{n} clip when it is 0 or more (FUN_140e0f790, :463-496; GetRankName, dungeonroom.cpp:272).
 //
-// From the GMS2 recordings (35 photos, 36 entries; GMS2 sends the photo as its RoomDungeon 11 with the same body):
+// From the GMS2 retail evidence (35 photos, 36 entries; GMS2 sends the photo as its RoomDungeon 11 with the same body):
 // - the record type is one of 0, 1, 2, 3, 5, 6 and 8, each 4 to 7 times, in no order a player's values explain
 //   (a 2,077,665 damage run shows its damage, a 944-hit run its hit count, a run with one boss shows 1 boss final
 //   blow), so it is picked at random; types 4 (move distance), 7 (monster kills) and 9 (basic attack damage) never

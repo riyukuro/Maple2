@@ -151,7 +151,7 @@ public class DungeonClosingPhotoTests {
             Is.EqualTo(new[] { ((int) DungeonMissionRank.S, 0), ((int) DungeonMissionRank.C, 0) }));
     }
 
-    // A fail shows the run's rank too (the GMS2 recordings: ranks 0, 1 and 2 on fails). A room without a rank table
+    // A fail shows the run's rank too (GMS2 retail evidence: ranks 0, 1 and 2 on fails). A room without a rank table
     // sends -1: the photo hides its rank clip.
     [TestCase(true, (int) DungeonMissionRank.A)]
     [TestCase(false, (int) DungeonMissionRank.None)]
@@ -189,7 +189,7 @@ public class DungeonClosingPhotoTests {
         });
     }
 
-    // A player alone in a room it entered alone: no photo (the KMS2 recordings: 17 solo clears, none with one).
+    // A player alone in a room it entered alone: no photo (KMS2 retail evidence: 17 solo clears, none with one).
     [Test]
     public void SoloRoom_SendsNoPhoto() {
         var room = new TwoPlayers(withRankTable: true);
