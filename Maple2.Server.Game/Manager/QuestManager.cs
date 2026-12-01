@@ -1132,6 +1132,9 @@ public sealed class QuestManager {
         if (QuestRules.CountsAsDaily(quest.Metadata.Basic)) {
             session.ConditionUpdate(ConditionType.quest_daily, codeLong: quest.Metadata.Id);
         }
+        if (QuestRules.CountsAsRepeat(quest.Metadata.Basic)) {
+            session.ConditionUpdate(ConditionType.repeat_quest_clear, codeLong: quest.Metadata.Id);
+        }
         if (QuestRules.CountsAsGuide(quest.Metadata.Basic)) {
             session.ConditionUpdate(ConditionType.quest_guide);
         }

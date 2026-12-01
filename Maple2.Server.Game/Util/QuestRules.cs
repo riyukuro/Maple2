@@ -112,6 +112,11 @@ public static class QuestRules {
     // list is one, and the row's codes pick which.
     public static bool CountsAsDaily(QuestMetadataBasic basic) => basic.Repeat == 2;
 
+    // A completed quest counts for repeat_quest_clear when it can be done again (repeat 2 daily, 3 weekly, or any other
+    // value above 0): the NA stamp event rows name the guild daily quests (73000001-73000040, repeat 2) and weekly quests
+    // (73000050-73000059, repeat 3) as the code.
+    public static bool CountsAsRepeat(QuestMetadataBasic basic) => basic.Repeat != 0;
+
     // A completed quest counts for quest_guide when it is a daily mission (type 3, the navigator's guide missions):
     // the quest_guide rows have no codes and read "complete a daily mission" (74000017, achievement 22300047).
     public static bool CountsAsGuide(QuestMetadataBasic basic) => basic.Type == QuestType.DailyMission;
