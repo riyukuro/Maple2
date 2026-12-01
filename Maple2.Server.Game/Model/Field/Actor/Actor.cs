@@ -32,6 +32,9 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     public virtual StatsManager Stats { get; }
 
     protected readonly ConcurrentDictionary<int, DamageRecordTarget> DamageDealers = new();
+    // Held while a hit (session thread) credits its dealer and takes its health, and while the field thread's leash heal
+    // (FieldNpc.RestoreHealthForReturn) checks and sets the health, so neither undoes the other.
+    internal readonly object HealthLock = new();
     // The damage taken so far from every caster (trigger condition npc_damage).
     public long DamageTaken => DamageDealers.Values.Sum(record => record.Damage.Sum(entry => entry.Amount));
     // The damage each caster dealt so far, by its object id (AI target rankAssociate).
@@ -178,17 +181,19 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
 
         if (damageAmount != 0) {
             long positiveDamage = damageAmount * -1;
-            if (!DamageDealers.TryGetValue(caster.ObjectId, out DamageRecordTarget? record)) {
-                record = new DamageRecordTarget(this);
-                DamageDealers.TryAdd(caster.ObjectId, record);
+            lock (HealthLock) {
+                if (!DamageDealers.TryGetValue(caster.ObjectId, out DamageRecordTarget? record)) {
+                    record = new DamageRecordTarget(this);
+                    DamageDealers.TryAdd(caster.ObjectId, record);
+                }
+                record.AddDamage(DamageType.Normal, positiveDamage);
+                long healthChange = NpcTargetRules.HealthChange(Stats.Values[BasicAttribute.Health].Current, damageAmount, this is FieldNpc { NoDie: true } || attack.Damage.ConstDamageByTargetHp > 0 || (Buffs.DeathResistance && caster is not FieldPlayer { DeathPower: true }));
+                if (this is FieldNpc { MinimumHealth: > 0 } floored) {
+                    healthChange = NpcTargetRules.FloorChange(Stats.Values[BasicAttribute.Health].Current, healthChange, floored.MinimumHealth);
+                }
+                Stats.Values[BasicAttribute.Health].Add(healthChange);
+                Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             }
-            record.AddDamage(DamageType.Normal, positiveDamage);
-            long healthChange = NpcTargetRules.HealthChange(Stats.Values[BasicAttribute.Health].Current, damageAmount, this is FieldNpc { NoDie: true } || attack.Damage.ConstDamageByTargetHp > 0 || (Buffs.DeathResistance && caster is not FieldPlayer { DeathPower: true }));
-            if (this is FieldNpc { MinimumHealth: > 0 } floored) {
-                healthChange = NpcTargetRules.FloorChange(Stats.Values[BasicAttribute.Health].Current, healthChange, floored.MinimumHealth);
-            }
-            Stats.Values[BasicAttribute.Health].Add(healthChange);
-            Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             OnDamageReceived(caster, positiveDamage);
         }
 

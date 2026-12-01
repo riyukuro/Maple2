@@ -40,6 +40,14 @@ public class NpcTargetRulesTests {
         Assert.That(NpcTargetRules.HealsOnReturn(dead, linked, current, total, dealerNear), Is.EqualTo(expected));
     }
 
+    // The leash heal's health: the full health, or a masterHP summon's summoned health within the full health.
+    [TestCase(100L, null, 100L)]
+    [TestCase(100L, 40L, 40L)]
+    [TestCase(100L, 400L, 100L)]
+    public void ReturnHealth_IsTheSummonedHealthWithinTheTotal(long total, long? summoned, long expected) {
+        Assert.That(NpcTargetRules.ReturnHealth(total, summoned), Is.EqualTo(expected));
+    }
+
     // A no_die npc is held at 1 health by damage; healing and npcs without the tag are unchanged.
     [TestCase(100, -500, true, -99)]
     [TestCase(100, -20, true, -20)]

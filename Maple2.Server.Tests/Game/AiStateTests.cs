@@ -908,6 +908,59 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A summon that took over its summoner's health (masterHP) is healed back to that health by the walk home, not to
+    // its full health.
+    [Test]
+    public void ReturnWalk_HealsAMasterHpSummonToItsSummonedHealth() {
+        SpawnWithSummonable();
+        npc.Stats.Values[BasicAttribute.Health].Current = 40;
+        npc.Summon(Summoned(), SummonOf(1, 1, 7, NodeSummonMaster.Slave, NodeSummonOption.MasterHp));
+        FieldNpc summon = Field.Mobs.Values.Single(mob => mob.Value.Id == SummonedId);
+        Stat health = summon.Stats.Values[BasicAttribute.Health];
+        summon.BattleState.ForceTarget(test.Session.Player);
+        long tick = Field.FieldTick;
+        for (int i = 0; i < 5; i++) {
+            summon.Update(++tick);
+        }
+        Assert.That(summon.BattleState.InBattle, Is.True);
+        health.Current = 20;
+
+        typeof(BattleState).GetField("target", Any)!.SetValue(summon.BattleState, null);
+        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+        for (int i = 0; i < 3; i++) {
+            summon.Update(++tick);
+        }
+
+        Assert.That(health.Current, Is.EqualTo(40));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The heal waits for a hit that holds the health lock (a player's hit on the session thread): a killing hit that
+    // lands while the heal is due is not undone.
+    [Test]
+    public void ReturnWalk_HealWaitsForAHitInProgress() {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        long tick = Field.FieldTick;
+        for (int i = 0; i < 5; i++) {
+            npc.Update(++tick);
+        }
+        health.Current = 50;
+        EndBattle();
+        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+
+        System.Threading.Tasks.Task update;
+        lock (npc.HealthLock) {
+            long next = ++tick;
+            update = System.Threading.Tasks.Task.Run(() => npc.Update(next));
+            Assert.That(update.Wait(300), Is.False, "the heal did not wait for the hit");
+            health.Current = 0; // the killing hit
+        }
+        Assert.That(update.Wait(10000), Is.True);
+
+        Assert.That(health.Current, Is.EqualTo(0));
+    }
+
     // <battleEnd onlyDead="true">: no run when a battle ends with the npc alive.
     [Test]
     public void BattleEnd_OnlyDead_DoesNotRunWhenTheBattleEndsAlive() {

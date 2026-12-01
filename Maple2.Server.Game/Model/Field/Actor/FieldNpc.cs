@@ -104,6 +104,10 @@ public class FieldNpc : Actor<Npc> {
     // The npc that summoned this one as its slave (a summon node without master="None"); null otherwise.
     public FieldNpc? Master { get; private set; }
 
+    // The health this npc was summoned with when it took over its summoner's (AiSummon.InheritedHealth, summon option
+    // masterHP); null otherwise. A leash heal brings it back to this, not to its full health.
+    public long? SummonedHealth { get; private set; }
+
     // The npcs this one shares its health with (summon option linkHP); null when it shares with none.
     public HealthLink? HealthLink { get; private set; }
 
@@ -202,6 +206,7 @@ public class FieldNpc : Actor<Npc> {
             long? health = AiSummon.InheritedHealth(node.Option, Stats.Values[BasicAttribute.Health].Current, summon.Stats.Values[BasicAttribute.Health].Total);
             if (health is not null) {
                 summon.Stats.Values[BasicAttribute.Health].Current = health.Value;
+                summon.SummonedHealth = health.Value;
             }
             if (AiSummon.LinksHealth(node.Option)) {
                 HealthLink ??= new HealthLink(this);
@@ -557,16 +562,22 @@ public class FieldNpc : Actor<Npc> {
     /// A linked member's health belongs to its link. A mob with a dealer of its damage still near it only lost its
     /// target (a ranged dealer outside its sight, a pet, a dead party member waiting to revive) and is not healed.
     /// The heal ends the fight: the earlier damage no longer counts for the kill's loot, exp and quest credit.
+    /// A summon that took over its summoner's health is healed to the health it was summoned with.
+    /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the check or
+    /// after the heal, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
     private void RestoreHealthForReturn() {
-        Stat health = Stats.Values[BasicAttribute.Health];
-        if (!NpcTargetRules.HealsOnReturn(IsDead, HealthLink is not null, health.Current, health.Total, DealerNear())) {
-            return;
-        }
+        lock (HealthLock) {
+            Stat health = Stats.Values[BasicAttribute.Health];
+            long full = NpcTargetRules.ReturnHealth(health.Total, SummonedHealth);
+            if (!NpcTargetRules.HealsOnReturn(IsDead, HealthLink is not null, health.Current, full, DealerNear())) {
+                return;
+            }
 
-        health.Current = health.Total;
-        DamageDealers.Clear();
-        Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
+            health.Current = full;
+            DamageDealers.Clear();
+            Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
+        }
     }
 
     // A dealer of this mob's damage (a player, alive or dead, a pet, an npc) still in the field within the mob's last

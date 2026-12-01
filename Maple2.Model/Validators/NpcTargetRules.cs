@@ -41,6 +41,10 @@ public static class NpcTargetRules {
     public static bool HealsOnReturn(bool dead, bool linked, long current, long total, bool dealerNear) =>
         !dead && !linked && !dealerNear && current > 0 && current < total;
 
+    // The health a leash heal brings a mob back to: its full health, or for a summon that took over its summoner's
+    // health (summonedHealth) that health, never above the full health.
+    public static long ReturnHealth(long total, long? summonedHealth) => summonedHealth is { } summoned ? Math.Min(summoned, total) : total;
+
     // The floor health of a MinimumHp node: percent of the full health, rounded down (no float rounding of a large
     // total); none for a bare node.
     public static long MinimumHealth(float percent, long total) {
