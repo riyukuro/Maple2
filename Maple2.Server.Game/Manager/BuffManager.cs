@@ -168,12 +168,16 @@ public class BuffManager : IUpdatable {
                 // A higher level replaces the held buff. The client handles a level change in a buff update (its state record
                 // names the id and level, AdditionalCli::DecodeModifyPacket additionalcli_1.cpp:162-172) and keeps the
                 // icon, so the held buff's object id goes to the new one and the field gets one update in place of the
-                // remove and the add. Chosen here (FORK.md).
-                if (notifyField) {
+                // remove and the add. Chosen here (FORK.md). A shield keeps the remove and the add: the client takes the shield
+                // bar's maximum only from an add (AdditionalCli::FUN_14096be10 SetShieldMax, additionalcli_1.cpp:131-141), an
+                // update sets the value alone (DecodeModifyPacket flag 2, :200-205), so the new level's bar would be drawn
+                // against the old level's maximum.
+                bool inPlace = notifyField && existing.Metadata.Shield == null && additionalEffect.Shield == null;
+                if (inPlace) {
                     replacedObjectId = existing.ObjectId;
                     replaced = existing;
                 }
-                Remove(existing.Id, existing.Caster.ObjectId, broadcast: !notifyField);
+                Remove(existing.Id, existing.Caster.ObjectId, broadcast: !inPlace);
             } else {
                 bool timeChanged = Buff.RestartsOnReapply(additionalEffect.Property, durationMs)
                     ? existing.Refresh(startTick, endTick)

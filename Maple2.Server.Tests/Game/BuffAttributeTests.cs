@@ -343,6 +343,27 @@ public class BuffAttributeTests {
         Assert.That(sent[0][2], Is.EqualTo(2));
     }
 
+    // A higher level of a shield keeps the remove and the add: the client takes the shield bar's maximum only from an add,
+    // so an update would draw the new shield against the old level's maximum. 62100016 (KR: level 1 hpValue 95000,
+    // level 2 hpValue 655500).
+    [Test]
+    public void Level_HigherShieldIsRemoveAndAdd() {
+        AdditionalEffectMetadata effect = Effect(62100016, Plain) with { Shield = new AdditionalEffectMetadataShield(95000, 0f) };
+        Start(MapType.None, effect, effect with { Level = 2, Shield = new AdditionalEffectMetadataShield(655500, 0f) });
+        Add(62100016, tick: 1000, level: 1);
+        int objectId = Only(62100016).ObjectId;
+        test.TakeSent();
+
+        Add(62100016, tick: 1500, level: 2);
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent.Select(packet => (int) packet[2]), Is.EqualTo(new[] { 1, 0 }), "a remove, then an add");
+        var reader = new Maple2.PacketLib.Tools.ByteReader(sent[0], 3);
+        Assert.That(reader.ReadInt(), Is.EqualTo(Player.ObjectId));
+        Assert.That(reader.ReadInt(), Is.EqualTo(objectId), "the remove names the held buff");
+        Assert.That(Only(62100016).Level, Is.EqualTo(2));
+        Assert.That(Only(62100016).ShieldHealth, Is.EqualTo(655500));
+    }
+
     // A saved buff comes back on login with the time it had left (the World takes the time out of play off one not
     // on game time); one with no time left does not come back. 90000080 (KR: useInGameTime 1, 1 h), 10000051 (not set).
     [TestCase(10000051, 250000, 250000)]
