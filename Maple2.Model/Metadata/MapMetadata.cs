@@ -81,7 +81,10 @@ public record MapMetadataProperty(
     bool NotInPlayedClient = false,
     // Field property "limitContent": bit flags of contents the client refuses on the map (CFieldData::HasLimitContent;
     // 8 = no instrument, see InstrumentRules.CanStart). 0 when absent, and in a row ingested before this field.
-    int LimitContent = 0) {
+    int LimitContent = 0,
+    // Field property "cubeSkillIntervalTime" in seconds: how often the map's cube skills (Ms2CubeSkill) tick
+    // (CubeSkillRules.Interval). 0 when absent, and in a row ingested before this field.
+    float CubeSkillIntervalTime = 0) {
     // The map xml's survival element (82000000-82000003, 82000006, 82000012). Null where the map has none, and in a
     // row ingested before this field existed. The client reads none of it: it is server data (SurvivalItemRules).
     public MapMetadataSurvival? Survival { get; init; }

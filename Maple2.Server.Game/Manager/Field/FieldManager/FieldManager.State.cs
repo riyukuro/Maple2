@@ -1565,11 +1565,12 @@ public partial class FieldManager {
     }
 
     // Cube skills are server-side only and do not need to be broadcast to clients.
-    // They are static map hazards that persist for the lifetime of the field.
+    // They are static map hazards that persist for the lifetime of the field, ticking at the map's interval.
     private void AddCubeSkill(SkillMetadata metadata, in Vector3 position, in Vector3 rotation = default) {
         Vector3 adjustedPosition = position;
         adjustedPosition.Z += FieldAccelerationStructure.BLOCK_SIZE;
-        var fieldSkill = new FieldSkill(this, NextLocalId(), FieldActor, metadata, (int) Constants.GlobalCubeSkillIntervalTime.TotalMilliseconds, adjustedPosition) {
+        var fieldSkill = new FieldSkill(this, NextLocalId(), FieldActor, metadata,
+            (int) CubeSkillRules.Interval(Metadata.Property.CubeSkillIntervalTime, Constants.GlobalCubeSkillIntervalTime).TotalMilliseconds, adjustedPosition) {
             Position = adjustedPosition,
             Rotation = rotation,
             Source = SkillSource.Cube,

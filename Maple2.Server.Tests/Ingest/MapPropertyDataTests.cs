@@ -11,6 +11,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Map;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -84,5 +85,28 @@ public class MapPropertyDataTests {
                 Assert.That(maps[id].EntranceBuffs, Is.SupersetOf(expected), $"map {id}");
             }
         });
+    }
+
+    // Every map with a cubeSkillIntervalTime (35 maps in KR, 36 in NA, from 0.2 to 1 second): the ingest keeps the seconds, and
+    // the map's cube skills tick at that interval instead of the global one (fielddata.cpp:695-720).
+    [Test]
+    public void EveryCubeSkillIntervalMap_TicksAtItsInterval() {
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
+        int[] ids = rows.Where(row => row.Value.property.cubeSkillIntervalTime != 0).Select(row => row.Key).Order().ToArray();
+        Assert.That(ids, Is.Not.Empty, "the data pack has maps with a cubeSkillIntervalTime (02000311)");
+        TestContext.Out.WriteLine($"cubeSkillIntervalTime maps: {ids.Length} ({string.Join(", ", ids.Select(id => $"{id}={rows[id].property.cubeSkillIntervalTime}"))})");
+        TimeSpan global = TimeSpan.FromSeconds(10);
+        Assert.Multiple(() => {
+            foreach (int id in ids) {
+                float seconds = rows[id].property.cubeSkillIntervalTime;
+                Assert.That(maps.TryGetValue(id, out MapMetadata? map), Is.True, $"map {id} is ingested");
+                Assert.That(map!.Property.CubeSkillIntervalTime, Is.EqualTo(seconds), $"map {id} cubeSkillIntervalTime");
+                Assert.That(CubeSkillRules.Interval(map.Property.CubeSkillIntervalTime, global),
+                    Is.EqualTo(TimeSpan.FromSeconds(Math.Max(seconds, CubeSkillRules.MinIntervalSeconds))), $"map {id} cube skill interval");
+            }
+        });
+        int[] plain = rows.Keys.Where(id => rows[id].property.cubeSkillIntervalTime == 0 && maps.ContainsKey(id)).ToArray();
+        Assert.That(plain.Where(id => CubeSkillRules.Interval(maps[id].Property.CubeSkillIntervalTime, global) != global), Is.Empty,
+            "maps without a cubeSkillIntervalTime tick at the global interval");
     }
 }
