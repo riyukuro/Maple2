@@ -56,7 +56,10 @@ public class DungeonUserRecord : IUserContentRecord {
     /// <summary>The run's value of one photo record type.</summary>
     public long Accumulation(DungeonAccumulationRecordType type) => Interlocked.Read(ref accumulation[(int) type]);
 
-    /// <summary>Damage the player dealt to npcs of the room (a hit's or a dot's health taken).</summary>
+    /// <summary>
+    /// Damage the player (or its pet) dealt to npcs of the room: a hit's or a dot tick's whole damage, past the health
+    /// left too, as the damage missions count it (FieldNpc.CreditDamage).
+    /// </summary>
     public void AddDamage(long amount) => Interlocked.Add(ref accumulation[(int) DungeonAccumulationRecordType.TotalDamage], amount);
 
     /// <summary>Health the player's heals restored.</summary>
