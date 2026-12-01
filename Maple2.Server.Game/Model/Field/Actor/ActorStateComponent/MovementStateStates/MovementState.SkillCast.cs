@@ -216,7 +216,7 @@ public partial class MovementState {
     // (CNpc::ApplySyncBlock SetTargetYaw, unit_14108e1e0_npcactorandvibrate.cpp:883), so the npc turns there too.
     private void FaceTrackUpdate() {
         if (CastTask is not NpcSkillCastTask { FaceTrackUntil: > 0 } task || actor.Field.FieldTick >= task.FaceTrackUntil
-            || actor.BattleState.Target is not { } target
+            || actor.BattleState.Target is not { IsDead: false } target
             || AiStandbyFace.Direction(actor.Position, target.Position) is not { } direction) {
             return;
         }

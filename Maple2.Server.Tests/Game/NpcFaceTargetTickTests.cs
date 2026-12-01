@@ -61,6 +61,17 @@ public class NpcFaceTargetTickTests : NpcCastFixture {
         Assert.That(Vector3.Dot(npc.Transform.FrontAxis, front), Is.GreaterThan(0.99f), "after the tick the npc keeps its facing");
     }
 
+    // A target that died during the tick is not turned to (the battle state drops it at the npc's next update).
+    [Test]
+    public void FaceTarget3_DoesNotTurnToADeadTarget() {
+        CastNode(3, 1200);
+        Vector3 front = npc.Transform.FrontAxis;
+        typeof(Maple2.Server.Game.Model.FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+
+        PlayerStepsAside(500);
+        Assert.That(Vector3.Dot(npc.Transform.FrontAxis, front), Is.GreaterThan(0.99f));
+    }
+
     // faceTarget 1 (and 3 without a tick) turns once, at the cast start.
     [TestCase(1, 1200)]
     [TestCase(3, 0)]
