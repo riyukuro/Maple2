@@ -68,7 +68,9 @@ public static class FieldPacket {
         pWriter.WriteUnicodeString(player.Character.Picture);
         WriteRide(pWriter, player.ObjectId, session.Ride.Ride);
 
-        pWriter.WriteInt();
+        // The client calls the held-item setter with this id when it is not 0 (scene state game, field add player), so a
+        // late joiner sees the object weapon in the holder's hands.
+        pWriter.WriteInt(session.HeldLiftup?.ItemId ?? 0);
         pWriter.WriteLong(DateTimeOffset.UtcNow.ToUnixTimeSeconds()); // ???
         pWriter.WriteInt(player.Home.CurrentArchitectScore);
         pWriter.WriteInt(player.Home.ArchitectScore);
