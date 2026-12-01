@@ -17,7 +17,8 @@ namespace Maple2.Server.Game.Model;
 /// SpawnPoint on field with random NPCs.
 /// </summary>
 public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
-    private const int SPAWN_DISTANCE = 250;
+    // How far from the point the mobs stand: the half side of the region marker's box (Ms2RegionSpawn.SpawnDistance).
+    public int SpawnDistance { get; init; } = Ms2RegionSpawn.DefaultSpawnDistance;
     private const int PET_SPAWN_RATE_TOTAL = 10000;
 
     private readonly WeightedSet<NpcMetadata> npcs;
@@ -60,11 +61,11 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
         return SpawnPicker.Pick(validSpawns, count, Random.Shared, SpreadAround);
     }
 
-    // A navmesh point within SPAWN_DISTANCE of tile that a mob can walk to from it (so never on top of a
+    // A navmesh point within SpawnDistance of tile that a mob can walk to from it (so never on top of a
     // breakable), or the tile itself when the tile is off the mesh or the point is in a one-cube gap under a cube
     // (the mesh runs into such hollows; a tile there is never picked, see QuerySpawns).
     private Vector3 SpreadAround(Vector3 tile) {
-        if (!Field.RandomPointNear(tile, SPAWN_DISTANCE, out Vector3 point)) {
+        if (!Field.RandomPointNear(tile, SpawnDistance, out Vector3 point)) {
             return tile;
         }
         return mapData?.IsUnderCube(point with { Z = point.Z + NpcGround.Depth }) == true ? tile : point;
@@ -98,7 +99,7 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
             return;
         }
 
-        foreach (FieldEntity entity in mapData.QuerySpawnsList(Position, SPAWN_DISTANCE)) {
+        foreach (FieldEntity entity in mapData.QuerySpawnsList(Position, SpawnDistance)) {
             validSpawns.Add(entity.Position);
         }
 
@@ -109,7 +110,7 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
         // No ground cube in reach (the point stands on a mesh's floor, or every tile in reach is under a cube): the
         // walkable spots around the point, past the ones in a hollow under a cube while any other is left.
         FieldAccelerationStructure structure = mapData;
-        validSpawns.AddRange(SpawnPicker.GroundSpots(Position, (float) Constant.BlockSize, SPAWN_DISTANCE, GroundAt,
+        validSpawns.AddRange(SpawnPicker.GroundSpots(Position, (float) Constant.BlockSize, SpawnDistance, GroundAt,
             spot => structure.IsUnderCube(spot with { Z = spot.Z + NpcGround.Depth })));
         if (validSpawns.Count == 0) {
             Log.Logger.Warning("No spawn tile or walkable spot for spawn {SpawnId} in map {MapId}", spawnId, Field.MapId);
@@ -176,8 +177,8 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
     }
 
     private Vector3 GetRandomSpawn() {
-        int spawnX = Random.Shared.Next((int) Position.X - SPAWN_DISTANCE, (int) Position.X + SPAWN_DISTANCE);
-        int spawnY = Random.Shared.Next((int) Position.Y - SPAWN_DISTANCE, (int) Position.Y + SPAWN_DISTANCE);
+        int spawnX = Random.Shared.Next((int) Position.X - SpawnDistance, (int) Position.X + SpawnDistance);
+        int spawnY = Random.Shared.Next((int) Position.Y - SpawnDistance, (int) Position.Y + SpawnDistance);
         return new Vector3(spawnX, spawnY, Position.Z);
     }
 }

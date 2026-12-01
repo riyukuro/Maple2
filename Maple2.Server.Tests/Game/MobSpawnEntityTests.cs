@@ -56,6 +56,42 @@ public class MobSpawnEntityTests : TriggerTestBase {
         return spawn;
     }
 
+    // The reach of a region point is the half of the shorter side of the marker's box: 450 stands 225 out, a 150-cube
+    // 75, a marker without a dimension 250 as before.
+    [Test]
+    public void RegionSpawn_ReachIsHalfTheMarkersBox() {
+        Assert.Multiple(() => {
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(450, 450, 450)).SpawnDistance, Is.EqualTo(225));
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150)).SpawnDistance, Is.EqualTo(75));
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(750, 300, 450)).SpawnDistance, Is.EqualTo(150), "the shorter side");
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, Vector3.Zero).SpawnDistance, Is.EqualTo(250));
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150), 450).SpawnDistance, Is.EqualTo(450), "its own radius");
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero).SpawnDistance, Is.EqualTo(250));
+        });
+    }
+
+    // The mobs of a 150-cube marker stand inside its box; the point's old 250 reach would put them outside.
+    [Test]
+    public void SmallMarker_KeepsItsMobsInsideTheBox() {
+        FieldMobSpawn spawn = Spawn(40, 30);
+        var small = new FieldMobSpawn(Field, 2001, spawn.Value, mobs, new WeightedSet<ItemMetadata>()) {
+            Position = spawn.Position,
+            SpawnDistance = new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150)).SpawnDistance,
+        };
+
+        small.Update(1000);
+
+        List<FieldNpc> placed = Alive();
+        Assert.That(placed, Has.Count.EqualTo(40));
+        Assert.That(placed.Select(npc => MathF.Max(MathF.Abs(npc.Position.X - 100), MathF.Abs(npc.Position.Y - 200))), Has.All.LessThanOrEqualTo(75f));
+
+        foreach (FieldNpc npc in placed) {
+            Field.Mobs.TryRemove(npc.ObjectId, out _);
+        }
+        spawn.Update(1000);
+        Assert.That(Alive().Max(npc => MathF.Max(MathF.Abs(npc.Position.X - 100), MathF.Abs(npc.Position.Y - 200))), Is.GreaterThan(75f), "250 reach");
+    }
+
     private List<FieldNpc> Alive() => Field.Mobs.Values.Where(npc => npc.SpawnPointId == SpawnId).ToList();
 
     [Test]

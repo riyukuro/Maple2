@@ -672,6 +672,7 @@ public partial class FieldManager {
         var fieldMobSpawn = new FieldMobSpawn(this, NextLocalId(), metadata, spawnNpcs, spawnPets) {
             Position = regionSpawn.Position,
             Rotation = regionSpawn.UseRotAsSpawnDir ? regionSpawn.Rotation : default,
+            SpawnDistance = regionSpawn.SpawnDistance,
         };
 
         fieldMobSpawns[fieldMobSpawn.ObjectId] = fieldMobSpawn;

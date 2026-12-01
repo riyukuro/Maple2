@@ -34,6 +34,12 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
         }
     }
 
+    // The box a region marker spawns in (MS2RegionBoxSpawn.RegionDimension); a marker of another kind has none.
+    public static Vector3 RegionDimensionOf(IMS2RegionSpawnBase spawn) => spawn is IMS2RegionBoxSpawn box ? box.RegionDimension : default;
+
+    // MS2RegionSpawn.SpawnRadius: a circle the marker spawns in; 0 (the flat's default) is none.
+    public static float RegionRadiusOf(IMS2RegionSpawnBase spawn) => spawn is IMS2RegionSpawn region ? region.SpawnRadius : 0;
+
     private IEnumerable<MapEntity> ParseMap(string xblock, IEnumerable<IMapEntity> entities) {
         IMS2Bounding? firstBounding = null;
         IMS2Bounding? secondBounding = null;
@@ -160,7 +166,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                     continue;
                 case IMS2RegionSpawnBase spawn:
                     yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
-                        Block = new Ms2RegionSpawn(spawn.SpawnPointID, spawn.UseRotAsSpawnDir, spawn.Position, spawn.Rotation),
+                        Block = new Ms2RegionSpawn(spawn.SpawnPointID, spawn.UseRotAsSpawnDir, spawn.Position, spawn.Rotation, RegionDimensionOf(spawn), RegionRadiusOf(spawn)),
                     };
                     continue;
                 case IMS2TriggerObject triggerObject:
