@@ -79,8 +79,11 @@ public partial class MovementState {
     // level (SkillLevelData m_vAdditional, skillleveldata.cpp:943-950) and only preloads its effects with the skill
     // (SkillDataTableCli, skilldatatablecli.cpp:186), for npc skills as for player ones; the server gives them. Skull
     // Crabby 21000058's 40050011 puts its +300% defense shell 50000419 on itself, Turka 23000132's 50101304, 50101307
-    // and 50101308 their 50001093, 50004570 and 50001094.
+    // and 50101308 their 50001093, 50004570 and 50001094. As for a player, the buffs held before the cast see it first
+    // (ownerEvent 7, OnSkillCasted) and the cast's own do not: 60026071 puts on 60026071, which casts 60026072 on the
+    // npc's next cast, not on this one.
     private void CastStartEffects(SkillRecord cast) {
+        actor.Buffs.TriggerEvent(actor, actor, actor, EventConditionType.OnSkillCasted, skillId: cast.SkillId);
         actor.ApplyEffects(cast.Metadata.Data.Skills, actor, actor, EventConditionType.Activate, skillId: cast.SkillId, targets: [actor]);
     }
 

@@ -68,6 +68,30 @@ public class NpcLevelEffectTests : NpcCastFixture {
         Assert.That(npc.Buffs.EnumerateBuffs(50000419).Single().Stacks, Is.EqualTo(1), "not again on the second motion");
     }
 
+    // The npc's held buffs see its cast (OnSkillCasted) before the cast puts on its own, as a player's do: 60026071
+    // (KR: level actionAdditional 60026071, whose eventCondition 7 row casts 60026072) gives 60026072 on the npc's
+    // next cast, not on the cast that put it on.
+    [Test]
+    public void Cast_TellsTheHeldBuffs_NotTheCastsOwn() {
+        var onCast = new BeginConditionTarget([], new BeginConditionTarget.EventCondition(EventConditionType.OnSkillCasted, false, [], [], []), [],
+            [], [], new Dictionary<MasteryType, int>(), [], []);
+        SkillEffectMetadata Gives(int id, Maple2.Model.Metadata.BeginCondition condition) =>
+            new(0, [new SkillEffectMetadata.Skill(id, 1)], new SkillEffectMetadataCondition(condition, SkillTargetType.Owner, SkillTargetType.Owner, 1, false), null);
+        SkillMetadata skill = WithLevelEffects(Skill(60026071, ("Attack_01_A", "p0")), 1, Gives(60026071, Always));
+        StartCaster(Rig, skill);
+        Know(Buff(60026071, 1) with { Skills = [Gives(60026072, Always with { Owner = onCast })] }, Buff(60026072, 1));
+
+        NpcTask first = Cast(60026071);
+        Assert.That(Held(), Is.EqualTo(new[] { 60026071 }), "the cast's own buff does not see that cast");
+        npc.MovementState.StateSkillEvent("end");
+        if (!first.IsDone) {
+            first.Cancel();
+        }
+
+        Cast(60026071);
+        Assert.That(Held(), Is.EqualTo(new[] { 60026071, 60026072 }), "the next cast is seen");
+    }
+
     // Every skill level of the data pack with its own effect rows, as the ingest maps them (TriggerSkill.Convert), cast
     // by an npc: each row's effects are on the actor the row names once the cast starts. A row's begin condition is
     // taken as passing (its probability, buff tests and the rest are the condition's own tests, not the cast's); a row
