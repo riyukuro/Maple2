@@ -114,9 +114,12 @@ public class NpcTalkHandler : FieldPacketHandler {
             Logger.Debug("Talk to object {ObjectId} dropped: no such npc in map {MapId}", objectId, session.Field.MapId);
             return;
         }
-        // The client hides an npc whose quest mask fails (QuestMaskRules.Visible) and sends no talk to it.
+        // The client hides an npc whose quest mask fails (QuestMaskRules.Visible) and sends no talk to it, and it has no
+        // notice for a talk it never sent, so the server answers nothing: the drop is logged at Info with the mask's
+        // ranges and the player's state of each quest, to tell a hidden npc from a talk that was never made.
         if (!session.Quest.MaskShows(session.Field.MapId, npc.Value.Id)) {
-            Logger.Debug("Talk to npc {ObjectId} ({NpcId}) dropped: quest mask hides it", objectId, npc.Value.Id);
+            Logger.Information("Talk to npc {ObjectId} ({NpcId}) dropped in map {MapId}: quest mask hides it ({Mask})",
+                objectId, npc.Value.Id, session.Field.MapId, DescribeMask(session, session.Field.MapId, npc.Value.Id));
             return;
         }
         // Nor does it talk to an npc out of its talk reach (InteractRules.TalkReach, FieldNpc.InTalkRange).
@@ -127,6 +130,19 @@ public class NpcTalkHandler : FieldPacketHandler {
         }
 
         BeginTalk(session, npc);
+    }
+
+    // The npc's mask in the log: enableInMask, then each range as start quest (the player's state of it) mode, end quest
+    // (its state) mode. The state is none, started or completed.
+    private static string DescribeMask(GameSession session, int mapId, int npcId) {
+        if (!session.TableMetadata.QuestMaskNpcTable.Fields.TryGetValue(mapId, out IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>? masks)
+            || !masks.TryGetValue(npcId, out QuestMaskNpcTable.Mask? mask)) {
+            return "no mask";
+        }
+        string State(int questId) => session.Quest.MaskState(questId).State?.ToString().ToLowerInvariant() ?? "none";
+        IEnumerable<string> ranges = mask.Ranges.Select(range =>
+            $"start {range.StartQuestId} ({State(range.StartQuestId)}) mode {range.StartState}, end {range.EndQuestId} ({State(range.EndQuestId)}) mode {range.EndState}");
+        return $"enable {(mask.Enable ? 1 : 0)}: {string.Join("; ", ranges)}";
     }
 
     /// <summary>
