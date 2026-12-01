@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using Maple2.Model.Error;
 using Maple2.Model.Enum;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
@@ -105,6 +108,45 @@ public class DungeonPartyRoomEndTests {
         field.DungeonRoomRecord.EndResult();
         field.ChangeState(DungeonState.Clear);
         Assert.That((field.DungeonRoomRecord.State, Ended().Length), Is.EqualTo((DungeonState.Clear, 1)));
+    }
+
+    // The channel's field factory with the room's lobby (no dispose thread runs).
+    private FieldManager.Factory Factory(DungeonFieldManager lobby) {
+        var factory = (FieldManager.Factory) RuntimeHelpers.GetUninitializedObject(typeof(FieldManager.Factory));
+        void Set(string name, object value) => typeof(FieldManager.Factory).GetField(name, Any)!.SetValue(factory, value);
+        Set("logger", Serilog.Log.Logger);
+        Set("dungeons", new ConcurrentDictionary<int, DungeonFieldManager> { [lobby.RoomId] = lobby });
+        Set("subDungeonFields", new ConcurrentDictionary<int, DungeonFieldManager>());
+        Set("<World>k__BackingField", test.World);
+        if (lobby.RoomFields == null) {
+            typeof(DungeonFieldManager).GetField(nameof(DungeonFieldManager.RoomFields), Any)!.SetValue(lobby, new ConcurrentDictionary<int, DungeonFieldManager>());
+        }
+        return factory;
+    }
+
+    // A room closed after its empty time with no result (everyone went out, or its time ran out) ends the party's
+    // room too. Before, World kept it and the party's search was refused with error 43.
+    [Test]
+    public void AnEmptyRoomClosedWithoutAResultEndsTheRoomInWorld() {
+        DungeonFieldManager field = Enter(PartyId);
+        field.Players.Clear();
+        // The test field has no thread to stop: as a lobby its time running out already closed (LobbyExpires).
+        typeof(FieldManager).GetField("<Disposed>k__BackingField", Any)!.SetValue(field, true);
+
+        Assert.That(Factory(field).DisposeEmptyDungeon(field), Is.EqualTo(MigrationError.ok));
+
+        PartyRequest.Types.DungeonRoomEnded[] ended = Ended();
+        Assert.That(ended, Has.Length.EqualTo(1));
+        Assert.That((ended[0].PartyId, ended[0].DungeonRoomId), Is.EqualTo((PartyId, LobbyRoomId)));
+    }
+
+    // A room with a player inside stays, and its party keeps the room.
+    [Test]
+    public void ARoomWithAPlayerInsideIsNotClosed() {
+        DungeonFieldManager field = Enter(PartyId);
+
+        Assert.That(Factory(field).DisposeEmptyDungeon(field), Is.EqualTo(MigrationError.s_move_err_InsideDungeonUser));
+        Assert.That(Ended(), Is.Empty);
     }
 
     [Test]

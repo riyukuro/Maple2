@@ -267,15 +267,16 @@ public class DungeonFieldManager : FieldManager {
     /// <summary>
     /// The run of the party's room has its result: World clears the party's room flag when the party still has
     /// this room set (PartyManager.EndDungeonRoom), so the party can make a room or search again; the set flag
-    /// refuses the search with error 43. Players inside keep the room they stand in.
+    /// refuses the search with error 43. Players inside keep the room they stand in. Also when the room is closed
+    /// without a result (FieldManager.Factory.DisposeEmptyDungeon).
     /// </summary>
-    private void EndPartyRoom() {
+    internal void EndPartyRoom(WorldClient? factoryWorld = null) {
         int roomId = (Lobby ?? this).RoomId;
         if (PartyId == 0 || roomId == 0) {
             return;
         }
         // The factory's World; a field made without the factory asks through one of its players.
-        WorldClient? world = FieldFactory?.World ?? Players.Values.Select(player => player.Session.World).FirstOrDefault();
+        WorldClient? world = factoryWorld ?? FieldFactory?.World ?? Players.Values.Select(player => player.Session.World).FirstOrDefault();
         if (world == null) {
             return;
         }

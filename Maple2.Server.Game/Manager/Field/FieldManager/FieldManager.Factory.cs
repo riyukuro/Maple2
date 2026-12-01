@@ -633,7 +633,7 @@ public partial class FieldManager {
                     }
 
                     // Grace period passed -> dispose
-                    MigrationError result = DisposeDungeon(dungeonField);
+                    MigrationError result = DisposeEmptyDungeon(dungeonField);
                     logger.Debug("Dungeon Grace Dispose attempt LobbyMap:{LobbyMapId} Room:{RoomId} Result:{Result}", dungeonField.MapId, dungeonField.RoomId, result);
                 }
 
@@ -644,6 +644,21 @@ public partial class FieldManager {
                     /* Do nothing */
                 }
             }
+        }
+
+        /// <summary>
+        /// A room empty for its grace time is closed, and the party's room flag goes with it, as at the run's result
+        /// (DungeonFieldManager.EndPartyRoom): a room left without a result (everyone went out, or its time ran out
+        /// and sent the players back) kept the party's room set, so the party's search was refused with error 43
+        /// until the leader reset a room that no longer existed. World clears it only when the party still has this
+        /// room set. Not on the leader's reset (DestroyDungeon), which sets the party's room itself.
+        /// </summary>
+        internal MigrationError DisposeEmptyDungeon(DungeonFieldManager dungeon) {
+            MigrationError result = DisposeDungeon(dungeon);
+            if (result == MigrationError.ok) {
+                dungeon.EndPartyRoom(World);
+            }
+            return result;
         }
 
         private MigrationError DisposeDungeon(DungeonFieldManager dungeon) {
