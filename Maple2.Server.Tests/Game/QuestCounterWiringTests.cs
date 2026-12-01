@@ -173,4 +173,21 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
     }
     #endregion
+
+    #region vipgm (EventRewardHandler)
+    // 70300031 (KR and NA): <condition type="vipgm" value="1" />: the buddy event page's click (EventReward 5, a 1) counts.
+    [Test]
+    public void Vipgm_70300031_TheCommunityButtonClick() {
+        Start();
+        Quest quest = StartQuest(Condition(ConditionType.vipgm, 1, [], []));
+
+        new EventRewardHandler().Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(5);
+            writer.WriteByte(1);
+        }));
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+    #endregion
 }

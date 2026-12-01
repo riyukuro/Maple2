@@ -107,6 +107,7 @@ public class EventRewardHandler : FieldPacketHandler {
             //   16     uicharacterlistdialog.cpp:2093
             case Command.VipGmClick: // always 1; sent by any player when the buddy event page opens, not a GM mode
                 Logger.Debug("EventReward {Command} from {CharacterId}: {Value}", command, session.CharacterId, packet.ReadByte());
+                session.ConditionUpdate(ConditionType.vipgm);
                 return;
             case Command.SetEventCharacter: // character id picked in the character list
                 Logger.Debug("EventReward {Command} from {CharacterId}: character {Target}", command, session.CharacterId, packet.ReadLong());
