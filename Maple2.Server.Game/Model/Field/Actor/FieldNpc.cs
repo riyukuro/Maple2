@@ -305,6 +305,8 @@ public class FieldNpc : Actor<Npc> {
     // dot ticks; the damage still counts as its dealers'. The client only parses the tag (npcdata.cpp
     // Unk_ParsePropertyTag), so the rule is the server's, read from its name.
     public bool AlwaysFullHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("always_full_hp");
+    // An npc with the immune_debuff property tag (the airship Balrog's crimson parts) takes no debuff (BuffManager.AddBuff).
+    public bool ImmuneDebuff => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("immune_debuff");
     public bool KeepAlive { get; set; }
     // The health an AI MinimumHp node holds the npc at against damage (NpcTargetRules.FloorChange); 0 for none.
     // The AI MinimumHp node's percent (0 for none). The floor follows the npc's current full health, so a later

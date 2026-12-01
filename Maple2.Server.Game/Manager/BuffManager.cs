@@ -104,6 +104,13 @@ public class BuffManager : IUpdatable {
             return false;
         }
 
+        // An npc with the immune_debuff property tag takes no effect of the debuff type, from any caster. The client
+        // only parses the tag (npcdata.cpp Unk_ParsePropertyTag), so the rule is the server's, read from its name.
+        // Chosen here: any caster, the npc itself too; the tagged npcs' own AI effects are all of the buff type.
+        if (Actor is FieldNpc { ImmuneDebuff: true } && additionalEffect.Property.Type == BuffType.Debuff) {
+            return false;
+        }
+
         if (type != EventConditionType.Activate && CooldownTimes.TryGetValue(id, out long cooldownTick) && startTick < cooldownTick) {
             return false;
         }

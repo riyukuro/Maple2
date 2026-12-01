@@ -6,6 +6,8 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
@@ -19,6 +21,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -417,6 +420,65 @@ public class NpcDataRulesTests : TriggerTestBase {
             if ((after == FullHealth) != has) failures.Add($"{row.Id} health {after} of {FullHealth}");
         }
         TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with always_full_hp");
+        Assert.That(tagged, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    private const int DebuffId = 90000101, BuffId = 90000102;
+
+    // The test field's effect data: a debuff and a buff, both 10 s.
+    private void UseDebuffData() {
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        object cache = typeof(SkillMetadataStorage).GetField("EffectCache", Any)!.GetValue(skills)!;
+        foreach ((int id, BuffType type) in new[] { (DebuffId, BuffType.Debuff), (BuffId, BuffType.Buff) }) {
+            AdditionalEffectMetadata effect = BuffAttributeTests.Effect(id, DisabledBuffTests.Property with { Type = type, DurationTick = 10000 });
+            cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(id, (short) 1), effect]);
+        }
+        typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, skills);
+    }
+
+    // Whether the npc holds the effect after the caster adds it; it is taken off again.
+    private bool Holds(IActor caster, int id) {
+        npc.Buffs.AddBuff(caster, npc, id, 1, Field.FieldTick, notifyField: false);
+        bool held = npc.Buffs.HasBuff(id);
+        npc.Buffs.Remove(id, caster.ObjectId, broadcast: false);
+        Assert.That(npc.Buffs.HasBuff(id), Is.False, "taken off");
+        return held;
+    }
+
+    // An npc with the immune_debuff tag (the airship Balrog's crimson parts) takes no debuff, from a player or from
+    // itself, and still takes a buff; an npc without the tag takes both.
+    [Test]
+    public void ImmuneDebuff_TakesNoDebuff() {
+        Spawn(KeepWindowNpc());
+        UseDebuffData();
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(Holds(player, DebuffId), Is.True, "a debuff without the tag");
+        Assert.That(Holds(player, BuffId), Is.True, "a buff without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "battle_on_spawn", "keep_battle", "no_die", "immune_debuff"));
+        Assert.That(Holds(player, DebuffId), Is.False, "a debuff from a player");
+        Assert.That(Holds(npc, DebuffId), Is.False, "a debuff from itself");
+        Assert.That(Holds(player, BuffId), Is.True, "a buff");
+    }
+
+    // Every npc row: a player's debuff is held exactly when the row has no immune_debuff tag; a buff always is.
+    [Test]
+    public void ImmuneDebuff_EveryRow_TakesNoDebuff() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        UseDebuffData();
+        FieldPlayer player = SecondPlayer().Session.Player;
+        int tagged = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool has = row.Basic.HasPropertyTag("immune_debuff");
+            if (has) tagged++;
+            if (Holds(player, DebuffId) == has) failures.Add($"{row.Id} debuff held {!has}");
+            if (!Holds(player, BuffId)) failures.Add($"{row.Id} buff not held");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with immune_debuff");
         Assert.That(tagged, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
