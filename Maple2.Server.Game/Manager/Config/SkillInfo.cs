@@ -221,9 +221,10 @@ public class SkillInfo : IByteSerializable {
     public bool HasExtraSkill(int skillId) => extraSkills.ContainsKey(skillId);
 
     // The extra skills written in the book: one the own tree holds as well (after a job change) is written once,
-    // as the tree's; the count is one byte (JobSystem::vfunc_7, guess/jobsystem.cpp:281).
+    // as the tree's; the count is one byte (JobSystem::vfunc_7, guess/jobsystem.cpp:281). A book made without its
+    // constructor (the field entry and FieldAddUser layout tests build one so) has none.
     private IEnumerable<Skill> WrittenExtraSkills(int treeCount) =>
-        extraSkills.Values.Where(skill => !mainOf.ContainsKey(skill.Id)).Take(Math.Max(0, byte.MaxValue - treeCount));
+        (extraSkills?.Values ?? Enumerable.Empty<Skill>()).Where(skill => !mainOf.ContainsKey(skill.Id)).Take(Math.Max(0, byte.MaxValue - treeCount));
 
     // Whether the skill is in any job's skill tree.
     public bool InAnyTree(int skillId) => treeSkills.Contains(skillId);
