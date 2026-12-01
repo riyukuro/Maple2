@@ -308,7 +308,10 @@ public static class DamageCalculator {
         }
 
         damageMultiplier *= attackTypeAmount * resistance * DamageRateFactor(damageRate);
-        attackDamage *= damageMultiplier * AttackDamageFactor(caster is FieldNpc and not FieldPet) + property.Value;
+        // The damage value (not a const one) is a flat amount added to the scaled hit: GMS2 skills of rate 0 carry level
+        // amounts of 239 to 1528 (item skill 92004008). It was multiplied by the caster's weapon attack roll before, so a
+        // player's rate 0 hit of value 239 dealt about 239 x the weapon attack.
+        attackDamage = attackDamage * damageMultiplier * AttackDamageFactor(caster is FieldNpc and not FieldPet) + property.Value;
         attackDamage *= ReductionFactor(target, property.RangeType, property.Element);
         if (physicalHit is bool physical) {
             attackDamage *= DamageTakenFactor(target.Buffs.DamageTakenRate(physical));

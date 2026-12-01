@@ -9,6 +9,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
@@ -177,6 +178,35 @@ public class NpcHitTests : NpcHitFixture {
             Assert.That(RoundTrip($"{{\"AttackType\":{(int) AttackType.None}}}").AttackType, Is.EqualTo(AttackType.None));
             Assert.That(RoundTrip($"{{\"AttackType\":{(int) AttackType.All}}}").AttackType, Is.EqualTo(AttackType.All));
             Assert.That(RoundTrip("{}").AttackType, Is.Null);
+        });
+    }
+
+    // A skill's damage value (not a const one) adds a flat amount to the hit: 239 to 1528 by level on the GMS2 item
+    // skill 92004008, of rate 0. The hit multiplied it by the caster's weapon attack roll instead, so a player's hit of
+    // rate 0 and value 239 dealt the weapon attack x 239.
+    [Test]
+    public void TheDamageValueAddsToTheHit() {
+        FieldNpc npc = Spawn(1);
+        FieldPlayer player = Knight(0, 0);
+        // The test session's stats have no actor, which hits with a bonus attack of 1 as an npc does.
+        typeof(StatsManager).GetField("<Actor>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(player.Stats, player);
+        Assert.That(player.Stats.GetBonusAttack(0, 0), Is.Not.EqualTo((1.0, 1.0)));
+        Set(player.Stats.Values, BasicAttribute.MinWeaponAtk, 1000);
+        Set(player.Stats.Values, BasicAttribute.MaxWeaponAtk, 1000);
+        Set(player.Stats.Values, BasicAttribute.BonusAtk, 0);
+        Set(player.Stats.Values, BasicAttribute.PetBonusAtk, 0);
+        Set(player.Stats.Values, BasicAttribute.PhysicalAtk, 100);
+        Set(player.Stats.Values, BasicAttribute.Accuracy, 1000);
+        Set(npc.Stats.Values, BasicAttribute.Defense, 100);
+        Set(npc.Stats.Values, BasicAttribute.PhysicalRes, 0);
+        Set(npc.Stats.Values, BasicAttribute.Evasion, 0);
+        static DamagePropertyRecord Flat(float rate, long value) => new() {
+            CanCrit = false, AttackType = AttackType.Physical, Rate = rate, Value = value, SuperArmorBreak = true,
+        };
+        (long rated, _) = Hits(player, npc, Flat(1, 0), 20);
+        Assert.Multiple(() => {
+            Assert.That(Hits(player, npc, Flat(0, 239), 20), Is.EqualTo((239L, 239L)));
+            Assert.That(Hits(player, npc, Flat(1, 239), 20), Is.EqualTo((rated + 239, rated + 239)));
         });
     }
 }
