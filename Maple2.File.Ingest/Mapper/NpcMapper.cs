@@ -30,10 +30,13 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         this.language = language;
     }
 
-    // The file parser does not read aiInfo's summonNpcIDs, so it is read from the npc xml here. In the data the
-    // list is the same in every environment of a file (3 of 531 files differ only in the AI path).
-    private Dictionary<int, int[]> SummonNpcIds() {
-        var result = new Dictionary<int, int[]>();
+    // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs and the <combat>
+    // block. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,
+    // 2 only in propertyTags), so the first match is read.
+    public record RawFields(int[]? SummonNpcIds, NpcMetadataCombat? Combat);
+
+    private Dictionary<int, RawFields> ReadRawFields() {
+        var result = new Dictionary<int, RawFields>();
         foreach (PackFileEntry file in xmlReader.Files) {
             if (!file.Name.StartsWith("npc/", StringComparison.OrdinalIgnoreCase)) {
                 continue;
@@ -41,13 +44,37 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             if (!int.TryParse(Path.GetFileNameWithoutExtension(file.Name), out int id) || result.ContainsKey(id)) {
                 continue;
             }
-            int[]? ids = ParseSummonNpcIds(xmlReader.GetString(file));
-            if (ids != null) {
-                result[id] = ids;
-            }
+            result[id] = ParseRawFields(xmlReader.GetString(file));
         }
         return result;
     }
+
+    public static RawFields ParseRawFields(string xml) => new(ParseSummonNpcIds(xml), ParseCombat(xml));
+
+    // <combat combatAbandonTick impossibleCombatAbandonTick ignoreExtendLifeTime canShowHideTarget/>; null without it.
+    public static NpcMetadataCombat? ParseCombat(string xml) {
+        Match match = Regex.Match(xml, "<combat\\b([^>]*)>");
+        if (!match.Success) {
+            return null;
+        }
+        string attributes = match.Groups[1].Value;
+        return new NpcMetadataCombat(
+            AbandonTick: RawInt(attributes, "combatAbandonTick"),
+            ImpossibleAbandonTick: RawInt(attributes, "impossibleCombatAbandonTick"),
+            IgnoreExtendLifeTime: RawBool(attributes, "ignoreExtendLifeTime"),
+            CanShowHideTarget: RawBool(attributes, "canShowHideTarget"));
+    }
+
+    private static string? RawAttribute(string attributes, string name) {
+        Match match = Regex.Match(attributes, "\\b" + name + "=\"([^\"]*)\"");
+        return match.Success ? match.Groups[1].Value.Trim() : null;
+    }
+
+    private static int RawInt(string attributes, string name) =>
+        int.TryParse(RawAttribute(attributes, name), out int value) ? value : 0;
+
+    private static bool RawBool(string attributes, string name) =>
+        RawAttribute(attributes, name) is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
     public static int[]? ParseSummonNpcIds(string xml) {
         Match match = Regex.Match(xml, "<aiInfo\\b[^>]*\\bsummonNpcIDs=\"([^\"]*)\"");
@@ -61,7 +88,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     }
 
     protected override IEnumerable<NpcMetadata> Map() {
-        Dictionary<int, int[]> summonNpcIds = SummonNpcIds();
+        Dictionary<int, RawFields> rawFields = ReadRawFields();
         // The NPCs the played client has NPC data for (PlayedClientNpcs); null without a played client or when its
         // pack has no NPC data, and then no NPC is marked.
         HashSet<int>? known = null;
@@ -85,7 +112,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 if (notInPlayedClient) notInPlayed++;
                 else inPlayed++;
             }
-            NpcMetadata metadata = Build(id, name, data, notInPlayedClient, summonNpcIds.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
+            NpcMetadata metadata = Build(id, name, data, notInPlayedClient, rawFields.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
             NpcMetadataById[id] = metadata;
             yield return metadata;
         }
@@ -98,7 +125,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             foreach ((int id, XmlElement environment) in PlayedOnlyEnvironments(packIds)) {
                 NpcData data = PlayedNpcData.Read(environment);
                 NpcMetadata metadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, false,
-                    ParseSummonNpcIds(environment.OuterXml), playedStats.GetValueOrDefault(id));
+                    ParseRawFields(environment.OuterXml), playedStats.GetValueOrDefault(id));
                 NpcMetadataById[id] = metadata;
                 playedOnly++;
                 yield return metadata;
@@ -136,7 +163,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         return result.Select(entry => (entry.Key, entry.Value));
     }
 
-    private static NpcMetadata Build(int id, string name, NpcData data, bool notInPlayedClient, int[]? summonNpcIds, Stat? playedStat) {
+    private static NpcMetadata Build(int id, string name, NpcData data, bool notInPlayedClient, RawFields? raw, Stat? playedStat) {
         Debug.Assert(data.collision.shape == "box" || string.IsNullOrWhiteSpace(data.collision.shape));
 
         var metadata = new NpcMetadata(Id: id,
@@ -206,7 +233,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 Difficulty: data.basic.difficulty,
                 CustomExp: data.exp.customExp,
                 PropertyTags: data.basic.propertyTags,
-                SummonNpcIds: summonNpcIds,
+                SummonNpcIds: raw?.SummonNpcIds,
                 StringId: string.IsNullOrEmpty(data.basic.stringID) ? null : data.basic.stringID,
                 NotInPlayedClient: notInPlayedClient,
                 RaceStrings: data.basic.raceString),
@@ -252,7 +279,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 data.lookattarget.lookAtMyPCWhenTalking == 1,
                 data.lookattarget.useTalkMotion == 1),
             Interact: NpcInteractRules.Parse(data.interact?.interactFunction, data.interact?.interactCastingTime ?? 0,
-                data.interact?.interactCoolTime ?? 0)
+                data.interact?.interactCoolTime ?? 0),
+            Combat: raw?.Combat
         );
         return metadata;
     }

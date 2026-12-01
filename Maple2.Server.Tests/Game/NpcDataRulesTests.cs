@@ -12,6 +12,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 
@@ -165,5 +166,114 @@ public class NpcDataRulesTests : TriggerTestBase {
         TestContext.Out.WriteLine($"{all.Count} rows: {checkedUp} with a higher keep window, {checkedDown} with a lower one");
         Assert.That(checkedUp, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    // The assassin's Dark Sight keep effect (10800051): Motion hide, so FieldManager.IsHidden holds for its holder.
+    private const int DarkSight = 10800051;
+
+    private static void SetHidden(IActor holder, bool hidden) {
+        var held = (ConcurrentDictionary<int, List<Buff>>) typeof(BuffManager).GetField("buffs", Any)!.GetValue(holder.Buffs)!;
+        if (!hidden) {
+            held.TryRemove(DarkSight, out _);
+            return;
+        }
+        Buff buff = DisabledBuffTests.Held(DisabledBuffTests.Effect(DarkSight, property: DisabledBuffTests.Property with { Hide = true }), true);
+        typeof(Buff).GetField("<Caster>k__BackingField", Any)!.SetValue(buff, holder);
+        typeof(Buff).GetField("<Owner>k__BackingField", Any)!.SetValue(buff, holder);
+        held[DarkSight] = [buff];
+    }
+
+    private static NpcMetadata SeesHidden(NpcMetadata metadata, bool sees) =>
+        metadata with { Combat = new NpcMetadataCombat(0, 0, false, sees) };
+
+    // Whether the npc, without a target, takes the player standing in front of it within its sight.
+    private bool Takes(FieldPlayer player, float ahead) {
+        npc.BattleState.ForceTarget(null!);
+        player.Position = npc.Position + new Vector3(ahead, 0, 0);
+        Tick(600);
+        return npc.BattleState.Target == player;
+    }
+
+    // Whether the npc keeps the player it has as a target, standing in front of it.
+    private bool Keeps(FieldPlayer player, float ahead) {
+        player.Position = npc.Position + new Vector3(ahead, 0, 0);
+        npc.BattleState.ForceTarget(player);
+        Tick();
+        return npc.BattleState.Target == player;
+    }
+
+    // A player hidden by a buff (Dark Sight) is neither taken nor kept by an npc, unless its <combat> canShowHideTarget
+    // is set (the server data's bosses that see through stealth); a GM made invisible to npcs stays unseen by all.
+    [Test]
+    public void HiddenPlayer_OnlyAnNpcThatSeesHiddenTargetsIt() {
+        Spawn(SeesHidden(KeepWindowNpc(), false));
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(Takes(player, 200), Is.True, "seen");
+
+        SetHidden(player, true);
+        Assert.That(Takes(player, 200), Is.False, "hidden, taken");
+        Assert.That(Keeps(player, 200), Is.False, "hidden, kept");
+
+        UseRow(SeesHidden(KeepWindowNpc(), true));
+        Assert.That(Takes(player, 200), Is.True, "hidden, taken by an npc that sees hidden");
+        Assert.That(Keeps(player, 200), Is.True, "hidden, kept by an npc that sees hidden");
+
+        SetHidden(player, false);
+        player.InvisibleFromNpc = true;
+        Assert.That(Takes(player, 200), Is.False, "invisible to npcs");
+    }
+
+    // Every npc row that takes a player in front of it: once the player is hidden, the row takes and keeps it exactly
+    // when its <combat> canShowHideTarget is set.
+    [Test]
+    public void HiddenPlayer_EveryRow_FollowsCanShowHideTarget() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        int fighters = 0, seeing = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            float ahead = Math.Min(200, row.Distance.Sight / 2);
+            SetHidden(player, false);
+            if (ahead < 10 || !Takes(player, ahead)) {
+                continue;
+            }
+            fighters++;
+            bool sees = row.Combat?.CanShowHideTarget == true;
+            if (sees) seeing++;
+            SetHidden(player, true);
+            if (Takes(player, ahead) != sees) failures.Add($"{row.Id} takes {!sees}");
+            if (Keeps(player, ahead) != sees) failures.Add($"{row.Id} keeps {!sees}");
+        }
+        SetHidden(player, false);
+        TestContext.Out.WriteLine($"{all.Count} rows: {fighters} take a player, {seeing} of them see hidden ones, " +
+            $"{all.Count(row => row.Combat?.CanShowHideTarget == true)} rows with canShowHideTarget");
+        Assert.That(seeing, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    // The ingest reads the <combat> block the file parser skips.
+    [Test]
+    public void Ingest_ReadsTheCombatBlock() {
+        NpcMetadataCombat? combat = NpcMapper.ParseCombat("<npc><environment><combat combatAbandonTick=\"999999\" " +
+            "impossibleCombatAbandonTick=\"999999\" ignoreExtendLifeTime=\"true\" canShowHideTarget=\"1\" /></environment></npc>");
+        Assert.That(combat, Is.EqualTo(new NpcMetadataCombat(999999, 999999, true, true)));
+        Assert.That(NpcMapper.ParseCombat("<npc><combat combatAbandonTick=\"0\" impossibleCombatAbandonTick=\"0\" " +
+            "ignoreExtendLifeTime=\"false\" canShowHideTarget=\"false\" /></npc>"), Is.EqualTo(new NpcMetadataCombat(0, 0, false, false)));
+        Assert.That(NpcMapper.ParseCombat("<npc><basic /></npc>"), Is.Null);
+    }
+
+    // Every row's combat block as the data has it: present on every pack row, and canShowHideTarget on the rows the
+    // data sets it on (39 in the server data).
+    [Test]
+    public void Combat_EveryRow_IsRead() {
+        List<NpcMetadata> all = Rows();
+        Assert.That(all.Count(row => row.Combat?.CanShowHideTarget == true), Is.GreaterThan(0));
+        Assert.That(all.Count(row => row.Combat == null), Is.LessThan(all.Count / 10));
+        TestContext.Out.WriteLine($"{all.Count} rows: {all.Count(row => row.Combat == null)} without a combat block, " +
+            $"{all.Count(row => row.Combat?.CanShowHideTarget == true)} canShowHideTarget, " +
+            $"{all.Count(row => row.Combat?.IgnoreExtendLifeTime == true)} ignoreExtendLifeTime, " +
+            $"{all.Count(row => row.Combat?.AbandonTick > 0)} with an abandon tick");
     }
 }

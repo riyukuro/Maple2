@@ -18,7 +18,8 @@ public record NpcMetadata(
     NpcMetadataDead Dead,
     NpcMetadataCorpse? Corpse,
     NpcMetadataLookAtTarget LookAtTarget,
-    NpcMetadataInteract? Interact = null) : ISearchResult;
+    NpcMetadataInteract? Interact = null,
+    NpcMetadataCombat? Combat = null) : ISearchResult;
 
 public record NpcMetadataModel(
     string Name,
@@ -142,6 +143,15 @@ public record NpcMetadataInteract(
     short SkillLevel,
     int CastingTime,
     int CoolTime);
+
+// The npc's <combat> block (server data; the client does not read it). The abandon ticks and ignoreExtendLifeTime
+// are kept as data: the server has no combat abandon or lifetime extend rule they would change (every row that sets
+// an abandon tick sets 999999, never). CanShowHideTarget: the npc takes and keeps a player hidden by a buff.
+public record NpcMetadataCombat(
+    int AbandonTick,
+    int ImpossibleAbandonTick,
+    bool IgnoreExtendLifeTime,
+    bool CanShowHideTarget);
 
 public record NpcMetadataLookAtTarget(
     string TargetDummy,

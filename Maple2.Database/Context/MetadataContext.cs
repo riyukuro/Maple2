@@ -128,6 +128,7 @@ public sealed class MetadataContext(DbContextOptions options) : DbContext(option
         builder.Property(npc => npc.Corpse).HasJsonConversion();
         builder.Property(npc => npc.LookAtTarget).HasJsonConversion();
         builder.Property(npc => npc.Interact).HasJsonConversion();
+        builder.Property(npc => npc.Combat).HasJsonConversion();
     }
 
     private static void ConfigureMapMetadata(EntityTypeBuilder<MapMetadata> builder) {

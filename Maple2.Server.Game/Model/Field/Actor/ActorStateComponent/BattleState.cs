@@ -298,6 +298,12 @@ public class BattleState {
     // A far search's best distance before any match: below every distance, and not the -1 that means no search.
     private const float FarthestUnset = float.MinValue;
 
+    // A player the npc does not see: one a GM made invisible to npcs, or one hidden by a buff (Motion hide, the
+    // assassin's Dark Sight 10800051; FieldManager.IsHidden) unless the npc's <combat> canShowHideTarget is set
+    // (39 rows, mostly bosses). Such a player is neither taken nor kept as a target.
+    private bool HiddenFrom(FieldPlayer player) =>
+        player.InvisibleFromNpc || (actor.Value.Metadata.Combat?.CanShowHideTarget != true && FieldManager.IsHidden(player));
+
     // The target died or left the field.
     private bool TargetGone() {
         if (actor.Field.Players.TryGetValue(TargetId, out FieldPlayer? targetPlayer)) {
@@ -317,7 +323,7 @@ public class BattleState {
         IActor? target = null;
 
         if (actor.Field.Players.TryGetValue(TargetId, out FieldPlayer? targetPlayer)) {
-            if (!NpcTargetRules.CanTarget(targetPlayer.IsDead, targetPlayer.InvisibleFromNpc)) {
+            if (!NpcTargetRules.CanTarget(targetPlayer.IsDead, HiddenFrom(targetPlayer))) {
                 return false;
             }
             target = targetPlayer;
@@ -372,7 +378,7 @@ public class BattleState {
     // the players in the field the npc can target (a summoned pet's damage is its owner's). Null when nobody holds the rank.
     private FieldPlayer? RankedTarget() {
         IEnumerable<(int ObjectId, long Damage)> dealers = actor.CreditedDamage().Where(dealer =>
-            actor.Field.Players.TryGetValue(dealer.ObjectId, out FieldPlayer? player) && NpcTargetRules.CanTarget(player.IsDead, player.InvisibleFromNpc));
+            actor.Field.Players.TryGetValue(dealer.ObjectId, out FieldPlayer? player) && NpcTargetRules.CanTarget(player.IsDead, HiddenFrom(player)));
         int objectId = NpcTargetRules.RankedDealer(dealers, TargetNode?.Rank ?? 1);
         return actor.Field.Players.GetValueOrDefault(objectId);
     }
@@ -418,7 +424,7 @@ public class BattleState {
         // player) as the target to trace and run from. A summoned pet follows its owner instead (FieldPet).
         if (friendlyType == 0 && actor is not FieldPet { OwnerId: not 0 }) {
             foreach (FieldPlayer player in actor.Field.Players.Values) {
-                if (!NpcTargetRules.CanTarget(player.IsDead, player.InvisibleFromNpc)) {
+                if (!NpcTargetRules.CanTarget(player.IsDead, HiddenFrom(player))) {
                     continue;
                 }
                 if (ShouldTargetActor(player, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates)) {
