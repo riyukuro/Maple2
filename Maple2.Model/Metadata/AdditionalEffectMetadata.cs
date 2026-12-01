@@ -72,7 +72,12 @@ public record AdditionalEffectMetadataProperty(
     string? KeepEffect = null,
     // BasicProperty skillSetID (the played client's <Basic skillSetID> where it has the level): the skill set the holder's
     // client holds while it has the effect (AdditionalCliList::Add and Remove, additionalcli_2.cpp:208-264), 0 for none.
-    int SkillSetId = 0);
+    int SkillSetId = 0,
+    // BasicProperty itemSlotDisable: the equip slot whose item the holder's skills cannot use (0 none). The client sums the
+    // enabled buffs that are not suspended (AdditionalCliList::FUN_140972a00, additionalcli_2.cpp:1105) and its cast check
+    // skips a weapon row that needs the right hand while slot 5 is disabled, or the left hand while slot 4 is
+    // (skillslot.cpp:3285-3293; SkillCastRules.WeaponRefuses).
+    int ItemSlotDisable = 0);
 
 // BasicProperty attackPossibleSkillIDs, attackPossibleDotEffectIDs and attackPossibleEffectID (additionalactionadditional.cpp:1080):
 // the skills and the damage over time effects that still hit the holder, and an effect whose holders hit it with anything.

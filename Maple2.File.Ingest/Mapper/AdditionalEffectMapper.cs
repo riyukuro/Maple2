@@ -431,7 +431,9 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 ConfusionMove: data.MotionProperty.confusionMove,
                 NoFly: data.MotionProperty.noFly,
                 KeepEffect: KeepEffect(id, data.BasicProperty.level),
-                SkillSetId: SkillSetId(id, data.BasicProperty.level)),
+                SkillSetId: SkillSetId(id, data.BasicProperty.level),
+                // The parser reads a list; the client one unsigned (additionalactionadditional.cpp:1086), and no row holds more than one.
+                ItemSlotDisable: data.BasicProperty.itemSlotDisable is { Length: > 0 } slots ? slots[0] : 0),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),

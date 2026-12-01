@@ -70,7 +70,7 @@ public static class PlayedAdditionalRows {
                 property.IntervalTick, property.DelayTick, property.MaxCount, property.UseInGameTime, property.KeepOnDeath, property.RemoveOnLogout,
                 property.RemoveOnLeaveField, property.RemoveOnPvpZone, property.KeepOnEnterPvpZone, property.CasterIndividualBuff, property.CooldownTime,
                 property.KeepCondition, property.ResetCondition, property.DotCondition, property.ClearOnDistanceFromCaster, property.DisableRevivalHere,
-                property.IgnoreReduceTime, property.ClearCooldownOnPvpZone, property.ForceApplyTarget,
+                property.IgnoreReduceTime, property.ClearCooldownOnPvpZone, property.ForceApplyTarget, property.ItemSlotDisable,
             }),
             ["Motion"] = Json(new object?[] { property.ImmuneBreak, property.Stun, property.SkillUseDisableIds, property.SuperArmor, property.SuperArmorApplyField, property.ClearConditions, property.ConfusionMove, property.NoFly }),
             ["Exp"] = Json(property.Exp),
@@ -368,6 +368,7 @@ public static class PlayedAdditionalRows {
                 IgnoreReduceTime = client.IgnoreReduceTime,
                 ClearCooldownOnPvpZone = client.ClearCooldownOnPvpZone,
                 ForceApplyTarget = client.ForceApplyTarget,
+                ItemSlotDisable = client.ItemSlotDisable,
             };
         }
         if (taken.Contains("Motion")) {

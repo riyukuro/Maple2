@@ -434,9 +434,12 @@ public static class SkillCastRules {
     // those rows fits the weapons held: each hand of the row is 0 (any) or the subtype held in that hand, and
     // the client sends no cast otherwise (CSkillSystem cast check 0x14176a8c0, answer 0x1c). A left hand that
     // holds the right hand's item (a two-handed weapon) counts as empty.
-    public static bool WeaponRefuses(IReadOnlyCollection<(int LeftHand, int RightHand)> weapons, int heldLeft, int heldRight) {
+    // A row that needs the right hand does not fit while a buff disables the right hand's slot (5), nor one that needs
+    // the left hand while the left hand's (4) is (IsItemSlotDisabled, skillslot.cpp:3285-3293).
+    public static bool WeaponRefuses(IReadOnlyCollection<(int LeftHand, int RightHand)> weapons, int heldLeft, int heldRight, int disabledSlot = 0) {
         return weapons.Count > 0 && !weapons.Any(weapon =>
-            (weapon.RightHand == 0 || weapon.RightHand == heldRight) && (weapon.LeftHand == 0 || weapon.LeftHand == heldLeft));
+            (weapon.RightHand == 0 || weapon.RightHand == heldRight) && (weapon.LeftHand == 0 || weapon.LeftHand == heldLeft)
+            && !(weapon.RightHand != 0 && disabledSlot == (int) EquipSlot.RH) && !(weapon.LeftHand != 0 && disabledSlot == (int) EquipSlot.LH));
     }
 
     // The same check on the weapon action the client holds (PC::UpdateWeaponAction, pc.cpp:2839): each hand is
@@ -444,11 +447,11 @@ public static class SkillCastRules {
     // hand holds the right hand's item; the left hand is dropped when the weapon action table does not allow it
     // with the right hand; and the action is the table's row of exactly those hands. With no such row the client
     // holds no action, and a skill with weapon rows is not cast at all (cast check 0x14176a8c0, answer 0x1c).
-    public static bool WeaponRefuses(IReadOnlyCollection<(int LeftHand, int RightHand)> weapons, WeaponActionTable.Action? held) {
+    public static bool WeaponRefuses(IReadOnlyCollection<(int LeftHand, int RightHand)> weapons, WeaponActionTable.Action? held, int disabledSlot = 0) {
         if (weapons.Count == 0) {
             return false;
         }
-        return held == null || WeaponRefuses(weapons, held.LeftHand, held.RightHand);
+        return held == null || WeaponRefuses(weapons, held.LeftHand, held.RightHand, disabledSlot);
     }
 
     // The subtypes PC::UpdateWeaponAction gives the two hands before the table is asked: an item the character

@@ -23,7 +23,8 @@ public class SkillRuleDataTests {
     private sealed record Data(
         List<(int Id, SkillData Data)> Skills,
         List<(int Id, AdditionalEffectData Data)> Effects,
-        Dictionary<int, StoredSkillMetadata> Mapped);
+        Dictionary<int, StoredSkillMetadata> Mapped,
+        Dictionary<(int Id, short Level), AdditionalEffectMetadata> MappedEffects);
 
     private static Data? data;
 
@@ -57,7 +58,10 @@ public class SkillRuleDataTests {
                 .SelectMany(effect => effect.Item2.Select(level => (effect.Item1, level))).ToList();
             var mapper = new SkillMapper(reader, "en", played);
             mapper.Process();
-            data = new Data(skills, effects, mapper.Results.ToDictionary(skill => skill.Id));
+            var effectMapper = new AdditionalEffectMapper(reader, played);
+            effectMapper.Process();
+            data = new Data(skills, effects, mapper.Results.ToDictionary(skill => skill.Id),
+                effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)));
         } finally {
             FeatureLocaleFilter.Features = features;
         }
@@ -188,6 +192,28 @@ public class SkillRuleDataTests {
         Assert.That(values.Keys, Does.Contain(0).And.Contain(1));
         List<string> failures = Mismatches(attack => attack.releaseObjectWeaponOnHit == 0, attack => attack.KeepObjectWeaponOnHit, out int rows);
         Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
+    }
+
+    // BasicProperty itemSlotDisable (additionalactionadditional.cpp:1086; SkillCastRulesTests): every effect level keeps
+    // its slot, so the cast check skips the hands the client skips (skillslot.cpp:3285-3293).
+    [Test]
+    public void EveryItemSlotDisableRow_IsStored() {
+        var flagged = data!.Effects.Where(effect => effect.Data.BasicProperty.itemSlotDisable is { Length: > 0 }).ToList();
+        TestContext.Out.WriteLine("effect levels with itemSlotDisable: " + string.Join(", ", flagged.Select(effect =>
+            $"{effect.Id} level {effect.Data.BasicProperty.level} slot {string.Join("/", effect.Data.BasicProperty.itemSlotDisable)}")));
+        Assert.That(flagged, Is.Not.Empty);
+        Assert.That(flagged.Where(effect => effect.Data.BasicProperty.itemSlotDisable.Length > 1).Select(effect => effect.Id), Is.Empty, "more than one slot");
+        var failures = new List<string>();
+        foreach ((int id, AdditionalEffectData effect) in data.Effects) {
+            if (!data.MappedEffects.TryGetValue((id, effect.BasicProperty.level), out AdditionalEffectMetadata? stored)) {
+                continue;
+            }
+            int slot = effect.BasicProperty.itemSlotDisable is { Length: > 0 } slots ? slots[0] : 0;
+            if (stored.Property.ItemSlotDisable != slot) {
+                failures.Add($"{id} level {effect.BasicProperty.level}: stored {stored.Property.ItemSlotDisable}, the pack's {slot}");
+            }
+        }
+        Assert.That(failures, Is.Empty);
     }
 
     // arrowProperty rayPhysxTest (skillattackdata.cpp:99-121; SkillAttackHitTests): every attack row keeps it, so the server

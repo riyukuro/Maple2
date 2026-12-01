@@ -8,6 +8,7 @@ using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Util;
 
@@ -249,6 +250,38 @@ public class SkillCastRulesTests {
         Assert.That(SkillCastRules.WeaponRefuses(bowOrKnifeDagger, 0, 0), Is.True);
         Assert.That(SkillCastRules.WeaponRefuses([(41, 0)], 41, 0), Is.False);
         Assert.That(SkillCastRules.WeaponRefuses([(41, 0)], 0, 30), Is.True);
+    }
+
+    // A buff that disables the right hand's slot (5) keeps the rows that need a right hand weapon from fitting, the left
+    // hand's (4) those that need a left hand one (skillslot.cpp:3285-3293); another row still fits. The data's one such
+    // buff, 90051242 (20 s, cleared on entering a PvP zone), disables slot 3 (the face decal): no row changes.
+    [Test]
+    public void ADisabledHandSlotKeepsTheRowsThatNeedThatHandFromFitting() {
+        (int, int)[] anyMace = [(0, 30)];
+        (int, int)[] maceOrShield = [(0, 30), (41, 0)];
+        Assert.Multiple(() => {
+            Assert.That(SkillCastRules.WeaponRefuses(anyMace, 41, 30, 0), Is.False);
+            Assert.That(SkillCastRules.WeaponRefuses(anyMace, 41, 30, 3), Is.False);
+            Assert.That(SkillCastRules.WeaponRefuses(anyMace, 41, 30, 4), Is.False);
+            Assert.That(SkillCastRules.WeaponRefuses(anyMace, 41, 30, 5), Is.True);
+            Assert.That(SkillCastRules.WeaponRefuses([(41, 0)], 41, 30, 4), Is.True);
+            Assert.That(SkillCastRules.WeaponRefuses([(41, 0)], 41, 30, 5), Is.False);
+            Assert.That(SkillCastRules.WeaponRefuses(maceOrShield, 41, 30, 5), Is.False);
+            Assert.That(SkillCastRules.WeaponRefuses(maceOrShield, 0, 30, 5), Is.True);
+            Assert.That(SkillCastRules.WeaponRefuses([(0, 0)], 41, 30, 5), Is.False);
+        });
+    }
+
+    // The slot of the enabled buffs held that are not suspended; a buff without one leaves it.
+    [Test]
+    public void TheDisabledSlotIsAnEnabledBuffs() {
+        AdditionalEffectMetadata Slot(int id, int slot) => DisabledBuffTests.Effect(id, property: DisabledBuffTests.Property with { ItemSlotDisable = slot });
+        Assert.Multiple(() => {
+            Assert.That(BuffManager.ItemSlotDisable([DisabledBuffTests.Held(Slot(1, 5), true), DisabledBuffTests.Held(Slot(2, 0), true)]), Is.EqualTo(5));
+            Assert.That(BuffManager.ItemSlotDisable([DisabledBuffTests.Held(Slot(1, 5), false)]), Is.EqualTo(0));
+            Assert.That(BuffManager.ItemSlotDisable([DisabledBuffTests.Held(Slot(1, 4), true, suspended: true)]), Is.EqualTo(0));
+            Assert.That(BuffManager.ItemSlotDisable([]), Is.EqualTo(0));
+        });
     }
 
     // Rows of the client's table/weaponaction.xml.

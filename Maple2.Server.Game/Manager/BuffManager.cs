@@ -526,6 +526,20 @@ public class BuffManager : IUpdatable {
 
     public int ForceApplyTarget() => ForceApplyTarget(EnumerateBuffs());
 
+    // The equip slot an enabled buff held disables (AdditionalCliList::FUN_140972a00, additionalcli_2.cpp:1105): the client
+    // keeps one, the last buff with a slot it sums; 0 for none.
+    public static int ItemSlotDisable(IEnumerable<Buff> held) {
+        int slot = 0;
+        foreach (Buff buff in held) {
+            if (buff.Counted && buff.Metadata.Property.ItemSlotDisable != 0) {
+                slot = buff.Metadata.Property.ItemSlotDisable;
+            }
+        }
+        return slot;
+    }
+
+    public int ItemSlotDisable() => ItemSlotDisable(EnumerateBuffs());
+
     // Whether the held level plays a keep effect that the next level lacks or names otherwise: the client never ends or restarts it on an update.
     public static bool ChangesKeepEffect(AdditionalEffectMetadata held, AdditionalEffectMetadata next) {
         return !string.IsNullOrEmpty(held.Property.KeepEffect) && held.Property.KeepEffect != next.Property.KeepEffect;
