@@ -908,8 +908,11 @@ public class DungeonManager {
         // reward window shows its rank panel only for a run whose missions have a maximum score
         // (UIDungeonRewardDialog::OnLoadComplete, uidungeonrewarddialog.cpp:333), and retail evidence sends -1 for
         // every clear of such a room (normal rooms 20005001, 21002001, 25004001 and others). The rank conditions
-        // name mission rooms only, so they are not counted for it.
-        if (UserRecord.Missions.Count == 0) {
+        // name mission rooms only, so they are not counted for it. A season rank room, or a room with a season rank
+        // reward, still takes its score: its season week is kept (and an ended week mailed) at the clear.
+        bool seasonRankRoom = DungeonScoreRules.IsSeasonRankRoom(Metadata.GroupType, Metadata.Limit.MinLevel,
+            session.ServerTableMetadata.ConstantsTable.DungeonSeasonRankMinLevel);
+        if (UserRecord.Missions.Count == 0 && !seasonRankRoom && Metadata.Reward.SeasonRankRewardId == 0) {
             UserRecord.HighestScore = record.LifetimeRecord;
             return;
         }
@@ -923,8 +926,6 @@ public class DungeonManager {
         DungeonMissionRank rank = DungeonScoreRules.Rank(rankTable.Scores, score);
         session.ConditionUpdate(ConditionType.dungeon_rank, targetLong: (long) rank, codeLong: Metadata.Id);
 
-        bool seasonRankRoom = DungeonScoreRules.IsSeasonRankRoom(Metadata.GroupType, Metadata.Limit.MinLevel,
-            session.ServerTableMetadata.ConstantsTable.DungeonSeasonRankMinLevel);
         DateTime clearTime = clearTimeStamp.FromEpochSeconds();
         DungeonSeasonTable.Entry? season = seasonRankRoom || Metadata.Reward.SeasonRankRewardId != 0
             ? session.TableMetadata.DungeonSeasonTable.Current(clearTime) : null;
