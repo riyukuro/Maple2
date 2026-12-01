@@ -20,7 +20,7 @@ namespace Maple2.Server.Tests.Game;
 
 // A field with one npc of the given attacks and the test player as its target: the harness of the npc hit tests.
 public abstract class NpcHitFixture : TriggerTestBase {
-    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    protected const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int NpcId = 21000041;
 
     private static NpcMetadata Npc(long pap, long map) {
@@ -187,19 +187,7 @@ public class NpcHitTests : NpcHitFixture {
     [Test]
     public void TheDamageValueAddsToTheHit() {
         FieldNpc npc = Spawn(1);
-        FieldPlayer player = Knight(0, 0);
-        // The test session's stats have no actor, which hits with a bonus attack of 1 as an npc does.
-        typeof(StatsManager).GetField("<Actor>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(player.Stats, player);
-        Assert.That(player.Stats.GetBonusAttack(0, 0), Is.Not.EqualTo((1.0, 1.0)));
-        Set(player.Stats.Values, BasicAttribute.MinWeaponAtk, 1000);
-        Set(player.Stats.Values, BasicAttribute.MaxWeaponAtk, 1000);
-        Set(player.Stats.Values, BasicAttribute.BonusAtk, 0);
-        Set(player.Stats.Values, BasicAttribute.PetBonusAtk, 0);
-        Set(player.Stats.Values, BasicAttribute.PhysicalAtk, 100);
-        Set(player.Stats.Values, BasicAttribute.Accuracy, 1000);
-        Set(npc.Stats.Values, BasicAttribute.Defense, 100);
-        Set(npc.Stats.Values, BasicAttribute.PhysicalRes, 0);
-        Set(npc.Stats.Values, BasicAttribute.Evasion, 0);
+        FieldPlayer player = Striker(npc);
         static DamagePropertyRecord Flat(float rate, long value) => new() {
             CanCrit = false, AttackType = AttackType.Physical, Rate = rate, Value = value, SuperArmorBreak = true,
         };
@@ -208,5 +196,53 @@ public class NpcHitTests : NpcHitFixture {
             Assert.That(Hits(player, npc, Flat(0, 239), 20), Is.EqualTo((239L, 239L)));
             Assert.That(Hits(player, npc, Flat(1, 239), 20), Is.EqualTo((rated + 239, rated + 239)));
         });
+    }
+
+    // A player of weapon attack 1000 (no roll between min and max) and physical attack 100 that never misses the npc,
+    // of defense 100 and no resistance.
+    private FieldPlayer Striker(FieldNpc npc) {
+        FieldPlayer player = Knight(0, 0);
+        // The test session's stats have no actor, which hits with a bonus attack of 1 as an npc does.
+        typeof(StatsManager).GetField("<Actor>k__BackingField", Any)!.SetValue(player.Stats, player);
+        Set(player.Stats.Values, BasicAttribute.MinWeaponAtk, 1000);
+        Set(player.Stats.Values, BasicAttribute.MaxWeaponAtk, 1000);
+        Set(player.Stats.Values, BasicAttribute.BonusAtk, 0);
+        Set(player.Stats.Values, BasicAttribute.PetBonusAtk, 0);
+        Set(player.Stats.Values, BasicAttribute.PhysicalAtk, 100);
+        Set(player.Stats.Values, BasicAttribute.Accuracy, 1000);
+        Assert.That(player.Stats.GetBonusAttack(0, 0), Is.EqualTo((1000.0, 1000.0)));
+        Set(npc.Stats.Values, BasicAttribute.Defense, 100);
+        Set(npc.Stats.Values, BasicAttribute.PhysicalRes, 0);
+        Set(npc.Stats.Values, BasicAttribute.Evasion, 0);
+        return player;
+    }
+
+    // An attack speed resistance (resAspR) on the target takes that share of the caster's attack speed, a rate of 100
+    // at the base, off the hit: the PvP zone buffs 90000798 (0.05 to 0.25) and 90000807 (-0.05 to -0.5). It took the
+    // whole attack speed off, so 0.05 at attack speed 100 cut the hit by 500 % and it dealt the least hit, 1.
+    [TestCase(0.05f, 0.95)]
+    [TestCase(-0.5f, 1.5)]
+    public void AnAttackSpeedResistanceTakesItsShareOfTheCastersAttackSpeed(float resistance, double factor) {
+        FieldNpc npc = Spawn(1);
+        FieldPlayer player = Striker(npc);
+        Set(player.Stats.Values, BasicAttribute.AttackSpeed, 100);
+        (long plain, _) = Hits(player, npc, Attack(1), 4);
+        Assert.That(plain, Is.GreaterThan(100));
+
+        AdditionalEffectMetadata effect = DisabledBuffTests.Effect(90000798);
+        effect = effect with {
+            Status = effect.Status with { Resistances = new Dictionary<BasicAttribute, float> { [BasicAttribute.AttackSpeed] = resistance } },
+        };
+        Buff buff = DisabledBuffTests.Held(effect, true);
+        typeof(Buff).GetField("<Caster>k__BackingField", Any)!.SetValue(buff, npc);
+        typeof(Buff).GetField("<Owner>k__BackingField", Any)!.SetValue(buff, npc);
+        var buffs = (ConcurrentDictionary<int, List<Buff>>) typeof(BuffManager).GetField("buffs", Any)!.GetValue(npc.Buffs)!;
+        buffs[effect.Id] = [buff];
+        npc.Buffs.EnabledChanged(buff);
+        Assert.That(npc.Buffs.GetResistance(BasicAttribute.AttackSpeed), Is.EqualTo(resistance));
+
+        (long low, long high) = Hits(player, npc, Attack(1), 4);
+        Assert.That(low, Is.EqualTo(high));
+        Assert.That(low, Is.EqualTo(plain * factor).Within(1));
     }
 }

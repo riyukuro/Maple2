@@ -242,7 +242,10 @@ public static class DamageCalculator {
                 break;
         }
 
-        damageBonus += -target.Buffs.GetResistance(BasicAttribute.AttackSpeed) * caster.Stats.Values[BasicAttribute.AttackSpeed].Total;
+        // An attack speed resistance (resAspR, PvP zone buffs 90000798 at 0.05 to 0.25 and 90000807 at -0.05 to -0.5) takes
+        // that share of the caster's attack speed, a rate of 100 at the base, off the hit. The client never loads resAspR,
+        // so the size is chosen here; the whole attack speed came off before, so 0.05 at 100 cut the hit by 500 %.
+        damageBonus += -target.Buffs.GetResistance(BasicAttribute.AttackSpeed) * caster.Stats.Values[BasicAttribute.AttackSpeed].Total / 100.0;
 
         // Check for crit and get crit damage
         if (property.CanCrit) {
