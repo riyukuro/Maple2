@@ -10,8 +10,8 @@ using Maple2.Tools.VectorMath;
 namespace Maple2.Server.Tests.Game;
 
 // The client keeps a region hit of an attack with rayPhysxTest only when a PhysX ray from the caster to it, flattened
-// to the caster's height, is not blocked (magicdata.cpp:1781-1799). The server logs the hits a map box collider stands
-// in front of (SkillHitRules.SightBlocker). Made-up boxes: the caster stands at the origin on a floor at z 0.
+// to the caster's height, is not blocked (magicdata.cpp:1781-1799). The server refuses the hits a map box collider
+// stands in front of (SkillHitRules.SightBlocker). Made-up boxes: the caster stands at the origin on a floor at z 0.
 public class SightBlockerTests {
     private static readonly FieldEntityId Id = new(0, 0, string.Empty);
 

@@ -4,13 +4,17 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
+using Maple2.Model.Common;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -164,6 +168,42 @@ public class SkillAttackHitTests : TriggerTestBase {
         Cast(Attack());
         Point(npc.ObjectId);
         Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, 999999, npc.ObjectId);
+        Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
+    }
+
+    // A wall between the caster at the origin and the npc 100 ahead (-y), or one behind the caster.
+    private void Wall(bool between) {
+        var bounds = between ? new BoundingBox3(new Vector3(-75, -45, -150), new Vector3(75, -30, 150)) : new BoundingBox3(new Vector3(-75, 30, -150), new Vector3(75, 45, 150));
+        var wall = new FieldBoxColliderEntity(new FieldEntityId(0, 0, string.Empty), 0.5f * (bounds.Min + bounds.Max), Vector3.Zero, 1f, bounds,
+            bounds.Max - bounds.Min, false, false, MapAttribute.grass, 9);
+        var map = new FieldAccelerationStructure();
+        map.AddEntities(new Dictionary<Vector3S, List<FieldEntity>> { [new Vector3S(0, 0, 0)] = [wall] }, new Vector3S(0, 0, 0), new Vector3S(4, 4, 4), [], 0);
+        typeof(FieldManager).GetField("<AccelerationStructure>k__BackingField", Any)!.SetValue(Field, map);
+    }
+
+    private static SkillMetadataArrow RayTest(bool on) =>
+        (SkillMetadataArrow) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataArrow)) with { RayPhysXTest = on };
+
+    // The client keeps a region hit of an attack with rayPhysxTest only when its line of sight from the owner reaches it
+    // (magicdata.cpp:1781-1799): it never sends a hit past a wall, so one that comes pays nothing. Before, it was only
+    // logged and paid.
+    [Test]
+    public void ARegionsHitPastAWall_PaysNothing() {
+        Cast(Attack(RayTest(true)));
+        Wall(between: true);
+        Point(npc.ObjectId);
+        Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
+        Assert.That(Record.Targets, Is.Empty);
+    }
+
+    // A wall behind the caster, or an attack without the ray test, leaves the hit paying.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void ARegionsHitInSightOrWithoutTheRayTest_Pays(bool between, bool rayTest) {
+        Cast(Attack(RayTest(rayTest)));
+        Wall(between);
+        Point(npc.ObjectId);
+        Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
     }
 

@@ -397,7 +397,7 @@ public static class SkillHitRules {
     // and the ray to the point of its shape's circle nearest the owner are both blocked (none when the owner stands in
     // that circle, where a part may be), and as dropped overhead only when its position is straight above or below
     // and it has no circle. That lean is not strict: a part outside the circle, or off the line to the position, may
-    // see past a wall's edge where both rays are blocked, so a hit logged as blocked can still be one the client keeps.
+    // see past a wall's edge where both rays are blocked, so a hit refused as blocked can still be one the client keeps.
     public static SightDrop SightTest(Vector3 owner, Vector3 position, float radius, IReadOnlyCollection<FieldBoxColliderEntity> boxes, out FieldBoxColliderEntity? blocker) {
         blocker = null;
         var away = new Vector2(position.X - owner.X, position.Y - owner.Y);
@@ -604,6 +604,8 @@ public enum HitRefusal {
     Facing, // a region packet's facing far from the cast's and the player's
     Reach, // an arrow packet's point further from the cast than its paths fly
     Outside, // the object stands outside the attack's area (SkillHitRules.RegionArea, ArrowArea)
+    Behind, // a region's hit past a box collider its line of sight stops at (SkillHitRules.SightTest)
+    Overhead, // a region's hit straight above or below its owner, which its line of sight drops (SkillHitRules.SightTest)
 }
 
 // What one cast may still hit. An attack point packet declares attacks by uid; a target packet pays damage for one

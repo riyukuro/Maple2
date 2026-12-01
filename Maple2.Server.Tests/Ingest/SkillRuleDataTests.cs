@@ -189,4 +189,15 @@ public class SkillRuleDataTests {
         List<string> failures = Mismatches(attack => attack.releaseObjectWeaponOnHit == 0, attack => attack.KeepObjectWeaponOnHit, out int rows);
         Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
     }
+
+    // arrowProperty rayPhysxTest (skillattackdata.cpp:99-121; SkillAttackHitTests): every attack row keeps it, so the server
+    // tests a region hit's line of sight wherever the client does (magicdata.cpp:1781-1799).
+    [Test]
+    public void EveryRayPhysxTestRow_IsStored() {
+        var flagged = PackAttacks().Where(row => row.Pack.arrowProperty.rayPhysxTest).ToList();
+        TestContext.Out.WriteLine($"{flagged.Count} attack rows with rayPhysxTest on {flagged.Select(row => row.Id).Distinct().Count()} skills");
+        Assert.That(flagged, Is.Not.Empty);
+        List<string> failures = Mismatches(attack => attack.arrowProperty.rayPhysxTest, attack => attack.Arrow.RayPhysXTest, out int rows);
+        Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
+    }
 }
