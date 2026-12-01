@@ -39,8 +39,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // A region of a skill that fires only when made to (OnlyManualActiveSplash): it never fires on its own, and the
     // caster's attacks that name it (SplashActiveSkillIds) fire it through Invoke.
     public bool ManualOnly { get; }
-    // A region that fires only once something enters it (onlySensingActive): it ends once its fires are spent.
+    // A region that fires only once something enters it (onlySensingActive): it ends once its fires are spent, or
+    // once its life is over, fires left or not.
     private readonly bool sensing;
+    // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
+    // the region does not move.
+    private Prism[][][]? sensingPrisms;
     private readonly int invokeCoolTick;
     private long nextInvokeTick;
     private readonly ILogger logger = Log.ForContext<FieldSkill>();
@@ -197,13 +201,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 NextTick = long.MaxValue;
                 return;
             }
-            foreach (SkillMetadataMotion motion in Value.Data.Motions) {
-                foreach (SkillMetadataAttack attack in motion.Attacks) {
-                    float skillAngle = UseDirection ? Rotation.Z : 0;
-                    Prism[] prisms = Points
-                        .Select(point => attack.GetRegionPrism(point, skillAngle))
-                        .ToArray();
-                    if (Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount).Any()) {
+            sensingPrisms ??= SensingPrisms();
+            SkillMetadataMotion[] motions = Value.Data.Motions;
+            for (int m = 0; m < motions.Length; m++) {
+                SkillMetadataAttack[] attacks = motions[m].Attacks;
+                for (int a = 0; a < attacks.Length; a++) {
+                    SkillMetadataAttack attack = attacks[a];
+                    if (Field.GetTargets(Caster, sensingPrisms[m][a], attack.Range, attack.TargetCount).Any()) {
                         Active = true;
                         // Its fires follow every Interval from the one that found the target.
                         NextTick = tickCount;
@@ -219,6 +223,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         }
 
     activated:
+        // A sensing region's fires end with its life, fires left or not: Mesla Coil 10600262 (30 fires, 15 s) found
+        // at 14 s fires twice more, not 30 times.
+        if (sensing && tickCount > endTick) {
+            FireCount = 0;
+            NextTick = long.MaxValue;
+            return;
+        }
         Fire();
         if (Interval == 0) {
             FireCount = 0;
@@ -251,6 +262,15 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         if (sensing && NextTick == long.MaxValue) {
             endTick = Math.Min(endTick, tickCount);
         }
+    }
+
+    private Prism[][][] SensingPrisms() {
+        float skillAngle = UseDirection ? Rotation.Z : 0;
+        return Value.Data.Motions
+            .Select(motion => motion.Attacks
+                .Select(attack => Points.Select(point => attack.GetRegionPrism(point, skillAngle)).ToArray())
+                .ToArray())
+            .ToArray();
     }
 
     private void Fire() {

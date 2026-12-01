@@ -87,6 +87,33 @@ public class SensingRegionTests {
         Assert.That(region.Enabled, Is.False, "past 15 s");
     }
 
+    // A region of several fires found late in its life fires only until its life ends: Mesla Coil 10600262
+    // (interval 500, fireCount 30, a 15 s life) found at 14 s fires at 14, 14.5 and 15 s and is then gone, not left
+    // firing its other 27 fires for 13.5 s more.
+    [Test]
+    public void ARegionFoundLateFiresOnlyUntilItsLifeEnds() {
+        var test = new TestGameSession();
+        test.Start();
+        FieldManager field = test.Session.Field!;
+        FieldSkill region = Place(test, 0, 500, 30);
+        // Found at 14 s (the look itself needs an attack and a target; Update takes it from here as found).
+        typeof(FieldSkill).GetField("<Active>k__BackingField", Any)!.SetValue(region, true);
+        typeof(FieldSkill).GetProperty(nameof(FieldSkill.NextTick))!.SetValue(region, 15_000L);
+        foreach (long tick in new[] { 15_000L, 15_500, 16_000 }) {
+            SetTick(field, tick);
+            region.Update(tick);
+            Assert.That(region.Enabled, Is.True, $"firing at {tick}");
+        }
+        Assert.That(region.FireCount, Is.EqualTo(27), "three fires taken");
+
+        SetTick(field, 16_500);
+        region.Update(16_500);
+        Assert.Multiple(() => {
+            Assert.That(region.FireCount, Is.EqualTo(0), "no fire past its life");
+            Assert.That(region.Enabled, Is.False, "gone past its 15 s life");
+        });
+    }
+
     // A row without fireCount (-1 from the field) fires once.
     [Test]
     public void ARowWithoutFireCountFiresOnce() {
