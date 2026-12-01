@@ -301,8 +301,13 @@ public class BattleState {
     // A player the npc does not see: one a GM made invisible to npcs, or one hidden by a buff (Motion hide, the
     // assassin's Dark Sight 10800051; FieldManager.IsHidden) unless the npc's <combat> canShowHideTarget is set
     // (39 rows, mostly bosses). Such a player is neither taken nor kept as a target.
+    // An npc with the ignore_pc property tag sees no player at all (the client parses the tag, npcdata.cpp:1341, and
+    // leaves it to the server): it takes and keeps only the npcs it fights, and a player's damage does not rank it.
     private bool HiddenFrom(FieldPlayer player) =>
-        player.InvisibleFromNpc || (actor.Value.Metadata.Combat?.CanShowHideTarget != true && FieldManager.IsHidden(player));
+        player.InvisibleFromNpc || actor.Value.Metadata.Basic.HasPropertyTag(IgnorePcTag)
+        || (actor.Value.Metadata.Combat?.CanShowHideTarget != true && FieldManager.IsHidden(player));
+
+    public const string IgnorePcTag = "ignore_pc";
 
     // The target died or left the field.
     private bool TargetGone() {

@@ -16,6 +16,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
@@ -147,7 +148,8 @@ public class NpcDataRulesTests : TriggerTestBase {
 
         foreach (NpcMetadata row in all) {
             NpcMetadataDistance d = row.Distance;
-            UseRow(row);
+            // The window is the npc's for any target; a row that ignores players is checked with a player all the same.
+            UseRow(Untagged(row, BattleState.IgnorePcTag));
             // The highest point of the keep window the radius allows (a sphere around the npc).
             float up = Math.Min(d.LastSightHeightUp, d.LastSightRadius - 5);
             if (up > d.SightHeightUp + 5) {
@@ -253,6 +255,51 @@ public class NpcDataRulesTests : TriggerTestBase {
         TestContext.Out.WriteLine($"{all.Count} rows: {fighters} take a player, {seeing} of them see hidden ones, " +
             $"{all.Count(row => row.Combat?.CanShowHideTarget == true)} rows with canShowHideTarget");
         Assert.That(seeing, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    private static NpcMetadata Tagged(NpcMetadata metadata, params string[] tags) =>
+        metadata with { Basic = metadata.Basic with { PropertyTags = tags } };
+
+    private static NpcMetadata Untagged(NpcMetadata metadata, string tag) =>
+        metadata with { Basic = metadata.Basic with { PropertyTags = metadata.Basic.PropertyTags?
+            .Where(held => !held.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToArray() } };
+
+    // An npc with the ignore_pc property tag neither takes nor keeps a player in its sight.
+    [Test]
+    public void IgnorePc_NeverTargetsAPlayer() {
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(Takes(player, 200), Is.True, "taken without the tag");
+        Assert.That(Keeps(player, 200), Is.True, "kept without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "keep_battle", BattleState.IgnorePcTag));
+        Assert.That(Takes(player, 200), Is.False, "taken with ignore_pc");
+        Assert.That(Keeps(player, 200), Is.False, "kept with ignore_pc");
+    }
+
+    // Every npc row with the ignore_pc tag: the same row without the tag takes or keeps a player in front of it, the
+    // row as the data has it does neither.
+    [Test]
+    public void IgnorePc_EveryRow_NeverTargetsAPlayer() {
+        List<NpcMetadata> tagged = Rows().Where(row => row.Basic.HasPropertyTag(BattleState.IgnorePcTag)).ToList();
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        int targeting = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in tagged) {
+            float ahead = Math.Clamp(row.Distance.Sight / 2, 10, 200);
+            UseRow(Untagged(row, BattleState.IgnorePcTag));
+            if (!Takes(player, ahead) && !Keeps(player, ahead)) {
+                continue;
+            }
+            targeting++;
+            UseRow(row);
+            if (Takes(player, ahead)) failures.Add($"{row.Id} takes");
+            if (Keeps(player, ahead)) failures.Add($"{row.Id} keeps");
+        }
+        TestContext.Out.WriteLine($"{tagged.Count} rows with ignore_pc, {targeting} of them target a player without it");
+        Assert.That(targeting, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
 
