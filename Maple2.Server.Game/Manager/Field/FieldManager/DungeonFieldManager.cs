@@ -139,58 +139,111 @@ public class DungeonFieldManager : FieldManager {
             DungeonRoomRecord.State = state;
         }
         DungeonRoomRecord.EndTick = FieldTick;
+        // The room's players in any field of the room: those in this field, and those in its lobby or another of its
+        // fields (a member who went back to the lobby, or waits in an earlier stage). The room takes one result, so a
+        // member left out would have a room that ended with no result and no reward. Each one is handled on the thread
+        // of the field it stands in (OnPlayerField). A player who left the room is in no photo and gets no result.
+        Dictionary<long, DungeonFieldManager> fields = RoomFieldsOfPlayers();
+        DungeonFieldManager[] otherFields = fields.Values.Where(field => field != this).Distinct().ToArray();
+        DungeonState result = DungeonRoomRecord.State;
+
         // The run is over: the client stops offering the give-up vote. KMS2 sends this first on a clear.
         Broadcast(DungeonMissionPacket.Stage(1));
+        foreach (DungeonFieldManager other in otherFields) {
+            other.RunOnField(() => other.Broadcast(DungeonMissionPacket.Stage(1)));
+        }
 
-        // The closing photo: the room's players in the field, each with one of its run's records and its rank
-        // (DungeonPhotoRules). A player who left the field is in no photo and gets no result.
+        // The closing photo: the room's players, each with one of its run's records and its rank (DungeonPhotoRules).
         var compiledResults = new Dictionary<long, DungeonUserResult>();
-        IEnumerable<DungeonUserRecord> present = DungeonRoomRecord.UserResults.Values.Where(record => TryGetPlayerById(record.CharacterId, out _));
-        foreach (DungeonUserResult result in DungeonPhotoRules.Entries(present, RankTable(), Random.Shared.Next)) {
-            compiledResults[result.CharacterId] = result;
+        IEnumerable<DungeonUserRecord> present = DungeonRoomRecord.UserResults.Values.Where(record => fields.ContainsKey(record.CharacterId));
+        foreach (DungeonUserResult entry in DungeonPhotoRules.Entries(present, RankTable(), Random.Shared.Next)) {
+            compiledResults[entry.CharacterId] = entry;
         }
 
-        if (showResult && DungeonRoomRules.SendsClosingPhoto(DungeonRoomRecord.State, DungeonRoomRecord.UserResults.Count)) {
-            Broadcast(DungeonRoomPacket.DungeonResult(DungeonRoomRecord.State, compiledResults));
+        if (showResult && DungeonRoomRules.SendsClosingPhoto(result, DungeonRoomRecord.UserResults.Count)) {
+            Broadcast(DungeonRoomPacket.DungeonResult(result, compiledResults));
+            foreach (DungeonFieldManager other in otherFields) {
+                other.RunOnField(() => other.Broadcast(DungeonRoomPacket.DungeonResult(result, compiledResults)));
+            }
         }
 
-        if (DungeonRoomRecord.State == DungeonState.Clear) {
+        if (result == DungeonState.Clear) {
             long clearTimestamp = DateTime.Now.ToEpochSeconds();
             // Each player's veteran state before any reward counts, for the helper reward.
             var veterans = new Dictionary<long, bool>();
             foreach (long characterId in compiledResults.Keys) {
-                if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                if (fields.TryGetValue(characterId, out DungeonFieldManager? field) && field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
                     veterans[characterId] = player.Session.Dungeon.IsVeteran(DungeonId);
                 }
             }
             foreach (long characterId in compiledResults.Keys) {
-                if (!TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                    continue;
-                }
-
-                player.Session.Dungeon.CompleteDungeon(clearTimestamp, DungeonRoomRules.WithOtherRookie(characterId, veterans));
-                player.Session.ConditionUpdate(ConditionType.dungeon_clear,
-                    codeLong: DungeonId);
-                // The room's group type (1 normal or adventure, 2 raid, 3 chaos raid) is the code of dungeon_clear_group.
-                player.Session.ConditionUpdate(ConditionType.dungeon_clear_group,
-                    codeLong: (long) DungeonMetadata.GroupType);
-                // A room the matchmaker made: every member counts the random match bonus.
-                if (DungeonRoomRecord.RandomMatch) {
-                    player.Session.ConditionUpdate(ConditionType.dungeon_random_bonus, codeLong: DungeonId);
-                }
-                if (DungeonRoomRules.WithOtherVeteran(characterId, veterans)) {
-                    player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helpee);
-                }
-
+                OnPlayerField(fields, characterId, player => CompleteRun(player, clearTimestamp, veterans));
             }
-        } else if (DungeonRoomRecord.State == DungeonState.Fail) {
-            foreach (long characterId in DungeonRoomRecord.UserResults.Keys) {
-                if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                    player.Session.Dungeon.FailDungeon();
-                }
+        } else if (result == DungeonState.Fail) {
+            foreach (long characterId in fields.Keys) {
+                OnPlayerField(fields, characterId, player => player.Session.Dungeon.FailDungeon());
             }
         }
         EndPartyRoom();
+    }
+
+    // The clear of one player of the room: its reward and the clear conditions.
+    private void CompleteRun(FieldPlayer player, long clearTimestamp, IReadOnlyDictionary<long, bool> veterans) {
+        long characterId = player.Value.Character.Id;
+        player.Session.Dungeon.CompleteDungeon(clearTimestamp, DungeonRoomRules.WithOtherRookie(characterId, veterans));
+        player.Session.ConditionUpdate(ConditionType.dungeon_clear,
+            codeLong: DungeonId);
+        // The room's group type (1 normal or adventure, 2 raid, 3 chaos raid) is the code of dungeon_clear_group.
+        player.Session.ConditionUpdate(ConditionType.dungeon_clear_group,
+            codeLong: (long) DungeonMetadata.GroupType);
+        // A room the matchmaker made: every member counts the random match bonus.
+        if (DungeonRoomRecord.RandomMatch) {
+            player.Session.ConditionUpdate(ConditionType.dungeon_random_bonus, codeLong: DungeonId);
+        }
+        if (DungeonRoomRules.WithOtherVeteran(characterId, veterans)) {
+            player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helpee);
+        }
+    }
+
+    // The field of the room each player of the room's records stands in: this field first, then the lobby and the
+    // room's other fields.
+    private Dictionary<long, DungeonFieldManager> RoomFieldsOfPlayers() {
+        DungeonFieldManager keeper = Lobby ?? this;
+        var roomFields = new List<DungeonFieldManager> { this };
+        if (keeper != this) {
+            roomFields.Add(keeper);
+        }
+        if (keeper.RoomFields != null) {
+            roomFields.AddRange(keeper.RoomFields.Values.Where(field => field != this && field != keeper));
+        }
+        var fields = new Dictionary<long, DungeonFieldManager>();
+        foreach (long characterId in DungeonRoomRecord.UserResults.Keys) {
+            DungeonFieldManager? field = roomFields.FirstOrDefault(roomField => roomField.TryGetPlayerById(characterId, out _));
+            if (field != null) {
+                fields[characterId] = field;
+            }
+        }
+        return fields;
+    }
+
+    // Runs action for a player of the room on the thread of the field it stands in: at once in this field, queued
+    // in another field of the room. The player's session (inventory, wallet, quests) is changed by its own field's
+    // thread only. A player who left that field before the action runs is skipped.
+    private void OnPlayerField(IReadOnlyDictionary<long, DungeonFieldManager> fields, long characterId, Action<FieldPlayer> action) {
+        if (!fields.TryGetValue(characterId, out DungeonFieldManager? field)) {
+            return;
+        }
+        if (field == this) {
+            if (TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                action(player);
+            }
+            return;
+        }
+        field.RunOnField(() => {
+            if (field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                action(player);
+            }
+        });
     }
 
     /// <summary>
