@@ -34,7 +34,8 @@ public static partial class PlayedClientSkills {
             SkillGroup: Number(kinds, "groupIDs"),
             MaxLevel: maxLevel,
             Emotion: "",
-            MainType: Number(basic, "mainType"));
+            MainType: Number(basic, "mainType"),
+            DisableWater: Number(kinds, "disableWater") != 0);
     }
 
     // The skill's stateAttr (SkillData::Load, skilloverlapcompare.cpp:852-871); the recharge share as Read takes it.

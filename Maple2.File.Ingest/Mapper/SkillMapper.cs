@@ -357,7 +357,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                     Emotion: data.basic.kinds.emotion,
                     SkillGroup: data.basic.kinds.groupIDs.FirstOrDefault(),
                     MaxLevel: levels.Keys.Max(),
-                    MainType: client?.MainType ?? 0),
+                    MainType: client?.MainType ?? 0,
+                    DisableWater: data.basic.kinds.disableWater),
                 State: new SkillMetadataState(
                     InBattle: data.basic.stateAttr.battle == 1,
                     SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,

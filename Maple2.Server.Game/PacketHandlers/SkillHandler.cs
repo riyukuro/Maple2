@@ -133,6 +133,8 @@ public class SkillHandler : FieldPacketHandler {
                 blocking ?? session.Config.GetSkillCooldown(record.SkillId), startTick));
             return;
         }
+        // A cast the client's own check would have refused is taken; with SKILL_GATE_LOG on it is logged.
+        SkillGateWatch.Watch(session.Player, record);
 
         // A held object weapon is let go when a skill that releases it starts, once the cast is taken (StateSkill::vfunc_4, stateskill.cpp:481;
         // releaseObjectWeapon is true unless the skill's data says 0), whichever skill it is.

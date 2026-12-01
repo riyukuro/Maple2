@@ -226,4 +226,35 @@ public class SkillRuleDataTests {
         List<string> failures = Mismatches(attack => attack.arrowProperty.rayPhysxTest, attack => attack.Arrow.RayPhysXTest, out int rows);
         Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
     }
+
+    // kinds disableWater (SkillData::Load, skilloverlapcompare.cpp:848; SkillGateWatchTests): every skill keeps it, so a
+    // cast the client would refuse on water (mypc.cpp:2492) is logged with the gate switch on. A skill whose only basic
+    // is under a feature this parse leaves out (10500065 under JobChange_01) is not compared; its stored value is listed.
+    [Test]
+    public void EveryDisableWaterSkill_IsStored() {
+        var failures = new List<string>();
+        var unread = new List<int>();
+        int rows = 0;
+        foreach (var group in data!.Skills.GroupBy(skill => skill.Id)) {
+            if (!data.Mapped.TryGetValue(group.Key, out StoredSkillMetadata? stored)) {
+                continue;
+            }
+            if (group.All(skill => skill.Data.basic == null)) {
+                unread.Add(group.Key);
+                continue;
+            }
+            rows++;
+            HashSet<bool> values = group.Where(skill => skill.Data.basic != null).Select(skill => skill.Data.basic.kinds.disableWater).ToHashSet();
+            if (!values.Contains(stored.Property.DisableWater)) {
+                failures.Add($"{group.Key}: stored {stored.Property.DisableWater}, the pack's {string.Join("/", values)}");
+            }
+        }
+        List<int> flagged = data.Skills.Where(skill => skill.Data.basic?.kinds.disableWater == true).Select(skill => skill.Id).Distinct().Order().ToList();
+        TestContext.Out.WriteLine($"disableWater skills: {string.Join(", ", flagged)}; stored with it: "
+            + string.Join(", ", data.Mapped.Values.Where(skill => skill.Property.DisableWater).Select(skill => skill.Id).Order())
+            + $"; {unread.Count} stored skills without a basic in this parse, with it: "
+            + string.Join(", ", unread.Where(id => data.Mapped[id].Property.DisableWater)));
+        Assert.That(flagged, Is.Not.Empty);
+        Assert.That(failures, Is.Empty, $"of {rows} stored skills");
+    }
 }

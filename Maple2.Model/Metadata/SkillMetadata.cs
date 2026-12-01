@@ -33,7 +33,6 @@ public record SkillMetadataProperty(
     bool UnrideOnHit,
     bool UnrideOnUse,
     bool ReleaseObjectWeapon,
-    //bool DisableWater, // 10500061,10500065,10500190 (Sharp Eyes)
     //bool HoldAttack, // 10700171,10700252
     int SkillGroup,
     short MaxLevel,
@@ -46,7 +45,10 @@ public record SkillMetadataProperty(
     bool NoPlayerSource = false,
     // The mount skill sets that alone give the skill (PlayerSkillSources.RideOnlySkills): the client casts it only
     // while on a mount with one of them. Null for any other skill, and in metadata ingested before it was added.
-    int[]? RideSkillSets = null);
+    int[]? RideSkillSets = null,
+    // kinds disableWater (SkillData::Load, skilloverlapcompare.cpp:848): the client does not cast the skill on water
+    // (MyPC::FUN_141525580, mypc.cpp:2492). The server only logs a cast that comes there (SkillGateWatch).
+    bool DisableWater = false);
 
 public record SkillMetadataState(
     bool InBattle,
