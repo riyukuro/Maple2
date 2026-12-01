@@ -109,7 +109,9 @@ public class BuffCommand : GameCommand {
             npc.Buffs.AddBuff(session.Player, npc, buffId, (short) level, startTick, stacks: stack, durationMs: duration);
         }
         bool held = npc.Buffs.EnumerateBuffs(buffId).Count > 0;
-        ctx.Console.Out.WriteLine($"{npc.Value.Metadata.Name} (Id: {npc.Value.Metadata.Id}, ObjectId: {npc.ObjectId}): buff {buffId} {(held ? "held" : "not held")}, state {npc.MovementState.State}");
+        string line = $"{npc.Value.Metadata.Name} (Id: {npc.Value.Metadata.Id}, ObjectId: {npc.ObjectId}): buff {buffId} {(held ? "held" : "not held")}, state {npc.MovementState.State}";
+        ctx.Console.Out.WriteLine(line);
+        Serilog.Log.Logger.ForContext<BuffCommand>().Information("buff --npc {Line}", line);
         ctx.ExitCode = 0;
     }
 }
