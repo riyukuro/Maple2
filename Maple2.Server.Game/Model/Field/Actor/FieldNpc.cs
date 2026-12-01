@@ -812,9 +812,10 @@ public class FieldNpc : Actor<Npc> {
         RemoveSummons();
         SendControl = false;
 
+        // Before the death: a held client whose grabber is dead falls out of the grab (GrabReleaseRules).
+        GrabReleaseRules.OnGrabberDeath(Field, ObjectId);
         SequenceCounter++;
         Field.Broadcast(NpcControlPacket.Dead(this));
-        GrabReleaseRules.OnGrabberDeath(Field, ObjectId);
         // After RemoveSummons: 44 battleEnd trees summon at the death.
         AiState.RunDeathBattleEnd();
 
