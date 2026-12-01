@@ -1379,6 +1379,8 @@ public class GuildHandler : FieldPacketHandler {
             self.DailyDonationCount = response.DonationCount;
             self.DonationTime = response.DonationTime;
             session.Send(GuildPacket.Donated(self));
+            // Each donation of the count counts for guild_donate.
+            session.ConditionUpdate(ConditionType.guild_donate, counter: count);
             // A donation rewards the donor with exp (s_guild_ui_donate_popup: "mesos are added to your guild funds and
             // you are rewarded with experience"): the guild level's donationUserExpFactor times the guild user exp row,
             // per donation, as the check-in's checkInUserExpFactor; and donateGuildCoin guild coins per donation.

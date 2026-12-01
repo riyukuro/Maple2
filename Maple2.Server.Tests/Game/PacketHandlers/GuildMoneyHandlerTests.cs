@@ -255,6 +255,26 @@ public class GuildMoneyHandlerTests {
         Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
     }
 
+    // 89080067 (NA): <condition type="guild_donate" value="5" />: each donation the World took counts (a donation of
+    // 2 counts 2); one it refused does not.
+    [TestCase(true, 2)]
+    [TestCase(false, 0)]
+    public void Donate_89080067_CountsEachDonationTheWorldTook(bool taken, int counted) {
+        Join();
+        session.Currency.Meso = 50000;
+        test.World.GuildWorld = request => taken
+            ? new GuildResponse { DonationCount = request.Donate.Count, DonationTime = 123456 }
+            : new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [new ConditionMetadata(ConditionType.guild_donate, 5, null, null)],
+        });
+
+        Donate(2);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
+    }
+
     private long StoredMeso() {
         using var context = new Ms2Context(test.Options);
         return context.Character.AsNoTracking().Single(row => row.Id == session.CharacterId).Currency.Meso;
