@@ -25,7 +25,8 @@ public record ItemMetadataLife(
     long ExpirationDuration,
     long ExpirationTimestamp,
     int ExpirationType = 0, // life expirationType: 1 weeks, 2 months (ItemPeriod, commonfiles/itemdatastruct.cpp:809)
-    int WeeksMonths = 0); // life numberOfWeeksMonths, as the data has it (0 is 1, as the client's tooltip counts it)
+    int WeeksMonths = 0, // life numberOfWeeksMonths, as the data has it (0 is 1, as the client's tooltip counts it)
+    string TermTag = ""); // life termTag: the name of the TermTag term the item lasts to (ItemPeriod, itemdatastruct.cpp:811)
 
 public record ItemMetadataProperty(
     bool IsSkin,

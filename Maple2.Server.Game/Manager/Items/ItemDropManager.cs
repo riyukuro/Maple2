@@ -557,6 +557,7 @@ public class ItemDropManager {
         }
 
         var item = new Item(itemMetadata, rarity, amount);
+        SetTermExpiry(item, serverTableMetadata.TermTagTable, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         item.Stats = itemStatsCalc.GetStats(item, rollMax);
         // No sockets while ItemSocketSystem is off: the client counts none (GetMaxSocketCount gives 0).
         item.Socket = serverTableMetadata.FeatureTable.IsOn(ItemSocketRules.SystemFeature) ? itemStatsCalc.GetSockets(item) : null;
@@ -570,6 +571,18 @@ public class ItemDropManager {
 
         return item;
     }
+
+    // An item of a term (life termTag) made with no other expiry lasts to its term's end (Item.MadeExpiry, TermExpiry).
+    public static void SetTermExpiry(Item item, TermTagTable table, long now) {
+        if (item.ExpiryTime == 0 && !string.IsNullOrEmpty(item.Metadata.Life.TermTag)) {
+            item.ExpiryTime = Item.MadeExpiry(item.Metadata.Life, now, termEnd: TermEnd(table, item.Metadata.Life.TermTag));
+        }
+    }
+
+    // The end of the TermTag table's term of this name, matched as the client's term map keys it (TermTagState.Find);
+    // 0 without one. Chosen here: the table's term, not a GM's change of it on one channel, as the item outlives that.
+    public static long TermEnd(TermTagTable table, string name) =>
+        table.Entries.Values.FirstOrDefault(entry => string.Equals(entry.Name, name, StringComparison.Ordinal))?.End ?? 0;
 
     private static EquipColor GetColor(TableMetadataStorage tableMetadata, ItemMetadataCustomize metadata) {
         // Item has no color

@@ -17,6 +17,7 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class ItemMapper : TypeMapper<ItemMetadata> {
     private readonly ItemParser parser;
+    private readonly M2dReader xmlReader;
     private readonly TableParser tableParser;
     private readonly bool newXml;
     private readonly M2dReader? playedReader;
@@ -28,6 +29,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
 
     public ItemMapper(M2dReader xmlReader, string language, bool newXml, M2dReader? playedReader = null, IReadOnlySet<int>? globalBoxes = null) {
         parser = new ItemParser(xmlReader, language);
+        this.xmlReader = xmlReader;
         tableParser = PackTables.NewParser(xmlReader, language);
         this.newXml = newXml;
         this.playedReader = playedReader;
@@ -92,13 +94,16 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         bool skinSocketEnabled = FeatureLocaleFilter.FeatureEnabled("SkinSocket");
         bool moveDisableEnabled = FeatureLocaleFilter.FeatureEnabled("ItemStoreMoveDisable01");
         HashSet<int> packIds = [];
+        // The terms the pack's items last to (life termTag), which ItemData lacks.
+        Dictionary<int, string> packTermTags = ItemTermTags.Pack(xmlReader, available);
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
-            ItemMetadata itemMetadata = Build(id, name, data, false);
+            ItemMetadata itemMetadata = Build(id, name, data, false, packTermTags.GetValueOrDefault(id, string.Empty));
             if (clientBoxItems.Contains(id) && clientBoxEnvironments?.GetValueOrDefault(id) is { } clientEnvironment) {
                 // Built as a played-only item would be, for its fields alone; its counts are not the ingest's.
                 var counts = (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer);
-                ItemMetadata client = Build(id, playedNames!.GetValueOrDefault(id, string.Empty), PlayedItemData.Read(clientEnvironment, null), true);
+                ItemMetadata client = Build(id, playedNames!.GetValueOrDefault(id, string.Empty), PlayedItemData.Read(clientEnvironment, null), true,
+                    ItemTermTags.Read(clientEnvironment));
                 (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer) = counts;
                 ItemMetadata taken = ClientItemBoxes.ClientFields(itemMetadata, client);
                 if (taken != itemMetadata) clientFields++;
@@ -136,7 +141,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 }
                 if (PlayedItemData.HasClientOption(environment)) playedOptions++;
                 ItemData data = PlayedItemData.Read(environment, model);
-                ItemMetadata itemMetadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, true);
+                ItemMetadata itemMetadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, true, ItemTermTags.Read(environment));
                 if (itemMetadata.Housing != null) playedHousing++;
                 if (playedSetItems.Contains(id) && itemMetadata.Property.SetOptionIds.Length == 0) playedSetRows++;
                 if (playedExtractionItems.Contains(id) && !itemExtractionTryCount.ContainsKey(id)) playedExtractionRows++;
@@ -164,7 +169,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 + $"but in no server set, {playedExtractionRows} are in its extraction table but not the server's");
         }
 
-        ItemMetadata Build(int id, string name, ItemData data, bool played) {
+        ItemMetadata Build(int id, string name, ItemData data, bool played, string termTag) {
             int transferType = data.limit.transferType;
             int tradableCount = data.property.tradableCount;
             // As ItemProperty::Load reads them (itemdatastruct.cpp:1122): tradableCountDeduction alone (the client reads no
@@ -338,7 +343,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                     ExpirationDuration: expirationDuration,
                     ExpirationTimestamp: expirationTimestamp,
                     ExpirationType: data.life.expirationType is 1 or 2 ? data.life.expirationType : 0,
-                    WeeksMonths: data.life.expirationType is 1 or 2 ? data.life.numberOfWeeksMonths : 0
+                    WeeksMonths: data.life.expirationType is 1 or 2 ? data.life.numberOfWeeksMonths : 0,
+                    TermTag: termTag
                 ),
                 Property: new ItemMetadataProperty(
                     IsSkin: data.property.skin,

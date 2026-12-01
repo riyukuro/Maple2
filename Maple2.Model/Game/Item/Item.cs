@@ -199,9 +199,10 @@ public class Item : IByteSerializable, IByteDeserializable {
     }
 
     // The expiry an item is made with: its fixed end date while that is ahead (FixedExpiry), else the end of its weeks
-    // or months on the calendar (CalendarExpiry), else its usePeriod from now, else none. An item of a past end date
-    // and a lifetime lasts that lifetime.
-    public static long MadeExpiry(ItemMetadataLife life, long now, TimeZoneInfo? zone = null) {
+    // or months on the calendar (CalendarExpiry), else its usePeriod from now, else its term's end (TermExpiry, from
+    // termEnd: the end of the TermTag term its life names), else none. An item of a past end date and a lifetime lasts
+    // that lifetime.
+    public static long MadeExpiry(ItemMetadataLife life, long now, TimeZoneInfo? zone = null, long termEnd = 0) {
         long fixedEnd = FixedExpiry(life.ExpirationTimestamp, now);
         if (fixedEnd > 0) {
             return fixedEnd;
@@ -209,8 +210,20 @@ public class Item : IByteSerializable, IByteDeserializable {
         if (life.ExpirationType is 1 or 2) {
             return CalendarExpiry(life.ExpirationType, life.WeeksMonths, now, zone ?? TimeZoneInfo.Local);
         }
-        return life.ExpirationDuration > 0 ? now + life.ExpirationDuration : 0;
+        if (life.ExpirationDuration > 0) {
+            return now + life.ExpirationDuration;
+        }
+        return TermExpiry(life.TermTag, termEnd, now);
     }
+
+    // The expiry an item of a term (life termTag) is made with: the end of the TermTag term of that name. The client
+    // takes termTag as a period (CItemData::HasPeriod, itemdata.cpp:983; ItemPeriod, itemdatastruct.cpp:862) and its
+    // tooltip shows that term's end as the item's end date, after usePeriod, the fixed date and the calendar
+    // (ASTooltip::FUN_1409d6a40, astooltip.cpp:3137-3145, TermTagManagerCli::GetEndTime). Chosen here as FixedExpiry: a
+    // term already ended when the item is made (both terms the item data names ended in 2022), or no term of that
+    // name (termEnd 0), gives no expiry.
+    public static long TermExpiry(string termTag, long termEnd, long now) =>
+        string.IsNullOrEmpty(termTag) ? 0 : FixedExpiry(termEnd, now);
 
     // An item of life expirationType 2 lasts to the last second of the month, the month it is made counting as the
     // first: KMS2 sends every one made in month M with numberOfWeeksMonths 2 to expire at the end of month M+1,
