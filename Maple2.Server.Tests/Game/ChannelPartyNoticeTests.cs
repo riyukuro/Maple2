@@ -82,6 +82,14 @@ public class ChannelPartyNoticeTests {
     private string[] Sent(SendOp op = SendOp.Party) => test.TakeSent().Where(packet => TestGameSession.Op(packet) == op).Select(Convert.ToHexString).ToArray();
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
+    // A member line carries the time of writing in unix seconds (PlayerInfo.WriteParty), so a test that writes the
+    // expected packet after the sent one starts early in a second: both are written in the same second.
+    private static void EarlyInASecond() {
+        while (DateTimeOffset.UtcNow.Millisecond > 200) {
+            System.Threading.Thread.Sleep(10);
+        }
+    }
+
     [Test]
     public void Invite_ShowsTheInviteToAPlayerWithoutAParty() {
         Assert.That(Notify(request => request.Invite = new PartyRequest.Types.Invite { SenderId = 900, SenderName = "Leader" }, partyId: 9),
@@ -150,6 +158,7 @@ public class ChannelPartyNoticeTests {
     public void AddMember_AddsTheNewMemberToTheList() {
         Join(members: 2);
         test.World.AddPlayer(ThirdId + 1000, ThirdId, "Third");
+        EarlyInASecond();
 
         Assert.That(Notify(request => request.AddMember = new PartyRequest.Types.AddMember { CharacterId = ThirdId, JoinTime = 1234 }),
             Is.EqualTo(PartyError.none));
@@ -298,6 +307,7 @@ public class ChannelPartyNoticeTests {
             };
         };
 
+        EarlyInASecond();
         Notify(request => request.LoadParty = new PartyRequest.Types.LoadParty(), partyId: 9);
 
         Assert.That(asked!.PartyId, Is.EqualTo(9));
