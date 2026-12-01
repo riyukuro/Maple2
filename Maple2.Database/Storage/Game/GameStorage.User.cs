@@ -813,6 +813,22 @@ public partial class GameStorage {
             return true;
         }
 
+        // The skill book's paid tab count (the config row's MaxSkillTabs), as given, in the transaction that stores the
+        // tab's price (merets or a coupon). Callers hold the account lock.
+        public bool SaveSkillTabRoom(long characterId, int maxSkillTabs) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            CharacterConfig? config = Context.CharacterConfig.Find(characterId);
+            if (config == null) {
+                return false;
+            }
+            config.SkillBook = new Model.SkillBook {
+                MaxSkillTabs = maxSkillTabs,
+                ActiveSkillTabId = config.SkillBook?.ActiveSkillTabId ?? 0,
+            };
+            return Context.TrySaveChanges();
+        }
+
         // The character's saved style slot extensions (the unlock row's HairSlotExpand), as given, in the transaction
         // that stores their merets (Beauty 17 and 19). Callers hold the account lock.
         public bool SaveHairSlotExpand(Player player, short expand) {

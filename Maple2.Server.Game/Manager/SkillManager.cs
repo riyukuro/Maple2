@@ -259,18 +259,56 @@ public class SkillManager {
         }
         long price = Constants.SkillBookTreeAddTabFeeMerat;
         bool hasCoupon = useCoupon && session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon).Any();
+        // The price and the book's new tab count are stored together under the account lock (TrySavePurchase), or
+        // not at all. Taken in memory only, a purchase save of anything else stored the wallet with the price taken
+        // while the tab count waited for the session save, so a crash between them kept the price and lost the tab.
+        int maxTabs = SkillBook.MaxSkillTabs + 1;
         switch (SkillBookRules.ExpandPaidBy(useCoupon, hasCoupon, session.Currency.Meret, price)) {
-            case SkillBookRules.ExpandPayment.Coupon:
-                if (!session.Item.Inventory.Consume([new IngredientInfo(ItemTag.SkillBookTreeAddTabCoupon, 1)])) {
+            case SkillBookRules.ExpandPayment.Coupon: {
+                IReadOnlyList<(long Uid, int Amount)>? plan = session.Item.Inventory.PlanConsume([new IngredientInfo(ItemTag.SkillBookTreeAddTabCoupon, 1)]);
+                if (plan == null) {
                     RefuseExpand(null);
                     return false;
                 }
+                bool taken = true;
+                bool stored = session.TrySavePurchase(db => {
+                    foreach ((long uid, int amount) in plan) {
+                        if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
+                            return false;
+                        }
+                    }
+                    if (!SaveTabRoom(db, maxTabs)) {
+                        return false;
+                    }
+                    db.AfterCommit(() => {
+                        foreach ((long uid, int amount) in plan) {
+                            taken &= session.Item.Inventory.ConsumeStored(uid, amount);
+                        }
+                    });
+                    return true;
+                });
+                if (!stored) {
+                    logger.Error("Skill tab of {CharacterId} not stored; the coupon is kept", session.CharacterId);
+                    RefuseExpand(null);
+                    return false;
+                }
+                if (!taken) {
+                    logger.Error("Skill tab of {CharacterId} stored, but its coupon was not used up", session.CharacterId);
+                }
                 break;
+            }
             case SkillBookRules.ExpandPayment.Meret:
-                if (!session.Currency.TryTakeMeret(price)) {
+                if (!session.Currency.TryTakeMeret(price, notify: false)) {
                     RefuseExpand(StringCode.s_err_lack_merat);
                     return false;
                 }
+                // Given back before the account lock is, so a session save waiting for it stores the merets kept.
+                if (!session.TrySavePurchase(db => SaveTabRoom(db, maxTabs), () => session.Currency.ReturnMeret(price))) {
+                    logger.Error("Skill tab of {CharacterId} not stored; merets given back", session.CharacterId);
+                    RefuseExpand(null);
+                    return false;
+                }
+                session.Currency.NotifyMeretTaken(price);
                 break;
             default:
                 RefuseExpand(StringCode.s_err_lack_merat);
@@ -280,9 +318,18 @@ public class SkillManager {
         // the answer (AddPaidTab, :715). A row the database refuses leaves the room paid and free: the refused save is
         // answered with the stored tabs, the window then has a free tab to add, and a new paid-tab request is answered
         // without a charge (above).
-        SkillBook.MaxSkillTabs++;
         session.Send(SkillBookPacket.Expand(SkillBook));
 
+        return true;
+    }
+
+    // The new tab count in the purchase's transaction; the book takes it at the commit, still under the account lock,
+    // so a session save waiting for the lock writes the new count, never the old one over the stored new one.
+    private bool SaveTabRoom(GameStorage.Request db, int maxTabs) {
+        if (!db.SaveSkillTabRoom(session.CharacterId, maxTabs)) {
+            return false;
+        }
+        db.AfterCommit(() => SkillBook.MaxSkillTabs = maxTabs);
         return true;
     }
 

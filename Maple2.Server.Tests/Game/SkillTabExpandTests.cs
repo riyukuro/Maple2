@@ -10,6 +10,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -207,6 +208,93 @@ public class SkillTabExpandTests {
             Assert.That(session.Config.Skill.SkillBook.SkillTabs.Select(tab => tab.Id), Is.EqualTo(new[] { 1L, 50L }));
             Assert.That(Answers(), Is.EqualTo(new[] { "tree 1 1" }));
             Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
+        });
+    }
+
+    // The stored rows: the account's merets, the config row's tab count, and a coupon row's amount (owner 0: given up).
+    private long StoredMeret() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Account.AsNoTracking().Single(account => account.Id == test.AccountId).Currency.Meret;
+    }
+
+    private int StoredMax() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.CharacterConfig.AsNoTracking().Single(config => config.CharacterId == test.CharacterId).SkillBook!.MaxSkillTabs;
+    }
+
+    private int StoredCoupons() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Item.AsNoTracking().Where(item => item.OwnerId == test.CharacterId && item.ItemId == 20000077).Sum(item => item.Amount);
+    }
+
+    // The merets and the new tab count are stored together at the purchase (TrySavePurchase), not left to the next
+    // session save: a purchase save of anything else stored the wallet with the price taken while the tab count was
+    // in memory only, and a crash then kept the price and lost the tab.
+    [Test]
+    public void TheMeretPriceAndTheTabAreStoredTogether() {
+        Start(tabs: 1, maxTabs: 1);
+
+        Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(StoredMeret(), Is.EqualTo(5000 - Price));
+            Assert.That(StoredMax(), Is.EqualTo(2));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // A purchase the database refuses: the merets are given back, the book keeps its tab count, nothing is stored, and
+    // the window gets its Job 10 answer (mode 4 would add a tab).
+    [Test]
+    public void ARefusedStoreTakesNoMerets() {
+        Start(tabs: 1, maxTabs: 1);
+        test.FailSave = _ => true;
+
+        bool expanded = session.Config.Skill.ExpandSkillTabs();
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(expanded, Is.False);
+            Assert.That(Max, Is.EqualTo(1));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+            Assert.That(StoredMax(), Is.EqualTo(1));
+            Assert.That(Answers(), Is.EqualTo(new[] { "job 10" }));
+        });
+    }
+
+    // The coupon's row and the tab count are stored together too; a refused store keeps the coupon.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheCouponAndTheTabAreStoredTogether(bool refused) {
+        Start(tabs: 1, maxTabs: 1, Coupon(), coupons: 2);
+        if (refused) {
+            test.FailSave = _ => true;
+        }
+
+        bool expanded = session.Config.Skill.ExpandSkillTabs(useCoupon: true);
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(expanded, Is.EqualTo(!refused));
+            Assert.That(Max, Is.EqualTo(refused ? 1 : 2));
+            Assert.That(StoredMax(), Is.EqualTo(refused ? 1 : 2));
+            Assert.That(session.Item.Inventory.Find(ItemTag.SkillBookTreeAddTabCoupon).Sum(item => item.Amount), Is.EqualTo(refused ? 2 : 1));
+            Assert.That(StoredCoupons(), Is.EqualTo(refused ? 2 : 1));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+            Assert.That(Answers().Where(answer => answer != nameof(SendOp.ItemInventory)), Is.EqualTo(new[] { refused ? "job 10" : "tree 4 2" }));
+        });
+    }
+
+    // A request sent again before the paid tab's save (a retry, two in flight): the second finds the paid room free and
+    // is answered with no charge, so the price is taken once.
+    [Test]
+    public void ASecondRequestBeforeTheSaveIsNotChargedAgain() {
+        Start(tabs: 1, maxTabs: 1);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+            Assert.That(session.Config.Skill.ExpandSkillTabs(), Is.True);
+            Assert.That(Max, Is.EqualTo(2));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - Price));
+            Assert.That(StoredMeret(), Is.EqualTo(5000 - Price));
+            Assert.That(Answers(), Is.EqualTo(new[] { "tree 4 2", "tree 4 2" }));
         });
     }
 }
