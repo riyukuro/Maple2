@@ -180,6 +180,11 @@ public static class DungeonRoomRules {
     public static bool WithOtherRookie(long characterId, IReadOnlyDictionary<long, bool> veterans) =>
         veterans.Any(entry => entry.Key != characterId && !entry.Value);
 
+    // Whether characterId cleared the room as a veteran with a rookie: their own record is a veteran's and another
+    // player's of the clear is not (the helper's side of WithOtherVeteran).
+    public static bool AsHelperOfRookie(long characterId, IReadOnlyDictionary<long, bool> veterans) =>
+        veterans.TryGetValue(characterId, out bool veteran) && veteran && WithOtherRookie(characterId, veterans);
+
     // Whether characterId cleared the room as a rookie with a veteran: their own record is not a veteran's and
     // another player's of the clear is (70210090 "Complete a dungeon as a dungeon rookie with the aid of a dungeon veteran").
     public static bool WithOtherVeteran(long characterId, IReadOnlyDictionary<long, bool> veterans) =>

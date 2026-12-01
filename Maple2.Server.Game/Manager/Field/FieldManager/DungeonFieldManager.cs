@@ -223,6 +223,11 @@ public class DungeonFieldManager : FieldManager {
         if (DungeonRoomRules.WithOtherVeteran(characterId, veterans)) {
             player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helpee);
         }
+        // The veteran that cleared with a rookie counts both of its helper types.
+        if (DungeonRoomRules.AsHelperOfRookie(characterId, veterans)) {
+            player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner);
+            player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helper);
+        }
     }
 
     // The field of the room each player of the room's records stands in: this field first, then the lobby and the
