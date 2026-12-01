@@ -163,6 +163,12 @@ public partial class TriggerContext {
         long target = conditionType == ConditionType.trigger ? Field.MapId : 0;
         foreach (FieldPlayer player in PlayersInBox(triggerId)) {
             player.Session.ConditionUpdate(conditionType, targetLong: target, codeString: code);
+            // A guild row counts the same code with the members of the player's guild in the field as its target.
+            if (conditionType == ConditionType.trigger && player.Session.Player.Value.Character.GuildId != 0) {
+                long guildId = player.Session.Player.Value.Character.GuildId;
+                int members = Field.Players.Values.Count(other => other.Session.Player.Value.Character.GuildId == guildId);
+                player.Session.ConditionUpdate(ConditionType.guild_trigger, targetLong: members, codeString: code);
+            }
         }
     }
 

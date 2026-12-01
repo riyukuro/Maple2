@@ -190,4 +190,49 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
     #endregion
+
+    #region guild_trigger (TriggerContext.SetAchievement)
+    // A player of the field with its own object id, in the guild.
+    private TestGameSession GuildMember(int objectId, long guildId) {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(other.Session.Player, objectId);
+        Field.Players[objectId] = other.Session.Player;
+        other.Session.Field = Field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(other.Session.Player, Field);
+        other.Session.Player.Value.Character.GuildId = guildId;
+        return other;
+    }
+
+    // 89000021 (KR and NA): <condition type="guild_trigger" code="ZakumArmDeath01" value="1" target="10" />: the trigger
+    // code counts for a guild once ten of its members are in the field.
+    [TestCase(9, 0)]
+    [TestCase(10, 1)]
+    public void GuildTrigger_89000021_TenMembersOfTheGuildInTheField(int members, int counted) {
+        Start(new Ms2TriggerBox(Vector3.Zero, new Vector3(300, 300, 300), 1, true));
+        test.Session.Player.Position = Vector3.Zero;
+        test.Session.Player.Value.Character.GuildId = 7;
+        for (int i = 1; i < members; i++) {
+            GuildMember(100 + i, 7);
+        }
+        GuildMember(200, 8); // another guild's member does not count
+        Quest quest = StartQuest(Condition(ConditionType.guild_trigger, 1, ["ZakumArmDeath01"], ["10"]));
+
+        Action("""<action name="set_achievement" trigger_id="1" type="trigger" achieve="ZakumArmDeath01" />""");
+
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
+    }
+
+    // A player without a guild counts no guild row.
+    [Test]
+    public void GuildTrigger_NoGuildCountsNothing() {
+        Start(new Ms2TriggerBox(Vector3.Zero, new Vector3(300, 300, 300), 1, true));
+        test.Session.Player.Position = Vector3.Zero;
+        Quest quest = StartQuest(Condition(ConditionType.guild_trigger, 1, ["ZakumArmDeath01"], ["0"]));
+
+        Action("""<action name="set_achievement" trigger_id="1" type="trigger" achieve="ZakumArmDeath01" />""");
+
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+    }
+    #endregion
 }

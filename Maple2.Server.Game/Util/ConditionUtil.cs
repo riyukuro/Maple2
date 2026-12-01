@@ -34,6 +34,7 @@ public static class ConditionUtil {
             case ConditionType.emotiontime:
             case ConditionType.emotion:
             case ConditionType.trigger:
+            case ConditionType.guild_trigger:
             case ConditionType.npc_race:
             case ConditionType.vibrate_object:
             case ConditionType.quest_alliance_by_grade: // code: the mission's rank letter (S, A, B, C or D)
@@ -539,6 +540,12 @@ public static class ConditionUtil {
                 }
 
                 if (target.Integers != null && target.Integers.Contains((int) longValue)) {
+                    return true;
+                }
+                break;
+            // guild_trigger: at least that many members of the player's guild in the field.
+            case ConditionType.guild_trigger:
+                if (target.Integers != null && target.Integers.Any(least => longValue >= least)) {
                     return true;
                 }
                 break;
