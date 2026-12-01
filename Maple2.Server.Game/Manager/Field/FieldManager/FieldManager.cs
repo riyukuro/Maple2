@@ -799,7 +799,16 @@ public partial class FieldManager : IField {
         if (Maple2.Model.Validators.FallDamageRules.OutOfBoundsHurts(Metadata.Limit.FallDamage)) {
             player.FallDamage(Constants.FallBoundingAddedDistance);
         }
-        player.MoveToPosition(player.LastGroundPosition.Align() + new Vector3(0, 0, 150f), default);
+        Vector3 back = player.LastGroundPosition.Align() + new Vector3(0, 0, 150f);
+        // No ground to return to (never reported, or not standable): the nearest safe zone instead of the zero point or
+        // no move at all. A standable last ground is used as before.
+        bool lastGroundUsable = Entities.BoundingBox.Contains(player.LastGroundPosition, 0.001f) && ValidPosition(back);
+        Ms2SafeZone? zone = SafeZoneRules.FallReturnZone(Entities.SafeZones, player.LastGroundPosition, lastGroundUsable, player.Position, ValidPosition);
+        if (zone != null) {
+            player.MoveToPosition(zone.Position, zone.Rotation);
+            return;
+        }
+        player.MoveToPosition(back, default);
     }
 
     public bool ValidPosition(Vector3 position) {

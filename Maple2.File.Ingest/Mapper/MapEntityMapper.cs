@@ -37,6 +37,9 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
     // The box a region marker spawns in (MS2RegionBoxSpawn.RegionDimension); a marker of another kind has none.
     public static Vector3 RegionDimensionOf(IMS2RegionSpawnBase spawn) => spawn is IMS2RegionBoxSpawn box ? box.RegionDimension : default;
 
+    // An MS2SafeZone marker as the metadata keeps it.
+    public static Ms2SafeZone SafeZoneOf(IMS2SafeZone zone) => new(zone.Position, zone.Rotation, zone.IsVisible);
+
     // MS2RegionSpawn.SpawnRadius: a circle the marker spawns in; 0 (the flat's default) is none.
     public static float RegionRadiusOf(IMS2RegionSpawnBase spawn) => spawn is IMS2RegionSpawn region ? region.SpawnRadius : 0;
 
@@ -174,6 +177,11 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                     if (trigger != null) {
                         yield return trigger;
                     }
+                    continue;
+                case IMS2SafeZone safeZone:
+                    yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
+                        Block = SafeZoneOf(safeZone),
+                    };
                     continue;
                 case IMS2RegionSkill skill:
                     yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {

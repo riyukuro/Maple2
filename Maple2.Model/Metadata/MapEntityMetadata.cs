@@ -16,6 +16,8 @@ public class MapEntityMetadata {
     public required IReadOnlyDictionary<int, Ms2RegionSpawn> RegionSpawns { get; init; }
     public required IReadOnlyList<Ms2RegionSkill> RegionSkills { get; init; }
     public required IReadOnlyList<Ms2CubeSkill> CubeSkills { get; init; }
+    // The MS2SafeZone markers; empty on rows ingested before they were read.
+    public IReadOnlyList<Ms2SafeZone> SafeZones { get; init; } = [];
     public required IReadOnlyDictionary<int, EventSpawnPointNPC> EventNpcSpawns { get; init; }
     public required IReadOnlyDictionary<int, EventSpawnPointItem> EventItemSpawns { get; init; }
     public TaxiStation? Taxi { get; init; }

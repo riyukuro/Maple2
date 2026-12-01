@@ -10,6 +10,14 @@ public record Ms2RegionSkill(
     Vector3 Rotation
 ) : MapBlock;
 
+// An MS2SafeZone marker: a standing point on the permanent floor of the map's play area. The client never reads it
+// (server-side data), Visible is the marker's IsVisible flag.
+public record Ms2SafeZone(
+    Vector3 Position,
+    Vector3 Rotation,
+    bool Visible
+) : MapBlock;
+
 public record Ms2CubeSkill(
     int SkillId,
     short Level,

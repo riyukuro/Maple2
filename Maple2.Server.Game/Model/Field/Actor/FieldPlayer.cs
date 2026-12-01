@@ -855,7 +855,13 @@ public class FieldPlayer : Actor<Player> {
 
         // Move to spawn point if not instant revival
         if (!instant) {
-            if (Field.TryGetPlayerSpawn(-1, out FieldPlayerSpawnPoint? point)) {
+            // A safe zone closer to the death spot than every enabled player spawn takes the revive: the player never
+            // comes back farther away than the spawn point revive would put them.
+            Ms2SafeZone? safeZone = SafeZoneRules.ReviveZone(Field.Entities?.SafeZones,
+                Field.GetPlayerSpawns().Where(spawn => spawn.Enable).Select(spawn => spawn.Position), Position, Field.ValidPosition);
+            if (safeZone != null) {
+                MoveToPosition(safeZone.Position, safeZone.Rotation);
+            } else if (Field.TryGetPlayerSpawn(-1, out FieldPlayerSpawnPoint? point)) {
                 // Same placement as entering the field at a spawn point: 25 above it, and the packet
                 // writer adds those 25. MoveToPosition drops the move without a word when the point
                 // itself is not on the navigation mesh. The stored position follows what was sent, so

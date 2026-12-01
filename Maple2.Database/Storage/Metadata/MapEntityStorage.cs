@@ -56,6 +56,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
             var npcSpawns = new List<SpawnPointNPC>();
             var regionSpawns = new Dictionary<int, Ms2RegionSpawn>();
             var regionSkills = new List<Ms2RegionSkill>();
+            var safeZones = new List<Ms2SafeZone>();
             var cubeSkills = new List<Ms2CubeSkill>();
             var eventNpcSpawns = new Dictionary<int, EventSpawnPointNPC>();
             var eventItemSpawns = new Dictionary<int, EventSpawnPointItem>();
@@ -95,6 +96,9 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                         break;
                     case Ms2RegionSkill regionSkill:
                         regionSkills.Add(regionSkill);
+                        break;
+                    case Ms2SafeZone safeZone:
+                        safeZones.Add(safeZone);
                         break;
                     case SpawnPointPC playerSpawn:
                         playerSpawns.Add(playerSpawn);
@@ -151,6 +155,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                 RegionSpawns = regionSpawns,
                 RegionSkills = regionSkills,
                 CubeSkills = cubeSkills,
+                SafeZones = safeZones,
                 Taxi = taxi,
                 BoundingBox = bounding ?? LargeBoundingBox,
                 BreakableActors = breakableActors,

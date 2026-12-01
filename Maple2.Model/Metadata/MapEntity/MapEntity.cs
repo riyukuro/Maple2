@@ -41,6 +41,7 @@ public class MapEntity {
 [JsonDerivedType(typeof(EventSpawnGroupNPC), 1797437029)]
 [JsonDerivedType(typeof(Ms2RegionSkill), 821242714)]
 [JsonDerivedType(typeof(Ms2CubeSkill), 580235600)]
+[JsonDerivedType(typeof(Ms2SafeZone), 1953433789)]
 // [JsonDerivedType(typeof(Ms2TriggerObject), 244177309)]
 [JsonDerivedType(typeof(Ms2TriggerActor), 1192557034)]
 [JsonDerivedType(typeof(Ms2TriggerAgent), 1641615524)]

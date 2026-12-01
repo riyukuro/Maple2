@@ -121,6 +121,40 @@ public class TombstoneRevivalTests {
         Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
     }
 
+    // A safe zone nearer to the death spot than the one enabled spawn point takes the same-map revive.
+    [Test]
+    public void SafeRevive_GoesToACloserSafeZone() {
+        UseSafeZones(new Ms2SafeZone(new Vector3(100, 50, 0), new Vector3(0, 0, 90), true));
+        test.TakeSent();
+
+        Assert.That(session.Player.Revive(), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Position, Is.EqualTo(new Vector3(100, 50, 25)));
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.UserMoveByPortal));
+        });
+    }
+
+    // A safe zone no closer than the spawn point (or off the navigation mesh) leaves the revive as it was.
+    [TestCase(900f, 0f)]
+    [TestCase(100f, 5000f)]
+    public void SafeRevive_KeepsTheSpawnWhenNoSafeZoneIsCloser(float x, float y) {
+        UseSafeZones(new Ms2SafeZone(new Vector3(x, y, 0), Vector3.Zero, true));
+
+        Assert.That(session.Player.Revive(), Is.True);
+
+        Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
+    }
+
+    // The field's navigation (one flat poly) and the map's safe zones.
+    private void UseSafeZones(params Ms2SafeZone[] zones) {
+        FieldManager field = session.Field!;
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(field, TriggerHallGameTests.FlatNavigation());
+        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<SafeZones>k__BackingField", Any)!.SetValue(entities, zones);
+        typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(field, entities);
+    }
+
     [TestCase(DeathState.Metal, 3, false)]
     [TestCase(DeathState.FirstDeath, 3, true)]
     [TestCase(DeathState.FirstDeath, 0, false)]
