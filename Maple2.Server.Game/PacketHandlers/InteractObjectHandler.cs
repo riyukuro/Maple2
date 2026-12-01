@@ -141,6 +141,12 @@ public class InteractObjectHandler : FieldPacketHandler {
             return;
         }
 
+        // A used or hidden object that is not gathered answers nothing, before any gate: the client tests the state
+        // first (CInteractObject::vfunc_4, interactobject.cpp:393) and shows no refusal for such an object.
+        if (interact.Value.Type != InteractType.Gathering && interact.State != InteractState.Reactable) {
+            return;
+        }
+
         // The row's gates in the client's order (CInteractObject::vfunc_4), all before anything changes: the home
         // privilege, the arena team, the buff condition, the quest mask, the item (refused with its notice and nothing
         // changed when the bag does not hold it), then the mastery.

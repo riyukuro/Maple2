@@ -176,6 +176,15 @@ public class InteractRewardTests {
         Assert.That(Ground(), Is.Empty);
     }
 
+    // mapLevel in a field with no level (an empty maplevel): the character's level 50 rolls the level 40 group, where
+    // level 0 rolled none.
+    [Test]
+    public void GlobalBox_MapLevel_InAFieldWithNoLevel_RollsAtTheCharacterLevel() {
+        Start(Row(null, objectLevel: -1, globalBoxes: [BoxId]), characterLevel: 50, fieldLevel: 0);
+        End();
+        Assert.That(Ground().Select(item => item.Value.Id), Is.EqualTo(new[] { BoxItem }));
+    }
+
     // The object's level, not the character's: a level 35 character rolls the golden chest box's level 40 group.
     [Test]
     public void GlobalBox_RollsAtTheObjectLevel_AboveTheCharacter() {
@@ -188,7 +197,7 @@ public class InteractRewardTests {
     [TestCase("mapLevel", -1)]
     [TestCase("36", 36)]
     [TestCase("48", 48)]
-    [TestCase("DungeonLevel", 0)]
+    [TestCase("DungeonLevel", -1)]
     public void ObjectLevel_IsReadAsTheClientDoes(string text, int expected) {
         Assert.That(InteractRules.ObjectLevel(text), Is.EqualTo(expected));
     }
@@ -198,6 +207,7 @@ public class InteractRewardTests {
     [TestCase(36, 30, 50, 36)]
     [TestCase(50, 30, 35, 35)]
     [TestCase(0, 30, 42, 42)]
+    [TestCase(-1, 0, 42, 42)]
     public void RewardLevel(int objectLevel, int fieldLevel, int characterLevel, int expected) {
         Assert.That(InteractRules.RewardLevel(objectLevel, fieldLevel, characterLevel), Is.EqualTo(expected));
     }
@@ -206,6 +216,7 @@ public class InteractRewardTests {
     [TestCase(-1, 60, 50, 60)]
     [TestCase(50, 30, 35, 50)]
     [TestCase(0, 30, 42, 42)]
+    [TestCase(-1, 0, 42, 42)]
     public void SourceLevel(int objectLevel, int fieldLevel, int characterLevel, int expected) {
         Assert.That(InteractRules.SourceLevel(objectLevel, fieldLevel, characterLevel), Is.EqualTo(expected));
     }

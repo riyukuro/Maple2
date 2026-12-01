@@ -187,12 +187,14 @@ public static class InteractRules {
         return -1;
     }
     // <drop objectLevel> as the client reads it (iodata.cpp:222-240): "mapLevel" is -1, anything else the number it
-    // starts with (atoi), 0 for none and for "DungeonLevel".
+    // starts with (atoi), 0 for none. "DungeonLevel" (13000009 and 13000012 in KR and NA; atoi gives 0, and the client
+    // never uses the level) is the field's level too, chosen here: those dungeon chests roll their boxes at the
+    // dungeon's level, not at the character's.
     public static int ObjectLevel(string? text) {
         if (string.IsNullOrEmpty(text)) {
             return 0;
         }
-        if (text == "mapLevel") {
+        if (text is "mapLevel" or "DungeonLevel") {
             return -1;
         }
         int end = 0;
@@ -203,11 +205,12 @@ public static class InteractRules {
     }
 
     // The object's level (<drop objectLevel>): the field's level for mapLevel (-1), the row's own level, the
-    // character's when the row names none. Its global drop boxes roll their groups at it, as a monster's at the
-    // monster's level: a golden chest (objectLevel 50) rolls its level 50 groups (keys, crystals) for any character.
+    // character's when the row names none or names mapLevel in a field with no level (many KR and NA maps have an
+    // empty maplevel, and level 0 rolls no group with a minimum level). Its global drop boxes roll their groups at it, as
+    // a monster's at the monster's level: a golden chest (objectLevel 50) rolls its level 50 groups for any character.
     public static int SourceLevel(int objectLevel, int fieldLevel, int characterLevel) {
         return objectLevel switch {
-            -1 => fieldLevel,
+            -1 when fieldLevel > 0 => fieldLevel,
             > 0 => objectLevel,
             _ => characterLevel,
         };

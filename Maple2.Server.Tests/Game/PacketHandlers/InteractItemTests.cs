@@ -151,6 +151,49 @@ public class InteractItemTests {
         });
     }
 
+    // A used door answers nothing, not even to a player without the key: the client tests the object's state before
+    // its gates (CInteractObject::vfunc_4) and shows no refusal for a used object.
+    [Test]
+    public void AUsedDoor_AnswersNoRefusal() {
+        Start(Row(Key, 1), 1);
+        Assert.That(End(), Is.EqualTo(new[] { (byte) InteractResult.none }));
+        Assert.Multiple(() => {
+            Assert.That(Held(), Is.EqualTo(0));
+            Assert.That(End(), Is.Empty);
+            Assert.That(interact.State, Is.EqualTo(InteractState.Normal));
+        });
+    }
+
+    // A locked or expired stack is neither counted nor taken: the key comes from the spendable stack, and a bag holding
+    // only locked or expired keys is refused and keeps them.
+    [Test]
+    public void LockedAndExpiredStacks_AreNotTaken() {
+        Start(Row(Key, 1), 5, 1);
+        session.Item.Inventory.Find(Key).First(item => item.Amount == 5).IsLocked = true;
+        Assert.Multiple(() => {
+            Assert.That(End(), Is.EqualTo(new[] { (byte) InteractResult.none }));
+            Assert.That(session.Item.Inventory.Find(Key).Select(item => item.Amount), Is.EqualTo(new[] { 5 }));
+        });
+
+        Start(Row(Key, 1), 5);
+        session.Item.Inventory.Find(Key).Single().IsLocked = true;
+        Assert.Multiple(() => {
+            Assert.That(End(), Is.EqualTo(new[] { (byte) InteractResult.s_interact_result_item }));
+            Assert.That(Held(), Is.EqualTo(5));
+            Assert.That(interact.State, Is.EqualTo(InteractState.Reactable));
+        });
+
+        // Find (Held) skips an expired stack: its own amount is read.
+        Start(Row(Key, 1), 5);
+        Item expired = session.Item.Inventory.Find(Key).Single();
+        expired.ExpiryTime = 1;
+        Assert.Multiple(() => {
+            Assert.That(End(), Is.EqualTo(new[] { (byte) InteractResult.s_interact_result_item }));
+            Assert.That(expired.Amount, Is.EqualTo(5));
+            Assert.That(interact.State, Is.EqualTo(InteractState.Reactable));
+        });
+    }
+
     // A row with no item is used as before.
     [Test]
     public void NoItemRow_IsUsed() {

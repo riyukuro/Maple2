@@ -121,7 +121,7 @@ public class InteractObjectDataTests {
         float.TryParse(reward.GetAttribute(attribute), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 0;
 
     // <reward exp expType relativeExpRate firstExpType firstRelativeExpRate> (iodata.cpp:222-240), none when it gives
-    // nothing; <drop objectLevel> as atoi reads it ("mapLevel" -1), 48 included.
+    // nothing; <drop objectLevel> as atoi reads it ("mapLevel" and "DungeonLevel" -1, the field's level), 48 included.
     [Test]
     public void EveryRow_ItsRewardAndObjectLevel() {
         (Dictionary<int, XmlElement> rows, InteractObjectTable table) = Load();
@@ -152,7 +152,7 @@ public class InteractObjectDataTests {
 
             string text = row["drop"]?.GetAttribute("objectLevel") ?? "";
             Match number = Regex.Match(text, "^[+-]?[0-9]+");
-            int level = text == "mapLevel" ? -1 : number.Success ? int.Parse(number.Value) : 0;
+            int level = text is "mapLevel" or "DungeonLevel" ? -1 : number.Success ? int.Parse(number.Value) : 0;
             level48 += level == 48 ? 1 : 0;
             if (metadata.Drop.ObjectLevel != level) {
                 failures.Add($"{id}: objectLevel {text} mapped {metadata.Drop.ObjectLevel}");
