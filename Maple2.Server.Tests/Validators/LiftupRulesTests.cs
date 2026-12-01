@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -65,5 +66,26 @@ public class LiftupRulesTests {
         Assert.That(Convert.ToHexString(expired![2..]), Is.EqualTo("07750000B3841E000A000000"));
         Assert.That(ChannelService.ExpiredNotice(2000051, 10, new FieldPlotRequest.Types.UpdatePlot { AccountId = 0, Forfeit = false }), Is.Null);
         Assert.That(ChannelService.ExpiredNotice(2000051, 10, new FieldPlotRequest.Types.UpdatePlot { AccountId = 7, Forfeit = false }), Is.Null);
+    }
+
+    // The client lifts a weapon cube within its ObjectWeaponActiveDistance (150 without one); the server allows one
+    // cell more for the position it last heard.
+    [Test]
+    public void LiftReachIsTheActiveDistancePlusOneCell() {
+        var cube = new Vector3(150, 1350, 2100);
+
+        Assert.That(LiftupRules.InReach(cube, cube + new Vector3(250, 0, 0), 100), Is.True);
+        Assert.That(LiftupRules.InReach(cube, cube + new Vector3(251, 0, 0), 100), Is.False);
+        Assert.That(LiftupRules.InReach(cube, cube + new Vector3(0, 0, 300), 0), Is.True);
+        Assert.That(LiftupRules.InReach(cube, cube + new Vector3(0, 0, 301), 0), Is.False);
+        Assert.That(LiftupRules.InReach(cube, cube + new Vector3(0, 1000, 0), 900), Is.True);
+    }
+
+    // A weapon cube's npc leaves after ObjectWeaponSpawnNpcLifeTick milliseconds; 0 keeps it.
+    [Test]
+    public void SpawnedNpcLeavesAfterItsLifeTick() {
+        Assert.That(LiftupRules.SpawnLife(29500), Is.EqualTo(TimeSpan.FromMilliseconds(29500)));
+        Assert.That(LiftupRules.SpawnLife(5400), Is.EqualTo(TimeSpan.FromMilliseconds(5400)));
+        Assert.That(LiftupRules.SpawnLife(0), Is.EqualTo(TimeSpan.Zero));
     }
 }

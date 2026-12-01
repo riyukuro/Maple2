@@ -1209,12 +1209,19 @@ public partial class FieldManager : IField {
         liftedCubes[coordinates] = now + objectWeapon.RespawnTick;
         respawnTick = LiftupRules.ClientTick(now + objectWeapon.RespawnTick);
 
-        if (objectWeapon.SpawnNpcId != 0 && Random.Shared.NextSingle() < objectWeapon.SpawnNpcRate) {
-            if (NpcMetadata.TryGet(objectWeapon.SpawnNpcId, out NpcMetadata? metadata)) {
+        // The cube's npcs (SpawnNpcCount of them) leave after SpawnNpcLifeTick (LiftupRules.SpawnLife).
+        if (objectWeapon.SpawnNpcId != 0 && Random.Shared.NextSingle() < objectWeapon.SpawnNpcRate
+            && NpcMetadata.TryGet(objectWeapon.SpawnNpcId, out NpcMetadata? metadata)) {
+            TimeSpan life = LiftupRules.SpawnLife(objectWeapon.SpawnNpcLifeTick);
+            for (int i = 0; i < objectWeapon.SpawnNpcCount; i++) {
                 FieldNpc? fieldNpc = SpawnNpc(metadata, objectWeapon.Position, objectWeapon.Rotation);
-                if (fieldNpc != null) {
-                    Broadcast(FieldPacket.AddNpc(fieldNpc));
-                    Broadcast(ProxyObjectPacket.AddNpc(fieldNpc));
+                if (fieldNpc == null) {
+                    continue;
+                }
+                Broadcast(FieldPacket.AddNpc(fieldNpc));
+                Broadcast(ProxyObjectPacket.AddNpc(fieldNpc));
+                if (life > TimeSpan.Zero) {
+                    RemoveNpc(fieldNpc.ObjectId, life);
                 }
             }
         }

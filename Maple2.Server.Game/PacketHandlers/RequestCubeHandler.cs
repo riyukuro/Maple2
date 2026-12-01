@@ -449,6 +449,12 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        if (session.Field.Entities.ObjectWeapons.TryGetValue(position, out ObjectWeapon? objectWeapon)
+            && !LiftupRules.InReach(objectWeapon.Position, session.Player.Position, objectWeapon.ActiveDistance)) {
+            session.Send(CubePacket.LiftupError(UgcMapError.s_ugcmap_no_cube_to_lift, session.Player.ObjectId));
+            return;
+        }
+
         if (!session.Field.LiftupCube(position, out LiftupWeapon? weapon, out int respawnTick)) {
             session.Send(CubePacket.LiftupError(UgcMapError.s_ugcmap_no_cube_to_lift, session.Player.ObjectId));
             return;
