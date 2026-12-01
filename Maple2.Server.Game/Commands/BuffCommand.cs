@@ -25,7 +25,7 @@ public class BuffCommand : GameCommand {
         var all = new Option<bool>(["--all", "-a"], () => false, "Apply to all players in the field.");
         var target = new Option<string>(["--target", "-t"], () => string.Empty, "Target player by name.");
         var remove = new Option<bool>(["--remove", "-r"], () => false, "Remove buff from target.");
-        var npc = new Option<int?>(["--npc", "-n"], () => null, "Apply to a monster instead: its object id, or 0 for the nearest living one.");
+        var npc = new Option<int?>(["--npc", "-n"], () => null, "Apply to a monster instead (not with --all or --target): its object id, or 0 for the nearest living one.");
 
         AddArgument(id);
         AddOption(level);
@@ -52,6 +52,11 @@ public class BuffCommand : GameCommand {
 
             long startTick = session.Field.FieldTick;
             if (npcObjectId is not null) {
+                if (all || !string.IsNullOrEmpty(target)) {
+                    ctx.Console.Error.WriteLine("--npc does not go with --all or --target.");
+                    ctx.ExitCode = 1;
+                    return;
+                }
                 HandleNpc(ctx, npcObjectId.Value, buffId, level, stack, duration, remove, startTick);
                 return;
             }
@@ -100,6 +105,12 @@ public class BuffCommand : GameCommand {
         int picked = MobAttackRules.Pick(candidates, objectId == 0 ? null : objectId, session.Player.Position);
         if (picked == 0 || !session.Field.Mobs.TryGetValue(picked, out FieldNpc? npc)) {
             ctx.Console.Error.WriteLine(objectId == 0 ? "No living monster on this map." : $"No monster with object id {objectId}.");
+            ctx.ExitCode = 1;
+            return;
+        }
+        if (npc.IsDead && !remove) {
+            ctx.Console.Error.WriteLine($"Monster {objectId} is dead.");
+            ctx.ExitCode = 1;
             return;
         }
 
@@ -109,9 +120,24 @@ public class BuffCommand : GameCommand {
             npc.Buffs.AddBuff(session.Player, npc, buffId, (short) level, startTick, stacks: stack, durationMs: duration);
         }
         bool held = npc.Buffs.EnumerateBuffs(buffId).Count > 0;
-        string line = $"{npc.Value.Metadata.Name} (Id: {npc.Value.Metadata.Id}, ObjectId: {npc.ObjectId}): buff {buffId} {(held ? "held" : "not held")}, state {npc.MovementState.State}";
+        // The npc takes or leaves the stun state at its next update (FieldNpc.Update, MovementState.SetStunned), so
+        // the state read now is the one before this change; the line also says whether the stun effects it now holds
+        // take it, which is the state it stands in from that update on.
+        string line = $"{npc.Value.Metadata.Name} (Id: {npc.Value.Metadata.Id}, ObjectId: {npc.ObjectId}): buff {buffId} {(held ? "held" : "not held")}, state {npc.MovementState.State}, "
+            + NpcStunLine(npc.Buffs.Stunned, npc.Buffs.StunBreak, npc.Value.Metadata.Basic.AbnormalImmune);
         ctx.Console.Out.WriteLine(line);
         Serilog.Log.Logger.ForContext<BuffCommand>().Information("buff --npc {Line}", line);
         ctx.ExitCode = 0;
+    }
+
+    // Whether the stun effects held take the npc (NpcControlRules.StunTakes), which is the state it stands in from its
+    // next update on.
+    internal static string NpcStunLine(bool stunned, int stunBreak, int immune) {
+        if (!stunned) {
+            return "no stun effect held: not stunned from its next update";
+        }
+        return NpcControlRules.StunTakes(stunBreak, immune)
+            ? $"stunned from its next update, unless spawning or in a jump (break {stunBreak} > abnormalImmune {immune})"
+            : $"stun effect held, not taken (break {stunBreak} <= abnormalImmune {immune})";
     }
 }

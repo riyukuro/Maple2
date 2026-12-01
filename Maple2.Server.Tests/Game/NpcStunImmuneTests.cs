@@ -119,4 +119,14 @@ public class NpcStunImmuneTests {
         Give(boss, 10, stun, 5);
         Assert.That(boss.TakesStun(), Is.False);
     }
+
+    // The GM line of buff --npc says the state the npc takes at its next update, not only the one it stood in when the
+    // effect was added: an add reads the state before the stun takes, so it printed Idle for a stun just added.
+    [Test]
+    public void BuffNpcLineSaysTheStunToCome() {
+        Assert.That(Maple2.Server.Game.Commands.BuffCommand.NpcStunLine(false, -1, 1), Does.StartWith("no stun effect held"));
+        Assert.That(Maple2.Server.Game.Commands.BuffCommand.NpcStunLine(true, 5, 1), Does.StartWith("stunned from its next update"));
+        Assert.That(Maple2.Server.Game.Commands.BuffCommand.NpcStunLine(true, 5, 99), Does.StartWith("stun effect held, not taken"));
+        Assert.That(Maple2.Server.Game.Commands.BuffCommand.NpcStunLine(true, 99, 99), Does.StartWith("stun effect held, not taken"));
+    }
 }

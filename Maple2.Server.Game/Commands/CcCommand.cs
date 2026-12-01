@@ -31,7 +31,8 @@ public class CcCommand : GameCommand {
         FieldPlayer? player = string.IsNullOrEmpty(target) ? session.Player : session.Field.GetPlayers().Values
             .FirstOrDefault(other => string.Equals(other.Value.Character.Name, target, StringComparison.OrdinalIgnoreCase));
         if (player is null) {
-            ctx.Console.Error.WriteLine($"Player {target} not found.");
+            ctx.Console.Error.WriteLine($"Player {target} not found on this map.");
+            ctx.ExitCode = 1;
             return;
         }
 

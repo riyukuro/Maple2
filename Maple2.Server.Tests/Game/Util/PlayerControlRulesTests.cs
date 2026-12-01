@@ -125,6 +125,8 @@ public class PlayerControlRulesTests {
         Assert.That(player.Buffs.EnumerateBuffs(Freeze.Id), Has.Count.EqualTo(1));
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: false), Is.False);
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.True);
+        Assert.That(PlayerControlRules.Stunned(player, "Skill", true, 10000001, 0), Is.True);
+        Assert.That(PlayerControlRules.Stunned(player, "RequestItemUse", false, 20000001), Is.False);
         Assert.That(PlayerControlRules.Of(player.Buffs.EnumerateBuffs()).StunId, Is.EqualTo(Freeze.Id));
     }
 }

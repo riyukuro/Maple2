@@ -77,17 +77,19 @@ public static class PlayerControlRules {
     public static bool Refuses(Held held, bool refuse) => refuse && held.Stunned;
 
     // A request (a skill cast, an item use, a ride) from the player: logged when the player is stunned, by the state
-    // its client last reported or by a stun effect the server holds. True when it is to be refused.
-    public static bool Stunned(FieldPlayer player, string request) => Stunned(player, request, Refuse);
+    // its client last reported or by a stun effect the server holds. True when it is to be refused. The request is a
+    // constant name and its id (a skill or item id, 0 for none) and motion point (-1 for none) are written only into
+    // the log line, so a request from a player who is not stunned costs no string.
+    public static bool Stunned(FieldPlayer player, string request, int id = 0, int motion = -1) => Stunned(player, request, Refuse, id, motion);
 
-    public static bool Stunned(FieldPlayer player, string request, bool refuse) {
+    public static bool Stunned(FieldPlayer player, string request, bool refuse, int id = 0, int motion = -1) {
         if (!player.Buffs.Stunned && player.State != ActorState.Stun) {
             return false;
         }
         Held held = Of(player.Buffs.EnumerateBuffs());
         bool refused = Refuses(held, refuse);
-        Logger.Information("{Request} from {Name} while stunned: state {State} sub {SubState}, stun effect {StunId} (stun {Stun}), {Outcome}",
-            request, player.Value.Character.Name, player.State, player.SubState, held.StunId, held.Stun, refused ? "refused" : "taken");
+        Logger.Information("{Request} {Id} motion {Motion} from {Name} while stunned: state {State} sub {SubState}, stun effect {StunId} (stun {Stun}), {Outcome}",
+            request, id, motion, player.Value.Character.Name, player.State, player.SubState, held.StunId, held.Stun, refused ? "refused" : "taken");
         return refused;
     }
 
