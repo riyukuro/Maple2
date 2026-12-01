@@ -242,7 +242,23 @@ public class QuestRulesTests {
             Basic = data.Basic with { CompleteNpc = completeNpc },
             RemoteComplete = new Maple2.Model.Metadata.QuestRemoteComplete(remote, remoteMap, false),
         };
-        Assert.That(QuestRules.CanCompleteAt(data, named, npcId, 2000023), Is.EqualTo(expected));
+        Assert.That(QuestRules.CanCompleteAt(data, named, npcId, 2000023, false), Is.EqualTo(expected));
+    }
+
+    // remoteComplete requireDungeonClear (10003060/61/65): the remote complete is taken only after a dungeon or mini
+    // game result was shown on this field (CStoryQuest::FUN_14180fc80 through CQuestManager::FUN_1416d0760,
+    // stringtable.cpp:342-345); the talk with the complete npc does not need it.
+    [TestCase(false, false, 2000023, false)]
+    [TestCase(false, true, 2000023, true)]
+    [TestCase(false, true, 2000001, false)]
+    [TestCase(true, false, 2000023, true)]
+    public void CanCompleteAt_RequireDungeonClear(bool named, bool dungeonResult, int remoteMap, bool expected) {
+        Maple2.Model.Metadata.QuestMetadata data = Maple2.Server.Tests.Game.TestGameSession.QuestData(10003060);
+        data = data with {
+            Basic = data.Basic with { CompleteNpc = 11000001 },
+            RemoteComplete = new Maple2.Model.Metadata.QuestRemoteComplete(QuestRemoteType.Cinematic, remoteMap, true),
+        };
+        Assert.That(QuestRules.CanCompleteAt(data, named, named ? 11000001 : 0, 2000023, dungeonResult), Is.EqualTo(expected));
     }
 
     // CQuestCommon::GetEndTime / IsExpired (commonfiles/questdata.cpp:241, 253): a duration ends minutes after the

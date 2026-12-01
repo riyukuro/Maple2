@@ -129,6 +129,18 @@ public sealed class QuestManager {
     private HashSet<int>? completeRetries;
     private bool completeResetRefused;
 
+    // CQuestManager m_field180: a dungeon or mini game result was shown on this field. The client sets it when the
+    // result window (UIDungeonRewardDialog) closes (MarkField180, questmanager_2.cpp:1664, called from its vfunc_67,
+    // uidungeonrewarddialog.cpp:341) and clears it at the field's fade-in (FUN_1416ca670, questmanager_2.cpp:717); a
+    // remote complete with requireDungeonClear is offered only while it is set (CStoryQuest::FUN_14180fc80 through
+    // FUN_1416d0760, stringtable.cpp:342-345). The server cannot see the window close: it sets the mark when it sends
+    // the result, which the window's close follows, and clears it at field entry (QuestRules.CanCompleteAt).
+    public bool DungeonResultMarked { get; private set; }
+
+    public void MarkDungeonResult() => DungeonResultMarked = true;
+
+    public void ClearDungeonResultMark() => DungeonResultMarked = false;
+
     // An update reached inside a store of this session (an item an event claim's AfterCommit gives, a stack taken in a
     // purchase's, a quest a reset step starts) completes once that store has given its lock back (GameSession.AfterStore),
     // at once outside one: the completion's own store was refused there, as the World's account lock is not re-entrant.

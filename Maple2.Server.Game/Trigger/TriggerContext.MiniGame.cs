@@ -34,6 +34,7 @@ public partial class TriggerContext {
             MiniGameBonus.Give(player.Session, player.Session.MiniGameRecord, gameName);
             if (player.Session.MiniGameRecord.ShowResult) {
                 player.Session.Send(DungeonRewardPacket.MiniGame(player.Session.MiniGameRecord));
+                player.Session.Quest.MarkDungeonResult();
             }
             player.Session.MiniGameRecord = null;
         }
@@ -47,6 +48,7 @@ public partial class TriggerContext {
             if (player.Session.MiniGameRecord != null) {
                 if (player.Session.MiniGameRecord.ShowResult) {
                     player.Session.Send(DungeonRewardPacket.MiniGame(player.Session.MiniGameRecord));
+                    player.Session.Quest.MarkDungeonResult();
                 }
                 player.Session.MiniGameRecord = null;
             }
@@ -83,6 +85,7 @@ public partial class TriggerContext {
                 }
                 if (player.Session.MiniGameRecord.ShowResult) {
                     player.Session.Send(DungeonRewardPacket.MiniGame(player.Session.MiniGameRecord));
+                    player.Session.Quest.MarkDungeonResult();
                 }
                 player.Session.MiniGameRecord = null;
             }

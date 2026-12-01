@@ -1093,6 +1093,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (Field == null) return false;
 
         Config.LoadHotBars();
+        // A new field: no dungeon result was shown on it yet (QuestManager.DungeonResultMarked).
+        Quest.ClearDungeonResultMark();
         Field.OnAddPlayer(Player);
         Scheduler.Start();
         State = SessionState.Connected;

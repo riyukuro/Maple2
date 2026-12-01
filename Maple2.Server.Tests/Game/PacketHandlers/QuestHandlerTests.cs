@@ -34,12 +34,12 @@ public class QuestHandlerTests {
 
     // A quest of the popup talk: accepted and completed without an npc on the field.
     private static QuestMetadata Data(bool acceptItem = false, bool remote = true, int remoteMap = 0, int repeat = 0,
-        QuestType type = QuestType.EpicQuest) {
+        QuestType type = QuestType.EpicQuest, bool dungeonClear = false) {
         QuestMetadata data = TestGameSession.QuestData(QuestId, type);
         return data with {
             Basic = data.Basic with { CompleteNpc = Npc, Forfeitable = true, Repeat = repeat },
             RemoteAccept = new QuestRemoteAccept(QuestRemoteType.Popup, 0),
-            RemoteComplete = new QuestRemoteComplete(remote ? QuestRemoteType.Popup : QuestRemoteType.None, remoteMap, false),
+            RemoteComplete = new QuestRemoteComplete(remote ? QuestRemoteType.Popup : QuestRemoteType.None, remoteMap, dungeonClear),
             AcceptReward = data.AcceptReward with { EssentialItem = acceptItem ? [new QuestMetadataReward.Item(RewardId, 1, 1)] : [] },
             CompleteReward = data.CompleteReward with { Meso = 100, Exp = 10, EssentialItem = [new QuestMetadataReward.Item(RewardId, 1, 2)] },
             Conditions = [new ConditionMetadata(ConditionType.jump, 1, null, null)],
@@ -97,8 +97,9 @@ public class QuestHandlerTests {
     }
 
     // A started quest with its one condition met or open.
-    private Quest Started(bool met = true, bool remote = true, int remoteMap = 0, QuestType type = QuestType.EpicQuest) {
-        Quest quest = test.StartQuest(Data(remote: remote, remoteMap: remoteMap, type: type));
+    private Quest Started(bool met = true, bool remote = true, int remoteMap = 0, QuestType type = QuestType.EpicQuest,
+        bool dungeonClear = false) {
+        Quest quest = test.StartQuest(Data(remote: remote, remoteMap: remoteMap, type: type, dungeonClear: dungeonClear));
         quest.Conditions[0].Counter = met ? 1 : 0;
         return quest;
     }
@@ -262,6 +263,34 @@ public class QuestHandlerTests {
     public void Complete_RemoteOnItsField(int mapOffset, bool expected) {
         GameSession session = Login();
         Quest quest = Started(remoteMap: session.Player.Value.Character.MapId + mapOffset);
+
+        Complete(session);
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(expected ? QuestState.Completed : QuestState.Started));
+            Assert.That(Held(session), Is.EqualTo(expected ? 2 : 0));
+            if (!expected) {
+                Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Error(QuestError.s_quest_error_consume_fail) }));
+            }
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // A remote completion with requireDungeonClear (10003060/61/65) is taken only after a dungeon or mini game result
+    // was shown on the field since its entry (CStoryQuest::FUN_14180fc80, stringtable.cpp:342-345): before it the
+    // client's own text and nothing given (old code completed it), after it the reward; a field entry clears the mark.
+    [TestCase(false, false, false)]
+    [TestCase(true, false, true)]
+    [TestCase(true, true, false)]
+    public void Complete_RemoteRequireDungeonClear(bool resultShown, bool enteredSince, bool expected) {
+        GameSession session = Login();
+        Quest quest = Started(remoteMap: session.Player.Value.Character.MapId, dungeonClear: true);
+        if (resultShown) {
+            session.Quest.MarkDungeonResult();
+        }
+        if (enteredSince) {
+            session.Quest.ClearDungeonResultMark();
+        }
 
         Complete(session);
 

@@ -862,6 +862,7 @@ public class DungeonManager {
 
         UserRecord.WithParty = InParty();
         session.Send(DungeonRewardPacket.Dungeon(UserRecord));
+        session.Quest.MarkDungeonResult();
         foreach (Action grant in grants) {
             grant();
         }
@@ -881,6 +882,7 @@ public class DungeonManager {
         UserRecord.TotalSeconds = (int) (Lobby.DungeonRoomRecord.EndTick - Lobby.DungeonRoomRecord.StartTick) / 1000;
         UserRecord.WithParty = InParty();
         session.Send(DungeonRewardPacket.Dungeon(UserRecord));
+        session.Quest.MarkDungeonResult();
     }
 
     // The result's party flag: the reward window shows its leave-party button only when it is set

@@ -266,7 +266,8 @@ public class QuestHandler : FieldPacketHandler {
         if (npcObjectId != 0 && session.Field!.Npcs.TryGetValue(npcObjectId, out FieldNpc? npc)) {
             npcId = npc.Value.Id;
         }
-        if (!QuestRules.CanCompleteAt(quest.Metadata, npcObjectId != 0, npcId, session.Player.Value.Character.MapId)) {
+        if (!QuestRules.CanCompleteAt(quest.Metadata, npcObjectId != 0, npcId, session.Player.Value.Character.MapId,
+                session.Quest.DungeonResultMarked)) {
             session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
             return;
         }
