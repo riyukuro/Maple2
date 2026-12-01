@@ -308,6 +308,9 @@ public class PlayedTakeOverTests {
         typeof(MotionHide).GetField("hidden", Any)!.SetValue(hides, new HashSet<(int, short)>());
         typeof(AdditionalEffectMapper).GetField("hides", Any)!.SetValue(mapper, hides);
         typeof(AdditionalEffectMapper).GetField("keepEffects", Any)!.SetValue(mapper, new MotionKeepEffects());
+        var skillSets = (EffectSkillSets) RuntimeHelpers.GetUninitializedObject(typeof(EffectSkillSets));
+        typeof(EffectSkillSets).GetField("sets", Any)!.SetValue(skillSets, new Dictionary<(int, short), int>());
+        typeof(AdditionalEffectMapper).GetField("skillSets", Any)!.SetValue(mapper, skillSets);
         return mapper;
     }
 
