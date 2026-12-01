@@ -152,7 +152,12 @@ public partial class TriggerContext {
             case 6:
                 Broadcast(CinematicPacket.VerticalTransition(script));
                 return;
-            case 7: // many
+            case 7:
+                // Sends nothing. The KR scripts use a bare type 7 after types 0 and 2 as a cutscene closes. The client's pane
+                // has no packet that means "7": a View packet (command 3) carries the movie id, and id 7 is the pane's
+                // opening-scenario background (CUT_TYPE_OPENING_SCENARIO), which the pane would raise again right after the
+                // Hide packet (command 2, FUN_1419080b0) played the background, talk and direct text out. The opening text
+                // has its own packet (type 9, command 11).
                 return;
             case 9:
                 Broadcast(CinematicPacket.Opening(script, arg3));
