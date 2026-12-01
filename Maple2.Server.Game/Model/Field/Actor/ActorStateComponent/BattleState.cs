@@ -374,7 +374,9 @@ public class BattleState {
         }
         int friendlyType = actor.Value.Metadata.Basic.Friendly;
 
-        if (friendlyType != 2 && TargetNode is not null && TargetType == NodeTargetType.HasAdditional) {
+        // A target node's side holds on every node type (KR and NA: AI_KritiasSlime_MiniPuzzle_TypeA/B, a friendly npc's
+        // near node with target="friendly", which faces the player who comes to bow to it; the client has no AI code).
+        if (friendlyType != 2 && TargetNode is not null) {
             friendlyType = TargetNode.Target switch {
                 NodeAiTarget.Hostile => friendlyType == 0 ? 0 : 1, // enemies target players (0), friendlies target enemies (1)
                 NodeAiTarget.Friendly => friendlyType == 1 ? 0 : 1, // enemies target enemies (1), friendlies target players (0)

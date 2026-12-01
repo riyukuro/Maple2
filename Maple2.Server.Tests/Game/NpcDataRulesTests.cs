@@ -60,7 +60,7 @@ public class NpcDataRulesTests : TriggerTestBase {
     private static List<NpcMetadata>? rows;
 
     // Every npc row of the data pack, mapped once for the class.
-    private static List<NpcMetadata> Rows() {
+    internal static List<NpcMetadata> Rows() {
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
