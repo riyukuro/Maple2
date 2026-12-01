@@ -166,6 +166,15 @@ public static class DamageCalculator {
             return DamageType.Block;
         }
 
+        // Perfect guard (abp, in thousandths: the stat window shows it as stat / 10 %, uipcinfodialog.cpp, and the
+        // client's damage record carries the target's value, DamageCalculatorInfo targetAbp): the target blocks the
+        // whole hit at that chance. Knight shields carry 69 to 162 of it (KR itemoptionconstant).
+        // Chosen here: rolled after the block compulsion and before the evasion rolls, against every caster but the
+        // field's own actor, and against a super armor break too, as the block compulsion is (open).
+        if (caster is not FieldActor && PerfectGuard(target.Stats.Values[BasicAttribute.PerfectGuard].Total, Random.Shared.NextDouble())) {
+            return DamageType.Block;
+        }
+
         // Check evase
         if (Damage.TriggerCompulsionEvent(target.Buffs.TotalCompulsionRate(BuffCompulsionEventType.EvasionChanceOverride, property.SkillId))) {
             return DamageType.Miss;
@@ -191,6 +200,9 @@ public static class DamageCalculator {
 
     // Whether a roll in [0, 1) falls within a True Evasion of |thousandths| (none at 0 or below).
     internal static bool TrueEvade(long thousandths, double roll) => thousandths > 0 && roll < thousandths / 1000.0;
+
+    // Whether a roll in [0, 1) falls within a perfect guard of thousandths (none at 0 or below, every hit at 1000 or more).
+    internal static bool PerfectGuard(long thousandths, double roll) => thousandths > 0 && roll < thousandths / 1000.0;
 
     public static (DamageType, long) CalculateDamage(IActor caster, IActor target, DamagePropertyRecord property) {
         if (HitRoll(caster, target, property) is { } missed) {

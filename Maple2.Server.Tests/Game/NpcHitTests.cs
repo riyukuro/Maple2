@@ -245,4 +245,51 @@ public class NpcHitTests : NpcHitFixture {
         Assert.That(low, Is.EqualTo(high));
         Assert.That(low, Is.EqualTo(plain * factor).Within(1));
     }
+
+    // Perfect guard (abp, thousandths) blocks the whole hit at its chance: 1000 (a full guard, Berserker buff 10200181)
+    // blocks every hit, 0 none. Before, no hit read it and every hit landed.
+    [Test]
+    public void AFullPerfectGuardBlocksEveryHit() {
+        FieldNpc npc = Spawn(1_000_000);
+        FieldPlayer knight = Knight(1000, 0);
+        Set(knight.Stats.Values, BasicAttribute.PerfectGuard, 1000);
+        for (int i = 0; i < 200; i++) {
+            Assert.That(DamageCalculator.CalculateDamage(npc, knight, Attack(1)), Is.EqualTo((DamageType.Block, 0L)));
+        }
+    }
+
+    [Test]
+    public void NoPerfectGuardBlocksNoHit() {
+        FieldNpc npc = Spawn(1_000_000);
+        FieldPlayer knight = Knight(1000, 0);
+        Assert.That(knight.Stats.Values[BasicAttribute.PerfectGuard].Total, Is.Zero);
+        (long low, _) = Hits(npc, knight, Attack(1), 1000);
+        Assert.That(low, Is.GreaterThan(1));
+    }
+
+    // A knight shield's 138 (13.8 %): a roll of 0.10 blocks, 0.20 lands, and about 13.8 % of many hits are blocked.
+    [Test]
+    public void APerfectGuardBlocksItsShareOfTheHits() {
+        Assert.That(DamageCalculator.PerfectGuard(138, 0.10), Is.True);
+        Assert.That(DamageCalculator.PerfectGuard(138, 0.20), Is.False);
+        Assert.That(DamageCalculator.PerfectGuard(0, 0), Is.False);
+        Assert.That(DamageCalculator.PerfectGuard(1000, 0.9999), Is.True);
+
+        FieldNpc npc = Spawn(1_000_000);
+        FieldPlayer knight = Knight(1000, 0);
+        Set(knight.Stats.Values, BasicAttribute.PerfectGuard, 138);
+        int blocked = 0;
+        const int count = 4000;
+        for (int i = 0; i < count; i++) {
+            (DamageType type, long hit) = DamageCalculator.CalculateDamage(npc, knight, Attack(1));
+            if (type == DamageType.Block) {
+                Assert.That(hit, Is.Zero);
+                blocked++;
+            } else {
+                Assert.That(type, Is.EqualTo(DamageType.Normal));
+            }
+        }
+        // 5 standard deviations of 4000 rolls at 13.8 % is about 2.7 %.
+        Assert.That(blocked / (double) count, Is.EqualTo(0.138).Within(0.027));
+    }
 }
