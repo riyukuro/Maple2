@@ -489,10 +489,12 @@ public class PartyHandler : FieldPacketHandler {
         }
     }
 
-    // The lowest level and gear score among the party (or the player alone): the client's GetAvailableRooms.
+    // The lowest level and gear score among the party's online members (or the player alone): the client's
+    // GetAvailableRooms, whose GetMinMemberLevel and GetMinMemberGearScore skip offline members
+    // (partymanager.cpp:860-888).
     private static (short Level, int GearScore) LowestMember(GameSession session) {
         if (session.Party.Party != null) {
-            PlayerInfo[] infos = session.Party.Party.Members.Values.Select(member => member.Info).ToArray();
+            PlayerInfo[] infos = session.Party.Party.Members.Values.Select(member => member.Info).Where(info => info.Online).ToArray();
             if (infos.Length > 0) {
                 return (infos.Min(info => info.Level), infos.Min(info => info.GearScore));
             }

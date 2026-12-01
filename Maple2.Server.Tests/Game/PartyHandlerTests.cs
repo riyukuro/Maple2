@@ -471,6 +471,35 @@ public class PartyHandlerTests {
         Assert.That(asked, Is.Empty);
     }
 
+    // An offline member's level does not count: the client's GetMinMemberLevel and GetMinMemberGearScore skip
+    // offline members (partymanager.cpp:860-888).
+    [Test]
+    public void DungeonMatch_AnOfflineMembersLevelDoesNotCount() {
+        Maple2.Model.Game.Party.Party party = Join(2, leaderIsSelf: true);
+        PlayerInfo offline = party.Members.Values.First(member => member.CharacterId != session.CharacterId).Info;
+        offline.Level = 1;
+        offline.Channel = -1;
+        Rooms(Room(101, DungeonGroupType.normal, minLevel: 20));
+
+        Search(1, 101);
+
+        Assert.That(MatchErrors(), Is.Empty);
+        Assert.That(asked.Single().DungeonMatch.Rooms.Select(room => room.Id), Is.EqualTo(new[] { 101 }));
+    }
+
+    // An online member's level still counts.
+    [Test]
+    public void DungeonMatch_AnOnlineMembersLevelCounts() {
+        Maple2.Model.Game.Party.Party party = Join(2, leaderIsSelf: true);
+        party.Members.Values.First(member => member.CharacterId != session.CharacterId).Info.Level = 1;
+        Rooms(Room(101, DungeonGroupType.normal, minLevel: 20));
+
+        Search(1, 101);
+
+        Assert.That(MatchErrors(), Is.EqualTo(new[] { (DungeonMatchError.s_dungeonMatch_error_lackRequire, 0) }));
+        Assert.That(asked, Is.Empty);
+    }
+
     [Test]
     public void DungeonMatch_ABlockingEnterStateLacksTheRequirement() {
         Rooms(Room(101, DungeonGroupType.normal));
