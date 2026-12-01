@@ -656,8 +656,8 @@ public class BuffManager : IUpdatable {
     }
 
     // <ModifyOverlapCountProperty>: each held copy of a named effect gains or loses stacks, and goes at 0. Run on the
-    // add, or by Buff.Update once the level's delayTick is over.
-    internal void ModifyBuffStackCount(Buff buff) {
+    // add, or by DelayedStart once the level's delayTick is over.
+    private void ModifyBuffStackCount(Buff buff) {
         if (buff.Metadata.ModifyOverlapCount.Length <= 0) {
             return;
         }
@@ -692,13 +692,29 @@ public class BuffManager : IUpdatable {
             CancelBuffs(buff, buff.Metadata.Update.Cancel);
         }
 
-        // Reset skill cooldowns
+        // A delayed level resets cooldowns and gives back uses once its delay is over too (DelayedStart): Soul
+        // Binder's 11100005 (KR: delayTick 100) resets 11100101-11100105 with its cancel of 11100061, and 11100298
+        // resets 11100292 with its stack change on 11100297.
+        if (buff.Metadata.Property.DelayTick <= 0) {
+            ResetCooldowns(buff);
+            GiveBackRecharge(buff);
+        }
+    }
+
+    // What a level with a delayTick does at its start once the delay is over (Buff.Update): its stack change, its
+    // cooldown resets and its given-back uses. Its cancel is the buff's own (Buff.ApplyCancel).
+    internal void DelayedStart(Buff buff) {
+        ModifyBuffStackCount(buff);
+        ResetCooldowns(buff);
+        GiveBackRecharge(buff);
+    }
+
+    private void ResetCooldowns(Buff buff) {
         if (buff.Metadata.Update.ResetCooldown.Length > 0 && Actor is FieldPlayer player) {
             foreach (int skillId in buff.Metadata.Update.ResetCooldown) {
                 player.Session.Config.SetSkillCooldown(skillId);
             }
         }
-        GiveBackRecharge(buff);
     }
 
     // <RemoveRechargingCount>: each start of the effect on a player, its first copy and every reapply that restarts

@@ -228,12 +228,12 @@ public class Buff : IUpdatable, IByteSerializable {
     }
 
     public virtual void Update(long tickCount) {
-        // Its start's cancel and stack change wait for the level's delayTick (BuffManager.SetUpdates); a level without
-        // one had them on the add, and cancels once more here.
+        // Its start's cancel, stack change, cooldown resets and given-back uses wait for the level's delayTick
+        // (BuffManager.SetUpdates); a level without one had them on the add, and cancels once more here.
         if (!activated && tickCount >= ActivateTick(StartTick, Metadata.Property)) {
             ApplyCancel();
             if (Metadata.Property.DelayTick > 0) {
-                Owner.Buffs.ModifyBuffStackCount(this);
+                Owner.Buffs.DelayedStart(this);
             }
 
             activated = true;

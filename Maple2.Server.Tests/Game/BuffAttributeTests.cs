@@ -1407,6 +1407,27 @@ public class BuffAttributeTests {
         Assert.That(Only(11100266).Stacks, Is.EqualTo(5), "once the delay is over, once");
     }
 
+    // delayTick: a level's cooldown resets wait for its delay too. Soul Binder's 11100005 (KR: delayTick 100) resets
+    // 11100101-11100105 with its cancel of 11100061; before, the resets went with the add and the cancel 100 ms later.
+    [Test]
+    public void DelayTick_CooldownResetWaitsForTheDelay() {
+        Start(MapType.None, Quiet(11100005, Plain with { DurationTick = 100, DelayTick = 100 }) with {
+            Update = new AdditionalEffectMetadataUpdate(null, [], [], [11100101], []),
+        });
+        ConfigManager config = test.Session.Config;
+        typeof(ConfigManager).GetField("session", Any)!.SetValue(config, test.Session);
+        typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(config, new Dictionary<int, SkillCooldown>());
+        typeof(ConfigManager).GetField("lastCasts", Any)!.SetValue(config, new Dictionary<int, Maple2.Server.Game.Util.SkillCastRules.LastCast>());
+        config.SetSkillCooldown(11100101, endTick: 60000);
+
+        Add(11100005);
+        Assert.That(config.GetSkillCooldown(11100101)?.EndTick, Is.EqualTo(60000), "on the add");
+        Buffs.Update(1099);
+        Assert.That(config.GetSkillCooldown(11100101)?.EndTick, Is.EqualTo(60000), "during the delay");
+        Buffs.Update(1100);
+        Assert.That(config.GetSkillCooldown(11100101)?.EndTick, Is.EqualTo(0), "once the delay is over");
+    }
+
     // A cast tells the buffs held before it and then puts on its own (SkillHandler.CastStartEffects). Dark Cloak
     // 10800051 gives 10800055, which on a cast gives 10800057 (cancels the cloak 10800052 after 500 ms): the cloak's own
     // cast does not, the next cast does.
