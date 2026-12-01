@@ -371,6 +371,45 @@ public class BuffAttributeTests {
         Assert.That(Only(62100016).ShieldHealth, Is.EqualTo(655500));
     }
 
+    // A higher level whose keep effect differs from the held level's keeps the remove and the add: the client plays the keep
+    // effect from an add and ends it on a remove, and an update with a level change restarts nothing (additionalcli_1.cpp:
+    // 184-193, 269-310), so the old level's effect would play for the whole buff. 60152001 (KR: level 1 keepEffect
+    // Eff_Laoz_Additional_ScreenMasking_1_Keep, level 2 ..._2_Keep).
+    [Test]
+    public void Level_HigherWithOtherKeepEffectIsRemoveAndAdd() {
+        AdditionalEffectMetadata effect = Effect(60152001, Plain with { DurationTick = 7000, MaxCount = 10, ResetCondition = BuffResetCondition.Reset2, KeepEffect = "Eff_Laoz_Additional_ScreenMasking_1_Keep" });
+        Start(MapType.None, effect, effect with { Level = 2, Property = effect.Property with { KeepEffect = "Eff_Laoz_Additional_ScreenMasking_2_Keep" } });
+        Add(60152001, tick: 1000, level: 1);
+        int objectId = Only(60152001).ObjectId;
+        test.TakeSent();
+
+        Add(60152001, tick: 1500, level: 2);
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent.Select(packet => (int) packet[2]), Is.EqualTo(new[] { 1, 0 }), "a remove, then an add");
+        var reader = new Maple2.PacketLib.Tools.ByteReader(sent[0], 3);
+        Assert.That(reader.ReadInt(), Is.EqualTo(Player.ObjectId));
+        Assert.That(reader.ReadInt(), Is.EqualTo(objectId), "the remove names the held buff");
+        Assert.That(Only(60152001).Level, Is.EqualTo(2));
+    }
+
+    // A level that ends the keep effect (the higher one has none) is applied the same way; levels with the same keep effect, or
+    // a held level with none (the client starts a keep effect on its next frame), stay one update.
+    [TestCase("Eff_A_Keep", null, 2)]
+    [TestCase("Eff_A_Keep", "Eff_A_Keep", 1)]
+    [TestCase(null, "Eff_B_Keep", 1)]
+    [TestCase(null, null, 1)]
+    public void Level_HigherKeepEffect_SendsOnlyWhatTheClientNeeds(string? held, string? next, int packets) {
+        AdditionalEffectMetadata effect = Effect(60152001, Plain with { DurationTick = 7000, MaxCount = 10, ResetCondition = BuffResetCondition.Reset2, KeepEffect = held });
+        Start(MapType.None, effect, effect with { Level = 2, Property = effect.Property with { KeepEffect = next } });
+        Add(60152001, tick: 1000, level: 1);
+        test.TakeSent();
+
+        Add(60152001, tick: 1500, level: 2);
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).ToList();
+        Assert.That(sent, Has.Count.EqualTo(packets));
+        Assert.That(sent[^1][2], Is.EqualTo(packets == 1 ? 2 : 0), "an update, or an add after the remove");
+    }
+
     // A saved buff comes back on login with the time it had left (the World takes the time out of play off one not
     // on game time); one with no time left does not come back. 90000080 (KR: useInGameTime 1, 1 h), 10000051 (not set).
     [TestCase(10000051, 250000, 250000)]

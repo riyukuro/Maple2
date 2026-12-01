@@ -17,6 +17,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     private readonly CooldownGroupRates groupRates;
     private readonly SpecialEffects specialEffects;
     private readonly MotionHide hides;
+    private readonly MotionKeepEffects keepEffects;
     private readonly FinalStatusRows finals;
     private readonly ClientSpecialAbility specialAbility;
     // The same table for the played levels' own <SpecialAbility> (PlayedAdditionalRows.SpecialAbility), apart so its
@@ -40,6 +41,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         finals = new FinalStatusRows(xmlReader);
         hides = new MotionHide(xmlReader);
         Console.WriteLine($"Additional effect levels that hide their holder: {hides.Count}");
+        keepEffects = new MotionKeepEffects(xmlReader);
+        Console.WriteLine($"Additional effect levels with a keep effect: {keepEffects.Count}");
         specialAbility = new ClientSpecialAbility(playedReader, xmlReader);
         if (playedReader != null) {
             playedParser = new AdditionalEffectParser(playedReader);
@@ -409,7 +412,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 Hide: Hide(id, data.BasicProperty.level),
                 ClearConditions: ClearConditions(data.MotionProperty.clearCondition),
                 ConfusionMove: data.MotionProperty.confusionMove,
-                NoFly: data.MotionProperty.noFly),
+                NoFly: data.MotionProperty.noFly,
+                KeepEffect: keepEffects.Get(id, data.BasicProperty.level)),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),

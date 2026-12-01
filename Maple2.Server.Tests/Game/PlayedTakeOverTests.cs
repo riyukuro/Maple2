@@ -307,6 +307,7 @@ public class PlayedTakeOverTests {
         var hides = (MotionHide) RuntimeHelpers.GetUninitializedObject(typeof(MotionHide));
         typeof(MotionHide).GetField("hidden", Any)!.SetValue(hides, new HashSet<(int, short)>());
         typeof(AdditionalEffectMapper).GetField("hides", Any)!.SetValue(mapper, hides);
+        typeof(AdditionalEffectMapper).GetField("keepEffects", Any)!.SetValue(mapper, new MotionKeepEffects());
         return mapper;
     }
 
@@ -686,6 +687,7 @@ public class PlayedTakeOverTests {
         var specials = (SpecialEffects) RuntimeHelpers.GetUninitializedObject(typeof(SpecialEffects));
         typeof(SpecialEffects).GetField("effects", Any)!.SetValue(specials, System.Activator.CreateInstance(typeof(SpecialEffects).GetField("effects", Any)!.FieldType));
         typeof(AdditionalEffectMapper).GetField("specialEffects", Any)!.SetValue(mapper, specials);
+        typeof(AdditionalEffectMapper).GetField("keepEffects", Any)!.SetValue(mapper, new MotionKeepEffects());
         var unread = new List<string>();
         object?[] args = [id, played[id], unread, null];
         var levels = (List<AdditionalEffectMetadata>?) typeof(AdditionalEffectMapper).GetMethod("Own", Any)!.Invoke(mapper, args);

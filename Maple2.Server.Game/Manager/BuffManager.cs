@@ -171,8 +171,11 @@ public class BuffManager : IUpdatable {
                 // remove and the add. Chosen here (FORK.md). A shield keeps the remove and the add: the client takes the shield
                 // bar's maximum only from an add (AdditionalCli::FUN_14096be10 SetShieldMax, additionalcli_1.cpp:131-141), an
                 // update sets the value alone (DecodeModifyPacket flag 2, :200-205), so the new level's bar would be drawn
-                // against the old level's maximum.
-                bool inPlace = notifyField && existing.Metadata.Shield == null && additionalEffect.Shield == null;
+                // against the old level's maximum. A level whose keep effect differs from the held one's also keeps them: the keep
+                // effect starts only on an add while none is playing and ends only on a remove (additionalcli_1.cpp:269-310), an
+                // update with a level change restarts it only for an enabled flip (:184-193), so the old level's would play on.
+                bool inPlace = notifyField && existing.Metadata.Shield == null && additionalEffect.Shield == null
+                               && !ChangesKeepEffect(existing.Metadata, additionalEffect);
                 if (inPlace) {
                     replacedObjectId = existing.ObjectId;
                     replaced = existing;
@@ -504,6 +507,11 @@ public class BuffManager : IUpdatable {
     }
 
     public int ForceApplyTarget() => ForceApplyTarget(EnumerateBuffs());
+
+    // Whether the held level plays a keep effect that the next level lacks or names otherwise: the client never ends or restarts it on an update.
+    public static bool ChangesKeepEffect(AdditionalEffectMetadata held, AdditionalEffectMetadata next) {
+        return !string.IsNullOrEmpty(held.Property.KeepEffect) && held.Property.KeepEffect != next.Property.KeepEffect;
+    }
 
     // Whether an enabled buff held hides its holder (Motion hide; AdditionalCliList::IsHidden, set by FUN_140972a00
     // from the enabled, unsuspended effects): the holder is no target of a range without applyTarget bit 4.

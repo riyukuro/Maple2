@@ -66,7 +66,10 @@ public record AdditionalEffectMetadataProperty(
     // The client applies both to its own player (AdditionalCliList::FUN_140972a00 sums them over the enabled buffs
     // that are not suspended); the server only shows them (PlayerControlRules).
     bool ConfusionMove = false,
-    bool NoFly = false);
+    bool NoFly = false,
+    // MotionProperty keepEffect: the effect the client plays on the holder while the effect is on (null: none). An update does
+    // not restart it (additionalcli_1.cpp:184-193), so a level whose name differs is applied by a remove and an add (BuffManager).
+    string? KeepEffect = null);
 
 // BasicProperty attackPossibleSkillIDs, attackPossibleDotEffectIDs and attackPossibleEffectID (additionalactionadditional.cpp:1080):
 // the skills and the damage over time effects that still hit the holder, and an effect whose holders hit it with anything.
