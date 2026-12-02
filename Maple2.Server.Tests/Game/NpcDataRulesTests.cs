@@ -316,7 +316,7 @@ public class NpcDataRulesTests : TriggerTestBase {
         Tick(600);
         Assert.That(npc.BattleState.InBattle, Is.False, "without the tag");
 
-        Spawn(Tagged(KeepWindowNpc(), "keep_battle", BattleState.BattleOnSpawnTag));
+        Spawn(Tagged(KeepWindowNpc(), BattleState.BattleOnSpawnTag));
         Assert.That(npc.BattleState.InBattle, Is.True, "at the spawn");
         Assert.That(npc.ControlFlags, Is.EqualTo(NpcControlRules.Flags(true, false)), "control at the spawn");
         npc.MovementState.Update(Field.FieldTick);
@@ -330,6 +330,92 @@ public class NpcDataRulesTests : TriggerTestBase {
         Tick(600);
         Assert.That(npc.BattleState.TargetId, Is.Zero, "target let go");
         Assert.That(npc.BattleState.InBattle, Is.False, "after the target is let go");
+    }
+
+    // The npc takes a target that stands (with the other player) far past its sight and last sight; whether it is still in battle after it lets go of
+    // it (null when it keeps it).
+    private bool? InBattleAfterTheDrop(FieldNpc spawned, FieldPlayer player) {
+        spawned.BattleState.ForceTarget(player);
+        NpcMetadataDistance distance = spawned.Value.Metadata.Distance;
+        player.Position = spawned.Position + new Vector3(Math.Max(distance.Sight, distance.LastSightRadius) + 500, 0, 0);
+        test.Session.Player.Position = player.Position;
+        SetTick(Field.FieldTick + 600);
+        spawned.BattleState.Update(Field.FieldTick);
+        return spawned.BattleState.TargetId != 0 ? null : spawned.BattleState.InBattle;
+    }
+
+    // An npc with the keep_battle tag stays in battle after it lets go of its target, from its first target or (with
+    // battle_on_spawn) from its spawn, until its death, and with no target it searches its last-sight window; without
+    // the tag the battle ends at the drop and the npc searches its sight.
+    [Test]
+    public void KeepBattle_StaysInBattleUntilTheDeath() {
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(InBattleAfterTheDrop(npc, player), Is.False, "without the tag");
+        player.Position = npc.Position + new Vector3(1650, 0, 0);
+        test.Session.Player.Position = player.Position;
+        Tick(600);
+        Assert.That(npc.BattleState.TargetId, Is.Zero, "without the tag, not taken past the sight");
+
+        Spawn(Tagged(KeepWindowNpc(), BattleState.KeepBattleTag));
+        player = SecondPlayer().Session.Player;
+        Assert.That(npc.BattleState.InBattle, Is.False, "keep_battle alone: not at the spawn");
+        Assert.That(InBattleAfterTheDrop(npc, player), Is.True, "keep_battle after its first target");
+
+        Spawn(Tagged(KeepWindowNpc(), BattleState.BattleOnSpawnTag, BattleState.KeepBattleTag));
+        player = SecondPlayer().Session.Player;
+        Tick(600);
+        Assert.That(npc.BattleState.InBattle, Is.True, "at the spawn");
+        Assert.That(InBattleAfterTheDrop(npc, player), Is.True, "with battle_on_spawn, after a target");
+
+        // With no target the kept battle searches the last sight (1800), not only the sight (1500).
+        player.Position = npc.Position + new Vector3(1650, 0, 0);
+        test.Session.Player.Position = player.Position;
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(player), "taken back between the sight and the last sight");
+
+        typeof(Actor<Npc>).GetField("<IsDead>k__BackingField", Any)!.SetValue(npc, true);
+        Tick();
+        Assert.That(npc.BattleState.InBattle, Is.False, "at the death");
+    }
+
+    // Every npc row of the data pack, spawned, takes a target and lets go of it: it is still in battle exactly when it
+    // has the keep_battle tag.
+    [Test]
+    public void KeepBattle_EveryRow_StaysInBattleAfterTheDrop() {
+        List<NpcMetadata> all = Rows();
+        NpcMetadata dummy = Spawn(KeepWindowNpc()).Value.Metadata;
+        FieldPlayer player = SecondPlayer().Session.Player;
+        int tagged = 0, onSpawn = 0, skipped = 0;
+        var kept = new List<string>();
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            bool has = row.Basic.HasPropertyTag(BattleState.KeepBattleTag);
+            // Alone in the field: the search after the drop finds no other npc to take.
+            Field.Mobs.Clear();
+            Field.Npcs.Clear();
+            // The test field has no model data: the row spawns with the test npc's model (the rule reads only the tags).
+            FieldNpc? spawned = Field.SpawnNpc(row with { Model = dummy.Model, Skill = dummy.Skill }, new Vector3(3000, 0, 0), Vector3.Zero, disableAi: true);
+            if (spawned is null) {
+                skipped++;
+                continue;
+            }
+            if (has) {
+                tagged++;
+                if (row.Basic.HasPropertyTag(BattleState.BattleOnSpawnTag)) onSpawn++;
+            }
+            bool? inBattle = InBattleAfterTheDrop(spawned, player);
+            if (inBattle is null) {
+                kept.Add(row.Id.ToString());
+            } else if (inBattle != has) {
+                failures.Add($"{row.Id} in battle {!has}");
+            }
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with keep_battle ({onSpawn} also battle_on_spawn), {skipped} not spawned "
+                                  + $"(not in the played client's data), {kept.Count} keep the target ({string.Join(", ", kept.Take(20))}); keep_battle rows: "
+                                  + string.Join(", ", all.Where(row => row.Basic.HasPropertyTag(BattleState.KeepBattleTag)).Select(row => row.Id)));
+        Assert.That(tagged, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
 
     // Every npc row of the data pack, spawned: it is in battle at its spawn exactly when it has the battle_on_spawn tag.

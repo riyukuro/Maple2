@@ -31,14 +31,27 @@ public class BattleState {
     }
     public bool KeepBattle = false;
     public bool CanBattle = true;
-    public bool InBattle { get => TargetId != 0 || KeepBattle || (spawnBattle && CanBattle); }
+    public bool InBattle { get => TargetId != 0 || KeepBattle || ((spawnBattle || battleKept) && CanBattle); }
 
     // An npc with the battle_on_spawn property tag is in battle from its spawn, with no target (the client only parses
     // the tag, npcdata.cpp Unk_ParsePropertyTag, so the rule is the server's, read from its name): it runs its battle
     // tree and the clients show it in its battle stance. Chosen here: that first battle ends as any battle does, when
-    // the npc lets go of a target it took, or at its death.
+    // the npc lets go of a target it took (unless it has keep_battle), or at its death.
     public const string BattleOnSpawnTag = "battle_on_spawn";
     private bool spawnBattle;
+
+    // An npc with the keep_battle property tag stays in battle from its spawn (with battle_on_spawn) or its first
+    // target until its death, with or without a target. The client only parses the tag (npcdata.cpp
+    // Unk_ParsePropertyTag, bit 10; nothing reads it), so the rule is the server's; an AI file says what it is for:
+    // "battle_on_spawn,keep_battle" in the npc's propertyTags "ensure that the battle never unravels" (a Turka support
+    // monster's comment beside its MarbleTurkaSupportMany signal). The target still comes and goes by the npc's sight
+    // and last sight, and the battle tree goes on running. KR and NA 21001030/21001031
+    // (AI_KritiasSlime_MiniPuzzle_TypeA/B: sight 300, last sight 450, a battle tree whose near node, 10 to 600,
+    // targets the friendly player and faces it while it waits for the player's bow) used to end the battle when the
+    // player stepped past 450, then saw only its sight on the way back, and lost the player who came back to 400.
+    // Chosen here: with no target, the kept battle searches the last-sight window (SearchTarget).
+    public const string KeepBattleTag = "keep_battle";
+    private bool battleKept;
 
     // Why the last target was dropped, for the battle end log line (AiState): "dropped" when the path that dropped it
     // names no reason (SetTarget(null), a ranked pick of nobody), else the reason that path sets after the drop.
@@ -52,6 +65,8 @@ public class BattleState {
                 keptPastNode = null;
                 if (value == null) {
                     spawnBattle = false;
+                } else if (!battleKept && KeepsBattle()) {
+                    battleKept = true;
                 }
                 LostReason = value == null ? "dropped" : "";
                 if (actor is FieldNpc npc) {
@@ -73,7 +88,10 @@ public class BattleState {
     public BattleState(FieldNpc actor) {
         this.actor = actor;
         spawnBattle = actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(BattleOnSpawnTag);
+        battleKept = spawnBattle && KeepsBattle();
     }
+
+    private bool KeepsBattle() => actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(KeepBattleTag);
 
     // A GM's mob-attack command aims the npc at its player (debug only); the npc's own update may drop it again.
     public void ForceTarget(IActor target) {
@@ -129,6 +147,7 @@ public class BattleState {
         if (actor.IsDead) {
             Target = null;
             spawnBattle = false;
+            battleKept = false;
             LostReason = "dead";
 
             return;
@@ -430,9 +449,14 @@ public class BattleState {
         }
 
         int friendlyType = GetTargetType();
-        float sightSquared = actor.Value.Metadata.Distance.Sight;
-        float sightHeightUp = actor.Value.Metadata.Distance.SightHeightUp;
-        float sightHeightDown = actor.Value.Metadata.Distance.SightHeightDown;
+        // A kept battle with no target (keep_battle) searches the last-sight window, the one the npc keeps a target in:
+        // its sight alone lost the player who stepped out of the last sight and came back between the two, while the
+        // battle tree's node (21001030's near 10 to 600) still waited on that player.
+        NpcMetadataDistance distance = actor.Value.Metadata.Distance;
+        bool keptSearch = battleKept && TargetId == 0 && distance.LastSightRadius > distance.Sight;
+        float sightSquared = keptSearch ? distance.LastSightRadius : distance.Sight;
+        float sightHeightUp = keptSearch ? distance.LastSightHeightUp : distance.SightHeightUp;
+        float sightHeightDown = keptSearch ? distance.LastSightHeightDown : distance.SightHeightDown;
 
         sightSquared *= sightSquared;
 
