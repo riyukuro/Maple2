@@ -791,8 +791,17 @@ public partial class FieldManager : IField {
 
     protected virtual void UpdateRoomTimer(long tickCount) => RoomTimer?.Update(tickCount);
 
+    // A player that holds on to an npc (state 32 naming the npc) sits on the npc's hold node (StateHold, stateholddata.cpp:204-245):
+    // the position it syncs is the node's world position, which a carry can take out of the map's box. That position is
+    // not the player's own move, so it is neither a fall nor a return. A hold on a player or a mount follows a holder
+    // that is checked itself, and any other state is checked as before.
+    public bool IsHeldOnNpc(FieldPlayer player) {
+        int held = player.StateActorId;
+        return player.State == ActorState.Hold && held != 0 && (Npcs.ContainsKey(held) || Mobs.ContainsKey(held));
+    }
+
     public void EnsurePlayerPosition(FieldPlayer player) {
-        if (Entities.BoundingBox.Contains(player.Position, 0.001f)) {
+        if (Entities.BoundingBox.Contains(player.Position, 0.001f) || IsHeldOnNpc(player)) {
             return;
         }
 
