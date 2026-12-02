@@ -15,9 +15,13 @@ public static class DamageCalculator {
 
     // The share of the target's defense a hit counts: the caster's piercing rate (stat 0x1f in thousandths, so 0.15 is
     // 15 %), lowered by the target's piercing resistance and capped at 30 %. The client's offense score divides by the
-    // same 1 - min(rate, 0.3). No piercing counts the whole defense.
+    // same 1 - min(rate, 0.3). No piercing counts the whole defense. A piercing resistance of -1 or below (the KMS2 PvP
+    // buff 90000806 goes down to -1) leaves nothing to divide by: any piercing then counts the cap, none the whole defense.
     internal static double DefensePierce(double piercing, double piercingResistance) {
-        return 1 - Math.Min(0.3, piercing / (1 + piercingResistance));
+        if (piercing <= 0) {
+            return 1;
+        }
+        return 1 - (1 + piercingResistance <= 0 ? 0.3 : Math.Min(0.3, piercing / (1 + piercingResistance)));
     }
 
     // The part of its full hit an npc (not a pet) deals, for a roll in [0, 1): even between 0.96 and 1.

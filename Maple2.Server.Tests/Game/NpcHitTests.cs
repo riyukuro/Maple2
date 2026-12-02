@@ -128,6 +128,13 @@ public class NpcHitTests : NpcHitFixture {
         Assert.That(DamageCalculator.DefensePierce(0.6, 0), Is.EqualTo(0.7).Within(1e-9));
         // The target's piercing resistance divides the rate: 30 % against 100 % resistance counts 85 % of the defense.
         Assert.That(DamageCalculator.DefensePierce(0.3, 1), Is.EqualTo(0.85).Within(1e-9));
+        // A resistance of -1 (90000806's last level) or below: no piercing still counts the whole defense (0 / 0 gave
+        // NaN, a hit of no number), and any piercing the cap (a negative share would raise the defense).
+        Assert.That(DamageCalculator.DefensePierce(0, -1), Is.EqualTo(1));
+        Assert.That(DamageCalculator.DefensePierce(0, -1.5), Is.EqualTo(1));
+        Assert.That(DamageCalculator.DefensePierce(0.05, -1), Is.EqualTo(0.7).Within(1e-9));
+        Assert.That(DamageCalculator.DefensePierce(0.05, -1.5), Is.EqualTo(0.7).Within(1e-9));
+        Assert.That(DamageCalculator.DefensePierce(0.05, -0.5), Is.EqualTo(0.9).Within(1e-9));
     }
 
     // An attack of neither type (attacktype 0) hits with the npc's higher attack, against that type's resistance; it
