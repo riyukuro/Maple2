@@ -6,9 +6,11 @@ using Maple2.Database.Storage;
 using Maple2.File.Ingest;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Model;
@@ -17,8 +19,8 @@ using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
-// The quest counters of condition types that had no writer, with the KR and NA quest rows' conditions as the ingest
-// reads them (QuestMapper: ConvertCodes of the code and the target). Each test fails when its report is taken out.
+// The quest counters of condition types that had no writer, with the quest rows' conditions (most of them CN, JP or NA
+// event rows) as the ingest reads them (QuestMapper: ConvertCodes of the code and the target). Each test fails when its report is taken out.
 public class QuestCounterWiringTests : TriggerTestBase {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int QuestId = 91000001;
@@ -40,7 +42,7 @@ public class QuestCounterWiringTests : TriggerTestBase {
     private Quest Completed(int id, QuestMetadataBasic basic) =>
         test.StartQuest(TestGameSession.QuestData(id) with { Basic = basic });
 
-    // 89080063 (NA): <condition type="repeat_quest_clear" code="73000001-73000040" value="3" />: each completed
+    // 89080063 (JP; not in the KR or NA ingest): <condition type="repeat_quest_clear" code="73000001-73000040" value="3" />: each completed
     // repeatable quest of the code counts (the guild daily quests are repeat 2); a quest completed once, or a
     // repeatable quest outside the code, does not.
     [Test]
@@ -59,7 +61,7 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(2));
     }
 
-    // 89080070 (NA): code 73000050-73000059, the guild weekly quests (repeat 3).
+    // 89080070 (JP): code 73000050-73000059, the guild weekly quests (repeat 3).
     [Test]
     public void RepeatQuestClear_89080070_AWeeklyQuestOfTheCode() {
         StartCompletion();
@@ -120,7 +122,7 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
 
-    // 89050128 (KR and NA): <condition type="npc_field_boss" value="10" />, a field boss (class 4) of any level;
+    // 89050128 (NA): <condition type="npc_field_boss" value="10" />, a field boss (class 4) of any level;
     // 89060049 adds code="10". An elite does not count.
     [Test]
     public void NpcFieldBoss_89050128_AFieldBoss() {
@@ -157,8 +159,9 @@ public class QuestCounterWiringTests : TriggerTestBase {
         }));
     }
 
-    // 89000006 (KR and NA): <condition type="music_concert_cheer_up" value="1" />: the applaud (90210001) and the
-    // glowstick (90210002) of the concert map count; the same emote on another map, or another emote, does not.
+    // 89000006 (CN; not in the KR or NA ingest): <condition type="music_concert_cheer_up" value="1" />, "use fireworks,
+    // glowsticks or applause in Queenstown": the applaud (90210001) and the glowstick (90210002) of the concert map
+    // count; the same emote on another map, or another emote, does not.
     [TestCase(Constant.PerformanceMapId, 90210001, 1)]
     [TestCase(Constant.PerformanceMapId, 90210002, 1)]
     [TestCase(Constant.PerformanceMapId, 90210003, 0)]
@@ -172,10 +175,27 @@ public class QuestCounterWiringTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
     }
+
+    // The fireworks button of the concert dialog (mode 14) counts too; without the concert stage it is refused.
+    [TestCase(true, 1)]
+    [TestCase(false, 0)]
+    public void MusicConcertCheerUp_89000006_TheFireworks(bool stage, int counted) {
+        Start();
+        if (stage) {
+            typeof(FieldManager).GetField("PerformanceStage", Any)!.SetValue(Field, new PerformanceStageManager(Field));
+        }
+        Quest quest = StartQuest(Condition(ConditionType.music_concert_cheer_up, 1, [], []));
+
+        new InstrumentHandler { TableMetadata = null!, BanWordStorage = null! }.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(14)));
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counted));
+    }
     #endregion
 
     #region vipgm (EventRewardHandler)
-    // 70300031 (KR and NA): <condition type="vipgm" value="1" />: the buddy event page's click (EventReward 5, a 1) counts.
+    // 70300031 (feature VIPGM, off in the KR and NA ingest): <condition type="vipgm" value="1" />: the buddy event page's
+    // click (EventReward 5, a 1) counts.
     [Test]
     public void Vipgm_70300031_TheCommunityButtonClick() {
         Start();
@@ -201,21 +221,41 @@ public class QuestCounterWiringTests : TriggerTestBase {
         other.Session.Field = Field;
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(other.Session.Player, Field);
         other.Session.Player.Value.Character.GuildId = guildId;
+        other.Session.Party = new PartyManager(other.World, other.Session); // no party, as a session gets at its entry
         return other;
     }
 
-    // 89000021 (KR and NA): <condition type="guild_trigger" code="ZakumArmDeath01" value="1" target="10" />: the trigger
-    // code counts for a guild once ten of its members are in the field.
+    // The player's party: the player and more members of its guild, guildMembers in all, and one of another guild.
+    private void GuildParty(long guildId, int guildMembers) {
+        test.Session.Player.Value.Character.GuildId = guildId;
+        PartyMember Member(long characterId, long memberGuildId) => new() {
+            PartyId = 5,
+            Info = new PlayerInfo(new CharacterInfo(test.Session.AccountId, characterId, $"member{characterId}", "", "", Gender.Male, Job.Newbie, 20),
+                "", new AchievementInfo(), []) { GuildId = memberGuildId },
+        };
+        PartyMember leader = Member(test.Session.CharacterId, guildId);
+        var party = new Party(5, leader);
+        party.Members[leader.CharacterId] = leader;
+        for (int i = 1; i < guildMembers; i++) {
+            party.Members[test.Session.CharacterId + i] = Member(test.Session.CharacterId + i, guildId);
+        }
+        party.Members[test.Session.CharacterId + 100] = Member(test.Session.CharacterId + 100, guildId + 1);
+        test.Session.Party = new PartyManager(test.World, test.Session);
+        typeof(PartyManager).GetField("<Party>k__BackingField", Any)!.SetValue(test.Session.Party, party);
+    }
+
+    // 89000021 (CN; not in the KR or NA ingest): <condition type="guild_trigger" code="ZakumArmDeath01" value="1"
+    // target="10" />, "as a guild party (10 people)": the trigger code counts once ten members of the player's guild
+    // are in its party. Members of the guild in the field but not in the party, and another guild's members, do not.
     [TestCase(9, 0)]
     [TestCase(10, 1)]
-    public void GuildTrigger_89000021_TenMembersOfTheGuildInTheField(int members, int counted) {
+    public void GuildTrigger_89000021_TenMembersOfTheGuildInTheParty(int members, int counted) {
         Start(new Ms2TriggerBox(Vector3.Zero, new Vector3(300, 300, 300), 1, true));
         test.Session.Player.Position = Vector3.Zero;
-        test.Session.Player.Value.Character.GuildId = 7;
-        for (int i = 1; i < members; i++) {
-            GuildMember(100 + i, 7);
+        GuildParty(7, members);
+        for (int i = 1; i <= 10; i++) {
+            GuildMember(100 + i, 7); // in the field, not in the party
         }
-        GuildMember(200, 8); // another guild's member does not count
         Quest quest = StartQuest(Condition(ConditionType.guild_trigger, 1, ["ZakumArmDeath01"], ["10"]));
 
         Action("""<action name="set_achievement" trigger_id="1" type="trigger" achieve="ZakumArmDeath01" />""");

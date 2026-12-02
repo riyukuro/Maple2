@@ -230,8 +230,9 @@ public static class SurvivalConditions {
         };
         raises.AddRange(entry.Items.Select(item => new Raise(ConditionType.survival_item_get, Target: item.Value, Code: item.Key)));
         raises.AddRange(entry.KillSkills.Select(skill => new Raise(ConditionType.survival_kill_use_skill, Target: skill.Value, Code: skill.Key)));
-        // The counter is whole minutes (the quests read "survive 5 minutes": value 5; the trophy's grades run 200 to 1000),
-        // as the one-minute tick of stay_map counts.
+        // The counter is whole minutes (80000440 reads "survive 5 minutes": value 5). The client files survive_map with
+        // playtime and stay_map (condition kind 0x11) and shows a trophy goal of the kind as one duration, as for
+        // playtime's 23100001, whose last grade is 525600 (a year in minutes); stay_map's 600 reads "10 hours".
         long minutes = entry.EndTick < startTick ? 0 : (entry.EndTick - startTick) / 60_000;
         if (minutes > 0) {
             raises.Add(new Raise(ConditionType.survive_map, Counter: minutes, Code: mapId));

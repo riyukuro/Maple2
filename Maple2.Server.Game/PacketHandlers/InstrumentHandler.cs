@@ -374,6 +374,9 @@ public class InstrumentHandler : FieldPacketHandler {
         // Any player in the concert dialog may send it (the client throttles it to one per 2 s); every client in
         // the field shows the effect over the sender (CInstrumentManager::OnPacket 14 picks the kind itself).
         session.Field.Broadcast(InstrumentPacket.Fireworks(session.Player.ObjectId));
+        // The cheer rows read "use fireworks, glowsticks or applause in Queenstown" (89000006, 89010011): the fireworks
+        // count for music_concert_cheer_up as the two cheer emotes do.
+        session.ConditionUpdate(ConditionType.music_concert_cheer_up);
     }
 
     private void HandleEmote(GameSession session, IByteReader packet) {

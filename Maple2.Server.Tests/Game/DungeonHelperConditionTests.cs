@@ -7,12 +7,15 @@ using Maple2.Server.Game.Manager.Field;
 
 namespace Maple2.Server.Tests.Game;
 
-// The quest conditions of a veteran's clear with a rookie, from real KR and NA rows, through DungeonFieldManager.ChangeState.
+// The quest conditions of a veteran's clear with a rookie, from the CN and JP event rows (no KR or NA quest uses these
+// two types), through DungeonFieldManager.ChangeState.
 public class DungeonHelperConditionTests {
     private const int Room = 90000300;
 
-    // 89010083 (dungeon_help_beginner, value 3) and 89010141 (dungeon_help_beginner_helper, value 2): a veteran that
-    // clears the room with a rookie counts both; the rookie does not, nor a veteran that clears with another veteran.
+    // 89010083 (dungeon_help_beginner, value 3, "a newbie and a veteran clear a dungeon together 3 times") and 89010141
+    // (dungeon_help_beginner_helper, value 2, "clear a dungeon with a newbie adventurer 2 times"): a veteran that clears
+    // the room with a rookie counts both; the rookie counts dungeon_help_beginner only (89010171 "ask for help or clear
+    // with a newbie"); a veteran that clears with another veteran counts neither.
     [TestCase(true, 1)]
     [TestCase(false, 0)]
     public void Helper_89010141_AVeteransClearWithARookie(bool otherIsRookie, int counted) {
@@ -51,7 +54,7 @@ public class DungeonHelperConditionTests {
 
         Assert.Multiple(() => {
             Assert.That((veteranBeginner.Conditions[0].Counter, veteranHelper.Conditions[0].Counter), Is.EqualTo((counted, counted)));
-            Assert.That((otherBeginner.Conditions[0].Counter, otherHelper.Conditions[0].Counter), Is.EqualTo((0, 0)));
+            Assert.That((otherBeginner.Conditions[0].Counter, otherHelper.Conditions[0].Counter), Is.EqualTo((counted, 0)));
         });
     }
 }

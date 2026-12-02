@@ -220,12 +220,18 @@ public class DungeonFieldManager : FieldManager {
         if (DungeonRoomRecord.RandomMatch) {
             player.Session.ConditionUpdate(ConditionType.dungeon_random_bonus, codeLong: DungeonId);
         }
-        if (DungeonRoomRules.WithOtherVeteran(characterId, veterans)) {
+        // A clear of a rookie with a veteran counts dungeon_help_beginner for both sides (89010083 "a newbie and a veteran
+        // clear a dungeon together", 89010171 "ask for help or clear with a newbie"), then the rookie's own type
+        // (helpee) or the veteran's (helper).
+        bool helped = DungeonRoomRules.WithOtherVeteran(characterId, veterans);
+        bool helper = DungeonRoomRules.AsHelperOfRookie(characterId, veterans);
+        if (helped || helper) {
+            player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner);
+        }
+        if (helped) {
             player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helpee);
         }
-        // The veteran that cleared with a rookie counts both of its helper types.
-        if (DungeonRoomRules.AsHelperOfRookie(characterId, veterans)) {
-            player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner);
+        if (helper) {
             player.Session.ConditionUpdate(ConditionType.dungeon_help_beginner_helper);
         }
     }
