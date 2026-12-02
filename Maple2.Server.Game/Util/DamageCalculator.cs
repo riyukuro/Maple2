@@ -306,7 +306,7 @@ public static class DamageCalculator {
             // resistance and damage rate. Neither the client nor the data says what an attack of neither type deals; the
             // 23 such attacks of GMS2 npcs with a damage rate (rates 1 to 2.7, KMS2 has 29) are cast by npcs whose two
             // attacks are within 0.1 % of each other, so they hit like the npc's other attacks. Before, it dealt 1.
-            // An attack of both types counts half of the higher attack (unconfirmed: no recording of one).
+            // An attack of both types counts half of the higher attack (unconfirmed: no retail hit of one is known).
             case AttackType.None:
             case AttackType.All:
                 BasicAttribute attackTypeAttribute = caster.Stats.Values[BasicAttribute.PhysicalAtk].Total >= caster.Stats.Values[BasicAttribute.MagicalAtk].Total
