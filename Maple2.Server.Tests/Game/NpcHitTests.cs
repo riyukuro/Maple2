@@ -209,8 +209,9 @@ public class NpcHitTests : NpcHitFixture {
     // of defense 100 and no resistance.
     private FieldPlayer Striker(FieldNpc npc) {
         FieldPlayer player = Knight(0, 0);
-        // The test session's stats have no actor, which hits with a bonus attack of 1 as an npc does.
-        typeof(StatsManager).GetField("<Actor>k__BackingField", Any)!.SetValue(player.Stats, player);
+        // The test session's stats start without an actor, which hits with a bonus attack of 1 as an npc does; a field
+        // entry gives them the player (FieldManager.SpawnPlayer), as here.
+        player.Stats.ResetActor(player);
         Set(player.Stats.Values, BasicAttribute.MinWeaponAtk, 1000);
         Set(player.Stats.Values, BasicAttribute.MaxWeaponAtk, 1000);
         Set(player.Stats.Values, BasicAttribute.BonusAtk, 0);
