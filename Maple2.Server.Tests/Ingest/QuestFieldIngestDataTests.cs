@@ -53,10 +53,15 @@ public class QuestFieldIngestDataTests {
             PackFileEntry? table = played?.Files.FirstOrDefault(file =>
                 string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
             if (table != null) {
-                npcs = PlayedClientQuests.Npcs(played!.GetXmlDocument(table), node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")));
+                // Read here and not through PlayedClientQuests.Npcs, which the mapper uses: the test must not share
+                // the reading it checks. A row the client keeps is one whose feature is on (IsElementFeatureEnabled).
+                npcs = new Dictionary<int, (int Start, int Complete)>();
                 foreach (XmlElement row in played!.GetXmlDocument(table).DocumentElement?.SelectNodes("quest")?.OfType<XmlElement>() ?? []) {
                     if (int.TryParse(row.GetAttribute("id"), out int id)) {
                         raw[id] = Read(row);
+                        if (id != 0 && FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature"))) {
+                            npcs[id] = (NpcOf(row, "start"), NpcOf(row, "complete"));
+                        }
                     }
                 }
             }
@@ -71,6 +76,10 @@ public class QuestFieldIngestDataTests {
             played?.Dispose();
         }
     }
+
+    // The npc attribute of a table row's <start> or <complete>, 0 without one.
+    private static int NpcOf(XmlElement row, string element) =>
+        row[element] is { } node && int.TryParse(node.GetAttribute("npc"), out int npc) ? npc : 0;
 
     // Any basic or remoteComplete of the quest's xml (one per environment) with the attribute set.
     private static Raw Read(XmlElement element) {
@@ -108,32 +117,34 @@ public class QuestFieldIngestDataTests {
         });
     }
 
-    // The start and complete npc of every quest the played client's table has (the table is the only quest data the
+    // The start and complete npc of every quest the played client's table keeps (the table is the only quest data the
     // client loads, so its npcs mark and offer the quest): the quest files still name others for some quests, e.g.
     // 10003408 completes at 11000074 in the table and at 11004779 in the quest file, and 11004779 is in no field
-    // of that quest's map. Needs MS2_PLAYED_CLIENT_XML too.
+    // of that quest's map. The sweep goes over the table's rows, so a row the mapper leaves out fails it too.
+    // Needs MS2_PLAYED_CLIENT_XML too.
     [Test]
     public void EveryQuestOfThePlayedTable_HasItsStartAndCompleteNpc() {
         (List<QuestMetadata> quests, _, Dictionary<int, (int Start, int Complete)>? npcs) = Load();
         if (npcs == null) {
             Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to a played client's Xml.m2d with a quest table");
         }
+        Dictionary<int, QuestMetadata> mapped = quests.GroupBy(quest => quest.Id).ToDictionary(group => group.Key, group => group.First());
+        var missing = new List<int>();
         var wrong = new List<string>();
-        int checkedRows = 0;
-        foreach (QuestMetadata quest in quests) {
-            if (npcs!.TryGetValue(quest.Id, out (int Start, int Complete) expected)) {
-                checkedRows++;
-                if ((quest.Basic.StartNpc, quest.Basic.CompleteNpc) != expected) {
-                    wrong.Add($"{quest.Id}: {quest.Basic.StartNpc}/{quest.Basic.CompleteNpc} for {expected.Start}/{expected.Complete}");
-                }
+        foreach ((int id, (int Start, int Complete) expected) in npcs!) {
+            if (!mapped.TryGetValue(id, out QuestMetadata? quest)) {
+                missing.Add(id);
+            } else if ((quest.Basic.StartNpc, quest.Basic.CompleteNpc) != expected) {
+                wrong.Add($"{id}: {quest.Basic.StartNpc}/{quest.Basic.CompleteNpc} for {expected.Start}/{expected.Complete}");
             }
         }
-        TestContext.Progress.WriteLine($"quests {quests.Count}, table rows checked {checkedRows}, wrong {wrong.Count}");
+        TestContext.Progress.WriteLine($"quests {quests.Count}, table rows kept {npcs!.Count}, not mapped {missing.Count}, wrong {wrong.Count}");
         Assert.Multiple(() => {
-            Assert.That(checkedRows, Is.GreaterThan(0));
+            Assert.That(npcs!, Is.Not.Empty);
+            Assert.That(missing, Is.Empty, $"table rows the mapper left out: {string.Join(", ", missing.Take(20))}");
             Assert.That(wrong, Is.Empty, $"npcs differ from the table: {string.Join("; ", wrong.Take(20))}");
-            QuestMetadata karl = quests.Single(quest => quest.Id == 10003408);
-            Assert.That((karl.Basic.StartNpc, karl.Basic.CompleteNpc), Is.EqualTo((11004778, 11000074)));
+            Assert.That(mapped.TryGetValue(10003408, out QuestMetadata? pinned), Is.True, "quest 10003408 is not mapped");
+            Assert.That((pinned?.Basic.StartNpc, pinned?.Basic.CompleteNpc), Is.EqualTo(((int?) 11004778, (int?) 11000074)));
         });
     }
 }
