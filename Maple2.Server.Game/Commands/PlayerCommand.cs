@@ -347,14 +347,7 @@ public class PlayerCommand : GameCommand {
                 session.Config.Skill.ResetSkills(SkillRank.Awakening);
             }
 
-            session.Player.Value.Character.Job = job;
-            session.Config.Skill.ChangeJob(job);
-
-            session.Player.Buffs.Clear();
-            session.Player.Buffs.Initialize();
-            session.Player.Buffs.LoadFieldBuffs();
-            session.Stats.Refresh();
-            session.Field?.Broadcast(JobPacket.Advance(session.Player, session.Config.Skill.SkillInfo));
+            session.Config.Skill.AdvanceJob(job);
         }
 
         private void UnlockMasterSkills() {

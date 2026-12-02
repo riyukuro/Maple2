@@ -161,6 +161,24 @@ public class SkillManager {
         SkillInfo.SetTab(GetActiveTab());
     }
 
+    /// <summary>
+    /// A job change, by every route (the job script's confirm, the awakening quest, the GM job command): the character
+    /// takes the job and its tree, the new tree's passives go on and those it lacks come off, each with its buff packet,
+    /// and the field gets the Job packet (mode 2). Every other held buff stays. The retail server sends only those passive
+    /// adds and removes with a job change, and the client keeps its buff list across it (CSceneStateGame::OnJob,
+    /// scenestategame.cpp:7449, touches no buff). Taking every buff off and putting the passives back unsent (as the job
+    /// script's confirm and the GM command did) left the client without the passives the server held.
+    /// </summary>
+    public void AdvanceJob(Job job) {
+        session.Player.Value.Character.Job = job;
+        ChangeJob(job);
+        if (session.Field != null) {
+            UpdatePassiveBuffs();
+        }
+        session.Stats.Refresh();
+        session.Field?.Broadcast(JobPacket.Advance(session.Player, SkillInfo));
+    }
+
     public SkillTab? GetSkillTab(long id) {
         return SkillBook.SkillTabs.FirstOrDefault(skillTab => skillTab.Id == id);
     }

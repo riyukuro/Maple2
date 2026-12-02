@@ -91,14 +91,7 @@ public class JobHandler : FieldPacketHandler {
             session.ConditionUpdate(ConditionType.job_change, codeLong: (int) session.NpcScript.JobCondition.ChangeToJobCode);
         }
 
-        session.Player.Value.Character.Job = job;
-        session.Config.Skill.ChangeJob(job);
-
-        session.Player.Buffs.Clear();
-        session.Player.Buffs.Initialize();
-        session.Player.Buffs.LoadFieldBuffs();
-        session.Stats.Refresh();
-        session.Field.Broadcast(JobPacket.Advance(session.Player, session.Config.Skill.SkillInfo));
+        session.Config.Skill.AdvanceJob(job);
         session.ConditionUpdate(ConditionType.job, codeLong: (int) session.NpcScript.JobCondition.ChangeToJobCode);
         session.Player.Flag |= PlayerObjectFlag.Job;
     }

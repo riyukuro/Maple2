@@ -1353,7 +1353,7 @@ public class BuffAttributeTests {
             Is.EqualTo(new[] { (10100052, Player.Position), (10100052, Player.Position) }));
     }
 
-    // A job change (JobHandler) clears every buff held before the passives are put back: those of each caster of a
+    // Clear takes off every held buff: those of each caster of a
     // caster-individual buff too (10000061 here, held once from the player and once from another actor).
     [Test]
     public void Clear_TakesOffEveryBuffOfEveryCaster() {

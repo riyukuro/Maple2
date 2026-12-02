@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Config;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
+using NUnit.Framework;
+
+namespace Maple2.Server.Tests.Game;
+
+// A job change (the job script's confirm, an awakening quest, the GM job command: SkillManager.AdvanceJob) keeps every
+// held buff and sends the new tree's passives with their buff packets. The retail server sends only those adds (and
+// the removes of passives the new tree lacks) after the Job packet, and the client keeps its buff list across the
+// change (CSceneStateGame::OnJob touches no buff). Taking every buff off and putting the passives back unsent left
+// the client without them while the server held them, so a skill that needs one was refused.
+public class JobChangeBuffTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const int Food = 10999101;          // a buff held before the change (not from the tree)
+    private const int BasePassive = 10999200;    // the base job's passive skill, its buff 10999201
+    private const int AwakenedPassive = 10999300; // the awakened tree's passive skill, its buff 10999301
+
+    private TestGameSession test = null!;
+    private GameSession session => test.Session;
+    private FieldPlayer Player => session.Player;
+
+    [SetUp]
+    public void SetUp() {
+        test = new TestGameSession();
+        test.Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+        FieldManager field = session.Field!;
+
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        object effects = typeof(SkillMetadataStorage).GetField("EffectCache", Any)!.GetValue(skills)!;
+        foreach (int id in new[] { Food, BasePassive + 1, AwakenedPassive + 1 }) {
+            AdditionalEffectMetadata effect = BuffAttributeTests.Effect(id, DisabledBuffTests.Property with { DurationTick = 10000 });
+            effects.GetType().GetMethod("AddReplace")!.Invoke(effects, [(effect.Id, effect.Level), effect]);
+        }
+        object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", Any)!.GetValue(skills)!;
+        foreach (int id in new[] { BasePassive, AwakenedPassive }) {
+            cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(id, (short) 1), Passive(id, id + 1)]);
+        }
+        typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(field, skills);
+        typeof(GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(session, skills);
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), Any)!.SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(Player, field);
+
+        var none = new JobTable.Tutorial(0, 0, 0, [], [], [], []);
+        test.SetTable(new JobTable(new Dictionary<JobCode, JobTable.Entry> {
+            [JobCode.Newbie] = new(none, new Dictionary<SkillRank, JobTable.Skill[]> {
+                [SkillRank.Basic] = [], [SkillRank.Awakening] = [],
+            }, []),
+            [JobCode.Berserker] = new(none, new Dictionary<SkillRank, JobTable.Skill[]> {
+                [SkillRank.Basic] = [new JobTable.Skill(BasePassive, [], 1, 0)],
+                [SkillRank.Awakening] = [new JobTable.Skill(AwakenedPassive, [], 1, 0)],
+            }, [BasePassive, AwakenedPassive]),
+        }));
+        typeof(ConfigManager).GetField(nameof(ConfigManager.Skill))!.SetValue(session.Config, new SkillManager(session, new SkillBook()));
+        typeof(ConfigManager).GetField("session", Any)!.SetValue(session.Config, session);
+        typeof(ConfigManager).GetField("skillPoints", Any)!.SetValue(session.Config, new SkillPoint());
+        typeof(ConfigManager).GetField("hotBars", Any)!.SetValue(session.Config, new List<HotBar>());
+
+        Player.Buffs.AddBuff(Player, Player, Food, 1, 1000);
+        test.TakeSent();
+    }
+
+    // A passive skill whose level gives the buff to its owner.
+    private static SkillMetadata Passive(int id, int buffId) {
+        var always = new BeginCondition(0, 0, Gender.All, [], 1, 0, 0, 0, false, false, false, true, false, true, [],
+            new Dictionary<BasicAttribute, long>(), [], [], [], [], null, null, null, null);
+        var effect = new SkillEffectMetadata(0, [new SkillEffectMetadata.Skill(buffId, 1)],
+            new SkillEffectMetadataCondition(always, SkillTargetType.Owner, SkillTargetType.Owner, 1, false), null);
+        return new SkillMetadata(id, 1, null,
+            (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)) with { Type = SkillType.Passive, MaxLevel = 1 },
+            (SkillMetadataState) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataState)),
+            (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with { Skills = [effect], Motions = [] });
+    }
+
+    // The own Buff packets sent since the last call: (mode, effect id; 0 for a remove).
+    private List<(byte Mode, int Id)> SentBuffs() => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Buff).Select(packet => {
+        var reader = new Maple2.PacketLib.Tools.ByteReader(packet, 2);
+        byte mode = reader.ReadByte();
+        if (mode != 0) {
+            return (mode, 0);
+        }
+        reader.ReadInt(); // owner
+        reader.ReadInt(); // key
+        reader.ReadInt(); // caster
+        reader.ReadInt(); // start
+        reader.ReadInt(); // end
+        return (mode, reader.ReadInt());
+    }).ToList();
+
+    private IEnumerable<int> Held() => Player.Buffs.EnumerateBuffs().Select(buff => buff.Id).Order();
+
+    [Test]
+    public void AJobChangeKeepsTheHeldBuffsAndSendsTheNewPassive() {
+        session.Config.Skill.AdvanceJob(Job.Berserker);
+
+        Assert.That(Held(), Is.EqualTo(new[] { Food, BasePassive + 1 }));
+        Assert.That(SentBuffs(), Is.EqualTo(new[] { ((byte) 0, BasePassive + 1) }), "one add, no remove");
+    }
+
+    [Test]
+    public void AnAwakeningKeepsTheBasePassiveAndSendsOnlyTheAwakenedOne() {
+        session.Config.Skill.AdvanceJob(Job.Berserker);
+        test.TakeSent();
+
+        session.Config.Skill.AdvanceJob(Job.BerserkerII);
+
+        Assert.That(Held(), Is.EqualTo(new[] { Food, BasePassive + 1, AwakenedPassive + 1 }));
+        Assert.That(SentBuffs(), Is.EqualTo(new[] { ((byte) 0, AwakenedPassive + 1) }), "the held base passive is not sent again");
+    }
+}
