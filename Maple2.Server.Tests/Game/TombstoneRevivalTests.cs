@@ -121,10 +121,24 @@ public class TombstoneRevivalTests {
         Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
     }
 
-    // A safe zone nearer to the death spot than the one enabled spawn point takes the same-map revive.
+    // The enabled spawn point keeps the same-map revive even when a safe zone is nearer to the death spot (the Zakum
+    // altar's zone is on the arena floor, its spawn the entry ledge), or no nearer.
+    [TestCase(100f, 50f)]
+    [TestCase(900f, 0f)]
+    public void SafeRevive_KeepsTheEnabledSpawn_OverAnySafeZone(float x, float y) {
+        UseSafeZones(new Ms2SafeZone(new Vector3(x, y, 0), Vector3.Zero, true));
+
+        Assert.That(session.Player.Revive(), Is.True);
+
+        Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
+    }
+
+    // A map with safe zones and no enabled spawn point revives at the nearest zone on the navigation mesh.
     [Test]
-    public void SafeRevive_GoesToACloserSafeZone() {
-        UseSafeZones(new Ms2SafeZone(new Vector3(100, 50, 0), new Vector3(0, 0, 90), true));
+    public void SafeRevive_WithoutAnEnabledSpawn_GoesToTheNearestSafeZone() {
+        DisableSpawns();
+        UseSafeZones(new Ms2SafeZone(new Vector3(100, 50, 0), new Vector3(0, 0, 90), true),
+            new Ms2SafeZone(new Vector3(300, 300, 0), Vector3.Zero, true));
         test.TakeSent();
 
         Assert.That(session.Player.Revive(), Is.True);
@@ -135,15 +149,24 @@ public class TombstoneRevivalTests {
         });
     }
 
-    // A safe zone no closer than the spawn point (or off the navigation mesh) leaves the revive as it was.
-    [TestCase(900f, 0f)]
-    [TestCase(100f, 5000f)]
-    public void SafeRevive_KeepsTheSpawnWhenNoSafeZoneIsCloser(float x, float y) {
-        UseSafeZones(new Ms2SafeZone(new Vector3(x, y, 0), Vector3.Zero, true));
+    // Without an enabled spawn and with no zone on the navigation mesh the player is not moved, as before.
+    [Test]
+    public void SafeRevive_WithoutAnEnabledSpawnOrUsableZone_StaysPut() {
+        DisableSpawns();
+        UseSafeZones(new Ms2SafeZone(new Vector3(100, 5000, 0), Vector3.Zero, true));
+        // The test player is built without its constructor; the revive logs the missing spawn.
+        typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(session.Player, Serilog.Log.ForContext<Player>());
 
         Assert.That(session.Player.Revive(), Is.True);
 
-        Assert.That(session.Player.Position, Is.EqualTo(new Vector3(300, 0, 25)));
+        Assert.That(session.Player.Position, Is.EqualTo(new Vector3(40, 50, 60)));
+    }
+
+    private void DisableSpawns() {
+        var spawns = (ConcurrentDictionary<int, FieldPlayerSpawnPoint>) typeof(FieldManager).GetField("fieldPlayerSpawnPoints", Any)!.GetValue(session.Field)!;
+        foreach (FieldPlayerSpawnPoint spawn in spawns.Values) {
+            spawn.Enable = false;
+        }
     }
 
     // The field's navigation (one flat poly) and the map's safe zones.

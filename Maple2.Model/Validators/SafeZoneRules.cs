@@ -4,8 +4,7 @@ using Maple2.Model.Metadata;
 namespace Maple2.Model.Validators;
 
 // MS2SafeZone markers: standing points on the permanent floor of a map's play area. The client never reads them, so
-// where one is used is the server's choice; both uses below only ever replace a point with one at least as close to
-// the player as the point they replace.
+// where one is used is the server's choice; both uses below only fill in where the map gives no other point.
 public static class SafeZoneRules {
     // The nearest standing safe zone to the point, null when there is none. 'usable' lets the caller drop a zone that
     // is not on the navigation mesh. Ties keep the first marker, so the answer is stable.
@@ -28,21 +27,15 @@ public static class SafeZoneRules {
         return best;
     }
 
-    // The same-map revive point: the nearest usable safe zone to where the player died, but only when it is closer than
-    // the nearest enabled player spawn (the revive picks a random spawn, which is never closer than that one), so the
-    // player is never put farther away than before. Null keeps the spawn point revive.
+    // The same-map revive point when the map has no enabled player spawn: the nearest usable safe zone to where the
+    // player died. With any enabled spawn the spawn point revive stays, even when a zone is closer: on boss and PvP maps
+    // the zones stand on the arena or fight floor (the Zakum altar 02000207, Crimson Tear Mine 65000002) while the spawn
+    // is the entry ledge or the waiting room. Null keeps the spawn point revive (or no move at all without one).
     public static Ms2SafeZone? ReviveZone(IReadOnlyList<Ms2SafeZone>? zones, IEnumerable<Vector3> enabledSpawns, Vector3 death, Func<Vector3, bool>? usable = null) {
-        Ms2SafeZone? zone = Nearest(zones, death, usable);
-        if (zone == null) {
+        if (enabledSpawns.Any()) {
             return null;
         }
-        float zoneDistance = Vector3.DistanceSquared(zone.Position, death);
-        foreach (Vector3 spawn in enabledSpawns) {
-            if (Vector3.DistanceSquared(spawn, death) <= zoneDistance) {
-                return null;
-            }
-        }
-        return zone;
+        return Nearest(zones, death, usable);
     }
 
     // A fall return with no ground to go back to: the last ground position was never reported (still the zero point) or

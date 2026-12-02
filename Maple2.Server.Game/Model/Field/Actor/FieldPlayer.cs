@@ -855,8 +855,7 @@ public class FieldPlayer : Actor<Player> {
 
         // Move to spawn point if not instant revival
         if (!instant) {
-            // A safe zone closer to the death spot than every enabled player spawn takes the revive: the player never
-            // comes back farther away than the spawn point revive would put them.
+            // The enabled player spawns come first; only a map without one revives at its nearest safe zone.
             Ms2SafeZone? safeZone = SafeZoneRules.ReviveZone(Field.Entities?.SafeZones,
                 Field.GetPlayerSpawns().Where(spawn => spawn.Enable).Select(spawn => spawn.Position), Position, Field.ValidPosition);
             if (safeZone != null) {
