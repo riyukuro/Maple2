@@ -23,7 +23,9 @@ public class AnimationManager {
 
     private bool isHandlingKeyframe;
     // A key event played or cancelled a sequence: the rest of this update's keys belong to the old sequence and are
-    // not sent (the client's actor manager ends the old sequence there; the next motion starts with its own keys).
+    // not sent. The client's skill state takes a key only from its actor's target animation (StateSkill::TextKeyEvent,
+    // stateskill.cpp:783), so once a key event set the next motion the old sequence's later keys are dropped there;
+    // the next motion starts with its own keys.
     private bool sequenceChanged;
     // The sequence has had no update yet: its keys at its start time come on that update. The client's sequence throws
     // its first update's keys including the start frame (NiControllerSequence::ThrowAllTextKeys: m_bNeedFirstTextKey,
@@ -303,10 +305,9 @@ public class AnimationManager {
         lastSequenceTime = sequenceTime;
         isHandlingKeyframe = false;
 
-        // Process queued actions
-        if (queued != null) {
-            PlaySequence(queued.Sequence!, queued.Speed, queued.Type);
-            queued = null;
+        // A play or a cancel that came after the key loops, while the update still handled its keys.
+        if (sequenceChanged) {
+            EndKeyEvents();
         }
     }
 
@@ -317,7 +318,7 @@ public class AnimationManager {
         if (queued != null) {
             AnimationRecord next = queued;
             queued = null;
-            PlaySequence(next.Sequence!, next.Speed, next.Type);
+            PlaySequence(next.Sequence!, next.Speed, next.Type, next.Skill);
         } else {
             ResetSequence();
         }

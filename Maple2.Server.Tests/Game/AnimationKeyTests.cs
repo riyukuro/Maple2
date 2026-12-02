@@ -93,4 +93,20 @@ public class AnimationKeyTests : NpcCastFixture {
             Assert.That(task.IsDone, Is.True);
         });
     }
+
+    // The next motion a key event started keeps its cast skill (AnimationRecord.Skill, which an additional effect's
+    // activeSkill condition reads, SkillUtils): the queued play dropped it.
+    [Test]
+    public void NextMotionFromTheEndKey_KeepsTheCastSkill() {
+        StartCaster(Rig, AfterEndKeys, Skill(50100034, ("Attack_01_F", "p0"), ("Attack_02_F", "p1")));
+        Cast(50100034);
+        InTheBox();
+
+        Play(1100);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Attack_02_F"));
+            Assert.That(npc.Animation.Current?.Skill?.Id, Is.EqualTo(50100034));
+        });
+    }
 }
