@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- set_pc_rotation with the one value shipped triggers use, rotation 0,0,0 (the trigger 51000004_main of 51000004_dg,
+     also 51000005_dg and 51000006_dg), for 51000004_dg: the player is turned to rotation 0 after 3 s. -->
+<ms2>
+  <state name="wait_to_turn">
+    <condition name="wait_tick" wait_tick="3000">
+      <transition state="rotate" />
+    </condition>
+  </state>
+  <state name="rotate">
+    <onEnter>
+      <action name="set_pc_rotation" rotation="0,0,0" />
+    </onEnter>
+  </state>
+</ms2>

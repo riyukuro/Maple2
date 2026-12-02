@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- set_visible_ui with the lists shipped triggers hide: MessengerBrowser, GroupMessengerBrowser, HighlightGameMenu
+     (52000193_qd, script 52000193) and the long list of the trigger eventsection of 52010056_qd; the
+     party list (PartyDialog) too. Shipped triggers only hide; the last state shows the lists again with visible 1,
+     the one value here no shipped trigger sends. For 52000193_qd. -->
+<ms2>
+  <state name="hide_messenger">
+    <onEnter>
+      <action name="set_visible_ui" visible="0" ui_names="MessengerBrowser,GroupMessengerBrowser,HighlightGameMenu" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="6000">
+      <transition state="hide_party" />
+    </condition>
+  </state>
+  <state name="hide_party">
+    <onEnter>
+      <action name="set_visible_ui" visible="0" ui_names="PartyDialog" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="6000">
+      <transition state="hide_hud" />
+    </condition>
+  </state>
+  <state name="hide_hud">
+    <onEnter>
+      <action name="set_visible_ui" visible="0" ui_names="UpperHudDialog,MessengerBrowser,ExpBar,GroupMessengerBrowser,QuestGuideDialog,MinimapDialog,AdPushDialog,SnowmanEventDialog" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="6000">
+      <transition state="show_all" />
+    </condition>
+  </state>
+  <state name="show_all">
+    <onEnter>
+      <action name="set_visible_ui" visible="1" ui_names="UpperHudDialog,MessengerBrowser,ExpBar,GroupMessengerBrowser,QuestGuideDialog,MinimapDialog,AdPushDialog,SnowmanEventDialog,PartyDialog,HighlightGameMenu" />
+    </onEnter>
+  </state>
+</ms2>

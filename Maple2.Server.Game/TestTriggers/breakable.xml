@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- set_breakable and set_visible_breakable_object on and off for the breakable 4000 that the trigger hiddendoor02 of
+     52000073_qd uses (its Wait state turns it off and hides it, BookCaseMove01 turns it on and shows it, DoorClose02 turns it
+     off and hides it again), for that map. -->
+<ms2>
+  <state name="breakable_off">
+    <onEnter>
+      <action name="set_breakable" trigger_ids="4000" enable="0" />
+      <action name="set_visible_breakable_object" trigger_ids="4000" visible="0" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="breakable_on" />
+    </condition>
+  </state>
+  <state name="breakable_on">
+    <onEnter>
+      <action name="set_breakable" trigger_ids="4000" enable="1" />
+      <action name="set_visible_breakable_object" trigger_ids="4000" visible="1" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="breakable_off_again" />
+    </condition>
+  </state>
+  <state name="breakable_off_again">
+    <onEnter>
+      <action name="set_breakable" trigger_ids="4000" enable="0" />
+      <action name="set_visible_breakable_object" trigger_ids="4000" visible="0" />
+    </onEnter>
+  </state>
+</ms2>

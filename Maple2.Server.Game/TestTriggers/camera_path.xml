@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The trigger camera paths of 84000006_wd (script 84000006_wd_main), for that map: the cameras 5004 and 5003 as the
+     openingscene_start state plays them (cinematic ui 1 and 3, the player hidden, select_camera_path return_view 1), the
+     state GameGuide01 that ends them (reset_camera 1.0, cinematic ui 0 and 2, the player shown), then the cameras 5002 and
+     5001 as the state Pinata_Fireworks plays them, and the same end. The map holds the camera objects 5001 to 5004. -->
+<ms2>
+  <state name="opening_path">
+    <onEnter>
+      <action name="set_cinematic_ui" type="1" />
+      <action name="set_cinematic_ui" type="3" />
+      <action name="visible_my_pc" is_visible="0" />
+      <action name="select_camera_path" path_ids="5004,5003" return_view="1" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="12000">
+      <transition state="opening_end" />
+    </condition>
+  </state>
+  <state name="opening_end">
+    <onEnter>
+      <action name="reset_camera" interpolation_time="1.0" />
+      <action name="set_cinematic_ui" type="0" />
+      <action name="set_cinematic_ui" type="2" />
+      <action name="visible_my_pc" is_visible="1" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="6000">
+      <transition state="fireworks_path" />
+    </condition>
+  </state>
+  <state name="fireworks_path">
+    <onEnter>
+      <action name="select_camera_path" path_ids="5002,5001" return_view="1" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="11000">
+      <transition state="fireworks_end" />
+    </condition>
+  </state>
+  <state name="fireworks_end">
+    <onEnter>
+      <action name="reset_camera" interpolation_time="1.0" />
+    </onEnter>
+  </state>
+</ms2>

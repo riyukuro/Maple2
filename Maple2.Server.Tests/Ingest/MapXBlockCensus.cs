@@ -16,10 +16,14 @@ namespace Maple2.Server.Tests.Ingest;
 // One pass over every xblock of the data pack (MS2_DATA_FOLDER) for the map data tests that read only a few entity
 // kinds. A whole-pack parse holds about 10 GB while it runs, and one test run takes several of these tests, so they
 // share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
-// safe zones as the mapper makes them, the first two bounding markers and the weapon cubes' values.
+// safe zones as the mapper makes them, the first two bounding markers, the weapon cubes' values and the ids of the trigger cameras, actors, meshes and breakables.
 internal static class MapXBlockCensus {
     public record Map(HashSet<int> Boxes, HashSet<int> Spawns, List<Ms2RegionSpawn> Regions, List<Ms2SafeZone> SafeZones, List<Vector3> Corners,
-        List<WeaponCube> Weapons);
+        List<WeaponCube> Weapons, TriggerObjects Triggers);
+
+    // The ids a trigger script names: the trigger cameras, actors and meshes by TriggerObjectID, the breakables by
+    // TriggerBreakableID (MS2BreakableNIF and MS2BreakableActor).
+    public record TriggerObjects(HashSet<int> Cameras, HashSet<int> Actors, HashSet<int> Meshes, HashSet<int> Breakables);
 
     // A weapon cube (a prop with IsObjectWeapon), the values the ingest turns into ObjectWeapon.
     public record WeaponCube(float ActiveDistance, int RespawnTick, uint SpawnNpcId, uint SpawnNpcCount, float SpawnNpcRate, int SpawnNpcLifeTick);
@@ -42,7 +46,7 @@ internal static class MapXBlockCensus {
             var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
             var found = new ConcurrentDictionary<string, Map>();
             foreach ((string xblock, var entities) in parser.Parallel()) {
-                var map = new Map([], [], [], [], [], []);
+                var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []));
                 foreach (var entity in entities) {
                     // Each kind on its own, as the tests' own OfType walks did (an entity may be of more than one).
                     if (entity is IMS2TriggerBox box) {
@@ -59,6 +63,21 @@ internal static class MapXBlockCensus {
                     }
                     if (entity is IMS2Bounding bounding && map.Corners.Count < 2) {
                         map.Corners.Add(bounding.Position);
+                    }
+                    if (entity is IMS2TriggerCamera camera) {
+                        map.Triggers.Cameras.Add((int) camera.TriggerObjectID);
+                    }
+                    if (entity is IMS2TriggerActor triggerActor) {
+                        map.Triggers.Actors.Add((int) triggerActor.TriggerObjectID);
+                    }
+                    if (entity is IMS2TriggerMesh mesh) {
+                        map.Triggers.Meshes.Add((int) mesh.TriggerObjectID);
+                    }
+                    if (entity is IMS2BreakableNIF nif) {
+                        map.Triggers.Breakables.Add((int) nif.TriggerBreakableID);
+                    }
+                    if (entity is IMS2BreakableActor breakableActor) {
+                        map.Triggers.Breakables.Add((int) breakableActor.TriggerBreakableID);
                     }
                     if (entity is IMS2PhysXProp prop and IMS2MapProperties { IsObjectWeapon: true }) {
                         map.Weapons.Add(new WeaponCube(prop.ObjectWeaponActiveDistance, (int) prop.ObjectWeaponRespawnTick, prop.ObjectWeaponSpawnNpcCode,

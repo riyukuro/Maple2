@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The trigger actors that carry a minimap mark, shown and hidden with set_actor in the form the trigger buffskill_01 of
+     66000004_gd writes it (trigger_id, visible, initial_sequence Idle_A), for that map and for 65000003_bd, which holds the
+     same ids. 3101 is the disabled flag, 3102 the red flag and 3103 the blue flag; all three start invisible. No shipped
+     script toggles them, so the ids come from the map objects. -->
+<ms2>
+  <state name="flag_disabled">
+    <onEnter>
+      <action name="set_actor" trigger_id="3101" visible="1" initial_sequence="Idle_A" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="flag_red" />
+    </condition>
+  </state>
+  <state name="flag_red">
+    <onEnter>
+      <action name="set_actor" trigger_id="3102" visible="1" initial_sequence="Idle_A" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="flag_blue" />
+    </condition>
+  </state>
+  <state name="flag_blue">
+    <onEnter>
+      <action name="set_actor" trigger_id="3103" visible="1" initial_sequence="Idle_A" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="flags_hidden" />
+    </condition>
+  </state>
+  <state name="flags_hidden">
+    <onEnter>
+      <action name="set_actor" trigger_id="3101" visible="0" initial_sequence="Idle_A" />
+      <action name="set_actor" trigger_id="3102" visible="0" initial_sequence="Idle_A" />
+      <action name="set_actor" trigger_id="3103" visible="0" initial_sequence="Idle_A" />
+    </onEnter>
+  </state>
+</ms2>
