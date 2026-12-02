@@ -18,6 +18,21 @@ namespace Maple2.Server.Tests.Ingest;
 public class QuestTableEnumCaseTests {
     private static List<QuestDataNew> Read(string xml) => QuestMapper.ReadQuestTable(xml, _ => true);
 
+    // Whether a written value is a member name of the enum (any case). Enum.TryParse also takes a number, which the
+    // client's readers do not: the remote type reader (FUN_1407513c0, commonfiles/questdata.cpp:2772) knows only
+    // "cinematic", "popup" and "system" and gives 0, no remote, for anything else.
+    private static bool IsName<T>(string value, out T member) where T : struct, Enum {
+        member = default;
+        return Enum.GetNames<T>().Any(name => string.Equals(name, value, StringComparison.OrdinalIgnoreCase)) &&
+            Enum.TryParse(value, true, out member);
+    }
+
+    // The condition type a table row with only this condition spelling is read as.
+    private static ConditionType ParsedCondition(string spelling) {
+        string xml = $"""<ms2><quest id="1"><basic /><condition type="{System.Security.SecurityElement.Escape(spelling)}" code="1" value="1" /></quest></ms2>""";
+        return (ConditionType) Read(xml).Single().condition.Single().type;
+    }
+
     // Quest 10003452 of the table (the main quest after 10003451) has its only condition spelled with a capital I.
     [Test]
     public void ConditionType_CapitalInteractObjectIsInteractObject() {
@@ -65,8 +80,9 @@ public class QuestTableEnumCaseTests {
 
         var unknown = new List<string>();
         var differs = new List<string>();
+        var numericDiffers = new List<string>();
         var spellings = new Dictionary<string, int>();
-        int conditions = 0, remotes = 0;
+        int conditions = 0, remotes = 0, numericRemotes = 0;
         for (int i = 0; i < rows.Count; i++) {
             foreach ((string element, Func<QuestDataNew, int> parsedRemote) in new (string, Func<QuestDataNew, int>)[] {
                 ("remoteAccept", row => (int) row.remoteAccept.useRemote), ("remoteComplete", row => (int) row.remoteComplete.useRemote),
@@ -76,9 +92,20 @@ public class QuestTableEnumCaseTests {
                     continue;
                 }
                 remotes++;
-                if (!Enum.TryParse(name, true, out Maple2.Model.Enum.QuestRemoteType expectedRemote) ||
-                    parsedRemote(rows[i]) != (int) expectedRemote) {
-                    differs.Add($"{rows[i].id}:{element}={name}");
+                if (IsName(name, out Maple2.Model.Enum.QuestRemoteType expectedRemote)) {
+                    if (parsedRemote(rows[i]) != (int) expectedRemote) {
+                        differs.Add($"{rows[i].id}:{element}={name}");
+                    }
+                    continue;
+                }
+                // Not a name ("1" in many rows): the client reads no remote, the parser the number. Both complete the
+                // quest the same way only on a remoteComplete of a quest with no complete npc and no required field
+                // or dungeon clear (QuestRules.CanCompleteAt); anywhere else the server would differ from the client.
+                numericRemotes++;
+                var remote = (XmlElement) nodes[i]!.SelectSingleNode(element)!;
+                if (element != "remoteComplete" || nodes[i]!.SelectSingleNode("complete") != null ||
+                    remote.GetAttribute("requireField") is not ("" or "0") || remote.GetAttribute("requireDungeonClear") is not ("" or "0")) {
+                    numericDiffers.Add($"{rows[i].id}:{element}={name}");
                 }
             }
             XmlElement[] written = nodes[i]!.SelectNodes("condition")!.OfType<XmlElement>().ToArray();
@@ -88,20 +115,71 @@ public class QuestTableEnumCaseTests {
                 string name = written[c].GetAttribute("type");
                 spellings[name] = spellings.GetValueOrDefault(name) + 1;
                 var parsed = (ConditionType) rows[i].condition[c].type;
-                if (!Enum.TryParse(name, true, out ConditionType expected)) {
+                if (!IsName(name, out ConditionType expected)) {
                     unknown.Add($"{rows[i].id}:{name}");
                 } else if (parsed != expected) {
                     differs.Add($"{rows[i].id}:{name}={parsed}");
                 }
             }
         }
-        TestContext.Progress.WriteLine($"quest table rows {rows.Count}, conditions {conditions}, remote types {remotes}, spellings {spellings.Count}, " +
+        TestContext.Progress.WriteLine($"quest table rows {rows.Count}, conditions {conditions}, remote types {remotes} ({numericRemotes} not a name), spellings {spellings.Count}, " +
             $"not a case-insensitive enum name {unknown.Count}, parsed differently {differs.Count}");
         Assert.Multiple(() => {
             Assert.That(conditions, Is.GreaterThan(0));
             Assert.That(remotes, Is.GreaterThan(0));
             Assert.That(unknown, Is.Empty, $"names that are no ConditionType: {string.Join(", ", unknown.Take(20))}");
             Assert.That(differs, Is.Empty, $"types parsed as another member (conditions, remote types): {string.Join(", ", differs.Take(20))}");
+            Assert.That(numericDiffers, Is.Empty, $"remote types that are no name where the server's reading changes the quest: {string.Join(", ", numericDiffers.Take(20))}");
+        });
+    }
+
+    // Every condition type spelling of the data pack's quest files (MS2_DATA_FOLDER, every environment of every file):
+    // the conditions of every quest the pack has are read from these files (a played table lays only its npcs and
+    // requires over them), and all quests are without a played client. The parse
+    // is the same for a file and a table row (one condition class, its type read by name without regard to case), so
+    // each spelling is read once through a table row. Runs on the KR and the NA pack alike.
+    [Test]
+    public void ConditionType_EveryPackQuestFileConditionIsTheEnumMemberOfItsName() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        using var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        var spellings = new Dictionary<string, int>();
+        var remoteSpellings = new Dictionary<string, int>();
+        int files = 0;
+        foreach (PackFileEntry file in reader.Files.Where(file => file.Name.StartsWith("quest/", StringComparison.OrdinalIgnoreCase))) {
+            if (reader.GetXmlDocument(file).DocumentElement is not { } element) {
+                continue;
+            }
+            files++;
+            foreach (XmlElement condition in element.SelectNodes(".//condition")!.OfType<XmlElement>()) {
+                string name = condition.GetAttribute("type");
+                spellings[name] = spellings.GetValueOrDefault(name) + 1;
+            }
+            foreach (XmlElement remote in element.SelectNodes(".//remoteAccept|.//remoteComplete")!.OfType<XmlElement>()) {
+                string name = remote.GetAttribute("useRemote");
+                remoteSpellings[name] = remoteSpellings.GetValueOrDefault(name) + 1;
+            }
+        }
+        var unknown = new List<string>();
+        var differs = new List<string>();
+        foreach (string name in spellings.Keys) {
+            if (!IsName(name, out ConditionType expected)) {
+                unknown.Add($"{name} ({spellings[name]})");
+            } else if (ParsedCondition(name) is var parsed && parsed != expected) {
+                differs.Add($"{name}={parsed}");
+            }
+        }
+        int namedRemotes = remoteSpellings.Where(pair => IsName<Maple2.Model.Enum.QuestRemoteType>(pair.Key, out _)).Sum(pair => pair.Value);
+        TestContext.Progress.WriteLine($"quest files {files}, conditions {spellings.Values.Sum()}, spellings {spellings.Count}, " +
+            $"not a case-insensitive enum name {unknown.Count}, parsed differently {differs.Count}; remote types {remoteSpellings.Values.Sum()}, " +
+            $"of them names {namedRemotes} ({string.Join(", ", remoteSpellings.Select(pair => $"{pair.Key} {pair.Value}"))})");
+        Assert.Multiple(() => {
+            Assert.That(files, Is.GreaterThan(0));
+            Assert.That(spellings, Is.Not.Empty);
+            Assert.That(unknown, Is.Empty, $"names that are no ConditionType: {string.Join(", ", unknown.Take(20))}");
+            Assert.That(differs, Is.Empty, $"names parsed as another member: {string.Join(", ", differs.Take(20))}");
         });
     }
 }
