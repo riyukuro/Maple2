@@ -51,6 +51,7 @@ public class BattleState {
     // player stepped past 450, then saw only its sight on the way back, and lost the player who came back to 400.
     // Chosen here: with no target, the kept battle searches the last-sight window (SearchTarget).
     public const string KeepBattleTag = "keep_battle";
+    private readonly bool keepsBattle;
     private bool battleKept;
 
     // Why the last target was dropped, for the battle end log line (AiState): "dropped" when the path that dropped it
@@ -65,7 +66,7 @@ public class BattleState {
                 keptPastNode = null;
                 if (value == null) {
                     spawnBattle = false;
-                } else if (!battleKept && KeepsBattle()) {
+                } else if (keepsBattle) {
                     battleKept = true;
                 }
                 LostReason = value == null ? "dropped" : "";
@@ -88,10 +89,9 @@ public class BattleState {
     public BattleState(FieldNpc actor) {
         this.actor = actor;
         spawnBattle = actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(BattleOnSpawnTag);
-        battleKept = spawnBattle && KeepsBattle();
+        keepsBattle = actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(KeepBattleTag);
+        battleKept = spawnBattle && keepsBattle;
     }
-
-    private bool KeepsBattle() => actor is not FieldPet && actor.Value.Metadata.Basic.HasPropertyTag(KeepBattleTag);
 
     // A GM's mob-attack command aims the npc at its player (debug only); the npc's own update may drop it again.
     public void ForceTarget(IActor target) {
