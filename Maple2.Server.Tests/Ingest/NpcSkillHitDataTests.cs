@@ -126,13 +126,22 @@ public class NpcSkillHitDataTests : NpcHitFixture {
                         if (least > 1) {
                             continue;
                         }
-                        // The same attack of the npc's higher attack: when it deals 1 too, the hit is weak by its rate and
-                        // the npc's attack (rates down to 0.001, training dummies of attack 1), not by its type.
+                        // An attack whose type takes the npc's higher (or equal) attack is weak by its rate and the npc's
+                        // attack, not by its type; comparing two random hit draws of the same attack (npc 29000202, pap
+                        // and map 41) would pick one at random. Else the same attack of the npc's higher attack: when it
+                        // deals 1 too, the hit is weak by its rate and the npc's attack (rates down to 0.001, training
+                        // dummies of attack 1), not by its type.
+                        bool lowerAttack = property.AttackType switch {
+                            AttackType.Physical => pap < map,
+                            AttackType.Magic => map < pap,
+                            AttackType.None => false,
+                            _ => true,
+                        };
                         DamagePropertyRecord higher = new() {
                             CanCrit = false, Element = hit.Element, RangeType = hit.RangeType, Rate = hit.Rate, Value = hit.Value,
                             SuperArmorBreak = true, AttackType = pap >= map ? AttackType.Physical : AttackType.Magic,
                         };
-                        if (Hits(npc, knight, higher, 4).Min <= 1) {
+                        if (!lowerAttack || Hits(npc, knight, higher, 4).Min <= 1) {
                             weak++;
                             continue;
                         }
