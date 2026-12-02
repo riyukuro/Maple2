@@ -61,13 +61,49 @@ public class MobSpawnEntityTests : TriggerTestBase {
     [Test]
     public void RegionSpawn_ReachIsHalfTheMarkersBox() {
         Assert.Multiple(() => {
-            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(450, 450, 450)).SpawnDistance, Is.EqualTo(225));
-            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150)).SpawnDistance, Is.EqualTo(75));
-            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(750, 300, 450)).SpawnDistance, Is.EqualTo(150), "the shorter side");
-            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, Vector3.Zero).SpawnDistance, Is.EqualTo(250));
-            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150), 450).SpawnDistance, Is.EqualTo(450), "its own radius");
+            Assert.That(Box(new Vector3(450, 450, 450)).SpawnDistance, Is.EqualTo(225));
+            Assert.That(Box(new Vector3(150, 150, 150)).SpawnDistance, Is.EqualTo(75));
+            Assert.That(Box(new Vector3(750, 300, 450)).SpawnDistance, Is.EqualTo(150), "the shorter side");
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, Vector3.Zero).SpawnDistance, Is.EqualTo(250), "no box");
+            Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150), 450, true).SpawnDistance, Is.EqualTo(450), "its own radius");
             Assert.That(new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero).SpawnDistance, Is.EqualTo(250));
         });
+    }
+
+    private static Ms2RegionSpawn Box(Vector3 dimension) => new(1, false, Vector3.Zero, Vector3.Zero, dimension, 0, true);
+
+    // A box marker whose map sets the box to 0,0,0 (Tria's spawn points 100 and 200, which also face their rotation)
+    // spawns on its point; only a marker of a kind without a box keeps the 250.
+    [Test]
+    public void EmptyBox_SpawnsOnThePoint() {
+        Assert.That(Box(Vector3.Zero).SpawnDistance, Is.EqualTo(0));
+
+        FieldMobSpawn spawn = Spawn(6, 30);
+        var exact = new FieldMobSpawn(Field, 2001, spawn.Value, mobs, new WeightedSet<ItemMetadata>()) {
+            Position = spawn.Position,
+            SpawnDistance = Box(Vector3.Zero).SpawnDistance,
+        };
+        exact.Update(1000);
+
+        List<FieldNpc> placed = Alive();
+        Assert.That(placed, Has.Count.EqualTo(6));
+        Assert.That(placed.Select(npc => (npc.Position.X, npc.Position.Y)), Has.All.EqualTo((100f, 200f)));
+    }
+
+    // A point spread around a tile near the edge of the reach stays within the reach of the spawn's own position, so
+    // a mob of a 150-cube marker never leaves the box through a tile 70 aside.
+    [Test]
+    public void SpreadAroundAnEdgeTile_StaysWithinTheReach() {
+        FieldMobSpawn spawn = Spawn(1, 30);
+        var small = new FieldMobSpawn(Field, 2001, spawn.Value, mobs, new WeightedSet<ItemMetadata>()) {
+            Position = spawn.Position,
+            SpawnDistance = Box(new Vector3(150, 150, 150)).SpawnDistance,
+        };
+        MethodInfo spread = typeof(FieldMobSpawn).GetMethod("SpreadAround", Any)!;
+        var tile = new Vector3(170, 200, 0);
+        List<Vector3> points = Enumerable.Range(0, 200).Select(_ => (Vector3) spread.Invoke(small, [tile])!).ToList();
+        Assert.That(points, Has.All.Matches<Vector3>(point => FieldMobSpawn.WithinReach(spawn.Position, 75, point)));
+        Assert.That(points.Distinct().Count(), Is.GreaterThan(1), "still spread, not all on the tile");
     }
 
     // The mobs of a 150-cube marker stand inside its box; the point's old 250 reach would put them outside.
@@ -76,7 +112,7 @@ public class MobSpawnEntityTests : TriggerTestBase {
         FieldMobSpawn spawn = Spawn(40, 30);
         var small = new FieldMobSpawn(Field, 2001, spawn.Value, mobs, new WeightedSet<ItemMetadata>()) {
             Position = spawn.Position,
-            SpawnDistance = new Ms2RegionSpawn(1, false, Vector3.Zero, Vector3.Zero, new Vector3(150, 150, 150)).SpawnDistance,
+            SpawnDistance = Box(new Vector3(150, 150, 150)).SpawnDistance,
         };
 
         small.Update(1000);

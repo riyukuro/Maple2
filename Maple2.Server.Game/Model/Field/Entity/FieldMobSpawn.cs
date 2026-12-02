@@ -63,13 +63,27 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
 
     // A navmesh point within SpawnDistance of tile that a mob can walk to from it (so never on top of a
     // breakable), or the tile itself when the tile is off the mesh or the point is in a one-cube gap under a cube
-    // (the mesh runs into such hollows; a tile there is never picked, see QuerySpawns).
+    // (the mesh runs into such hollows; a tile there is never picked, see QuerySpawns). The point also stays within
+    // SpawnDistance of the spawn's own position (a tile near the edge of the reach would put a point around it out of
+    // the marker's box): a few tries, then the tile.
     private Vector3 SpreadAround(Vector3 tile) {
-        if (!Field.RandomPointNear(tile, SpawnDistance, out Vector3 point)) {
-            return tile;
+        for (int i = 0; i < SpreadTries; i++) {
+            if (!Field.RandomPointNear(tile, SpawnDistance, out Vector3 point)) {
+                return tile;
+            }
+            if (!WithinReach(Position, SpawnDistance, point)) {
+                continue;
+            }
+            return mapData?.IsUnderCube(point with { Z = point.Z + NpcGround.Depth }) == true ? tile : point;
         }
-        return mapData?.IsUnderCube(point with { Z = point.Z + NpcGround.Depth }) == true ? tile : point;
+        return tile;
     }
+
+    private const int SpreadTries = 4;
+
+    // Whether the point stands within the reach of the spawn's position, across (the box's height is not a reach).
+    public static bool WithinReach(Vector3 center, int reach, Vector3 point) =>
+        Vector2.DistanceSquared(new Vector2(center.X, center.Y), new Vector2(point.X, point.Y)) <= (float) reach * reach;
 
     private Vector3? GroundAt(Vector3 point) {
         if (Field.FindNearestPoly(point, out long nearestRef, out RcVec3f position) && nearestRef != 0) {
@@ -99,8 +113,11 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
             return;
         }
 
-        foreach (FieldEntity entity in mapData.QuerySpawnsList(Position, SpawnDistance)) {
-            validSpawns.Add(entity.Position);
+        // A spawn of reach 0 (an empty box) stands on its point: no tile around it, the walkable spot under it.
+        if (SpawnDistance > 0) {
+            foreach (FieldEntity entity in mapData.QuerySpawnsList(Position, SpawnDistance)) {
+                validSpawns.Add(entity.Position);
+            }
         }
 
         if (validSpawns.Count > 0) {

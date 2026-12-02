@@ -169,7 +169,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                     continue;
                 case IMS2RegionSpawnBase spawn:
                     yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
-                        Block = new Ms2RegionSpawn(spawn.SpawnPointID, spawn.UseRotAsSpawnDir, spawn.Position, spawn.Rotation, RegionDimensionOf(spawn), RegionRadiusOf(spawn)),
+                        Block = new Ms2RegionSpawn(spawn.SpawnPointID, spawn.UseRotAsSpawnDir, spawn.Position, spawn.Rotation, RegionDimensionOf(spawn), RegionRadiusOf(spawn), spawn is IMS2RegionBoxSpawn),
                     };
                     continue;
                 case IMS2TriggerObject triggerObject:
