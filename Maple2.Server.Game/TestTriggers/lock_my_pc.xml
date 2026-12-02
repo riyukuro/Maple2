@@ -1,22 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- lock_my_pc as the trigger main of 02000532_bf writes it, for that map: locked with cinematic ui 1 and 3, and released
-     with cinematic ui 0 and 2 and reset_camera interpolation_time 1 (the shipped end state). -->
+<!-- lock_my_pc as the trigger main of 02000543_bf writes it, for that map: its game guide state locks the player for
+     3000 ms, the next one releases it for 5000 ms, then the camera reset state sends reset_camera interpolation_time 1
+     (the shipped end state). The camera path 7000 the two guide states also select is left out. 02000532_bf has the
+     same action, but its map file has only a Develop environment, so the Live ingest has no such map and a warp there
+     answers Invalid Map. -->
 <ms2>
   <state name="locked">
     <onEnter>
-      <action name="set_cinematic_ui" type="1" />
-      <action name="set_cinematic_ui" type="3" />
       <action name="lock_my_pc" is_lock="1" />
     </onEnter>
-    <condition name="wait_tick" wait_tick="8000">
+    <condition name="wait_tick" wait_tick="3000">
       <transition state="released" />
     </condition>
   </state>
   <state name="released">
     <onEnter>
-      <action name="set_cinematic_ui" type="0" />
-      <action name="set_cinematic_ui" type="2" />
       <action name="lock_my_pc" is_lock="0" />
+    </onEnter>
+    <condition name="wait_tick" wait_tick="5000">
+      <transition state="reset" />
+    </condition>
+  </state>
+  <state name="reset">
+    <onEnter>
       <action name="reset_camera" interpolation_time="1" />
     </onEnter>
   </state>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- select_camera on and off as the trigger main of 02000066_bf writes it, for that map: its opening state turns the
-     camera object 300 on (cinematic ui 1 and 3 with it) and the state after the scene turns it off (cinematic ui 0 and 2).
-     The map holds the camera objects 300 and 301. -->
+     camera object 300 on (cinematic ui 1 and 3 with it) and the state 11000 ms later, after the first announcements,
+     turns it off (cinematic ui 0 and 2). The map holds the camera objects 300 and 301. -->
 <ms2>
   <state name="camera_on">
     <onEnter>
@@ -9,7 +9,7 @@
       <action name="set_cinematic_ui" type="1" />
       <action name="set_cinematic_ui" type="3" />
     </onEnter>
-    <condition name="wait_tick" wait_tick="8000">
+    <condition name="wait_tick" wait_tick="11000">
       <transition state="camera_off" />
     </condition>
   </state>

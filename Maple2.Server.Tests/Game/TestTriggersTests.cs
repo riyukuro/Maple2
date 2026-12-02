@@ -6,6 +6,7 @@ using System.Xml;
 using Maple2.Server.Game.Trigger.Helpers;
 using Maple2.Server.Tests.Ingest;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -109,19 +110,27 @@ public class TestTriggersTests {
     private static readonly int[] None = [];
 
     public static readonly Spec[] Specs = [
-        new("gravity", ["02000001_bf"], ["set_gravity"], None, None, None, None),
+        new("gravity", ["02000001_tw_tria"], ["set_gravity"], None, None, None, None),
         new("camera_path", ["84000006_wd"], ["set_cinematic_ui", "visible_my_pc", "select_camera_path", "reset_camera"], [5001, 5002, 5003, 5004], None, None, None),
         new("camera_select", ["02000066_bf"], ["select_camera", "set_cinematic_ui"], [300], None, None, None),
         new("minimap_flags", ["66000004_gd", "65000003_bd"], ["set_actor"], None, [3101, 3102, 3103], None, None),
         new("breakable", ["52000073_qd"], ["set_breakable", "set_visible_breakable_object"], None, None, [4000], None),
         new("look_center_camera", ["02200001_dg"], ["look_center_camera_setting", "look_center_camera_on_off", "look_center_camera_radian"], None, None, None, [1000, 5002]),
-        new("lock_my_pc", ["02000532_bf"], ["set_cinematic_ui", "lock_my_pc", "reset_camera"], None, None, None, None),
+        new("lock_my_pc", ["02000543_bf"], ["lock_my_pc", "reset_camera"], None, None, None, None),
         new("pc_rotation", ["51000004_dg"], ["set_pc_rotation"], None, None, None, None),
         new("visible_ui", ["52000193_qd"], ["set_visible_ui"], None, None, None, None),
     ];
 
     // The files that name trigger objects (gravity runs on any field).
     public static readonly Spec[] ObjectSpecs = Specs.Where(spec => spec.Cameras.Length + spec.Actors.Length + spec.Breakables.Length + spec.Boxes.Length > 0).ToArray();
+
+    // The maps of a spec a data pack does not hold, by pack (the LOCALE of the run). Any other missing map fails.
+    private static readonly Dictionary<string, string[]> AbsentMaps = new() {
+        // The look center camera dungeon is in the KR pack only.
+        ["NA"] = ["02200001_dg"],
+    };
+
+    private static string[] AbsentIn(string? locale) => locale != null && AbsentMaps.TryGetValue(locale.ToUpperInvariant(), out string[]? absent) ? absent : [];
 
     [Test]
     public void EveryTestTriggerFileHasASpec() {
@@ -153,6 +162,17 @@ public class TestTriggersTests {
         Assert.That(document.SelectNodes("//condition")!.Cast<XmlNode>().Select(node => node.Attributes!["name"]!.Value).Distinct(), Is.EqualTo(new[] { "wait_tick" }).Or.Empty);
 
         Assert.That(trigger.States.Select(state => state.Name).Distinct().Count(), Is.EqualTo(trigger.States.Count));
+
+        // A misspelled attribute reads as 0, false or empty and still counts as parsed: every attribute must be one the
+        // runtime's mapping of that action or condition reads.
+        foreach (XmlNode node in document.SelectNodes("//action|//condition")!) {
+            string name = node.Attributes!["name"]!.Value;
+            string entry = MappingEntry(node.Name == "action" ? "ActionMap" : "ConditionMap", name);
+            foreach (XmlAttribute attribute in node.Attributes!) {
+                if (attribute.Name == "name") continue;
+                Assert.That(entry, Does.Contain($"attrs?[\"{attribute.Name}\"]"), $"{spec.File}: {name} does not read {attribute.Name}");
+            }
+        }
         for (int i = 0; i + 1 < trigger.States.Count; i++) {
             ICondition wait = trigger.States[i].Conditions.Single();
             Assert.That(wait, Is.InstanceOf<Trigger.WaitTick>(), trigger.States[i].Name);
@@ -161,20 +181,47 @@ public class TestTriggersTests {
         Assert.That(trigger.States[^1].Conditions, Is.Empty);
     }
 
-    // Each file's trigger objects exist on the maps it names: the ids are read from the xblock of the data pack
-    // (MS2_DATA_FOLDER, KR or NA). A map the pack does not hold is skipped; a file none of whose maps the pack holds
-    // is ignored for that pack.
+    // The source of the runtime's mapping entry for one action or condition name, from its key to the next entry.
+    private static readonly string MappingSource = System.IO.File.ReadAllText(Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.Game", "Trigger", "Helpers", "TriggerFunctionMapping.cs"));
+
+    private static string MappingEntry(string map, string name) {
+        int from = MappingSource.IndexOf($" {map} = ", StringComparison.Ordinal);
+        Assert.That(from, Is.GreaterThanOrEqualTo(0), map);
+        int start = MappingSource.IndexOf($"{{ \"{name}\", attrs =>", from, StringComparison.Ordinal);
+        int close = MappingSource.IndexOf("\n    };", from, StringComparison.Ordinal);
+        Assert.That(start, Is.GreaterThanOrEqualTo(0).And.LessThan(close), $"{map} has no {name}");
+        int next = MappingSource.IndexOf("\n        { \"", start, StringComparison.Ordinal);
+        return MappingSource[start..(next < 0 ? close : Math.Min(next, close))];
+    }
+
+    // Every map a spec names is in the data pack (MS2_DATA_FOLDER, KR or NA), but the ones named absent for its LOCALE.
+    [TestCaseSource(nameof(Specs))]
+    public void File_MapsAreInThePack(Spec spec) {
+        IReadOnlyDictionary<string, MapXBlockCensus.Map>? maps = MapXBlockCensus.Maps();
+        if (maps == null) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder with Resource/Exported.m2d");
+        }
+        string[] absent = AbsentIn(Environment.GetEnvironmentVariable("LOCALE"));
+        foreach (string map in spec.Maps) {
+            Assert.That(maps!.ContainsKey(map), Is.Not.EqualTo(absent.Contains(map)), $"{spec.File}: {map} " + (absent.Contains(map) ? "is named absent but is in the pack" : "is not in the pack"));
+        }
+    }
+
+    // Each file's trigger objects exist on the maps it names: the ids are read from the xblock of the data pack. A map
+    // named absent for the LOCALE of the run is skipped, and a file whose maps are all absent is ignored by name.
     [TestCaseSource(nameof(ObjectSpecs))]
     public void File_NamesObjectsOfItsMaps(Spec spec) {
         IReadOnlyDictionary<string, MapXBlockCensus.Map>? maps = MapXBlockCensus.Maps();
         if (maps == null) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder with Resource/Exported.m2d");
         }
-        string[] present = spec.Maps.Where(map => maps!.ContainsKey(map)).ToArray();
+        string? locale = Environment.GetEnvironmentVariable("LOCALE");
+        string[] present = spec.Maps.Except(AbsentIn(locale)).ToArray();
         if (present.Length == 0) {
-            Assert.Ignore($"none of {string.Join(", ", spec.Maps)} is in this data pack");
+            Assert.Ignore($"{string.Join(", ", spec.Maps)} not in the {locale} pack (named absent)");
         }
         foreach (string xblock in present) {
+            Assert.That(maps!.ContainsKey(xblock), Is.True, $"{spec.File}: {xblock} is not in the pack");
             MapXBlockCensus.Map map = maps![xblock];
             Assert.That(spec.Cameras.Except(map.Triggers.Cameras), Is.Empty, $"{spec.File}: cameras missing on {xblock}");
             Assert.That(spec.Actors.Except(map.Triggers.Actors), Is.Empty, $"{spec.File}: actors missing on {xblock}");
