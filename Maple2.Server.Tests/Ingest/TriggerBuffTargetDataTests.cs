@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
-using Maple2.File.Flat.maplestory2library;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
-using Maple2.File.Parser.Flat;
-using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Trigger.Helpers;
 
@@ -23,8 +19,12 @@ namespace Maple2.Server.Tests.Ingest;
 [NonParallelizable]
 public class TriggerBuffTargetDataTests {
     private record Ids(HashSet<int> Boxes, HashSet<int> Spawns);
+    // An action that has an ignore_player attribute, with its script's xblock and name.
+    private record Row(string MapXBlock, string Script, string Action, string IgnorePlayer, string? BoxIds);
 
-    private static List<TriggerMetadata>? scripts;
+    // Only the flagged actions are kept, not the scripts (every script of the pack, which the test host would hold
+    // for the rest of the run).
+    private static List<Row>? rows;
     private static Dictionary<string, Ids>? maps;
 
     [OneTimeSetUp]
@@ -34,7 +34,7 @@ public class TriggerBuffTargetDataTests {
         if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d")) || !System.IO.File.Exists(Path.Combine(root, "Resource/Exported.m2d"))) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder with Xml.m2d");
         }
-        if (scripts != null) {
+        if (rows != null) {
             return;
         }
 
@@ -43,35 +43,30 @@ public class TriggerBuffTargetDataTests {
         try {
             var mapper = new TriggerMapper(dataReader, playedReader);
             mapper.Process();
-            scripts = mapper.Results.ToList();
+            var flagged = new List<Row>();
+            foreach (TriggerMetadata script in mapper.Results) {
+                var document = new XmlDocument();
+                document.LoadXml(script.Xml);
+                foreach (XmlNode node in document.SelectNodes("//action")!) {
+                    if (node.Attributes?["ignore_player"] is { } flag) {
+                        flagged.Add(new Row(script.MapXBlock, script.Name, node.Attributes["name"]?.Value ?? "?", flag.Value, node.Attributes["box_ids"]?.Value));
+                    }
+                }
+            }
+            rows = flagged;
         } finally {
             playedReader?.Dispose();
         }
 
-        using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
-        var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
-        var found = new ConcurrentDictionary<string, Ids>();
-        foreach ((string xblock, var entities) in parser.Parallel()) {
-            var ids = new Ids([], []);
-            foreach (IMS2TriggerBox box in entities.OfType<IMS2TriggerBox>()) {
-                ids.Boxes.Add((int) box.TriggerObjectID);
-            }
-            foreach (ISpawnPointNPC spawn in entities.OfType<ISpawnPointNPC>()) {
-                ids.Spawns.Add((int) spawn.SpawnPointID);
-            }
-            found[xblock.ToLower()] = ids;
-        }
-        maps = new Dictionary<string, Ids>(found);
+        maps = MapXBlockCensus.Maps()!.ToDictionary(pair => pair.Key, pair => new Ids(pair.Value.Boxes, pair.Value.Spawns));
     }
 
     // Every action that has an ignore_player attribute, by action name.
     [Test]
     public void OnlyAddBuffHasTheIgnorePlayerFlag() {
         var byAction = new SortedDictionary<string, int>();
-        foreach (XmlNode node in Actions().Select(row => row.Node)) {
-            if (node.Attributes?["ignore_player"] != null) {
-                byAction[node.Attributes["name"]?.Value ?? "?"] = byAction.GetValueOrDefault(node.Attributes["name"]?.Value ?? "?") + 1;
-            }
+        foreach (Row row in rows!) {
+            byAction[row.Action] = byAction.GetValueOrDefault(row.Action) + 1;
         }
         TestContext.Out.WriteLine("ignore_player on: " + string.Join(", ", byAction.Select(pair => $"{pair.Key} x{pair.Value}")));
         Assert.That(byAction.Keys, Is.EqualTo(new[] { "add_buff" }));
@@ -81,23 +76,23 @@ public class TriggerBuffTargetDataTests {
     // 0 / -1; the monsters the server finds for it (TriggerContext.MonstersOfSpawnPointsOrInBox) are those of the box and of the point.
     [Test]
     public void EveryIgnorePlayerBuff_NamesABoxOrASpawnPointOfItsMap() {
-        int rows = 0;
+        int buffs = 0;
         int boxOnly = 0;
         int spawnOnly = 0;
         int both = 0;
         int all = 0;
         var unknown = new List<string>();
-        foreach ((TriggerMetadata script, XmlNode node) in Actions()) {
-            if (node.Attributes?["name"]?.Value != "add_buff" || !TriggerFunctionMapping.ParseBool(node.Attributes["ignore_player"]?.Value)) {
+        foreach (Row row in rows!) {
+            if (row.Action != "add_buff" || !TriggerFunctionMapping.ParseBool(row.IgnorePlayer)) {
                 continue;
             }
-            rows++;
-            int[] ids = TriggerFunctionMapping.ParseIntArray(node.Attributes["box_ids"]?.Value);
+            buffs++;
+            int[] ids = TriggerFunctionMapping.ParseIntArray(row.BoxIds);
             if (ids.Length == 0 || ids[0] <= 0) {
                 all++;
                 continue;
             }
-            Ids map = maps!.GetValueOrDefault(script.MapXBlock.ToLower()) ?? new Ids([], []);
+            Ids map = maps!.GetValueOrDefault(row.MapXBlock.ToLower()) ?? new Ids([], []);
             foreach (int id in ids) {
                 bool box = map.Boxes.Contains(id);
                 bool spawn = map.Spawns.Contains(id);
@@ -108,23 +103,13 @@ public class TriggerBuffTargetDataTests {
                 } else if (spawn) {
                     spawnOnly++;
                 } else {
-                    unknown.Add($"{script.MapXBlock}/{script.Name}: {id}");
+                    unknown.Add($"{row.MapXBlock}/{row.Script}: {id}");
                 }
             }
         }
         TestContext.Out.WriteLine($"xblocks {maps!.Count}, with trigger boxes {maps.Values.Count(m => m.Boxes.Count > 0)}, with spawn points {maps.Values.Count(m => m.Spawns.Count > 0)}");
-        TestContext.Out.WriteLine($"{rows} ignore_player buffs: whole field {all}; ids that are a box only {boxOnly}, a spawn point only {spawnOnly}, both {both}, neither {unknown.Count}");
-        Assert.That(rows, Is.GreaterThan(0));
+        TestContext.Out.WriteLine($"{buffs} ignore_player buffs: whole field {all}; ids that are a box only {boxOnly}, a spawn point only {spawnOnly}, both {both}, neither {unknown.Count}");
+        Assert.That(buffs, Is.GreaterThan(0));
         Assert.That(unknown, Is.Empty, string.Join("\n", unknown.Distinct().Take(40)));
-    }
-
-    private static IEnumerable<(TriggerMetadata Script, XmlNode Node)> Actions() {
-        foreach (TriggerMetadata script in scripts!) {
-            var document = new XmlDocument();
-            document.LoadXml(script.Xml);
-            foreach (XmlNode node in document.SelectNodes("//action")!) {
-                yield return (script, node);
-            }
-        }
     }
 }

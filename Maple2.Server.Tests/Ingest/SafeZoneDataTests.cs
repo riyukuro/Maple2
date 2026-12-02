@@ -1,13 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Numerics;
-using Maple2.File.Flat.maplestory2library;
-using Maple2.File.Ingest.Mapper;
-using Maple2.File.IO;
-using Maple2.File.Parser.Flat;
-using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -19,25 +13,22 @@ namespace Maple2.Server.Tests.Ingest;
 public class SafeZoneDataTests {
     [Test]
     public void EverySafeZone_IsReadAndStandsInsideItsMap() {
-        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
-        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Resource/Exported.m2d"))) {
+        IReadOnlyDictionary<string, MapXBlockCensus.Map>? maps = MapXBlockCensus.Maps();
+        if (maps == null) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder with Resource/Exported.m2d");
         }
 
-        using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
-        var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
         var zonesByMap = new SortedDictionary<string, List<Ms2SafeZone>>();
         var outside = new List<string>();
         int hidden = 0;
-        foreach ((string xblock, var entities) in parser.Parallel()) {
-            var zones = entities.OfType<IMS2SafeZone>().Select(MapEntityMapper.SafeZoneOf).ToList();
-            if (zones.Count == 0) {
+        foreach ((string xblock, MapXBlockCensus.Map map) in maps!) {
+            if (map.SafeZones.Count == 0) {
                 continue;
             }
-            zonesByMap[xblock] = zones;
+            zonesByMap[xblock] = map.SafeZones;
             // The map's box is its first two bounding markers (as the mapper reads them).
-            List<Vector3> corners = entities.OfType<IMS2Bounding>().Take(2).Select(marker => marker.Position).ToList();
-            foreach (Ms2SafeZone zone in zones) {
+            List<Vector3> corners = map.Corners;
+            foreach (Ms2SafeZone zone in map.SafeZones) {
                 if (!float.IsFinite(zone.Position.X) || !float.IsFinite(zone.Position.Y) || !float.IsFinite(zone.Position.Z)) {
                     outside.Add($"{xblock}: {zone.Position} is not a point");
                     continue;

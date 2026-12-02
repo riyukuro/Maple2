@@ -1,11 +1,5 @@
 using System;
-using System.Collections.Concurrent;
-using System.IO;
 using System.Linq;
-using Maple2.File.Flat.maplestory2library;
-using Maple2.File.IO;
-using Maple2.File.Parser.Flat;
-using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Validators;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -20,24 +14,17 @@ public class ObjectWeaponDataTests {
 
     [OneTimeSetUp]
     public void Load() {
-        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
-        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Resource/Exported.m2d"))) {
+        // The pass over the pack is shared with the other map data tests (MapXBlockCensus).
+        var maps = MapXBlockCensus.Maps();
+        if (maps == null) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder");
         }
         if (rows != null) {
             return;
         }
 
-        using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
-        var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
-        var found = new ConcurrentBag<Row>();
-        foreach ((string xblock, var entities) in parser.Parallel()) {
-            foreach (IMS2PhysXProp prop in entities.OfType<IMS2PhysXProp>().Where(prop => prop is IMS2MapProperties { IsObjectWeapon: true })) {
-                found.Add(new Row(xblock.ToLower(), prop.ObjectWeaponActiveDistance, (int) prop.ObjectWeaponRespawnTick, prop.ObjectWeaponSpawnNpcCode,
-                    prop.ObjectWeaponSpawnNpcCount, prop.ObjectWeaponSpawnNpcRate, (int) prop.ObjectWeaponSpawnNpcLifeTick));
-            }
-        }
-        rows = found.ToArray();
+        rows = maps!.SelectMany(map => map.Value.Weapons.Select(cube => new Row(map.Key, cube.ActiveDistance, cube.RespawnTick, cube.SpawnNpcId,
+            cube.SpawnNpcCount, cube.SpawnNpcRate, cube.SpawnNpcLifeTick))).ToArray();
     }
 
     // The server's lift reach (LiftupRules.InReach) takes each cube's own distance: every row has one.
