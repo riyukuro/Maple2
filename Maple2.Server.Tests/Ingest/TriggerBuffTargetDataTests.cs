@@ -78,7 +78,7 @@ public class TriggerBuffTargetDataTests {
     }
 
     // Each id of an add_buff with ignore_player is a trigger box or an npc spawn point of its map, or the whole-field
-    // 0 / -1; the monsters the server finds for it (TriggerContext.MonsterTargets) are those of the box and of the point.
+    // 0 / -1; the monsters the server finds for it (TriggerContext.MonstersOfSpawnPointsOrInBox) are those of the box and of the point.
     [Test]
     public void EveryIgnorePlayerBuff_NamesABoxOrASpawnPointOfItsMap() {
         int rows = 0;

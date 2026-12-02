@@ -29,7 +29,7 @@ public class SafeZoneDataTests {
         var zonesByMap = new SortedDictionary<string, List<Ms2SafeZone>>();
         var outside = new List<string>();
         int hidden = 0;
-        foreach ((string xblock, var entities) in parser.Parallel().ToList()) {
+        foreach ((string xblock, var entities) in parser.Parallel()) {
             var zones = entities.OfType<IMS2SafeZone>().Select(MapEntityMapper.SafeZoneOf).ToList();
             if (zones.Count == 0) {
                 continue;
