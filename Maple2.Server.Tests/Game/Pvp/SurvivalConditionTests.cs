@@ -51,7 +51,7 @@ public class SurvivalConditionTests {
         Assert.That((entry.NpcKills, entry.Breakables, entry.Interacted, entry.Items[20000733]), Is.EqualTo((1, 1, true, 5)));
     }
 
-    // The winner's result: kills, rank 1, each skill's kills, the seconds from the start to the game's end and the
+    // The winner's result: kills, rank 1, each skill's kills, the minutes from the start to the game's end and the
     // win trophies; a fallen loser's ends at its fall and has no win trophies.
     [Test]
     public void Result_RaisesTheMatchCountsAndTheWins() {
@@ -66,14 +66,30 @@ public class SurvivalConditionTests {
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_kill, Target: 2)));
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_rank_with_kill, Target: 2, Code: 1)));
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_kill_use_skill, Target: 2, Code: Bomb)));
-        Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survive_map, Counter: 8, Code: 82000001)));
+        // The match is under a minute: no survive_map.
+        Assert.That(winner.Select(raise => raise.Type), Has.None.EqualTo(ConditionType.survive_map));
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_win_use_one_skill, Code: Bomb)));
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_win_without_interact)));
         Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survival_win_without_npckill)));
 
         List<SurvivalConditions.Raise> loser = SurvivalConditions.Result(game.Get(2)!, game.Get(2)!.Rank, 1_000, 82000001);
-        Assert.That(loser, Does.Contain(new SurvivalConditions.Raise(ConditionType.survive_map, Counter: 4, Code: 82000001)));
         Assert.That(loser.Select(raise => raise.Type), Has.None.EqualTo(ConditionType.survival_win_without_npckill));
+    }
+
+    // survive_map counts whole minutes (80000440 "Survive 5 minutes on the Primeval Mushroom Island": value 5; the trophy
+    // 21300073 grades 200 to 1000): the winner of a 184 s match counts 3, a loser who fell at 61 s counts 1.
+    [Test]
+    public void Result_SurviveMapIsWholeMinutes() {
+        var game = new SurvivalGameState([1, 2, 3]);
+        game.Hit(1, 2, 62_000, Bomb);
+        game.Fall(2, 62_000, out _);
+        game.Hit(1, 3, 185_000, Bomb);
+        game.Fall(3, 185_000, out _);
+
+        List<SurvivalConditions.Raise> winner = SurvivalConditions.Result(game.Get(1)!, 1, 1_000, 82000012);
+        List<SurvivalConditions.Raise> loser = SurvivalConditions.Result(game.Get(2)!, game.Get(2)!.Rank, 1_000, 82000012);
+        Assert.That(winner, Does.Contain(new SurvivalConditions.Raise(ConditionType.survive_map, Counter: 3, Code: 82000012)));
+        Assert.That(loser, Does.Contain(new SurvivalConditions.Raise(ConditionType.survive_map, Counter: 1, Code: 82000012)));
     }
 
     // A win with kills by two skills, or a kill without a known skill, is no one-skill win; a chest or a monster takes

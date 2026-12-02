@@ -216,7 +216,7 @@ public sealed class SurvivalStorm {
 // 21300042-21300099 "... in one Mushking Royale match" count one match's play as the target): the kills (survival_kill),
 // the rank with the kills (survival_rank_with_kill: code the rank, target the kills, each at most), the monsters, the
 // breakable objects, each item's amount (survival_item_get, code the item), each killing skill's kills
-// (survival_kill_use_skill, code the skill), the seconds survived on the map (survive_map, the counter) and, for the
+// (survival_kill_use_skill, code the skill), the whole minutes survived on the map (survive_map, the counter) and, for the
 // winning squad (rank 1), a win without an interact object, without a monster and with every kill by one skill.
 public static class SurvivalConditions {
     public readonly record struct Raise(ConditionType Type, long Counter = 1, long Target = 0, long Code = 0);
@@ -230,9 +230,11 @@ public static class SurvivalConditions {
         };
         raises.AddRange(entry.Items.Select(item => new Raise(ConditionType.survival_item_get, Target: item.Value, Code: item.Key)));
         raises.AddRange(entry.KillSkills.Select(skill => new Raise(ConditionType.survival_kill_use_skill, Target: skill.Value, Code: skill.Key)));
-        long seconds = entry.EndTick < startTick ? 0 : (entry.EndTick - startTick) / 1000;
-        if (seconds > 0) {
-            raises.Add(new Raise(ConditionType.survive_map, Counter: seconds, Code: mapId));
+        // The counter is whole minutes (the quests read "survive 5 minutes": value 5; the trophy's grades run 200 to 1000),
+        // as the one-minute tick of stay_map counts.
+        long minutes = entry.EndTick < startTick ? 0 : (entry.EndTick - startTick) / 60_000;
+        if (minutes > 0) {
+            raises.Add(new Raise(ConditionType.survive_map, Counter: minutes, Code: mapId));
         }
         if (rank == 1) {
             if (!entry.Interacted) {
