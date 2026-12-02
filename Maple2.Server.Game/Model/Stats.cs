@@ -186,8 +186,10 @@ public class Stats {
     ///  Apply rate bonus to total value of each stat
     /// </summary>
     public void Total() {
-        foreach (Stat stat in basicValues.Values) {
-            long rateBonus = (long) (stat.Rate * (stat.Base + (stat.Total - stat.Base)));
+        foreach ((BasicAttribute attribute, Stat stat) in basicValues) {
+            long rateBonus = RateIsThousandths(attribute)
+                ? (long) MathF.Round(stat.Rate * 1000f)
+                : (long) (stat.Rate * (stat.Base + (stat.Total - stat.Base)));
             stat.AddTotal(rateBonus);
         }
 
@@ -196,6 +198,13 @@ public class Stats {
             stat.AddTotal(rateBonus);
         }
     }
+
+    // Perfect guard (abp) and piercing (pen) are themselves rates in thousandths: the client's special ability table
+    // types both as valueType 2 (specialability.cpp), so a buff's or a set's abprate or penrate adds that rate (1 is
+    // 1000, 100 %), as an item's rate option does (BasicOption), not that share of the stat's total, which is 0 without
+    // an item line. The other basic stats take their rate as a share of their total.
+    internal static bool RateIsThousandths(BasicAttribute attribute) =>
+        attribute is BasicAttribute.PerfectGuard or BasicAttribute.Piercing;
 
     public Stat this[BasicAttribute attribute] {
         get {
