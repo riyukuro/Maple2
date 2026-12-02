@@ -794,10 +794,13 @@ public partial class FieldManager : IField {
     // A player that holds on to an npc (state 32 naming the npc) sits on the npc's hold node (StateHold, stateholddata.cpp:204-245):
     // the position it syncs is the node's world position, which a carry can take out of the map's box. That position is
     // not the player's own move, so it is neither a fall nor a return. A hold on a player or a mount follows a holder
-    // that is checked itself, and any other state is checked as before.
+    // that is checked itself, and any other state is checked as before. The npc must be alive: a client whose hold target
+    // is dead leaves the hold (StateHold::vfunc_3, stateholddata.cpp, IsDead -> fallback state) and a hold never starts on a
+    // dead actor (WorldService::FindNearestActor, worldservice_1.cpp:5143), while a dead npc stays in the field until removed.
     public bool IsHeldOnNpc(FieldPlayer player) {
         int held = player.StateActorId;
-        return player.State == ActorState.Hold && held != 0 && (Npcs.ContainsKey(held) || Mobs.ContainsKey(held));
+        return player.State == ActorState.Hold && held != 0
+            && (Npcs.TryGetValue(held, out FieldNpc? npc) || Mobs.TryGetValue(held, out npc)) && npc is { IsDead: false };
     }
 
     public void EnsurePlayerPosition(FieldPlayer player) {
