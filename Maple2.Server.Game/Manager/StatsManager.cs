@@ -1,4 +1,4 @@
-﻿using Maple2.Database.Extensions;
+﻿﻿using Maple2.Database.Extensions;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -278,6 +278,7 @@ public class StatsManager {
     }
 
     private void AddEquips(FieldPlayer player) {
+        int previousGearScore = Values.GearScore;
         Values.GearScore = 0;
         long now = DateTime.Now.ToEpochSeconds();
         expiredWorn = ExpiredWorn(player, now);
@@ -354,6 +355,11 @@ public class StatsManager {
             penaltyDiv = GearScoreRules.DEFAULT_PENALTY_DIV;
         }
         Values.GearScore = GearScoreRules.Total(worn, penaltyDiv);
+        // The client's own gear score (dungeon rooms, party minimum) comes from the player proxy, which carries it at
+        // field entry; a changed value goes in the next update. An unchanged recompute sends nothing.
+        if (Values.GearScore != previousGearScore) {
+            player.Flag |= PlayerObjectFlag.GearScore;
+        }
         Log.Logger.Debug("Final Gearscore for {name} ({id}): {gearscore}", player.Value.Character.Name, player.Value.Character.Id, Values.GearScore);
         player.Session.Dungeon.UpdateDungeonEnterLimit();
         player.Session.ConditionUpdate(ConditionType.item_gear_score, counter: Values.GearScore);
