@@ -83,4 +83,43 @@ public class ObserverTests {
         Assert.That(lookup.Join(1, out _, out _, out _, out observer), Is.EqualTo(RankDuelError.none));
         Assert.That(observer, Is.False);
     }
+
+    // The offer is repeated about every 120 s while the duel can be watched (as the retail server does), counted from
+    // the fight start's offer, and stops once the match ended. Before, only the fight start offered it.
+    [Test]
+    public void Lookup_RepeatsTheOffer() {
+        var made = new List<int>();
+        int offers = 0;
+        long now = 0;
+        var lookup = new PvpLookup((matchId, arena, ids, _) => {
+            made.Add(matchId);
+            return (MigrationError.ok, 1, 65010003, 700 + matchId);
+        }, (_, _, _, _) => { }, () => now);
+        lookup.SetOffer(() => offers++);
+        lookup.Register(1);
+        lookup.Register(2);
+        lookup.LastStep.Wait();
+        // No duel to watch yet: nothing is offered.
+        now = PvpLookup.ObserveOfferMs;
+        Assert.That(lookup.OfferAgain(), Is.False);
+        Assert.That(offers, Is.EqualTo(0));
+
+        now = 1000;
+        lookup.Observable(made[0]);
+        Assert.That(offers, Is.EqualTo(1));
+        now = 1000 + PvpLookup.ObserveOfferMs - 1;
+        Assert.That(lookup.OfferAgain(), Is.False);
+        Assert.That(offers, Is.EqualTo(1));
+        now = 1000 + PvpLookup.ObserveOfferMs;
+        Assert.That(lookup.OfferAgain(), Is.True);
+        Assert.That(offers, Is.EqualTo(2));
+        now = 1000 + 2 * PvpLookup.ObserveOfferMs;
+        Assert.That(lookup.OfferAgain(), Is.True);
+        Assert.That(offers, Is.EqualTo(3));
+
+        lookup.End(made[0]);
+        now = 1000 + 4 * PvpLookup.ObserveOfferMs;
+        Assert.That(lookup.OfferAgain(), Is.False);
+        Assert.That(offers, Is.EqualTo(3));
+    }
 }

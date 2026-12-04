@@ -159,6 +159,9 @@ public sealed class RankDuelQueue {
         return true;
     }
 
+    // A duel can be watched: a match whose fight started and that has not ended.
+    public bool Watchable => matches.Values.Any(match => match.Observable);
+
     // The match a character with no match of its own watches: the one whose fight started last. Chosen here (the
     // client's offer, Pvp 0x19, names no match).
     public RankDuelMatch? Observe(long characterId) {

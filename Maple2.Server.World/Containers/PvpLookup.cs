@@ -32,6 +32,7 @@ public sealed class PvpLookup : IDisposable {
     private readonly Notify notify;
     private readonly Func<long> tick;
     private readonly Timer? timer;
+    private readonly Timer? offerTimer;
 
     public PvpLookup(ChannelClientLookup channelClients, PlayerInfoLookup playerLookup, ServerTableMetadataStorage serverTableMetadata)
         : this(ChannelField(channelClients), ChannelNotify(channelClients, playerLookup), () => Environment.TickCount64, true) {
@@ -85,6 +86,7 @@ public sealed class PvpLookup : IDisposable {
                 Expire();
                 Pair();
             }, null, ExpireInterval, ExpireInterval);
+            offerTimer = new Timer(_ => OfferAgain(), null, OfferCheckInterval, OfferCheckInterval);
         }
     }
 
@@ -288,13 +290,44 @@ public sealed class PvpLookup : IDisposable {
         bool set;
         lock (mutex) {
             set = queue.SetObservable(matchId, tick());
+            if (set) {
+                lastOffer = tick();
+            }
         }
         if (set) {
-            try {
-                offer?.Invoke();
-            } catch (Exception ex) {
-                logger.Warning(ex, "Rank duel observe offer not sent");
+            SendOffer();
+        }
+    }
+
+    // The retail server sends the offer again about every 120 s while a duel can be watched, so a player whose offer
+    // box closed can still take a later one. Chosen here: one repeat for all the watchable duels, counted from the
+    // last offer; none once no duel can be watched (its field ended it, End).
+    public const long ObserveOfferMs = 120_000;
+    private static readonly TimeSpan OfferCheckInterval = TimeSpan.FromSeconds(1);
+    private long? lastOffer;
+
+    // The repeat (the offer timer calls this): true when the offer went out again.
+    public bool OfferAgain() {
+        lock (mutex) {
+            if (!queue.Watchable) {
+                lastOffer = null;
+                return false;
             }
+            long now = tick();
+            if (lastOffer is long last && now - last < ObserveOfferMs) {
+                return false;
+            }
+            lastOffer = now;
+        }
+        SendOffer();
+        return true;
+    }
+
+    private void SendOffer() {
+        try {
+            offer?.Invoke();
+        } catch (Exception ex) {
+            logger.Warning(ex, "Rank duel observe offer not sent");
         }
     }
 
@@ -494,5 +527,6 @@ public sealed class PvpLookup : IDisposable {
 
     public void Dispose() {
         timer?.Dispose();
+        offerTimer?.Dispose();
     }
 }
