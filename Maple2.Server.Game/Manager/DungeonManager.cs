@@ -119,9 +119,9 @@ public class DungeonManager {
     // pay the first time.
     public void ResetUnitedReward() {
         // The reset button shows only with the client feature (uidungeonhelper.cpp:273), so a client without the feature
-        // never asks. The KMS data has no feature entry and no text for the room errors 31 to 33 (a KMS client would show
-        // an empty notice), and no KMS retail recording holds a room dungeon error, boost or reset packet: with the
-        // feature off the request is ignored and nothing is sent.
+        // never asks. On KMS the feature's level (99) is above the server's, so it is off there, and the KMS data has no
+        // text for the room errors 31 to 33 (a KMS client would show an empty notice): with the feature off the request
+        // is ignored and nothing is sent.
         if (!session.ServerTableMetadata.FeatureTable.IsOn(DungeonRoomRules.UnitedRewardResetFeature)) {
             return;
         }
