@@ -106,7 +106,7 @@ public class RankDuelRulesTests {
         Assert.That(RankDuelRules.Apply(record, Grades, false, 10, true).Rating, Is.EqualTo(0));
     }
 
-    // A new season starts the record over (rating and best 1000, no job rows); the weekly tokens stay.
+    // A new season starts the record over (rating 1000, no job rows); the best rating and the weekly tokens stay.
     [Test]
     public void StartSeason() {
         var record = new RankDuelRecord { Season = 80, Rating = 1500, BestRating = 1600, WeeklyReward = 40 };
@@ -114,7 +114,20 @@ public class RankDuelRulesTests {
         Assert.That(record.StartSeason(80), Is.False);
         Assert.That(record.Rating, Is.EqualTo(1500));
         Assert.That(record.StartSeason(81), Is.True);
-        Assert.That((record.Season, record.Rating, record.BestRating, record.WeeklyReward, record.Jobs.Count), Is.EqualTo((81, 1000, 1000, 40, 0)));
+        Assert.That((record.Season, record.Rating, record.BestRating, record.WeeklyReward, record.Jobs.Count), Is.EqualTo((81, 1000, 1600, 40, 0)));
+    }
+
+    // A character with no result has best 0; its first result makes it at least the start value, a loss included.
+    [Test]
+    public void BestRating_ZeroUntilTheFirstResult() {
+        var record = new RankDuelRecord();
+        Assert.That((record.Rating, record.BestRating), Is.EqualTo((1000, 0)));
+        Assert.That(record.StartSeason(81), Is.True);
+        Assert.That(record.BestRating, Is.EqualTo(0));
+        Assert.That(RankDuelRules.Apply(record, Grades, false, 10, true).Rating, Is.EqualTo(990));
+        Assert.That(record.BestRating, Is.EqualTo(1000));
+        Assert.That(RankDuelRules.Apply(record, Grades, true, 10, true).Rating, Is.EqualTo(1020));
+        Assert.That(record.BestRating, Is.EqualTo(1020));
     }
 
     // The season whose span holds now (start inclusive, end exclusive); 0 when none does, as the client finds it.

@@ -3,7 +3,7 @@ using Maple2.Model.Validators;
 
 namespace Maple2.Model.Game.Pvp;
 
-// A character's rank duel standing: the PvP season it belongs to, the rating and the season's best, the valor
+// A character's rank duel standing: the PvP season it belongs to, the rating and the best rating, the valor
 // tokens won this week, and the season's wins and losses by the opponent's job code. Pvp 22 carries the first four
 // (CPvpRankDuelComponent::OnMessage 0x16: league, rating, best, weekly), Pvp 23 the job rows (0x17).
 public sealed class RankDuelRecord {
@@ -12,19 +12,21 @@ public sealed class RankDuelRecord {
 
     public int Season { get; set; }
     public int Rating { get; set; } = StartRating;
-    public int BestRating { get; set; } = StartRating;
+    // The character's best rating of all seasons: 0 until its first result, then at least the start value. KMS2
+    // and GMS2 sent it that way in Pvp 22 at login: 0 for characters with no match, 1000 for some that had played
+    // (never a value between), and one character's best the same in every later season while its rating was 1000.
+    public int BestRating { get; set; }
     public int WeeklyReward { get; set; }
     public Dictionary<int, RankDuelJobRecord> Jobs { get; init; } = [];
 
-    // A record of another season starts over, as the client's RefreshLeague shows it: rating and best at the
-    // start value, no job rows. The weekly tokens keep their own (weekly) reset.
+    // A record of another season starts over, as the client's RefreshLeague shows it: the rating at the start
+    // value, no job rows. The best rating stays (see BestRating); the weekly tokens keep their own (weekly) reset.
     public bool StartSeason(int season) {
         if (Season == season) {
             return false;
         }
         Season = season;
         Rating = StartRating;
-        BestRating = StartRating;
         Jobs.Clear();
         return true;
     }
@@ -78,7 +80,7 @@ public static class RankDuelRules {
         int rating = Math.Max(0, record.Rating + change);
         change = rating - record.Rating;
         record.Rating = rating;
-        record.BestRating = Math.Max(record.BestRating, rating);
+        record.BestRating = Math.Max(record.BestRating, Math.Max(RankDuelRecord.StartRating, rating));
 
         int reward = 0;
         if (rewarded && grade != null) {

@@ -41,6 +41,9 @@ public class PvpLayoutTests {
         // An int count, then (job, wins, losses) per row.
         Assert.That(Hex(PvpPacket.RankDuelRecords(record)),
             Is.EqualTo("B600" + "17" + "02000000" + "0A000000" + "03000000" + "04000000" + "14000000" + "02000000" + "01000000"));
+        // A character with no result: rating 1000, best 0, as KMS2 sent it at login.
+        Assert.That(Hex(PvpPacket.RankDuelOwnRecord(new RankDuelRecord { Season = 5 })),
+            Is.EqualTo("B600" + "16" + "05000000" + "E8030000" + "00000000" + "00000000"));
     }
 
     [Test]

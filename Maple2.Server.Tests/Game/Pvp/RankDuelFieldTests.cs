@@ -341,7 +341,7 @@ public class RankDuelFieldTests {
         Assert.That(db.GetRankDuelRecord(duel.A.CharacterId).WeeklyReward, Is.EqualTo(10));
     }
 
-    // A record of an earlier season starts over before the result moves it.
+    // A record of an earlier season starts over before the result moves it; the best rating stays.
     [Test]
     public void OldSeason_StartsOver() {
         Duel duel = Start(season: 91);
@@ -356,7 +356,7 @@ public class RankDuelFieldTests {
 
         using GameStorage.Request check = duel.A.Storage.Context();
         RankDuelRecord a = check.GetRankDuelRecord(duel.A.CharacterId);
-        Assert.That((a.Season, a.Rating, a.BestRating, a.WeeklyReward), Is.EqualTo((91, 1030, 1030, 60)));
+        Assert.That((a.Season, a.Rating, a.BestRating, a.WeeklyReward), Is.EqualTo((91, 1030, 2100, 60)));
         Assert.That(a.Jobs.ContainsKey(10), Is.False);
     }
 
