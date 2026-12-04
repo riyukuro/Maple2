@@ -3,6 +3,7 @@ using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -91,6 +92,22 @@ public class HeldWeaponCastTests : TriggerTestBase {
             Assert.That(test.Session.HeldLiftup, Is.Not.Null);
             Assert.That(Cast(Plain, 2), Is.True);
             Assert.That(test.Session.HeldLiftup, Is.Null);
+        });
+    }
+
+    // The other players' clients let go only on the release answer: the holder's own client drops the item without a send
+    // (StateSkill::vfunc_4, stateskill.cpp:481-483), so the field gets the drop from the server, as retail sends it right after the cast.
+    [Test]
+    public void ASkillThatReleases_SendsTheDropToTheField() {
+        Enter();
+        Hold(WeaponSkill);
+        Assert.Multiple(() => {
+            Assert.That(Cast(Keeps, 1), Is.True);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.ResponseCube), "a skill that keeps the item sends no drop");
+            Assert.That(Cast(Plain, 2), Is.True);
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.ResponseCube), "the drop goes to the field");
+            Assert.That(Cast(Plain, 3), Is.True);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.ResponseCube), "nothing held, nothing dropped");
         });
     }
 

@@ -137,9 +137,11 @@ public class SkillHandler : FieldPacketHandler {
         SkillGateWatch.Watch(session.Player, record);
 
         // A held object weapon is let go when a skill that releases it starts, once the cast is taken (StateSkill::vfunc_4, stateskill.cpp:481;
-        // releaseObjectWeapon is true unless the skill's data says 0), whichever skill it is.
+        // releaseObjectWeapon is true unless the skill's data says 0), whichever skill it is. The holder's client lets go without a send, so
+        // the drop (sub-type 18) goes to the field from here, as KMS2 and GMS2 send it right after such a cast; the other players let go on it.
         if (session.HeldLiftup != null && record.Metadata.Property.ReleaseObjectWeapon) {
             session.HeldLiftup = null;
+            session.Field.Broadcast(CubePacket.LiftupDrop(session.Player));
         }
         session.Player.InBattle = record.Metadata.State.InBattle;
         if (record.Metadata.State.InBattle) {
