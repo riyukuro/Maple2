@@ -126,7 +126,9 @@ public static class SkillCastCheck {
         bool inAnyTree = skillInfo.InAnyTree(record.SkillId);
         int heldSet = session.SkillSets.Current;
         short setLevel = inAnyTree && heldSet != 0 ? session.TableMetadata.SkillSetTable.Level(heldSet, record.SkillId) : (short) 0;
-        if (SkillCastRules.TreeRefuses(inAnyTree, skillInfo.TreeLevel(record.SkillId), record.Level, setLevel)) {
+        bool holdAttack = SkillCastRules.IsHoldAttackCast(record.SkillId, record.Level, session.ServerTableMetadata.ConstantsTable.HoldAttackSkillID,
+            SkillCastRules.InHold(session.Player.State, session.Player.SubState));
+        if (SkillCastRules.TreeRefuses(inAnyTree, skillInfo.TreeLevel(record.SkillId), record.Level, setLevel, holdAttack)) {
             Logger.Debug("Cast refused, skill {SkillId} level {Level} is not in the tree of {Job} at that level (held skill set {SkillSet}: level {SetLevel})",
                 record.SkillId, record.Level, skillInfo.Job, heldSet, setLevel);
             return false;

@@ -832,6 +832,22 @@ public static class SkillCastRules {
     // Wizard tree skills at level 1, cast by a holder whose tree has them at 0. Only the skill id the set lists counts,
     // not its sub skills, as in the client. A cast within the tree's level still passes: the set may have been taken
     // off just before the cast arrived.
+    // The hold attack (the constants' HoldAttackSkillID, level 1) is a skill the client casts by id from a hold, whatever
+    // the job: StateHold::FUN_1417cce10 (stateholddata.cpp:417-446) sends it after the plain attack, attached to the held
+    // actor, for any job. The Thief tree lists it as a sub skill (10700251's), so a holder whose tree lacks that main
+    // skill was refused. It passes the tree check only while the server has the caster in a hold (state 32) or in the
+    // hold attack's own state (state PcSkill, sub state Skill_HoldAttack): a cast repeated while the first plays arrives
+    // in that state (the client's hold target is clear by then).
+    public static bool InHold(ActorState state, ActorSubState subState) =>
+        state == ActorState.Hold || (state == ActorState.PcSkill && subState == ActorSubState.Skill_HoldAttack);
+
+    public static bool IsHoldAttackCast(int skillId, short castLevel, int holdAttackSkillId, bool inHold) =>
+        inHold && holdAttackSkillId > 0 && skillId == holdAttackSkillId && castLevel == 1;
+
+    // TreeRefuses with the hold attack's exception (IsHoldAttackCast).
+    public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel, short setLevel, bool holdAttack) =>
+        !holdAttack && TreeRefuses(inAnyTree, learnedLevel, castLevel, setLevel);
+
     public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel, short setLevel) {
         if (!inAnyTree) {
             return false;
