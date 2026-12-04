@@ -804,7 +804,9 @@ public partial class FieldManager : IField {
     }
 
     public void EnsurePlayerPosition(FieldPlayer player) {
-        if (Entities.BoundingBox.Contains(player.Position, 0.001f) || IsHeldOnNpc(player)) {
+        // A rank duel onlooker is put at the zero point by its own client on Pvp 0x13 false
+        // (CPvpRankDuelComponent, SetPosition(Point3::ZERO) with state flag 1): that is where it watches from, not a fall.
+        if (Entities.BoundingBox.Contains(player.Position, 0.001f) || IsHeldOnNpc(player) || IsOnlooker(player)) {
             return;
         }
 

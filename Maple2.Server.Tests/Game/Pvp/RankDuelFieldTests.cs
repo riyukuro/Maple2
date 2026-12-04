@@ -13,6 +13,8 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
 
 namespace Maple2.Server.Tests.Game.Pvp;
@@ -451,6 +453,52 @@ public class RankDuelFieldTests {
         Assert.That(Pool(duel, onlooker, ApplyTargetType.Hostile), Is.Empty);
         Assert.That(Pool(duel, duel.PlayerA, ApplyTargetType.Friendly), Does.Not.Contain(onlooker));
         Assert.That(Pool(duel, duel.PlayerA, ApplyTargetType.Friendly), Does.Contain(duel.PlayerB));
+    }
+
+    // The onlooker's client puts it at the zero point on Pvp 0x13 false (CPvpRankDuelComponent, SetPosition(Point3::ZERO)
+    // with state flag 1). Outside the map's box that is where it watches from: no fall damage and no move back. Before,
+    // every sync from there cost it health and moved it to its last ground. A bystander that is not an onlooker is
+    // still returned and hurt.
+    [Test]
+    public void Onlooker_AtTheZeroPoint_IsNoFall() {
+        Duel duel = Start();
+        Fight(duel);
+        FieldManager field = duel.Field;
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(field, TriggerHallGameTests.FlatNavigation());
+        var entities = (MapEntityMetadata) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        // A map box that does not hold the zero point (the arenas' duel points are far from it).
+        typeof(MapEntityMetadata).GetField("<BoundingBox>k__BackingField", Any)!.SetValue(entities,
+            new Prism(new BoundingBox(new Vector2(100, 1500), new Vector2(1500, -1500)), -1000, 3000));
+        typeof(MapEntityMetadata).GetField("<SafeZones>k__BackingField", Any)!.SetValue(entities, new[] {
+            new Ms2SafeZone(new Vector3(200, 100, 0), Vector3.Zero, true),
+        });
+        typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(field, entities);
+        var limit = (MapMetadataLimit) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MapMetadataLimit));
+        typeof(FieldManager).GetField(nameof(FieldManager.Metadata))!.SetValue(field, field.Metadata with { Limit = limit with { FallDamage = true } });
+
+        FieldPlayer player = duel.Bystander.Session.Player;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(player, field);
+        typeof(FieldPlayer).GetField("healthSync", Any)!.SetValue(player, new HealthSyncClock());
+        typeof(FieldPlayer).GetField("regenClock", Any)!.SetValue(player, new RegenClock());
+        typeof(Actor<Player>).GetField("DamageDealers", Any)!.SetValue(player, new ConcurrentDictionary<int, DamageRecordTarget>());
+        player.Stats.Values[BasicAttribute.Health].AddTotal(1000 - player.Stats.Values[BasicAttribute.Health].Total);
+        player.Stats.Values[BasicAttribute.Health].Add(1000 - player.Stats.Values[BasicAttribute.Health].Current);
+        player.LastGroundPosition = new Vector3(200, 100, 0);
+
+        // Not an onlooker yet: the zero point is a fall, moved back above its last ground.
+        player.Position = Vector3.Zero;
+        field.EnsurePlayerPosition(player);
+        Assert.That(player.Position, Is.Not.EqualTo(Vector3.Zero));
+        Assert.That(player.Stats.Values[BasicAttribute.Health].Current, Is.LessThan(1000));
+
+        field.RankDuel!.Enter(player);
+        long hp = player.Stats.Values[BasicAttribute.Health].Current;
+        for (int sync = 0; sync < 3; sync++) {
+            player.Position = Vector3.Zero;
+            field.EnsurePlayerPosition(player);
+            Assert.That(player.Position, Is.EqualTo(Vector3.Zero));
+        }
+        Assert.That(player.Stats.Values[BasicAttribute.Health].Current, Is.EqualTo(hp));
     }
 
     // The duelists get the duel's observer dialog too (Trigger dialog kind 5): at the fight start with the fight's 180 s
