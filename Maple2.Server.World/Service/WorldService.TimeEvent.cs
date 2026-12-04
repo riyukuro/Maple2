@@ -25,6 +25,8 @@ public partial class WorldService {
                 return Task.FromResult(new TimeEventResponse {
                     FieldWarInfo = fieldWarLookup.Get(request.GetFieldWar.CharacterId),
                 });
+            case TimeEventRequest.TimeEventOneofCase.StartWorldBoss:
+                return Task.FromResult(new TimeEventResponse { Error = worldServer.StartWorldBossNow(request.StartWorldBoss.MetadataId) });
             case TimeEventRequest.TimeEventOneofCase.WorldChampion:
                 return Task.FromResult(WorldChampion(request.WorldChampion));
             default:

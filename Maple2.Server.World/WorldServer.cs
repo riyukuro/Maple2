@@ -479,19 +479,9 @@ public class WorldServer : ILoginGate {
                 metadata.Id, metadata.Probability, nextSpawn.ToUniversalTime());
         } else if (worldBossLookup.TryGet(metadata.Id, out _)) {
             logger.Debug("WorldBoss {Id} still active from previous cycle — skipping spawn", metadata.Id);
-        } else {
-            long spawnTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            long endTick = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (long) metadata.LifeTime.TotalMilliseconds;
-            if (worldBossLookup.Create(metadata, endTick, nextSpawnTimestamp, out int eventId)) {
-                if (worldBossLookup.TryGet(metadata.Id, out WorldBossManager? manager)) {
-                    manager.Boss.SpawnTimestamp = spawnTimestamp;
-                    manager.Announce();
-                }
-                logger.Information("WorldBoss {Id} (NpcId: {NpcId}) spawned — eventId: {EventId}, alive for {LifeTime:mm\\:ss}, next spawn at {NextSpawn:HH:mm:ss} UTC",
-                    metadata.Id, metadata.NpcIds.Length > 0 ? metadata.NpcIds[0] : 0, eventId, metadata.LifeTime, nextSpawn.ToUniversalTime());
-
-                _ = MonitorWorldBossLifetimeAsync(metadata.Id, metadata.LifeTime, tokenSource.Token);
-            }
+        } else if (StartWorldBossRun(metadata, nextSpawnTimestamp, out int eventId)) {
+            logger.Information("WorldBoss {Id} (NpcId: {NpcId}) spawned — eventId: {EventId}, alive for {LifeTime:mm\\:ss}, next spawn at {NextSpawn:HH:mm:ss} UTC",
+                metadata.Id, metadata.NpcIds.Length > 0 ? metadata.NpcIds[0] : 0, eventId, metadata.LifeTime, nextSpawn.ToUniversalTime());
         }
 
         if (nextSpawn > metadata.EndTime) {
@@ -500,6 +490,33 @@ public class WorldServer : ILoginGate {
         }
 
         scheduler.Schedule(() => SpawnWorldBoss(metadata, nextSpawn), nextSpawn - DateTime.Now);
+    }
+
+    // One run of a boss, the scheduled one and the debug command's alike: the event, the announce to every channel and
+    // the lifetime watch (warning, then close).
+    private bool StartWorldBossRun(WorldBossMetadata metadata, long nextSpawnTimestamp, out int eventId) {
+        long spawnTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long endTick = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (long) metadata.LifeTime.TotalMilliseconds;
+        if (!worldBossLookup.Start(metadata, spawnTimestamp, endTick, nextSpawnTimestamp, out eventId)) {
+            return false;
+        }
+        _ = MonitorWorldBossLifetimeAsync(metadata.Id, metadata.LifeTime, tokenSource.Token);
+        return true;
+    }
+
+    // The debug command's start of a boss now, out of its schedule; the scheduled runs go on as they were. The next spawn
+    // the players are told is the schedule's next run. Answers a TimeEventRules.StartError.
+    public int StartWorldBossNow(int metadataId) {
+        if (!serverTableMetadata.TimeEventTable.WorldBoss.TryGetValue(metadataId, out WorldBossMetadata? metadata)) {
+            return TimeEventRules.StartError.Unknown;
+        }
+        DateTime now = DateTime.Now;
+        long nextSpawnTimestamp = TimeEventRules.NextRunTimestamp(metadata.StartTime, metadata.CycleTime, metadata.EndTime, now);
+        if (!StartWorldBossRun(metadata, nextSpawnTimestamp, out int eventId)) {
+            return TimeEventRules.StartError.Alive;
+        }
+        logger.Information("WorldBoss {Id} started by command — eventId: {EventId}, alive for {LifeTime:mm\\:ss}", metadataId, eventId, metadata.LifeTime);
+        return TimeEventRules.StartError.None;
     }
 
     // The warning when the LifeTime has passed, the boss leaves TimeEventRules.BossLeaveDelay later.

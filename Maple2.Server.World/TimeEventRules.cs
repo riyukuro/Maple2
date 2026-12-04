@@ -30,4 +30,18 @@ public static class TimeEventRules {
 
         return first > endTime ? null : first;
     }
+
+    // The unix time of a row's next run after now (FirstRun after now), 0 when there is none: the LegionBattle next spawn
+    // of a boss started out of its schedule.
+    public static long NextRunTimestamp(DateTime startTime, TimeSpan cycleTime, DateTime endTime, DateTime now) {
+        DateTime? next = FirstRun(startTime, cycleTime, endTime, now.AddTicks(1));
+        return next is { } run ? new DateTimeOffset(run).ToUnixTimeSeconds() : 0;
+    }
+
+    // The World's answer to a StartWorldBoss request (TimeEventResponse.error).
+    public static class StartError {
+        public const int None = 0;
+        public const int Unknown = 1;
+        public const int Alive = 2;
+    }
 }

@@ -886,6 +886,12 @@ message TimeEventRequest {
     int64 sequence = 6;
   }
 
+  // A world boss started now the way its schedule starts it (create, announce to every channel, the lifetime
+  // warning and close); the debug command's path. The next scheduled run stays as it was.
+  message StartWorldBoss {
+    int32 metadata_id = 1;
+  }
+
   oneof TimeEvent {
     JoinGlobalPortal join_global_portal = 1;
     GetGlobalPortal get_global_portal = 2;
@@ -894,6 +900,7 @@ message TimeEventRequest {
     JoinFieldWar join_field_war = 5;
     GetFieldWar get_field_war = 6;
     WorldChampion world_champion = 7;
+    StartWorldBoss start_world_boss = 8;
   }
 }
 

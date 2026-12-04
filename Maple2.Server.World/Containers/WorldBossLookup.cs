@@ -34,6 +34,17 @@ public class WorldBossLookup {
         return true;
     }
 
+    // The start of a boss's run: the event is made and every channel is told (WorldShareInfo + LegionBattle rows, the
+    // spawn on the player channels). False, and nobody is told, while the boss is still alive from a run before.
+    public bool Start(WorldBossMetadata metadata, long spawnTimestamp, long endTick, long nextSpawnTimestamp, out int eventId) {
+        if (!Create(metadata, endTick, nextSpawnTimestamp, out eventId) || !TryGet(metadata.Id, out WorldBossManager? manager)) {
+            return false;
+        }
+        manager.Boss.SpawnTimestamp = spawnTimestamp;
+        manager.Announce();
+        return true;
+    }
+
     public void RemoveChannel(int metadataId, short channel) {
         if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager)) {
             manager.RemoveChannel(channel);

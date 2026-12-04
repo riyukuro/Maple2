@@ -15,6 +15,7 @@ public class WorldBossCommand : GameCommand {
         AddAlias("boss");
         AddCommand(new ListCommand(session));
         AddCommand(new SpawnCommand(session));
+        AddCommand(new StartCommand(session));
         AddCommand(new DespawnCommand(session));
         AddCommand(new WarpCommand(session));
         AddCommand(new NextCommand(session));
@@ -164,6 +165,47 @@ public class WorldBossCommand : GameCommand {
 
             ctx.Console.Out.WriteLine($"Spawned boss {metadataId} (NpcId: {(metadata.NpcIds.Length > 0 ? metadata.NpcIds[0] : 0)}) on map {session.Field.MapId}.");
             ctx.ExitCode = 0;
+        }
+    }
+
+    /// <summary>Start a world boss now the way its schedule starts it: the World server makes the event and tells every
+    /// channel, so every player gets the boss rows (WorldShareInfo, LegionBattle) and the boss spawns on its maps on
+    /// every player channel, with the lifetime warning and close of a scheduled run.</summary>
+    private class StartCommand : Command {
+        private readonly GameSession session;
+
+        public StartCommand(GameSession session) : base("start", "Start a world boss now as its schedule does (announce + spawn on every channel).") {
+            this.session = session;
+
+            var metadataId = new Argument<int>("id", "Metadata ID of the boss to start (from 'boss list').");
+            AddArgument(metadataId);
+            this.SetHandler<InvocationContext, int>(Handle, metadataId);
+        }
+
+        private void Handle(InvocationContext ctx, int metadataId) {
+            if (!session.ServerTableMetadata.TimeEventTable.WorldBoss.ContainsKey(metadataId)) {
+                ctx.Console.Error.WriteLine($"Unknown boss metadata ID: {metadataId}. Use 'boss list' to see valid IDs.");
+                ctx.ExitCode = 1;
+                return;
+            }
+
+            TimeEventResponse response = session.World.TimeEvent(new TimeEventRequest {
+                StartWorldBoss = new TimeEventRequest.Types.StartWorldBoss { MetadataId = metadataId },
+            });
+            switch (response.Error) {
+                case 0:
+                    ctx.Console.Out.WriteLine($"Started boss {metadataId} on every channel.");
+                    ctx.ExitCode = 0;
+                    return;
+                case 2: // TimeEventRules.StartError.Alive (World)
+                    ctx.Console.Error.WriteLine($"Boss {metadataId} is still alive from its last run.");
+                    ctx.ExitCode = 1;
+                    return;
+                default:
+                    ctx.Console.Error.WriteLine($"The World server did not start boss {metadataId} (error {response.Error}).");
+                    ctx.ExitCode = 1;
+                    return;
+            }
         }
     }
 
