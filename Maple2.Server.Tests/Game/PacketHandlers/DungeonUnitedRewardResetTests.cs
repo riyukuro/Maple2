@@ -87,10 +87,10 @@ public class DungeonUnitedRewardResetTests {
     }
 
     [Test]
-    public void FeatureOffIs0x21() {
+    public void FeatureOffSendsNothing() {
         test.SetFeaturesOff(DungeonRoomRules.UnitedRewardResetFeature);
         Record(Weekly);
-        Assert.That(Reset(), Is.EqualTo(new[] { Hex(DungeonRoomPacket.Error(DungeonRoomError.s_room_dungeon_error_shutdown_united_reawrd_reset)) }));
+        Assert.That(Reset(), Is.Empty, "the data without the feature has no text for the room errors 31 to 33");
         Assert.That(session.Dungeon.Records[Room].UnionClears, Is.EqualTo(Weekly));
     }
 

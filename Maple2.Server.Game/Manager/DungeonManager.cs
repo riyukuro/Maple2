@@ -118,10 +118,11 @@ public class DungeonManager {
     // reset switched off). The client shows no price for the reset, so it is free. The steps earned again pay what they
     // pay the first time.
     public void ResetUnitedReward() {
-        // The reset button shows only with the client feature (uidungeonhelper.cpp:273); off, the answer is the
-        // client's text for the reset being switched off (0x21).
+        // The reset button shows only with the client feature (uidungeonhelper.cpp:273), so a client without the feature
+        // never asks. The KMS data has no feature entry and no text for the room errors 31 to 33 (a KMS client would show
+        // an empty notice), and no KMS retail recording holds a room dungeon error, boost or reset packet: with the
+        // feature off the request is ignored and nothing is sent.
         if (!session.ServerTableMetadata.FeatureTable.IsOn(DungeonRoomRules.UnitedRewardResetFeature)) {
-            session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_dungeon_error_shutdown_united_reawrd_reset));
             return;
         }
         Account account = session.Player.Value.Account;
