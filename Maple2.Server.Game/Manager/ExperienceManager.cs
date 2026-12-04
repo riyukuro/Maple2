@@ -282,7 +282,7 @@ public sealed class ExperienceManager {
         Level = (short) level;
         Exp = exp;
         if (Level > startLevel) {
-            session.Player.Flag |= PlayerObjectFlag.Level;
+            session.Player.RaiseFlag(PlayerObjectFlag.Level);
             session.Dungeon.UpdateDungeonEnterLimit();
             // KMS2 order: the death penalty cleared, the level up, the skill tree (Job 1), the stat block, the hot bars
             // (KeyTable 7), then the trophies.

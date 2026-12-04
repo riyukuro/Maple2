@@ -425,6 +425,7 @@ public class ItemEnchantManager {
                     session.Send(ItemEnchantPacket.Success(upgradeItem, attributeDeltas));
                     session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: upgradeItem.Enchant.Enchants);
                     ChatUtil.SendEnchantAnnouncement(session, upgradeItem);
+                    RefreshWorn(upgradeItem);
                 } else {
                     int gain = ItemEnchantRules.FailChargeGain(upgradeItem.Enchant.Charges, FailCharge[enchants],
                         Constants.EnchantFailStackTakeMaxCount);
@@ -455,6 +456,7 @@ public class ItemEnchantManager {
                     session.Send(ItemEnchantPacket.UpdateExp(itemUid, 0));
                     session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: upgradeItem.Enchant.Enchants);
                     ChatUtil.SendEnchantAnnouncement(session, upgradeItem);
+                    RefreshWorn(upgradeItem);
                     Reset();
                 } else {
                     // Just clear the fodder as the same details are reused.
@@ -700,6 +702,14 @@ public class ItemEnchantManager {
         return StageItem(retryType, retryUid);
     }
 
+    // The window also takes worn gear: a new grade or limit break of a worn item changes the player's stats and gear
+    // score, which are rebuilt as at an equip change. A bag item's grade counts once it is worn.
+    private void RefreshWorn(Item item) {
+        if (session.Item.Equips.Gear.Values.Any(gear => gear.Uid == item.Uid)) {
+            session.Stats.Refresh();
+        }
+    }
+
     #region Limit Break
     public bool StageLimitBreakItem(long itemUid) {
         // Must happen due to this function triggering automatically upon upgrading. Without it, the animation does not play.
@@ -807,6 +817,7 @@ public class ItemEnchantManager {
         if (upgradeItem.LimitBreak.Level == upgradeItem.Metadata.Property.LimitBreakMaxLevel) {
             session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_max_unlimited_grade));
         }
+        RefreshWorn(upgradeItem);
         session.ConditionUpdate(ConditionType.unlimited_enchant);
         upgraded = true;
         return true;

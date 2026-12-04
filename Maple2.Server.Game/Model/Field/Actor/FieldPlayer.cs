@@ -43,7 +43,7 @@ public class FieldPlayer : Actor<Player> {
             if (state == value) return;
             state = value;
             Buffs.ClearOnState(value);
-            Flag |= PlayerObjectFlag.State;
+            RaiseFlag(PlayerObjectFlag.State);
             StateSyncTimeTracking = 0; // Reset time tracking on state change
         }
     }
@@ -57,7 +57,7 @@ public class FieldPlayer : Actor<Player> {
             if (Session.Field is null) return;
             if (value == isDead) return;
             isDead = value;
-            Flag |= PlayerObjectFlag.Dead;
+            RaiseFlag(PlayerObjectFlag.Dead);
             if (!isDead) {
                 DeathState = DeathState.Alive;
             } else {
@@ -77,7 +77,15 @@ public class FieldPlayer : Actor<Player> {
     public long DeadMs(long tickCount) => isDead ? tickCount - deadSinceTick : 0;
 
     public ActorSubState SubState { get; set; }
-    public PlayerObjectFlag Flag { get; set; }
+    // The proxy fields to send in the next update. They are raised on the session's thread (equips, level, job, moves)
+    // and on the field's (state, death), and the field's update takes them all at once before it sends them, so a
+    // flag raised while an update goes out waits for the next one instead of being cleared with it.
+    private int flag;
+    public PlayerObjectFlag Flag {
+        get => (PlayerObjectFlag) Volatile.Read(ref flag);
+        set => Volatile.Write(ref flag, (int) value);
+    }
+    public void RaiseFlag(PlayerObjectFlag value) => Interlocked.Or(ref flag, (int) value);
     private long flagTick;
     // Fields with autoRevivalType 1 or 2 and an autoRevivalTime: the client opens no revival dialog there
     // (MyPC::vfunc_137, mypc.cpp:1351), so the server revives the player when the time is over.
@@ -302,17 +310,23 @@ public class FieldPlayer : Actor<Player> {
         }
     }
 
+    // The raised proxy fields go to the field in one update, at most every 2 s.
+    internal void SendFlag(long tickCount) {
+        if (Flag == PlayerObjectFlag.None || tickCount <= flagTick) {
+            return;
+        }
+        var raised = (PlayerObjectFlag) Interlocked.Exchange(ref flag, 0);
+        Field.Broadcast(ProxyObjectPacket.UpdatePlayer(this, raised));
+        flagTick = (long) (tickCount + TimeSpan.FromSeconds(2).TotalMilliseconds);
+    }
+
     public override void Update(long tickCount) {
         base.Update(tickCount);
         UpdateHealthSync(tickCount);
         Session.GameEvent.Update(tickCount);
         scheduler.InvokeAll();
 
-        if (Flag != PlayerObjectFlag.None && tickCount > flagTick) {
-            Field.Broadcast(ProxyObjectPacket.UpdatePlayer(this, Flag));
-            Flag = PlayerObjectFlag.None;
-            flagTick = (long) (tickCount + TimeSpan.FromSeconds(2).TotalMilliseconds);
-        }
+        SendFlag(tickCount);
 
         UpdateTimeConditions();
 
@@ -468,7 +482,7 @@ public class FieldPlayer : Actor<Player> {
         }
 
         if (Position != stateSync.Position) {
-            Flag |= PlayerObjectFlag.Position;
+            RaiseFlag(PlayerObjectFlag.Position);
         }
 
         float syncDistance = Vector3.Distance(Position, stateSync.Position); // distance between old player position and new state sync position

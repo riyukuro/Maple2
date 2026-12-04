@@ -1,10 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
@@ -20,11 +23,14 @@ public class GearScoreProxyFlagTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int Coat = 11400001;
     private const int Shoes = 11500001;
+    // A coat at gear score 80 and rank 4: its grade adds to its level (GearScoreRules.EnchantLevel).
+    private const int HighCoat = 11400002;
 
     private TestGameSession test = null!;
     private FieldPlayer Player => test.Session.Player;
     private long coatUid;
     private long shoesUid;
+    private long highCoatUid;
 
     private static ItemMetadata Worn(int id, EquipSlot slot, int gearScore) {
         ItemMetadata data = TestGameSession.Metadata(id, slot, type: 1, slotMax: 1);
@@ -37,6 +43,8 @@ public class GearScoreProxyFlagTests {
         test.SetTable(new SetItemTable(new Dictionary<int, SetItemTable.Entry>()));
         coatUid = test.Store(Worn(Coat, EquipSlot.CL, 50)).Uid;
         shoesUid = test.Store(Worn(Shoes, EquipSlot.SH, 50)).Uid;
+        highCoatUid = test.Store(Worn(HighCoat, EquipSlot.CL, 80), rarity: 4).Uid;
+        test.SetServerTable(new EnchantOptionTable(new Dictionary<int, EnchantOptionMetadata>()));
         test.Start();
         test.EnterMap(TestGameSession.Map(2000001));
         // The fixture's player has no field of its own; the rebuild reads its map type.
@@ -106,5 +114,66 @@ public class GearScoreProxyFlagTests {
         Assert.That(test.Session.Item.Equips.Unequip(shoesUid), Is.True);
         Assert.That(Player.Stats.Values.GearScore, Is.EqualTo(first));
         Assert.That(NextUpdate().GearScore, Is.EqualTo(first));
+    }
+
+    // The field's update takes the raised flags before it sends them: a flag the session's thread raises while the
+    // update goes out (here, at its send) is sent by the next update, not cleared with this one.
+    [Test]
+    public void AFlagRaisedWhileTheUpdateGoesOut_GoesInTheNextUpdate() {
+        Start();
+        Player.Flag = PlayerObjectFlag.Position;
+        bool raised = false;
+        test.OnSend = packet => {
+            if (!raised && TestGameSession.Op(packet) == SendOp.ProxyGameObj) {
+                raised = true;
+                Player.RaiseFlag(PlayerObjectFlag.GearScore);
+            }
+        };
+
+        Player.SendFlag(tickCount: 1);
+
+        Assert.That(raised, Is.True);
+        Assert.That(Player.Flag, Is.EqualTo(PlayerObjectFlag.GearScore));
+    }
+
+    // A rebuild keeps the last gear score until the new one is known: a field update read from its own thread during
+    // a rebuild never sends 0 (a rebuild that ends at the same value raises no flag to correct it).
+    [Test]
+    public void ARebuild_NeverShowsAGearScoreOf0() {
+        Start();
+        Equip(coatUid, EquipSlot.CL);
+        Assert.That(Player.Stats.Values.GearScore, Is.GreaterThan(0));
+
+        int stop = 0;
+        int zeros = 0;
+        Task reader = Task.Run(() => {
+            while (Volatile.Read(ref stop) == 0) {
+                if (Player.Stats.Values.GearScore == 0) {
+                    Interlocked.Increment(ref zeros);
+                }
+            }
+        });
+        for (int i = 0; i < 2000 && Volatile.Read(ref zeros) == 0; i++) {
+            Player.Stats.Refresh();
+        }
+        Volatile.Write(ref stop, 1);
+        reader.Wait();
+
+        Assert.That(zeros, Is.Zero);
+    }
+
+    // The enchant window takes worn gear: a new grade of a worn item changes the gear score as an equip does.
+    [Test]
+    public void AnEnchantOfAWornItem_RaisesTheFlagWithItsNewGearScore() {
+        Start();
+        Equip(highCoatUid, EquipSlot.CL);
+        int before = Player.Stats.Values.GearScore;
+        Player.Flag = PlayerObjectFlag.None;
+
+        Assert.That(test.Session.ItemEnchant.StageItem(EnchantType.Ophelia, highCoatUid), Is.True);
+        Assert.That(test.Session.ItemEnchant.Enchant(highCoatUid, force: true), Is.True);
+
+        Assert.That(Player.Stats.Values.GearScore, Is.GreaterThan(before));
+        Assert.That(NextUpdate().GearScore, Is.EqualTo(Player.Stats.Values.GearScore));
     }
 }

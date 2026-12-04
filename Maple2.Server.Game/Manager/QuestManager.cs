@@ -1805,7 +1805,7 @@ public sealed class QuestManager {
         // subjob_change (90100000-11, "Change jobs to Saint Knight"): the code is the advanced job, changeJob.xml's
         // changeSubJobCode (101 for Knight II).
         session.ConditionUpdate(ConditionType.subjob_change, codeLong: (int) changeJobMetadata.ChangeJob);
-        session.Player.Flag |= PlayerObjectFlag.Job;
+        session.Player.RaiseFlag(PlayerObjectFlag.Job);
         changeJobMetadata = null;
     }
 
