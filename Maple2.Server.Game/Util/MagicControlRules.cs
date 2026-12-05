@@ -47,6 +47,15 @@ public static class MagicControlRules {
         return maxDistance <= 0 ? planar <= MoveSlack : planar < maxDistance + MoveSlack;
     }
 
+    // Whether the server places the cast attack's actionSkill regions at the guide when the guide ends. On enable 2 the
+    // client sends no hit and no splash for the guide's magic: the fill returns for it (CMagic::FUN_141461bd0,
+    // magicdata.cpp:2067), so it never pierces or stops a ray, and its end sends a cube path only with explosionByDestroy
+    // (magicdata.cpp:1151), which the KMS2 row lacks. Enable 1 (the GMS2 rows: bounceType 3) keeps its piercing splash on
+    // the client, so the server fires none. KMS2's data has one enable 2 skill: Ion Cannon 10600211, actionSkill 10600212.
+    // At the end, not the make: the magic stands at the guide until the guide is taken off
+    // (CSkillMagicControlGuide::vfunc_128 ends its magics, cubecraft_1.cpp:1356), and a magic's splash comes at its end.
+    public static bool FiresAtEnd(SkillMetadataMagicControl? control) => control is { Enable: 2 };
+
     // How long the cast's magic may live: the guide's duration, then MagicEndMs.
     public static long HoldMs(SkillMetadataMagicControl control) =>
         (long) MathF.Ceiling(MathF.Max(0, control.Duration) * 1000) + MagicEndMs;

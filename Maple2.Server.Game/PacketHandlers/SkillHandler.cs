@@ -299,7 +299,8 @@ public class SkillHandler : FieldPacketHandler {
             || record.MagicGuide != null || record.CancelTick != 0) {
             return;
         }
-        session.RemoveMagicGuide();
+        // A guide this one replaces ends as on its duration's end (GameSession.EndMagicGuide).
+        session.EndMagicGuide();
 
         Vector3 fireOffset = default;
         if (session.Field.TableMetadata.MagicPathTable.Entries.TryGetValue(record.Attack.MagicPathId, out IReadOnlyList<MagicPath>? paths)
@@ -321,7 +322,7 @@ public class SkillHandler : FieldPacketHandler {
         FieldGuideObject fieldGuide = session.Field.SpawnGuideObject(session.Player, guide, position);
         // A type 2 guide's create carries a direction vector (SkillTargetRecord::Init takes it as one).
         fieldGuide.Heading = MagicControlRules.Forward(record.Direction);
-        session.MagicGuide = fieldGuide;
+        session.HoldMagicGuide(fieldGuide, record);
         record.MagicGuide = fieldGuide;
         session.Field.Broadcast(GuideObjectPacket.Create(fieldGuide));
     }

@@ -2,9 +2,12 @@
 using Maple2.Model.Validators;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Game.Shop;
+using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.Session;
 
@@ -97,20 +100,69 @@ public partial class GameSession {
 
     // Ends the magic guide: the field's clients take it off and the magics that follow it end (GuideObject mode 1,
     // CSkillMagicControlGuide::vfunc_128, cubecraft_1.cpp:1356).
+    // A cancel, a leave or a death takes it off without its fire (FireMagicGuide).
     public void RemoveMagicGuide() {
         FieldGuideObject? guide = MagicGuide;
         if (guide == null) {
             return;
         }
         MagicGuide = null;
+        magicGuideCast = null;
+        magicGuideAttack = null;
         Field?.Broadcast(Packets.GuideObjectPacket.Remove(guide));
+    }
+
+    // The cast that made MagicGuide and the attack point it was made at, kept for its fire when it ends.
+    private SkillRecord? magicGuideCast;
+    private SkillMetadataAttack? magicGuideAttack;
+
+    public void HoldMagicGuide(FieldGuideObject guide, SkillRecord cast) {
+        MagicGuide = guide;
+        magicGuideCast = cast;
+        magicGuideAttack = cast.Attack;
+    }
+
+    // The guide ends on its own (its duration, or a newer cast's guide takes its place): taken off, then on enable 2 its
+    // cast attack's actionSkill regions are placed at it (MagicControlRules.FiresAtEnd). Before, the server fired
+    // nothing for it and KMS2's Ion Cannon hit nothing.
+    public void EndMagicGuide() {
+        FieldGuideObject? guide = MagicGuide;
+        SkillRecord? cast = magicGuideCast;
+        SkillMetadataAttack? attack = magicGuideAttack;
+        RemoveMagicGuide();
+        if (guide != null && cast != null && attack != null) {
+            FireMagicGuide(guide, cast, attack);
+        }
+    }
+
+    // One set per guide (RemoveMagicGuide forgets the cast before it fires), with the delay, interval and fire count of
+    // the attack's actionSkill rows, at the guide's position: the client's magic stands there (CMagic::FUN_1414607e0,
+    // magicdata.cpp:1565), on the cast's z (MagicControlRules.GuidePosition), where the cube path's drop from the magic
+    // path's fire height lands (KMS2 106002111: 0,0,-300 under 10600211's 0,600,300). The regions hit and broadcast as
+    // every other placed splash (FieldSkill.Fire) with the caster's damage.
+    private void FireMagicGuide(FieldGuideObject guide, SkillRecord cast, SkillMetadataAttack attack) {
+        if (Field == null || cast.CancelTick != 0 || Player.IsDead
+            || !MagicControlRules.FiresAtEnd(cast.Metadata.Property.MagicControl)) {
+            return;
+        }
+        foreach (SkillEffectMetadata effect in attack.Skills) {
+            if (effect.Splash != null) {
+                Field.AddSkill(cast.Caster, effect, [guide.Position], cast.Rotation);
+            }
+        }
     }
 
     // A magic guide ends after its skill's duration (SkillMetadataMagicControl.Duration), on the player's field tick.
     public void ExpireMagicGuide(long tick) {
         if (MagicGuide?.Value is SkillMagicControlGuide control && tick >= control.EndTick) {
-            RemoveMagicGuide();
+            EndMagicGuide();
         }
+    }
+
+    // The owner's death: the guide stays until it ends, but fires nothing.
+    public void DropMagicGuideFire() {
+        magicGuideCast = null;
+        magicGuideAttack = null;
     }
 
     // Stops the magic guide where it is (GuideObject mode 3); it stays until its duration ends. The owner's client

@@ -42,11 +42,12 @@ public class MagicControlGuideTests : TriggerTestBase {
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
             Arrow = arrow, TargetCount = 1, AttackMethodType = 1, MagicPathId = MagicPathId,
             Range = (SkillMetadataRange) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataRange)),
+            Skills = [ActionSkill],
         };
         QuestConditionWiringTests.SetSkills(test, cast with {
             Property = cast.Property with { MagicControl = control },
             Data = cast.Data with { Motions = [cast.Data.Motions[0] with { Attacks = [attack] }] },
-        });
+        }, QuestConditionWiringTests.CastSkill(SplashId));
         var path = (MagicPath) RuntimeHelpers.GetUninitializedObject(typeof(MagicPath)) with { FireOffset = FireOffset };
         test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [MagicPathId] = [path] }));
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
@@ -60,6 +61,11 @@ public class MagicControlGuideTests : TriggerTestBase {
     }
 
     private static readonly SkillMetadataMagicControl Kms = new(2, 450, 5, 0);
+    // The attack's <actionSkill> as Ion Cannon's: 10600212, delay 400, interval 500, fireCount 2 (the id made up).
+    private const int SplashId = 90000979;
+    private static readonly SkillEffectMetadata ActionSkill = new(2, [new SkillEffectMetadata.Skill(SplashId, 1)], null,
+        new SkillEffectMetadataSplash(Interval: 500, Delay: 400, RemoveDelay: 0, UseDirection: false, ImmediateActive: false,
+            NonTargetActive: false, OnlySensingActive: false, DependOnCasterState: false, Independent: false, Chain: null));
     private static readonly SkillMetadataMagicControl Steered = new(1, 450, 10, 1200);
 
     private void Handle(System.Action<ByteWriter> write) {
@@ -330,6 +336,103 @@ public class MagicControlGuideTests : TriggerTestBase {
             Assert.That(test.Session.MagicGuide, Is.Null);
             Assert.That(Guides(other, 0), Is.Empty);
         });
+    }
+
+    private List<FieldSkill> Splashes() => Field.DebugFieldSkills.Where(skill => skill.Value.Id == SplashId).ToList();
+
+    private static int RegionAdds(TestGameSession session) =>
+        session.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.RegionSkill && packet[2] == 0);
+
+    // On enable 2 the client sends no hit or splash for the guide's magic: the server places the attack's actionSkill
+    // regions at the guide when it ends, once, with the row's timing, for the whole field. Before, it placed none.
+    [Test]
+    public void Enable2_FiresTheActionSkillAtTheGuide_WhenItEnds_Once() {
+        SetUpSkill(Kms);
+        Cast(CastUid);
+        Point(CastUid);
+        FieldGuideObject guide = test.Session.MagicGuide!;
+        var control = (SkillMagicControlGuide) guide.Value;
+        other.TakeSent();
+
+        test.Session.ExpireMagicGuide(control.EndTick - 1);
+        Assert.That(Splashes(), Is.Empty, "none while the guide stands");
+        long now = Field.FieldTick;
+        test.Session.ExpireMagicGuide(control.EndTick);
+        List<FieldSkill> splashes = Splashes();
+        Assert.Multiple(() => {
+            Assert.That(test.Session.MagicGuide, Is.Null);
+            Assert.That(splashes, Has.Count.EqualTo(1));
+            Assert.That(splashes[0].Caster, Is.SameAs(test.Session.Player));
+            Assert.That(splashes[0].Points, Is.EqualTo(new[] { guide.Position }));
+            Assert.That(splashes[0].Position, Is.EqualTo(guide.Position));
+            Assert.That(splashes[0].FireCount, Is.EqualTo(2));
+            Assert.That(splashes[0].Interval, Is.EqualTo(500));
+            Assert.That(splashes[0].NextTick, Is.EqualTo(now + SplashTiming.FirstFire(false, false, 400, 500)));
+            Assert.That(RegionAdds(other), Is.EqualTo(1), "the other player sees it");
+        });
+
+        test.Session.ExpireMagicGuide(control.EndTick + 1000);
+        test.Session.EndMagicGuide();
+        Assert.That(Splashes(), Has.Count.EqualTo(1), "one set per guide");
+    }
+
+    // A newer cast's guide takes the old one's place: the old one ends and fires, the new one fires at its own end.
+    [Test]
+    public void Enable2_AReplacedGuide_Fires() {
+        SetUpSkill(Kms);
+        Cast(CastUid);
+        Point(CastUid);
+        Vector3 first = test.Session.MagicGuide!.Position;
+        Cast(CastUid + 1);
+        Assert.That(Splashes(), Is.Empty, "the release does not end it");
+        Point(CastUid + 1);
+        Assert.Multiple(() => {
+            Assert.That(Splashes().Select(skill => skill.Position), Is.EqualTo(new[] { first }));
+            Assert.That(test.Session.MagicGuide, Is.Not.Null);
+        });
+    }
+
+    // Enable 1 keeps its splash on the client (its piercing arrow), so its guide's end places nothing.
+    [Test]
+    public void Enable1_FiresNothing() {
+        SetUpSkill(Steered);
+        Cast(CastUid);
+        Point(CastUid);
+        test.Session.ExpireMagicGuide(((SkillMagicControlGuide) test.Session.MagicGuide!.Value).EndTick);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.MagicGuide, Is.Null);
+            Assert.That(Splashes(), Is.Empty);
+        });
+    }
+
+    // Nothing after the cast's cancel, the owner's leave or death.
+    [Test]
+    public void Enable2_NoFire_AfterCancelLeaveOrDeath() {
+        SetUpSkill(Kms);
+        Cast(CastUid);
+        Point(CastUid);
+        Cancel(CastUid);
+        test.Session.EndMagicGuide();
+        Assert.That(Splashes(), Is.Empty, "cancel");
+
+        Cast(CastUid + 1);
+        Point(CastUid + 1);
+        test.Session.DropMagicGuideFire();
+        test.Session.ExpireMagicGuide(long.MaxValue);
+        Assert.That(Splashes(), Is.Empty, "a death in the guide's time");
+
+        Cast(CastUid + 2);
+        Point(CastUid + 2);
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+        test.Session.ExpireMagicGuide(long.MaxValue);
+        Assert.That(Splashes(), Is.Empty, "dead at its end");
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, false);
+
+        Cast(CastUid + 3);
+        Point(CastUid + 3);
+        test.Session.RemoveMagicGuide();
+        test.Session.EndMagicGuide();
+        Assert.That(Splashes(), Is.Empty, "taken off (the leave)");
     }
 
     // The cast's magics stand at the guide: a hit there is taken, one back at the cast (750 away) is not.

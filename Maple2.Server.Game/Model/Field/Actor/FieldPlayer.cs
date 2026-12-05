@@ -742,6 +742,8 @@ public class FieldPlayer : Actor<Player> {
         Field.Broadcast(SetCraftModePacket.Stop(ObjectId));
 
         Session.HeldCube = null;
+        // A magic guide's fire (GameSession.EndMagicGuide) is not placed after its owner's death.
+        Session.DropMagicGuideFire();
         InBattle = false;
         PkStreak = 0;
         // The hits a tombstone takes grow with deaths in a row (each within timeResetDead of the one before),
