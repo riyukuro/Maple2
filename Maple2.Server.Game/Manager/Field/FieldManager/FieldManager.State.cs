@@ -468,8 +468,13 @@ public partial class FieldManager {
         return fieldItem;
     }
 
-    // The drops lying on the field (a summoned pet looks for one to pick, FieldPet).
-    public IEnumerable<FieldItem> EnumerateItems() => fieldItems.Values;
+    // The drops lying on the field (a summoned pet looks for one to pick, FieldPet). Walks the dictionary itself: Values
+    // would take every lock and copy all drops on each idle routine of each summoned pet.
+    public IEnumerable<FieldItem> EnumerateItems() {
+        foreach (KeyValuePair<int, FieldItem> pair in fieldItems) {
+            yield return pair.Value;
+        }
+    }
 
     // Whether an item of this id dropped for the character still lies on the field.
     public bool HasItemFor(long characterId, int itemId) {
