@@ -321,8 +321,11 @@ public class FieldNpc : Actor<Npc> {
     private byte lastControlFlags;
     // The state of the last NpcControl entry sent (NpcControlRules.KeepsSerial).
     private ActorState? lastWireState;
-    // The flags byte of this npc's NpcControl entries.
-    public byte ControlFlags => NpcControlRules.Flags(BattleState.InBattle, MovementState.State == ActorState.Stun);
+    // The flags byte of this npc's NpcControl entries (a summoned pet adds its pick, FieldPet).
+    public virtual byte ControlFlags => NpcControlRules.Flags(BattleState.InBattle, MovementState.State == ActorState.Stun);
+    // The state of this npc's NpcControl entries (a summoned pet sends its pick state, FieldPet).
+    public virtual ActorState ControlState =>
+        NpcControlRules.WireState(MovementState.State, MovementState.HitEntry != null, BattleState.InBattle, MovementState.SpawnEnding);
     public Action<FieldNpc>? WorldBossDeathCallback { get; set; }
     public long LastDamageTick { get; private set; }
     private int lastAttackerObjectId;
@@ -504,7 +507,7 @@ public class FieldNpc : Actor<Npc> {
         lastControlFlags = controlFlags;
 
         if (SendControl && !IsDead) {
-            ActorState wireState = NpcControlRules.WireState(MovementState.State, MovementState.HitEntry != null, BattleState.InBattle, MovementState.SpawnEnding);
+            ActorState wireState = ControlState;
             if (!NpcControlRules.KeepsSerial(wireState, lastWireState, MovementState.SpawnEnding)) {
                 SequenceCounter++;
             }

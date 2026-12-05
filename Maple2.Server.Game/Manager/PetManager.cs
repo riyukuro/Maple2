@@ -366,6 +366,9 @@ public sealed class PetManager : IDisposable {
         session.Send(PetPacket.UpdatePotionConfig(OwnerId, config.PotionConfig));
     }
 
+    // The owner's loot flags: what the summoned pet picks (FieldPet, PetPickRules.Takes).
+    public PetLootConfig LootConfig => config.LootConfig;
+
     public void UpdateLootConfig(PetLootConfig lootConfig) {
         config.LootConfig = lootConfig;
 

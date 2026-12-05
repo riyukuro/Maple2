@@ -244,6 +244,10 @@ public sealed class FieldPet : FieldNpc {
         if (owner != null && owner.Field == Field && BattleState.Target is { } target && Battles && CutOffFromTarget(target.Position)) {
             WarpTo(owner.Position);
         }
+        // A drop picked up or gone, or a fight, ends the pick at once: the flags and the state go back on the next entry.
+        if (pickDropId != 0 && (BattleState.InBattle || IsDead || OwnerDown || !Field.TryGetItem(pickDropId, out _))) {
+            EndPick(tried: false);
+        }
         base.Update(tickCount);
     }
 
@@ -302,16 +306,120 @@ public sealed class FieldPet : FieldNpc {
 
     private NpcTask? followWalk;
 
+    // The drop the pet picks (PetPickRules): its object id (0 for none), the walk to it, and until when the pet stands
+    // on it (0 while it walks). Drops it could not get to, or the client did not pick, are not tried again.
+    private int pickDropId;
+    private NpcTask? pickWalk;
+    private long pickHoldUntil;
+    private readonly HashSet<int> pickTried = [];
+
+    public override byte ControlFlags => owner == null ? base.ControlFlags
+        : (byte) (base.ControlFlags | PetPickRules.Flags(false, pickDropId != 0 && pickHoldUntil != 0));
+    public override ActorState ControlState => owner == null ? base.ControlState
+        : PetPickRules.WireState(base.ControlState, pickDropId != 0);
+
+    private void EndPick(bool tried) {
+        if (tried) {
+            if (pickTried.Count >= PetPickRules.TriedCap) {
+                pickTried.Clear();
+            }
+            pickTried.Add(pickDropId);
+        }
+        if (pickWalk is { IsDone: false }) {
+            pickWalk.Cancel();
+        }
+        pickDropId = 0;
+        pickWalk = null;
+        pickHoldUntil = 0;
+        SendControl = true;
+    }
+
+    // The pick's next task: walk on to the drop, stand on it, or (none due) null.
+    private NpcTask? NextPickTask() {
+        long now = Field.FieldTick;
+        if (pickDropId != 0) {
+            if (!Field.TryGetItem(pickDropId, out FieldItem? drop)) {
+                EndPick(tried: false);
+            } else if (pickHoldUntil != 0) {
+                if (now < pickHoldUntil) {
+                    return MovementState.TryStandby(null, true);
+                }
+                EndPick(tried: true);
+            } else if (pickWalk is { IsDone: false }) {
+                return pickWalk;
+            } else if (pickWalk is { Status: NpcTaskStatus.Complete } && FlatDistance(drop.Position) <= DropReach) {
+                pickWalk = null;
+                pickHoldUntil = now + PetPickRules.HoldMs;
+                SendControl = true;
+                return MovementState.TryStandby(null, true);
+            } else {
+                EndPick(tried: true);
+            }
+        }
+
+        if (owner?.Session.Pet is not { } petManager || petManager.ObjectId != ObjectId || owner.IsDead) {
+            return null;
+        }
+        PetLootConfig loot = petManager.LootConfig;
+        float searchSquared = Constants.PetPickDistance > 0 ? Constants.PetPickDistance : PetPickRules.DefaultPickDistance;
+        searchSquared *= searchSquared;
+        FieldItem? best = null;
+        float bestSquared = float.MaxValue;
+        foreach (FieldItem item in Field.EnumerateItems()) {
+            if (pickTried.Contains(item.ObjectId)) {
+                continue;
+            }
+            float distanceSquared = Vector2.DistanceSquared(new Vector2(item.Position.X, item.Position.Y), new Vector2(Position.X, Position.Y));
+            if (distanceSquared > searchSquared || distanceSquared >= bestSquared) {
+                continue;
+            }
+            if (!PetPickRules.Eligible(item.ReceiverId, owner.Session.CharacterId, item.DropKind, item.Owner == owner, loot.Dropped)
+                || !PetPickRules.Takes(loot, item.Value.Id, item.Value.Metadata.Property.Type, item.Value.Rarity)
+                || Reaches(item.Position) == false) {
+                continue;
+            }
+            best = item;
+            bestSquared = distanceSquared;
+        }
+        if (best == null) {
+            return null;
+        }
+
+        followWalk = null;
+        pickDropId = best.ObjectId;
+        SendControl = true;
+        if (bestSquared <= DropReach * DropReach) {
+            pickHoldUntil = now + PetPickRules.HoldMs;
+            return MovementState.TryStandby(null, true);
+        }
+        pickWalk = MovementState.TryMoveTo(best.Position, false);
+        return pickWalk;
+    }
+
+    // How near the drop the pet stands for the client's pick: the drop's range (DropItemMaxLength) from the server's
+    // drop position, where the client's drop is thrown from, so the throw always covers it.
+    private float DropReach => Constants.DropItemMaxLength > 0 ? Constants.DropItemMaxLength : PickupRules.DefaultMaxLength;
+
+    private float FlatDistance(Vector3 position) => Vector2.Distance(new Vector2(position.X, position.Y), new Vector2(Position.X, Position.Y));
+
     /// <summary>
-    /// The next idle task of a summoned pet: stay, run to the owner, or (far away, e.g. after a GM coordinate
-    /// move) appear next to the owner. See <see cref="PetFollow"/>.
+    /// The next idle task of a summoned pet: pick a drop its loot flags take (PetPickRules), stay, run to the owner, or
+    /// (far away, e.g. after a GM coordinate move) appear next to the owner. See <see cref="PetFollow"/>.
     /// </summary>
     public NpcTask? NextFollowTask() {
         if (owner == null || owner.Field != Field) {
             return MovementState.TryStandby(null, true);
         }
 
-        switch (PetFollow.Decide(Position, owner.Position, Metadata.Distance, out Vector3 target)) {
+        PetFollow.Action follow = PetFollow.Decide(Position, owner.Position, Metadata.Distance, out Vector3 target);
+        if (follow == PetFollow.Action.Warp) {
+            if (pickDropId != 0) {
+                EndPick(tried: false);
+            }
+        } else if (NextPickTask() is { } pick) {
+            return pick;
+        }
+        switch (follow) {
             case PetFollow.Action.Warp:
                 followWalk = null;
                 WarpTo(target);

@@ -468,6 +468,9 @@ public partial class FieldManager {
         return fieldItem;
     }
 
+    // The drops lying on the field (a summoned pet looks for one to pick, FieldPet).
+    public IEnumerable<FieldItem> EnumerateItems() => fieldItems.Values;
+
     // Whether an item of this id dropped for the character still lies on the field.
     public bool HasItemFor(long characterId, int itemId) {
         return fieldItems.Values.Any(fieldItem => fieldItem.ReceiverId == characterId && fieldItem.Value.Id == itemId);
