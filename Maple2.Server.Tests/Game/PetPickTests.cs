@@ -14,7 +14,6 @@ namespace Maple2.Server.Tests.Game;
 // to a drop out of its reach in the pick state, stands on one in its reach with the flags at 2, and goes back to 0 once
 // the drop is gone. A drop for another player, or one its flags leave, is not picked. The ids are made up.
 public class PetPickTests : NpcCastFixture {
-    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const byte PickState = 0x32;
     private FieldPet pet = null!;
 
