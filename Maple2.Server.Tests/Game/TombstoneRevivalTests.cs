@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
@@ -227,8 +228,8 @@ public class TombstoneRevivalTests {
         Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before));
     }
 
-    // The owner's pet: its revive hit takes one tombstone hit, and the pet is sent its revive state again (its control
-    // block, after the Tombstone packet) while the owner still lies down: the client's pet leaves the state with each hit.
+    // The owner's pet: its Revival 3 revives the owner at once (GMS2: the owner's Revival packet, then the Tombstone
+    // packet with no hits left, no hitter and the pet flag), whatever hits the tombstone had left.
     private FieldPet MakePet(long enteredTick) {
         var pet = (FieldPet) RuntimeHelpers.GetUninitializedObject(typeof(FieldPet));
         typeof(FieldPet).GetField("owner", Any)!.SetValue(pet, session.Player);
@@ -237,71 +238,61 @@ public class TombstoneRevivalTests {
         var movement = (Maple2.Server.Game.Model.ActorStateComponent.MovementState) RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState));
         typeof(Maple2.Server.Game.Model.ActorStateComponent.MovementState).GetProperty("State")!.SetValue(movement, ActorState.SummonRevive);
         typeof(FieldNpc).GetField("MovementState", Any)!.SetValue(pet, movement);
-        // The pet's model: Revive_A ends at 1.066667 s, as the penguin and welsh corgi pet models (60000001, 60000002).
-        var animation = (AnimationManager) RuntimeHelpers.GetUninitializedObject(typeof(AnimationManager));
-        var revive = new AnimationSequenceMetadata(TombstoneRules.PET_REVIVE_SEQUENCE, 40, 1.066667f, []);
-        typeof(AnimationManager).GetField(nameof(AnimationManager.RigMetadata))!.SetValue(animation,
-            new AnimationMetadata("60000001_penguin_01", new Dictionary<string, AnimationSequenceMetadata> { [revive.Name] = revive }));
-        typeof(Actor<Npc>).GetField("<Animation>k__BackingField", Any)!.SetValue(pet, animation);
+        // Make the pet's buffs readable: an empty manager.
+        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
         return pet;
     }
 
     [Test]
-    public void PetHit_SendsThePetItsReviveStateAgain() {
+    public void PetRevive_RevivesTheOwnerAtOnceAndSendsThePetFlag() {
         FieldPet pet = MakePet(1000);
-        // Make the pet's buffs readable: an empty manager.
-        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
-        Assert.That(pet.SendControl, Is.False);
-        byte before = session.Player.Tombstone!.HitsRemaining;
+        Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(5));
+        test.TakeSent();
 
-        long hitTick = 1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100;
-        bool hit = pet.TryReviveHit(hitTick, out string refusal);
-        bool atHit = pet.SendControl;
-        // The client plays the pet's Revive_A on the pet-hit Tombstone packet: the revive state goes again once it ends.
-        pet.NoteReviveState(hitTick + 1066);
-        bool beforeTheMotionEnds = pet.SendControl;
-        pet.NoteReviveState(hitTick + 1067);
+        bool revived = pet.TryRevive(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal);
+        List<byte[]> sent = test.TakeSent();
+        List<SendOp> ops = sent.Select(TestGameSession.Op).ToList();
+        int revival = ops.IndexOf(SendOp.Revival);
+        int tomb = ops.IndexOf(SendOp.Tombstone);
 
         Assert.Multiple(() => {
-            Assert.That(hit, Is.True, refusal);
-            Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before - 1));
-            Assert.That(atHit, Is.False);
-            Assert.That(beforeTheMotionEnds, Is.False);
-            Assert.That(pet.SendControl, Is.True);
+            Assert.That(revived, Is.True, refusal);
+            Assert.That(session.Player.IsDead, Is.False);
+            Assert.That(session.Player.Position, Is.EqualTo(new Vector3(40, 50, 60)), "where the player fell");
+            Assert.That(revival, Is.GreaterThanOrEqualTo(0), "the owner's Revival packet");
+            Assert.That(tomb, Is.GreaterThan(revival), "the Tombstone packet after the Revival packet");
+            Assert.That(ops.Count(op => op == SendOp.Tombstone), Is.EqualTo(1));
+        });
+        // op, object id, hits left, total, hitter, pet
+        byte[] packet = sent[tomb];
+        Assert.Multiple(() => {
+            Assert.That(BitConverter.ToInt32(packet, 2), Is.EqualTo(session.Player.ObjectId));
+            Assert.That(packet[6], Is.EqualTo(0), "no hits left");
+            Assert.That(packet[7], Is.EqualTo(5), "the total");
+            Assert.That(BitConverter.ToInt32(packet, 8), Is.EqualTo(0), "no hitter");
+            Assert.That(packet[12], Is.EqualTo(1), "the pet flag");
         });
     }
 
-    // Other players broke the tombstone while the pet's hit motion ran: no revive state is sent again.
     [Test]
-    public void PetHit_NoControlWhenTheTombstoneBrokeDuringTheMotion() {
+    public void PetRevive_OnlyOnce() {
         FieldPet pet = MakePet(1000);
-        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
-        long hitTick = 1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100;
-        Assert.That(pet.TryReviveHit(hitTick, out string refusal), Is.True, refusal);
-        BreakTombstone();
+        Assert.That(pet.TryRevive(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal), Is.True, refusal);
 
-        pet.NoteReviveState(hitTick + 1067);
-
-        Assert.That(pet.SendControl, Is.False);
+        Assert.That(pet.TryRevive(1000 + 2 * TombstoneRules.PET_HIT_INTERVAL_MS + 100, out _), Is.False);
     }
 
     [Test]
-    public void PetHit_TheLastHitSendsNoMoreControl() {
+    public void PetRevive_TooSoonIsRefused() {
         FieldPet pet = MakePet(1000);
-        typeof(Actor<Npc>).GetField("<Buffs>k__BackingField", Any)!.SetValue(pet, session.Player.Buffs);
-        Tombstone tombstone = session.Player.Tombstone!;
-        while (tombstone.HitsRemaining > 1) {
-            tombstone.Hit();
-        }
 
-        bool hit = pet.TryReviveHit(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100, out string refusal);
+        bool revived = pet.TryRevive(1000 + 1000, out string refusal);
 
         Assert.Multiple(() => {
-            Assert.That(hit, Is.True, refusal);
-            Assert.That(tombstone.HitsRemaining, Is.EqualTo(0));
-            Assert.That(pet.SendControl, Is.False);
+            Assert.That(revived, Is.False);
+            Assert.That(refusal, Is.EqualTo("too soon"));
+            Assert.That(session.Player.IsDead, Is.True);
+            Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(5));
         });
-        pet.NoteReviveState(1000 + TombstoneRules.PET_HIT_INTERVAL_MS + 100 + 5000);
-        Assert.That(pet.SendControl, Is.False);
     }
 }

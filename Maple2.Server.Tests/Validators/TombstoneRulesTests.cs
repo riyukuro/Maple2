@@ -134,15 +134,6 @@ public class TombstoneRulesTests {
         Assert.That(TombstoneRules.PenaltyRuns(count, endTick, tick), Is.EqualTo(expected));
     }
 
-    [TestCase(true, true, DeathState.FirstDeath, false, true)]
-    [TestCase(true, false, DeathState.FirstDeath, false, false)] // the hit broke the tombstone
-    [TestCase(true, true, DeathState.Metal, false, false)]
-    [TestCase(true, true, DeathState.FirstDeath, true, false)]
-    [TestCase(false, true, DeathState.FirstDeath, false, false)]
-    public void ThePetIsSentItsReviveStateAgainAfterAHit(bool dead, bool hitsLeft, DeathState state, bool buff, bool expected) {
-        Assert.That(TombstoneRules.PetRepeats(dead, hitsLeft, state, buff), Is.EqualTo(expected));
-    }
-
     // Another player's hit: not on a broken tombstone, the dark one, or while a disableRevivalHere buff blocks revival.
     [TestCase(3, DeathState.FirstDeath, false, true)]
     [TestCase(0, DeathState.FirstDeath, false, false)]
@@ -150,15 +141,5 @@ public class TombstoneRulesTests {
     [TestCase(3, DeathState.FirstDeath, true, false)]
     public void AnotherPlayersHitWhileRevivalIsNotBlocked(int hitsLeft, DeathState state, bool buff, bool expected) {
         Assert.That(TombstoneRules.PlayerCanHit((byte) hitsLeft, state, buff), Is.EqualTo(expected));
-    }
-
-    // The re-sent revive state waits for the pet model's Revive_A: KMS pet models end it at 0.733333 to 2.666667 s.
-    [TestCase(1.066667f, 1067)]
-    [TestCase(0.733333f, 734)]
-    [TestCase(2.666667f, 2667)]
-    [TestCase(0f, 0)]
-    [TestCase(null, 0)]
-    public void ThePetsReviveStateWaitsForItsHitMotion(float? seconds, long expectedMs) {
-        Assert.That(TombstoneRules.PetResendDelayMs(seconds), Is.EqualTo(expectedMs));
     }
 }

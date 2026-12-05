@@ -119,42 +119,27 @@ public sealed class FieldPet : FieldNpc {
         }
     }
 
-    private long reviveHits; // pet hits taken since the pet entered its revive state
+    private long reviveHits; // pet revives taken since the pet entered its revive state
     private long reviveEnterTick; // 0 while the pet is out of its revive state
-    private long reviveResendTick; // when the revive state is sent again after a pet hit; 0 for none due
 
     // Called each update after the revive state is set: the tick the pet entered SummonRevive, kept while it stays.
-    // After a pet hit the revive state goes out again once the pet's hit motion is over, while the pet can still help.
     public void NoteReviveState(long tickCount) {
         if (MovementState.State != ActorState.SummonRevive) {
             reviveEnterTick = 0;
             reviveHits = 0;
-            reviveResendTick = 0;
         } else if (reviveEnterTick == 0) {
             reviveEnterTick = tickCount;
             reviveHits = 0;
-            reviveResendTick = 0;
-        } else if (reviveResendTick != 0 && tickCount >= reviveResendTick) {
-            reviveResendTick = 0;
-            if (owner?.Tombstone is { } tombstone && TombstoneRules.PetRepeats(owner.IsDead, tombstone.HitsRemaining > 0, owner.DeathState,
-                    BuffManager.BlocksRevival(owner.Buffs.EnumerateBuffs()))) {
-                SendControl = true;
-            }
         }
-    }
-
-    // The length of the pet model's Revive_A, which the client plays on the pet-hit Tombstone packet.
-    private long ReviveMotionMs() {
-        AnimationSequenceMetadata? sequence = null;
-        Animation.RigMetadata?.Sequences.TryGetValue(TombstoneRules.PET_REVIVE_SEQUENCE, out sequence);
-        return TombstoneRules.PetResendDelayMs(sequence?.Time);
     }
 
     // The owner lies dead in this field with a tombstone: the pet stands in its revive state (FieldNpc.Update).
     public bool OwnerDown => owner != null && owner.Field == Field && TombstoneRules.PetHolds(owner.IsDead, owner.Tombstone != null);
 
-    // Revival 3 from the owner's client: one hit on the owner's tombstone, at most one per the client's interval.
-    public bool TryReviveHit(long tickCount, out string refusal) {
+    // Revival 3 from the owner's client: the pet revives its owner at once, whatever hits the tombstone has left, as a
+    // break does (GMS2: the Revival packet of the owner, then the Tombstone packet with no hits left, no hitter and the
+    // pet flag, about 3 s after the pet entered its revive state).
+    public bool TryRevive(long tickCount, out string refusal) {
         refusal = string.Empty;
         if (owner?.Tombstone is not { } tombstone || owner.Field != Field) {
             refusal = "owner not down here";
@@ -180,13 +165,15 @@ public sealed class FieldPet : FieldNpc {
         }
 
         reviveHits++;
-        tombstone.Hit(byPet: true);
-        // The client's pet leaves its revive state on the pet-hit Tombstone packet (OnTombstone, scenestategame.cpp:9655),
-        // plays its Revive_A, and sends the next hit only on entering the state again. The packet above is already out;
-        // once that motion is over the control block (a new serial) puts the pet back in the state, while its owner
-        // still lies down (NoteReviveState).
-        if (TombstoneRules.PetRepeats(owner.IsDead, tombstone.HitsRemaining > 0, owner.DeathState, BuffManager.BlocksRevival(owner.Buffs.EnumerateBuffs()))) {
-            reviveResendTick = tickCount + Math.Max(1, ReviveMotionMs());
+        tombstone.EmptyForPet();
+        FieldPlayer revived = owner;
+        if (!revived.Revive(instant: RevivalRules.TombBreakRevivesInPlace(Field.Metadata.Property.NoRevivalHere))) {
+            refusal = "revive failed";
+            return false;
+        }
+        // Not after a revive that took the owner to the revival return field.
+        if (revived.Field == Field && Field.Players.ContainsKey(revived.ObjectId)) {
+            tombstone.SendRevivedByPet();
         }
         return true;
     }

@@ -246,14 +246,14 @@ public class RevivalHandler : FieldPacketHandler {
     }
 
     // Client StateSummonRevive (statesummon.cpp:787): the pet of a dead owner sends this when its 3000 ms state runs
-    // out, from every client that shows the pet; only the owner's own client counts. One hit on the owner's
-    // tombstone, no cost; the Tombstone packet then carries the pet flag.
+    // out, from every client that shows the pet; only the owner's own client counts. The pet revives its owner at once,
+    // no cost; the Tombstone packet after the revive carries the pet flag.
     private void HandleSummonRevive(GameSession session, IByteReader packet) {
         int objectId = packet.ReadInt();
         if (session.Field?.Pets.TryGetValue(objectId, out FieldPet? pet) != true || pet.OwnerId != session.Player.ObjectId) {
             return;
         }
-        if (!pet.TryReviveHit(session.Field.FieldTick, out string refusal)) {
+        if (!pet.TryRevive(session.Field.FieldTick, out string refusal)) {
             Logger.Debug("Revival by pet {ObjectId} of {CharacterId} refused: {Refusal}", objectId, session.CharacterId, refusal);
         }
     }

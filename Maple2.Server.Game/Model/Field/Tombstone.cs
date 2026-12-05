@@ -33,8 +33,8 @@ public class Tombstone : IByteSerializable {
     // nothing left and this at 1 the client plays the tombstone hit effect and, for its own player, the
     // event voice (PC::FUN_14165d300); KMS2 sends 0 when the player revives by the dialog.
     public int Hitter { get; private set; }
-    // Set when the hit was the owner's pet's (Revival 3): the client then puts the owner's pet in its idle state with
-    // sub state 0x11 and plays the pet's sound (OnTombstone, scenestategame.cpp:9644).
+    // Set when the owner's pet revived the owner (Revival 3): the client then puts the owner's pet in its idle state with
+    // sub state 0x11 and plays the pet's revive motion and sound (OnTombstone, scenestategame.cpp:9644).
     public bool ByPet { get; private set; }
 
     public Tombstone(FieldPlayer owner, int deathStreak) {
@@ -43,11 +43,24 @@ public class Tombstone : IByteSerializable {
         hitsRemaining = TotalHitCount;
     }
 
-    // One hit by another player, or by the owner's pet.
-    public void Hit(bool byPet = false) {
+    // One hit by another player.
+    public void Hit() {
         Hitter = 1;
-        ByPet = byPet;
+        ByPet = false;
         HitsRemaining = TombstoneRules.AfterHit(hitsRemaining);
+    }
+
+    // The owner's pet revives the owner: nothing left, no packet yet. The owner's revive sends its Revival packet, then
+    // SendRevivedByPet the Tombstone packet (GMS2 sends them in this order).
+    public void EmptyForPet() {
+        hitsRemaining = 0;
+    }
+
+    // The Tombstone packet after a pet's revive: no hits left, no hitter, the pet flag.
+    public void SendRevivedByPet() {
+        Hitter = 0;
+        ByPet = true;
+        Owner.Field.Broadcast(RevivalPacket.Tombstone(this));
     }
 
     // The owner revived without the last hit: the packet carries no hitter.

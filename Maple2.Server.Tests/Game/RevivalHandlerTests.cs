@@ -15,7 +15,7 @@ using Maple2.Server.Game.Session;
 namespace Maple2.Server.Tests.Game;
 
 // The Revival packet (RecvOp.Revival): mode 0 is the safe revive, mode 2 the meso revive (or the free coupon), mode 1
-// the meret revive, mode 3 a pet's revive hit. The client sends the byte after the mode as the coupon checkbox.
+// the meret revive, mode 3 a pet's revive. The client sends the byte after the mode as the coupon checkbox.
 public class RevivalHandlerTests {
     private TestGameSession test = null!;
     private GameSession session => test.Session;
