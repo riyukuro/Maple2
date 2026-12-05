@@ -307,9 +307,14 @@ public class MagicControlGuideTests : TriggerTestBase {
         Cast(CastUid + 1);
         Point(CastUid + 1);
         Assert.That(test.Session.MagicGuide, Is.Not.Null);
-        // What the leave clears that the test session is made without (FishingCastTests); the field's own removal of
-        // the player is not under test, so the session leaves no field and only its slot is checked (the remove packet
-        // is the cancel's, above).
+        LeaveField();
+        Assert.That(test.Session.MagicGuide, Is.Null);
+    }
+
+    // GameSession.LeaveField. What the leave clears that the test session is made without (FishingCastTests); the
+    // field's own removal of the player is not under test, so the session leaves no field and only its slot is checked
+    // (the remove packet is the cancel's, above).
+    private void LeaveField() {
         foreach (string name in new[] { nameof(GameSession.InteractStarted), nameof(GameSession.CubeStarted) }) {
             typeof(GameSession).GetField(name)!.SetValue(test.Session, new HashSet<string>());
         }
@@ -318,7 +323,6 @@ public class MagicControlGuideTests : TriggerTestBase {
         dismantle.SetValue(test.Session, Array.CreateInstance(dismantle.FieldType.GetElementType()!, 0));
         test.Session.Field = null;
         typeof(GameSession).GetMethod("LeaveField", Any)!.Invoke(test.Session, []);
-        Assert.That(test.Session.MagicGuide, Is.Null);
     }
 
     // A point that still comes in the cancel's window (SkillCastRules.CancelledRefuses) makes no guide: it would outlive
@@ -415,9 +419,11 @@ public class MagicControlGuideTests : TriggerTestBase {
         test.Session.EndMagicGuide();
         Assert.That(Splashes(), Is.Empty, "cancel");
 
+        // FieldPlayer.OnDeath (the field's death of the player), then up again before the guide's end.
         Cast(CastUid + 1);
         Point(CastUid + 1);
-        test.Session.DropMagicGuideFire();
+        typeof(FieldPlayer).GetMethod("OnDeath", Any)!.Invoke(test.Session.Player, null);
+        Assert.That(test.Session.Player.IsDead, Is.False);
         test.Session.ExpireMagicGuide(long.MaxValue);
         Assert.That(Splashes(), Is.Empty, "a death in the guide's time");
 
@@ -428,11 +434,14 @@ public class MagicControlGuideTests : TriggerTestBase {
         Assert.That(Splashes(), Is.Empty, "dead at its end");
         typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, false);
 
+        // GameSession.LeaveField, the field kept for the end so only the leave's own removal holds the fire back.
         Cast(CastUid + 3);
         Point(CastUid + 3);
-        test.Session.RemoveMagicGuide();
-        test.Session.EndMagicGuide();
-        Assert.That(Splashes(), Is.Empty, "taken off (the leave)");
+        FieldManager field = test.Session.Field!;
+        LeaveField();
+        test.Session.Field = field;
+        test.Session.ExpireMagicGuide(long.MaxValue);
+        Assert.That(Splashes(), Is.Empty, "the leave");
     }
 
     // The cast's magics stand at the guide: a hit there is taken, one back at the cast (750 away) is not.
