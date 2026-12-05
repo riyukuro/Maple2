@@ -290,11 +290,13 @@ public class SkillHandler : FieldPacketHandler {
     // field, its owner too: the owner's client steers it and every client's magics of the cast stand at it
     // (CSkillMagicControlGuide::vfunc_127, cubecraft_1.cpp:1328; CMagic::FUN_1414607e0, magicdata.cpp:1565). It is
     // tagged with the cast and lists each of the point's magics (tag uid, its index m_n84). The owner's guide of an
-    // earlier cast is taken off first, as the client keeps one per owner. Before, no guide was sent: the cast's magics
-    // had none to follow.
+    // earlier cast is taken off first: the server holds one guide per owner (a new create only releases the client's
+    // old one, CSkillMagicControlGuide::vfunc_127, but its duration ends before the skill's cooldown). One guide per
+    // cast: a later point of a cast that made one (also after it ended) or of a cancelled cast makes none, or the guide
+    // would outlive the cancel or its duration. Before, no guide was sent: the cast's magics had none to follow.
     private static void SpawnMagicGuide(GameSession session, SkillRecord record, byte attackPoint, List<List<TargetRecord>> tags) {
         if (session.Field == null || record.Metadata.Property.MagicControl is not { Enable: not 0 } control
-            || session.MagicGuide?.Value is SkillMagicControlGuide { } current && current.TagId == record.CastUid) {
+            || record.MagicGuide != null || record.CancelTick != 0) {
             return;
         }
         session.RemoveMagicGuide();

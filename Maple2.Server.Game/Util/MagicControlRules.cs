@@ -14,8 +14,8 @@ public static class MagicControlRules {
 
     // Where the guide is made: the cast position moved by the magic path's fire offset turned to the cast's direction
     // (x to the right, y forward), on the cast's own z: the client steers a guide only while it keeps the z it was made
-    // on (StateSkillMagicControl::vfunc_3, stateskillmagiccontrol.cpp:85). Chosen here: retail sends of a type 2 guide
-    // were not captured.
+    // on (StateSkillMagicControl::vfunc_3, stateskillmagiccontrol.cpp:85). Chosen here: no retail packets of a type 2
+    // guide are known.
     public static Vector3 GuidePosition(Vector3 cast, Vector3 direction, Vector3 fireOffset) {
         Vector3 forward = Forward(direction);
         var right = new Vector3(forward.Y, -forward.X, 0);

@@ -315,6 +315,23 @@ public class MagicControlGuideTests : TriggerTestBase {
         Assert.That(test.Session.MagicGuide, Is.Null);
     }
 
+    // A point that still comes in the cancel's window (SkillCastRules.CancelledRefuses) makes no guide: it would outlive
+    // the cancel, which took the guide off or found none.
+    [Test]
+    public void APointAfterTheCancel_MakesNoGuide() {
+        SetUpSkill(Kms);
+        // A cancel marks its cast with the field tick, which a running field never has at 0.
+        typeof(FieldManager).GetProperty(nameof(FieldManager.FieldTick))!.SetValue(Field, 10_000L);
+        Cast(CastUid);
+        Cancel(CastUid);
+        other.TakeSent();
+        Point(CastUid);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.MagicGuide, Is.Null);
+            Assert.That(Guides(other, 0), Is.Empty);
+        });
+    }
+
     // The cast's magics stand at the guide: a hit there is taken, one back at the cast (750 away) is not.
     [Test]
     public void Hits_AreHeldToTheGuide() {
