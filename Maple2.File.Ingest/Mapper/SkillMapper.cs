@@ -358,7 +358,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                     SkillGroup: data.basic.kinds.groupIDs.FirstOrDefault(),
                     MaxLevel: levels.Keys.Max(),
                     MainType: client?.MainType ?? 0,
-                    DisableWater: data.basic.kinds.disableWater),
+                    DisableWater: data.basic.kinds.disableWater,
+                    MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level)),
                 State: new SkillMetadataState(
                     InBattle: data.basic.stateAttr.battle == 1,
                     SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,
@@ -835,6 +836,13 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
         clientCostsTaken++;
         return taken;
+    }
+
+    // The server pack's <magicControl> sits on each level with a bool enable; the first enabled level stands for the skill
+    // (10600211 has the same values on every level). Used only without a played client, whose <basic> value wins.
+    private static SkillMetadataMagicControl? PackMagicControl(IEnumerable<SkillLevelData> levels) {
+        MagicControl? control = levels.Select(level => level.magicControl).FirstOrDefault(control => control is { enable: true });
+        return control == null ? null : new SkillMetadataMagicControl(1, control.moveSpeed, control.duration, control.maxDistance);
     }
 
     private static SkillRegion RegionType(string rangeType) {

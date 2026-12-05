@@ -782,6 +782,8 @@ public sealed partial class GameSession : Core.Network.Session {
         StagedScoreItem = null;
         Fishing?.LeaveField();
         GuideObject = null;
+        // The magic guide goes with its owner; before, the field's clients kept it.
+        RemoveMagicGuide();
         HeldCube = null;
         HeldLiftup = null;
         NpcScript = null;

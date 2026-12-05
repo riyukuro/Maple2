@@ -147,6 +147,9 @@ public class SkillHandler : FieldPacketHandler {
         if (record.Metadata.State.InBattle) {
             session.Player.BattleCastShowsStance();
         }
+        // A new cast ends the steering of the guide of the one before (its client stops it when that cast's state ends,
+        // StateSkill, stateskill.cpp:556); the other clients are told.
+        session.ReleaseMagicGuide();
         IReadOnlyDictionary<long, IReadOnlyList<MagicPath>> paths = session.Field.TableMetadata.MagicPathTable.Entries;
         record.Hits.FlightMs = SkillHitRules.CastFlightMs(record.Metadata, paths);
         session.Player.ActiveSkills.Add(record, startTick, SkillHitRules.CastKeepMs(record.Metadata, paths));
@@ -232,6 +235,7 @@ public class SkillHandler : FieldPacketHandler {
         record.Position = record.CastPosition + (position - record.SentPosition);
         record.Direction = direction;
         DeclarePointTags(record.Hits, attackPoint, iterations, tags);
+        SpawnMagicGuide(session, record, attackPoint, tags);
         foreach (List<TargetRecord> targets in tags) {
             session.Player.InBattle = true;
 
@@ -280,6 +284,44 @@ public class SkillHandler : FieldPacketHandler {
             // Unsure if this is correct.
             session.Buffs.TriggerEvent(session.Player, session.Player, session.Player, EventConditionType.OnSkillCastEnd, skillId: record.SkillId);
         }
+    }
+
+    // A magicControl cast's first taken attack point makes its guide (GuideObject type 2) and sends it to the whole
+    // field, its owner too: the owner's client steers it and every client's magics of the cast stand at it
+    // (CSkillMagicControlGuide::vfunc_127, cubecraft_1.cpp:1328; CMagic::FUN_1414607e0, magicdata.cpp:1565). It is
+    // tagged with the cast and lists each of the point's magics (tag uid, its index m_n84). The owner's guide of an
+    // earlier cast is taken off first, as the client keeps one per owner. Before, no guide was sent: the cast's magics
+    // had none to follow.
+    private static void SpawnMagicGuide(GameSession session, SkillRecord record, byte attackPoint, List<List<TargetRecord>> tags) {
+        if (session.Field == null || record.Metadata.Property.MagicControl is not { Enable: not 0 } control
+            || session.MagicGuide?.Value is SkillMagicControlGuide { } current && current.TagId == record.CastUid) {
+            return;
+        }
+        session.RemoveMagicGuide();
+
+        Vector3 fireOffset = default;
+        if (session.Field.TableMetadata.MagicPathTable.Entries.TryGetValue(record.Attack.MagicPathId, out IReadOnlyList<MagicPath>? paths)
+            && paths.Count > 0) {
+            fireOffset = paths[0].FireOffset;
+        }
+        Vector3 position = MagicControlRules.GuidePosition(record.Position, record.Direction, fireOffset);
+        var guide = new SkillMagicControlGuide {
+            TagId = record.CastUid,
+            SkillId = record.SkillId,
+            Level = record.Level,
+            MotionPoint = record.MotionPoint,
+            AttackPoint = attackPoint,
+            Records = tags.Select(tag => (tag[0].Uid, tag[0].Unknown)).ToList(),
+            Origin = position,
+            MaxDistance = control.MaxDistance,
+            EndTick = session.Field.FieldTick + (long) MathF.Ceiling(MathF.Max(0, control.Duration) * 1000),
+        };
+        FieldGuideObject fieldGuide = session.Field.SpawnGuideObject(session.Player, guide, position);
+        // A type 2 guide's create carries a direction vector (SkillTargetRecord::Init takes it as one).
+        fieldGuide.Heading = MagicControlRules.Forward(record.Direction);
+        session.MagicGuide = fieldGuide;
+        record.MagicGuide = fieldGuide;
+        session.Field.Broadcast(GuideObjectPacket.Create(fieldGuide));
     }
 
     // The attack point packet's tags after its count: each a first tag (uid, target id, its index m_n84,
@@ -360,10 +402,17 @@ public class SkillHandler : FieldPacketHandler {
         // A target packet pays damage only for an attack its cast declared for this attack point, once (a bouncing
         // arrow once per target it can reach, again on a boomerang's way back and after each piercing interval), in
         // time and with the impact near the cast (SkillHitRules). Anything else is dropped without damage.
+        // A magicControl cast's magics stand at its guide (SpawnMagicGuide): their impacts are held to the guide, and an
+        // arrow's piercing rounds run for as long as the guide lives (MagicControlRules).
         session.Field.TableMetadata.MagicPathTable.Entries.TryGetValue(record.Attack.MagicPathId, out IReadOnlyList<MagicPath>? paths);
+        FieldGuideObject? magicGuide = record.MagicGuide;
+        float holdMs = record.Metadata.Property.MagicControl is { } magicControl ? MagicControlRules.HoldMs(magicControl) : 0;
+        bool impactRefused = magicGuide != null
+            ? MagicControlRules.HitTooFar(impactPosition, magicGuide.Position, record.Attack.Arrow)
+            : SkillHitRules.ImpactRefused(impactPosition, record.CastPosition, session.Player.Position, record.Attack, paths);
         if (record.Hits.MagicTooLate(session.Field.FieldTick)
-            || SkillHitRules.ImpactRefused(impactPosition, record.CastPosition, session.Player.Position, record.Attack, paths)
-            || !record.Hits.TakeTarget(targetUid, attackPoint, record.Attack.Arrow.BounceCount, SkillHitRules.TargetRounds(record.Attack, paths), count)) {
+            || impactRefused
+            || !record.Hits.TakeTarget(targetUid, attackPoint, record.Attack.Arrow.BounceCount, SkillHitRules.TargetRounds(record.Attack, paths, holdMs), count)) {
             Logger.Debug("Target packet dropped: attack {AttackUid} AttackPoint={AttackPoint} impact {Impact}: {Record}",
                 targetUid, attackPoint, impactPosition, record);
             return;
@@ -401,7 +450,9 @@ public class SkillHandler : FieldPacketHandler {
         Vector3? sightOwner = null;
         if (shape.Arrow) {
             float velocity = SkillHitRules.Velocity(paths);
-            packetRefusal = SkillHitRules.ArrowRefusal(impactPosition2, record.CastPosition, session.Player.Position, record.Attack.Arrow, paths);
+            packetRefusal = magicGuide != null
+                ? MagicControlRules.HitTooFar(impactPosition2, magicGuide.Position, record.Attack.Arrow) ? HitRefusal.Reach : HitRefusal.None
+                : SkillHitRules.ArrowRefusal(impactPosition2, record.CastPosition, session.Player.Position, record.Attack.Arrow, paths);
             bool longStep = SkillHitRules.StepTooLong(impactPosition, impactPosition2, velocity);
             bool fast = !record.Hits.TakeStep(targetUid, impactPosition2, session.Field.FieldTick, velocity);
             if ((longStep || fast) && session.Config.StepLog.Count(session.Field.FieldTick) is > 0 and int unloggedSteps) {
@@ -687,6 +738,10 @@ public class SkillHandler : FieldPacketHandler {
             record.CancelTick = session.Field.FieldTick;
         }
         session.Field?.Broadcast(SkillPacket.Cancel(record), SkillCastRules.CancelGoesToCaster(endedByServer: false) ? null : session);
+        // A cancelled cast's guide is taken off with it.
+        if (session.MagicGuide is { } magicGuide && magicGuide == record.MagicGuide) {
+            session.RemoveMagicGuide();
+        }
 
         if (session.Player.DebugSkills) {
             session.Send(NoticePacket.Message($"Skill.Cancel: {skillUid}"));

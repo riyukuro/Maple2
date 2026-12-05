@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Numerics;
 using System.Xml;
 using Maple2.Model.Enum;
@@ -25,12 +25,16 @@ namespace Maple2.Model.Metadata;
 //   only. The client's search of an attack of type 1 takes neither the range offset nor its z rotation
 //   (SkillLevelData::FUN_1408043f0); see ReadAttackMethods.
 // - chargingSkill of <combo> (SkillMetadataState.ChargingSkill): the server pack's skill data has no <combo>.
+// - <magicControl> of <basic> (SkillMetadataProperty.MagicControl): the server pack has it on each level, with other
+//   values (10600211: enable 1, duration 10 and maxDistance 1200 there; enable 2, duration 5 and no maxDistance in
+//   KMS2's client, whose guide then never moves).
 public static partial class PlayedClientSkills {
     public const string SkillFolder = "skilldata/";
 
     public readonly record struct Entry(int MainType, int RechargeMaxCount, bool RechargeShared, (int LeftHand, int RightHand)[] Weapons,
         int SplashMaxCount = 0, bool OnlyShadowWorld = false, bool OnlyFlyableMap = false, bool AllowBattleRiding = false,
-        bool OnlyBattleRiding = false, int[]? RequireEffects = null, int[]? NotEffectGroups = null, bool ChargingSkill = false, bool CooldownShownInUi = false);
+        bool OnlyBattleRiding = false, int[]? RequireEffects = null, int[]? NotEffectGroups = null, bool ChargingSkill = false, bool CooldownShownInUi = false,
+        SkillMetadataMagicControl? MagicControl = null);
 
     public static bool IsSkillFile(string name) => name.StartsWith(SkillFolder, StringComparison.OrdinalIgnoreCase);
 
@@ -57,9 +61,20 @@ public static partial class PlayedClientSkills {
                 RequireEffects: RequireEffectCodes(condition),
                 NotEffectGroups: NotEffectGroupIds(condition),
                 ChargingSkill: Number(combo, "chargingSkill") != 0,
-                CooldownShownInUi: Number(condition, "useCoolDownShowUI") != 0);
+                CooldownShownInUi: Number(condition, "useCoolDownShowUI") != 0,
+                MagicControl: ReadMagicControl(basic));
         }
         return entries;
+    }
+
+    // <basic><magicControl> (Unk_SkillBlock150::Load, commonfiles/skillleveldata.cpp:653): enable, moveSpeed, duration
+    // and maxDistance, each 0 when not given. Null without the element or with enable 0, which the client casts as any
+    // other skill (stateskill.cpp:496).
+    public static SkillMetadataMagicControl? ReadMagicControl(XmlElement? basic) {
+        XmlElement? control = basic?.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "magicControl");
+        int enable = Number(control, "enable");
+        return enable == 0 ? null
+            : new SkillMetadataMagicControl(enable, Real(control, "moveSpeed"), Real(control, "duration"), Real(control, "maxDistance"));
     }
 
     // The client's pick of the <skill> elements and their <level> elements: SkillDataTable::LoadSkillFile adds every

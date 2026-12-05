@@ -48,6 +48,9 @@ public partial class GameSession {
     public FieldInstrument? Instrument;
 
     public FieldGuideObject? GuideObject;
+    // The guide of this player's last magicControl cast (SkillMagicControlGuide), apart from GuideObject: the client
+    // keeps it in its own guide slot (PC::GetGuide(2), stateskill.cpp:557) beside a fishing or construction guide.
+    public FieldGuideObject? MagicGuide;
     public HeldCube? HeldCube;
 
     public LiftupWeapon? HeldLiftup;
@@ -91,6 +94,34 @@ public partial class GameSession {
     public volatile AccountBlock[] AccountBlocks = [];
 
     public long ReportCooldown = 0;
+
+    // Ends the magic guide: the field's clients take it off and the magics that follow it end (GuideObject mode 1,
+    // CSkillMagicControlGuide::vfunc_128, cubecraft_1.cpp:1356).
+    public void RemoveMagicGuide() {
+        FieldGuideObject? guide = MagicGuide;
+        if (guide == null) {
+            return;
+        }
+        MagicGuide = null;
+        Field?.Broadcast(Packets.GuideObjectPacket.Remove(guide));
+    }
+
+    // A magic guide ends after its skill's duration (SkillMetadataMagicControl.Duration), on the player's field tick.
+    public void ExpireMagicGuide(long tick) {
+        if (MagicGuide?.Value is SkillMagicControlGuide control && tick >= control.EndTick) {
+            RemoveMagicGuide();
+        }
+    }
+
+    // Stops the magic guide where it is (GuideObject mode 3); it stays until its duration ends. The owner's client
+    // stops its own when the cast's state ends (StateSkill, stateskill.cpp:556); the other clients are told here.
+    public void ReleaseMagicGuide() {
+        if (MagicGuide is not { Value: SkillMagicControlGuide { Released: false } control } guide) {
+            return;
+        }
+        control.Released = true;
+        Field?.Broadcast(Packets.GuideObjectPacket.Release(guide));
+    }
 
     public bool CanHold() {
         return GuideObject == null

@@ -48,7 +48,19 @@ public record SkillMetadataProperty(
     int[]? RideSkillSets = null,
     // kinds disableWater (SkillData::Load, skilloverlapcompare.cpp:848): the client does not cast the skill on water
     // (MyPC::FUN_141525580, mypc.cpp:2492). The server only logs a cast that comes there (SkillGateWatch).
-    bool DisableWater = false);
+    bool DisableWater = false,
+    // <magicControl> (SkillMetadataMagicControl): null when the skill has none or its enable is 0, and in metadata
+    // ingested before it was added.
+    SkillMetadataMagicControl? MagicControl = null);
+
+// A skill's <magicControl>, as the client takes it (Unk_SkillBlock150::Load, commonfiles/skillleveldata.cpp:653): a cast
+// with enable not 0 holds the caster (StateSkill, stateskill.cpp:496) while its magic follows a guide the server makes
+// (GuideObject type 2, scenestategame.cpp:12285), which the owner steers at moveSpeed (the data's value; the client
+// divides it by 100) up to maxDistance from where it was made (StateSkillMagicControl, stateskillmagiccontrol.cpp:85).
+// maxDistance 0 is a guide that never moves (CSkillMagicControlGuide::vfunc_125, cubecraft_1.cpp:1370). duration is in
+// seconds. The played client reads it from <basic> (skilloverlapcompare.cpp:876, PlayedClientSkills); the data pack has it
+// on each level.
+public record SkillMetadataMagicControl(int Enable, float MoveSpeed, float Duration, float MaxDistance);
 
 public record SkillMetadataState(
     bool InBattle,

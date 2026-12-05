@@ -1,6 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using System.Numerics;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.Model.Skill;
@@ -42,6 +43,9 @@ public class SkillRecord {
     public bool ItemConsumed; // the cast has taken its item
     public bool SplashPlaced; // the attack point's region skills are placed by the cast itself, not at the hit targets
     public long CancelTick; // the field tick of the cast's cancel, 0 while it is not cancelled
+    // The guide a magicControl cast made (SkillHandler.SpawnMagicGuide): its magics stand at it, so their hits are held
+    // to it, also in the moment after it is gone.
+    public FieldGuideObject? MagicGuide;
 
     public long StateNextTick; // Used for state skills only
 

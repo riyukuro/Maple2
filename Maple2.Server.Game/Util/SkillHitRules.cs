@@ -107,6 +107,11 @@ public static class SkillHitRules {
                 }
             }
         }
+        // A magicControl cast's magics stand at its guide for the guide's duration (MagicControlRules.HoldMs), however
+        // short their paths' own flight.
+        if (skill.Property.MagicControl is { } control) {
+            flightMs = MathF.Max(flightMs, MagicControlRules.HoldMs(control));
+        }
         return (long) MathF.Min(MaxCastFlightMs, MathF.Ceiling(flightMs));
     }
 
@@ -153,7 +158,9 @@ public static class SkillHitRules {
     // MaxTargetRounds.
     public const int MaxTargetRounds = 100;
 
-    public static int TargetRounds(SkillMetadataAttack attack, IReadOnlyList<MagicPath>? paths) {
+    // holdMs: how long the magics stay up whatever their paths' flight, a magicControl cast's guide time
+    // (MagicControlRules.HoldMs); 0 for any other cast.
+    public static int TargetRounds(SkillMetadataAttack attack, IReadOnlyList<MagicPath>? paths, float holdMs = 0) {
         if (attack.AttackMethodType != 1) {
             return 1;
         }
@@ -173,6 +180,7 @@ public static class SkillHitRules {
         if (interval == int.MaxValue) {
             return ways;
         }
+        flightMs = MathF.Max(flightMs, holdMs);
         if (flightMs <= 0) {
             flightMs = HitWindowMs;
         }

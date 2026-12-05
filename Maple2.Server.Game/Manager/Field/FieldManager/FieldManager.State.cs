@@ -2296,6 +2296,13 @@ public partial class FieldManager {
                     added.Session.Send(StateFishingPacket.State(fieldPlayer.ObjectId, StateFishingPacket.STATE_FISHING));
                 }
             }
+            // A magic guide made before the newcomer came, released or not: its magics follow it on that client too.
+            if (fieldPlayer.Session.MagicGuide is { } magicGuide && fieldPlayer != added) {
+                added.Session.Send(GuideObjectPacket.Create(magicGuide));
+                if (magicGuide.Value is SkillMagicControlGuide { Released: true }) {
+                    added.Session.Send(GuideObjectPacket.Release(magicGuide));
+                }
+            }
             switch (fieldPlayer.Session.HeldCube) {
                 case PlotCube plotCube:
                     added.Session.Send(SetCraftModePacket.Plot(fieldPlayer.ObjectId, plotCube));

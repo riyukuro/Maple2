@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Xml;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -35,7 +35,8 @@ public static partial class PlayedClientSkills {
             MaxLevel: maxLevel,
             Emotion: "",
             MainType: Number(basic, "mainType"),
-            DisableWater: Number(kinds, "disableWater") != 0);
+            DisableWater: Number(kinds, "disableWater") != 0,
+            MagicControl: ReadMagicControl(basic));
     }
 
     // The skill's stateAttr (SkillData::Load, skilloverlapcompare.cpp:852-871); the recharge share as Read takes it.

@@ -12,6 +12,7 @@ public static class GuideObjectPacket {
         Create = 0,
         Remove = 1,
         Sync = 2,
+        Release = 3,
     }
 
     public static ByteWriter Create(FieldGuideObject guideObject) {
@@ -29,6 +30,17 @@ public static class GuideObjectPacket {
     public static ByteWriter Remove(FieldGuideObject guideObject) {
         var pWriter = Packet.Of(SendOp.GuideObject);
         pWriter.Write<Command>(Command.Remove);
+        pWriter.WriteInt(guideObject.ObjectId);
+        pWriter.WriteLong(guideObject.CharacterId);
+
+        return pWriter;
+    }
+
+    // Mode 3: the client stops the guide where it is (CSkillMagicControlGuide::ReleaseGuide, cubecraft_1.cpp:1380); it
+    // stays until its remove.
+    public static ByteWriter Release(FieldGuideObject guideObject) {
+        var pWriter = Packet.Of(SendOp.GuideObject);
+        pWriter.Write<Command>(Command.Release);
         pWriter.WriteInt(guideObject.ObjectId);
         pWriter.WriteLong(guideObject.CharacterId);
 

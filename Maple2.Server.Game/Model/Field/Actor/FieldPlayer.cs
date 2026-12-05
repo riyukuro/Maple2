@@ -328,6 +328,8 @@ public class FieldPlayer : Actor<Player> {
 
         SendFlag(tickCount);
 
+        Session.ExpireMagicGuide(tickCount);
+
         UpdateTimeConditions();
 
         if (tickCount >= partyBuffTick) {
