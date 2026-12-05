@@ -17,7 +17,7 @@ public static class PortalRules {
     }
 
     // A character makes a sync record when its state, move input or facing changes, or once a second (MyPC's new-record
-    // test, mypc.cpp:2311), so while it drops with no input the server keeps the spot where the fall began. The client
+    // test, mypc.cpp:2308), so while it drops with no input the server keeps the spot where the fall began. The client
     // uses a touch portal as soon as its character drops into the box (PortalAction::vfunc_1, actionkeyobject.cpp:860),
     // and the request carries no position (MyPC::SendRequestMoveFieldMode0, mypc.cpp:3143): a pit's catch box far under
     // the floor is used while the server still has the character on the floor. A falling or jumping character therefore

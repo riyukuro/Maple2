@@ -19,12 +19,13 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 public class PortalReachTests : TriggerTestBase {
     private FieldPortal portal = null!;
 
-    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234", ActorState state = ActorState.Idle) {
+    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234", ActorState state = ActorState.Idle,
+        PortalActionType actionType = PortalActionType.Interact) {
         Start();
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
         portals.SetValue(Field, System.Activator.CreateInstance(portals.FieldType));
         // The portal is locked, so a use that gets past the box check is answered with the password notice.
-        portal = Field.SpawnPortal(new Portal(2, 2000901, 1, PortalType.Field, PortalActionType.Interact, new Vector3(1000, 0, 0),
+        portal = Field.SpawnPortal(new Portal(2, 2000901, 1, PortalType.Field, actionType, new Vector3(1000, 0, 0),
             Vector3.Zero, new Vector3(100, 100, 100), 0, 0, true, true, true));
         portal.Password = password;
         if (stoodAt is { } at) {
@@ -86,21 +87,24 @@ public class PortalReachTests : TriggerTestBase {
 
     // A pit's catch box lies far under the floor and the client uses it while it falls (GitHub issue #33): the server
     // still holds the spot where the fall began, above the box. A falling or jumping character counts for a box right
-    // under it; a character standing there does not, and neither does a falling one beside the box.
+    // under it when it is a touch portal; a character standing there does not, neither does a falling one beside the box,
+    // and a portal entered by key keeps the box rule.
     [TestCase(ActorState.Fall)]
     [TestCase(ActorState.Jump)]
     [TestCase(ActorState.JumpTo)]
-    public void APortalUnderAFallingPlayer_IsUsed(ActorState state) {
-        StartWithPortal(new Vector3(1020, 0, 900), state: state);
+    public void ATouchPortalUnderAFallingPlayer_IsUsed(ActorState state) {
+        StartWithPortal(new Vector3(1020, 0, 900), state: state, actionType: PortalActionType.Touch);
         byte[] notice = NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert).ToArray();
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
     }
 
-    [TestCase(ActorState.Idle, 1020)]
-    [TestCase(ActorState.Walk, 1020)]
-    [TestCase(ActorState.Fall, 1300)]
-    public void APortalUnderAStandingPlayerOrBesideAFallingOne_IsRefused(ActorState state, float x) {
-        FieldManager field = StartWithPortal(new Vector3(x, 0, 900), state: state);
+    [TestCase(ActorState.Idle, 1020, PortalActionType.Touch)]
+    [TestCase(ActorState.Walk, 1020, PortalActionType.Touch)]
+    [TestCase(ActorState.Fall, 1300, PortalActionType.Touch)]
+    [TestCase(ActorState.Fall, 1020, PortalActionType.Interact)]
+    [TestCase(ActorState.Jump, 1020, PortalActionType.Interact)]
+    public void APortalUnderAStandingPlayerBesideAFallingOneOrByKey_IsRefused(ActorState state, float x, PortalActionType actionType) {
+        FieldManager field = StartWithPortal(new Vector3(x, 0, 900), state: state, actionType: actionType);
         Assert.Multiple(() => {
             Assert.That(test.TakeSent(), Is.Empty);
             Assert.That(test.Session.Field, Is.SameAs(field));
