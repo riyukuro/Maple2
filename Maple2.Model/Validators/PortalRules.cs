@@ -1,4 +1,5 @@
 using System.Numerics;
+using Maple2.Model.Enum;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Model.Validators;
@@ -13,6 +14,19 @@ public static class PortalRules {
     public static bool InBox(Vector3 point, Vector3 position, Vector3 rotation, Vector3 dimension, Vector3 offset, float slack) {
         return InBox(point, position + offset, rotation.Z, dimension, slack)
             || (offset != Vector3.Zero && InBox(point, position, rotation.Z, dimension, slack));
+    }
+
+    // A character makes a sync record when its state, move input or facing changes, or once a second (MyPC's new-record
+    // test, mypc.cpp:2311), so while it drops with no input the server keeps the spot where the fall began. The client
+    // uses a touch portal as soon as its character drops into the box (PortalAction::vfunc_1, actionkeyobject.cpp:860),
+    // and the request carries no position (MyPC::SendRequestMoveFieldMode0, mypc.cpp:3143): a pit's catch box far under
+    // the floor is used while the server still has the character on the floor. A falling or jumping character therefore
+    // counts for a box right under it: in the box's footprint (turned by Z, grown by slack) and not below its bottom.
+    public static bool Airborne(ActorState state) => state is ActorState.Fall or ActorState.Jump or ActorState.JumpTo;
+
+    public static bool FallsInto(Vector3 point, Vector3 position, Vector3 rotation, Vector3 dimension, Vector3 offset, float slack) {
+        return FallsInto(point, position + offset, rotation.Z, dimension, slack)
+            || (offset != Vector3.Zero && FallsInto(point, position, rotation.Z, dimension, slack));
     }
 
     // How far past the box edge a moved arrival stands: the client's box test includes the edge.
@@ -36,13 +50,22 @@ public static class PortalRules {
     }
 
     private static bool InBox(Vector3 point, Vector3 center, float degrees, Vector3 dimension, float slack) {
+        return InFootprint(point, center, degrees, dimension, slack)
+            && MathF.Abs(point.Z - center.Z) <= MathF.Abs(dimension.Z) / 2 + slack;
+    }
+
+    private static bool FallsInto(Vector3 point, Vector3 center, float degrees, Vector3 dimension, float slack) {
+        return InFootprint(point, center, degrees, dimension, slack)
+            && point.Z - center.Z >= -(MathF.Abs(dimension.Z) / 2 + slack);
+    }
+
+    private static bool InFootprint(Vector3 point, Vector3 center, float degrees, Vector3 dimension, float slack) {
         Vector3 local = point - center;
         float radians = -degrees * MathF.PI / 180f;
         float cos = MathF.Cos(radians), sin = MathF.Sin(radians);
         float x = local.X * cos - local.Y * sin;
         float y = local.X * sin + local.Y * cos;
         return MathF.Abs(x) <= MathF.Abs(dimension.X) / 2 + slack
-            && MathF.Abs(y) <= MathF.Abs(dimension.Y) / 2 + slack
-            && MathF.Abs(local.Z) <= MathF.Abs(dimension.Z) / 2 + slack;
+            && MathF.Abs(y) <= MathF.Abs(dimension.Y) / 2 + slack;
     }
 }

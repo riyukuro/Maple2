@@ -19,7 +19,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 public class PortalReachTests : TriggerTestBase {
     private FieldPortal portal = null!;
 
-    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234") {
+    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234", ActorState state = ActorState.Idle) {
         Start();
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
         portals.SetValue(Field, System.Activator.CreateInstance(portals.FieldType));
@@ -32,6 +32,7 @@ public class PortalReachTests : TriggerTestBase {
             portal.Update(Field.FieldTick);
         }
         test.Session.Player.Position = player;
+        test.Session.Player.State = state;
         test.TakeSent();
         FieldManager field = Field;
         new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
@@ -80,6 +81,45 @@ public class PortalReachTests : TriggerTestBase {
             Assert.That(test.Session.Player.AskedPortalId, Is.Zero);
             Assert.That(test.TakeSent(), Is.Empty);
             Assert.That(test.Session.Field, Is.SameAs(field));
+        });
+    }
+
+    // A pit's catch box lies far under the floor and the client uses it while it falls (GitHub issue #33): the server
+    // still holds the spot where the fall began, above the box. A falling or jumping character counts for a box right
+    // under it; a character standing there does not, and neither does a falling one beside the box.
+    [TestCase(ActorState.Fall)]
+    [TestCase(ActorState.Jump)]
+    [TestCase(ActorState.JumpTo)]
+    public void APortalUnderAFallingPlayer_IsUsed(ActorState state) {
+        StartWithPortal(new Vector3(1020, 0, 900), state: state);
+        byte[] notice = NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert).ToArray();
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
+    }
+
+    [TestCase(ActorState.Idle, 1020)]
+    [TestCase(ActorState.Walk, 1020)]
+    [TestCase(ActorState.Fall, 1300)]
+    public void APortalUnderAStandingPlayerOrBesideAFallingOne_IsRefused(ActorState state, float x) {
+        FieldManager field = StartWithPortal(new Vector3(x, 0, 900), state: state);
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.Session.Field, Is.SameAs(field));
+        });
+    }
+
+    // The footprint is turned and grown like the box; the box's bottom (less the slack) still bounds it from below.
+    [Test]
+    public void FallsInto_TakesTheFootprintAndAnyHeightAboveTheBottom() {
+        Vector3 size = new(400, 100, 100);
+        Assert.Multiple(() => {
+            Assert.That(PortalRules.FallsInto(new Vector3(340, 0, 5000), Vector3.Zero, Vector3.Zero, size, Vector3.Zero, 150), Is.True);
+            Assert.That(PortalRules.FallsInto(new Vector3(0, 340, 5000), Vector3.Zero, Vector3.Zero, size, Vector3.Zero, 150), Is.False);
+            Assert.That(PortalRules.FallsInto(new Vector3(0, 340, 5000), Vector3.Zero, new Vector3(0, 0, 90), size, Vector3.Zero, 150), Is.True);
+            Assert.That(PortalRules.FallsInto(new Vector3(0, 0, -200), Vector3.Zero, Vector3.Zero, size, Vector3.Zero, 150), Is.True);
+            Assert.That(PortalRules.FallsInto(new Vector3(0, 0, -201), Vector3.Zero, Vector3.Zero, size, Vector3.Zero, 150), Is.False);
+            Assert.That(PortalRules.FallsInto(new Vector3(1000, 0, 5000), Vector3.Zero, Vector3.Zero, size, new Vector3(1000, 0, 0), 150), Is.True);
+            Assert.That(PortalRules.Airborne(ActorState.Fall) && PortalRules.Airborne(ActorState.Jump) && PortalRules.Airborne(ActorState.JumpTo), Is.True);
+            Assert.That(PortalRules.Airborne(ActorState.Idle) || PortalRules.Airborne(ActorState.Land), Is.False);
         });
     }
 
