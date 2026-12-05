@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -12,18 +13,20 @@ using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
-// The hold attack (constants HoldAttackSkillID, KR 10700252) is a skill the client casts by id from a hold, whatever the
-// job (StateHold::FUN_1417cce10, stateholddata.cpp:417-446). The Thief tree lists it as a sub skill of 10700251, so a
-// holder whose tree lacks that main skill was refused by the tree check. It passes only from a hold; the other
-// constants skills (pet summon, return home, one shot) are in no tree and the tree check never reached them.
+// The hold attack (constants HoldAttackSkillID, KR 10700252) is a skill the client casts by id from a hold for a thief
+// (job group 0x46), attached to the held npc (StateHold::FUN_1417cce10, stateholddata.cpp:417-446). The Thief tree lists
+// it as a sub skill of 10700251, so a thief whose tree lacks that main skill was refused by the tree check. It passes
+// only for a thief, attached, from a hold; the other constants skills (pet summon, return home, one shot) are in no
+// tree and the tree check never reached them.
 public class HoldAttackCastTests : TriggerTestBase {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int HoldAttack = 10700252;
     private const int HoldAttackMain = 10700251;
     private const int LearnedMain = 10700001;
 
-    // A player whose tree has the hold attack's main skill at level 0 and another main skill at level 1 (a base skill).
-    private void Enter() {
+    // A thief (or another job) whose tree has the hold attack's main skill at level 0 and another main skill at level 1
+    // (a base skill).
+    private void Enter(Job job = Job.Thief) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with {
             Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
@@ -34,8 +37,10 @@ public class HoldAttackCastTests : TriggerTestBase {
             return skill with { Property = skill.Property with { MainType = 2, MaxLevel = 1 }, Data = skill.Data with { Condition = always } };
         }
         QuestConditionWiringTests.SetSkills(test, Skill(HoldAttack), Skill(HoldAttackMain), Skill(LearnedMain));
+        // The job goes in after SetSkills, which builds a skill manager for the session's own job.
+        test.Session.Player.Value.Character.Job = job;
         test.SetTable(new JobTable(new Dictionary<JobCode, JobTable.Entry> {
-            [JobCode.Newbie] = new(new JobTable.Tutorial(0, 0, 0, [], [], [], []), new Dictionary<SkillRank, JobTable.Skill[]> {
+            [job.Code()] = new(new JobTable.Tutorial(0, 0, 0, [], [], [], []), new Dictionary<SkillRank, JobTable.Skill[]> {
                 [SkillRank.Basic] = [new JobTable.Skill(HoldAttackMain, [HoldAttack], 1, 1), new JobTable.Skill(LearnedMain, [], 1, 1)],
                 [SkillRank.Awakening] = [],
             }, [LearnedMain]),
@@ -45,7 +50,7 @@ public class HoldAttackCastTests : TriggerTestBase {
         test.TakeSent();
     }
 
-    private void Cast(int skillId, long uid) {
+    private void Cast(int skillId, long uid, bool attached = true) {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
             writer.WriteLong(uid);
@@ -62,8 +67,9 @@ public class HoldAttackCastTests : TriggerTestBase {
             writer.WriteLong(0);
             writer.WriteLong(0);
             // The attach tail: set only for the hold attack, with the held actor's id and the attach node.
-            writer.WriteBool(skillId == HoldAttack);
-            if (skillId == HoldAttack) {
+            bool attach = attached && skillId == HoldAttack;
+            writer.WriteBool(attach);
+            if (attach) {
                 writer.WriteInt(1);
                 writer.WriteUnicodeString("");
             }
@@ -107,6 +113,24 @@ public class HoldAttackCastTests : TriggerTestBase {
         Assert.That(Ran(1), Is.False);
     }
 
+    // The client sends the hold attack only for job group 0x46 (StateHold::FUN_1417cce10, StateSkill::FUN_1417f0230).
+    [Test]
+    public void AnotherJobInAHold_TheHoldAttackIsRefused() {
+        Enter(Job.Knight);
+        test.Session.Player.State = ActorState.Hold;
+        Cast(HoldAttack, 1);
+        Assert.That(Ran(1), Is.False);
+    }
+
+    // Both client paths attach the record to the held npc, so the attach flag is always set.
+    [Test]
+    public void UnattachedInAHold_TheHoldAttackIsRefused() {
+        Enter();
+        test.Session.Player.State = ActorState.Hold;
+        Cast(HoldAttack, 1, attached: false);
+        Assert.That(Ran(1), Is.False);
+    }
+
     [Test]
     public void WithoutAHold_TheHoldAttackIsRefused() {
         Enter();
@@ -138,12 +162,16 @@ public class HoldAttackCastTests : TriggerTestBase {
     [Test]
     public void Rule() {
         Assert.Multiple(() => {
-            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, true), Is.True);
-            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, false), Is.False);
-            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 2, HoldAttack, true), Is.False);
-            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttackMain, 1, HoldAttack, true), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, true, true, true, 1), Is.True);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, false, true, true, 1), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 2, HoldAttack, true, true, true, 1), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttackMain, 1, HoldAttack, true, true, true, 1), Is.False);
+            // Not a thief, not attached, or attached to no actor.
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, true, false, true, 1), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, true, true, false, 0), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(HoldAttack, 1, HoldAttack, true, true, true, 0), Is.False);
             // A table without the constant (0) lets nothing through.
-            Assert.That(SkillCastRules.IsHoldAttackCast(0, 1, 0, true), Is.False);
+            Assert.That(SkillCastRules.IsHoldAttackCast(0, 1, 0, true, true, true, 1), Is.False);
             Assert.That(SkillCastRules.InHold(ActorState.Hold, ActorSubState.None), Is.True);
             Assert.That(SkillCastRules.InHold(ActorState.PcSkill, ActorSubState.Skill_HoldAttack), Is.True);
             Assert.That(SkillCastRules.InHold(ActorState.PcSkill, ActorSubState.None), Is.False);
