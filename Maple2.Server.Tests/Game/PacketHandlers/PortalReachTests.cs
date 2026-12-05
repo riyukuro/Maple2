@@ -19,13 +19,28 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 public class PortalReachTests : TriggerTestBase {
     private FieldPortal portal = null!;
 
-    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234", ActorState state = ActorState.Idle,
-        PortalActionType actionType = PortalActionType.Interact) {
+    // The character's held state and the portal's kind for StartWithPortal; each test starts standing at a key portal.
+    private ActorState heldState;
+    private PortalActionType portalKind;
+
+    [SetUp]
+    public void StartStandingAtAKeyPortal() {
+        heldState = ActorState.Idle;
+        portalKind = PortalActionType.Interact;
+    }
+
+    private FieldManager StartWithPortal(Vector3 player, ActorState state, PortalActionType actionType) {
+        heldState = state;
+        portalKind = actionType;
+        return StartWithPortal(player);
+    }
+
+    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234") {
         Start();
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
         portals.SetValue(Field, System.Activator.CreateInstance(portals.FieldType));
         // The portal is locked, so a use that gets past the box check is answered with the password notice.
-        portal = Field.SpawnPortal(new Portal(2, 2000901, 1, PortalType.Field, actionType, new Vector3(1000, 0, 0),
+        portal = Field.SpawnPortal(new Portal(2, 2000901, 1, PortalType.Field, portalKind, new Vector3(1000, 0, 0),
             Vector3.Zero, new Vector3(100, 100, 100), 0, 0, true, true, true));
         portal.Password = password;
         if (stoodAt is { } at) {
@@ -33,7 +48,7 @@ public class PortalReachTests : TriggerTestBase {
             portal.Update(Field.FieldTick);
         }
         test.Session.Player.Position = player;
-        test.Session.Player.State = state;
+        test.Session.Player.State = heldState;
         test.TakeSent();
         FieldManager field = Field;
         new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
@@ -93,7 +108,7 @@ public class PortalReachTests : TriggerTestBase {
     [TestCase(ActorState.Jump)]
     [TestCase(ActorState.JumpTo)]
     public void ATouchPortalUnderAFallingPlayer_IsUsed(ActorState state) {
-        StartWithPortal(new Vector3(1020, 0, 900), state: state, actionType: PortalActionType.Touch);
+        StartWithPortal(new Vector3(1020, 0, 900), state, PortalActionType.Touch);
         byte[] notice = NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert).ToArray();
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
     }
@@ -104,7 +119,7 @@ public class PortalReachTests : TriggerTestBase {
     [TestCase(ActorState.Fall, 1020, PortalActionType.Interact)]
     [TestCase(ActorState.Jump, 1020, PortalActionType.Interact)]
     public void APortalUnderAStandingPlayerBesideAFallingOneOrByKey_IsRefused(ActorState state, float x, PortalActionType actionType) {
-        FieldManager field = StartWithPortal(new Vector3(x, 0, 900), state: state, actionType: actionType);
+        FieldManager field = StartWithPortal(new Vector3(x, 0, 900), state, actionType);
         Assert.Multiple(() => {
             Assert.That(test.TakeSent(), Is.Empty);
             Assert.That(test.Session.Field, Is.SameAs(field));
