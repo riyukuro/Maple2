@@ -431,11 +431,20 @@ public partial class MovementState {
     // A chase walk the AI cut at its node's limit, or a patrol leg ended at a waypoint the npc walks on from: until
     // this tick a stop of the npc is not sent (HoldsStop).
     private long stopHeldUntil;
+    // A hold was taken since the last control block went out: a second one does not push the stop back again.
+    private bool stopHoldTaken;
 
     // The AI cut a chase at its trace's limit and goes on to the next node (a short standby, then the next trace of
     // the same target), or a patrol leg ended where the next leg starts at once. The stop is held for one battle
     // period: the client keeps drawing the move, and a move that goes on before then never shows a stop.
+    // One hold per block sent: legs that each end on the update they start (a patrol loop of one waypoint, or of
+    // waypoints on one spot) would otherwise renew it on every update, and the stop would never go out while the
+    // client moves the npc on by the last block's velocity.
     public void HoldStop() {
+        if (stopHoldTaken) {
+            return;
+        }
+        stopHoldTaken = true;
         stopHeldUntil = actor.Field.FieldTick + NpcControlCadence.BattleIntervalMs;
     }
 
@@ -451,6 +460,7 @@ public partial class MovementState {
     /// Called when this npc's control block went out.
     /// </summary>
     public void ControlSent() {
+        stopHoldTaken = false;
         controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill, State);
     }
 

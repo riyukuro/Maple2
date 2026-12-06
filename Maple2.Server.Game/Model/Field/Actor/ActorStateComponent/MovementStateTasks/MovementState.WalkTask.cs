@@ -194,6 +194,7 @@ public partial class MovementState {
 
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
+            movement.walkTarget = null;
             movement.Idle();
         }
     }
@@ -236,6 +237,7 @@ public partial class MovementState {
 
         walkTargetPosition = target.Position;
         walkTarget = target;
+        walkTargetMissed = null;
         walkTargetDistance = distance;
         walkType = type;
         walkLookWhenDone = true;

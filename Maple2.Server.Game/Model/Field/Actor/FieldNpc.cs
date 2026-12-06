@@ -354,17 +354,20 @@ public class FieldNpc : Actor<Npc> {
     private const long StandFallbackMs = 1000;
 
     // How long an idle routine standing with the given sequence lasts: one loop of the model's sequence, plus the roll.
-    internal static long StandMs(IReadOnlyDictionary<string, AnimationSequenceMetadata> animations, string sequence) {
-        if (!animations.TryGetValue(sequence == "" ? "Idle_A" : sequence, out AnimationSequenceMetadata? metadata) || metadata.Time <= 0) {
+    // The sequence plays at the model's AniSpeed (MovementState plays every state sequence at it), so a loop lasts
+    // Time / AniSpeed; an AniSpeed of 0 or less counts as 1.
+    internal static long StandMs(IReadOnlyDictionary<string, AnimationSequenceMetadata> animations, string sequence, float aniSpeed = 1) {
+        if (!animations.TryGetValue(sequence == "" ? "Idle_A" : sequence, out AnimationSequenceMetadata? metadata) || !(metadata.Time > 0)) {
             return StandFallbackMs;
         }
-        return (long) (metadata.Time * 1000) + RoutineRollDelayMs;
+        float rate = aniSpeed > 0 ? aniSpeed : 1;
+        return (long) (metadata.Time / rate * 1000) + RoutineRollDelayMs;
     }
 
     // An idle standby of the routines, standing for one loop of the sequence from the update it is rolled on.
     private NpcTask Stand(long tickCount, string sequence = "") {
         idleStandSequence = sequence;
-        idleTaskLimitTick = tickCount + StandMs(Value.Animations, sequence);
+        idleTaskLimitTick = tickCount + StandMs(Value.Animations, sequence, Value.Metadata.Model.AniSpeed);
         return MovementState.TryStandby(null, true, sequence);
     }
 
@@ -576,7 +579,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         if (idleTask is MovementState.NpcStandbyTask && idleTaskLimitTick == 0) {
-            idleTaskLimitTick = tickCount + StandMs(Value.Animations, idleStandSequence);
+            idleTaskLimitTick = tickCount + StandMs(Value.Animations, idleStandSequence, Value.Metadata.Model.AniSpeed);
         } else if (idleTask is not MovementState.NpcStandbyTask && idleTaskLimitTick != 0) {
             idleTaskLimitTick = 0;
         }

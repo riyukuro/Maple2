@@ -20,6 +20,9 @@ public partial class MovementState {
     private float walkTargetDistance;
     // The actor a ToTarget walk follows: walkTargetPosition is where it stood when the path was last taken.
     private IActor? walkTarget;
+    // Where the followed target stood when a new path to it last failed (off the navmesh): no new try until it moves
+    // WalkTargetRepath from there.
+    private Vector3? walkTargetMissed;
     private WalkType walkType = WalkType.None;
     private (Vector3 start, Vector3 end) walkSegment;
     private bool walkSegmentSet;
@@ -112,6 +115,9 @@ public partial class MovementState {
         if (moved < (pathEnded ? 1 : WalkTargetRepath * WalkTargetRepath)) {
             return;
         }
+        if (!pathEnded && walkTargetMissed is { } missed && (targetPosition - missed).LengthSquared() < WalkTargetRepath * WalkTargetRepath) {
+            return;
+        }
 
         float reach = walkTargetDistance + 10;
         if ((targetPosition - actor.Position).LengthSquared() <= reach * reach) {
@@ -121,6 +127,9 @@ public partial class MovementState {
         actor.Navigation.UpdatePosition();
         if (actor.Navigation.PathTo(targetPosition)) {
             walkTargetPosition = targetPosition;
+            walkTargetMissed = null;
+        } else {
+            walkTargetMissed = targetPosition;
         }
     }
 

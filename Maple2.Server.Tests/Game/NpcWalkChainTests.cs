@@ -118,6 +118,23 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(FieldNpc.StandMs(new Dictionary<string, AnimationSequenceMetadata>(), ""), Is.EqualTo(1000));
     }
 
+    // The idle plays at the model's AniSpeed, so one loop lasts Time / AniSpeed; a sequence with no time (0, or not a
+    // number) and an AniSpeed of 0 never give a stand of 0 ms or less.
+    [Test]
+    public void StandMs_ModelAniSpeed_AndBadTimes() {
+        var animations = new Dictionary<string, AnimationSequenceMetadata> {
+            ["Idle_A"] = new("Idle_A", 7, 1f, []),
+            ["Idle_Z"] = new("Idle_Z", 3, 0f, []),
+            ["Idle_N"] = new("Idle_N", 4, float.NaN, []),
+        };
+
+        Assert.That(FieldNpc.StandMs(animations, "", 2f), Is.EqualTo(700));
+        Assert.That(FieldNpc.StandMs(animations, "", 0.5f), Is.EqualTo(2200));
+        Assert.That(FieldNpc.StandMs(animations, "", 0f), Is.EqualTo(1200));
+        Assert.That(FieldNpc.StandMs(animations, "Idle_Z"), Is.EqualTo(1000));
+        Assert.That(FieldNpc.StandMs(animations, "Idle_N"), Is.EqualTo(1000));
+    }
+
     // A mob tracing a target that walks away runs after it without a stop until the target is within the trace's till.
     [Test]
     public void Chase_MovingTarget_RunsOnWithoutStops() {
@@ -201,6 +218,30 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(headings, Is.GreaterThanOrEqualTo(3), "the npc walked around several corners");
         Assert.That(Stands(sent.Select(block => block.Velocity).ToList()), Is.Empty, "no stop block at a corner");
         Assert.That(Stands(velocities), Has.All.LessThanOrEqualTo(3 * Step), "the next leg starts within a few updates");
+    }
+
+    // A loop of one waypoint (or of waypoints on one spot): once the npc is there each leg ends on the update it starts,
+    // so a corner hold renewed by every leg would keep the stop from the client for good, and the client would move the
+    // npc on by the last block's velocity. The hold is taken once per stop: the stop block goes out after one period.
+    [Test]
+    public void Patrol_LegsEndingOnTheSpot_StopStillGoesOut() {
+        CasterMetadata = AiStateTests.Npc(CasterId) with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_Test", false, 1, true, [
+            new MS2WayPoint("w1", true, new Vector3(1300, 0, 0), Vector3.Zero, "", "", 0, false),
+        ]));
+
+        var sent = new List<(int Step, Vector3 Velocity)>();
+        List<Vector3> velocities = Run(20_000, sent: sent);
+        int lastMove = velocities.FindLastIndex(velocity => velocity.LengthSquared() > 1);
+
+        Assert.That(lastMove, Is.GreaterThanOrEqualTo(0).And.LessThan(velocities.Count - 1000 / Step), "the npc walked to the waypoint and stopped there");
+        Assert.That(sent.Any(block => block.Step > lastMove && block.Velocity.LengthSquared() <= 1), Is.True, "a stop block went out after the walk");
+        Assert.That(sent[^1].Velocity.LengthSquared(), Is.LessThanOrEqualTo(1), "the last block has the npc standing");
     }
 
     // A waypoint with an arrive animation still stands for it.
