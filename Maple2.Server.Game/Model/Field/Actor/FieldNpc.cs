@@ -342,6 +342,31 @@ public class FieldNpc : Actor<Npc> {
     private bool hasBeenBattling;
     private NpcTask? idleTask;
     private long idleTaskLimitTick;
+    // The sequence an idle standby of the routines plays ("" = Idle_A): one loop of it is how long the npc stands.
+    private string idleStandSequence = "";
+
+    // An idle routine lasts one loop of its sequence and the next routine is rolled 200 ms after it ends. KMS2 02000117,
+    // stands after a walk (the stop block to the next walk block, still blocks every 0.4 s): the minipig 21000014
+    // (Idle_A 1.0 s) stands 1.2, 2.4, 3.6 or 4.8 s (799, 424, 189, 100 of 1,763: one loop, then Idle_A or Walk_A at
+    // 50/50 each), the wolf 21000062 (Idle_A 1.47 s) and the bear 21000237 (Idle_A 1.33 s) 1.6 or 2.0, 3.2 or 3.6, 4.8
+    // or 5.2 s. Before, every standby lasted 1 s whatever its sequence.
+    private const long RoutineRollDelayMs = 200;
+    private const long StandFallbackMs = 1000;
+
+    // How long an idle routine standing with the given sequence lasts: one loop of the model's sequence, plus the roll.
+    internal static long StandMs(IReadOnlyDictionary<string, AnimationSequenceMetadata> animations, string sequence) {
+        if (!animations.TryGetValue(sequence == "" ? "Idle_A" : sequence, out AnimationSequenceMetadata? metadata) || metadata.Time <= 0) {
+            return StandFallbackMs;
+        }
+        return (long) (metadata.Time * 1000) + RoutineRollDelayMs;
+    }
+
+    // An idle standby of the routines, standing for one loop of the sequence from the update it is rolled on.
+    private NpcTask Stand(long tickCount, string sequence = "") {
+        idleStandSequence = sequence;
+        idleTaskLimitTick = tickCount + StandMs(Value.Animations, sequence);
+        return MovementState.TryStandby(null, true, sequence);
+    }
 
     // Written on the field thread (AI nodes, triggers) and read from a session thread by the GM NPC control
     // window, so it is a store that is safe to read while it changes.
@@ -550,7 +575,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         if (idleTask is MovementState.NpcStandbyTask && idleTaskLimitTick == 0) {
-            idleTaskLimitTick = tickCount + 1000;
+            idleTaskLimitTick = tickCount + StandMs(Value.Animations, idleStandSequence);
         } else if (idleTask is not MovementState.NpcStandbyTask && idleTaskLimitTick != 0) {
             idleTaskLimitTick = 0;
         }
@@ -627,7 +652,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         if (Patrol?.WayPoints.Count > 0 && Navigation is not null) {
-            return NextWaypoint();
+            return NextWaypoint(tickCount);
         }
 
         // A one-way patrol's end plays its arrive animation as every other waypoint does (584 KR one-way patrols
@@ -646,17 +671,17 @@ public class FieldNpc : Actor<Npc> {
         // followed by a walk within 0.2 s). Before, a roll of Walk_ again started the next walk on the next tick, and
         // the client played the stop and the start (CNpc::ApplySyncBlock): the mob broke off and set out again.
         if (idleTask is MovementState.NpcMoveToTask { IsDone: true }) {
-            return MovementState.TryStandby(null, true);
+            return Stand(tickCount);
         }
 
         string? routineName = defaultRoutines.Count == 0 ? null : defaultRoutines.Get();
         if (routineName is null || !Value.Animations.TryGetValue(routineName, out AnimationSequenceMetadata? sequence)) {
-            return MovementState.TryStandby(null, true);
+            return Stand(tickCount);
         }
 
         switch (routineName) {
             case not null when routineName.Contains("Idle_"):
-                return MovementState.TryStandby(null, true, sequence.Name);
+                return Stand(tickCount, sequence.Name);
             case not null when routineName.Contains("Bore_"):
                 return MovementState.TryEmote(sequence.Name, true);
             case not null when routineName.StartsWith("Walk_"):
@@ -671,7 +696,7 @@ public class FieldNpc : Actor<Npc> {
 
         Logger.Warning("Unhandled routine: {Routine} for npc {NpcId}", routineName, Value.Metadata.Id);
 
-        return MovementState.TryStandby(null, true);
+        return Stand(tickCount);
     }
 
     // One leg of the patrol: flown in a straight line (an air waypoint, or ground the navmesh does not reach) or walked
@@ -699,7 +724,7 @@ public class FieldNpc : Actor<Npc> {
             : MovementState.TryMoveTo(position, false, sequence, speed, baseSpeed: baseSpeed);
     }
 
-    private NpcTask? NextWaypoint() {
+    private NpcTask? NextWaypoint(long tickCount) {
         MS2WayPoint currentWaypoint = Patrol!.WayPoints[currentWaypointIndex];
         MS2WayPoint? waypointBefore = null;
         if (Patrol.IsLoop) {
@@ -762,7 +787,7 @@ public class FieldNpc : Actor<Npc> {
 
         if ((approachTask?.Status ?? NpcTaskStatus.Cancelled) == NpcTaskStatus.Cancelled) {
             Logger.Warning("Failed to path to waypoint id({Id}) coord {Coord} for npc {NpcName} - {NpcId} in patrol {PatrolId}", currentWaypoint.Id, currentWaypoint.Position, Value.Metadata.Name, Value.Metadata.Id, Patrol.Uuid);
-            return MovementState.TryStandby(null, true);
+            return Stand(tickCount);
         }
 
         return approachTask;

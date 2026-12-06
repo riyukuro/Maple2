@@ -86,6 +86,38 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(stands, Has.All.GreaterThanOrEqualTo(1000), "the npc stands a second after each walk");
     }
 
+    // A stand lasts whole loops of the idle sequence, each followed by the 200 ms roll of the next routine: here Idle_A
+    // lasts 5 s (the rig's sequences), so the npc stands 5.2 s, 10.4 s, ... after a walk.
+    [Test]
+    public void Wander_StandsWholeIdleLoops() {
+        CasterMetadata = AiStateTests.Npc(CasterId) with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 5000), new NpcAction("Walk_A", 5000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+
+        List<long> stands = Stands(Run(120_000));
+
+        Assert.That(stands, Is.Not.Empty, "the npc walked more than once");
+        // Within a few field updates: the walk's end, the roll and the next walk's start each take an update.
+        Assert.That(stands.Select(stand => (stand + 2 * Step) % 5200), Has.All.LessThanOrEqualTo(10 * Step), "each stand is whole loops of 5.2 s");
+    }
+
+    // KMS2 02000117 models: the minipig's Idle_A (1.0 s) stands 1.2 s a loop, the wolf's (1.466667 s) 1.666 s; a model
+    // without the sequence stands 1 s.
+    [Test]
+    public void StandMs_IsOneLoopOfTheSequenceAndTheRoll() {
+        var animations = new Dictionary<string, AnimationSequenceMetadata> {
+            ["Idle_A"] = new("Idle_A", 7, 1f, []),
+            ["Idle_B"] = new("Idle_B", 2, 1.466667f, []),
+        };
+
+        Assert.That(FieldNpc.StandMs(animations, ""), Is.EqualTo(1200));
+        Assert.That(FieldNpc.StandMs(animations, "Idle_B"), Is.EqualTo(1666));
+        Assert.That(FieldNpc.StandMs(new Dictionary<string, AnimationSequenceMetadata>(), ""), Is.EqualTo(1000));
+    }
+
     // A mob tracing a target that walks away runs after it without a stop until the target is within the trace's till.
     [Test]
     public void Chase_MovingTarget_RunsOnWithoutStops() {
