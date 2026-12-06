@@ -44,6 +44,12 @@ public class MapleopolyStartTests {
         Assert.That(MapleopolyStartRules.Kept(EndedRows()).Keys, Is.EquivalentTo(new[] { OldBoard, RoundsBoard }));
     }
 
+    // A board the ingest replayed is in the events under its own id, so it is not kept for the start.
+    [Test]
+    public void Rules_LeaveOutTheRunningBoards() {
+        Assert.That(MapleopolyStartRules.Kept(EndedRows(), id => id == RoundsBoard).Keys, Is.EquivalentTo(new[] { OldBoard }));
+    }
+
     [Test]
     public void Rules_PickTheNamedBoardOrTheLastWithRounds() {
         Dictionary<int, GameEventMetadata> boards = MapleopolyStartRules.Kept(EndedRows());

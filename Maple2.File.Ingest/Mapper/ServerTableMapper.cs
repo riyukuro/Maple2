@@ -1544,7 +1544,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                               + $"({seasons[0].StartTime:yyyy-MM-dd HH:mm} to {seasons[^1].EndTime:yyyy-MM-dd HH:mm})");
         }
         // The ended Mapleopoly boards stay apart for the GM start: no KR board runs.
-        return new GameEventTable(results) { EndedBoards = MapleopolyStartRules.Kept(ended) };
+        return new GameEventTable(results) { EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey) };
     }
 
     // A DailyLoginReward row: value1 the mail content id (empty on a few rows: a mail without a text), value2 the

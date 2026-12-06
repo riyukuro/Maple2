@@ -9,9 +9,11 @@ namespace Maple2.Model.Validators;
 // the command runs one of them on the GM's channel from now on, for its original length and with its own days and
 // hours.
 public static class MapleopolyStartRules {
-    // The ended rows kept for the start: the boards whose data was read.
-    public static Dictionary<int, GameEventMetadata> Kept(IEnumerable<GameEventMetadata> ended) =>
-        ended.Where(gameEvent => gameEvent.Type == GameEventType.BlueMarble && gameEvent.Data is BlueMarble)
+    // The ended rows kept for the start: the boards whose data was read, less those the ingest put back into the
+    // events under the same id (a replay): the start's RemoveEvent of that id would end the running one.
+    public static Dictionary<int, GameEventMetadata> Kept(IEnumerable<GameEventMetadata> ended, Func<int, bool>? running = null) =>
+        ended.Where(gameEvent => gameEvent.Type == GameEventType.BlueMarble && gameEvent.Data is BlueMarble
+                                 && running?.Invoke(gameEvent.Id) != true)
             .ToDictionary(gameEvent => gameEvent.Id);
 
     // The board to start: the given id (0: the one that ended last among those with rounds, the only ones with lap
