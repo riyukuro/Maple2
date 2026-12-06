@@ -47,6 +47,11 @@ public class PvpZoneCommand : GameCommand {
             message = "Not in a field.";
             return false;
         }
+        // Starting a zone replaces the field's zone: a running one (the map script's, or an earlier start) is left alone.
+        if (field.PvpZone is { Ended: false } running) {
+            message = $"The PvP zone of box {running.BoxId} is still running.";
+            return false;
+        }
         (FieldTrigger Trigger, SetPvpZone Action)? found = field.EnumerateTrigger()
             .Select(trigger => (Trigger: trigger, Action: trigger.PvpZoneAction(3, 4)))
             .Where(entry => entry.Action != null)

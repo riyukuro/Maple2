@@ -39,14 +39,6 @@ public class FieldWarLookup {
         this.serverTableMetadata = serverTableMetadata;
     }
 
-    public bool IsOpen {
-        get {
-            lock (mutex) {
-                return open != null;
-            }
-        }
-    }
-
     // The open war, for the announce at a field enter; null for a character that joined it.
     public FieldWarInfo? Get(long characterId) {
         lock (mutex) {
@@ -63,9 +55,33 @@ public class FieldWarLookup {
     public long Open(FieldWarMetadata war, DateTimeOffset closeTime) {
         long uid;
         lock (mutex) {
-            uid = lastUid = FieldWarRules.AnnounceId(closeTime, lastUid);
-            open = new OpenWar(uid, war, channelClients.FirstChannel());
+            uid = OpenLocked(war, closeTime);
         }
+        Announce(war, uid);
+        return uid;
+    }
+
+    // Opens the war as Open does when no war is open; null (nothing opened) while one is. The check and the opening are
+    // one step, so two starts at once open one war.
+    public long? TryOpen(FieldWarMetadata war, DateTimeOffset closeTime) {
+        long uid;
+        lock (mutex) {
+            if (open != null) {
+                return null;
+            }
+            uid = OpenLocked(war, closeTime);
+        }
+        Announce(war, uid);
+        return uid;
+    }
+
+    private long OpenLocked(FieldWarMetadata war, DateTimeOffset closeTime) {
+        long uid = lastUid = FieldWarRules.AnnounceId(closeTime, lastUid);
+        open = new OpenWar(uid, war, channelClients.FirstChannel());
+        return uid;
+    }
+
+    private void Announce(FieldWarMetadata war, long uid) {
         foreach ((int channelId, ChannelClient client) in channelClients) {
             try {
                 client.TimeEvent(new TimeEventRequest {
@@ -78,7 +94,6 @@ public class FieldWarLookup {
                 logger.Error("Channel {Channel} did not take the field war announce: {Message}", channelId, ex.Message);
             }
         }
-        return uid;
     }
 
     public void Close(long uid) {

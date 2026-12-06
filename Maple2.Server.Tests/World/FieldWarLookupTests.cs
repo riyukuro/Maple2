@@ -83,6 +83,20 @@ public class FieldWarLookupTests {
         Assert.That(lookup.Get(11)?.EventId, Is.EqualTo(uid));
     }
 
+    // The debug command's opening: refused while a war is open, the open war kept; allowed again once it closed.
+    [Test]
+    public void TryOpen_WhileAWarIsOpen_OpensNothing() {
+        (FieldWarLookup lookup, _) = Lookup();
+        long? first = lookup.TryOpen(new FieldWarMetadata(1, 1, 100, MapId, 0, 0), CloseTime);
+        Assert.That(first, Is.Not.Null);
+
+        Assert.That(lookup.TryOpen(new FieldWarMetadata(2, 1, 100, MapId, 0, 0), CloseTime), Is.Null);
+        Assert.That(lookup.Get(10)?.EventId, Is.EqualTo(first));
+        Assert.That(lookup.Get(10)?.FieldWarId, Is.EqualTo(1));
+        lookup.Close(first!.Value);
+        Assert.That(lookup.TryOpen(new FieldWarMetadata(2, 1, 100, MapId, 0, 0), CloseTime), Is.Not.Null);
+    }
+
     // A new war (a new uid) takes every character again.
     [Test]
     public void NextWar_TakesTheCharacterAgain() {

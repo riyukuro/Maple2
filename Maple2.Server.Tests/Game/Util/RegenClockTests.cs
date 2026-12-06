@@ -140,34 +140,67 @@ public class RegenClockTests {
         // KMS2 ticks spirit at full spirit too (a 100/100 stat every interval), so a cost made at full spirit is refilled
         // at the next tick of the running grid. An Archer (userStat sp_rgp 7, sp_inv 500) paying Rapid Shot's 7 at
         // full spirit was refilled on the next field update, before any frame showed the drop.
-        const int spInterval = 500;
-        (FieldPlayer player, RegenClock clock) = PlayerAt(60_010);
+        (FieldPlayer player, RegenClock clock, StatsManager stats) = SpiritPlayerAt(60_010);
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3000, SpInterval), Is.True); // the last refill; full since
+        stats.Values[BasicAttribute.Spirit].Add(-7);                                   // the cost, as ConsumeSp pays it
+        player.CheckRegen();
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_025, SpInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_499, SpInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_500, SpInterval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_999, SpInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 61_000, SpInterval), Is.True);
+    }
+
+    [Test]
+    public void SpiritCostOneToTwoIntervalsAfterTheFillingTick_WaitsForTheNextGridTick() {
+        // Filled by the 3.0 s tick, the 3.5 s tick passed at full spirit, a cost at 3.7 s (a skill cast every 0.7 s):
+        // the first refill is the 4.0 s tick, not the next field update.
+        (FieldPlayer player, RegenClock clock, StatsManager stats) = SpiritPlayerAt(3_700);
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3000, SpInterval), Is.True);
+        stats.Values[BasicAttribute.Spirit].Add(-7);
+        player.CheckRegen();
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3_725, SpInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3_999, SpInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 4_000, SpInterval), Is.True);
+    }
+
+    private const int SpInterval = 500;
+
+    // An Archer at full spirit (100, sp_rgp 7, sp_inv 500) on a field at fieldTick, with no stat regenerating.
+    private static (FieldPlayer, RegenClock, StatsManager) SpiritPlayerAt(long fieldTick) {
+        (FieldPlayer player, RegenClock clock) = PlayerAt(fieldTick);
         var stats = (StatsManager) RuntimeHelpers.GetUninitializedObject(typeof(StatsManager));
         typeof(StatsManager).GetProperty(nameof(StatsManager.Values))!.SetValue(stats, new Stats(new Dictionary<BasicAttribute, long> {
-            { BasicAttribute.Spirit, 100 }, { BasicAttribute.SpRegen, 7 }, { BasicAttribute.SpRegenInterval, spInterval },
+            { BasicAttribute.Spirit, 100 }, { BasicAttribute.SpRegen, 7 }, { BasicAttribute.SpRegenInterval, SpInterval },
         }, JobCode.Archer));
         typeof(GameSession).GetProperty(nameof(GameSession.Stats))!.SetValue(player.Session, stats);
         typeof(FieldPlayer).GetField("regenStats", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(player, new Dictionary<BasicAttribute, Tuple<BasicAttribute, BasicAttribute>>());
-
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3000, spInterval), Is.True); // the last refill; full since
-        stats.Values[BasicAttribute.Spirit].Add(-7);                                   // the cost, as ConsumeSp pays it
-        player.CheckRegen();
-
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_025, spInterval), Is.False);
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_499, spInterval), Is.False);
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_500, spInterval), Is.True);
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_999, spInterval), Is.False);
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 61_000, spInterval), Is.True);
+        return (player, clock, stats);
     }
 
     [Test]
-    public void Resume_LeavesARunningClockAlone() {
-        // Ticked at 10 s, the 10.5 s tick not yet taken at 10.51 s: Resume keeps it due.
+    public void Resume_WithinOneIntervalKeepsTheNextTick() {
+        // Ticked at 10 s (spirit full), dropped at 10.3 s: the next tick stays 10.5 s.
+        var clock = new RegenClock();
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_000, 500), Is.True);
+        clock.Resume(BasicAttribute.Spirit, 10_300, 500);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_499, 500), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_500, 500), Is.True);
+    }
+
+    [Test]
+    public void Resume_ATickThatPassedAtFullIsNotOwed() {
+        // Ticked at 10 s (spirit full), the 10.5 s tick passed at full, dropped at 10.51 s: the next tick is 11 s.
         var clock = new RegenClock();
         Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_000, 500), Is.True);
         clock.Resume(BasicAttribute.Spirit, 10_510, 500);
-        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_510, 500), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_510, 500), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 11_000, 500), Is.True);
     }
 
     [Test]

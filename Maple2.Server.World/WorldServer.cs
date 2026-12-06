@@ -417,10 +417,9 @@ public class WorldServer : ILoginGate {
             || FieldWarRules.LifeTime(war, (table.FieldWarEvent ?? new Dictionary<int, FieldWarEventMetadata>()).Values) is not { } lifeTime) {
             return TimeEventRules.StartError.Unknown;
         }
-        if (fieldWarLookup.IsOpen) {
+        if (fieldWarLookup.TryOpen(war, new DateTimeOffset(DateTime.Now + lifeTime)) is not { } uid) {
             return TimeEventRules.StartError.Alive;
         }
-        long uid = fieldWarLookup.Open(war, new DateTimeOffset(DateTime.Now + lifeTime));
         logger.Information("Field war {FieldWarId} (map {MapId}) opened by command for {LifeTime}", war.Id, war.MapId, lifeTime);
         scheduler.Schedule(() => fieldWarLookup.Close(uid), lifeTime);
         return TimeEventRules.StartError.None;

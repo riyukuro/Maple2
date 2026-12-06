@@ -8,7 +8,7 @@ namespace Maple2.Server.Game.Util;
 /// A tick is due once its interval (at least <see cref="Constant.MinStatIntervalTick"/>) has passed since the last
 /// tick. The ticks stay on the interval grid: a tick seen late by the field update does not move the next one, so
 /// the period is the interval itself and not the interval plus one field update. After a pause of two intervals or
-/// more (the stat was full) the grid starts again at the tick that is taken.
+/// more (the stat was full) the grid starts again at the tick that is taken; spirit keeps its grid (see below).
 /// A hit restarts the wait: the next tick comes a wait tick plus one interval after the hit. For health
 /// (RecoveryHPWaitTick 1000) that is +10 every 3.0 s, the first tick 4.0 s after any hit, and none while the player is
 /// hit at least every 4 s. A stamina use has no wait tick: the first refill comes one interval after the use.
@@ -26,15 +26,16 @@ public sealed class RegenClock {
     }
 
     /// <summary>
-    /// The stat drops below full again at <paramref name="tick"/> after a pause of two intervals or more: move its
-    /// last tick to the latest grid tick at or before <paramref name="tick"/>, so the next tick is the next one of a
-    /// grid that kept running while the stat was full. A running clock (a shorter pause) is left as it is, so a due
-    /// tick is still taken. A stat that never ticked runs on the grid from 0.
+    /// The stat drops below full again at <paramref name="tick"/> (it was full, so no tick was taken since the last
+    /// one): move its last tick to the latest grid tick at or before <paramref name="tick"/>, so the next tick is the
+    /// next one of a grid that kept running while the stat was full. Grid ticks that passed while it was full are not
+    /// owed: they refilled nothing. A drop within one interval of the last tick keeps it. A stat that never ticked runs
+    /// on the grid from 0.
     /// </summary>
     public void Resume(BasicAttribute attribute, long tick, long interval) {
         lastTick.TryGetValue(attribute, out long last);
         long period = Math.Max(interval, Constant.MinStatIntervalTick);
-        if (tick - last < 2 * period) {
+        if (tick - last < period) {
             return;
         }
         lastTick[attribute] = last + (tick - last) / period * period;

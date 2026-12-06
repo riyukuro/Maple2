@@ -308,4 +308,17 @@ public class GuildPvpZoneFieldTests {
         Assert.That(Ops(tests[0]), Does.Contain(SendOp.Pvp));
         Assert.That(((GuildPvpZoneField) field.PvpZone).SetGuilds(GuildA, GuildB), Is.False);
     }
+
+    // A second start while the zone runs: refused, the running zone stays (starting a zone replaces the field's zone).
+    [Test]
+    public void GmCommand_WhileAZoneRuns_KeepsIt() {
+        TestGameSession[] tests = Start(out FieldManager field, zone: false);
+        Triggers(field, new Trigger([new Trigger.State("PvP", null, new Trigger.State.OnEnter(new LinkedList<IAction>([new Trigger.SetPvpZone(101, 30, 120, 90001002, 4, Boxes)]), null), null)]));
+        Assert.That(PvpZoneCommand.Start(tests[0].Session, GuildB, out string message), Is.True, message);
+        IPvpZoneField running = field.PvpZone!;
+
+        Assert.That(PvpZoneCommand.Start(tests[0].Session, GuildB, out message), Is.False);
+        Assert.That(message, Does.Contain("still running"));
+        Assert.That(field.PvpZone, Is.SameAs(running));
+    }
 }
