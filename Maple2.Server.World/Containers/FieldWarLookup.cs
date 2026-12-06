@@ -39,6 +39,14 @@ public class FieldWarLookup {
         this.serverTableMetadata = serverTableMetadata;
     }
 
+    public bool IsOpen {
+        get {
+            lock (mutex) {
+                return open != null;
+            }
+        }
+    }
+
     // The open war, for the announce at a field enter; null for a character that joined it.
     public FieldWarInfo? Get(long characterId) {
         lock (mutex) {

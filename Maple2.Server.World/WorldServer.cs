@@ -409,6 +409,23 @@ public class WorldServer : ILoginGate {
         scheduler.Schedule(() => FieldWar(data, nextRunTime), nextRunTime - DateTime.Now);
     }
 
+    // The debug command's opening of a war now, out of its schedule: it runs for its group's event lifeTime and closes
+    // as a scheduled run does. Answers a TimeEventRules.StartError (Alive: a war is open).
+    public int StartFieldWarNow(int fieldWarId) {
+        TimeEventTable table = serverTableMetadata.TimeEventTable;
+        if (table.FieldWar == null || !table.FieldWar.TryGetValue(fieldWarId, out FieldWarMetadata? war)
+            || FieldWarRules.LifeTime(war, (table.FieldWarEvent ?? new Dictionary<int, FieldWarEventMetadata>()).Values) is not { } lifeTime) {
+            return TimeEventRules.StartError.Unknown;
+        }
+        if (fieldWarLookup.IsOpen) {
+            return TimeEventRules.StartError.Alive;
+        }
+        long uid = fieldWarLookup.Open(war, new DateTimeOffset(DateTime.Now + lifeTime));
+        logger.Information("Field war {FieldWarId} (map {MapId}) opened by command for {LifeTime}", war.Id, war.MapId, lifeTime);
+        scheduler.Schedule(() => fieldWarLookup.Close(uid), lifeTime);
+        return TimeEventRules.StartError.None;
+    }
+
     private void GlobalPortal(GlobalPortalMetadata data, DateTime startTime) {
         // check probability
         bool run = TimeEventRules.Runs(data.Probability, Random.Shared.Next(100));

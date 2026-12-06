@@ -892,6 +892,12 @@ message TimeEventRequest {
     int32 metadata_id = 1;
   }
 
+  // A field war opened now the way a run of its group's time event opens it (announce to every channel, close after
+  // the event's lifetime); the debug command's path. The scheduled runs stay as they were.
+  message StartFieldWar {
+    int32 field_war_id = 1;
+  }
+
   oneof TimeEvent {
     JoinGlobalPortal join_global_portal = 1;
     GetGlobalPortal get_global_portal = 2;
@@ -901,6 +907,7 @@ message TimeEventRequest {
     GetFieldWar get_field_war = 6;
     WorldChampion world_champion = 7;
     StartWorldBoss start_world_boss = 8;
+    StartFieldWar start_field_war = 9;
   }
 }
 

@@ -929,11 +929,16 @@ public sealed class TestGameSession {
         public readonly List<DateTime?> TimeEventDeadlines = [];
         // The world boss starts the World was asked for.
         public readonly List<TimeEventRequest.Types.StartWorldBoss> WorldBossStarts = [];
+        // The field war starts the World was asked for.
+        public readonly List<TimeEventRequest.Types.StartFieldWar> FieldWarStarts = [];
 
         public override TimeEventResponse TimeEvent(TimeEventRequest request, CallOptions options) {
             TimeEventDeadlines.Add(options.Deadline);
             if (request.StartWorldBoss != null) {
                 WorldBossStarts.Add(request.StartWorldBoss);
+            }
+            if (request.StartFieldWar != null) {
+                FieldWarStarts.Add(request.StartFieldWar);
             }
             if (TimeEventFailure != null) {
                 throw TimeEventFailure;

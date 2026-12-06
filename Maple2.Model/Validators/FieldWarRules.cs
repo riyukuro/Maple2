@@ -36,6 +36,13 @@ public static class FieldWarRules {
         return null;
     }
 
+    // The lifetime of a war opened out of its schedule: the lifeTime of the lowest time event row of its group, null
+    // when no row runs the group (or gives it no lifetime).
+    public static TimeSpan? LifeTime(FieldWarMetadata war, IEnumerable<FieldWarEventMetadata> events) {
+        FieldWarEventMetadata? row = events.Where(e => e.GroupId == war.GroupId && e.LifeTime > TimeSpan.Zero).MinBy(e => e.Id);
+        return row?.LifeTime;
+    }
+
     public static int TotalWeight(IEnumerable<FieldWarMetadata> wars, int groupId) {
         return Group(wars, groupId).Sum(war => war.PickWeight);
     }
