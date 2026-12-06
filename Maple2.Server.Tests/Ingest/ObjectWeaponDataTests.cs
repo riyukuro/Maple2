@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Maple2.Model.Validators;
 
@@ -25,6 +26,34 @@ public class ObjectWeaponDataTests {
 
         rows = maps!.SelectMany(map => map.Value.Weapons.Select(cube => new Row(map.Key, cube.ActiveDistance, cube.RespawnTick, cube.SpawnNpcId,
             cube.SpawnNpcCount, cube.SpawnNpcRate, cube.SpawnNpcLifeTick))).ToArray();
+    }
+
+    // The client offers every visible weapon cube to pick up, whatever entity class it is (an MS2TriggerCube too, such
+    // as the bombs of the Henesys Outpost defence, map 52000120), and sends its cell (RequestCube 0x11). The server
+    // answers "There are no objects to lift." for a cell its map has no weapon at (RequestCubeHandler.HandleLiftupObject),
+    // so every cube must come through the ingest and the map storage as an ObjectWeapon.
+    [Test]
+    public void EveryWeaponCube_IsKeptForTheServer() {
+        var maps = MapXBlockCensus.Maps()!;
+        var lost = new List<string>();
+        int cubes = 0;
+        var kinds = new Dictionary<string, (int Cubes, int Lost)>();
+        foreach ((string xblock, MapXBlockCensus.Map map) in maps) {
+            var kept = map.KeptWeapons.ToHashSet();
+            foreach (MapXBlockCensus.WeaponCube cube in map.Weapons) {
+                cubes++;
+                bool isKept = kept.Contains(cube.Position);
+                kinds[cube.Kind] = (kinds.GetValueOrDefault(cube.Kind).Cubes + 1, kinds.GetValueOrDefault(cube.Kind).Lost + (isKept ? 0 : 1));
+                if (!isKept) {
+                    lost.Add($"{xblock} {cube.Kind} {cube.Position}");
+                }
+            }
+        }
+        TestContext.Out.WriteLine($"{cubes} weapon cubes on {maps.Count(map => map.Value.Weapons.Count > 0)} xblocks, {lost.Count} not kept "
+            + $"on {lost.Select(line => line.Split(' ')[0]).Distinct().Count()} xblocks; by kind "
+            + string.Join(", ", kinds.OrderBy(kind => kind.Key).Select(kind => $"{kind.Key} {kind.Value.Cubes}/{kind.Value.Lost} lost")));
+        Assert.That(cubes, Is.GreaterThan(0));
+        Assert.That(lost, Is.Empty, string.Join("\n", lost.Take(20)));
     }
 
     // The server's lift reach (LiftupRules.InReach) takes each cube's own distance: every row has one.

@@ -10,6 +10,13 @@ namespace Maple2.Database.Storage;
 public class MapEntityStorage(MetadataContext context) : MetadataStorage<string, MapEntityMetadata>(context, CACHE_SIZE) {
     private const int CACHE_SIZE = 1500; // ~1.1k total Maps
 
+    // The weapon cube a map block holds: an object weapon prop, or a trigger cube that is one too.
+    public static ObjectWeapon? ObjectWeaponOf(MapBlock block) => block switch {
+        ObjectWeapon objectWeapon => objectWeapon,
+        Ms2TriggerCube { Weapon: { } weapon } => weapon,
+        _ => null,
+    };
+
     // A liftable target counts the cell the client finds for the box's position (FUN_1408a1430: each axis
     // (int) (p / 150), cut toward zero), the cell a drop is compared with (PutDownLiftableAction). Rounding to the
     // nearest cell, as Vector3 -> Vector3B does, moves a box at or past half a cell, or below zero, one cell away.
@@ -69,6 +76,9 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
             var triggers = new List<Ms2Trigger>();
             var patrols = new List<MS2PatrolData>();
             foreach (MapEntity entity in Context.MapEntity.Where(entity => entity.XBlock == xblock)) {
+                if (ObjectWeaponOf(entity.Block) is { } objectWeapon) {
+                    objectWeapons[objectWeapon.Position] = objectWeapon;
+                }
                 switch (entity.Block) {
                     case Breakable breakable:
                         breakables[entity.Guid] = breakable;
@@ -81,9 +91,6 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                         break;
                     case LiftableTargetBox liftableTargetBox:
                         liftableTargetBoxes[LiftableTargetCell(liftableTargetBox.Position)] = liftableTargetBox;
-                        break;
-                    case ObjectWeapon objectWeapon:
-                        objectWeapons[objectWeapon.Position] = objectWeapon;
                         break;
                     case Portal portal:
                         portals[portal.Id] = portal;

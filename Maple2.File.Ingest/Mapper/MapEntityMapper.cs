@@ -25,6 +25,28 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
         this.parser = parser;
     }
 
+    // For the data tests: every xblock is mapped and no server group spawns are read.
+    internal MapEntityMapper(XBlockParser parser) {
+        xBlocks = [];
+        groupSpawns = ServerGroupSpawn.Read((M2dReader?) null);
+        this.parser = parser;
+    }
+
+    // An object weapon cube (MapProperties.IsObjectWeapon): the item the player picks up, its respawn time, the reach
+    // and the npcs it may spawn. A trigger cube can be one too (the bombs of the Henesys Outpost defence, map
+    // 52000120): the client offers any visible cube of this kind to pick up, whatever entity class it has
+    // (CubeCellMap.TryPullableWeapon), so the trigger mapping keeps it as well.
+    public static ObjectWeapon? ObjectWeaponOf(IMS2PhysXProp physXProp) {
+        if (!physXProp.IsObjectWeapon) {
+            return null;
+        }
+        int[] itemIds = physXProp.ObjectWeaponItemCode.Split(',').Select(int.Parse).ToArray();
+        return physXProp.ObjectWeaponSpawnNpcCode == 0
+            ? new ObjectWeapon(itemIds, (int) physXProp.ObjectWeaponRespawnTick, physXProp.ObjectWeaponActiveDistance, physXProp.Position, physXProp.Rotation)
+            : new ObjectWeapon(itemIds, (int) physXProp.ObjectWeaponRespawnTick, physXProp.ObjectWeaponActiveDistance, physXProp.Position, physXProp.Rotation,
+                (int) physXProp.ObjectWeaponSpawnNpcCode, (int) physXProp.ObjectWeaponSpawnNpcCount, physXProp.ObjectWeaponSpawnNpcRate, (int) physXProp.ObjectWeaponSpawnNpcLifeTick);
+    }
+
     // An xblock index=value property as int pairs; entries that are not numbers are skipped.
     private static IEnumerable<(int Key, int Value)> IntPairs<TKey, TValue>(IEnumerable<KeyValuePair<TKey, TValue>>? entries) {
         foreach ((TKey key, TValue value) in entries ?? []) {
@@ -47,7 +69,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
     // MS2RegionSpawn.SpawnRadius: a circle the marker spawns in; 0 (the flat's default) is none.
     public static float RegionRadiusOf(IMS2RegionSpawnBase spawn) => spawn is IMS2RegionSpawn region ? region.SpawnRadius : 0;
 
-    private IEnumerable<MapEntity> ParseMap(string xblock, IEnumerable<IMapEntity> entities) {
+    internal IEnumerable<MapEntity> ParseMap(string xblock, IEnumerable<IMapEntity> entities) {
         IMS2Bounding? firstBounding = null;
         IMS2Bounding? secondBounding = null;
 
@@ -230,17 +252,10 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                 case IMS2MapProperties mapProperties:
                     switch (mapProperties) {
                         case IMS2PhysXProp physXProp:
-                            if (mapProperties.IsObjectWeapon) {
-                                int[] itemIds = physXProp.ObjectWeaponItemCode.Split(',').Select(int.Parse).ToArray();
-                                if (physXProp.ObjectWeaponSpawnNpcCode == 0) {
-                                    yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
-                                        Block = new ObjectWeapon(itemIds, (int) physXProp.ObjectWeaponRespawnTick, physXProp.ObjectWeaponActiveDistance, physXProp.Position, physXProp.Rotation),
-                                    };
-                                } else {
-                                    yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
-                                        Block = new ObjectWeapon(itemIds, (int) physXProp.ObjectWeaponRespawnTick, physXProp.ObjectWeaponActiveDistance, physXProp.Position, physXProp.Rotation, (int) physXProp.ObjectWeaponSpawnNpcCode, (int) physXProp.ObjectWeaponSpawnNpcCount, physXProp.ObjectWeaponSpawnNpcRate, (int) physXProp.ObjectWeaponSpawnNpcLifeTick),
-                                    };
-                                }
+                            if (ObjectWeaponOf(physXProp) is { } objectWeapon) {
+                                yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
+                                    Block = objectWeapon,
+                                };
                                 continue;
                             }
 
@@ -349,7 +364,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                 };
             case IMS2TriggerCube cube:
                 return new MapEntity(xblock, new Guid(trigger.EntityId), trigger.EntityName) {
-                    Block = new Ms2TriggerCube(cube.TriggerObjectID, cube.IsVisible),
+                    Block = new Ms2TriggerCube(cube.TriggerObjectID, cube.IsVisible, cube is IMS2PhysXProp prop ? ObjectWeaponOf(prop) : null),
                 };
             case IMS2TriggerEffect effect:
                 return new MapEntity(xblock, new Guid(trigger.EntityId), trigger.EntityName) {

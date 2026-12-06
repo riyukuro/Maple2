@@ -29,9 +29,11 @@ public record Ms2TriggerCamera(
     bool Visible)
 : Ms2Trigger(TriggerId, Visible);
 
+// Weapon: set when the cube is also an object weapon cube (MapProperties.IsObjectWeapon) that a player can pick up.
 public record Ms2TriggerCube(
     int TriggerId,
-    bool Visible)
+    bool Visible,
+    ObjectWeapon? Weapon = null)
 : Ms2Trigger(TriggerId, Visible);
 
 public record Ms2TriggerEffect(
