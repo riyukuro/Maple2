@@ -1805,7 +1805,11 @@ public partial class FieldManager {
     }
 
     // plot: the plot the cube is placed in, which owns a mannequin's items; without it no mannequin is set up.
-    public FieldFunctionInteract? AddFieldFunctionInteract(PlotCube cube, Plot? plot = null) {
+    // announce false: the cube's records (its FunctionCube state, a mannequin's items) wait for AnnounceFunctionCube,
+    // sent after the cube's place. The client reads a state record only for a cube it has (CFunctionCubeService::
+    // ReadCubeState, functioncubeobject.cpp:2603-2625), so a record sent before the place was dropped and a placed
+    // nest showed its growth only at the next field entry.
+    public FieldFunctionInteract? AddFieldFunctionInteract(PlotCube cube, Plot? plot = null, bool announce = true) {
         if (cube.Interact == null) {
             return null;
         }
@@ -1817,13 +1821,26 @@ public partial class FieldManager {
 
         fieldFunctionInteracts[cube.Interact.Id] = fieldInteract;
 
-        Broadcast(FunctionCubePacket.AddFunctionCube(cube.Interact));
+        if (announce) {
+            Broadcast(FunctionCubePacket.AddFunctionCube(cube.Interact));
+        }
 
         if (plot != null && FittingDollRules.Allowed(plot.MapId) && cube.Interact.Metadata.FittingDoll is { } dollData) {
-            AddFittingDoll(cube, plot, dollData);
+            AddFittingDoll(cube, plot, dollData, announce);
         }
 
         return fieldInteract;
+    }
+
+    // The records of a cube added with announce false, once the field's players have the cube.
+    public void AnnounceFunctionCube(PlotCube cube) {
+        if (cube.Interact == null || !fieldFunctionInteracts.ContainsKey(cube.Interact.Id)) {
+            return;
+        }
+        Broadcast(FunctionCubePacket.AddFunctionCube(cube.Interact));
+        if (cube.Interact.Metadata.FittingDoll is not null && fittingDolls.TryGetValue(cube.Id, out FieldFittingDoll? doll)) {
+            Broadcast(FittingDollPacket.Load(doll, doll.Items.Values));
+        }
     }
 
     public bool RemoveFieldFunctionInteract(string entityId) {
@@ -1843,7 +1860,7 @@ public partial class FieldManager {
     #region Fitting dolls
     private readonly ConcurrentDictionary<long, FieldFittingDoll> fittingDolls = new();
 
-    private void AddFittingDoll(PlotCube cube, Plot plot, FunctionCubeMetadata.FittingDollData data) {
+    private void AddFittingDoll(PlotCube cube, Plot plot, FunctionCubeMetadata.FittingDollData data, bool announce) {
         var doll = new FieldFittingDoll(NextLocalId(), cube, plot, data);
         using (GameStorage.Request db = GameStorage.Context()) {
             foreach (Item item in db.GetItemGroups(cube.Id, ItemGroup.FittingDoll).GetValueOrDefault(ItemGroup.FittingDoll) ?? []) {
@@ -1851,7 +1868,9 @@ public partial class FieldManager {
             }
         }
         fittingDolls[cube.Id] = doll;
-        Broadcast(FittingDollPacket.Load(doll, doll.Items.Values));
+        if (announce) {
+            Broadcast(FittingDollPacket.Load(doll, doll.Items.Values));
+        }
     }
 
     public FieldFittingDoll? GetFittingDoll(long cubeUid) => fittingDolls.GetValueOrDefault(cubeUid);

@@ -572,6 +572,7 @@ public class HousingManager {
             field.Broadcast(plotCube.Position.Z == 0
                 ? CubePacket.ReplaceCube(session.Player.ObjectId, plotCube)
                 : CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
+            field.AnnounceFunctionCube(plotCube);
             placed++;
         }
 
@@ -1139,8 +1140,10 @@ public class HousingManager {
             }
         }
 
+        // The cube's records follow the caller's place or replace (AnnounceFunctionCube): sent now, before it, the
+        // client dropped them (it has no cube of that id yet).
         if (functionCubeMetadata is not null) {
-            session.Field.AddFieldFunctionInteract(result, plot);
+            session.Field.AddFieldFunctionInteract(result, plot, announce: false);
         }
 
         if (outdoor && itemMetadata.Install.IndoorPortal) {
@@ -1737,6 +1740,7 @@ public class HousingManager {
             }
 
             session.Field.Broadcast(sendPacket);
+            session.Field.AnnounceFunctionCube(plotCube);
         }
 
         StoreCubePrices();

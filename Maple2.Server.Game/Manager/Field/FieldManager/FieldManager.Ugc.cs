@@ -233,6 +233,7 @@ public partial class FieldManager {
                     owner.ConditionUpdate(ConditionType.interior_point, counter: HousingManager.DecorationScore(plot));
                 }
                 session.Field!.Broadcast(CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
+                session.Field.AnnounceFunctionCube(plotCube);
 
                 if (plot.MapId is not Constant.DefaultHomeMapId) {
                     session.World.UpdateFieldPlot(new FieldPlotRequest {
