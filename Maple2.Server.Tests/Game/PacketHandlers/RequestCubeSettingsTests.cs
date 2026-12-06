@@ -183,12 +183,11 @@ public class RequestCubeSettingsTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
-    // Sub-types the server only reads: nothing is sent back.
+    // Sub-types the server only reads: nothing is sent back (30, the home summon, is answered: HomeSummonTests).
     [Test]
     public void ReadOnlySubTypes_Silent() {
         Send(13, writer => writer.WriteInt(1));
         Send(5, writer => { writer.WriteInt(1); writer.WriteInt(0); });
-        Send(30, writer => { writer.WriteUnicodeString("cube"); writer.WriteUnicodeString("name"); });
         Send(19, writer => writer.WriteInt(1));
 
         Assert.That(test.TakeSent(), Is.Empty);
