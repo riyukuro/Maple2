@@ -24,6 +24,16 @@ public partial class Trigger {
         }
     }
 
+    // The script's first set_pvp_zone of one of the types in any state (on enter, on exit or under a condition), or
+    // null: the zone the map's own script starts, with its boxes, times and effect.
+    public SetPvpZone? PvpZoneAction(params int[] types) {
+        return States.SelectMany(state => (state.Enter?.Actions ?? Enumerable.Empty<IAction>())
+                .Concat(state.Exit?.Actions ?? Enumerable.Empty<IAction>())
+                .Concat(ConditionActions(state.Conditions)))
+            .OfType<SetPvpZone>()
+            .FirstOrDefault(action => types.Contains(action.Type));
+    }
+
     // Whether any state opens a boss gauge (shadow_expedition_open_boss_gauge): on enter, on exit or under a condition.
     public bool OpensShadowGauge() {
         return States.Any(state => (state.Enter?.Actions ?? Enumerable.Empty<IAction>())

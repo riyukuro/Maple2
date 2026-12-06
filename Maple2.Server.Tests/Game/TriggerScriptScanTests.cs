@@ -65,4 +65,21 @@ public class TriggerScriptScanTests {
 
         Assert.That(trigger.OpensShadowGauge(), Is.False);
     }
+
+    // The pvp-zone GM command starts the map's own team (3) or guild (4) zone: the first set_pvp_zone of those types in
+    // any part of any state (65000003_bd starts it under a count_users condition, 64000001_gd on enter).
+    [Test]
+    public void PvpZoneAction_IsTheFirstOfTheAskedTypes() {
+        var free = new SetPvpZone(101, 5, 300, 90001002, 2, []);
+        var team = new SetPvpZone(104, 3, 600, 90001002, 3, [1, 2, 101, 102, 103]);
+        var trigger = new Trigger([
+            StateOf(enter: [free]),
+            StateOf(null, null, Group(new GroupAnyOne(), [], Group(new GroupAllOf(), [team]))),
+        ]);
+
+        Assert.That(trigger.PvpZoneAction(3, 4), Is.SameAs(team));
+        Assert.That(trigger.PvpZoneAction(2), Is.SameAs(free));
+        Assert.That(trigger.PvpZoneAction(4), Is.Null);
+        Assert.That(new Trigger([StateOf(enter: [new StartCombineSpawn([1], true)])]).PvpZoneAction(3, 4), Is.Null);
+    }
 }

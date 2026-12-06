@@ -122,6 +122,22 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
         return playersInBox(boxId).Where(player => !player.IsDead && TeamOf(player) == team).Select(player => player.Value.Character.Id).ToList();
     }
 
+    // A GM's test entry (pvp-zone start): a field without a match takes the given guilds before the fight picks them,
+    // so one player's guild can fight alone (guild B may be 0, a guild with nobody here; the zone's own rules then
+    // play its rounds). False with a match, once the guilds are set, after the end or for guild A 0.
+    public bool SetGuilds(long guildA, long guildB) {
+        lock (mutex) {
+            if (match != null || state.Ended || guildA == 0 || guildA == guildB || guilds[GuildPvpZoneState.TeamA] != 0) {
+                return false;
+            }
+            guilds[GuildPvpZoneState.TeamA] = guildA;
+            guilds[GuildPvpZoneState.TeamB] = guildB;
+            FillGuilds();
+            field.Broadcast(Teams());
+            return true;
+        }
+    }
+
     // A field without a match: the two guilds with the most players here (the more players guild A).
     private bool PickGuilds() {
         List<long> picked = playersInBox(0).Select(player => player.Session.Guild.Id).Where(id => id != 0)

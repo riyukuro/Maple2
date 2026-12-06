@@ -11,7 +11,10 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Trigger;
+using Maple2.Server.Game.Trigger.Helpers;
 using Maple2.Server.World.Service;
 using System.Threading;
 using System.Threading.Tasks;
@@ -222,5 +225,87 @@ public class GuildPvpZoneFieldTests {
         }
         field.Scheduler.InvokeAll();
         Assert.That(Ops(tests[0]), Does.Contain(SendOp.Pvp));
+    }
+
+    // One guild alone in the field: without a match the fight finds no two guilds and the zone ends at its start.
+    [Test]
+    public void OneGuildAlone_Ends() {
+        Start(out FieldManager field);
+        IPvpZoneField zone = field.PvpZone!;
+        foreach (int objectId in new[] { 2, 3, 4 }) {
+            field.Players.TryRemove(objectId, out _);
+        }
+        zone.Update(Environment.TickCount64 + 10);
+
+        Assert.That(zone.Ended, Is.True);
+    }
+
+    // The pvp-zone GM command's entry: the GM's guild against nobody, set before the fight picks; the team dialog goes
+    // out at once and the zone runs (no end at the start). Once set, with a match or for guild A 0 it is refused.
+    [Test]
+    public void GmEntry_OneGuildAgainstNobody_Runs() {
+        TestGameSession[] tests = Start(out FieldManager field);
+        var zone = (GuildPvpZoneField) field.PvpZone!;
+        foreach (int objectId in new[] { 2, 3, 4 }) {
+            field.Players.TryRemove(objectId, out _);
+        }
+        tests[0].TakeSent();
+
+        Assert.That(zone.SetGuilds(0, GuildB), Is.False);
+        Assert.That(zone.SetGuilds(GuildA, 0), Is.True);
+        Assert.That(Ops(tests[0]), Does.Contain(SendOp.Pvp));
+        Assert.That(zone.SetGuilds(GuildA, GuildB), Is.False);
+        zone.Update(Environment.TickCount64 + 10);
+
+        Assert.That(zone.Ended, Is.False);
+    }
+
+    [Test]
+    public void GmEntry_WithAMatch_IsRefused() {
+        var match = new GuildPvpFieldMatch(56, GuildA, GuildB, _ => null);
+        Start(out FieldManager field, match: match);
+        var zone = (GuildPvpZoneField) field.PvpZone!;
+
+        Assert.That(zone.SetGuilds(GuildA, 0), Is.False);
+    }
+
+    // The field's triggers: one script (64000001_gd's "PvP" state when guild is set) or none.
+    private static void Triggers(FieldManager field, Trigger? script) {
+        var triggers = new ConcurrentDictionary<string, FieldTrigger>();
+        if (script != null) {
+            var trigger = (FieldTrigger) RuntimeHelpers.GetUninitializedObject(typeof(FieldTrigger));
+            typeof(FieldEntity<TriggerModel>).GetField("<Field>k__BackingField", Any)!.SetValue(trigger, field);
+            typeof(FieldEntity<TriggerModel>).GetField("<Value>k__BackingField", Any)!.SetValue(trigger, new TriggerModel(9, "enter", Vector3.Zero, Vector3.Zero));
+            Set(trigger, typeof(FieldTrigger), "trigger", script);
+            Set(trigger, typeof(FieldTrigger), nameof(FieldTrigger.Context), new TriggerContext(trigger));
+            triggers["enter"] = trigger;
+        }
+        Set(field, typeof(FieldManager), "fieldTriggers", triggers);
+    }
+
+    // A map without a team or guild zone script: the command says so and starts nothing.
+    [Test]
+    public void GmCommand_WithoutAZoneScript_StartsNothing() {
+        TestGameSession[] tests = Start(out FieldManager field, zone: false);
+        Triggers(field, new Trigger([new Trigger.State("idle", null, new Trigger.State.OnEnter(new LinkedList<IAction>([new Trigger.SetPvpZone(101, 5, 300, 90001002, 2, [])]), null), null)]));
+
+        Assert.That(PvpZoneCommand.Start(tests[0].Session, 0, out string message), Is.False);
+        Assert.That(message, Does.Contain("no team or guild PvP zone script"));
+        Assert.That(field.PvpZone, Is.Null);
+    }
+
+    // The map's guild zone script: the command runs its set_pvp_zone (box 101 and its boxes) and the GM's guild is
+    // guild A against the given guild, before the fight picks; the team dialog goes out.
+    [Test]
+    public void GmCommand_StartsTheMapsGuildZoneWithTheGmsGuild() {
+        TestGameSession[] tests = Start(out FieldManager field, zone: false);
+        Triggers(field, new Trigger([new Trigger.State("PvP", null, new Trigger.State.OnEnter(new LinkedList<IAction>([new Trigger.SetPvpZone(101, 30, 120, 90001002, 4, Boxes)]), null), null)]));
+        tests[0].TakeSent();
+
+        Assert.That(PvpZoneCommand.Start(tests[0].Session, GuildB, out string message), Is.True, message);
+        Assert.That(field.PvpZone, Is.InstanceOf<GuildPvpZoneField>());
+        Assert.That(field.PvpZone!.BoxId, Is.EqualTo(101));
+        Assert.That(Ops(tests[0]), Does.Contain(SendOp.Pvp));
+        Assert.That(((GuildPvpZoneField) field.PvpZone).SetGuilds(GuildA, GuildB), Is.False);
     }
 }

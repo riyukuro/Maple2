@@ -30,6 +30,9 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
         nextTick = field.FieldTick;
     }
 
+    // The script's first set_pvp_zone of one of the types, or null.
+    public Trigger.Helpers.Trigger.SetPvpZone? PvpZoneAction(params int[] types) => trigger.PvpZoneAction(types);
+
     public List<TriggerState> GetStates(string[] names) {
         if (names.Length == 0) {
             throw new ArgumentException("At least one state name must be provided.");

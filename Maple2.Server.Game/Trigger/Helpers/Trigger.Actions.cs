@@ -620,6 +620,9 @@ public partial class Trigger {
     }
 
     public class SetPvpZone(int boxId, int prepareTime, int matchTime, int additionalEffectId, int type, int[] boxIds) : IAction {
+        public int BoxId => boxId;
+        public int Type => type;
+
         public void Execute(TriggerContext context) => context.SetPvpZone(boxId, prepareTime, matchTime, additionalEffectId, type, boxIds);
     }
 
