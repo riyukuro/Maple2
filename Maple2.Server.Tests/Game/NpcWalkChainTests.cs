@@ -170,4 +170,46 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(caught, Is.GreaterThan(5000 / Step), "the npc chased through several traces");
         Assert.That(halts, Is.Empty, "no stop block between two traces");
     }
+
+    // A looping patrol around a 300 square from the npc's spawn; the second corner plays the given arrive animation.
+    private void StartPatrol(string arriveAnimation) {
+        CasterMetadata = AiStateTests.Npc(CasterId) with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_Test", false, 1, true, [
+            new MS2WayPoint("w1", true, new Vector3(1300, 0, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w2", true, new Vector3(1300, 300, 0), Vector3.Zero, "", arriveAnimation, 2000, false),
+            new MS2WayPoint("w3", true, new Vector3(1000, 300, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w4", true, new Vector3(1000, 0, 0), Vector3.Zero, "", "", 0, false),
+        ]));
+    }
+
+    // KMS2 02000138, patrol npcs 11000226, 11000227 and 11000228: 1 halt in 6,058 moving blocks. A waypoint without an
+    // arrive animation is walked around: the client gets the new heading, no stop block.
+    [Test]
+    public void Patrol_CornersWithoutArrive_SendNoStop() {
+        StartPatrol("");
+
+        var sent = new List<(int Step, Vector3 Velocity)>();
+        List<Vector3> velocities = Run(20_000, sent: sent);
+        int headings = sent.Select(block => block.Velocity).Where(velocity => velocity.LengthSquared() > 1)
+            .Select(velocity => (Math.Sign(MathF.Round(velocity.X)), Math.Sign(MathF.Round(velocity.Y)))).Distinct().Count();
+
+        Assert.That(headings, Is.GreaterThanOrEqualTo(3), "the npc walked around several corners");
+        Assert.That(Stands(sent.Select(block => block.Velocity).ToList()), Is.Empty, "no stop block at a corner");
+        Assert.That(Stands(velocities), Has.All.LessThanOrEqualTo(3 * Step), "the next leg starts within a few updates");
+    }
+
+    // A waypoint with an arrive animation still stands for it.
+    [Test]
+    public void Patrol_ArriveAnimation_StillStands() {
+        StartPatrol("Idle_A");
+
+        List<long> stands = Stands(Run(20_000));
+
+        Assert.That(stands, Has.Some.GreaterThanOrEqualTo(1500), "the npc stands at the waypoint with the arrive animation");
+    }
 }

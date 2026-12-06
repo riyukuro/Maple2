@@ -507,6 +507,7 @@ public class FieldNpc : Actor<Npc> {
 
         MovementState.Update(tickCount);
         FollowVehicle();
+        HoldPatrolCorner();
 
         if (!isSpawning && !isStunned) {
             TaskState.Update(tickCount);
@@ -724,14 +725,44 @@ public class FieldNpc : Actor<Npc> {
             : MovementState.TryMoveTo(position, false, sequence, speed, baseSpeed: baseSpeed);
     }
 
+    // The waypoint the last patrol leg went to (the one before the current), null before the first leg of a path that
+    // is not a loop.
+    private MS2WayPoint? WaypointBefore() {
+        if (Patrol is null) {
+            return null;
+        }
+        if (Patrol.IsLoop) {
+            return Patrol.WayPoints[(currentWaypointIndex - 1 + Patrol.WayPoints.Count) % Patrol.WayPoints.Count];
+        }
+        return currentWaypointIndex != 0 ? Patrol.WayPoints[currentWaypointIndex - 1] : null;
+    }
+
+    // A patrol leg that ended this tick at a waypoint with no arrive animation goes on to the next leg on the next
+    // update: its stop is not sent (MovementState.HoldStop), so the client draws one walk around the corner. KMS2
+    // 02000138, patrol npcs 11000226, 11000227 and 11000228: 1 halt in 6,058 moving blocks, standing only where a
+    // waypoint plays an arrive animation. Before, a stop block went out at every waypoint, about 6 in 100 moving
+    // blocks, and the client played a stand and a new start at each corner.
+    private NpcTask? cornerHeld;
+
+    private void HoldPatrolCorner() {
+        if (Patrol?.WayPoints.Count > 0 && idleTask is MovementState.NpcMoveToTask or MovementState.NpcFlyToTask && idleTask.IsDone
+            && !ReferenceEquals(idleTask, cornerHeld) && WaypointBefore() is { } reached && !HasArrive(reached) && AtWaypoint(reached)) {
+            cornerHeld = idleTask;
+            MovementState.HoldStop();
+        }
+    }
+
+    // The leg ended at the waypoint: a walk whose path runs out at its goal ends as cancelled, not complete
+    // (MovementState.Walk), so where the npc stands tells an arrival from a leg cut short.
+    private bool AtWaypoint(MS2WayPoint waypoint) {
+        return Vector2.DistanceSquared(new Vector2(Position.X, Position.Y), new Vector2(waypoint.Position.X, waypoint.Position.Y)) < WaypointReach * WaypointReach;
+    }
+
+    private const float WaypointReach = 30;
+
     private NpcTask? NextWaypoint(long tickCount) {
         MS2WayPoint currentWaypoint = Patrol!.WayPoints[currentWaypointIndex];
-        MS2WayPoint? waypointBefore = null;
-        if (Patrol.IsLoop) {
-            waypointBefore = Patrol.WayPoints[(currentWaypointIndex - 1 + Patrol.WayPoints.Count) % Patrol.WayPoints.Count];
-        } else if (currentWaypointIndex != 0) {
-            waypointBefore = Patrol.WayPoints[currentWaypointIndex - 1];
-        }
+        MS2WayPoint? waypointBefore = WaypointBefore();
 
         if (waypointBefore is not null && idleTask is not (MovementState.NpcEmoteTask or null) && ArriveTask(waypointBefore) is { } arrive) {
             return arrive;
@@ -796,11 +827,16 @@ public class FieldNpc : Actor<Npc> {
     // The waypoint's arrive animation, held for its ArriveAnimationTime (PatrolRules.ArriveDuration); null when it
     // names none or the model has no such sequence.
     private NpcTask? ArriveTask(MS2WayPoint waypoint) {
-        string name = PatrolRules.SequenceName(waypoint.ArriveAnimation);
-        if (name.Length == 0 || !Value.Animations.TryGetValue(name, out AnimationSequenceMetadata? arriveSequence)) {
+        if (!HasArrive(waypoint)) {
             return null;
         }
+        AnimationSequenceMetadata arriveSequence = Value.Animations[PatrolRules.SequenceName(waypoint.ArriveAnimation)];
         return MovementState.TryEmote(arriveSequence.Name, false, PatrolRules.ArriveDuration(waypoint.ArriveAnimationTime));
+    }
+
+    private bool HasArrive(MS2WayPoint waypoint) {
+        string name = PatrolRules.SequenceName(waypoint.ArriveAnimation);
+        return name.Length > 0 && Value.Animations.ContainsKey(name);
     }
 
     // Damage taken since spawn, shown by the top hp bar of an npc with the damaged_hp_upper_hp_bar tag.
