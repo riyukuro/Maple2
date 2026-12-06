@@ -367,8 +367,13 @@ public class FieldNpc : Actor<Npc> {
     // An idle standby of the routines, standing for one loop of the sequence from the update it is rolled on.
     private NpcTask Stand(long tickCount, string sequence = "") {
         idleStandSequence = sequence;
-        idleTaskLimitTick = tickCount + StandMs(Value.Animations, sequence, Value.Metadata.Model.AniSpeed);
+        idleTaskLimitTick = tickCount + StandLimitMs(sequence);
         return MovementState.TryStandby(null, true, sequence);
+    }
+
+    // Friendly npcs (town npcs) keep the 1 s standby: the loop rule was measured on field mobs only.
+    private long StandLimitMs(string sequence) {
+        return Value.Metadata.Basic.Friendly != 0 ? StandFallbackMs : StandMs(Value.Animations, sequence, Value.Metadata.Model.AniSpeed);
     }
 
     // Written on the field thread (AI nodes, triggers) and read from a session thread by the GM NPC control
@@ -579,7 +584,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         if (idleTask is MovementState.NpcStandbyTask && idleTaskLimitTick == 0) {
-            idleTaskLimitTick = tickCount + StandMs(Value.Animations, idleStandSequence, Value.Metadata.Model.AniSpeed);
+            idleTaskLimitTick = tickCount + StandLimitMs(idleStandSequence);
         } else if (idleTask is not MovementState.NpcStandbyTask && idleTaskLimitTick != 0) {
             idleTaskLimitTick = 0;
         }
@@ -674,7 +679,9 @@ public class FieldNpc : Actor<Npc> {
         // routine is rolled. KMS2 02000117: after a walk stops the mob stands 1.2 s or more (14 of 6,290 stops are
         // followed by a walk within 0.2 s). Before, a roll of Walk_ again started the next walk on the next tick, and
         // the client played the stop and the start (CNpc::ApplySyncBlock): the mob broke off and set out again.
-        if (idleTask is MovementState.NpcMoveToTask { IsDone: true }) {
+        // Field mobs only: a friendly npc (a town npc) may roll a walk right after a walk, as before; the stands above
+        // were measured on mobs, and no town npc was compared.
+        if (Value.Metadata.Basic.Friendly == 0 && idleTask is MovementState.NpcMoveToTask { IsDone: true }) {
             return Stand(tickCount);
         }
 

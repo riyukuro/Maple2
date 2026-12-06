@@ -86,6 +86,42 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(stands, Has.All.GreaterThanOrEqualTo(1000), "the npc stands a second after each walk");
     }
 
+    // A friendly npc (a town npc) keeps the old routines: a walk may follow a walk on the next updates, and a stand
+    // lasts 1 s whatever its sequence's loop.
+    [Test]
+    public void Wander_FriendlyNpc_ChainsWalks() {
+        NpcMetadata metadata = AiStateTests.Npc(CasterId);
+        CasterMetadata = metadata with {
+            Basic = metadata.Basic with { Friendly = 1 },
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Walk_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+
+        List<long> walks = Stands(Run(30_000));
+
+        Assert.That(walks, Is.Not.Empty, "the npc walked more than once");
+        Assert.That(walks, Has.Some.LessThan(1000), "a walk follows a walk without the mob stand");
+    }
+
+    [Test]
+    public void Wander_FriendlyNpc_StandsOneSecond() {
+        NpcMetadata metadata = AiStateTests.Npc(CasterId);
+        CasterMetadata = metadata with {
+            Basic = metadata.Basic with { Friendly = 1 },
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 5000), new NpcAction("Walk_A", 5000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+
+        List<long> stands = Stands(Run(60_000));
+
+        Assert.That(stands, Is.Not.Empty, "the npc stood between walks");
+        Assert.That(stands, Has.None.InRange(5000, 5400), "no stand is one 5.2 s loop of Idle_A");
+    }
+
     // A stand lasts whole loops of the idle sequence, each followed by the 200 ms roll of the next routine: here Idle_A
     // lasts 5 s (the rig's sequences), so the npc stands 5.2 s, 10.4 s, ... after a walk.
     [Test]
