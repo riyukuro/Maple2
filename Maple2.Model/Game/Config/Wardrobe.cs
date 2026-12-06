@@ -24,7 +24,13 @@ public class Wardrobe : IByteSerializable {
 
         writer.WriteInt(Equips.Count);
         foreach (Equip equip in Equips.Values) {
-            writer.Write<Equip>(equip);
+            // The client keys a closet slot by its equip group table (GetEquipSlotGroup @0x140be4750,
+            // uiclosetdialog.cpp:179; DAT_142d34e50 maps slot n to group n + 1), so the wire slot is EquipSlot - 1.
+            // The stored slot stays the EquipSlot.
+            writer.WriteLong(equip.ItemUid);
+            writer.WriteInt(equip.ItemId);
+            writer.WriteInt((int) equip.EquipSlot - 1);
+            writer.WriteInt(equip.Rarity);
         }
     }
 
