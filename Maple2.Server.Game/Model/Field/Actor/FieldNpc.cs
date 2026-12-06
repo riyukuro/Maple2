@@ -506,7 +506,7 @@ public class FieldNpc : Actor<Npc> {
         SendControl |= controlFlags != lastControlFlags;
         lastControlFlags = controlFlags;
 
-        if (SendControl && !IsDead) {
+        if (SendControl && !IsDead && !MovementState.HoldsStop(tickCount)) {
             ActorState wireState = ControlState;
             if (!NpcControlRules.KeepsSerial(wireState, lastWireState, MovementState.SpawnEnding)) {
                 SequenceCounter++;
@@ -639,6 +639,14 @@ public class FieldNpc : Actor<Npc> {
             if (ArriveTask(end) is { } arrive) {
                 return arrive;
             }
+        }
+
+        // A walk (a Walk_ or Run_ routine, or the walk back after a battle) is followed by a stand before the next
+        // routine is rolled. KMS2 02000117: after a walk stops the mob stands 1.2 s or more (14 of 6,290 stops are
+        // followed by a walk within 0.2 s). Before, a roll of Walk_ again started the next walk on the next tick, and
+        // the client played the stop and the start (CNpc::ApplySyncBlock): the mob broke off and set out again.
+        if (idleTask is MovementState.NpcMoveToTask { IsDone: true }) {
+            return MovementState.TryStandby(null, true);
         }
 
         string? routineName = defaultRoutines.Count == 0 ? null : defaultRoutines.Get();

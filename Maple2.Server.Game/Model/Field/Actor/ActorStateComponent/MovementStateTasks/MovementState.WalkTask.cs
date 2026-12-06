@@ -235,6 +235,7 @@ public partial class MovementState {
         }
 
         walkTargetPosition = target.Position;
+        walkTarget = target;
         walkTargetDistance = distance;
         walkType = type;
         walkLookWhenDone = true;

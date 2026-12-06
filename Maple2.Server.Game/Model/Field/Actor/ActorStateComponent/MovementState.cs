@@ -431,6 +431,24 @@ public partial class MovementState {
     /// <summary>
     /// Called when this npc's control block went out.
     /// </summary>
+    // A chase walk the AI cut at its node's limit: until this tick a stop of the npc is not sent (HoldsStop).
+    private long stopHeldUntil;
+
+    // The AI cut a chase at its trace's limit and goes on to the next node (a short standby, then the next trace of
+    // the same target). The stop is held for one battle period: the client keeps drawing the run, and a run that goes
+    // on before then never shows a stop.
+    public void HoldStop() {
+        stopHeldUntil = actor.Field.FieldTick + NpcControlCadence.BattleIntervalMs;
+    }
+
+    // True while the stop of a cut chase is held: the npc stands (idle, or the next walk set but not yet moved: its
+    // velocity comes with the next movement update), the last block had it moving and the period has not run out.
+    // Any other state (a cast, a hit, a stun) or a move goes out as usual.
+    public bool HoldsStop(long tickCount) {
+        return tickCount < stopHeldUntil && State is ActorState.Idle or ActorState.Walk && Velocity == Vector3.Zero
+            && controlCadence.SentMoving;
+    }
+
     public void ControlSent() {
         controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill, State);
     }

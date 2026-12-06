@@ -1,0 +1,141 @@
+using System.Collections.Generic;
+using System.Linq;
+using System;
+using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
+using static Maple2.Model.Metadata.AiMetadata;
+
+namespace Maple2.Server.Tests.Game;
+
+// How an npc's walks follow one another, as the clients see them: each NpcControl block gives the velocity the client
+// moves the npc by until the next (CNpc::ApplySyncBlock), so a tick with the npc stopped between two walks is a stop
+// block, and the client plays the stand for a moment and then starts the walk over.
+// KMS2, field 02000117 (mobs 21000014, 21000062, 21000237, with Idle_A and Walk_A routines): after a walk stops the
+// mob stands 1.2 s or more (14 of 6,290 stops are followed by a walk within 0.2 s), and a chasing mob runs on to its
+// target (3 halts in 846 run entries).
+[NonParallelizable]
+public class NpcWalkChainTests : NpcCastFixture {
+    // The field updates every 15 ms (FieldManager's loop).
+    private const int Step = 15;
+    private static readonly string[] Walker = ["Idle_A", "Attack_Idle_A", "Walk_A", "Run_A"];
+    // Each sequence ends at 1 s, as a model's loop does: a walk plays its sequence over from the end key.
+    private static readonly Dictionary<string, (string Name, float Time)[]> EndKeys =
+        Walker.ToDictionary(name => name, _ => new[] { ("end", 1f) });
+
+    // The npc's velocity at each step of the field's update for the given ms; the player moves by playerStep each step.
+    // Gaps, when given, gets the npc's distance to the player at each step.
+    // Sent, when given, gets the velocity of each control block the field sent, with the step it went out at.
+    private List<Vector3> Run(long ms, Vector3 playerStep = default, List<float>? gaps = null, List<(int Step, Vector3 Velocity)>? sent = null) {
+        var velocities = new List<Vector3>();
+        test.TakeSent();
+        for (long t = 0; t < ms; t += Step) {
+            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + Step);
+            test.Session.Player.Position += playerStep;
+            npc.Update(Field.FieldTick);
+            velocities.Add(npc.MovementState.Velocity);
+            gaps?.Add(Vector3.Distance(npc.Position, test.Session.Player.Position));
+            if (sent != null && Sent(SendOp.NpcControl, out _) > 0) {
+                sent.Add((velocities.Count - 1, npc.MovementState.Velocity));
+            }
+        }
+        return velocities;
+    }
+
+    // Each stop between two walks: how many ms the npc stood before it moved again.
+    private static List<long> Stands(List<Vector3> velocities) {
+        var stands = new List<long>();
+        int stoppedAt = -1;
+        for (int i = 1; i < velocities.Count; i++) {
+            bool moving = velocities[i].LengthSquared() > 1;
+            bool wasMoving = velocities[i - 1].LengthSquared() > 1;
+            if (wasMoving && !moving) {
+                stoppedAt = i;
+            } else if (!wasMoving && moving && stoppedAt >= 0) {
+                stands.Add((long) (i - stoppedAt) * Step);
+                stoppedAt = -1;
+            }
+        }
+        return stands;
+    }
+
+    // The npc leaves its battle and looks for no other target.
+    private void EndBattle() {
+        npc.BattleState.CanBattle = false;
+        typeof(BattleState).GetField("target", Any)!.SetValue(npc.BattleState, null);
+    }
+
+    // A mob whose only routine is Walk_A (out of battle) walks to a random point of its move area, stands, and walks
+    // again: it never starts its next walk on the tick after one ends.
+    [Test]
+    public void Wander_StandsAfterEachWalk() {
+        CasterMetadata = AiStateTests.Npc(CasterId) with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Walk_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+
+        List<long> stands = Stands(Run(30_000));
+
+        Assert.That(stands, Is.Not.Empty, "the npc walked more than once");
+        Assert.That(stands, Has.All.GreaterThanOrEqualTo(1000), "the npc stands a second after each walk");
+    }
+
+    // A mob tracing a target that walks away runs after it without a stop until the target is within the trace's till.
+    [Test]
+    public void Chase_MovingTarget_RunsOnWithoutStops() {
+        StartCaster(Walker, EndKeys);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.AiTable(
+            new AiMetadata("AI_StateTest.xml", [], [
+                new TraceNode("trace", [], 30000, 0, "", 0, 200, 0, 0, false),
+                new StandbyNode("standby", [], 100, 0, "", Vector3.Zero, 1, 0, 0, false),
+            ], [], [])));
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, "AI_StateTest.xml"));
+        test.Session.Player.Position = new Vector3(-200, 0, 0);
+
+        // The npc (speed 100) starts 1200 from the player, who walks away at 40 a second: it is within 200 at about
+        // 17 s. Before, the walk ended at about 10 s where the player first stood, 600 short of the player.
+        var gaps = new List<float>();
+        List<Vector3> velocities = Run(22_000, new Vector3(-40f * Step / 1000, 0, 0), gaps);
+        int firstMove = velocities.FindIndex(velocity => velocity.LengthSquared() > 1);
+        int firstStop = velocities.FindIndex(Math.Max(firstMove, 0), velocity => velocity.LengthSquared() <= 1);
+
+        Assert.That(firstMove, Is.GreaterThanOrEqualTo(0), "the npc runs after the player");
+        Assert.That(firstStop, Is.GreaterThan(firstMove), "the npc stops once it caught up");
+        Assert.That(gaps[firstStop], Is.LessThan(250), "its first stop is with the player in reach");
+    }
+
+    // The default AI of field mobs (AI_Default.xml) chases with traces of 4 s, each followed by a standby of 10 or
+    // 100 ms before the next trace. KMS2 02000117: chases of over 4 s run on through the trace's end without a stop
+    // (the block at 4 s keeps the run velocity, 8 of 130 run stretches last 4 to 6.1 s). Here the traces last 1 s:
+    // the client gets no stop block between two traces before the npc caught up.
+    [Test]
+    public void Chase_TraceLimits_SendNoStopBetweenTraces() {
+        StartCaster(Walker, EndKeys);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.AiTable(
+            new AiMetadata("AI_StateTest.xml", [], [
+                new TraceNode("trace", [
+                    new SelectNode("select", [
+                        new StandbyNode("standby", [], 10, 100, "", Vector3.Zero, 1, 0, 0, false),
+                        new StandbyNode("standby", [], 100, 100, "", Vector3.Zero, 1, 0, 0, false),
+                    ], [100, 100], false),
+                ], 1000, 0, "", 0, 200, 0, 0, false),
+            ], [], [])));
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, "AI_StateTest.xml"));
+        test.Session.Player.Position = new Vector3(-200, 0, 0);
+
+        var gaps = new List<float>();
+        var sent = new List<(int Step, Vector3 Velocity)>();
+        Run(22_000, new Vector3(-40f * Step / 1000, 0, 0), gaps, sent);
+        int caught = gaps.FindIndex(gap => gap < 250);
+        List<long> halts = Stands(sent.Where(block => block.Step < caught).Select(block => block.Velocity).ToList());
+
+        Assert.That(caught, Is.GreaterThan(5000 / Step), "the npc chased through several traces");
+        Assert.That(halts, Is.Empty, "no stop block between two traces");
+    }
+}

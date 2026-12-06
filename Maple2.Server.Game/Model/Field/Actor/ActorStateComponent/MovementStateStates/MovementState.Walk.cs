@@ -18,6 +18,8 @@ public partial class MovementState {
     private Vector3 walkDirection;
     private Vector3 walkTargetPosition;
     private float walkTargetDistance;
+    // The actor a ToTarget walk follows: walkTargetPosition is where it stood when the path was last taken.
+    private IActor? walkTarget;
     private WalkType walkType = WalkType.None;
     private (Vector3 start, Vector3 end) walkSegment;
     private bool walkSegmentSet;
@@ -92,6 +94,36 @@ public partial class MovementState {
         UpdateDebugMarker(actor.Navigation.GetAgentPosition(), debugAgent, tickCount);
     }
 
+    // How far a followed target moves from the end of the npc's path before the path is taken again.
+    private const float WalkTargetRepath = 100;
+
+    // A walk to a target follows it: where a new segment is taken, a target that moved from the end of the path (by
+    // WalkTargetRepath, or at all once the path has run out) and is still out of reach gets a new path to where it is.
+    // KMS2 02000117: a mob chasing its target runs on to it (3 halts in 846 run entries). Before, the walk ended at the
+    // point the target stood on when the trace began and the AI traced again: each leg ended with a stop the client
+    // played (CNpc::ApplySyncBlock), so a chase went run, stand, run every half second.
+    private void FollowWalkTarget(bool pathEnded) {
+        if (walkType != WalkType.ToTarget || walkTarget is null || actor.Navigation is null) {
+            return;
+        }
+
+        Vector3 targetPosition = walkTarget.Position;
+        float moved = (targetPosition - walkTargetPosition).LengthSquared();
+        if (moved < (pathEnded ? 1 : WalkTargetRepath * WalkTargetRepath)) {
+            return;
+        }
+
+        float reach = walkTargetDistance + 10;
+        if ((targetPosition - actor.Position).LengthSquared() <= reach * reach) {
+            return;
+        }
+
+        actor.Navigation.UpdatePosition();
+        if (actor.Navigation.PathTo(targetPosition)) {
+            walkTargetPosition = targetPosition;
+        }
+    }
+
     private void StateWalkUpdate(long tickCount, long tickDelta) {
         if (actor.Navigation is null) {
             return;
@@ -138,10 +170,18 @@ public partial class MovementState {
                 tickDistance -= (float) Math.Sqrt(distanceSquared);
             }
 
+            FollowWalkTarget(false);
             walkSegment = actor.Navigation.Advance(TimeSpan.FromSeconds(0.15), Speed, out walkSegmentSet);
 
             offset = walkSegmentSet ? walkSegment.end - actor.Position : new Vector3(0, 0, 0);
             distanceSquared = offset.LengthSquared();
+
+            if ((!walkSegmentSet || distanceSquared == 0) && walkType == WalkType.ToTarget) {
+                FollowWalkTarget(true);
+                walkSegment = actor.Navigation.Advance(TimeSpan.FromSeconds(0.15), Speed, out walkSegmentSet);
+                offset = walkSegmentSet ? walkSegment.end - actor.Position : new Vector3(0, 0, 0);
+                distanceSquared = offset.LengthSquared();
+            }
 
             if (!walkSegmentSet || distanceSquared == 0) {
                 Vector3 walkTargetOffset = walkTargetPosition - actor.Position;
@@ -167,7 +207,8 @@ public partial class MovementState {
         Velocity = Speed * walkDirection;
         actor.Position += tickDistance * walkDirection;
 
-        Vector3 targetOffset = walkTargetPosition - actor.Position;
+        // A walk to a target is judged by where the target is now.
+        Vector3 targetOffset = (walkType == WalkType.ToTarget && walkTarget is not null ? walkTarget.Position : walkTargetPosition) - actor.Position;
         float targetDistance = targetOffset.LengthSquared();
         float travelDistance = Speed * delta;
 

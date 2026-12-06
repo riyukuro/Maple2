@@ -50,6 +50,11 @@ public sealed class NpcControlCadence {
     private ActorState sentState;
 
     /// <summary>
+    /// The last block went out with the npc moving.
+    /// </summary>
+    public bool SentMoving => hasSent && sentVelocity != Vector3.Zero;
+
+    /// <summary>
     /// The velocity the block reports: zero when the npc got less than a quarter of the way it should have this tick.
     /// </summary>
     public static Vector3 ReportedVelocity(Vector3 velocity, Vector3 position, Vector3 previousPosition, long tickDelta) {
