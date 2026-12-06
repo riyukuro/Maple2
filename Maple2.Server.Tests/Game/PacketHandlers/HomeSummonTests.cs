@@ -35,9 +35,10 @@ public class HomeSummonTests {
         test.TakeSent();
     }
 
-    private FieldFunctionInteract Cube(float distance) {
+    // A placed function cube; a summon cube (UseUiFunction Summon) unless summon is false.
+    private FieldFunctionInteract Cube(float distance, bool summon = true) {
         var cube = new InteractCube(new Vector3B(1, 0, 0), new FunctionCubeMetadata(50400001, 0, ConfigurableCubeType.None,
-            InteractCubeState.Available, InteractCubeControlType.FunctionUI, [], 0, null));
+            InteractCubeState.Available, InteractCubeControlType.FunctionUI, [], 0, null) { Summon = summon });
         FieldFunctionInteract interact = test.AddFunctionCube(cube);
         interact.Position = session.Player.Position + new Vector3(distance, 0, 0);
         return interact;
@@ -83,6 +84,18 @@ public class HomeSummonTests {
         Send("9_9_9", guest.Value.Character.Name);
 
         Assert.That(Errors(), Is.EqualTo(new[] { (int) FunctionCubeError.s_function_cube_error_invalid_cube }));
+    }
+
+    // Only a summon cube opens the dialog (sub-kind 7, functioncubeobject.cpp:915): a request naming any other
+    // function cube of the home moves no one.
+    [Test]
+    public void NotASummonCube_InvalidCube() {
+        FieldFunctionInteract cube = Cube(0, summon: false);
+        FieldPlayer guest = Guest(2);
+        Send(cube.InteractCube.Id, guest.Value.Character.Name);
+
+        Assert.That(Errors(), Is.EqualTo(new[] { (int) FunctionCubeError.s_function_cube_error_invalid_cube }));
+        Assert.That(guests[guest].TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.UserMoveByPortal), Is.Empty);
     }
 
     [Test]

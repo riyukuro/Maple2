@@ -36,6 +36,7 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
                     ? new FunctionCubeMetadata.FittingDollData((Gender) (int) doll.fittingdollGender, doll.fittingdollType)
                     : null,
                 TriggerTool = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "TriggerTool",
+                Summon = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "Summon",
                 FirstEffect = ParseFirstEffect(functionCube.firstAdditionalEffect),
             };
         }

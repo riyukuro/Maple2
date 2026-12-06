@@ -38,6 +38,11 @@ public record FunctionCubeMetadata(
     // commonfiles/objectdata.cpp:159). A plot's triggerCount limits these.
     public bool TriggerTool { get; init; }
 
+    // A home summon cube (ControlType FunctionUI, UseUiFunction Summon: client m_nUiFunction 7,
+    // commonfiles/objectdata.cpp:170). Only these open the summon dialog (CFunctionCubeObject::OpenSubKindDialog
+    // sub-kind 7, functioncubeobject.cpp:915), so only these take RequestCube 30.
+    public bool Summon { get; init; }
+
     public record FittingDollData(Gender Gender, int Type);
 
     // The buff a cube gives when it goes to its first state (firstAdditionalEffect, client ObjectData

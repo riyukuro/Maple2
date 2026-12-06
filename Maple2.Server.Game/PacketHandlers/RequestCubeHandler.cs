@@ -1165,7 +1165,9 @@ public class RequestCubeHandler : FieldPacketHandler {
     // moves the named character of the same home to the cube, as a portal cube to another of the home does
     // (FieldManager.UsePortal, PortalInHome): the home's floor is its cubes, which the field's navmesh does not hold.
     private static void HandleHomeSummon(GameSession session, string cubeId, string name) {
-        FieldFunctionInteract? cube = session.Field is HomeFieldManager ? session.Field.TryGetFieldFunctionInteract(cubeId) : null;
+        // only a summon cube opens the dialog (FunctionCubeMetadata.Summon); any other cube is answered as not placed
+        FieldFunctionInteract? cube = session.Field is HomeFieldManager && session.Field.TryGetFieldFunctionInteract(cubeId) is { Value.Summon: true } summon
+            ? summon : null;
         FieldPlayer? target = null;
         bool targetIndoor = cube != null && session.Field!.TryGetPlayer(name, out target);
         FunctionCubeError error = HomeSummonRules.Check(cube != null, session.Player.Position, cube?.Position ?? default, targetIndoor);
