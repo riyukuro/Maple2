@@ -1219,6 +1219,7 @@ public partial class FieldManager : IField {
         respawnTick = 0;
         long now = Environment.TickCount64;
         if (!Entities.ObjectWeapons.TryGetValue(coordinates, out ObjectWeapon? objectWeapon)
+            || TriggerObjects?.HidesWeapon(coordinates) == true
             || (liftedCubes.TryGetValue(coordinates, out long until) && LiftupRules.IsAway(until, now))) {
             liftupWeapon = null;
             return false;

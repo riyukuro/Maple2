@@ -1,4 +1,5 @@
 ﻿using System.Collections;
+using Maple2.Model.Common;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 
@@ -16,6 +17,8 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
     public readonly IReadOnlyDictionary<int, TriggerObjectAgent> Agents;
 
     public readonly IReadOnlyDictionary<int, TriggerBox> Boxes;
+    // The trigger cubes that are also weapon cubes, by the weapon's cell (the key of MapEntityMetadata.ObjectWeapons).
+    private readonly IReadOnlyDictionary<Vector3B, TriggerObjectCube> weaponCubes;
 
     // These seem to get managed separately...
     // private readonly IReadOnlyDictionary<int, TriggerObjectAgent> Agents;
@@ -38,8 +41,13 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
         foreach (Ms2TriggerCamera camera in entities.Trigger.Cameras) {
             cameras[camera.TriggerId] = new TriggerObjectCamera(camera);
         }
+        Dictionary<Vector3B, TriggerObjectCube> weaponCubes = new();
         foreach (Ms2TriggerCube cube in entities.Trigger.Cubes) {
-            cubes[cube.TriggerId] = new TriggerObjectCube(cube);
+            var triggerCube = new TriggerObjectCube(cube);
+            cubes[cube.TriggerId] = triggerCube;
+            if (cube.Weapon != null) {
+                weaponCubes[cube.Weapon.Position] = triggerCube;
+            }
         }
         foreach (Ms2TriggerEffect effect in entities.Trigger.Effects) {
             effects[effect.TriggerId] = new TriggerObjectEffect(effect);
@@ -70,6 +78,7 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
         Ropes = ropes;
         Sounds = sounds;
         Agents = agents;
+        this.weaponCubes = weaponCubes;
 
         Dictionary<int, TriggerBox> boxes = new();
         foreach (Ms2TriggerBox box in entities.Trigger.Boxes) {
@@ -78,6 +87,9 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
 
         Boxes = boxes;
     }
+
+    // A weapon cube a trigger has hidden (set_cube off) cannot be lifted: the client offers only a visible one.
+    public bool HidesWeapon(in Vector3B cell) => weaponCubes.TryGetValue(cell, out TriggerObjectCube? cube) && !cube.Visible;
 
     public int Count => Actors.Count + Cameras.Count + Cubes.Count + Effects.Count + Ladders.Count + Meshes.Count + Ropes.Count + Sounds.Count + Agents.Count;
 
