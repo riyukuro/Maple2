@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Maple2.Model.Enum;
+using Maple2.Model.Error;
+using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
+using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Commands;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
+
+namespace Maple2.Server.Tests.Game;
+
+// The GM start of an ended Mapleopoly board: with no live board the client's Mapleopoly requests (load 0, roll 1,
+// result 3) get only its cannot-roll error (5); the ingest keeps the ended board rows apart (EndedBoards) and
+// "mapleopoly start" runs one on the channel, after which the load answers with the board.
+public class MapleopolyStartTests {
+    private const int OldBoard = 101;
+    private const int RoundsBoard = 102;
+    private const int LateBoard = 103;
+    private static readonly DateTime Ended = new(2020, 3, 1, 10, 0, 0);
+
+    private static GameEventMetadata Row(int id, GameEventType type, GameEventData data, DateTime start, DateTime end) =>
+        new(id, type, start, end, TimeSpan.Zero, TimeSpan.Zero, [], data, string.Empty, string.Empty, string.Empty, string.Empty);
+
+    private static BlueMarble Board(int rounds) => new(new ItemComponent(1, 1, 1, ItemTag.None),
+        Enumerable.Range(1, rounds).Select(round => new BlueMarble.Round(round, new ItemComponent(2, 1, 1, ItemTag.None))).ToArray(),
+        [new BlueMarble.Slot(BlueMarbleSlotType.Start, 0, new ItemComponent(0, 0, 0, ItemTag.None)),
+            new BlueMarble.Slot(BlueMarbleSlotType.Item, 0, new ItemComponent(3, 1, 1, ItemTag.None))]);
+
+    // The ended rows: an old board without rounds that ended last, a board with rounds, a row of another type.
+    private static List<GameEventMetadata> EndedRows() => [
+        Row(OldBoard, GameEventType.BlueMarble, Board(0), Ended.AddDays(-30), Ended.AddDays(10)),
+        Row(RoundsBoard, GameEventType.BlueMarble, Board(2), Ended.AddDays(-14), Ended),
+        Row(LateBoard, GameEventType.SaleChat, new SaleChat(1, 1), Ended.AddDays(-1), Ended.AddDays(20)),
+    ];
+
+    [Test]
+    public void Rules_KeepOnlyTheBoards() {
+        Assert.That(MapleopolyStartRules.Kept(EndedRows()).Keys, Is.EquivalentTo(new[] { OldBoard, RoundsBoard }));
+    }
+
+    [Test]
+    public void Rules_PickTheNamedBoardOrTheLastWithRounds() {
+        Dictionary<int, GameEventMetadata> boards = MapleopolyStartRules.Kept(EndedRows());
+        Assert.Multiple(() => {
+            Assert.That(MapleopolyStartRules.Pick(boards, 0, out _)?.Id, Is.EqualTo(RoundsBoard));
+            Assert.That(MapleopolyStartRules.Pick(boards, OldBoard, out _)?.Id, Is.EqualTo(OldBoard));
+            Assert.That(MapleopolyStartRules.Pick(boards, LateBoard, out string missing), Is.Null);
+            Assert.That(missing, Does.Contain($"{OldBoard}, {RoundsBoard}"));
+            Assert.That(MapleopolyStartRules.Pick(null, 0, out string none), Is.Null);
+            Assert.That(none, Is.Not.Empty);
+        });
+    }
+
+    [Test]
+    public void Rules_MovedKeepsTheLength() {
+        GameEventMetadata board = EndedRows()[1];
+        DateTime now = new(2026, 12, 6, 12, 30, 0);
+        GameEventMetadata moved = MapleopolyStartRules.Moved(board, now);
+        Assert.That((moved.StartTime, moved.EndTime - moved.StartTime, moved.Data), Is.EqualTo((now, board.EndTime - board.StartTime, board.Data)));
+    }
+
+    private static TestGameSession Test(IReadOnlyDictionary<int, GameEventMetadata>? boards) {
+        var test = new TestGameSession();
+        test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata>()) { EndedBoards = boards });
+        test.Start();
+        return test;
+    }
+
+    private static List<byte[]> Load(TestGameSession test) {
+        test.TakeSent();
+        new MapleopolyHandler { ItemMetadata = null! }.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(0)));
+        return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Mapleopoly).ToList();
+    }
+
+    // No ended board in the table (one ingested before): nothing starts and the load still gets the error.
+    [Test]
+    public void Command_NoBoard_StartsNothing() {
+        TestGameSession test = Test(null);
+        Assert.That(MapleopolyCommand.Start(test.Session, 0, DateTime.Now, out string message), Is.False, message);
+        Assert.That(Load(test).Single(), Is.EqualTo(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_dice_not_complete).ToArray()));
+    }
+
+    // The start runs the board with rounds from now on: the load answers with its tiles and ticket; a second start
+    // is refused while it runs.
+    [Test]
+    public void Command_StartsTheBoard_LoadAnswers() {
+        TestGameSession test = Test(MapleopolyStartRules.Kept(EndedRows()));
+        GameSession session = test.Session;
+        Assert.That(Load(test).Single(), Is.EqualTo(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_dice_not_complete).ToArray()));
+
+        Assert.That(MapleopolyCommand.Start(session, 0, DateTime.Now, out string message), Is.True, message);
+        GameEvent live = session.FindEvent(GameEventType.BlueMarble).Single();
+        var board = (BlueMarble) live.Metadata.Data;
+        Assert.Multiple(() => {
+            Assert.That(live.Id, Is.EqualTo(RoundsBoard));
+            Assert.That(Load(test).Single(), Is.EqualTo(MapleopolyPacket.Load(board.Slots, board.RequiredItem.ItemId, 0, 0, board.RequiredItem.Amount).ToArray()));
+            Assert.That(MapleopolyCommand.Start(session, OldBoard, DateTime.Now, out string refused), Is.False);
+            Assert.That(refused, Does.Contain($"{RoundsBoard}"));
+        });
+    }
+
+    // A start whose run has ended is still held by the channel; the next start replaces it.
+    [Test]
+    public void Command_StartAgainAfterTheRunEnded() {
+        TestGameSession test = Test(MapleopolyStartRules.Kept(EndedRows()));
+        GameEventMetadata board = EndedRows()[1];
+        DateTime past = DateTime.Now - (board.EndTime - board.StartTime) - TimeSpan.FromDays(1);
+        Assert.That(MapleopolyCommand.Start(test.Session, RoundsBoard, past, out string first), Is.True, first);
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble), Is.Empty);
+
+        Assert.That(MapleopolyCommand.Start(test.Session, RoundsBoard, DateTime.Now, out string second), Is.True, second);
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
+    }
+}

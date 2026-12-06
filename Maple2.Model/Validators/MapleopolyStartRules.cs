@@ -1,0 +1,42 @@
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+
+namespace Maple2.Model.Validators;
+
+// The GM start of a Mapleopoly board (the "mapleopoly start" debug command). Every KR board row (BlueMarble) has
+// ended, and with no live board the client's dialog only gets its cannot-roll error (5). The ingest keeps the ended
+// board rows apart from the running events (GameEventTable.EndedBoards: never active, nothing else reads them), and
+// the command runs one of them on the GM's channel from now on, for its original length and with its own days and
+// hours.
+public static class MapleopolyStartRules {
+    // The ended rows kept for the start: the boards whose data was read.
+    public static Dictionary<int, GameEventMetadata> Kept(IEnumerable<GameEventMetadata> ended) =>
+        ended.Where(gameEvent => gameEvent.Type == GameEventType.BlueMarble && gameEvent.Data is BlueMarble)
+            .ToDictionary(gameEvent => gameEvent.Id);
+
+    // The board to start: the given id (0: the one that ended last among those with rounds, the only ones with lap
+    // rewards; else the one that ended last). Null with a reason when there is none.
+    public static GameEventMetadata? Pick(IReadOnlyDictionary<int, GameEventMetadata>? boards, int id, out string message) {
+        message = string.Empty;
+        if (boards == null || boards.Count == 0) {
+            message = "No ended Mapleopoly board in the data.";
+            return null;
+        }
+        if (id != 0) {
+            if (boards.TryGetValue(id, out GameEventMetadata? named)) {
+                return named;
+            }
+            message = $"No ended Mapleopoly board {id}; boards: {string.Join(", ", boards.Keys.Order())}.";
+            return null;
+        }
+        return boards.Values
+            .OrderByDescending(board => board.Data is BlueMarble { Rounds.Length: > 0 })
+            .ThenByDescending(board => board.EndTime)
+            .ThenByDescending(board => board.Id)
+            .First();
+    }
+
+    // The board moved to start now, with its original length.
+    public static GameEventMetadata Moved(GameEventMetadata board, DateTime now) =>
+        board with { StartTime = now, EndTime = now + (board.EndTime - board.StartTime) };
+}

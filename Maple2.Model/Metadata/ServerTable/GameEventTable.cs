@@ -5,7 +5,11 @@ using Maple2.Model.Game;
 
 namespace Maple2.Model.Metadata;
 
-public record GameEventTable(IReadOnlyDictionary<int, GameEventMetadata> Entries) : ServerTable;
+public record GameEventTable(IReadOnlyDictionary<int, GameEventMetadata> Entries) : ServerTable {
+    // The ended Mapleopoly boards (BlueMarble), kept apart from Entries for the GM start (MapleopolyStartRules);
+    // never active. Null in a table ingested before.
+    public IReadOnlyDictionary<int, GameEventMetadata>? EndedBoards { get; init; }
+}
 
 public record GameEventMetadata(
     int Id,

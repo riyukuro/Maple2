@@ -1306,6 +1306,9 @@ public sealed partial class GameSession : Core.Network.Session {
     public IList<GameEvent> FindEvent(GameEventType type) => server.FindEvent(type);
 
     public GameEvent? FindEvent(int id) => server.FindEvent(id);
+    // An event this channel runs from now on (a GM start), and the removal of one it holds.
+    public void AddEvent(GameEvent gameEvent) => server.AddEvent(gameEvent);
+    public void RemoveEvent(int id) => server.RemoveEvent(id);
     public IEnumerable<GameEvent> Events => server.GetEvents();
     public List<DungeonRoomRules.OpenPeriod> OpenPeriods => server.GetOpenPeriods();
 

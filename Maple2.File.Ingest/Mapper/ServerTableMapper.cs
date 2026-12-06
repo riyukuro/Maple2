@@ -1543,7 +1543,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             Console.WriteLine($"Mentoring: no season row runs; seasons {seasons[0].Value3} to {seasons[^1].Value3} added after the last one "
                               + $"({seasons[0].StartTime:yyyy-MM-dd HH:mm} to {seasons[^1].EndTime:yyyy-MM-dd HH:mm})");
         }
-        return new GameEventTable(results);
+        // The ended Mapleopoly boards stay apart for the GM start: no KR board runs.
+        return new GameEventTable(results) { EndedBoards = MapleopolyStartRules.Kept(ended) };
     }
 
     // A DailyLoginReward row: value1 the mail content id (empty on a few rows: a mail without a text), value2 the
