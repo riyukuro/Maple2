@@ -225,12 +225,11 @@ public class RequestCubeHandler : FieldPacketHandler {
                 Logger.Debug("RequestCube {Command} from {CharacterId}: plot {Plot}, {Value}", command, session.CharacterId, packet.ReadInt(), packet.ReadInt());
                 break;
             // UIHomeSummonDialog::Summon (unit_141299650_uihomesummondialog.cpp:137): the dialog of a function cube
-            // of sub-kind 7 (CFunctionCubeObject::OpenSubKindDialog) sends the cube's id string and a typed text of
-            // two or more letters. The client reads no answer under sub-type 30 and does not show which packet the
-            // named player gets: read and logged. The dialog is for a cube with UseUiFunction "Summon"
-            // (commonfiles/objectdata.cpp:170), and no function cube in the data has it.
+            // of sub-kind 7 (CFunctionCubeObject::OpenSubKindDialog) sends the cube's id string and a typed name of
+            // two or more letters. The dialog is for a cube with UseUiFunction "Summon" (commonfiles/objectdata.cpp:170),
+            // and no function cube in the data has it.
             case Command.HomeSummon:
-                Logger.Debug("RequestCube {Command} from {CharacterId}: {First}, {Second}", command, session.CharacterId, packet.ReadUnicodeString(), packet.ReadUnicodeString());
+                HandleHomeSummon(session, packet.ReadUnicodeString(), packet.ReadUnicodeString());
                 break;
             // UIHomeInfoDialog::FUN_1412c7ff0 (uihomeinfodialog.cpp:776) and the user command SetUgcMapBalance
             // (usercommandcli.cpp:1145): meso, merat. The budget of the sender's own home, which pays for the
@@ -1160,5 +1159,20 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+    }
+
+    // The answer is ResponseCube 0x47 with the first check that fails (HomeSummonRules); a summon that passes them
+    // moves the named character of the same home to the cube, as a portal cube to another of the home does
+    // (FieldManager.UsePortal, PortalInHome): the home's floor is its cubes, which the field's navmesh does not hold.
+    private static void HandleHomeSummon(GameSession session, string cubeId, string name) {
+        FieldFunctionInteract? cube = session.Field is HomeFieldManager ? session.Field.TryGetFieldFunctionInteract(cubeId) : null;
+        FieldPlayer? target = null;
+        bool targetIndoor = cube != null && session.Field!.TryGetPlayer(name, out target);
+        FunctionCubeError error = HomeSummonRules.Check(cube != null, session.Player.Position, cube?.Position ?? default, targetIndoor);
+        if (error != FunctionCubeError.ok) {
+            session.Send(CubePacket.FunctionCubeError(error));
+            return;
+        }
+        target!.Session.Send(PortalPacket.MoveByPortal(target, cube!.Position, cube.Rotation));
     }
 }
