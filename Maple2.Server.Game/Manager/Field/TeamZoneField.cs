@@ -2,6 +2,7 @@
 using Maple2.Model.Game;
 using Maple2.Model.Game.Pvp;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
@@ -87,6 +88,7 @@ public sealed class TeamZoneField : IPvpZoneField {
         field.Broadcast(PvpPacket.TeamScore(0, 0));
         field.Broadcast(PvpPacket.TeamGauge(state.RedGauge()));
         field.Broadcast(PvpPacket.TeamReset());
+        field.Broadcast(ScoreDialog(tick));
         logger.Information("Team zone {BoxId} on {MapId} started with {Count} players", state.BoxId, field.MapId, entries.Count);
     }
 
@@ -145,8 +147,14 @@ public sealed class TeamZoneField : IPvpZoneField {
             if (state.Entry(player.Value.Character.Id) != null) {
                 player.Session.Send(PvpPacket.TeamReset());
             }
+            player.Session.Send(ScoreDialog(field.FieldTick));
         }
     }
+
+    // Trigger Dialog kind 4 with the time left in the match: the client sets the field timer and opens the trigger timer
+    // 0x4e95 and the team score dialog 0x4ed3 (CTriggerService::FUN_141862110, triggerservice.cpp:620-629). Nothing else opens
+    // the score dialog, and Treasure Island's trigger script has no action for it.
+    private ByteWriter ScoreDialog(long tick) => TriggerPacket.PvpTeamScoreDialog((int) Math.Clamp(state.EndTick - tick, 1, Math.Max(1, state.EndTick - state.ActiveTick)));
 
     public void Leave(FieldPlayer player) {
         lock (mutex) state.SetHere(player.Value.Character.Id, false);

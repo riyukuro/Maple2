@@ -161,6 +161,32 @@ public class TeamZoneFieldTests {
         Assert.That(Ops(zone.Tests[1]), Has.Count.EqualTo(0).Or.Some.EqualTo(SendOp.Pvp));
     }
 
+    // Trigger Dialog kind 4 (CTriggerService::FUN_141862110): its duration in ms, or -1 when none was sent.
+    private static int ScoreDialogMs(List<byte[]> sent) {
+        byte[]? packet = sent.LastOrDefault(p => TestGameSession.Op(p) == SendOp.Trigger && p.Length == 2 + 2 + 9 && p[2] == 0x0F && p[3] == 4);
+        return packet == null ? -1 : BitConverter.ToInt32(packet, 8);
+    }
+
+    [Test]
+    public void Activate_OpensTheScoreDialogForTheMatchTime() {
+        Zone zone = Start(matchSeconds: 600);
+        Clear(zone);
+        zone.Rules.Update(zone.Start + 1);
+        // The time left: the fight started 1 ms ago.
+        Assert.That(ScoreDialogMs(zone.Tests[0].TakeSent()), Is.EqualTo(600_000 - 1));
+    }
+
+    [Test]
+    public void Enter_AComebackGetsTheScoreDialogForTheTimeLeft() {
+        Zone zone = Start(matchSeconds: 600);
+        zone.Rules.Update(zone.Start + 1);
+        zone.Rules.Leave(zone.Player(0));
+        Clear(zone);
+        zone.Rules.Enter(zone.Player(0));
+        int ms = ScoreDialogMs(zone.Tests[0].TakeSent());
+        Assert.That(ms, Is.GreaterThan(0).And.LessThanOrEqualTo(600_000));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void End_SendsTheResultAndPaysTheArenaMatchReward(bool arena) {
