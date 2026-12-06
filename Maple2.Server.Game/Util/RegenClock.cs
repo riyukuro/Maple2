@@ -13,6 +13,9 @@ namespace Maple2.Server.Game.Util;
 /// (RecoveryHPWaitTick 1000) that is +10 every 3.0 s, the first tick 4.0 s after any hit, and none while the player is
 /// hit at least every 4 s. A stamina use has no wait tick: the first refill comes one interval after the use.
 /// Casting does not restart the health wait, and a spirit cost holds nothing.
+/// Spirit keeps its grid while it is full: KMS2 sends a spirit tick at full spirit too, so a cost made at full
+/// spirit gets its first refill at the next tick of the running grid, from 0 to one interval later, and never at
+/// once (<see cref="Resume"/>).
 /// </summary>
 public sealed class RegenClock {
     private readonly Dictionary<BasicAttribute, long> lastTick = new();
@@ -20,6 +23,21 @@ public sealed class RegenClock {
     /// <summary>The stat was hit or used at <paramref name="tick"/>: hold its regen for <paramref name="waitTick"/> on top of one interval.</summary>
     public void Hit(BasicAttribute attribute, long tick, int waitTick) {
         lastTick[attribute] = tick + waitTick;
+    }
+
+    /// <summary>
+    /// The stat drops below full again at <paramref name="tick"/> after a pause of two intervals or more: move its
+    /// last tick to the latest grid tick at or before <paramref name="tick"/>, so the next tick is the next one of a
+    /// grid that kept running while the stat was full. A running clock (a shorter pause) is left as it is, so a due
+    /// tick is still taken. A stat that never ticked runs on the grid from 0.
+    /// </summary>
+    public void Resume(BasicAttribute attribute, long tick, long interval) {
+        lastTick.TryGetValue(attribute, out long last);
+        long period = Math.Max(interval, Constant.MinStatIntervalTick);
+        if (tick - last < 2 * period) {
+            return;
+        }
+        lastTick[attribute] = last + (tick - last) / period * period;
     }
 
     /// <summary>Whether a regen tick is due at <paramref name="tick"/>; if so, the tick is taken and the next one is due one interval after this one was due.</summary>

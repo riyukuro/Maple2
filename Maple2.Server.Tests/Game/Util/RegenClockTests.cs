@@ -7,6 +7,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
@@ -132,5 +133,48 @@ public class RegenClockTests {
         Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + staminaInterval - Step, staminaInterval), Is.False);
         Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + staminaInterval, staminaInterval), Is.True);
         Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + 2 * staminaInterval, staminaInterval), Is.True);
+    }
+
+    [Test]
+    public void SpiritCostAtFullSpirit_FirstRefillOnTheRunningGrid() {
+        // KMS2 ticks spirit at full spirit too (a 100/100 stat every interval), so a cost made at full spirit is refilled
+        // at the next tick of the running grid. An Archer (userStat sp_rgp 7, sp_inv 500) paying Rapid Shot's 7 at
+        // full spirit was refilled on the next field update, before any frame showed the drop.
+        const int spInterval = 500;
+        (FieldPlayer player, RegenClock clock) = PlayerAt(60_010);
+        var stats = (StatsManager) RuntimeHelpers.GetUninitializedObject(typeof(StatsManager));
+        typeof(StatsManager).GetProperty(nameof(StatsManager.Values))!.SetValue(stats, new Stats(new Dictionary<BasicAttribute, long> {
+            { BasicAttribute.Spirit, 100 }, { BasicAttribute.SpRegen, 7 }, { BasicAttribute.SpRegenInterval, spInterval },
+        }, JobCode.Archer));
+        typeof(GameSession).GetProperty(nameof(GameSession.Stats))!.SetValue(player.Session, stats);
+        typeof(FieldPlayer).GetField("regenStats", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(player, new Dictionary<BasicAttribute, Tuple<BasicAttribute, BasicAttribute>>());
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 3000, spInterval), Is.True); // the last refill; full since
+        stats.Values[BasicAttribute.Spirit].Add(-7);                                   // the cost, as ConsumeSp pays it
+        player.CheckRegen();
+
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_025, spInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_499, spInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_500, spInterval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 60_999, spInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 61_000, spInterval), Is.True);
+    }
+
+    [Test]
+    public void Resume_LeavesARunningClockAlone() {
+        // Ticked at 10 s, the 10.5 s tick not yet taken at 10.51 s: Resume keeps it due.
+        var clock = new RegenClock();
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_000, 500), Is.True);
+        clock.Resume(BasicAttribute.Spirit, 10_510, 500);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 10_510, 500), Is.True);
+    }
+
+    [Test]
+    public void Resume_NeverTicked_RunsOnTheGridFromZero() {
+        var clock = new RegenClock();
+        clock.Resume(BasicAttribute.Spirit, 12_345, 500);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 12_360, 500), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Spirit, 12_500, 500), Is.True);
     }
 }

@@ -1062,6 +1062,9 @@ public class FieldPlayer : Actor<Player> {
         Stat spirit = Stats.Values[BasicAttribute.Spirit];
         if (spirit.Current < spirit.Total && !regenStats.ContainsKey(BasicAttribute.Spirit)) {
             regenStats.Add(BasicAttribute.Spirit, new Tuple<BasicAttribute, BasicAttribute>(BasicAttribute.SpRegen, BasicAttribute.SpRegenInterval));
+            // The spirit grid kept running while spirit was full (KMS2 ticks at full spirit too): the first refill after
+            // a cost comes at its next tick, not at once. An Archer's tick (7 every 500 ms) is a Rapid Shot's whole cost.
+            regenClock.Resume(BasicAttribute.Spirit, Field.FieldTick, Stats.Values[BasicAttribute.SpRegenInterval].Current);
         }
 
         // Stamina
