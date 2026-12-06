@@ -42,6 +42,8 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
     private readonly string[] guildNames = ["", "", ""];
     private readonly string[] guildEmblems = ["", "", ""];
     private readonly Dictionary<long, string> fighterNames = [];
+    // The guilds came from the pvp-zone GM command (SetGuilds), not from a World match.
+    private bool gmEntry;
     private readonly Dictionary<long, (long Attacker, long Tick)> lastHitBy = [];
 
     public int BoxId => state.BoxId;
@@ -132,6 +134,7 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
             }
             guilds[GuildPvpZoneState.TeamA] = guildA;
             guilds[GuildPvpZoneState.TeamB] = guildB;
+            gmEntry = true;
             FillGuilds();
             field.Broadcast(Teams());
             return true;
@@ -292,6 +295,9 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
         logger.Information("Guild PvP zone {BoxId} on {MapId} ended: {A} {WinsA} to {B} {WinsB}", state.BoxId, field.MapId,
             guilds[GuildPvpZoneState.TeamA], state.Wins(GuildPvpZoneState.TeamA), guilds[GuildPvpZoneState.TeamB], state.Wins(GuildPvpZoneState.TeamB));
         if (match == null) {
+            if (gmEntry && winner != GuildPvpZoneState.NoTeam) {
+                GmResult(winner);
+            }
             return;
         }
 
@@ -327,6 +333,20 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
                 field.Scheduler.Schedule(() => Result(response, winsA, winsB, fighters));
             }
         });
+    }
+
+    // A GM's test zone has no World match and so no scores: each player of the two guilds here gets the result window
+    // (Pvp 'u') from the zone's own names, round wins and emblems, with score 0, no change and no reward. A zone the
+    // map's script started without a match still sends none.
+    private void GmResult(int winner) {
+        int loser = winner == GuildPvpZoneState.TeamA ? GuildPvpZoneState.TeamB : GuildPvpZoneState.TeamA;
+        PvpPacket.GuildSide Side(int team) => new(guildNames[team], guilds[team], state.Wins(team), 0, 0, guildEmblems[team]);
+        ByteWriter result = PvpPacket.GuildResult(Side(winner), Side(loser), 0);
+        foreach (FieldPlayer player in playersInBox(0).ToList()) {
+            if (TeamOf(player) != GuildPvpZoneState.NoTeam) {
+                player.Session.Send(result);
+            }
+        }
     }
 
     // "id,name:id,name" (CGuildPVPHistoryData f58/f80).

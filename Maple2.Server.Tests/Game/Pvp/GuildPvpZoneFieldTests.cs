@@ -260,6 +260,53 @@ public class GuildPvpZoneFieldTests {
         Assert.That(zone.Ended, Is.False);
     }
 
+    // Pvp 'u' (0x75) result packets among the sent ones.
+    private static List<byte[]> GuildResults(TestGameSession test) =>
+        test.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Pvp && p.Length > 2 && p[2] == 0x75).ToList();
+
+    // The GM's test zone has no World match: at its end each player of the two guilds still gets the result window,
+    // the winner first with its round wins and score 0, no reward. A zone without a match the map started sends none.
+    [Test]
+    public void GmEntry_EndSendsTheResultWithoutAMatch() {
+        TestGameSession[] tests = Start(out FieldManager field);
+        var zone = (GuildPvpZoneField) field.PvpZone!;
+        Assert.That(zone.SetGuilds(GuildA, GuildB), Is.True);
+        long now = Environment.TickCount64;
+        zone.Update(now + 10);
+        foreach (TestGameSession test in tests) {
+            test.TakeSent();
+        }
+        field.Players.TryRemove(3, out _);
+        field.Players.TryRemove(4, out _);
+        Set(field, typeof(FieldManager), "<FieldTick>k__BackingField", now + 20);
+        zone.Leave(tests[3].Session.Player);
+        Assert.That(zone.Ended, Is.True);
+
+        List<byte[]> results = GuildResults(tests[0]);
+        Assert.That(results, Has.Count.EqualTo(1));
+        byte[] p = results[0];
+        int at = 3;
+        int nameLength = BitConverter.ToUInt16(p, at);
+        string name = System.Text.Encoding.Unicode.GetString(p, at + 2, nameLength * 2);
+        at += 2 + nameLength * 2;
+        Assert.That((name, BitConverter.ToInt64(p, at), BitConverter.ToInt32(p, at + 12)), Is.EqualTo(("Blue", GuildA, 0)));
+        Assert.That(BitConverter.ToInt32(p, p.Length - 4), Is.EqualTo(0));
+
+        TestGameSession[] other = Start(out FieldManager plain);
+        IPvpZoneField plainZone = plain.PvpZone!;
+        now = Environment.TickCount64;
+        plainZone.Update(now + 10);
+        foreach (TestGameSession test in other) {
+            test.TakeSent();
+        }
+        plain.Players.TryRemove(3, out _);
+        plain.Players.TryRemove(4, out _);
+        Set(plain, typeof(FieldManager), "<FieldTick>k__BackingField", now + 20);
+        plainZone.Leave(other[3].Session.Player);
+        Assert.That(plainZone.Ended, Is.True);
+        Assert.That(GuildResults(other[0]), Is.Empty);
+    }
+
     [Test]
     public void GmEntry_WithAMatch_IsRefused() {
         var match = new GuildPvpFieldMatch(56, GuildA, GuildB, _ => null);
