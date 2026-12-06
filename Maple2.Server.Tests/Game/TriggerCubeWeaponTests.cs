@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
@@ -6,8 +8,11 @@ using System.Text.Json;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
+using Maple2.Model.Error;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -52,5 +57,51 @@ public class TriggerCubeWeaponTests {
         });
         triggers.Cubes[6000].Visible = true;
         Assert.That(triggers.HidesWeapon(cell), Is.False, "shown");
+    }
+
+    // The same refusal through the client's lift request (RequestCube 0x11, RequestCubeHandler.HandleLiftupObject) on a
+    // field whose map holds the cube: a hidden cube answers "There are no objects to lift." (ResponseCube 0x11 with
+    // s_ugcmap_no_cube_to_lift) and the player holds nothing; once a trigger shows it, the same request lifts it.
+    [Test]
+    public void LiftRequest_AtAHiddenTriggerWeaponCube_IsRefused_UntilShown() {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        const int itemId = 18100052;
+        var test = new TestGameSession();
+        test.Start();
+        test.Register(TestGameSession.Metadata(itemId) with { Skill = new ItemMetadataSkill(0, 1, 99900937, 1) });
+        test.EnterMap(TestGameSession.Map(52000120));
+        GameSession session = test.Session;
+        FieldManager field = session.Field!;
+
+        var weapon = new ObjectWeapon([itemId], 4000, 150, new Vector3(2400, 150, 1950), new Vector3(0, 0, 90));
+        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", any)!
+            .SetValue(entities, new TriggerStorage(new Ms2Trigger[] { new Ms2TriggerCube(6000, false, weapon) }.ToList()));
+        typeof(MapEntityMetadata).GetField("<ObjectWeapons>k__BackingField", any)!
+            .SetValue(entities, new Dictionary<Vector3B, ObjectWeapon> { [weapon.Position] = weapon });
+        typeof(FieldManager).GetField("<Entities>k__BackingField", any)!.SetValue(field, entities);
+        typeof(FieldManager).GetField(nameof(FieldManager.TriggerObjects), any)!.SetValue(field, new TriggerCollection(entities));
+        typeof(FieldManager).GetField("liftedCubes", any)!.SetValue(field, new ConcurrentDictionary<Vector3B, long>());
+        session.Player.Position = weapon.Position;
+        test.TakeSent();
+
+        void Lift() => new RequestCubeHandler { TableMetadata = test.TableMetadata }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(17);
+            writer.Write<Vector3B>(weapon.Position);
+        }));
+
+        Lift();
+        List<byte[]> refused = test.TakeSent();
+        Assert.Multiple(() => {
+            Assert.That(session.HeldLiftup, Is.Null, "hidden");
+            Assert.That(refused.Select(packet => (packet[2], packet[3])), Is.EqualTo(new[] { ((byte) 17, (byte) UgcMapError.s_ugcmap_no_cube_to_lift) }));
+        });
+
+        field.TriggerObjects.Cubes[6000].Visible = true;
+        Lift();
+        Assert.Multiple(() => {
+            Assert.That(session.HeldLiftup?.ItemId, Is.EqualTo(itemId), "shown");
+            Assert.That(test.TakeSent().Select(packet => (packet[2], packet[3])), Does.Contain(((byte) 17, (byte) UgcMapError.s_ugcmap_ok)));
+        });
     }
 }
