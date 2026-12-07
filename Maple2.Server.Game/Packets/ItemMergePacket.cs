@@ -140,9 +140,10 @@ public static class ItemMergePacket {
     }
 
     // UIItemMergeOptionDialog::FUN_1419d1490 (uiitemmergeoptiondialog.cpp:864): basic attribute or -1,
-    // special attribute (read when the first is -1), value.
+    // special attribute (read when the first is -1), value. The basic attribute is the client's stat id
+    // (the row of its stat string table, 29 bap and 30 bap_pet), as Select writes it.
     private static void WriteMergeRoll(this IByteWriter pWriter, MergeRoll roll) {
-        pWriter.WriteInt(roll.Basic != null ? (int) roll.Basic.Value : -1);
+        pWriter.WriteInt(roll.Basic != null ? roll.Basic.Value.ClientStat() : -1);
         pWriter.WriteInt(roll.Basic != null ? 0 : (int) roll.Special);
         pWriter.WriteInt(roll.Value);
     }

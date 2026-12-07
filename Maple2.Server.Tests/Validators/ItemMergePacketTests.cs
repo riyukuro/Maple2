@@ -65,6 +65,21 @@ public class ItemMergePacketTests {
         Assert.That(packet.Available, Is.EqualTo(0));
     }
 
+    // The basic attribute is the client's stat id: the bonus attacks are 29 and 30 there, 33 and 34 on the server.
+    [Test]
+    public void ChoiceAndPendingChoiceWriteTheClientStatId() {
+        var choice = new ByteReader(ItemMergePacket.Choice(new MergeRoll(BasicAttribute.BonusAtk, SpecialAttribute.None, 12)).ToArray(), 2);
+        Assert.That(choice.ReadByte(), Is.EqualTo(4));
+        Assert.That(choice.ReadInt(), Is.EqualTo(29));
+
+        var pending = new ByteReader(ItemMergePacket.PendingChoice(11200001, 77L, new MergeRoll(BasicAttribute.PetBonusAtk, SpecialAttribute.None, 8)).ToArray(), 2);
+        Assert.That(pending.ReadByte(), Is.EqualTo(0));
+        Assert.That(pending.ReadByte(), Is.EqualTo(1));
+        pending.ReadInt();
+        pending.ReadLong();
+        Assert.That(pending.ReadInt(), Is.EqualTo(30));
+    }
+
     private static ItemMergeTable.Option RateOption() {
         // A rate attribute: the steps are in Rates, Values stay 0.
         return new ItemMergeTable.Option(
