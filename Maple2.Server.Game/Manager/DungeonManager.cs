@@ -1193,9 +1193,12 @@ public class DungeonManager {
     /// count is taken as a clear takes it (the period starts anew once over); the daily count (UnionSubClears, which
     /// decides a real clear's daily clear bonus) is left alone, as the client asks only the period count; and
     /// the pouch gives the boxes only, not the clear's exp and meso; the record goes out as after a clear.
+    /// The count is stored before the boxes are rolled, as a clear's is: the items are rows at once, so a crash before
+    /// the session save kept them with the count unspent. A refused store gives nothing and the count goes back.
     /// </summary>
     public ICollection<Item> OpenRewardPouch(DungeonRoomMetadata metadata, FieldManager field) {
         (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
+        Dictionary<int, DungeonRecord> before = CopyRecords();
         DungeonRecord record = GetRecord(rewardId);
         DateTime now = DateTime.Now;
         long nowSeconds = now.ToEpochSeconds();
@@ -1205,6 +1208,13 @@ public class DungeonManager {
             record.ExtraSubClears = 0;
         }
         record.UnionClears++;
+        Dictionary<int, DungeonRecord> counted = CopyRecords();
+        if (!session.TrySavePurchase(db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
+                undo: () => UndoClear(before, counted), ClearResetWait)) {
+            logger.Error("Dungeon {DungeonId}: the reward pouch's record of {CharacterId} not stored, no reward given", metadata.Id, session.CharacterId);
+            session.Send(DungeonRoomPacket.Load(Records));
+            return [];
+        }
         session.Send(DungeonRoomPacket.Update(record));
 
         List<Item> items = [];
@@ -1342,13 +1352,14 @@ public class DungeonManager {
             record.ClearTimestamp = clearTimeStamp;
         }
         DungeonRoomRules.HealCooldown(record, metadata.CooldownType, metadata.CooldownValue, clearTime);
-        if (clearTimeStamp > record.UnionCooldownTimestamp) {
+        // The period ends at its end second (the client's DungeonRecord: tNow >= m_expire, dungeonrecord.cpp:128-178).
+        if (clearTimeStamp >= record.UnionCooldownTimestamp) {
             record.UnionCooldownTimestamp = GetCooldownTime(metadata.CooldownType, metadata.CooldownValue, clearTime);
             record.UnionClears = 0;
             record.ExtraSubClears = 0;
         }
 
-        if (clearTimeStamp > record.UnionSubCooldownTimestamp) {
+        if (clearTimeStamp >= record.UnionSubCooldownTimestamp) {
             record.UnionSubCooldownTimestamp = new DateTime(clearTime.Year, clearTime.Month, clearTime.Day).AddDays(1).ToEpochSeconds();
             record.UnionSubClears = 0;
         }
@@ -1409,7 +1420,7 @@ public class DungeonManager {
         if (metadata.Reward.UnionRewardId > 0) {
             DungeonRecord unionRecord = GetRecord(metadata.Reward.UnionRewardId);
 
-            if (DateTime.Now.ToEpochSeconds() > unionRecord.UnionCooldownTimestamp) {
+            if (DateTime.Now.ToEpochSeconds() >= unionRecord.UnionCooldownTimestamp) {
                 return 0;
             }
             return unionRecord.UnionClears;
@@ -1423,7 +1434,7 @@ public class DungeonManager {
     /// none once the period is over. A Colosseum record keeps its rounds cleared here.
     /// </summary>
     public static int RewardCount(DungeonRecord? record, long now) {
-        if (record == null || now > record.UnionCooldownTimestamp) {
+        if (record == null || now >= record.UnionCooldownTimestamp) {
             return 0;
         }
         return record.UnionClears;

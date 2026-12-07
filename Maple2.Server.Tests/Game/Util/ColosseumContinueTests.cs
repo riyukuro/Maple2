@@ -28,10 +28,10 @@ public class ColosseumContinueTests {
 
     [Test]
     public void RewardCount_IsTheCountInTheCooldownPeriod() {
-        // DungeonRecord::GetBonusRewardCount: the count while the period runs, none after it.
+        // DungeonRecord::GetBonusRewardCount: the count while the period runs, none from its end second on (tNow >= m_expire).
         var record = new DungeonRecord(29900001) { UnionClears = 5, UnionCooldownTimestamp = 1000 };
         Assert.That(DungeonManager.RewardCount(record, 999), Is.EqualTo(5));
-        Assert.That(DungeonManager.RewardCount(record, 1000), Is.EqualTo(5));
+        Assert.That(DungeonManager.RewardCount(record, 1000), Is.EqualTo(0));
         Assert.That(DungeonManager.RewardCount(record, 1001), Is.EqualTo(0));
         Assert.That(DungeonManager.RewardCount(null, 0), Is.EqualTo(0));
     }

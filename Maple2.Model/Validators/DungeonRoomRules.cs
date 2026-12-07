@@ -394,7 +394,7 @@ public static class DungeonRoomRules {
     // The weekly reset zeroes a record's period counts only when its own period is over (the record's
     // UnionCooldownTimestamp, the day the room's cooldownValue names, which the client counts down to), as
     // RewardCount reads them; a record still in its period keeps them.
-    public static bool PeriodOver(DungeonRecord record, long now) => now > record.UnionCooldownTimestamp;
+    public static bool PeriodOver(DungeonRecord record, long now) => now >= record.UnionCooldownTimestamp;
 
     // An account reward room's first account counts (isAccountReward, commonfiles/dungeonroom.cpp:384; the room
     // window adds s_dungeonRoom_reward_account to its counts, uidungeonroomdialog.cpp:887): the counts its characters

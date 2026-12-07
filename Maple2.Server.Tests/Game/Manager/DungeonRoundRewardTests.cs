@@ -18,9 +18,9 @@ public class DungeonRoundRewardTests {
     private const int MesoTable = 5;
 
     private TestGameSession test = null!;
-    // Every clear of a test is at this one time. The test room has no valid period (TestGameSession.DungeonRoom:
-    // dayOfWeeks 0), so its period ends at the clear itself, as in the client; a clear a wall-clock second later
-    // started a new period and paid all its rounds again.
+    // Every clear of a test is at this one time. The test room is weekly (dayOfWeeks 2), so its clears share one
+    // period; a room with no valid period (dayOfWeeks 0) ends its period at the clear itself, and the next clear
+    // starts a new one.
     private long clearTime;
     private GameSession session => test.Session;
 
@@ -29,7 +29,7 @@ public class DungeonRoundRewardTests {
         test = new TestGameSession();
         clearTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 50000013, rewardCount: 13) with {
-            Level = RoomLevel, GroupType = DungeonGroupType.colosseum, RoundId = RoundGroup,
+            Level = RoomLevel, GroupType = DungeonGroupType.colosseum, RoundId = RoundGroup, CooldownValue = 2,
         };
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
         test.SetTable(new DungeonRoundDataTable(new Dictionary<int, DungeonRoundMetadata[]> {

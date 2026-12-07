@@ -408,7 +408,7 @@ public class DungeonRoomRulesTests {
         var record = new DungeonRecord(900601) { UnionClears = 12, UnionCooldownTimestamp = 1000 };
         Assert.Multiple(() => {
             Assert.That(DungeonRoomRules.PeriodOver(record, 999), Is.False);
-            Assert.That(DungeonRoomRules.PeriodOver(record, 1000), Is.False);
+            Assert.That(DungeonRoomRules.PeriodOver(record, 1000), Is.True);
             Assert.That(DungeonRoomRules.PeriodOver(record, 1001), Is.True);
             Assert.That(DungeonRoomRules.PeriodOver(new DungeonRecord(900602), 1), Is.True);
         });

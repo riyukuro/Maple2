@@ -174,7 +174,8 @@ public class DungeonResultTests {
         DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 90000201);
         room = room with { Reward = room.Reward with { Exp = 1000, Meso = 500, UnionRewardId = union } };
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> {
-            [Room] = room, [union] = TestGameSession.DungeonRoom(union, 90000201),
+            // A weekly union room (dayOfWeeks 2): its period runs past the clear.
+            [Room] = room, [union] = TestGameSession.DungeonRoom(union, 90000201) with { CooldownValue = 2 },
         }));
         test.SetTable(new DungeonConfigTable(new Dictionary<int, int> { [1] = rewardId }, new Dictionary<int, DungeonMissionRankMetadata>()));
         test.SetTable(new RewardContentTable(
@@ -202,6 +203,34 @@ public class DungeonResultTests {
         Assert.That(Convert.ToHexString(after[0], 2, 12), Is.EqualTo(Long(mesoBefore + 500) + "3D040000"));
         Assert.That(Convert.ToHexString(after[2], 2, 12), Is.EqualTo(Long(mesoBefore + 1200) + "7A040000"));
         Assert.That(Convert.ToHexString(after[3], 3, 10), Is.EqualTo("8403000000000000" + "7A04"));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A period ends at its end second (the client's DungeonRecord: tNow >= m_expire, dungeonrecord.cpp:128-178): a
+    // clear in that second starts new period and daily counts; it was added to the old ones, past the room's count.
+    [Test]
+    public void AClearAtThePeriodsEndSecond_StartsNewCounts() {
+        var test = new TestGameSession();
+        // A weekly room (dayOfWeeks 2) with three counts and two a day.
+        DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 90000201, rewardCount: 3) with { CooldownValue = 2 };
+        room = room with { Reward = room.Reward with { SubRewardCount = 2 } };
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        GameSession session = test.Start();
+        test.EnterDungeon(room).State = DungeonState.Clear;
+        test.TakeSent();
+        long clearTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        session.Dungeon.Records[Room] = new DungeonRecord(Room) {
+            UnionClears = 3, UnionCooldownTimestamp = clearTime, UnionSubClears = 2, UnionSubCooldownTimestamp = clearTime,
+        };
+
+        session.Dungeon.CompleteDungeon(clearTime);
+
+        DungeonRecord record = session.Dungeon.Records[Room];
+        Assert.That(session.Dungeon.UserRecord!.Flag.HasFlag(DungeonBonusFlag.Clear), Is.True);
+        Assert.That((record.UnionClears, record.UnionSubClears), Is.EqualTo(((byte) 1, (byte) 1)));
+        Assert.That(record.UnionCooldownTimestamp, Is.GreaterThan(clearTime));
+        Assert.That(record.UnionSubCooldownTimestamp, Is.GreaterThan(clearTime));
         Assert.That(test.Errors, Is.Empty);
     }
 

@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Database.Extensions;
+using Maple2.Database.Storage;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -74,6 +75,20 @@ public class DungeonRewardPouchTests {
         Assert.That(record.UnionCooldownTimestamp, Is.GreaterThan(Now));
         Assert.That(session.Dungeon.Records.TryGetValue(Room, out DungeonRecord? own) ? own.UnionClears : 0, Is.EqualTo(0));
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.RoomDungeon));
+    }
+
+    // The count is a row at once, as a clear's: the prizes are rows when given, so a crash before the next session
+    // save kept them with the count unspent.
+    [Test]
+    public void Opens_StoresTheCountAtOnce() {
+        GameSession session = Start();
+
+        Use(session);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Dictionary<int, DungeonRecord> stored = db.GetDungeonRecords(test.CharacterId);
+        Assert.That(stored.TryGetValue(Union, out DungeonRecord? record) ? record.UnionClears : 0, Is.EqualTo(1));
+        Assert.That(Prizes(session), Is.EqualTo(5));
     }
 
     // The client asks only the period count: the daily count, which gives a real clear its daily clear bonus, stays.
