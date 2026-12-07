@@ -1621,6 +1621,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
 - **Level potion and held quests:** an epic quest the potion completes that was already held now gets its job advance and chapter reward like a new one, and the potion's last quest stops the run when it was held or already done (the run went on past it).
 - **Trigger random picks:** `set_cube` random_count, `set_random_mesh`, `spawn_item_range` and a randomized `set_state` shuffle a copy of their list; the parsed action is shared by every field of the map, and the shuffle in place ran from several field threads at once.
 - **Home portal passwords:** RequestMoveField 0 carries two strings and the home password box puts its code in the first (`MyPC::SendRequestMoveFieldMode0`, mypc.cpp:958-959 and 3143-3159), a portal's own password box in the second (actionkeyobject.cpp:1160). Only the second was read, so a password-protected home never opened; the code is now taken from whichever string holds it.
+- **Trigger add_user_value:** an add to a key never set starts from 0 (an unset key reads 0), as the AI's user value add does; it was dropped.
 
 ## Maple Survival (Mushking Royale)
 

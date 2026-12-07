@@ -129,16 +129,17 @@ public class TriggerScriptLineTests : TriggerTestBase {
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
     }
 
-    // add_user_value (02000384_bf): the key's value grows by the value; a key the script never set stays unset.
+    // add_user_value (02000384_bf): the key's value grows by the value; a key the script never set reads 0, so an add
+    // to it starts from 0, as the AI's TriggerModifyUserValue does (TriggerUserValues.Add). It was dropped.
     [Test]
-    public void AddUserValue_OnlyToASetKey() {
+    public void AddUserValue_ToAnUnsetKeyStartsFromZero() {
         Start();
         UserValues();
         Field.UserValues.Set(1, "Score", 3);
 
         Action("""<action name="add_user_value" key="Score" value="4" />""");
         Action("""<action name="add_user_value" key="Missing" value="4" />""");
-        Assert.That((Field.UserValues.Get(1, "Score"), Field.UserValues.Contains(1, "Missing")), Is.EqualTo((7, false)));
+        Assert.That((Field.UserValues.Get(1, "Score"), Field.UserValues.Get(1, "Missing")), Is.EqualTo((7, 4)));
     }
 
     // move_user_to_box: the players out of the box go to the portal; the ones in it stay.

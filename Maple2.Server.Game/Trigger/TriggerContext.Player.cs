@@ -226,9 +226,9 @@ public partial class TriggerContext {
 
     public void AddUserValue(string key, int value) {
         DebugLog("[AddUserValue] key:{Key}, value:{Value}", key, value);
-        if (Field.UserValues.Contains(TriggerId, key)) {
-            Field.UserValues.Add(TriggerId, key, value);
-        }
+        // An unset key reads 0 (Get), so an add to it starts from 0, as TriggerUserValues.Add does for the AI's
+        // TriggerModifyUserValue; it was dropped.
+        Field.UserValues.Add(TriggerId, key, value);
     }
 
     public void SetUserValue(int triggerId, string key, int value) {
