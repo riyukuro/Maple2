@@ -486,6 +486,11 @@ public class EquipManager {
         if (item.Transfer?.Binding != null && item.Transfer.Binding.CharacterId != session.CharacterId) {
             return StringCode.s_item_err_puton_invalid_binding;
         }
+        // A gem bound to another character keeps the item off too (invenslot.cpp:2116, FUN_1406343b0's
+        // AllGemsUsableByCharacter).
+        if (FittingDollRules.BoundOtherOwner(item, session.CharacterId) != 0) {
+            return StringCode.s_item_err_puton_invalid_binding;
+        }
 
         return StringCode.s_empty_string;
     }

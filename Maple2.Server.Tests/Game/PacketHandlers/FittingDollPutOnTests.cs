@@ -119,6 +119,27 @@ public class FittingDollPutOnTests {
         });
     }
 
+    // A doll item taken off that holds a gem bound to another character of the account goes to that character, as one
+    // bound to it does (FUN_1406343b0's AllGemsUsableByCharacter). Before, it came to this character's inventory.
+    [Test]
+    public void TheItemTakenOffWithAnotherCharactersGemGoesToThatCharacter() {
+        Start(Gear(DollTop, EquipSlot.CL), Gear(HeldTop, EquipSlot.CL));
+        long other = test.CharacterId + 7;
+        Item onDoll = doll.Items[EquipSlot.CL];
+        onDoll.Socket = new ItemSocket(1, [new ItemGemstone(40000001, new ItemBinding(other, "other"), new ItemStats())]);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(doll.Uid, onDoll), Is.True);
+        }
+
+        PutOn(Held(), EquipSlot.CL);
+
+        Assert.Multiple(() => {
+            Assert.That(OnDoll(EquipSlot.CL), Is.EqualTo(HeldTop));
+            Assert.That(Rows()[DollTop], Is.EqualTo((other, ItemGroup.Default)));
+            Assert.That(session.Item.Inventory.Get(onDoll.Uid), Is.Null);
+        });
+    }
+
     // The put-on answered: the held item is on the doll, the item taken off in the inventory, both stored so.
     [Test]
     public void TheItemTakenOffGoesToTheInventory() {

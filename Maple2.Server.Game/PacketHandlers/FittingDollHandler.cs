@@ -115,8 +115,9 @@ public class FittingDollHandler : FieldPacketHandler {
                 // The items taken off that become this character's move in the put-on's own write (SwapFittingDoll):
                 // each moved in a write of its own after it, a crash in between left a taken-off item on the doll's
                 // slot beside the one put on. An item bound to another character of the account goes to that
-                // character afterwards, as before (ToInventoryOrMail).
-                var toCharacter = displaced.Where(worn => !FittingDollRules.BoundToOther(worn.Transfer?.Binding, session.CharacterId)).ToList();
+                // character afterwards, as before (ToInventoryOrMail), and so does one holding a gem bound to another
+                // character (FUN_1406343b0, itemsocketsystemutil.cpp:2534).
+                var toCharacter = displaced.Where(worn => FittingDollRules.BoundOtherOwner(worn, session.CharacterId) == 0).ToList();
                 var wornSlots = displaced.ToDictionary(worn => worn.Uid, worn => (EquipSlot) worn.Slot);
                 foreach (Item worn in toCharacter) {
                     worn.Group = ItemGroup.Default;
@@ -283,11 +284,11 @@ public class FittingDollHandler : FieldPacketHandler {
         }
     }
 
-    // A doll item the character is to wear (FittingDollPC::FUN_14121c870): one bound to another character is
-    // refused as in a put; one the character may not use (Unk_Inventory::GetItemUseError: expired, gender, job,
+    // A doll item the character is to wear (FittingDollPC::FUN_14121c870): one bound to another character, or holding
+    // a gem bound to another character (FUN_1406343b0, itemsocketsystemutil.cpp:2534), is refused as in a put; one the character may not use (Unk_Inventory::GetItemUseError: expired, gender, job,
     // level) is s_fittingdoll_Invaliditem_limit.
     private static FittingDollRules.Error CanWearFromDoll(GameSession session, Item item) {
-        if (FittingDollRules.BoundToOther(item.Transfer?.Binding, session.CharacterId)) {
+        if (FittingDollRules.BoundOtherOwner(item, session.CharacterId) != 0) {
             return FittingDollRules.Error.InvalidBinding;
         }
         if (EquipManager.ValidateEquipItem(session, item) != StringCode.s_empty_string) {
@@ -466,11 +467,11 @@ public class FittingDollHandler : FieldPacketHandler {
         item.Slot = -1;
         // A recall or a removed cube gives an item bound to another character of the account back to that character:
         // the row becomes its own, in its inventory at its next login (an inventory save never deletes rows it does
-        // not hold).
-        ItemBinding? binding = item.Transfer?.Binding;
-        bool toOther = FittingDollRules.BoundToOther(binding, owner.CharacterId);
+        // not hold). An item holding a gem bound to another character goes to that character the same way.
+        long other = FittingDollRules.BoundOtherOwner(item, owner.CharacterId);
+        bool toOther = other != 0;
         using (GameStorage.Request db = owner.GameStorage.Context()) {
-            if (!db.MoveItem(item, cubeUid, ItemGroup.FittingDoll, toOther ? binding!.CharacterId : owner.CharacterId)) {
+            if (!db.MoveItem(item, cubeUid, ItemGroup.FittingDoll, toOther ? other : owner.CharacterId)) {
                 return false;
             }
         }

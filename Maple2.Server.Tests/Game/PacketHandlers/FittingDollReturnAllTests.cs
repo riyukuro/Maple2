@@ -109,6 +109,23 @@ public class FittingDollReturnAllTests {
         });
     }
 
+    // An item holding a gem bound to another character of the account goes to that character, as an item bound to it
+    // does (CItemSocket::GetGemBindOwner names it). Before, it came to the recalling character with the other's gem.
+    [Test]
+    public void ItemWithAnotherCharactersGem_GoesToThatCharacter() {
+        top.Socket = new ItemSocket(2, [null, new ItemGemstone(40000001, new ItemBinding(otherCharacter, "other"), new ItemStats())]);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(doll.Uid, top), Is.True);
+        }
+
+        ReturnAll(doll.Uid);
+
+        Assert.Multiple(() => {
+            Assert.That(Row(top.Uid), Is.EqualTo((otherCharacter, ItemGroup.Default)));
+            Assert.That(session.Item.Inventory.Get(top.Uid), Is.Null);
+        });
+    }
+
     [Test]
     public void NotThePlotOwner_IsRefused() {
         doll.Plot.OwnerId = session.AccountId + 1;

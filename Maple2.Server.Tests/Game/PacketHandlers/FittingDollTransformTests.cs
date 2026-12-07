@@ -224,6 +224,21 @@ public class FittingDollTransformTests {
         AssertUnchanged(rows);
     }
 
+    // A doll item holding a gem bound to another character of the account is refused as one bound to it
+    // (FUN_1406343b0's AllGemsUsableByCharacter): s_fittingdoll_Invalid_binding, and nothing moves. Before, only the
+    // item's own binding was checked, and the swap gave the character the other one's gem.
+    [Test]
+    public void DollItemWithAnotherCharactersGemRefusesTheSwap() {
+        Start([Gear(DollTop, EquipSlot.CL)], [Gear(WornTop, EquipSlot.CL)]);
+        doll.Items[EquipSlot.CL].Socket = new ItemSocket(1, [new ItemGemstone(40000001, new ItemBinding(test.CharacterId + 1, "other"), new ItemStats())]);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(doll.Uid, doll.Items[EquipSlot.CL]), Is.True);
+        }
+        Dictionary<int, (long Owner, ItemGroup Group, short Slot)> rows = Rows();
+        Assert.That(Transform().Select(Convert.ToHexString), Is.EqualTo(new[] { Error(0x12) }));
+        AssertUnchanged(rows);
+    }
+
     // A doll item the character may not use: s_fittingdoll_Invaliditem_limit.
     [Test]
     public void DollItemTheCharacterCannotUseRefusesTheSwap() {

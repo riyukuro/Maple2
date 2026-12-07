@@ -61,6 +61,22 @@ public class ItemEquipHandlerTests {
     }
 
     // An item that is taken off: ItemPutOff, then the bag's add.
+    // An item holding a gem bound to another character is not put on (invenslot.cpp:2116, FUN_1406343b0's
+    // AllGemsUsableByCharacter). Before, only the item's own binding was checked.
+    [Test]
+    public void Equip_ItemWithAnotherCharactersGem_IsRefused() {
+        test = new TestGameSession();
+        Item cap = test.Store(TestGameSession.Metadata(11300001, EquipSlot.CP, slotMax: 1));
+        GameSession session = test.Start();
+        session.Item.Inventory.Get(cap.Uid)!.Socket =
+            new ItemSocket(1, [new ItemGemstone(40000001, new ItemBinding(session.CharacterId + 1, "other"), new ItemStats())]);
+
+        Equip(session, cap, EquipSlot.CP);
+
+        Assert.That(session.Item.Equips.Get(cap.Uid), Is.Null);
+        Assert.That(session.Item.Inventory.Get(cap.Uid), Is.Not.Null);
+    }
+
     [Test]
     public void Unequip_SendsPutOffBeforeTheBagAdd() {
         test = new TestGameSession();

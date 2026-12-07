@@ -127,6 +127,19 @@ public static class FittingDollRules {
         return (owner, true);
     }
 
+    // The character other than characterId that binds the item (FUN_1406343b0, itemsocketsystemutil.cpp:2534: the
+    // item's own binding, then CItemSocket::AllGemsUsableByCharacter): the item's binding to another character, else
+    // the last socketed gem bound to another character. 0 when characterId may take and wear it. Unlike BindingOwner
+    // it never answers characterId itself, so an item it names goes to that character.
+    public static long BoundOtherOwner(Item item, long characterId) {
+        ItemBinding? binding = item.Transfer?.Binding;
+        if (BoundToOther(binding, characterId)) {
+            return binding!.CharacterId;
+        }
+        ItemGemstone? gem = (item.Socket?.Sockets ?? []).LastOrDefault(gem => gem != null && gem.ItemId != 0 && BoundToOther(gem.Binding, characterId));
+        return gem?.Binding?.CharacterId ?? 0;
+    }
+
     // Mannequins work only in the indoor home. An outdoor plot can be forfeited or expire without its cubes being
     // removed one by one, which would leave the items on a cube that no longer exists.
     public static bool Allowed(int plotMapId) => plotMapId == Constant.DefaultHomeMapId;
