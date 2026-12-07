@@ -352,11 +352,10 @@ public partial class FieldManager : IField {
 
         if (MapData.TryGet(Metadata.XBlock, out FieldAccelerationStructure? accelerationStructure)) {
             AccelerationStructure = accelerationStructure;
-            if (!accelerationStructure.Collision.IsEmpty) {
-                Navigation.Collision = accelerationStructure.Collision;
-            }
+            Navigation.EnableStepLinks(accelerationStructure.Collision);
             Vibrate = new AiVibrate(accelerationStructure.VibrateEntities.ToArray());
         } else {
+            Navigation.EnableStepLinks(null);
             logger.Error("Failed to load acceleration structure for map {MapId}", MapId);
         }
 

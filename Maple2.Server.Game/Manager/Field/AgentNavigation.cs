@@ -25,6 +25,30 @@ public sealed class AgentNavigation {
     private List<Vector3>? currentWorldPath;
     private int currentPathIndex = 0;
     private float currentPathProgress = 0;
+    private HashSet<int>? jumpIndices;
+
+    // Non-boss, non-stationary combat npcs (hostile mobs and Friendly == 1 combat allies with Walk_A/Run_A
+    // animations; excluding pets, home maids, Friendly >= 2 town npcs, and idle patrol routes) cross 1-block
+    // steps via off-mesh jump links. On the original server, 0 bosses, 0 stationary npcs, and 0 idle-only
+    // npcs emit relative Jump_A, whereas 19 Friendly == 1 combat allies emit 215 relative jumps and 260 of
+    // 261 jumping npcs lack Jump_A in their animation table (seq -2 arcs unconditionally on the client).
+    public bool CanStepJump {
+        get {
+            if (npc is FieldPet || npc.MaidUid != 0 || npc.Value.IsBoss) {
+                return false;
+            }
+            if (npc.Value.Metadata.Basic.Friendly is not (0 or 1)) {
+                return false;
+            }
+            if (npc.Patrol != null && !npc.BattleState.InBattle) {
+                return false;
+            }
+            if (npc.Value.Metadata.Action.WalkSpeed <= 0f && npc.Value.Metadata.Action.RunSpeed <= 0f) {
+                return false;
+            }
+            return npc.Value.Animations.ContainsKey("Walk_A") || npc.Value.Animations.ContainsKey("Run_A");
+        }
+    }
 
     public AgentNavigation(FieldNpc fieldNpc, DtCrowdAgent dtAgent, DtCrowd dtCrowd, Navigation fieldNavigation) {
         npc = fieldNpc;
@@ -41,10 +65,10 @@ public sealed class AgentNavigation {
         return FindPath(crowd, startVec, targetVec);
     }
 
-    private List<RcVec3f>? FindPath(DtCrowd crowd, RcVec3f startVec, RcVec3f targetVec) {
+    private List<RcVec3f>? FindPath(DtCrowd crowd, RcVec3f startVec, RcVec3f targetVec, bool allowJump = false, HashSet<int>? pathJumps = null) {
         DtNavMesh navMesh = crowd.GetNavMesh();
         DtNavMeshQuery navMeshQuery = crowd.GetNavMeshQuery();
-        IDtQueryFilter filter = crowd.GetFilter(0);
+        IDtQueryFilter filter = allowJump ? navigation.StepJumpFilter : crowd.GetFilter(0);
         if (!field.FindNearestPoly(startVec, out long pos1Ref, out RcVec3f _)) {
             Logger.Error("Failed to find nearest poly at {StartVec}", startVec);
             return null;
@@ -55,7 +79,7 @@ public sealed class AgentNavigation {
             return null;
         }
 
-        List<RcVec3f>? smoothPath = SmoothPath(navMesh, navMeshQuery, filter, pos1Ref, posRef2, startVec, targetVec);
+        List<RcVec3f>? smoothPath = SmoothPath(navMesh, navMeshQuery, filter, pos1Ref, posRef2, startVec, targetVec, pathJumps);
         if (smoothPath == null) {
             Logger.Error("Failed to find path from {StartVec} to {TargetVec}", startVec, targetVec);
         }
@@ -68,6 +92,12 @@ public sealed class AgentNavigation {
     // something the navmesh leaves out) does not lift the end of the path off the ground.
     public static List<RcVec3f>? SmoothPath(DtNavMesh navMesh, DtNavMeshQuery navMeshQuery, IDtQueryFilter filter, long pos1Ref, long posRef2,
                                             RcVec3f startVec, RcVec3f targetVec) {
+        return SmoothPath(navMesh, navMeshQuery, filter, pos1Ref, posRef2, startVec, targetVec, null);
+    }
+
+    // Overload that records the index of each off-mesh jump takeoff in jumpIndices (segment i -> i + 1 is a jump).
+    public static List<RcVec3f>? SmoothPath(DtNavMesh navMesh, DtNavMeshQuery navMeshQuery, IDtQueryFilter filter, long pos1Ref, long posRef2,
+                                            RcVec3f startVec, RcVec3f targetVec, HashSet<int>? jumpIndices) {
         List<long> pathIterPolys = [];
         navMeshQuery.FindPath(pos1Ref, posRef2, startVec, targetVec, filter, ref pathIterPolys, new DtFindPathOption(0, float.MaxValue));
         if (pathIterPolys.Count == 0) {
@@ -102,7 +132,9 @@ public sealed class AgentNavigation {
             RcVec3f delta = RcVec3f.Subtract(steerPos, iterPos);
             float len = MathF.Sqrt(RcVec3f.Dot(delta, delta));
             // If the steer target is end of path or off-mesh link, do not move past the location.
-            if ((endOfPath || offMeshConnection) && len < DotRecastHelper.STEP_SIZE) {
+            if (len < 1e-5f) {
+                len = 0;
+            } else if ((endOfPath || offMeshConnection) && len < DotRecastHelper.STEP_SIZE) {
                 len = 1;
             } else {
                 len = DotRecastHelper.STEP_SIZE / len;
@@ -153,17 +185,17 @@ public sealed class AgentNavigation {
                 var status4 = navMesh.GetOffMeshConnectionPolyEndPoints(prevRef, polyRef, ref startPosition, ref endPosition);
                 if (status4.Succeeded()) {
                     if (smoothPath.Count < MAX_SMOOTH) {
-                        smoothPath.Add(startPosition);
-                        // Hack to make the dotted path not visible during off-mesh connection.
-                        if ((smoothPath.Count & 1) != 0) {
+                        if (smoothPath.Count == 0 || RcVec3f.Distance(smoothPath[^1], startPosition) > DotRecastHelper.MIN_TARGET_DIST) {
                             smoothPath.Add(startPosition);
                         }
+                        jumpIndices?.Add(smoothPath.Count - 1);
                     }
 
                     // Move position at the other side of the off-mesh link.
                     iterPos = endPosition;
-                    navMeshQuery.GetPolyHeight(pathIterPolys[0], iterPos, out float eh);
-                    iterPos.Y = eh;
+                    if (pathIterPolysCount > 0 && navMeshQuery.GetPolyHeight(pathIterPolys[0], iterPos, out float eh).Succeeded()) {
+                        iterPos.Y = eh;
+                    }
                 }
             }
 
@@ -197,6 +229,7 @@ public sealed class AgentNavigation {
         currentPath = [];
         currentPathIndex = 0;
         currentPathProgress = 0;
+        jumpIndices?.Clear();
         if (path.Count < 2) {
             currentWorldPath = null;
             return false;
@@ -503,6 +536,7 @@ public sealed class AgentNavigation {
         currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
+        jumpIndices?.Clear();
         agent.npos = floor;
         npc.Position = navigation.NpcPosition(floor);
         dropped = npc.Position;
@@ -592,6 +626,13 @@ public sealed class AgentNavigation {
             return default;
         }
 
+        // If the current segment is a 1-block step jump and the npc has not yet walked to its takeoff point, walk
+        // straight to the takeoff point first without advancing past the jump index.
+        if (jumpIndices is { Count: > 0 } && jumpIndices.Contains(currentPathIndex) && currentPathProgress == 0) {
+            followSegment = true;
+            return (npc.Position, start);
+        }
+
         followSegment = true;
         float distance = RcVec3f.Distance(currentPath[currentPathIndex], currentPath[currentPathIndex + 1]);
 
@@ -604,6 +645,10 @@ public sealed class AgentNavigation {
 
             if (currentPathIndex >= currentPath.Count - 1) {
                 return (start, navigation.NpcPosition(currentPath[^1]));
+            }
+
+            if (jumpIndices is { Count: > 0 } && jumpIndices.Contains(currentPathIndex)) {
+                return (start, navigation.NpcPosition(currentPath[currentPathIndex]));
             }
 
             distance = RcVec3f.Distance(currentPath[currentPathIndex], currentPath[currentPathIndex + 1]);
@@ -662,6 +707,30 @@ public sealed class AgentNavigation {
         }
         Vector3 step = direction / distance * moveDist;
         return (start + step, false);
+    }
+
+    // When the next path segment is a 1-block step jump and the npc stands at its takeoff block, consumes the jump
+    // segment (advancing currentPathIndex to the landing point) and returns its world endpoints.
+    public bool TryTakeStepJump(out Vector3 from, out Vector3 to) {
+        from = default;
+        to = default;
+        if (jumpIndices is not { Count: > 0 } || currentPath == null || currentPathProgress != 0
+            || currentPathIndex >= currentPath.Count - 1 || !jumpIndices.Contains(currentPathIndex)) {
+            return false;
+        }
+
+        Vector3 takeoff = navigation.NpcPosition(currentPath[currentPathIndex]);
+        float dx = takeoff.X - npc.Position.X;
+        float dy = takeoff.Y - npc.Position.Y;
+        if (dx * dx + dy * dy > 25f * 25f) {
+            return false;
+        }
+
+        from = takeoff;
+        to = navigation.NpcPosition(currentPath[currentPathIndex + 1]);
+        currentPathIndex++;
+        currentPathProgress = 0;
+        return true;
     }
 
     public Vector3 GetRandomPatrolPoint() {
@@ -790,9 +859,15 @@ public sealed class AgentNavigation {
             }
             for (int i = poly.firstLink; i != DtDetour.DT_NULL_LINK; i = tile.links[i].next) {
                 long next = tile.links[i].refs;
-                if (next != 0 && seen.Add(next)) {
-                    open.Push(next);
+                if (next == 0 || seen.Contains(next)) {
+                    continue;
                 }
+                if (navMesh.GetTileAndPolyByRef(next, out _, out DtPoly nextPoly).Succeeded()
+                    && nextPoly.GetPolyType() == DtPolyTypes.DT_POLYTYPE_OFFMESH_CONNECTION) {
+                    continue;
+                }
+                seen.Add(next);
+                open.Push(next);
             }
         }
         return seen;
@@ -834,8 +909,11 @@ public sealed class AgentNavigation {
         currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
+        jumpIndices?.Clear();
         try {
-            currentPath = FindPath(agent.npos, target);
+            bool allowJump = CanStepJump;
+            HashSet<int>? jumps = allowJump ? (jumpIndices ??= []) : null;
+            currentPath = FindPath(crowd, agent.npos, target, allowJump: allowJump, pathJumps: jumps);
         } catch (Exception ex) {
             Logger.Error(ex, "Failed to find path to {Target}", target);
         }
@@ -887,8 +965,11 @@ public sealed class AgentNavigation {
         currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
+        jumpIndices?.Clear();
         try {
-            currentPath = FindPath(agent.npos, target);
+            bool allowJump = CanStepJump;
+            HashSet<int>? jumps = allowJump ? (jumpIndices ??= []) : null;
+            currentPath = FindPath(crowd, agent.npos, target, allowJump: allowJump, pathJumps: jumps);
         } catch (Exception ex) {
             Logger.Error(ex, "Failed to find path away from {Target}", target);
         }

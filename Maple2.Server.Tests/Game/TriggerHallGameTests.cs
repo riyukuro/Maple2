@@ -82,7 +82,6 @@ public class TriggerHallGameTests : TriggerTestBase {
 
         var navigation = (Navigation) RuntimeHelpers.GetUninitializedObject(typeof(Navigation));
         typeof(Navigation).GetField("navMesh", Any)!.SetValue(navigation, navMesh);
-        typeof(Navigation).GetField("navMeshQuery", Any)!.SetValue(navigation, new DtNavMeshQuery(navMesh));
         typeof(Navigation).GetField("<Crowd>k__BackingField", Any)!.SetValue(navigation, new DtCrowd(new DtCrowdConfig(maxAgentRadius: 0.3f), navMesh,
             _ => new DtQueryDefaultFilter(SampleAreaModifications.SAMPLE_POLYFLAGS_ALL, SampleAreaModifications.SAMPLE_POLYFLAGS_DISABLED,
                 [1f, 10f, 1f, 1f, 2f, 1.5f])));

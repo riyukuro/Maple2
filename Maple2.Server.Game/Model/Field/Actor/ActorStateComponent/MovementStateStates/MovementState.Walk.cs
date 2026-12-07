@@ -140,6 +140,24 @@ public partial class MovementState {
             return;
         }
 
+        if (IsStepJumping) {
+            JumpUpdate(tickCount);
+            if (IsJumping) {
+                Velocity = Vector3.Zero;
+                return;
+            }
+            // If the chase target was lost or combat began while the jump was in flight, stay at the landing
+            // point so AiState / DoIdleBehavior processes the transition cleanly on the next tick.
+            if ((walkType == WalkType.ToTarget && walkTarget != null && Maple2.Model.Validators.NpcTargetRules.ChaseEnds(walkTarget.ObjectId, actor.BattleState.TargetId))
+                || (walkType == WalkType.MoveTo && walkTask?.Priority == NpcTaskPriority.IdleAction && actor.BattleState.InBattle)) {
+                Velocity = Vector3.Zero;
+                return;
+            }
+        } else if (IsJumping) {
+            Velocity = Vector3.Zero;
+            return;
+        }
+
         UpdateMoveSpeed(speedOverride);
 
         float delta = (float) tickDelta / 1000;
@@ -184,6 +202,10 @@ public partial class MovementState {
             }
 
             FollowWalkTarget(false);
+            if (Speed > 0 && actor.Navigation.TryTakeStepJump(out Vector3 jumpFrom, out Vector3 jumpTo)) {
+                StartStepJump(jumpFrom, jumpTo);
+                return;
+            }
             walkSegment = actor.Navigation.Advance(TimeSpan.FromSeconds(0.15), Speed, out walkSegmentSet);
 
             offset = walkSegmentSet ? walkSegment.end - actor.Position : new Vector3(0, 0, 0);
@@ -191,6 +213,10 @@ public partial class MovementState {
 
             if ((!walkSegmentSet || distanceSquared == 0) && walkType == WalkType.ToTarget) {
                 FollowWalkTarget(true);
+                if (Speed > 0 && actor.Navigation.TryTakeStepJump(out jumpFrom, out jumpTo)) {
+                    StartStepJump(jumpFrom, jumpTo);
+                    return;
+                }
                 walkSegment = actor.Navigation.Advance(TimeSpan.FromSeconds(0.15), Speed, out walkSegmentSet);
                 offset = walkSegmentSet ? walkSegment.end - actor.Position : new Vector3(0, 0, 0);
                 distanceSquared = offset.LengthSquared();

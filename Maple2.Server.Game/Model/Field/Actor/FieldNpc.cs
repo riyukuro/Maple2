@@ -532,7 +532,7 @@ public class FieldNpc : Actor<Npc> {
                 pet.NoteReviveState(tickCount);
             }
             isStunned = MovementState.State is ActorState.Stun or ActorState.Hit or ActorState.SummonRevive; // held: no AI, no tasks
-            if (!AiOff && !isStunned) {
+            if (!AiOff && !isStunned && !MovementState.IsStepJumping) {
                 AiState.Update(tickCount);
                 DoIdleBehavior(tickCount);
             }

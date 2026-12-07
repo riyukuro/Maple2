@@ -54,16 +54,27 @@ public static class NpcControlPacket {
     /// </summary>
     public static ByteWriter Jump(FieldNpc npc, short seqId, Vector3 from, Vector3 to, float duration, float scale) =>
         SingleNpcPacket(npc, flags: NpcControlRules.JumpFlags(npc.ControlFlags), velocity: default, animSpeed: 100,
-            bossTargetId: npc.BattleState.TargetId, state: ActorState.Jump, seqId: seqId, jump: (from, to, duration, scale));
+            bossTargetId: npc.BattleState.TargetId, state: ActorState.Jump, seqId: seqId, jump: (from, to, duration, scale, true));
+
+    /// <summary>
+    /// A 1-block step jump: state 0 (gosNone) with sequence -2 (Jump_A) and the relative jump block (isAbsolute = false,
+    /// end point only). The client plays Jump_A immediately and arcs from the entry's position to <paramref name="to"/>
+    /// over 0.45 s (CNpc::ApplySyncBlock, Unk_ArcMover::Set).
+    /// </summary>
+    public static ByteWriter StepJump(FieldNpc npc, Vector3 from, Vector3 to) =>
+        SingleNpcPacket(npc, flags: npc.ControlFlags, velocity: default, animSpeed: 100,
+            bossTargetId: npc.BattleState.TargetId, state: ActorState.None, seqId: ANI_JUMP_A,
+            jump: (from, to, 0, 0, false), positionOverride: from);
 
     private static ByteWriter SingleNpcPacket(FieldNpc npc, byte flags, Vector3S velocity,
             short animSpeed, int bossTargetId, ActorState state, short seqId,
-            (Vector3 From, Vector3 To, float Duration, float Scale)? jump = null) {
+            (Vector3 From, Vector3 To, float Duration, float Scale, bool IsAbsolute)? jump = null,
+            Vector3? positionOverride = null) {
         var pWriter = Packet.Of(SendOp.NpcControl);
         pWriter.WriteShort(1);
 
         using var buffer = new PoolByteWriter();
-        buffer.WriteNpcEntry(npc, flags, velocity, animSpeed, bossTargetId, state, seqId, jump);
+        buffer.WriteNpcEntry(npc, flags, velocity, animSpeed, bossTargetId, state, seqId, jump, positionOverride: positionOverride);
         pWriter.WriteShort((short) buffer.Length);
         pWriter.WriteBytes(buffer.ToArray());
         return pWriter;
@@ -72,11 +83,17 @@ public static class NpcControlPacket {
     private static void NpcBuffer(this PoolByteWriter buffer, FieldNpc npc, bool isTalk = false) {
         ActorState state;
         short seqId;
+        Vector3S velocity = npc.MovementState.Velocity;
         NpcControlRules.HitEntry? hit = null;
 
         if (isTalk) {
             state = ActorState.Talk;
             seqId = -1;
+        } else if (npc.MovementState.IsStepJumping) {
+            // Keep playing Jump_A on the client while the 1-block step jump arc runs (state 0, seq -1, vel 0).
+            state = ActorState.None;
+            seqId = -1;
+            velocity = default;
         } else {
             hit = npc.MovementState.HitEntry;
             state = npc.ControlState;
@@ -88,7 +105,7 @@ public static class NpcControlPacket {
 
         buffer.WriteNpcEntry(npc,
             flags: npc.ControlFlags,
-            velocity: npc.MovementState.Velocity,
+            velocity: velocity,
             animSpeed: NpcControlRules.WireAnimSpeed(npc.Animation.SequenceSpeed, !isTalk && npc.MovementState.State == ActorState.Hit),
             bossTargetId: npc.BattleState.TargetId,
             state: state,
@@ -117,11 +134,11 @@ public static class NpcControlPacket {
 
     private static void WriteNpcEntry(this PoolByteWriter buffer, FieldNpc npc,
             byte flags, Vector3S velocity, short animSpeed, int bossTargetId,
-            ActorState state, short seqId, (Vector3 From, Vector3 To, float Duration, float Scale)? jump = null,
-            NpcControlRules.HitEntry? hit = null) {
+            ActorState state, short seqId, (Vector3 From, Vector3 To, float Duration, float Scale, bool IsAbsolute)? jump = null,
+            NpcControlRules.HitEntry? hit = null, Vector3? positionOverride = null) {
         buffer.WriteInt(npc.ObjectId);
         buffer.WriteByte(flags);
-        buffer.Write<Vector3S>(npc.Position);
+        buffer.Write<Vector3S>(positionOverride ?? npc.Position);
         buffer.WriteShort((short) (npc.Transform.RotationAnglesDegrees.Z * 10));
         buffer.Write<Vector3S>(velocity);
         buffer.WriteShort(animSpeed);
@@ -138,7 +155,7 @@ public static class NpcControlPacket {
         // npc to the world origin; without a jump the npc now hops on the spot.
         if (seqId is ANI_JUMP_A or ANI_JUMP_B) {
             if (jump is { } arc) {
-                buffer.WriteJump(isAbsolute: true, arc.From, arc.To, arc.Duration, arc.Scale);
+                buffer.WriteJump(isAbsolute: arc.IsAbsolute, arc.From, arc.To, arc.Duration, arc.Scale);
             } else {
                 buffer.WriteJump(isAbsolute: false, default, npc.Position, 0, 0);
             }

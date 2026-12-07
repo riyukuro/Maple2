@@ -51,7 +51,6 @@ public class NpcCastGapTests : NpcCastFixture {
 
         var navigation = (Navigation) RuntimeHelpers.GetUninitializedObject(typeof(Navigation));
         navigation.GetType().GetField("navMesh", Any)!.SetValue(navigation, navMesh);
-        navigation.GetType().GetField("navMeshQuery", Any)!.SetValue(navigation, new DtNavMeshQuery(navMesh));
         navigation.GetType().GetField("<Crowd>k__BackingField", Any)!.SetValue(navigation, new DtCrowd(new DtCrowdConfig(maxAgentRadius: 0.3f), navMesh,
             _ => new DtQueryDefaultFilter(SampleAreaModifications.SAMPLE_POLYFLAGS_ALL, SampleAreaModifications.SAMPLE_POLYFLAGS_DISABLED,
                 [1f, 10f, 1f, 1f, 2f, 1.5f])));

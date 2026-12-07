@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System.Collections.Concurrent;
+using System.Numerics;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Detour.Crowd;
@@ -16,22 +17,77 @@ namespace Maple2.Server.Game.Manager.Field;
 public sealed class Navigation : IDisposable {
     private static readonly ILogger Logger = Log.Logger.ForContext<Navigation>();
 
+    private static readonly ConcurrentDictionary<(string Name, bool HasCollision), Lazy<DtNavMesh>> MeshCache = new();
+
     public readonly string Name;
-    private readonly DtNavMesh navMesh;
-    private readonly DtNavMeshQuery navMeshQuery;
-    public DtCrowd Crowd { get; private set; }
+    private DtNavMesh? navMesh;
+    public DtCrowd Crowd { get; private set; } = null!;
     private readonly DtCrowdAgentConfig crowdAgentConfig = new DtCrowdAgentConfig();
+
+    internal DtNavMesh? NavMesh => navMesh;
+
+    // Filter 0 (Crowd.GetFilter(0)): walkable ground only, excluding 1-block off-mesh jump links so nearest-poly
+    // lookups, friendly npcs, spawn spread, breakable drops and patrols behave unchanged.
+    public static DtQueryDefaultFilter WalkFilter() => new(
+        SampleAreaModifications.SAMPLE_POLYFLAGS_ALL & ~SampleAreaModifications.SAMPLE_POLYFLAGS_JUMP,
+        SampleAreaModifications.SAMPLE_POLYFLAGS_DISABLED | SampleAreaModifications.SAMPLE_POLYFLAGS_JUMP,
+        [1f, 10f, 1f, 1f, 2f, NavMeshStepLinks.JumpAreaCost]);
+
+    // Filter that allows crossing 1-block step jump links (used by combat mobs chasing/returning over stacked blocks).
+    public static DtQueryDefaultFilter JumpFilter() => new(
+        SampleAreaModifications.SAMPLE_POLYFLAGS_ALL,
+        SampleAreaModifications.SAMPLE_POLYFLAGS_DISABLED,
+        [1f, 10f, 1f, 1f, 2f, NavMeshStepLinks.JumpAreaCost]);
+
+    private IDtQueryFilter? stepJumpFilter;
+    public IDtQueryFilter StepJumpFilter => stepJumpFilter ??= JumpFilter();
 
     public Navigation(string name) {
         Name = name;
-        navMesh = LoadNavMesh();
-        navMeshQuery = new DtNavMeshQuery(navMesh);
+    }
 
-        Crowd = new DtCrowd(new DtCrowdConfig(maxAgentRadius: 0.3f), navMesh, __ => new DtQueryDefaultFilter(
-            SampleAreaModifications.SAMPLE_POLYFLAGS_ALL,
-            SampleAreaModifications.SAMPLE_POLYFLAGS_DISABLED,
-            [1f, 10f, 1f, 1f, 2f, 1.5f]) // TODO: understand what actually these values are
-        );
+    internal Navigation(DtNavMesh mesh, FieldCollision? collision = null) {
+        Name = string.Empty;
+        navMesh = mesh;
+        EnableStepLinks(collision);
+    }
+
+    private static DtCrowd CreateCrowd(DtNavMesh mesh) =>
+        new(new DtCrowdConfig(maxAgentRadius: 0.3f), mesh, __ => WalkFilter());
+
+    // Builds and caches the augmented navmesh once per (xblock name, hasCollision) using single-flight Lazy
+    // initialization so concurrent field instances share one build and one immutable DtNavMesh.
+    internal static DtNavMesh GetOrBuildCached(string name, FieldCollision? collision, Func<DtNavMesh> loadRaw) {
+        FieldCollision? activeCollision = collision is { IsEmpty: false } ? collision : null;
+        var key = (name, activeCollision != null);
+        Lazy<DtNavMesh> entry = MeshCache.GetOrAdd(key, _ => new Lazy<DtNavMesh>(() => {
+            DtNavMesh raw = loadRaw();
+            return NavMeshStepLinks.Build(raw, activeCollision, NpcGround.Lift(raw));
+        }, LazyThreadSafetyMode.ExecutionAndPublication));
+        try {
+            return entry.Value;
+        } catch {
+            MeshCache.TryRemove(new KeyValuePair<(string, bool), Lazy<DtNavMesh>>(key, entry));
+            throw;
+        }
+    }
+
+    // Attaches the map's world collision and resolves the augmented navmesh (cached once per map xblock)
+    // before any crowd agents are added.
+    public void EnableStepLinks(FieldCollision? collision) {
+        Collision = collision is { IsEmpty: false } ? collision : null;
+        DtNavMesh resolved;
+        if (!string.IsNullOrEmpty(Name)) {
+            resolved = GetOrBuildCached(Name, Collision, () => LoadNavMesh(Name));
+        } else {
+            DtNavMesh source = navMesh ?? throw new InvalidOperationException("Navigation has no navmesh loaded.");
+            resolved = NavMeshStepLinks.Build(source, Collision, NpcGround.Lift(source));
+        }
+        navMesh = resolved;
+        Crowd = CreateCrowd(navMesh);
+        lift = null;
+        islands = null;
+        islandCount = 0;
     }
 
     private static string MeshPath(string name) {
@@ -43,8 +99,8 @@ public sealed class Navigation : IDisposable {
         return File.Exists(MeshPath(name));
     }
 
-    private DtNavMesh LoadNavMesh() {
-        FileStream fs = new FileStream(MeshPath(Name), FileMode.Open, FileAccess.Read);
+    private static DtNavMesh LoadNavMesh(string name) {
+        FileStream fs = new FileStream(MeshPath(name), FileMode.Open, FileAccess.Read);
         BinaryReader br = new BinaryReader(fs);
         DtMeshSetReader reader = new DtMeshSetReader();
 
@@ -60,7 +116,7 @@ public sealed class Navigation : IDisposable {
 
     // The navmesh's lift over the block tops (NpcGround.Lift), taken once from the loaded navmesh.
     private float? lift;
-    public float Lift => lift ??= NpcGround.Lift(navMesh);
+    public float Lift => lift ??= NpcGround.Lift(navMesh!);
 
     // The map's world collision (blocks, boxes, mesh floors and walls), shared by every field of the map; null or empty
     // when the map data has none, and heights then come from the navmesh alone.
@@ -116,7 +172,7 @@ public sealed class Navigation : IDisposable {
                 return island;
             }
             island = ++islandCount;
-            foreach (long linked in AgentNavigation.LinkedPolys(navMesh, polyRef)) {
+            foreach (long linked in AgentNavigation.LinkedPolys(navMesh!, polyRef)) {
                 labels[linked] = island;
             }
             return island;

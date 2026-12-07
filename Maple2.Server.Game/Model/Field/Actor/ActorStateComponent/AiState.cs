@@ -108,6 +108,10 @@ public class AiState {
     }
 
     public void Update(long tickCount) {
+        if (actor.MovementState.IsStepJumping) {
+            return;
+        }
+
         // A chase ends with its target: the npc does not walk on to an actor it no longer fights (a dead player).
         bool chaseOver = currentTask is MovementState.NpcMoveTargetDistanceTask chase
             && NpcTargetRules.ChaseEnds(chase.Target.ObjectId, actor.BattleState.TargetId);
