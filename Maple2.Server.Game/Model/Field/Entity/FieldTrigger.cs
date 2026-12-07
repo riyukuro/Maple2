@@ -59,7 +59,7 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
     public List<string> GetStateNames() => trigger.States.Select(x => x.Name).ToList();
 
     public bool Skip() {
-        if (Context.TryGetSkip(out TriggerState? skip)) {
+        if (Context.TryTakeSkip(out TriggerState? skip)) {
             nextState = skip;
             Field.Broadcast(CinematicPacket.StartSkip());
             return true;

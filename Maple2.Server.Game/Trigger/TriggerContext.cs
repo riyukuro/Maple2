@@ -50,6 +50,17 @@ public partial class TriggerContext : ITriggerContext {
         return true;
     }
 
+    // The skip target, taken: a skip is used once. The client sends its skip once per skip button (SkipCinematic sets
+    // m_bSkipped until the next skip packet, uicutscenecinematic.cpp:470-503); a kept target let a resend jump back to
+    // it again and again (its spawns, rewards and moves each time) and held the dead-end release off for good.
+    public bool TryTakeSkip([NotNullWhen(true)] out TriggerState? state) {
+        if (!TryGetSkip(out state)) {
+            return false;
+        }
+        skipState = null;
+        return true;
+    }
+
     private void Broadcast(ByteWriter packet) => Field.Broadcast(packet);
 
     private string lastDebugKey = "";

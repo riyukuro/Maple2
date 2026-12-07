@@ -147,6 +147,23 @@ public class NextTriggerTests {
         Assert.That(field.UserValues.Get(TriggerId, "first"), Is.EqualTo(0));
     }
 
+    // A skip is used once: the client sends it once per skip key (SkipCinematic, uicutscenecinematic.cpp:470-503).
+    // A second one without a new set_skip changes nothing; before, it jumped back to the skip state again.
+    [Test]
+    public void SkipCutscene_IsUsedOnce() {
+        var test = new TestGameSession();
+        test.Start();
+        (FieldManager field, FieldTrigger trigger) = Setup(test);
+        Step(trigger);
+        trigger.Context.SetSkip("b");
+
+        Assert.That(trigger.Skip(), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(trigger.Skip(), Is.False);
+            Assert.That(trigger.Context.TryGetSkip(out _), Is.False);
+        });
+    }
+
     // Without a skip state the skip does nothing.
     [Test]
     public void SkipCutscene_WithoutASkipState_ChangesNothing() {

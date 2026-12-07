@@ -1007,6 +1007,11 @@ public partial class FieldManager : IField {
         if (!TryGetPortal(portalId, out FieldPortal? fieldPortal)) {
             return false;
         }
+        // A quest's summoned portal is its owner's: only the owner is sent it (PortalPacket.Add to the owner), so no
+        // other client has it to use, and another's use took the owner into the quest map and removed the portal.
+        if (fieldPortal is FieldQuestPortal questPortal && questPortal.Owner != session.Player) {
+            return false;
+        }
 
         // The client never uses a disabled portal (the action key and the mouse pick skip it, actionkeyobject.cpp:887,
         // mouseinteract.cpp:406) and waits for no answer to a portal use, so the use is refused without one. A portal

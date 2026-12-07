@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
@@ -41,6 +41,25 @@ public class PortalUseRefusalTests : TriggerTestBase {
 
         Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
         Assert.That(test.Session.Field, Is.SameAs(Field));
+    }
+
+    // A quest's summoned portal is sent only to its owner (FieldManager.State, PortalPacket.Add to the owner): another
+    // player's use is refused and the portal stays. Before, the other player went into the quest map and the owner's
+    // portal was removed.
+    [Test]
+    public void AnotherPlayersQuestPortal_IsRefusedAndKept() {
+        StartWithPortal(PortalType.Field);
+        var questPortal = new FieldQuestPortal(test.Session.Player, Field, 900, new Portal(900, 2000901, 1, PortalType.Quest,
+            PortalActionType.Interact, Vector3.Zero, Vector3.Zero, new Vector3(100, 100, 100), 0, 0, true, false, true));
+        var portals = (System.Collections.IDictionary) typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Field)!;
+        portals[900] = questPortal;
+        TestGameSession other = SecondPlayer();
+
+        Assert.Multiple(() => {
+            Assert.That(Field.UsePortal(other.Session, 900, ""), Is.False);
+            Assert.That(Field.TryGetPortal(900, out _), Is.True);
+            Assert.That(other.Session.Field, Is.SameAs(Field));
+        });
     }
 
     [Test]
