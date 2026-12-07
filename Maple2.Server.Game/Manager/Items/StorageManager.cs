@@ -64,6 +64,12 @@ public sealed class StorageManager : IDisposable {
         session.Storage = null;
     }
 
+    public bool HoldsItemId(int itemId) {
+        lock (session.Item) {
+            return items.Any(item => item.Id == itemId);
+        }
+    }
+
     public void Delete(long uid) {
         lock (session.Item) {
             Item? item = items.Get(uid);

@@ -274,6 +274,8 @@ public sealed class PetManager : IDisposable {
 
     public Item? Get(long uid) => items.Get(uid);
 
+    public bool HoldsItemId(int itemId) => items.Any(item => item.Id == itemId);
+
     internal enum PieceResult { None, Reduced, Removed }
 
     // Takes amount pieces off the item: the stack shrinks, or the item leaves the collection with its last piece.

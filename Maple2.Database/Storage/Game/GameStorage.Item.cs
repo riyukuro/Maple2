@@ -240,6 +240,17 @@ public partial class GameStorage {
             return LoadItems(Context.Item.Where(item => item.OwnerId == accountId && item.Group == ItemGroup.Default));
         }
 
+        // Whether a bag row of the item id lies in the account's storage (owner = the account, when withStorage) or in
+        // the bag of a pet whose row the character or the account owns (a pet's bag is keyed by the pet's uid). The
+        // character's own bag and worn rows are not read: the session's memory holds those.
+        public bool StoredOrInPetBag(int itemId, long characterId, long accountId, bool withStorage) {
+            IQueryable<long> pets = Context.Item
+                .Where(pet => (pet.OwnerId == characterId || pet.OwnerId == accountId) && pet.Group == ItemGroup.Default)
+                .Select(pet => pet.Id);
+            return Context.Item.Any(row => row.ItemId == itemId && row.Group == ItemGroup.Default
+                && ((withStorage && row.OwnerId == accountId) || pets.Contains(row.OwnerId)));
+        }
+
         // The ones of ownerIds that own a bag row (a pet's bag is keyed by the pet's uid, PetManager).
         public HashSet<long> OwnersWithItems(ICollection<long> ownerIds) {
             if (ownerIds.Count == 0) {

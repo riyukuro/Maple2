@@ -7,6 +7,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -115,13 +116,15 @@ public class WeddingHandler : FieldPacketHandler {
 
     // Wedding 37 (UIWeddingPageSkill::vfunc_3, uiweddingpage.cpp:310): the id of a wedding skill of type item.
     // The item is given when WeddingSkillRules allows it. The client has no result text for this request, so a
-    // refusal sends nothing; a full bag gets the inventory alert.
+    // refusal sends nothing; a full bag gets the inventory alert. The client tests only the bag tab of the item
+    // (Inventory FUN_140a5e2e0, inventory.cpp:650) before it sends; the server also counts the item as held while
+    // it is worn, in the account storage or in a pet's bag, or the item moved there could be taken again and again.
     private void HandleReceiveSkillItem(GameSession session, IByteReader packet) {
         int skillId = packet.ReadInt();
         Marriage marriage = session.Marriage.Marriage;
         // The grade as the client's skill page reads it (MarriageExpRules.GradeExp), so the button it shows active works.
         WeddingSkill? skill = WeddingSkillRules.ItemToGive(skillId, marriage.Status, session.Marriage.GradeExp(),
-            session.TableMetadata.WeddingTable, itemId => session.Item.Inventory.Find(itemId).Any());
+            session.TableMetadata.WeddingTable, itemId => HoldsSkillItem(session, itemId));
         if (skill == null) {
             Logger.Debug("Wedding skill item {Id} refused for {CharacterId}", skillId, session.CharacterId);
             return;
@@ -134,6 +137,22 @@ public class WeddingHandler : FieldPacketHandler {
         if (!session.Item.Inventory.Add(item, true)) {
             session.Send(ChatPacket.Alert(StringCode.s_err_inventory));
         }
+    }
+
+    private static bool HoldsSkillItem(GameSession session, int itemId) {
+        if (session.Item.Inventory.Find(itemId).Any()) {
+            return true;
+        }
+        EquipManager equips = session.Item.Equips;
+        if (equips.Gear.Values.Concat(equips.Outfit.Values).Concat(equips.Outfit2.Values).Concat(equips.Badge.Values)
+            .Any(item => item.Id == itemId)) {
+            return true;
+        }
+        if (session.Pet?.HoldsItemId(itemId) == true || session.Storage?.HoldsItemId(itemId) == true) {
+            return true;
+        }
+        using GameStorage.Request db = session.GameStorage.Context();
+        return db.StoredOrInPetBag(itemId, session.CharacterId, session.AccountId, withStorage: session.Storage == null);
     }
 
     private static void HandlePropose(GameSession session, IByteReader packet) {

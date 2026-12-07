@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -296,5 +297,72 @@ public class WeddingModeHandlerTests {
             writer.WriteInt(1);
         });
         Assert.That(proposer.TakeSent(), Is.Empty);
+    }
+
+    private const int SkillItemId = 20303183;
+
+    // A married proposer at grade 5 of a wedding table whose skill 5 gives the item (KR weddingskill.xml row 5).
+    private void MarryForSkillItem() {
+        proposer.SetTable(new WeddingTable(new Dictionary<MarriageExpType, WeddingReward>(), new Dictionary<int, WeddingPackage>(),
+            new Dictionary<int, WeddingSkill> { [5] = new WeddingSkill(5, WeddingSkillType.Item, 5, SkillItemId, 4, 1) },
+            new Dictionary<int, long> { [1] = 0, [2] = 1300, [3] = 2600, [4] = 4000, [5] = 5400, [6] = 7000 }));
+        proposer.Register(TestGameSession.Metadata(SkillItemId));
+        proposer.Session.Marriage.Marriage = new Marriage {
+            Id = 1, Status = MaritalStatus.Married, Partner1 = new MarriagePartner(), Partner2 = new MarriagePartner(),
+            ExpHistory = [new MarriageExp { Type = MarriageExpType.WeddingMissionGroom, Amount = 6000 }],
+        };
+    }
+
+    private void ReceiveSkillItem() => Send(proposer, writer => {
+        writer.WriteByte(0x25);
+        writer.WriteInt(5);
+    });
+
+    private int BagCount() => proposer.Session.Item.Inventory.Find(SkillItemId).Sum(item => item.Amount);
+
+    // 0x25 with the item nowhere: the item is given, once (the client's own test, the bag).
+    [Test]
+    public void ReceiveSkillItem_NotHeld_GivesTheItemOnce() {
+        MarryForSkillItem();
+        ReceiveSkillItem();
+        ReceiveSkillItem();
+        Assert.That(BagCount(), Is.EqualTo(1));
+    }
+
+    // 0x25 while the item lies in the account storage: nothing, or the item moved there could be taken again and again.
+    [Test]
+    public void ReceiveSkillItem_HeldInAccountStorage_GivesNothing() {
+        MarryForSkillItem();
+        using (GameStorage.Request db = proposer.Storage.Context()) {
+            Assume.That(db.CreateItem(proposer.AccountId, new Item(TestGameSession.Metadata(SkillItemId))), Is.Not.Null);
+        }
+        ReceiveSkillItem();
+        Assert.That(BagCount(), Is.Zero);
+    }
+
+    // 0x25 while the item lies in the bag of a pet the character holds (the bag rows are keyed by the pet's uid).
+    [Test]
+    public void ReceiveSkillItem_HeldInPetBag_GivesNothing() {
+        MarryForSkillItem();
+        proposer.Register(TestGameSession.Metadata(61000001));
+        using (GameStorage.Request db = proposer.Storage.Context()) {
+            Item pet = db.CreateItem(proposer.CharacterId, new Item(TestGameSession.Metadata(61000001)))!;
+            Assume.That(db.CreateItem(pet.Uid, new Item(TestGameSession.Metadata(SkillItemId))), Is.Not.Null);
+        }
+        ReceiveSkillItem();
+        Assert.That(BagCount(), Is.Zero);
+    }
+
+    // 0x25 while the item lies in the open storage (moved there after the load, not yet saved).
+    [Test]
+    public void ReceiveSkillItem_HeldInOpenStorage_GivesNothing() {
+        MarryForSkillItem();
+        ReceiveSkillItem();
+        Item given = proposer.Session.Item.Inventory.Find(SkillItemId).Single();
+        proposer.Session.Storage = new Maple2.Server.Game.Manager.Items.StorageManager(proposer.Session);
+        proposer.Session.Storage.Deposit(given.Uid, -1, given.Amount);
+        Assume.That(BagCount(), Is.Zero);
+        ReceiveSkillItem();
+        Assert.That(BagCount(), Is.Zero);
     }
 }
