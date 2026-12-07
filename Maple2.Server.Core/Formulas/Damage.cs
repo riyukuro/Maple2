@@ -1,8 +1,10 @@
 ﻿namespace Maple2.Server.Core.Formulas;
 
 public static class Damage {
+    // The share of a hit a resistance lets through, never below none: a resistance past 1500 made it negative, and a
+    // negative hit grew the target's shield (DamageCalculator.AbsorbShield).
     public static double CalculateResistance(double targetPiercingResistance, double casterPiercingMultiplier) {
-        return (1500.0 - Math.Max(0, targetPiercingResistance - 1500 * casterPiercingMultiplier)) / 1500;
+        return Math.Max(0, (1500.0 - Math.Max(0, targetPiercingResistance - 1500 * casterPiercingMultiplier)) / 1500);
     }
 
     /// <summary>

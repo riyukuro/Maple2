@@ -11,6 +11,9 @@ namespace Maple2.Server.Game.Util;
 
 public static class DamageCalculator {
     // Npcs (not pets) use their own factor; players and pets keep the unconfirmed one.
+    // Chosen here: below long.MaxValue, so the cast of a hit to long stays in range.
+    public const double MaxHit = 9e18;
+
     internal static double AttackDamageFactor(bool npcCaster) => npcCaster ? Constant.NpcAttackDamageFactor : Constant.AttackDamageFactor;
 
     // The share of the target's defense a hit counts: the caster's piercing rate (stat 0x1f in thousandths, so 0.15 is
@@ -29,7 +32,11 @@ public static class DamageCalculator {
 
     // A shield takes a hit up to its value: what is left of the shield, what is left of the hit, and whether the
     // shield broke (the hit was larger than the shield).
+    // A hit of no damage (none, negative or not a number) leaves the shield as it is.
     public static (long ShieldLeft, double DamageLeft, bool Broken) AbsorbShield(long shield, double damage) {
+        if (!(damage > 0)) {
+            return (shield, 0, false);
+        }
         if (shield >= damage) {
             return (shield - (long) damage, 0, false);
         }
@@ -337,6 +344,10 @@ public static class DamageCalculator {
         }
         attackDamage *= NpcRankDamageFactor(caster, target);
         attackDamage *= DarkStreamReceivedFactor(target);
+
+        // A hit is at least 1 (as below) before the shields too, and a number: a NaN (a resistance at -1 divided by 0)
+        // broke every shield and came out as long.MinValue. The top bound keeps the cast to long in range.
+        attackDamage = double.IsNaN(attackDamage) ? 1 : Math.Clamp(attackDamage, 1, MaxHit);
 
         // Apply any shields
         foreach (Buff buff in BuffManager.Shields(target.Buffs.EnumerateBuffs())) {

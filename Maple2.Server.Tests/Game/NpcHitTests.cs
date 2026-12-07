@@ -191,6 +191,19 @@ public class NpcHitTests : NpcHitFixture {
     // A skill's damage value (not a const one) adds a flat amount to the hit: 239 to 1528 by level on the GMS2 item
     // skill 92004008, of rate 0. The hit multiplied it by the caster's weapon attack roll instead, so a player's hit of
     // rate 0 and value 239 dealt the weapon attack x 239.
+    // A bonus or weapon attack resistance of -1 or below divided by 0 or a negative: an infinite or negative attack,
+    // then a NaN hit (long.MinValue) that broke every shield. A resistance past 1500 let a negative share through.
+    [TestCase(-1f, 0f)]
+    [TestCase(0f, -1f)]
+    [TestCase(-1.5f, -1.5f)]
+    public void AResistanceOfMinusOneOrBelowLeavesAFiniteAttack(float bonusResistance, float weaponResistance) {
+        FieldNpc npc = Spawn(1);
+        FieldPlayer player = Striker(npc);
+        (double min, double max) = player.Stats.GetBonusAttack(bonusResistance, weaponResistance);
+        Assert.That(double.IsFinite(min) && min >= 0 && double.IsFinite(max) && max >= 0, Is.True, $"{min}, {max}");
+        Assert.That(Maple2.Server.Core.Formulas.Damage.CalculateResistance(3000, 0), Is.EqualTo(0));
+    }
+
     [Test]
     public void TheDamageValueAddsToTheHit() {
         FieldNpc npc = Spawn(1);

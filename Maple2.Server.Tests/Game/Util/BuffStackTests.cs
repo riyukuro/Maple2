@@ -107,6 +107,9 @@ public class BuffStackTests {
     [TestCase(1000, 400.0, 600, 0.0, false)]
     [TestCase(1000, 1000.0, 0, 0.0, false)]
     [TestCase(1000, 1500.5, 0, 500.5, true)]
+    // A hit of no damage: before, a negative one grew the shield and a NaN broke it.
+    [TestCase(1000, -5000.0, 1000, 0.0, false)]
+    [TestCase(1000, double.NaN, 1000, 0.0, false)]
     public void ShieldTakesTheHit(long shield, double damage, long shieldLeft, double damageLeft, bool broken) {
         (long left, double rest, bool broke) = Maple2.Server.Game.Util.DamageCalculator.AbsorbShield(shield, damage);
         Assert.That(left, Is.EqualTo(shieldLeft));

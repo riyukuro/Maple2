@@ -87,12 +87,17 @@ public class StatsManager {
     /// <param name="targetBonusAttackResistance">Target's total Bonus Attack resistance</param>
     /// <param name="targetMaxWeaponAttackResistance">Target's total Max Weapon Attack resistance</param>
     /// <returns>Tuple. Item1 = Min Damage. Item2 = Max Damage.</returns>
+    // Chosen here: a resistance's divisor (1 + resistance) is at least this, at most a 100 times weakness.
+    public const double MinResistanceDivisor = 0.01;
+
     public (double, double) GetBonusAttack(float targetBonusAttackResistance, float targetMaxWeaponAttackResistance) {
         switch (Actor) {
             case FieldPlayer player:
                 double bonusAttack = Values[BasicAttribute.BonusAtk].Total + Constant.PetAttackMultiplier * Values[BasicAttribute.PetBonusAtk].Total;
-                double bonusAttackResistance = 1 / (1 + targetBonusAttackResistance);
-                double weaponAttackWeakness = 1 / (1 + targetMaxWeaponAttackResistance);
+                // A resistance of -1 or below (as the KMS2 PvP buff 90000806 takes the piercing resistance, DamageCalculator.
+                // DefensePierce) leaves nothing to divide by: before, an infinite or negative attack and a NaN hit.
+                double bonusAttackResistance = 1 / Math.Max(MinResistanceDivisor, 1 + targetBonusAttackResistance);
+                double weaponAttackWeakness = 1 / Math.Max(MinResistanceDivisor, 1 + targetMaxWeaponAttackResistance);
                 double bonusAttackCoefficient = bonusAttackResistance * BonusAttackCoefficient(player);
                 double minDamage = weaponAttackWeakness * Values[BasicAttribute.MinWeaponAtk].Total + bonusAttackCoefficient * bonusAttack;
                 double maxDamage = weaponAttackWeakness * Values[BasicAttribute.MaxWeaponAtk].Total + bonusAttackCoefficient * bonusAttack;
