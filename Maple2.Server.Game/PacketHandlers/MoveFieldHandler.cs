@@ -88,8 +88,14 @@ public class MoveFieldHandler : FieldPacketHandler {
         int portalId = packet.ReadInt();
         packet.ReadInt();
         packet.ReadInt();
-        packet.ReadUnicodeString();
-        string password = packet.ReadUnicodeString(); // Password for locked portals
+        // Two strings (FUN_1401fa9a0, packetpayloadserializers.cpp:446-454): MyPC::SendRequestMoveFieldMode0
+        // (mypc.cpp:3143-3159) writes its strPwd first and strA second. The home password box answer puts the code in
+        // the first (mypc.cpp:958-959, a home portal); a portal's own password box puts it in the second
+        // (PortalAction::FUN_140956be0, actionkeyobject.cpp:1160). The other one is empty. Only the second was read,
+        // so a home password never matched.
+        string firstPassword = packet.ReadUnicodeString();
+        string secondPassword = packet.ReadUnicodeString();
+        string password = secondPassword.Length > 0 ? secondPassword : firstPassword;
 
         // The client uses only a portal that reaches the character (FieldPortal.Reaches).
         if (session.Field.TryGetPortal(portalId, out FieldPortal? fieldPortal) && !fieldPortal.Reaches(session.Player)) {

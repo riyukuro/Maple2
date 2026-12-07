@@ -3,7 +3,9 @@ using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -41,6 +43,33 @@ public class PortalUseRefusalTests : TriggerTestBase {
 
         Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
         Assert.That(test.Session.Field, Is.SameAs(Field));
+    }
+
+    // RequestMoveField 0 carries two strings (MyPC::SendRequestMoveFieldMode0, mypc.cpp:3143-3159, writes strPwd then
+    // strA): the home password box's answer is the first (mypc.cpp:958-959), a portal's own password box's the second
+    // (actionkeyobject.cpp:1160). Only the second was read, so a code in the first was always refused.
+    [TestCase(TestPortalCode, "", false)]
+    [TestCase("", TestPortalCode, false)]
+    [TestCase("", WrongPortalCode, true)]
+    [TestCase(WrongPortalCode, "", true)]
+    public void ThePasswordIsReadFromEitherString(string first, string second, bool refused) {
+        // The dungeon lobby portal: past the password it is refused outside a dungeon with no answer, so a matched code
+        // sends nothing and a wrong one the notice.
+        FieldPortal portal = StartWithPortal(PortalType.DungeonReturnToLobby);
+        portal.Password = TestPortalCode;
+        test.Session.Player.Position = Vector3.Zero;
+
+        new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(0);
+            writer.WriteInt(Field.MapId);
+            writer.WriteInt(2);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+            writer.WriteUnicodeString(first);
+            writer.WriteUnicodeString(second);
+        }));
+
+        Assert.That(test.TakeSentOps().Contains(SendOp.Notice), Is.EqualTo(refused));
     }
 
     // A quest's summoned portal is sent only to its owner (FieldManager.State, PortalPacket.Add to the owner): another
