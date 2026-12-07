@@ -760,6 +760,10 @@ public sealed partial class GameSession : Core.Network.Session {
     public bool PetAttackOff;
     // The client was told the pet is away (a field that allows no pet); sent once until the pet is back.
     private bool resummonUnSummonSent;
+    // A pet was out when the player left the last field. The field change's unsummon rebuilds no stats, so an entry
+    // without the pet (a field that allows none, a summon refused) rebuilds them, as the client clears the player's
+    // pet item at its UnSummon (CPetManager::OnPetUnsummoned, petmanager.cpp:817-826).
+    private bool leftWithPet;
     private bool noticeBannerSent;
     // The pet to bring back after a move to another channel or game server (MigrateOutRequest.pet_uid).
     public long SummonedPetUid => Pet?.Pet.Uid ?? resummonPetUid;
@@ -778,6 +782,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Trade?.Dispose();
         Storage?.Dispose();
         // A summoned pet leaves the field with its owner and is summoned again in the next one (EnterField).
+        leftWithPet = Pet != null;
         if (Pet != null) {
             resummonPetUid = Pet.Pet.Uid;
             resummonUnSummonSent = false;
@@ -1074,11 +1079,15 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // The Chaos Raid lines count only in their room and the massive event speed lines only in their game's field:
-    // entering or leaving one rebuilds the stats with the new field. A rebuild sends the stats itself, so the entry
+    // entering or leaving one rebuilds the stats with the new field, as does an entry without the pet the player
+    // left the last field with. A rebuild sends the stats itself, so the entry
     // sends them once either way (a rebuild left for a battle ride's end sends them here).
     internal void SendEntryStats(DungeonGroupType? leftGroup, int leftMapId) {
         if (Field == null) return;
-        if (DungeonAbilityRules.RebuildsOnEntry(leftGroup, StatsManager.DungeonGroupOf(Field))
+        bool petLost = leftWithPet && Pet == null;
+        leftWithPet = false;
+        if (petLost
+            || DungeonAbilityRules.RebuildsOnEntry(leftGroup, StatsManager.DungeonGroupOf(Field))
             || MassiveAbilityRules.RebuildsOnEntry(leftMapId, Field.MapId)) {
             Stats.Refresh();
             if (!Stats.RefreshDeferred) {
