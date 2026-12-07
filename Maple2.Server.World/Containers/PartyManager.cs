@@ -207,7 +207,9 @@ public class PartyManager : IDisposable {
     }
 
     // matchmaker: the dungeon matchmaker's own join of a searcher, which the queue has counted already.
-    public PartyError Join(PlayerInfo info, bool matchmaker = false) => PartyLookup.DungeonMatchStep(() => {
+    // replacing: the joiner's own party of one, which the caller disbands once the join is made (an invite's
+    // accept); any other party of the joiner refuses the join, so no player is in two parties.
+    public PartyError Join(PlayerInfo info, bool matchmaker = false, int replacing = 0) => PartyLookup.DungeonMatchStep(() => {
         if (Party.Members.Count >= Party.Capacity) {
             return PartyError.s_party_err_full_limit_player;
         }
@@ -217,6 +219,9 @@ public class PartyManager : IDisposable {
         }
         if (Party.Members.ContainsKey(info.CharacterId)) {
             return PartyError.s_party_err_alreadyInvite;
+        }
+        if (PartyLookup.TryGetByCharacter(info.CharacterId, out PartyManager? other) && other != this && other.Party.Id != replacing) {
+            return PartyError.s_party_err_already;
         }
 
         var member = new PartyMember {

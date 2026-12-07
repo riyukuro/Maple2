@@ -159,7 +159,9 @@ public class PartyHandler : FieldPacketHandler {
         PartyInviteResponse response = (PartyInviteResponse) packet.ReadByte();
         int partyId = packet.ReadInt();
 
-        if (session.Party.Party != null) {
+        // A party of one (a search or recruit party, or a party whose others left) may answer: the client shows the
+        // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept.
+        if (session.Party.Party != null && session.Party.Party.Members.Count > 1) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -181,6 +183,10 @@ public class PartyHandler : FieldPacketHandler {
         }
 
         if (response == PartyInviteResponse.Accept) {
+            // The party of one World replaced goes without a packet: the client's Load replaces it (OnPartyInfo).
+            if (session.Party.Party != null && session.Party.Party.Id != partyResponse.Party.Id) {
+                session.Party.RemoveParty();
+            }
             session.Party.SetParty(partyResponse.Party, joinNotify: true);
         }
     }

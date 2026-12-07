@@ -92,9 +92,7 @@ public partial class ChannelService {
                 }
                 return new PartyResponse { Error = (int) PartyError.s_party_err_cannot_invite };
             }
-            // Remove any existing 1 person party
-            session.Party.RemoveParty();
-
+            // A party of one is kept until the invite is accepted (World replaces it then); a decline keeps it.
             session.Send(PartyPacket.Invite(partyId, invite.SenderName));
         }
 

@@ -71,26 +71,36 @@ public class PartyLookup : IDisposable {
     }
 
     // leaderInfo: the leader's info fetched beforehand (a dungeon match step, which must not wait for storage).
+    // A player already in a party gets no second one: the check and the add are one step, so two creates (or a
+    // create and a join) for one player cannot both pass.
     public PartyError Create(long leaderId, out int partyId, PlayerInfo? leaderInfo = null) {
-        partyId = Interlocked.Increment(ref nextPartyId);
-
+        partyId = 0;
         leaderInfo ??= playerLookup.GetPlayerInfo(leaderId);
         if (leaderInfo == null) {
             return PartyError.s_party_err_not_found;
         }
 
-        var party = new Party(partyId, leaderInfo.AccountId, leaderInfo.CharacterId, leaderInfo.Name);
-        var manager = new PartyManager(party) {
-            ChannelClients = channelClients,
-            PartyLookup = this,
-            ServerTableMetadata = serverTableMetadata
-        };
+        int madeId = 0;
+        PartyError error = DungeonMatchStep(() => {
+            if (TryGetByCharacter(leaderId, out _)) {
+                return PartyError.s_party_err_already;
+            }
+            madeId = Interlocked.Increment(ref nextPartyId);
+            var party = new Party(madeId, leaderInfo.AccountId, leaderInfo.CharacterId, leaderInfo.Name);
+            var manager = new PartyManager(party) {
+                ChannelClients = channelClients,
+                PartyLookup = this,
+                ServerTableMetadata = serverTableMetadata
+            };
 
-        if (!parties.TryAdd(partyId, manager)) {
-            return PartyError.s_party_err_not_found;
-        }
+            if (!parties.TryAdd(madeId, manager)) {
+                return PartyError.s_party_err_not_found;
+            }
 
-        return manager.Join(leaderInfo);
+            return manager.Join(leaderInfo);
+        });
+        partyId = madeId;
+        return error;
     }
 
     // notify: the members are told even when the party has one member (a search party of one).

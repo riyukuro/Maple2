@@ -119,7 +119,23 @@ public partial class WorldService {
         }
 
         if (respond.Reply == (int) PartyInviteResponse.Accept) {
-            PartyError error = manager.Join(info);
+            // The invitee's own party of one (a search or recruit party) is replaced: it goes once the join is
+            // made, without a Disband (the Load of the joined party replaces it on the client, OnPartyInfo). A
+            // party with others in it refuses (s_party_err_already, as Game refuses it before asking).
+            PartyError error = partyLookup.DungeonMatchStep(() => {
+                int replacing = 0;
+                if (partyLookup.TryGetByCharacter(characterId, out PartyManager? own) && own != manager) {
+                    if (own.Party.Members.Count > 1) {
+                        return PartyError.s_party_err_already;
+                    }
+                    replacing = own.Party.Id;
+                }
+                PartyError joined = manager.Join(info, replacing: replacing);
+                if (joined == PartyError.none && replacing != 0) {
+                    partyLookup.Disband(replacing);
+                }
+                return joined;
+            });
             if (error != PartyError.none) {
                 return new PartyResponse { Error = (int) error };
             }

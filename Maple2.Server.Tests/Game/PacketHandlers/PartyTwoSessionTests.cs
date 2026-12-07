@@ -372,6 +372,31 @@ public class PartyTwoSessionTests {
         Assert.That(Party(inviterTest), Is.Empty);
     }
 
+    // A guest in a party of one (a search or recruit party) keeps it while an invite is open and after a decline;
+    // an accept replaces it with the inviter's party (OnPartyInvite answers from a party of one, OnPartyInfo
+    // replaces the party on the Load). Before, the invite's arrival dropped the guest's party without a packet.
+    [TestCase(PartyInviteResponse.RejectInvite)]
+    [TestCase(PartyInviteResponse.Accept)]
+    public void Invite_ToAPartyOfOne_KeepsItUntilAccepted(PartyInviteResponse reply) {
+        Assume.That(inviter.CharacterId, Is.Not.EqualTo(guest.CharacterId));
+        const int OwnPartyId = 7;
+        var own = new PartyInfo { Id = OwnPartyId, LeaderAccountId = guest.AccountId, LeaderCharacterId = guest.CharacterId, LeaderName = guest.PlayerName };
+        own.Members.Add(new PartyInfo.Types.Member { CharacterId = guest.CharacterId, JoinTime = 1000 });
+        Assert.That(guest.Party.SetParty(own), Is.True);
+
+        Invite(guest.PlayerName);
+        Assert.That(guest.Party.Party?.Id, Is.EqualTo(OwnPartyId));
+
+        Reply(reply);
+
+        if (reply == PartyInviteResponse.Accept) {
+            Assert.That(guest.Party.Party?.Id, Is.EqualTo(PartyId));
+            Assert.That(guest.Party.Party!.Members.Keys, Is.EquivalentTo(new[] { inviter.CharacterId, guest.CharacterId }));
+        } else {
+            Assert.That(guest.Party.Party?.Id, Is.EqualTo(OwnPartyId));
+        }
+    }
+
     [Test]
     public void Invite_OfTheOwnNameIsRefused() {
         Invite(inviter.PlayerName);

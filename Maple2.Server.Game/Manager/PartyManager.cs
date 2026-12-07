@@ -200,11 +200,15 @@ public class PartyManager : IDisposable {
         party.DungeonMatchKind = (byte) info.DungeonMatchKind;
     }
 
+    // The members' info listeners end with the party (a self leave and an invite's replaced party of one too).
     public void RemoveParty() {
         if (Party == null) {
             return;
         }
 
+        foreach (PartyMember member in Party.Members.Values) {
+            EndListen(member);
+        }
         Party = null;
         session.Player.Value.Character.PartyId = 0;
         // A party recall can no longer be answered out of the party.
@@ -269,10 +273,6 @@ public class PartyManager : IDisposable {
             return false;
         }
 
-        foreach (PartyMember member in Party.Members.Values) {
-            EndListen(member);
-        }
-
         if (Party.Members.Count > 1 || notify) {
             session.Send(PartyPacket.Disband());
         }
@@ -283,12 +283,7 @@ public class PartyManager : IDisposable {
     // World moved this player into a party (a dungeon match join or merge, or the party of one made for a solo
     // searcher): the old party goes without a packet (the client's Load replaces it) and the new one is loaded.
     public void LoadMoved(int partyId) {
-        if (Party != null) {
-            foreach (PartyMember member in Party.Members.Values) {
-                EndListen(member);
-            }
-            RemoveParty();
-        }
+        RemoveParty();
 
         PartyInfoResponse response = world.PartyInfo(new PartyInfoRequest { PartyId = partyId });
         if (response.Party != null) {

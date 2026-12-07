@@ -166,6 +166,50 @@ public class PartyServiceTests {
     }
 
     // An answer with no invite open (none sent, or another party's) is refused.
+    // A player in a party gets no second one: a create from a party member is refused. Before, World made a second
+    // party and the player was in both.
+    [Test]
+    public void Create_InAParty_IsRefused() {
+        int partyId = Create();
+
+        PartyResponse second = Call(Leader, request => request.Create = new PartyRequest.Types.Create());
+
+        Assert.That(second.Error, Is.EqualTo((int) PartyError.s_party_err_already));
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Leader), Is.True);
+    }
+
+    // An invitee in a party of one (a search or recruit party) joins on accept and the party of one goes. Before,
+    // the party of one stayed in World with the invitee in it, a member of two parties.
+    [Test]
+    public void Accept_FromAPartyOfOne_ReplacesIt() {
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+
+        PartyResponse joined = Respond(partyId, Guest, PartyInviteResponse.Accept);
+
+        Assert.That(joined.Error, Is.Zero);
+        Assert.That(lookup.TryGet(own, out _), Is.False);
+        Assert.That(lookup.TryGetByCharacter(Guest, out PartyManager? manager) ? manager!.Party.Id : 0, Is.EqualTo(partyId));
+    }
+
+    // An invitee whose party has others in it is refused on accept (Game refuses such an invite before asking);
+    // the party keeps the invitee. Before, World joined them to the second party too.
+    [Test]
+    public void Accept_FromAPartyWithOthers_IsRefused() {
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        Assert.That(Invite(own, Guest, Third).Error, Is.Zero);
+        Assert.That(Respond(own, Third, PartyInviteResponse.Accept).Error, Is.Zero);
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+
+        PartyResponse joined = Respond(partyId, Guest, PartyInviteResponse.Accept);
+
+        Assert.That(joined.Error, Is.EqualTo((int) PartyError.s_party_err_already));
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Guest), Is.False);
+        Assert.That(lookup.TryGet(own, out PartyManager? kept) && kept!.Party.Members.ContainsKey(Guest), Is.True);
+    }
+
     [Test]
     public void Respond_WithoutAnInvite_IsRefused() {
         int partyId = Create();
