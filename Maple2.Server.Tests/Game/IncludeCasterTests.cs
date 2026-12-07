@@ -83,6 +83,17 @@ public class IncludeCasterTests {
         });
     }
 
+    // A region of several tiles (FieldSkill's prisms) that overlap: a target in all of them is taken once. Before, once
+    // per prism: hit that many times, and the limit spent on it so the other mob was left out.
+    [Test]
+    public void OverlappingPrisms_TakeEachTargetOnce() {
+        Scene scene = Start();
+        Mob(scene.Field, 11, 0);
+        Prism[] tiles = [Around[0], Around[0], Around[0]];
+        int[] hits = scene.Field.GetTargets(scene.A, tiles, Splash(), 2).Select(target => target.ObjectId).ToArray();
+        Assert.That(hits, Is.EquivalentTo(new[] { 10, 11 }));
+    }
+
     // The friendly bit takes the caster (alone or with the hostile one, 3 and 7).
     [Test]
     public void FriendlyBit_TakesTheCaster() {

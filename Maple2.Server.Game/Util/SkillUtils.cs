@@ -129,12 +129,15 @@ public static class SkillUtils {
                 continue;
             }
 
+            // An entity is a target once, however many of the prisms (a multi-tile region) it stands in. Before, it came
+            // once per prism: hit and given the effects that many times, and counted that many times against the limit.
             IPrism shape = entity.Shape;
             foreach (Prism prism in prisms) {
                 if (prism.Intersects(shape)) {
                     limit--;
                     addedActorObjectIds.Add(entity.ObjectId);
                     yield return entity;
+                    break;
                 }
             }
         }
