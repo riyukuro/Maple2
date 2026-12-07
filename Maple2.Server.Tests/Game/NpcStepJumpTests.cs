@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using DotRecast.Core.Numerics;
@@ -430,6 +431,41 @@ public class NpcStepJumpTests : NpcCastFixture {
         List<ParsedControl> controls = RunTicks(3000);
         Assert.That(npc.Position.Z, Is.EqualTo(-1f).Within(2f), "mob must not climb a 2-block cliff");
         Assert.That(controls.Any(c => c.Seq == NpcControlPacket.ANI_JUMP_A), Is.False);
+    }
+
+    // A target one step up is in reach for a mob that takes step jumps: the out-of-reach drop (6 s) does not fire for it,
+    // while a target on the 2-block cliff beside it is dropped as out of reach.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void OutOfReach_StepJumpLinksCountAsReach(bool cliff) {
+        NpcMetadata baseMeta = AiStateTests.Npc(CasterId);
+        CasterMetadata = baseMeta with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 150, 300, [new NpcAction("Walk_A", 10000)], 600, ""),
+            Distance = baseMeta.Distance with { Sight = 2000, SightHeightUp = 600, SightHeightDown = 600, LastSightRadius = 2000, LastSightHeightUp = 600, LastSightHeightDown = 600 },
+        };
+        StartCaster(Walker, EndKeys);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.AiTable(
+            new AiMetadata("AI_StateTest.xml", [], [new StandbyNode("standby", [], 1200, 0, "", Vector3.Zero, 1, 0, 0, false)], [], [])));
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, "AI_StateTest.xml"));
+        typeof(FieldNpc).GetField("<Owner>k__BackingField", Any)!.SetValue(npc, RuntimeHelpers.GetUninitializedObject(typeof(FieldMobSpawn)));
+
+        // The mob stands on terrace A; the player is on terrace B (one step up) or on cliff D (two blocks up).
+        Assert.That(npc.Navigation!.UpdatePosition(new Vector3(150, 0, -1)), Is.True);
+        Assert.That(npc.Navigation.CanStepJump, Is.True);
+        test.Session.Player.Position = cliff ? new Vector3(150, 225, 300) : new Vector3(600, 0, 150);
+        test.TakeSent();
+
+        RunTicks(500);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+        Assert.That(npc.Navigation.OutOfWalkReach(test.Session.Player.Position), Is.EqualTo(cliff));
+        RunTicks(6600);
+        if (cliff) {
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+            Assert.That(npc.BattleState.LostReason, Is.EqualTo("target out of reach"));
+        } else {
+            Assert.That(npc.BattleState.TargetId, Is.Not.Zero, "a target one step up is kept past the 6 s out-of-reach drop");
+        }
     }
 
     [Test]

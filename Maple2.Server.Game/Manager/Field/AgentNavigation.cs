@@ -854,7 +854,8 @@ public sealed class AgentNavigation {
 
     // True when the npc stands on the navmesh and a target at goal is beyond its walk: no poly near the goal, the goal
     // off the mesh across the ground (OffMeshDistance) or more than ReachHeight above the mesh under it (a player on a
-    // box or a ledge the mesh leaves out), or on a part of the mesh no path from the npc reaches (GoalCutOff). An npc
+    // box or a ledge the mesh leaves out), or on a part of the mesh no path from the npc reaches. A mob that takes
+    // 1-block step jumps (CanStepJump) counts those links as reach, so a target one step up is still chased. An npc
     // off the mesh (a flown leg) is never judged here.
     public bool OutOfWalkReach(Vector3 goal) {
         if (!NpcPoly(out long startRef, out RcVec3f start) || startRef == 0) {
@@ -867,7 +868,8 @@ public sealed class AgentNavigation {
         if (new Vector2(onMesh.X - goal.X, onMesh.Y - goal.Y).Length() > OffMeshDistance || goal.Z - onMesh.Z > ReachHeight) {
             return true;
         }
-        return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end);
+        IDtQueryFilter filter = CanStepJump ? navigation.StepJumpFilter : crowd.GetFilter(0);
+        return PathCutOff(crowd.GetNavMeshQuery(), filter, startRef, endRef, start, end);
     }
 
     // How far above the mesh under it a target may stand and still be reached. Chosen here: two thirds of a block, above
