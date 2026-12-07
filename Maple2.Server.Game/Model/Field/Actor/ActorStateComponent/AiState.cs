@@ -223,6 +223,9 @@ public class AiState {
     // Both battleEnd kinds run at the death: onlyDead="true" only then, a plain one also when a battle ends
     // (the AI file's comment says onlyDead makes battleEnd run only at death). The npc stops, so the tree
     // runs through at once: a node that starts a task (a move, a skill) does not wait, and the task is cancelled.
+    // Whether RunDeathBattleEnd is running: its summons are made by a dead npc (FieldNpc.Summon atDeath).
+    private bool runningDeathBattleEnd;
+
     public void RunDeathBattleEnd() {
         if (currentTree == DecisionTreeType.Battle) {
             LogBattle("end", "dead", "");
@@ -238,14 +241,19 @@ public class AiState {
 
         currentTree = DecisionTreeType.BattleEnd;
         Push(battleEnd);
-        // A locked or looping tree must not hold the field thread.
-        for (int steps = 0; aiStack.Count > 0 && steps < MaxDeathSteps; steps++) {
-            if (!Step()) {
-                continue;
+        runningDeathBattleEnd = true;
+        try {
+            // A locked or looping tree must not hold the field thread.
+            for (int steps = 0; aiStack.Count > 0 && steps < MaxDeathSteps; steps++) {
+                if (!Step()) {
+                    continue;
+                }
+                currentTask?.Cancel();
+                currentTask = null;
+                currentLimitTick = 0;
             }
-            currentTask?.Cancel();
-            currentTask = null;
-            currentLimitTick = 0;
+        } finally {
+            runningDeathBattleEnd = false;
         }
 
         ClearStack();
@@ -765,11 +773,12 @@ public class AiState {
             return;
         }
 
+        bool atDeath = runningDeathBattleEnd;
         TimeSpan delay = AiSummon.Delay(node.DelayTick);
         if (delay == TimeSpan.Zero) {
-            actor.Summon(npc, node);
+            actor.Summon(npc, node, atDeath);
         } else {
-            actor.Field.Scheduler.Schedule(() => actor.Summon(npc, node), delay);
+            actor.Field.Scheduler.Schedule(() => actor.Summon(npc, node, atDeath), delay);
         }
     }
 

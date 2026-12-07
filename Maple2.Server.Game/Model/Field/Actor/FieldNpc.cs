@@ -186,8 +186,15 @@ public class FieldNpc : Actor<Npc> {
         summons.RemoveAll(summon => summon.Npc.IsDead || !Field.Mobs.ContainsKey(summon.Npc.ObjectId) && !Field.Npcs.ContainsKey(summon.Npc.ObjectId));
     }
 
-    public void Summon(NpcMetadata npc, AiMetadata.SummonNode node) {
-        if (IsDead) {
+    // atDeath: a summon of the battleEnd tree run at the death (AiState.RunDeathBattleEnd), which the death must not stop:
+    // IsDead is set before OnDeath runs that tree, so before, none of the 44 battleEnd trees with a summon summoned. Such
+    // a summon does not leave with its dead summoner (its corpse's removal, RemoveSummons) nor takes its health. Any
+    // other summon is dropped once the summoner is dead or gone from the field (a delayed one after a removal).
+    public void Summon(NpcMetadata npc, AiMetadata.SummonNode node, bool atDeath = false) {
+        if (Field.Disposed) {
+            return;
+        }
+        if (!atDeath && (IsDead || !Field.Mobs.ContainsKey(ObjectId) && !Field.Npcs.ContainsKey(ObjectId))) {
             return;
         }
 
@@ -203,18 +210,18 @@ public class FieldNpc : Actor<Npc> {
                 continue;
             }
 
-            long? health = AiSummon.InheritedHealth(node.Option, Stats.Values[BasicAttribute.Health].Current, summon.Stats.Values[BasicAttribute.Health].Total);
+            long? health = atDeath ? null : AiSummon.InheritedHealth(node.Option, Stats.Values[BasicAttribute.Health].Current, summon.Stats.Values[BasicAttribute.Health].Total);
             if (health is not null) {
                 summon.Stats.Values[BasicAttribute.Health].Current = health.Value;
                 summon.SummonedHealth = health.Value;
             }
-            if (AiSummon.LinksHealth(node.Option)) {
+            if (!atDeath && AiSummon.LinksHealth(node.Option)) {
                 HealthLink ??= new HealthLink(this);
                 HealthLink.Add(summon);
                 summon.HealthLink = HealthLink;
             }
 
-            bool slave = AiSummon.LeavesWithSummoner(node.Master);
+            bool slave = !atDeath && AiSummon.LeavesWithSummoner(node.Master);
             if (slave) {
                 summon.Master = this;
             }

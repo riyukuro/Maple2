@@ -36,7 +36,7 @@ public class AiStateTests : TriggerTestBase {
 
     private FieldNpc Spawn(Entry[] battle, Condition[]? reserved = null, Vector3? position = null, string[]? sequences = null,
             NpcMetadataSkill? skill = null, Entry[]? battleEnd = null, bool onlyDead = false, AiPresetDefinition[]? presets = null,
-            string startAni = "", string endAni = "") {
+            string startAni = "", string endAni = "", int[]? summonNpcIds = null) {
         Start();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
@@ -50,7 +50,8 @@ public class AiStateTests : TriggerTestBase {
             typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, new SkillMetadataStorage(
                 new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options)));
         }
-        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, NpcTable(sequences ?? [], Npc(NpcId, skill)));
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, NpcTable(sequences ?? [], summonNpcIds == null ? Npc(NpcId, skill)
+            : Npc(NpcId, skill) with { Basic = Npc(NpcId, skill).Basic with { SummonNpcIds = summonNpcIds } }));
         typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
             AiTable(new AiMetadata(AiPath, reserved ?? [], battle, battleEnd ?? [], presets ?? [], onlyDead, startAni, endAni)));
         SetTick(1_000_000);
@@ -990,6 +991,38 @@ public class AiStateTests : TriggerTestBase {
             Assert.That(npc.AiExtraData["A"], Is.EqualTo(1));
             Assert.That(npc.AiExtraData["B"], Is.EqualTo(2));
         });
+    }
+
+    private static SummonNode SummonOne(NodeSummonMaster master) => new("summon", [], NpcId: 1, NpcCountMax: 0, NpcCount: 1,
+        DelayTick: 0, LifeTime: 0, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero, Group: 0, master, [], 0, false);
+
+    // KR: 44 battleEnd trees summon at the death (AI_Default_Summon.xml and others). The npc is dead when OnDeath runs
+    // its battleEnd (Actor sets IsDead first), and Summon returned on IsDead, so none summoned. The death's summon does
+    // not leave with its summoner: the corpse's removal (Despawn after Dead.Time, RemoveNpc) takes its slaves.
+    [TestCase(NodeSummonMaster.Slave)]
+    [TestCase(NodeSummonMaster.None)]
+    public void RunDeathBattleEnd_SummonsAndTheSummonOutlivesTheCorpse(NodeSummonMaster master) {
+        Spawn([Standby(1200)], battleEnd: [SummonOne(master)], summonNpcIds: [NpcId]);
+        npc.AiState.Update(Field.FieldTick);
+        typeof(Actor<Npc>).GetProperty(nameof(npc.IsDead))!.GetSetMethod(true)!.Invoke(npc, [true]);
+
+        npc.AiState.RunDeathBattleEnd();
+        FieldNpc[] summoned = Field.Mobs.Values.Where(mob => mob != npc).ToArray();
+        Assert.That(summoned, Has.Length.EqualTo(1), "summoned at the death");
+
+        Field.RemoveNpc(npc.ObjectId);
+        Assert.That(Field.Mobs.ContainsKey(summoned[0].ObjectId), Is.True, "after the corpse is removed");
+    }
+
+    // A summon of a living npc (a delayed one comes later, from the scheduler) is dropped once the npc left the field.
+    [Test]
+    public void SummonOfAnNpcGoneFromTheField_SummonsNothing() {
+        Spawn([Standby(1200)], summonNpcIds: [NpcId]);
+        Assert.That(Field.NpcMetadata.TryGet(NpcId, out NpcMetadata? metadata), Is.True);
+        Field.Mobs.TryRemove(npc.ObjectId, out _);
+
+        npc.Summon(metadata!, SummonOne(NodeSummonMaster.Slave));
+        Assert.That(Field.Mobs, Is.Empty);
     }
 
     [Test]
