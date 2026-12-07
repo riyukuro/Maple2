@@ -940,6 +940,34 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(health.Current, Is.EqualTo(51), "in battle again");
     }
 
+    // A hit taken out of battle from a player the monster does not see (out of its sight, or hidden from it) starts no
+    // battle; the health it took comes back as after a battle, from 3 s after the hit, and the dealers clear at full.
+    [Test]
+    public void Regen_AfterAHitTakenOutOfBattle() {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        FieldPlayer dealer = AddPlayer(9001, 5000);
+        dealer.InvisibleFromNpc = true;
+        typeof(BattleState).GetField("target", Any)!.SetValue(npc.BattleState, null);
+        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+        RunTo(Field.FieldTick + 500);
+        Assert.That(npc.BattleState.InBattle, Is.False);
+
+        npc.RecordDamage(dealer, 20);
+        health.Current = 80;
+        long hit = Field.FieldTick;
+        RunTo(hit + 2900);
+        Assert.That(npc.BattleState.InBattle, Is.False, "no battle");
+        Assert.That(health.Current, Is.EqualTo(80));
+        RunTo(hit + 3000);
+        Assert.That(health.Current, Is.EqualTo(81));
+        RunTo(hit + 23000);
+        Assert.Multiple(() => {
+            Assert.That(health.Current, Is.EqualTo(100));
+            Assert.That(npc.DamageByDealer.Any(), Is.False);
+        });
+    }
+
     // At full health the fight is over: the earlier damage no longer counts for the kill, and the regen stops.
     [Test]
     public void Regen_ClearsTheDealersAtFullHealth() {

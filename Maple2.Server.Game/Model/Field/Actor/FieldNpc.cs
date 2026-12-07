@@ -351,9 +351,10 @@ public class FieldNpc : Actor<Npc> {
     // The walk home after a battle (DoIdleBehavior); a monster that gave up on its target looks for none until it ends.
     private NpcTask? returnTask;
     // Out-of-battle regen (RegenAfterBattle): whether the npc was in battle at its last update, whether a regen is due
-    // since its last battle ended, the tick that battle ended, the last regen step and the last hit taken (field ticks).
+    // since its last battle ended or it took a hit, the tick that battle ended, the last regen step and the last hit taken
+    // (field ticks). A hit comes from the hitter's thread (CreditDamage): regenPending and lastHitTick are shared.
     private bool wasInBattle;
-    private bool regenPending;
+    private volatile bool regenPending;
     private long battleEndTick;
     private long lastRegenTick;
     private long lastHitTick;
@@ -689,7 +690,7 @@ public class FieldNpc : Actor<Npc> {
         bool boss = Value.IsBoss;
         long startMs = NpcTargetRules.RegenStartMs(boss ? constants.NpcBossHpRegenStartTime : constants.NpcHpRegenStartTime);
         long periodMs = NpcTargetRules.RegenPeriodMs(constants.NpcHpRegenPeriod);
-        if (tickCount < NpcTargetRules.NextRegenTick(Math.Max(battleEndTick, lastHitTick), lastRegenTick, startMs, periodMs)) {
+        if (tickCount < NpcTargetRules.NextRegenTick(Math.Max(battleEndTick, Volatile.Read(ref lastHitTick)), lastRegenTick, startMs, periodMs)) {
             return;
         }
 
@@ -976,7 +977,12 @@ public class FieldNpc : Actor<Npc> {
 
     private void CreditDamage(IActor caster, long amount) {
         LastDamageTick = Environment.TickCount64;
-        lastHitTick = Field.FieldTick;
+        Volatile.Write(ref lastHitTick, Field.FieldTick);
+        // A hit taken out of battle (from a player out of the monster's sight or hidden from it) starts no battle: the
+        // health it took comes back as after a battle, from the regen start time after the hit.
+        if (this is not FieldPet { OwnerId: not 0 }) {
+            regenPending = true;
+        }
         BattleState.Hit();
         AccumulatedDamage += amount;
         if (Value.Metadata.Basic.HasPropertyTag("damaged_hp_upper_hp_bar")) {

@@ -71,7 +71,7 @@ public class BattleState {
                 }
                 LostReason = value == null ? "dropped" : "";
                 if (value != null) {
-                    engagedTick = actor.Field.FieldTick;
+                    Volatile.Write(ref engagedTick, actor.Field.FieldTick);
                     unreachableSince = 0;
                     nextReachCheckTick = 0;
                     Abandoned = false;
@@ -95,16 +95,19 @@ public class BattleState {
     // The combat abandon of a field monster (FieldNpc.Leashes; NpcTargetRules.AbandonMs, Abandons): the tick it took its
     // target or last traded damage with it, the tick its target was first seen out of its walk reach (0 = in reach),
     // and the next reach check (a navmesh path query, every ReachCheckMs while it has a target).
+    // The hit and the damage exchange that restart the time run on the hitter's thread (Hit, Exchanged): engagedTick,
+    // Abandoned and outOfReachFrom are shared with the field's update.
     private long engagedTick;
     private long unreachableSince;
     private long nextReachCheckTick;
     private const int ReachCheckMs = 500;
     // A monster that gave up on its target looks for no new one until its walk home ends (EndAbandon) or it is hit;
     // else the player it gave up on, still in its sight, was taken again at the next search.
-    public bool Abandoned { get; private set; }
+    private volatile bool abandoned;
+    public bool Abandoned { get => abandoned; private set => abandoned = value; }
     // The player last dropped as out of walk reach: the target search passes over it while it stays out of reach (else
     // the monster, back home with the player still in its sight, took it again and stood under it for another 6 s).
-    private IActor? outOfReachFrom;
+    private volatile IActor? outOfReachFrom;
 
     public BattleState(FieldNpc actor) {
         this.actor = actor;
@@ -380,11 +383,12 @@ public class BattleState {
         ConstantsTable constants = actor.Field.ServerTableMetadata.ConstantsTable;
         int abandonMs = NpcTargetRules.AbandonMs(actor.Value.Metadata.Combat?.AbandonTick ?? 0, actor.Value.IsBoss,
             constants.NpcCombatAbandon, constants.BossCombatAbandon);
-        if (!NpcTargetRules.Abandons(tickCount, engagedTick, abandonMs, unreachableSince)) {
+        long engaged = Volatile.Read(ref engagedTick);
+        if (!NpcTargetRules.Abandons(tickCount, engaged, abandonMs, unreachableSince)) {
             return;
         }
 
-        bool outOfReachDrop = unreachableSince != 0 && !NpcTargetRules.Abandons(tickCount, engagedTick, abandonMs, 0);
+        bool outOfReachDrop = unreachableSince != 0 && !NpcTargetRules.Abandons(tickCount, engaged, abandonMs, 0);
         actor.AppendDebugMessage($"Gave up on target '{GetTargetName()}'\n");
         outOfReachFrom = outOfReachDrop ? Target : null;
         Target = null;
@@ -395,13 +399,13 @@ public class BattleState {
     // Damage between the npc and its target (dealt either way) keeps the fight on: the abandon time counts again.
     public void Exchanged(IActor other) {
         if (other.ObjectId == TargetId) {
-            engagedTick = actor.Field.FieldTick;
+            Volatile.Write(ref engagedTick, actor.Field.FieldTick);
         }
     }
 
     // A hit taken from anyone keeps the fight on, and a monster that gave up on its target looks for one again.
     public void Hit() {
-        engagedTick = actor.Field.FieldTick;
+        Volatile.Write(ref engagedTick, actor.Field.FieldTick);
         Abandoned = false;
         outOfReachFrom = null;
     }
