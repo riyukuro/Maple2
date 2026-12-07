@@ -225,8 +225,8 @@ public class StateSkillCastTests : TriggerTestBase {
     // A held state skill pays its EP at entry (the handler's SkillCastConsume) and again every StateSkillTickMs while
     // it is held (FieldPlayer's state skill tick). The client's own check once a second takes nothing; it leaves the
     // state when the EP shown is under the level's ep (StateMoveSkill::FUN_1417df6a0, statemanager.cpp:782-793).
-    private Stat BeginEpState(long ep, long current) {
-        SkillMetadata skill = StateSkill(ActorState.Climb);
+    private Stat BeginEpState(long ep, long current, int mainType = 0) {
+        SkillMetadata skill = StateSkill(mainType == 0 ? ActorState.Climb : ActorState.None, mainType);
         Begin(skill with {
             Data = skill.Data with { Consume = skill.Data.Consume with { Stat = new Dictionary<BasicAttribute, long> { [BasicAttribute.Stamina] = ep } } },
         });
@@ -264,6 +264,24 @@ public class StateSkillCastTests : TriggerTestBase {
         StateTick(entry + 2 * SkillCastRules.StateSkillTickMs);
         Assert.That(stamina.Current, Is.EqualTo(60));
         Assert.That(test.Session.Player.ActiveSkills.StateSkill, Is.Not.Null);
+    }
+
+    // The same for a skill of a main type with no data state (a played client's skill): the tick compares the player's
+    // state with the main type's (SkillCastRules.ExpectedState). Before, it compared the data state (none), so the
+    // first tick cancelled the skill and took nothing.
+    [Test]
+    public void AHeldMainTypeState_PaysEverySecond() {
+        Stat stamina = BeginEpState(ep: 20, current: 120, mainType: 13);
+        long entry = test.Session.Field!.FieldTick;
+        Assert.That(Send(ActorState.Climb), Is.True);
+        Assert.That(stamina.Current, Is.EqualTo(100));
+        StateTick(entry + SkillCastRules.StateSkillTickMs);
+        Assert.That(stamina.Current, Is.EqualTo(80));
+        Assert.That(test.Session.Player.ActiveSkills.StateSkill?.CastUid, Is.EqualTo(5));
+        test.Session.Player.State = ActorState.Idle;
+        StateTick(entry + 2 * SkillCastRules.StateSkillTickMs);
+        Assert.That(stamina.Current, Is.EqualTo(80), "out of its state: nothing taken");
+        Assert.That(test.Session.Player.ActiveSkills.StateSkill, Is.Null, "and it ends");
     }
 
     // A tick that finds less than the level's ep ends the state, takes nothing and cancels the cast (the client's check
