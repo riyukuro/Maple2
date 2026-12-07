@@ -198,10 +198,11 @@ public class UgcUploadWalletTests {
 
     private const int Coupon = 20300581;
 
-    private Item StoreCoupon(System.Action<Item>? change = null) {
-        ItemMetadata metadata = TestGameSession.Metadata(Coupon);
+    private Item StoreCoupon(System.Action<Item>? change = null, int amount = 1) {
+        // The design coupons are stacks of up to 999 (KR 20300546, 20300940, 20301135).
+        ItemMetadata metadata = TestGameSession.Metadata(Coupon, slotMax: 999);
         metadata = metadata with { Property = metadata.Property with { Tag = ItemTag.FreeDesignCoupon } };
-        Item coupon = test.Store(metadata);
+        Item coupon = test.Store(metadata, amount);
         if (change != null) {
             change(coupon);
             using GameStorage.Request db = test.Storage.Context();
@@ -252,6 +253,58 @@ public class UgcUploadWalletTests {
         using var context = new Maple2.Database.Context.Ms2Context(test.Options);
         Assert.That(context.Item.AsNoTracking().Where(item => item.ItemId == Coupon).Select(item => new { item.Id, item.OwnerId }).ToArray(),
             Is.EqualTo(new[] { new { Id = coupon.Uid, OwnerId = test.CharacterId } }));
+    }
+
+    // A coupon taken off a stack is an item of its own until the upload ends: the player can store, sell or drop the
+    // rest of the stack in between, and a failed upload gives back the one coupon, not the stack. Before, the stack was
+    // kept and the coupon's amount added back to it: a stack of 5 moved away (4 left) came back as 4 under the same
+    // item the storage held (5 + 3 coupons from 5).
+    [Test]
+    public void Voucher_StackMovedAway_UploadFailed_GivesBackOneCoupon() {
+        long expiry = System.DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        Item stack = StoreCoupon(item => item.ExpiryTime = expiry, amount: 5);
+        GameSession session = Start(1, meret: 0, red: 0);
+        test.TakeSent();
+        UgcHandler handler = Handler(session);
+
+        handler.Handle(session, Upload(voucher: true));
+        Uploaded();
+        Assert.That(session.Item.Inventory.Remove(stack.Uid, out Item? movedAway), Is.True);
+        Assert.That(movedAway!.Amount, Is.EqualTo(4));
+
+        handler.Handle(session, UploadFailed());
+
+        Item[] held = session.Item.Inventory.Filter(item => item.Id == Coupon).ToArray();
+        Assert.That(held.Select(item => item.Amount), Is.EqualTo(new[] { 1 }));
+        Assert.That(held[0], Is.Not.SameAs(movedAway));
+        Assert.That(held[0].Uid, Is.Not.EqualTo(stack.Uid));
+        Assert.That(held[0].ExpiryTime, Is.EqualTo(expiry));
+        Assert.That(movedAway.Amount, Is.EqualTo(4));
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Assert.That(context.Item.AsNoTracking().Where(item => item.Id == held[0].Uid).Select(item => item.OwnerId).Single(),
+            Is.EqualTo(test.CharacterId));
+    }
+
+    // A stack at its slot max when the coupon comes back takes no more: the coupon gets a slot of its own. Before,
+    // it was added to the stack (999 + 1).
+    [Test]
+    public void Voucher_StackRefilledToSlotMax_UploadFailed_StaysWithinIt() {
+        Item stack = StoreCoupon(amount: 999);
+        GameSession session = Start(1, meret: 0, red: 0);
+        test.TakeSent();
+        UgcHandler handler = Handler(session);
+
+        handler.Handle(session, Upload(voucher: true));
+        Uploaded();
+        Item held = session.Item.Inventory.Get(stack.Uid)!;
+        Assert.That(held.Amount, Is.EqualTo(998));
+        held.Amount = 999; // refilled before the upload fails
+
+        handler.Handle(session, UploadFailed());
+
+        Item[] coupons = session.Item.Inventory.Filter(item => item.Id == Coupon).ToArray();
+        Assert.That(coupons.Select(item => item.Amount).Sum(), Is.EqualTo(1000));
+        Assert.That(coupons.Select(item => item.Amount), Has.All.LessThanOrEqualTo(999));
     }
 
     private long StoredMeret() {

@@ -111,7 +111,12 @@ public class UgcHandler : FieldPacketHandler {
     // stored now (SavePurchase), with the bag when a voucher paid. A failed store is logged; the next save stores it.
     // A meret fee counts as spent (use_merat) here, once the design is made: counted at the upload, a failed upload
     // (mode 0) gave the merets back and the count stayed, so upload and fail in a loop raised it for nothing.
+    // The coupon taken is put on the bag's delete list and stored with the bag: a whole stack taken still had the
+    // character's row, which no bag save writes once it left the bag.
     private void StoreFee(GameSession session, UgcPendingFee fee) {
+        if (fee.TakenVoucher != null) {
+            session.Item.Inventory.Discard(fee.TakenVoucher);
+        }
         bool stored = fee.VoucherItemId != 0 ? session.SavePurchase(save => session.Item.Inventory.Save(save)) : session.SavePurchase();
         if (!stored) {
             Logger.Error("UGC fee of {UgcUid} for {CharacterId} not stored now, left to the next save", fee.UgcUid, session.CharacterId);
@@ -140,16 +145,23 @@ public class UgcHandler : FieldPacketHandler {
         }
 
         if (fee.VoucherItemId != 0) {
-            // The coupon taken comes back as it was: the same item, with its uid, binding and expiry. Before, a new
-            // coupon was made (full expiry, unbound, a second row while the taken one was not yet stored as gone).
-            // Its row is stored now: a session save since the upload may have written it to owner 0.
-            IReadOnlyList<(Item Item, int Amount)> taken = fee.TakenVoucher ?? [];
-            if (taken.Count == 0 || !session.Item.Inventory.PutBack(taken)) {
+            // The coupon taken comes back as it was: the same item, with its binding and expiry (its uid too when it
+            // was a whole stack). Before, a new coupon was made (full expiry, unbound, a second row while the taken
+            // one was not yet stored as gone). It comes back in a slot of its own, never merged into a stack (a stack
+            // at its slot max went over it); its row is stored now. A full bag mails it with the bag.
+            // Before, the stack it was taken from was kept and the amount added back to it: a stack the player had
+            // stored, sold or dropped in between came back whole, under the same item as the storage's.
+            Item? coupon = fee.TakenVoucher;
+            if (coupon == null) {
                 Logger.Error("Failed to give back design coupon {ItemId} to {CharacterId}", fee.VoucherItemId, session.CharacterId);
+                return;
             }
-            Item[] held = taken.Select(part => session.Item.Inventory.Get(part.Item.Uid)).OfType<Item>().ToArray();
-            if (held.Length > 0 && !session.TrySavePurchase(db => db.SaveItems(session.CharacterId, held))) {
-                Logger.Warning("Design coupon {ItemId} of {CharacterId} given back, its row left to the next save", fee.VoucherItemId, session.CharacterId);
+            if (session.Item.Inventory.PutBack([(coupon, coupon.Amount)])) {
+                if (!session.TrySavePurchase(db => db.SaveItems(session.CharacterId, coupon))) {
+                    Logger.Warning("Design coupon {ItemId} of {CharacterId} given back, its row left to the next save", fee.VoucherItemId, session.CharacterId);
+                }
+            } else if (!session.Item.MailWithBag(coupon)) {
+                Logger.Error("Failed to give back design coupon {ItemId} to {CharacterId}", fee.VoucherItemId, session.CharacterId);
             }
             return;
         }
@@ -227,9 +239,9 @@ public class UgcHandler : FieldPacketHandler {
         };
         switch (UgcUploadPayment.Decide(useVoucher, voucher != null, owned >= price)) {
             case UgcUploadPayment.Result.Voucher:
-                // Kept as taken, for a give-back of the same coupon.
-                List<(Item Item, int Amount)>? taken = session.Item.Inventory.ConsumeToPutBack([(voucher!.Uid, 1)]);
-                if (taken == null) {
+                // One coupon taken out as an item of its own (a whole stack of one leaves as it is), for a give-back
+                // of that coupon: kept across packets, it must be no item the bag or a storage still holds.
+                if (!session.Item.Inventory.TakeOff(voucher!.Uid, 1, out Item? taken)) {
                     session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_invalid_item));
                     return UgcError.Refused;
                 }

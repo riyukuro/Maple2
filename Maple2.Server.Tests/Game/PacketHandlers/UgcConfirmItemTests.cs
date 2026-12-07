@@ -25,7 +25,7 @@ public class UgcConfirmItemTests {
 
     // Ugc 1 or 3: the mode, the upload head (kind 1, an item, this character, the upload's uid), then for Ugc 1 the
     // item's part.
-    private ByteReader Packet(GameSession session, byte mode, long ugcUid, UgcType type = UgcType.Item, int itemId = Design) => TestGameSession.Packet(writer => {
+    private ByteReader Packet(GameSession session, byte mode, long ugcUid, UgcType type = UgcType.Item, int itemId = Design, bool voucher = false) => TestGameSession.Packet(writer => {
         writer.WriteByte(mode);
         if (mode == 1) {
             writer.WriteLong(0);
@@ -49,7 +49,7 @@ public class UgcConfirmItemTests {
             writer.WriteUnicodeString("shirt");
             writer.WriteByte(0);
             writer.WriteLong(390);
-            writer.WriteBool(false);
+            writer.WriteBool(voucher);
         }
     });
 
@@ -161,6 +161,31 @@ public class UgcConfirmItemTests {
             Assert.That(session.Currency.Meso, Is.EqualTo(5000 - 390));
             Assert.That(context.Character.AsNoTracking().Single(row => row.Id == session.CharacterId).Currency.Meso, Is.EqualTo(5000 - 390));
         });
+    }
+
+    // A design paid with the bag's last design coupon: the coupon left the bag as a whole stack, its row still the
+    // character's until the upload ends. The confirmation stores it as gone, with the fee.
+    [Test]
+    public void Confirm_PaidWithTheLastCoupon_StoresTheCouponAsGone() {
+        const int coupon = 20300581;
+        test = new TestGameSession();
+        test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+        }));
+        test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
+        ItemMetadata metadata = TestGameSession.Metadata(coupon, slotMax: 999);
+        StoredItem taken = test.Store(metadata with { Property = metadata.Property with { Tag = ItemTag.FreeDesignCoupon } });
+        GameSession session = test.Start();
+        test.EnterMap(TestGameSession.Map(Town));
+        UgcHandler handler = Handler(session);
+        handler.Handle(session, Packet(session, 1, 0, voucher: true));
+        StoredItem staged = session.StagedUgcItem!;
+        Assert.That(session.Item.Inventory.Get(taken.Uid), Is.Null);
+
+        handler.Handle(session, Packet(session, 3, staged.Template!.Id));
+
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.Item.AsNoTracking().Where(row => row.Id == taken.Uid).Select(row => row.OwnerId).Single(), Is.EqualTo(0));
     }
 
     // 89020013: <condition type="item_design" code="1,2,7" value="1" /> and 90000560: <condition type="item_design"

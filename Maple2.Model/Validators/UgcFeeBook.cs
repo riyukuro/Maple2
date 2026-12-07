@@ -4,10 +4,10 @@ using Maple2.Model.Game;
 namespace Maple2.Model.Validators;
 
 // The fee of an upload that Ugc mode 1 took and mode 3 has not finished yet: a voucher item or an
-// amount of one currency. TakenVoucher is the voucher stack as it was taken from the bag, so a give-back
-// puts the same item back (its uid, binding and expiry), not a new one.
+// amount of one currency. TakenVoucher is the one coupon taken out of the bag, an item of its own that no bag,
+// storage or other stack holds (its binding and expiry kept), so a give-back puts that coupon back, not a new one.
 public sealed record UgcPendingFee(long CharacterId, long UgcUid, MeretMarketCurrencyType Currency, long Amount, int VoucherItemId,
-    IReadOnlyList<(Item Item, int Amount)>? TakenVoucher = null);
+    Item? TakenVoucher = null);
 
 // One per session. Ugc mode 0 is what the client sends when its picture upload failed
 // (CUgcManager::SendUGCMode0, one byte); what the official server did with it is not proven. Here the
