@@ -782,8 +782,9 @@ public sealed partial class GameSession : Core.Network.Session {
         Trade?.Dispose();
         Storage?.Dispose();
         // A summoned pet leaves the field with its owner and is summoned again in the next one (EnterField).
-        leftWithPet = Pet != null;
+        // Kept until the entry reads it: a second move before the entry finds no pet and must not clear it.
         if (Pet != null) {
+            leftWithPet = true;
             resummonPetUid = Pet.Pet.Uid;
             resummonUnSummonSent = false;
         }

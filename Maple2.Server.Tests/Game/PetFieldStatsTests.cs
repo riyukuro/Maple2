@@ -65,6 +65,26 @@ public class PetFieldStatsTests {
         Assert.That(test.TakeSentOps().Count(op => op == SendOp.Stat), Is.EqualTo(1));
     }
 
+    // A second move before the entry (a room timer, a trigger warp) leaves with no pet out: the flag of the first stays
+    // for the entry. Before, the second leave cleared it and the pet's lines stayed for the whole map.
+    [Test]
+    public void ASecondLeaveBeforeTheEntry_StillDropsItsStats() {
+        GameSession session = Start();
+        LeftWithPet(session);
+        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging), Any)!.SetValue(session, new long[18]);
+        typeof(GameSession).GetField(nameof(GameSession.DismantleStaging), Any)!.SetValue(session, new (long Uid, int Amount)[100]);
+        // The leave only: the test field has no scheduler to stop.
+        var field = session.Field;
+        session.Field = null;
+        typeof(GameSession).GetMethod("LeaveField", Any)!.Invoke(session, null);
+        session.Field = field;
+        test.TakeSent();
+
+        session.SendEntryStats(null, 2000023);
+
+        Assert.That(session.Player.Stats.Values[BasicAttribute.PetBonusAtk].Total, Is.EqualTo(0));
+    }
+
     // The flag is the last field change's only: the next entry without a pet left behind rebuilds nothing.
     [Test]
     public void TheNextEntry_RebuildsNothing() {
