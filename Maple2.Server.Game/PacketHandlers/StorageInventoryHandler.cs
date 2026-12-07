@@ -118,6 +118,19 @@ public class StorageInventoryHandler : FieldPacketHandler {
     }
 
     private static void HandleLoad(GameSession session) {
+        // The client asks only from a storage window, never while dead (uistatuseventlistener.cpp:1089), and its
+        // windows open from a bank npc (CNpc::OpenTalkUi), the home bank answer, the bank pass or a storage cube
+        // (uiobjectstoredialog.cpp:176): each of those sets BankOpened, which the opening load takes. Before, a load
+        // opened the account storage anywhere, while dead too.
+        if (session.Player.IsDead) {
+            return;
+        }
+        if (session.Storage == null) {
+            if (!session.BankOpened) {
+                return;
+            }
+            session.BankOpened = false;
+        }
         // The client asks each time its window opens and shows what the answer holds; a storage left open (the
         // window closed without its close request, as on a map change) is sent again as it is.
         session.Storage ??= new StorageManager(session);

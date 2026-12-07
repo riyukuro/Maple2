@@ -758,6 +758,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Array.Clear(ItemLockStaging);
         Array.Clear(DismantleStaging);
         DismantleOpened = false;
+        BankOpened = false;
         DonationBoxUsed = false;
         Trade?.Dispose();
         Storage?.Dispose();

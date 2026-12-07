@@ -52,6 +52,8 @@ public class CashCallItemHandlerTests {
             Is.EqualTo(new[] { Convert.ToHexString(StorageInventoryPacket.OpenDialog().ToArray()) }));
         Assert.That(Convert.ToHexString(StorageInventoryPacket.OpenDialog().ToArray()[2..]), Is.EqualTo("0E"));
         Assert.That(session.Item.Inventory.Get(pass.Uid)!.Amount, Is.EqualTo(1));
+        // The bank the pass opens then loads the storage.
+        Assert.That(session.BankOpened, Is.True);
     }
 
     // BlackMarket 9 (CBlackMarketMan::OnBlackMarket) opens the black market window.

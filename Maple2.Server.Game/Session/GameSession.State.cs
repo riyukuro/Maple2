@@ -17,6 +17,9 @@ public partial class GameSession {
 
     private const int DISMANTLE_MAX_STAGED_ITEMS = 100;
     public bool DismantleOpened = false;
+    // The server opened a storage window in this field (StorageInventoryHandler.HandleLoad): a bank npc's talk, the
+    // home or inventory bank, the bank pass, or a storage cube taken into use. Taken by the load that opens the storage.
+    public bool BankOpened;
     public byte DismantleType;
     // The donation box (the Ui object whose page is ItemBreakDonationDialog) was used in this field: the client opens
     // the donation dialog only from that object, so the server takes one dialog open (type 2) per use.

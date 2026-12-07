@@ -70,11 +70,28 @@ public sealed class StorageManager : IDisposable {
         }
     }
 
+    // The client offers to destroy a stored item only when a character outside the account binds it
+    // (StoreSlot::vfunc_26, storeslot.cpp:415-498): the item's own binding or a gem's (FUN_1406344b0), else the
+    // character that stored a moveDisable item, not in the account's character list (a deleted character). Any other
+    // item is taken out and dropped. Before, any stored item was destroyed on request, a locked one or one another
+    // character of the account stored included. A pet whose bag holds items is kept: its bag's rows would be left.
     public void Delete(long uid) {
         lock (session.Item) {
             Item? item = items.Get(uid);
-            if (item == null) {
+            if (item == null || InventoryManager.PetBagHasItems(item)) {
                 return;
+            }
+            long bound = FittingDollRules.BoundOtherOwner(item, session.CharacterId);
+            if (bound == 0 && item.Binding is { CharacterId: not 0 } storedBy && storedBy.CharacterId != session.CharacterId) {
+                bound = storedBy.CharacterId;
+            }
+            if (bound == 0) {
+                return;
+            }
+            using (GameStorage.Request db = session.GameStorage.Context()) {
+                if (db.GetCharacterAccounts([bound]).TryGetValue(bound, out long accountId) && accountId == session.AccountId) {
+                    return;
+                }
             }
 
             if (items.Remove(uid, out item)) {
@@ -109,6 +126,13 @@ public sealed class StorageManager : IDisposable {
             }
             // Nor the score that is being played.
             if (StorageRules.IsPlayedScore(uid, session.Instrument?.Score?.Uid ?? 0)) {
+                return;
+            }
+            // A pet whose bag holds items: the bag's rows are the pet uid's, so another character of the account took
+            // them out with it, bound and moveDisable items too. The client does not test the bag (store.cpp:600);
+            // the trade, the shop and the black market refuse such a pet the same way.
+            if (InventoryManager.PetBagHasItems(deposit)) {
+                session.Send(StorageInventoryPacket.Error(s_item_err_binditem));
                 return;
             }
 

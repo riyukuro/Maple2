@@ -1194,6 +1194,7 @@ public class ItemUseHandler : FieldPacketHandler {
         }
 
         session.Send(StorageInventoryPacket.OpenDialog());
+        session.BankOpened = true;
         StartCashCallCooldown(session, item);
     }
 

@@ -201,6 +201,10 @@ public class NpcTalkHandler : FieldPacketHandler {
             talkType |= NpcTalkType.Select;
         }
 
+        // A bank npc's window asks for the storage (CNpc::OpenTalkUi, npc kind 2).
+        if (npc.Value.Metadata.Basic.Kind == 2) {
+            session.BankOpened = true;
+        }
         switch (npc.Value.Metadata.Basic.Kind) {
             case >= 30 and < 40: // Beauty
             case 2: // Storage

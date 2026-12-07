@@ -35,6 +35,8 @@ public class HomeConvenienceConditionTests {
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(2)));
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.HomeBank));
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        // The answer opens the storage window, whose load the server then takes.
+        Assert.That(session.BankOpened, Is.True);
         session.Player.Value.Character.StorageCooldown = 0;
         test.EnterHome();
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(1)));
@@ -42,6 +44,7 @@ public class HomeConvenienceConditionTests {
         Assert.That(test.Errors, Is.Empty);
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.HomeBank));
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+        Assert.That(session.BankOpened, Is.True);
     }
 
     // 23500017: <condition type="home_doctor" value="1" /> and 23100017: <condition type="resolve_panelty" value="1" />:

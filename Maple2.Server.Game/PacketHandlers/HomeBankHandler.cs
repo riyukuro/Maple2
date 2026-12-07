@@ -37,6 +37,7 @@ public class HomeBankHandler : FieldPacketHandler {
 
         session.Player.Value.Character.StorageCooldown = time;
         session.Send(HomeBank(time));
+        session.BankOpened = true; // the answer opens the storage window (scenestategame.cpp:6555)
         if (HomeConvenienceRules.CountsAsHomeBank(kind)) {
             session.ConditionUpdate(ConditionType.home_bank);
         }

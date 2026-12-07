@@ -185,6 +185,12 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 fieldInteract.InteractCube.InteractingCharacterId = isInDefaultState ? session.CharacterId : 0;
                 session.Field?.Broadcast(FunctionCubePacket.UpdateFunctionCube(fieldInteract.InteractCube));
                 session.Field?.Broadcast(FunctionCubePacket.UseFurniture(session.CharacterId, fieldInteract.InteractCube));
+                // A FunctionUI cube taken into use opens its window (CFunctionCubeObject::OpenSubKindDialog); a storage
+                // cube's (sub-kind 4, uiobjectstoredialog.cpp:176) asks for the storage. The server does not read the
+                // sub-kind, so any FunctionUI cube in reach lets one storage load through.
+                if (isInDefaultState && fieldInteract.Value.ControlType == InteractCubeControlType.FunctionUI) {
+                    session.BankOpened = true;
+                }
                 if (isInDefaultState) {
                     // Taking furniture into use counts for controller, with the furniture's item id as the code.
                     session.ConditionUpdate(ConditionType.controller, codeLong: fieldInteract.ItemId);

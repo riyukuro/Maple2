@@ -42,11 +42,122 @@ public class StorageInventoryHandlerTests {
         GameSession session = test.Start();
         session.Currency.Meso = meso;
         test.TakeSent();
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(12);
-            writer.WriteLong(0);
-        }));
+        session.BankOpened = true; // as a bank npc's talk leaves it
+        Load(session);
         return session;
+    }
+
+    private void Load(GameSession session) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(12);
+        writer.WriteLong(0);
+    }));
+
+    private void Delete(GameSession session, long uid) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(10);
+        writer.WriteLong(uid);
+    }));
+
+    private long OtherCharacter(long accountId) {
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        return db.CreateCharacter(new Character {
+            AccountId = accountId,
+            Name = Guid.NewGuid().ToString("N")[..12],
+            Job = Job.Newbie,
+            Mastery = new Mastery(),
+            MapId = 2000023,
+            ReturnMaps = new Maple2.Tools.LimitedStack<int>(3, 2000023),
+        })!.Id;
+    }
+
+    // A load (12) opens the storage only after the server opened a storage window in the field (a bank npc, the home
+    // bank, the bank pass, a storage cube), and never for a dead player; the opening load takes the opener, so a
+    // load after the close needs a new one. A load of the open storage sends it again.
+    [Test]
+    public void Load_OnlyFromAWindowTheServerOpened() {
+        GameSession session = Open();
+        Assert.That(session.Storage, Is.Not.Null);
+        Assert.That(session.BankOpened, Is.False);
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(15)));
+        test.TakeSent();
+
+        Load(session);
+        Assert.That(session.Storage, Is.Null);
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.StorageInventory), Is.Empty);
+
+        session.BankOpened = true;
+        System.Reflection.FieldInfo dead = typeof(Maple2.Server.Game.Model.FieldPlayer).GetField("isDead",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        dead.SetValue(session.Player, true);
+        Load(session);
+        Assert.That(session.Storage, Is.Null);
+        dead.SetValue(session.Player, false);
+
+        Load(session);
+        Assert.That(session.Storage, Is.Not.Null);
+    }
+
+    // A pet whose bag holds items is not stored (s_item_err_binditem): its bag's rows go with it, and another
+    // character of the account took them out. A pet with an empty bag is stored.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Deposit_PetWithItemsInItsBag_Refused(bool hasItems) {
+        GameSession session = Open();
+        session.Item.Inventory.Get(stack.Uid)!.Pet = new ItemPet { HasItems = hasItems };
+        test.TakeSent();
+
+        Item(session, 0, stack.Uid, stack.Amount);
+
+        if (hasItems) {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(StorageInventoryPacket.Error(Maple2.Model.Error.StorageInventoryError.s_item_err_binditem)) }));
+            Assert.That(session.Item.Inventory.Get(stack.Uid)?.Amount, Is.EqualTo(5));
+            Assert.That(Stored(session).Get(stack.Uid), Is.Null);
+        } else {
+            Assert.That(Stored(session).Get(stack.Uid)?.Amount, Is.EqualTo(5));
+        }
+    }
+
+    // The destroy request (10) is the client's only for an item a character outside the account binds (the item, a
+    // gem in it, or the character that stored a moveDisable item): an unbound item, one bound to the character or
+    // to another character of the account, one another character of the account stored, and a pet whose bag holds
+    // items stay stored.
+    [TestCase("unbound")]
+    [TestCase("boundToSelf")]
+    [TestCase("boundToAlt")]
+    [TestCase("gemOfAlt")]
+    [TestCase("storedByAlt")]
+    [TestCase("petWithItems")]
+    public void Delete_RefusedForAnItemTheAccountMayTakeOut(string kind) {
+        GameSession session = Open();
+        Item(session, 0, stack.Uid, stack.Amount);
+        Item stored = Stored(session).Get(stack.Uid)!;
+        long alt = OtherCharacter(session.AccountId);
+        switch (kind) {
+            case "boundToSelf":
+                stored.Transfer = new ItemTransfer(TransferFlag.Bind, binding: new ItemBinding(session.CharacterId, "self"));
+                break;
+            case "boundToAlt":
+                stored.Transfer = new ItemTransfer(TransferFlag.Bind, binding: new ItemBinding(alt, "alt"));
+                break;
+            case "gemOfAlt":
+                stored.Socket = new ItemSocket(1, [new ItemGemstone(40000001, new ItemBinding(alt, "alt"), new ItemStats())]);
+                break;
+            case "storedByAlt":
+                stored.Binding = new ItemBinding(alt, "alt");
+                break;
+            case "petWithItems":
+                stored.Transfer = new ItemTransfer(TransferFlag.Bind, binding: new ItemBinding(alt + 100, "gone"));
+                stored.Pet = new ItemPet { HasItems = true };
+                break;
+        }
+        test.TakeSent();
+
+        Delete(session, stack.Uid);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.StorageInventory), Is.Empty);
+            Assert.That(Stored(session).Get(stack.Uid)?.Amount, Is.EqualTo(5));
+        });
     }
 
     private void Item(GameSession session, byte command, long uid, int amount) {
@@ -341,9 +452,19 @@ public class StorageInventoryHandlerTests {
     // The destroy request of a stored item (10, the item's uid): the storage's removal, and the item is in
     // neither the storage nor the bag.
     [Test]
-    public void Delete_RemovesTheStoredItem() {
+    public void Delete_RemovesTheStoredItem([Values("item", "gem", "storedBy")] string bind) {
         GameSession session = Open();
         Item(session, 0, stack.Uid, stack.Amount);
+        // A character that no longer exists: outside the account.
+        var gone = new ItemBinding(session.CharacterId + 1000, "gone");
+        Item stored = Stored(session).Get(stack.Uid)!;
+        if (bind == "item") {
+            stored.Transfer = new ItemTransfer(TransferFlag.Bind, binding: gone);
+        } else if (bind == "gem") {
+            stored.Socket = new ItemSocket(1, [new ItemGemstone(40000001, gone, new ItemStats())]);
+        } else {
+            stored.Binding = gone;
+        }
         test.TakeSent();
 
         handler.Handle(session, TestGameSession.Packet(writer => {
@@ -453,10 +574,8 @@ public class StorageInventoryHandlerTests {
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(15)));
         Assert.That(session.Storage, Is.Null);
 
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(12);
-            writer.WriteLong(0);
-        }));
+        session.BankOpened = true;
+        Load(session);
         Assert.That(Stored(session).Get(stack.Uid)?.Amount, Is.EqualTo(5));
     }
 
@@ -613,10 +732,8 @@ public class StorageInventoryHandlerTests {
         GameSession session = Open();
         Item(session, 0, stack.Uid, 3);
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(15)));
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(12);
-            writer.WriteLong(0);
-        }));
+        session.BankOpened = true;
+        Load(session);
         long stored = Stored(session).Single().Uid;
 
         Item(session, 1, stored, 3);
