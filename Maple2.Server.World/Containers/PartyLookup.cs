@@ -120,12 +120,11 @@ public class PartyLookup : IDisposable {
         return PartyError.none;
     });
 
-    // The party's Party Finder listing goes with the party (a disband, or a dungeon match move, rv42 MINOR 9); the
-    // listing's removal message is a channel call, made after the step.
+    // The party's Party Finder listing goes with the party (a disband, or a dungeon match move, rv42 MINOR 9): it
+    // leaves the lookup in the step, and the removal message, a channel call, is made after it (Broadcast defers).
     private void RemovePartyListing(int partyId) {
         if (partySearchLookup.TryGetByPartyId(partyId, out PartySearchManager? listing)) {
-            long listingId = listing.PartySearch.Id;
-            Defer(() => partySearchLookup.Remove(listingId));
+            partySearchLookup.Remove(listing.PartySearch.Id);
         }
     }
 

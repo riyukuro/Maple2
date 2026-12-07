@@ -13,12 +13,15 @@ public class PartySearchManager : IDisposable {
         Party = party;
     }
 
+    // The listing leaves the party at once; the members are told once (Remove sent it twice, then Dispose).
     public void Dispose() {
+        if (ReferenceEquals(Party.Search, PartySearch)) {
+            Party.Search = null;
+        }
         Broadcast(new PartySearchRequest() {
             Remove = new PartySearchRequest.Types.Remove(),
             Id = PartySearch.Id,
         });
-        Party.Search = null;
     }
 
     public void Set(long requestorId) {
@@ -41,15 +44,9 @@ public class PartySearchManager : IDisposable {
         });
     }
 
-    public void Remove() {
-        Broadcast(new PartySearchRequest {
-            Remove = new PartySearchRequest.Types.Remove(),
-            Id = PartySearch.Id,
-            PartyId = Party.Id,
-        });
-        Dispose();
-    }
+    public void Remove() => Dispose();
 
+    // In a party step the channel calls are made after the lock is released (PartyLookup.Defer); outside one, now.
     public void Broadcast(PartySearchRequest request) {
         if (request.Id > 0 && request.Id != PartySearch.Id) {
             throw new InvalidOperationException($"Broadcasting {request.PartySearchCase} for incorrect party search: {request.Id} => {PartySearch.Id}");
@@ -57,18 +54,20 @@ public class PartySearchManager : IDisposable {
 
         request.PartyId = Party.Id;
         request.Id = PartySearch.Id;
-        foreach (IGrouping<short, PartyMember> group in Party.Members.Values.GroupBy(member => member.Info.Channel)) {
-            if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
-                continue;
+        PartyLookup.Defer(() => {
+            foreach (IGrouping<short, PartyMember> group in Party.Members.Values.GroupBy(member => member.Info.Channel)) {
+                if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
+                    continue;
+                }
+
+                request.ReceiverIds.Clear();
+                request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
+
+                try {
+                    client.PartySearch(request);
+                } catch { }
             }
-
-            request.ReceiverIds.Clear();
-            request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
-
-            try {
-                client.PartySearch(request);
-            } catch { }
-        }
+        });
     }
 
 }

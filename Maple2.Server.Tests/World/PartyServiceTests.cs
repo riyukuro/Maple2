@@ -27,6 +27,13 @@ public class PartyServiceTests {
         public int InviteAnswer;
         public bool Throw;
 
+        public readonly List<PartySearchRequest> Searches = [];
+
+        public override PartySearchResponse PartySearch(PartySearchRequest request, CallOptions options) {
+            Searches.Add(request.Clone());
+            return new PartySearchResponse();
+        }
+
         public override ChannelPartyResponse Party(ChannelPartyRequest request, CallOptions options) {
             Requests.Add(request.Clone());
             if (Throw) {
@@ -223,6 +230,45 @@ public class PartyServiceTests {
         ChannelPartyRequest disband = channel.Requests.Single(request => request.Disband != null);
         Assert.That((disband.ReceiverIds.Single(), disband.Disband.Notify), Is.EqualTo((Leader, true)));
         Assert.That(lookup.TryGet(partyId, out _), Is.False);
+    }
+
+    private PartySearchResponse List(int partyId) => world.PartySearch(new PartySearchRequest {
+        PartyId = partyId,
+        Create = new PartySearchRequest.Types.Create { Name = "come", Size = 4, RequestorId = Leader },
+    }, null!).GetAwaiter().GetResult();
+
+    // A listing's cancel tells the members once. Before, Remove sent it and then Dispose sent it again.
+    [Test]
+    public void PartySearchRemove_TellsTheMembersOnce() {
+        int partyId = Create();
+        Assert.That(List(partyId).Error, Is.Zero);
+        Assert.That(partySearch.TryGetByPartyId(partyId, out PartySearchManager? listing), Is.True);
+        channel.Searches.Clear();
+
+        PartySearchResponse removed = world.PartySearch(new PartySearchRequest { Id = listing!.PartySearch.Id, Remove = new PartySearchRequest.Types.Remove() }, null!)
+            .GetAwaiter().GetResult();
+
+        Assert.That(removed.Error, Is.Zero);
+        Assert.That(channel.Searches.Count(request => request.Remove != null), Is.EqualTo(1));
+        Assert.That(partySearch.TryGetByPartyId(partyId, out _), Is.False);
+    }
+
+    // A listing is made as a party step (a disband in the same step either sees it or comes first), and its channel
+    // call is made after the step. Before, the create ran beside the steps and called the channel under the lock.
+    [Test]
+    public void PartySearchCreate_InAStep_CallsTheChannelAfterIt() {
+        int partyId = Create();
+        channel.Searches.Clear();
+
+        lookup.DungeonMatchStep(() => {
+            Assert.That(List(partyId).Error, Is.Zero);
+            Assert.That(channel.Searches, Is.Empty, "no channel call under the lock");
+            lookup.Disband(partyId);
+        });
+
+        Assert.That(partySearch.TryGetByPartyId(partyId, out _), Is.False, "the disband took the listing with it");
+        Assert.That(channel.Searches.Select(request => request.PartySearchCase),
+            Is.EqualTo(new[] { PartySearchRequest.PartySearchOneofCase.Set, PartySearchRequest.PartySearchOneofCase.Remove }));
     }
 
     [Test]

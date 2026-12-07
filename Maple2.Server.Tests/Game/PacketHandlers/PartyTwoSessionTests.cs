@@ -397,6 +397,35 @@ public class PartyTwoSessionTests {
         }
     }
 
+    // The World server sends a listing to each channel's members of the party; a member not on this channel any
+    // more (a channel move) is skipped, and the leader after them still gets the listing and PartySearch Add.
+    // Before, the first such receiver ended the loop: the leader's client kept its register pending.
+    [Test]
+    public void PartySearch_SkipsAReceiverNotHere() {
+        Invite(guest.PlayerName);
+        Assert.That(inviter.Party.Party?.Id, Is.EqualTo(PartyId));
+        const long Gone = 987654321;
+        var set = new PartySearchRequest {
+            PartyId = PartyId,
+            Id = 3,
+            Set = new PartySearchRequest.Types.Set {
+                RequestorId = inviter.CharacterId,
+                PartySearch = new PartySearchInfo { Id = 3, PartyId = PartyId, Name = "come", Size = 4, LeaderCharacterId = inviter.CharacterId },
+            },
+        };
+        set.ReceiverIds.Add(new[] { Gone, guest.CharacterId, inviter.CharacterId });
+
+        channel.PartySearch(set, null!).GetAwaiter().GetResult();
+
+        Assert.That(inviter.Party.Party!.Search?.Id, Is.EqualTo(3));
+
+        var remove = new PartySearchRequest { PartyId = PartyId, Id = 3, Remove = new PartySearchRequest.Types.Remove() };
+        remove.ReceiverIds.Add(new[] { Gone, guest.CharacterId, inviter.CharacterId });
+        channel.PartySearch(remove, null!).GetAwaiter().GetResult();
+
+        Assert.That(inviter.Party.Party!.Search, Is.Null);
+    }
+
     [Test]
     public void Invite_OfTheOwnNameIsRefused() {
         Invite(inviter.PlayerName);

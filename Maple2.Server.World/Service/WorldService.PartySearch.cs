@@ -28,7 +28,10 @@ public partial class WorldService {
         }
     }
 
-    private PartySearchResponse Create(int partyId, PartySearchRequest.Types.Create create) {
+    // A party step, as a disband and a dungeon match move are: the party is still there when its listing is added,
+    // so a disband either sees the listing and removes it or comes first and this refuses (before, a disband between
+    // the check and the add left a listing of a party that was gone). The channel calls follow the step.
+    private PartySearchResponse Create(int partyId, PartySearchRequest.Types.Create create) => partyLookup.DungeonMatchStep(() => {
         if (!partyLookup.TryGet(partyId, out PartyManager? party)) {
             return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_db };
         }
@@ -45,7 +48,7 @@ public partial class WorldService {
 
         manager.Set(create.RequestorId);
         return new PartySearchResponse { Error = (int) PartySearchError.none };
-    }
+    });
 
     private PartySearchResponse Fetch(PartySearchRequest.Types.Fetch fetch) {
         ICollection<PartySearch> entries = partySearchLookup.FetchEntries((PartySearchSort) fetch.SortBy, fetch.SearchString, fetch.Page);
@@ -53,7 +56,7 @@ public partial class WorldService {
     }
 
     private PartySearchResponse Remove(long listingId, PartySearchRequest.Types.Remove remove) {
-        PartySearchError error = partySearchLookup.Remove(listingId);
+        PartySearchError error = partyLookup.DungeonMatchStep(() => partySearchLookup.Remove(listingId));
 
         if (error == PartySearchError.none) {
             return new PartySearchResponse { Error = (int) PartySearchError.none };

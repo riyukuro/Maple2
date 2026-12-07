@@ -18,14 +18,15 @@ public partial class ChannelService {
         }
     }
 
+    // A receiver who is not here (moving channel) or not in the party any more is skipped and the World gets the
+    // error; the others still get the listing (before, the first such receiver ended the loop, and the leader after
+    // it never got PartySearch Add). Remove does the same.
     private PartySearchResponse Set(int partyId, IEnumerable<long> receiverIds, PartySearchRequest.Types.Set set) {
+        PartySearchError error = PartySearchError.none;
         foreach (long receiverId in receiverIds) {
-            if (!server.GetSession(receiverId, out GameSession? session)) {
-                return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_db };
-            }
-
-            if (partyId != session.Party.Party?.Id) {
-                return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_db };
+            if (!server.GetSession(receiverId, out GameSession? session) || partyId != session.Party.Party?.Id) {
+                error = PartySearchError.s_partysearch_err_server_db;
+                continue;
             }
 
             PartySearchInfo info = set.PartySearch;
@@ -39,7 +40,8 @@ public partial class ChannelService {
             });
 
             if (session.Party.Party.Search == null) {
-                return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_db };
+                error = PartySearchError.s_partysearch_err_server_db;
+                continue;
             }
 
             if (receiverId == set.RequestorId) {
@@ -47,26 +49,20 @@ public partial class ChannelService {
             }
         }
 
-        return new PartySearchResponse();
+        return new PartySearchResponse { Error = (int) error };
     }
 
     private PartySearchResponse Remove(int partyId, IEnumerable<long> receiverIds, PartySearchRequest.Types.Remove remove) {
+        PartySearchError error = PartySearchError.none;
         foreach (long receiverId in receiverIds) {
-            if (!server.GetSession(receiverId, out GameSession? session)) {
-                return new PartySearchResponse {
-                    Error = (int) PartySearchError.s_partysearch_err_server_db,
-                };
-            }
-
-            if (partyId != session.Party.Party?.Id) {
-                return new PartySearchResponse {
-                    Error = (int) PartySearchError.s_partysearch_err_server_db,
-                };
+            if (!server.GetSession(receiverId, out GameSession? session) || partyId != session.Party.Party?.Id) {
+                error = PartySearchError.s_partysearch_err_server_db;
+                continue;
             }
 
             session.Party.SetPartySearch(null);
         }
-        return new PartySearchResponse();
+        return new PartySearchResponse { Error = (int) error };
     }
 }
 
