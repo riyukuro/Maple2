@@ -158,6 +158,10 @@ public class BlackMarketRefusalTests {
     // no trades left, a written music score. The generic refusal; no deposit, the stack in the bag, nothing listed.
     // A tradeable one and one of a limited trade with a trade left are listed.
     [TestCase("locked", true)]
+    // Unlocking: the client's lock manager holds it until its unlock time, as a locked one.
+    [TestCase("unlocking", true)]
+    // No transfer record: the client's item always has one, so only a sender of its own reaches this.
+    [TestCase("noTransfer", true)]
     [TestCase("bound", true)]
     [TestCase("untradeable", true)]
     [TestCase("noTradesLeft", true)]
@@ -175,6 +179,13 @@ public class BlackMarketRefusalTests {
         switch (kind) {
             case "locked":
                 item.IsLocked = true;
+                break;
+            case "unlocking":
+                item.Transfer = new ItemTransfer(TransferFlag.Trade);
+                item.UnlockTime = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+                break;
+            case "noTransfer":
+                item.Transfer = null;
                 break;
             case "bound":
                 item.Transfer = new ItemTransfer(TransferFlag.Trade, binding: new ItemBinding(test.CharacterId, "bound"));

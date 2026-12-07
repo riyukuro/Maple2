@@ -60,7 +60,7 @@ public class BlackMarketRulesTests {
         Assert.That(BlackMarketRules.CanList(false, true, TransferFlag.Trade, 0, true), Is.False);
         Assert.That(BlackMarketRules.CanList(false, true, TransferFlag.None, 0, false), Is.False);
         Assert.That(BlackMarketRules.CanList(false, true, TransferFlag.LimitTrade, 1, false), Is.True);
-        Assert.That(BlackMarketRules.CanList(false, false, TransferFlag.None, 0, false), Is.True);
+        Assert.That(BlackMarketRules.CanList(false, false, TransferFlag.None, 0, false), Is.False);
     }
 
     // A written music score is not listed (CanListOnBlackMarket asks the score's text).

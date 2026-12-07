@@ -57,7 +57,7 @@ public sealed class BlackMarketManager {
             session.Send(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_fail_register, 2));
             return;
         }
-        if (!BlackMarketRules.CanList(item.IsLocked, item.Transfer != null, item.Transfer?.Flag ?? TransferFlag.None,
+        if (!BlackMarketRules.CanList(item.IsLockedOrUnlocking(), item.Transfer != null, item.Transfer?.Flag ?? TransferFlag.None,
                 item.Transfer?.RemainTrades ?? 0, item.Transfer?.Binding != null, item.Music != null && item.Music.Author != string.Empty)
             || SurvivalItemRules.IsMatchOnly(item.Metadata)
             // A gem that may not go with the item (CItemSocket FUN_1406227f0); the client's own gem line has no

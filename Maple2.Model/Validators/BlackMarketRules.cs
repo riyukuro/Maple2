@@ -33,11 +33,13 @@ public static class BlackMarketRules {
     }
 
     // filledScore: a custom music score that has been written (CItem::FUN_140525790; CanListOnBlackMarket refuses it).
+    // locked: locked or still unlocking (the lock manager's CanUseItem). An item with no transfer record is refused:
+    // the client's item always carries one (CanListOnBlackMarket, itemsocketsystemutil.cpp:2450).
     public static bool CanList(bool locked, bool hasTransfer, TransferFlag flag, int remainTrades, bool bound, bool filledScore = false) {
         if (locked || filledScore) {
             return false;
         }
-        return !hasTransfer || TradeRules.IsTradeable(flag, remainTrades, bound);
+        return hasTransfer && TradeRules.IsTradeable(flag, remainTrades, bound);
     }
 
     // The listings one character may have at once: the register button refuses a 29th with box 0x933 and this
