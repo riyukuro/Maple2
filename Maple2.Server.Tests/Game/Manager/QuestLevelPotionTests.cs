@@ -1,9 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
@@ -64,16 +68,27 @@ public class QuestLevelPotionTests {
         });
     }
 
-    // A held quest the potion completes advances the job when it ends the job change row, as a new one does.
+    // A held quest the potion completes advances the job, grants its chapter's skill/stat points, and persists as
+    // Completed in the database directly inside LevelPotion (matching newly created quests).
     [Test]
-    public void AHeldJobChangeQuestAdvancesTheJob() {
+    public void AHeldQuest_AdvancesJobGrantsChapterPointsAndPersists() {
         Login(91000015);
         PacketHandlers.ProgressionOrderTests.LoadConfig(test, session);
+        typeof(ConfigManager).GetField("skillPoints", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, new SkillPoint());
         test.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata> {
             [Job.Newbie] = new(Job.Newbie, Job.Knight, 0, Opener),
         }));
+        test.SetTable(new ChapterBookTable(new Dictionary<int, ChapterBookTable.Entry> {
+            [1] = new(1, Opener, Opener, [new ChapterBookTable.Entry.SkillPoint(2, 0)], 3, []),
+        }));
         session.Quest.LevelPotion(69);
-        Assert.That(session.Player.Value.Character.Job, Is.EqualTo(Job.Knight));
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Value.Character.Job, Is.EqualTo(Job.Knight));
+            Assert.That(session.Config.ExtraSkillPoints()[0], Is.EqualTo(2));
+            Assert.That(session.Config.StatPoints(AttributePointSource.Quest), Is.EqualTo(3));
+            Assert.That(db.GetQuests(test.CharacterId)[Opener].State, Is.EqualTo(QuestState.Completed));
+        });
     }
 
     [Test]

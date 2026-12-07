@@ -2002,6 +2002,8 @@ public sealed class QuestManager {
                         quest.State = QuestState.Completed;
                         quest.CompletionCount++;
                         quest.EndTime = DateTime.Now.ToEpochSeconds();
+                        long existingOwnerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
+                        db.SaveQuests(existingOwnerId, [quest]);
                         completed.Add(quest.Id);
                         TryJobAdvance(quest.Id);
                         CompleteChapter(quest.Id, true);
