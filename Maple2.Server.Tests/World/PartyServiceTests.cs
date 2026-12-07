@@ -210,6 +210,21 @@ public class PartyServiceTests {
         Assert.That(lookup.TryGet(own, out PartyManager? kept) && kept!.Party.Members.ContainsKey(Guest), Is.True);
     }
 
+    // The leader of a party of one (a party finder or dungeon recruit party) leaves: the disband carries notify, so
+    // the game server sends Party 7 and the client drops the party (OnPartyDisband). Before, the client kept it.
+    [Test]
+    public void Leave_PartyOfOne_DisbandTellsTheLeader() {
+        int partyId = Create();
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager), Is.True);
+        channel.Requests.Clear();
+
+        Assert.That(manager!.Leave(Leader), Is.EqualTo(PartyError.none));
+
+        ChannelPartyRequest disband = channel.Requests.Single(request => request.Disband != null);
+        Assert.That((disband.ReceiverIds.Single(), disband.Disband.Notify), Is.EqualTo((Leader, true)));
+        Assert.That(lookup.TryGet(partyId, out _), Is.False);
+    }
+
     [Test]
     public void Respond_WithoutAnInvite_IsRefused() {
         int partyId = Create();

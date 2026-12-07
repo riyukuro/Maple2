@@ -149,11 +149,13 @@ public class PartyManager : IDisposable {
     }
 
     // leavingId: the member leaving, kicked, or going offline.
+    // The members are told even in a party of one (a search party's leave or listing cancel): the client keeps its
+    // party until Party 7 (OnPartyDisband), and a game server skips the packet for one member without notify.
     public bool CheckForDisband(long leavingId = 0) {
         int online = Party.Members.Values.Count(member => member.Info.Online);
         bool searching = PartyLookup.DungeonMatch.IsSearching(Party.Id) || PartyLookup.DungeonMatch.IsMatching(Party.Id);
         if (DungeonMatchRules.Disbands(Party.Members.Count, online, OnlineMembers(leavingId).Length, searching)) {
-            PartyLookup.Disband(Party.Id);
+            PartyLookup.Disband(Party.Id, notify: true);
             return true;
         }
         return false;
