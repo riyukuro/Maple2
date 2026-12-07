@@ -61,15 +61,20 @@ public class NurturingDailyStorageTests {
     }
 
     private void Feed(InteractCube cube) {
-        cube.Nurturing!.Feed(10);
         using GameStorage.Request db = storage.Context();
-        Assert.That(db.RecordNurturing(Me, Me, cube, played: false), Is.True);
+        Assert.That(db.RecordNurturing(Me, Me, cube, played: false, stored => {
+            stored.Feed(10);
+            return true;
+        }), Is.Not.Null);
+    }
+
+    private Nurturing? TryPlay(long accountId, long ownerId, InteractCube cube) {
+        using GameStorage.Request db = storage.Context();
+        return db.RecordNurturing(accountId, ownerId, cube, played: true, stored => stored.Play(accountId, 10, 3));
     }
 
     private void Play(long accountId, long ownerId, InteractCube cube) {
-        Assert.That(cube.Nurturing!.Play(accountId, 10, 3), Is.True);
-        using GameStorage.Request db = storage.Context();
-        Assert.That(db.RecordNurturing(accountId, ownerId, cube, played: true), Is.True);
+        Assert.That(TryPlay(accountId, ownerId, cube), Is.Not.Null);
     }
 
     private IList<NurturingRecord> Daily(long accountId, bool played) {
@@ -99,9 +104,11 @@ public class NurturingDailyStorageTests {
         visitor.Nurturing = Read(Me, Cat);
 
         void Claim() {
-            owner.Nurturing!.ClaimedGiftForStage++;
             using GameStorage.Request db = storage.Context();
-            Assert.That(db.UpdateNurturing(Me, owner), Is.True);
+            Assert.That(db.UpdateNurturing(Me, owner, stored => {
+                stored.ClaimedGiftForStage++;
+                return true;
+            }), Is.Not.Null);
         }
         if (claimFirst) {
             Claim();
@@ -116,6 +123,42 @@ public class NurturingDailyStorageTests {
             Assert.That(stored.ClaimedGiftForStage, Is.EqualTo(2), "the claimed stage");
             Assert.That(stored.PlayedBy, Is.EqualTo(new[] { Other }), "the visitor's play");
             Assert.That(stored.Exp, Is.EqualTo(10));
+        });
+    }
+
+    // Two visitors on two channels play with the same pet, each from a read taken before the other's write: both
+    // plays are kept (who played and the growth of each). The later write put the pet back as its own read had it,
+    // so the first visitor's play was lost and that visitor played again for another drop and owner mail.
+    [Test]
+    public void TwoPlaysFromTheSameRead_KeepBoth() {
+        Place(Me, Cat, 500);
+        InteractCube first = Pet(Cat);
+        first.Nurturing = Read(Me, Cat);
+        InteractCube second = Pet(Cat);
+        second.Nurturing = Read(Me, Cat);
+
+        Play(Other, Me, first);
+        Play(Third, Me, second);
+
+        Nurturing stored = Read(Me, Cat);
+        Assert.Multiple(() => {
+            Assert.That(stored.PlayedBy, Is.EqualTo(new[] { Other, Third }));
+            Assert.That(stored.Exp, Is.EqualTo(20));
+        });
+    }
+
+    // A visitor who played with the pet on another channel (the read here is older than that play) plays no more.
+    [Test]
+    public void PlayStoredSinceTheRead_Refused() {
+        Place(Me, Cat, 500);
+        InteractCube stale = Pet(Cat);
+        stale.Nurturing = Read(Me, Cat);
+        Play(Other, Me, Pet(Cat));
+
+        Assert.Multiple(() => {
+            Assert.That(TryPlay(Other, Me, stale), Is.Null);
+            Assert.That(Read(Me, Cat).PlayedBy, Is.EqualTo(new[] { Other }));
+            Assert.That(Count(Other, played: true), Is.EqualTo(1));
         });
     }
 
@@ -194,7 +237,7 @@ public class NurturingDailyStorageTests {
     [Test]
     public void Record_NoPetRow_Fails() {
         using GameStorage.Request db = storage.Context();
-        Assert.That(db.RecordNurturing(Me, Other, Pet(Cat), played: true), Is.False);
+        Assert.That(db.RecordNurturing(Me, Other, Pet(Cat), played: true, _ => true), Is.Null);
         Assert.That(db.CountNurturingDaily(Me, played: true), Is.EqualTo(0));
     }
 }

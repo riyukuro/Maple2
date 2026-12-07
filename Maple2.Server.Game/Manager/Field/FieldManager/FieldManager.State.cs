@@ -1817,6 +1817,7 @@ public partial class FieldManager {
             Position = cube.Position,
             Rotation = new Vector3(0, 0, cube.Rotation),
             ItemId = cube.ItemId,
+            PlotNumber = plot?.Number,
         };
 
         fieldFunctionInteracts[cube.Interact.Id] = fieldInteract;

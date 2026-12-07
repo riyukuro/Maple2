@@ -698,9 +698,9 @@ public sealed class TestGameSession {
         Session.Field!.Scheduler.InvokeAll();
     }
 
-    // A function cube of the session's field, at the player's place.
-    public FieldFunctionInteract AddFunctionCube(InteractCube cube) {
-        var interact = new FieldFunctionInteract(Session.Field, 9500, cube, 1);
+    // A function cube of the session's field, at the player's place; plot: the plot it is placed in.
+    public FieldFunctionInteract AddFunctionCube(InteractCube cube, Plot? plot = null) {
+        var interact = new FieldFunctionInteract(Session.Field, 9500, cube, 1) { PlotNumber = plot?.Number };
         var interacts = (ConcurrentDictionary<string, FieldFunctionInteract>) typeof(FieldManager).GetField("fieldFunctionInteracts", Any)!.GetValue(Session.Field)!;
         interacts[cube.Id] = interact;
         return interact;

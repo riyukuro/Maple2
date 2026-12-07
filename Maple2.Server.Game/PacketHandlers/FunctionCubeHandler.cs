@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -238,8 +239,10 @@ public class FunctionCubeHandler : FieldPacketHandler {
             return;
         }
 
-        Plot? plot = session.Housing.GetFieldPlot();
-        if (plot is null) {
+        // The pet is the one of the owner of the plot the nest is placed in. The caller's own plot number was read
+        // instead: on a map of many plots a visitor without a plot there could not play with any pet, and one with a
+        // plot read the pet of that plot's owner into the nest.
+        if (fieldCube.PlotNumber is not int plotNumber || !session.Field.Plots.TryGetValue(plotNumber, out Plot? plot)) {
             return;
         }
 
@@ -276,13 +279,22 @@ public class FunctionCubeHandler : FieldPacketHandler {
             // The claimed stage is stored before the gift drops. Before, the drop came first and the save's result was
             // not read: a failed save left the stage unclaimed in the database, which the next use reads again, so the
             // gift dropped once more. A failed save now drops nothing and leaves the stage unclaimed.
-            nurturing.ClaimedGiftForStage++;
-            if (!db.UpdateNurturing(session.AccountId, fieldCube.InteractCube)) {
-                nurturing.ClaimedGiftForStage--;
+            // The stage is taken on the pet as stored (StoreNurturing): one claimed on another channel since the read,
+            // or a growth that was not stored, is refused.
+            short claimed = nurturing.ClaimedGiftForStage;
+            Nurturing? claimedNurturing = db.UpdateNurturing(plot.OwnerId, fieldCube.InteractCube, stored => {
+                if (stored.ClaimedGiftForStage != claimed || stored.Exp < requiredGrowth.Exp) {
+                    return false;
+                }
+                stored.ClaimedGiftForStage++;
+                return true;
+            });
+            if (claimedNurturing is null) {
                 Logger.Error("Nurturing stage gift of account {AccountId}, cube {CubeId}: the claimed stage was not stored, no gift dropped",
                     session.AccountId, fieldCube.InteractCube.Metadata.Id);
                 return;
             }
+            fieldCube.InteractCube.Nurturing = claimedNurturing;
             // drop the item
             session.Field.DropItem(fieldCube.Position, fieldCube.Rotation, rewardStageItem, owner: session.Player, characterId: session.CharacterId);
 
@@ -301,7 +313,8 @@ public class FunctionCubeHandler : FieldPacketHandler {
         }
 
         RewardItem feedItem = nurturing.NurturingMetadata.Feed;
-        Item? hasItem = session.Item.Inventory.Find(feedItem.ItemId, feedItem.Rarity).FirstOrDefault();
+        // A locked or expired feed is not used (the client uses only an item it can use).
+        Item? hasItem = session.Item.Inventory.Find(feedItem.ItemId, feedItem.Rarity).FirstOrDefault(item => item.IsSpendable());
         if (hasItem is null) {
             session.Send(FunctionCubePacket.NurturingError(session.CharacterId, fieldCube.InteractCube, 1));
             return;
@@ -318,24 +331,39 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 return;
             }
         }
-        // The feeding is stored (the pet's growth and the day's record) before the feed is taken and the drop made.
-        // The record's result was not read: a failed store took the feed and made the drop with the growth and the
-        // day's count in memory only, so a reload fed again past the day's limit. A failed store now changes nothing.
-        long exp = nurturing.Exp;
-        Nurturing.Kept kept = nurturing.Keep();
-        nurturing.Feed(Constants.NurturingEatGrowth);
-        if (!db.RecordNurturing(session.AccountId, session.AccountId, fieldCube.InteractCube, played: false)) {
-            nurturing.Restore(kept);
+        // The feeding (the pet's growth and the day's record) and the feed's take are stored in one transaction,
+        // before the drop. The take was a save of its own after the feeding's: a take that failed kept the feed with
+        // the growth stored. A failed store now changes nothing.
+        long feedUid = hasItem.Uid;
+        long exp = 0;
+        Nurturing? fed = null;
+        var held = new List<int>();
+        if (!session.TrySavePurchase(save => {
+                if (!session.Item.Inventory.SaveConsumed(save, feedUid, 1)) {
+                    return false;
+                }
+                fed = save.RecordNurturing(session.AccountId, session.AccountId, fieldCube.InteractCube, played: false, stored => {
+                    exp = stored.Exp;
+                    stored.Feed(Constants.NurturingEatGrowth);
+                    return true;
+                });
+                if (fed is null) {
+                    return false;
+                }
+                save.AfterCommit(() => {
+                    if (!session.Item.Inventory.ConsumeStored(feedUid, 1, held)) {
+                        Logger.Error("Nurturing feed of account {AccountId}: the feed {ItemUid} stored as taken was not taken from the bag",
+                            session.AccountId, feedUid);
+                    }
+                });
+                return true;
+            }) || fed is null) {
             Logger.Error("Nurturing feed of account {AccountId}, cube {CubeId} not stored, the feed kept", session.AccountId, fieldCube.InteractCube.Metadata.Id);
             return;
         }
-        // A feed that cannot be taken now gives nothing: no drop and no trophy count. The stored feeding stays (the
-        // pet's growth and the day's count, kept in memory to match). The feed is stored taken at once, as the feeding
-        // is: taken in memory only, a crash before the session save gave it back with the growth kept.
-        if (!session.Item.Inventory.ConsumeNow([(hasItem.Uid, 1)])) {
-            Logger.Error("Nurturing feed of account {AccountId}: the feed {ItemUid} found for it could not be taken", session.AccountId, hasItem.Uid);
-            return;
-        }
+        session.Item.Inventory.UpdateHeld(held);
+        fieldCube.InteractCube.Nurturing = fed;
+        nurturing = fed;
         if (rewardItem is not null) {
             session.Field.DropItem(fieldCube.Position, fieldCube.Rotation, rewardItem, owner: session.Player, characterId: session.CharacterId);
         }
@@ -379,19 +407,26 @@ public class FunctionCubeHandler : FieldPacketHandler {
             }
         }
 
-        long exp = nurturing.Exp;
-        Nurturing.Kept kept = nurturing.Keep();
-        if (!nurturing.Play(session.AccountId, Constants.NurturingPlayGrowth, Constants.NurturingPlayMaxGrowth)) {
+        // The play is stored (the pet's growth, who played and the day's record) before it counts and drops, made on
+        // the pet as stored (StoreNurturing): a play on another channel since the read is kept, and the visitor who
+        // played there already gets error 4. A failed store changes nothing.
+        long exp = 0;
+        bool playedBefore = false;
+        Nurturing? played = db.RecordNurturing(session.AccountId, plot.OwnerId, cube.InteractCube, played: true, stored => {
+            exp = stored.Exp;
+            playedBefore = stored.PlayedBy.Contains(session.AccountId);
+            return stored.Play(session.AccountId, Constants.NurturingPlayGrowth, Constants.NurturingPlayMaxGrowth);
+        });
+        if (played is null && playedBefore) {
+            session.Send(FunctionCubePacket.NurturingError(session.CharacterId, cube.InteractCube, 4));
             return;
         }
-        // The play is stored (the pet's growth, who played and the day's record) before it counts and drops. The
-        // record's result was not read: a failed store gave the drop with the play in memory only, so after a reload
-        // the visitor played again for another drop. A failed store now changes nothing.
-        if (!db.RecordNurturing(session.AccountId, plot.OwnerId, cube.InteractCube, played: true)) {
-            nurturing.Restore(kept);
+        if (played is null) {
             Logger.Error("Nurturing play of account {AccountId} with the pet of {OwnerId} not stored, no drop", session.AccountId, plot.OwnerId);
             return;
         }
+        cube.InteractCube.Nurturing = played;
+        nurturing = played;
         // 92000095 "Play with ... in someone's home" (nurturing_play) and nurturing_growth count the visitor's play.
         int trophyCode = nurturing.NurturingMetadata.TrophyCode(cube.ItemId);
         session.ConditionUpdate(ConditionType.nurturing_play, codeLong: trophyCode);

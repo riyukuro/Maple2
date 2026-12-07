@@ -70,7 +70,7 @@ public class NurturingRewardOrderTests {
             context.Nurturing.Single(row => row.AccountId == ownerId && row.InteractId == CubeId).Exp = stageExp;
             context.SaveChanges();
         }
-        FieldFunctionInteract nest = test.AddFunctionCube(cube);
+        FieldFunctionInteract nest = test.AddFunctionCube(cube, plot);
         nest.Position = session.Player.Position;
         return (session, nest);
     }
@@ -200,6 +200,67 @@ public class NurturingRewardOrderTests {
             Assert.That(test.TrophyCounter(PlayTrophy), Is.Null);
             Assert.That(nest.InteractCube.Nurturing!.PlayedBy, Is.Empty);
             Assert.That(nest.InteractCube.Nurturing!.Exp, Is.Zero);
+            Assert.That(Ground(session), Is.Empty);
+        });
+    }
+
+    // A nest is the pet of the owner of the plot it is placed in. The plot of the caller's own home number was read: a
+    // nest on another plot of the map gave the pet of that plot's owner (here the caller, who has none), so nothing.
+    [Test]
+    public void Play_NestOfAnotherPlot_PlaysWithThatOwnersPet() {
+        (GameSession session, FieldFunctionInteract nest) = Start(true, false, FeedItem);
+        long ownerId = test.AccountId + 1000;
+        Plot home = session.Field!.Plots.Values.Single();
+        home.OwnerId = test.AccountId;
+        var other = new Plot(home.Metadata) {
+            Number = home.Number + 1,
+            OwnerId = ownerId,
+            MapId = home.MapId,
+        };
+        session.Field.Plots[other.Number] = other;
+        FieldFunctionInteract placed = test.AddFunctionCube(nest.InteractCube, other);
+        placed.Position = session.Player.Position;
+
+        Use(session, placed);
+
+        Assert.Multiple(() => {
+            Assert.That(Stored(ownerId).PlayedBy, Is.EqualTo(new[] { test.AccountId }));
+            Assert.That(test.TrophyCounter(PlayTrophy), Is.EqualTo(1L));
+        });
+    }
+
+    // A locked feed is not used (the client uses only a feed it can use): the owner gets error 1, the feed and the pet
+    // stay as they were.
+    [Test]
+    public void Feed_LockedFeed_NotUsed() {
+        (GameSession session, FieldFunctionInteract nest) = Start(false, true, FeedReward);
+        session.Item.Inventory.Find(FeedItem).Single().IsLocked = true;
+
+        Use(session, nest);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Find(FeedItem).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(StoredExp(test.AccountId), Is.Zero);
+            Assert.That(Ground(session), Is.Empty);
+        });
+    }
+
+    // The feed's take cannot be stored: the pet does not grow, in memory or stored, and nothing drops. The feeding was
+    // stored first and the take was a save of its own, so a failed take kept the feed with the growth stored.
+    [Test]
+    public void Feed_TakeNotStored_NoGrowth() {
+        (GameSession session, FieldFunctionInteract nest) = Start(false, true, FeedReward);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Modified
+            && entry.Entity is Maple2.Database.Model.Item row && row.ItemId == FeedItem);
+        try {
+            Use(session, nest);
+        } finally {
+            test.FailSave = null;
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Find(FeedItem).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That((nest.InteractCube.Nurturing!.Exp, StoredExp(test.AccountId)), Is.EqualTo((0L, 0L)));
             Assert.That(Ground(session), Is.Empty);
         });
     }

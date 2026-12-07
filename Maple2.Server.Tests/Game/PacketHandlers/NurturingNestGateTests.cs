@@ -33,7 +33,7 @@ public class NurturingNestGateTests {
     private (GameSession Session, FieldFunctionInteract Nest) Start(string tag, bool termRunning, float distance) {
         test = new TestGameSession();
         GameSession session = test.Start();
-        test.EnterHome();
+        Plot plot = test.EnterHome();
         test.SetServerTable(new ConstantsTable(MasteryObjectInteractionDistance: (int) Reach, NurturingQuestTag: Tag));
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         test.SetServerTable(new TermTagTable(new Dictionary<int, TermTagTable.Entry> {
@@ -45,7 +45,7 @@ public class NurturingNestGateTests {
         }
         var cube = new InteractCube(new Vector3B(0, 0, 0), new FunctionCubeMetadata(CubeId, 0, ConfigurableCubeType.None,
             InteractCubeState.Available, InteractCubeControlType.Nurturing, [], 0, data));
-        FieldFunctionInteract nest = test.AddFunctionCube(cube);
+        FieldFunctionInteract nest = test.AddFunctionCube(cube, plot);
         nest.Position = session.Player.Position + new Vector3(distance, 0, 0);
         return (session, nest);
     }

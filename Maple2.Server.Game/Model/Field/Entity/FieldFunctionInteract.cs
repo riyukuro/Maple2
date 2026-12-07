@@ -11,6 +11,8 @@ public class FieldFunctionInteract : FieldEntity<FunctionCubeMetadata> {
     public readonly long CubeId;
     // The item id of the placed furniture (the code of the controller condition).
     public int ItemId { get; init; }
+    // The number of the plot the cube is placed in (null without one): a nest is the pet of that plot's owner.
+    public int? PlotNumber { get; init; }
 
     private long NextUpdateTick { get; set; }
 
