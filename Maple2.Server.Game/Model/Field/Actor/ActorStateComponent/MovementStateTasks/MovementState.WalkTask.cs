@@ -205,6 +205,7 @@ public partial class MovementState {
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
             movement.walkTarget = null;
+            movement.chaseSlot = null;
             movement.Idle();
         }
     }
@@ -236,7 +237,7 @@ public partial class MovementState {
             type = WalkType.FromTarget;
         } else if (currentDistance > toDistance * toDistance) {
             actor.AppendDebugMessage($"> Pathing to target\n");
-            foundPath = actor.Navigation.PathTo(target.Position);
+            foundPath = PathToChase(target, distance);
         }
 
         if (!foundPath) {

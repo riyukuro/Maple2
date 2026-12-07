@@ -572,6 +572,16 @@ public sealed class AgentNavigation {
         return true;
     }
 
+    // Where a straight move over the navmesh from one point towards another ends (StraightMove: at the first wall or
+    // ledge), as an npc position; null when the start is off the mesh or the end is inside a solid of the map.
+    public Vector3? StraightEnd(Vector3 from, Vector3 to) {
+        if (!StraightMove(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(from), navigation.MeshPoint(to), out RcVec3f end)) {
+            return null;
+        }
+        Vector3 stand = navigation.NpcPosition(end);
+        return InSolid(stand) ? null : stand;
+    }
+
     // Whether an npc standing at the position has its body inside a solid of the map's collision (a pillar or a wall
     // the navmesh runs through), tested a step over its floor.
     private bool InSolid(Vector3 stand) {

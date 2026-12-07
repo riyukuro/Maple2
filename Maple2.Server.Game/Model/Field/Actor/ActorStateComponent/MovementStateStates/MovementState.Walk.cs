@@ -3,6 +3,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Enum;
+using Maple2.Server.Game.Util;
 using System.Numerics;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
@@ -114,25 +115,92 @@ public partial class MovementState {
 
         Vector3 targetPosition = walkTarget.Position;
         float moved = (targetPosition - walkTargetPosition).LengthSquared();
-        if (moved < (pathEnded ? 1 : WalkTargetRepath * WalkTargetRepath)) {
+        // A chaser that took its path from afar picks its slot again once it comes near: the other mobs it keeps
+        // apart from are only known near the target.
+        bool comingNear = !chaseFromNear && ChaseSlot.Near(targetPosition, actor.Position, walkTargetDistance);
+        if (!comingNear && moved < (pathEnded ? 1 : WalkTargetRepath * WalkTargetRepath)) {
             return;
         }
         if (!pathEnded && walkTargetMissed is { } missed && (targetPosition - missed).LengthSquared() < WalkTargetRepath * WalkTargetRepath) {
             return;
         }
 
+        // In reach the walk goes on to its end, unless the target moved so far that the slot it heads for is out of
+        // the reach (then it would walk on away from the target).
         float reach = walkTargetDistance + 10;
-        if ((targetPosition - actor.Position).LengthSquared() <= reach * reach) {
+        bool staleSlot = chaseSlot is { } heading && (heading - targetPosition).LengthSquared() > walkTargetDistance * walkTargetDistance * 0.81f;
+        if (!staleSlot && (targetPosition - actor.Position).LengthSquared() <= reach * reach) {
             return;
         }
 
         actor.Navigation.UpdatePosition();
-        if (actor.Navigation.PathTo(targetPosition)) {
+        if (PathToChase(walkTarget, walkTargetDistance)) {
             walkTargetPosition = targetPosition;
             walkTargetMissed = null;
         } else {
             walkTargetMissed = targetPosition;
         }
+    }
+
+    // The slot a ToTarget walk heads for (ChaseSlot), null when it walks to the target's own point.
+    private Vector3? chaseSlot;
+    // Whether the chase's path was taken near the target (ChaseSlot.Near), where the other chasers are known.
+    private bool chaseFromNear;
+    private readonly List<ChaseSlot.Occupant> chaseOccupants = [];
+
+    // Where this npc's chase of the target ends for the other mobs picking a slot: its slot while it runs to one, else
+    // the point its walk enters the reach on the side it comes from. Null when it does not chase the target.
+    public Vector3? ChasePointFor(IActor target) {
+        if (State != ActorState.Walk || walkType != WalkType.ToTarget || walkTarget != target) {
+            return null;
+        }
+        if (chaseSlot is { } slot) {
+            return slot;
+        }
+        Vector3 targetPosition = target.Position;
+        Vector3 from = actor.Position - targetPosition;
+        float length = from.Length();
+        return length <= walkTargetDistance || length < 1e-3f ? actor.Position : targetPosition + from * (walkTargetDistance / length);
+    }
+
+    // A chase that walks to its slot ends there (in reach, at the slot), not where its path enters the reach.
+    private bool AtChaseSlot() {
+        return chaseSlot is not { } slot || Vector2.DistanceSquared(new Vector2(actor.Position.X, actor.Position.Y), new Vector2(slot.X, slot.Y)) <= ChaseSlot.Arrived * ChaseSlot.Arrived;
+    }
+
+    // A path for a chase to within distance of the target: to a free slot around it (ChaseSlot) when other mobs stand
+    // or close in near it, else (no slot, or no path to it) to the target's own point.
+    private bool PathToChase(IActor target, float distance) {
+        chaseSlot = null;
+        chaseFromNear = ChaseSlot.Near(target.Position, actor.Position, distance);
+        if (ChaseGoal(target, distance) is { } slot && actor.Navigation!.PathTo(slot)) {
+            chaseSlot = slot;
+            return true;
+        }
+        return actor.Navigation!.PathTo(target.Position);
+    }
+
+    // Only a battle chase takes a slot: a pet that follows its owner, or any walk to a target out of battle, walks to
+    // the target as before.
+    private Vector3? ChaseGoal(IActor target, float distance) {
+        if (isFlying || actor is FieldPet || !actor.BattleState.InBattle || actor.Navigation is not { } navigation) {
+            return null;
+        }
+
+        Vector3 targetPosition = target.Position;
+        chaseOccupants.Clear();
+        foreach ((int _, FieldNpc other) in actor.Field.Mobs) {
+            if (other == actor || other == target || other.IsDead) {
+                continue;
+            }
+            Vector3 point = other.MovementState.ChasePointFor(target) ?? other.Position;
+            if (ChaseSlot.Near(targetPosition, point, distance)) {
+                chaseOccupants.Add(new ChaseSlot.Occupant(new Vector2(point.X, point.Y), ChaseSlot.BodyRadius(other.Value.Metadata.Property.Capsule.Radius)));
+            }
+        }
+
+        return ChaseSlot.Find(targetPosition, actor.Position, ChaseSlot.BodyRadius(actor.Value.Metadata.Property.Capsule.Radius), distance,
+            chaseOccupants, navigation.StraightEnd);
     }
 
     private void StateWalkUpdate(long tickCount, long tickDelta) {
@@ -192,6 +260,7 @@ public partial class MovementState {
         float distanceSquared = offset.LengthSquared();
         float tickDistance = delta * Speed;
 
+        bool slotEnded = false;
         if (!walkSegmentSet || distanceSquared < tickDistance * tickDistance) {
             if (walkSegmentSet) {
                 if (!TryCommitHomeMaidStep(walkSegment.end)) {
@@ -222,7 +291,12 @@ public partial class MovementState {
                 distanceSquared = offset.LengthSquared();
             }
 
-            if (!walkSegmentSet || distanceSquared == 0) {
+            // At the end of the path to its slot, in reach: the chase is done (it is not a missed walk). It ends below,
+            // where a walk that comes into reach ends.
+            slotEnded = (!walkSegmentSet || distanceSquared == 0) && walkType == WalkType.ToTarget && chaseSlot is not null && walkTarget is not null
+                && (walkTarget.Position - actor.Position).LengthSquared() < walkTargetDistance * walkTargetDistance;
+
+            if (!slotEnded && (!walkSegmentSet || distanceSquared == 0)) {
                 Vector3 walkTargetOffset = walkTargetPosition - actor.Position;
                 float walkTargetDistance = walkTargetOffset.LengthSquared();
 
@@ -239,12 +313,17 @@ public partial class MovementState {
                 return;
             }
 
-            float distance = (float) Math.Sqrt(distanceSquared);
+            if (slotEnded) {
+                walkDirection = Vector3.Zero;
+                tickDistance = 0;
+            } else {
+                float distance = (float) Math.Sqrt(distanceSquared);
 
-            walkDirection = (1 / distance) * offset;
-            tickDistance = Math.Min(tickDistance, distance);
+                walkDirection = (1 / distance) * offset;
+                tickDistance = Math.Min(tickDistance, distance);
 
-            actor.Transform.LookTo(walkDirection);
+                actor.Transform.LookTo(walkDirection);
+            }
         }
 
         Velocity = Speed * walkDirection;
@@ -266,7 +345,7 @@ public partial class MovementState {
         if (walkType == WalkType.MoveTo) {
             reached = targetDistance < travelDistance * travelDistance;
         } else if (walkType == WalkType.ToTarget) {
-            reached = targetDistance < walkTargetDistance * walkTargetDistance;
+            reached = targetDistance < walkTargetDistance * walkTargetDistance && (slotEnded || AtChaseSlot());
         } else {
             reached = targetDistance >= walkTargetDistance * walkTargetDistance;
         }
