@@ -28,12 +28,16 @@ public class AdditionalEffectLineTests {
 
     // A session whose field knows both line effects at levels 1 to 20, as KR has them. With a coat, the session
     // keeps one in the bag and runs whole stat rebuilds (equip, unequip, revive); healthOn14 gives 95000014 a status.
-    private void Start(bool coat = false, long healthOn14 = 0) {
+    private void Start(bool coat = false, long healthOn14 = 0, bool coatGives14 = false) {
         test = new TestGameSession();
         long coatUid = 0;
         if (coat) {
             test.SetTable(new SetItemTable(new System.Collections.Generic.Dictionary<int, SetItemTable.Entry>()));
-            coatUid = test.Store(TestGameSession.Metadata(Coat, EquipSlot.CL, slotMax: 1)).Uid;
+            ItemMetadata coatMetadata = TestGameSession.Metadata(Coat, EquipSlot.CL, slotMax: 1);
+            if (coatGives14) {
+                coatMetadata = coatMetadata with { AdditionalEffects = [new ItemMetadataAdditionalEffect(95000014, 1, false)] };
+            }
+            coatUid = test.Store(coatMetadata).Uid;
         }
         test.Start();
         test.EnterMap(TestGameSession.Map(2000001));
@@ -194,5 +198,21 @@ public class AdditionalEffectLineTests {
         Unequip();
         Assert.That(Levels(95000014), Is.Empty);
         Assert.That(Health, Is.EqualTo(bare));
+    }
+
+    // A worn item's own effect that carries a status: given in the middle of the rebuild (AddEquips), its refresh ran
+    // inside it, and the outer rebuild then added the effect and the rest a second time on top of the inner totals.
+    // The client sums the gear once (equipment.cpp:2999-3052).
+    [Test]
+    public void WornItemEffectWithAStatusCountsOnce() {
+        Start(coat: true, healthOn14: 100, coatGives14: true);
+        Player.Stats.Refresh();
+        long bare = Health;
+
+        Equip();
+        Assert.That(Levels(95000014), Is.EqualTo(new short[] { 1 }));
+        Assert.That(Health, Is.EqualTo(bare + 100));
+        Player.Stats.Refresh();
+        Assert.That(Health, Is.EqualTo(bare + 100), "a rebuild with the effect held");
     }
 }

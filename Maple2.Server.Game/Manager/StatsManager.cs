@@ -177,11 +177,57 @@ public class StatsManager {
             return;
         }
         RefreshDeferred = false;
+        // A refresh asked for inside the rebuild (an effect given there that carries a status) runs once after it. Run
+        // inside, it rebuilt the totals halfway through the outer rebuild, which then added the rest of the items, the
+        // effects and the rates on top of them a second time.
+        if (rebuilding) {
+            rebuildAgain = true;
+            rebuildAgainLevelUp |= levelUp;
+            return;
+        }
 
-        // Before the totals are rebuilt: giving or taking an effect that carries stats refreshes on its own.
+        // Before the totals are rebuilt: giving or taking an effect that carries stats refreshes on its own. The worn
+        // items' own effects are given here too, not while their stats are added (AddEquips).
         List<SetBonusMetadata> setBonuses = RefreshSetEffects(player);
-        TakeUncountedItemEffects(player);
+        SyncItemEffects(player);
 
+        rebuilding = true;
+        try {
+            Rebuild(player, setBonuses, levelUp);
+        } finally {
+            rebuilding = false;
+        }
+
+        player.Session.Send(StatsPacket.Init(player));
+        Actor.Field.Broadcast(StatsPacket.Update(player), player.Session);
+
+        player.Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+            AccountId = player.Session.AccountId,
+            CharacterId = player.Session.CharacterId,
+            Health = new HealthUpdate {
+                CurrentHp = Values[BasicAttribute.Health].Current,
+                TotalHp = Values[BasicAttribute.Health].Total,
+            },
+            Async = true,
+        });
+
+        // Last, once this rebuild is sent: an effect given or taken here that carries a status rebuilds on its own,
+        // after this one rather than inside it (the KR line effects carry none).
+        RefreshLineEffects(player);
+
+        if (rebuildAgain) {
+            bool again = rebuildAgainLevelUp;
+            rebuildAgain = false;
+            rebuildAgainLevelUp = false;
+            Refresh(again);
+        }
+    }
+
+    private bool rebuilding;
+    private bool rebuildAgain;
+    private bool rebuildAgainLevelUp;
+
+    private void Rebuild(FieldPlayer player, List<SetBonusMetadata> setBonuses, bool levelUp) {
         Character character = player.Value.Character;
         if (LevelStats(character.Job.Code()).TryGetValue(character.Level, out IReadOnlyDictionary<BasicAttribute, long>? metadata)) {
             Values.Reset(metadata, character.Job.Code());
@@ -206,23 +252,6 @@ public class StatsManager {
 
         // Current was held through the rebuild; it now keeps its share of the new Total, and a dead player stays at 0 HP until revived.
         Values.EndReset(player.IsDead, levelUp);
-
-        player.Session.Send(StatsPacket.Init(player));
-        Actor.Field.Broadcast(StatsPacket.Update(player), player.Session);
-
-        player.Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
-            AccountId = player.Session.AccountId,
-            CharacterId = player.Session.CharacterId,
-            Health = new HealthUpdate {
-                CurrentHp = Values[BasicAttribute.Health].Current,
-                TotalHp = Values[BasicAttribute.Health].Total,
-            },
-            Async = true,
-        });
-
-        // Last, once this rebuild is sent: an effect given or taken here that carries a status rebuilds on its own,
-        // after this one rather than inside it (the KR line effects carry none).
-        RefreshLineEffects(player);
     }
 
     private int sentGearScore = -1;
@@ -267,13 +296,18 @@ public class StatsManager {
     // otherwise stops counting) keeps its place, but the client rebuilds its abilities from the items it can use only
     // (equipment.cpp:2950 marks it, :3021 re-adds CanUseItem items), so its effects are taken here as an unequip
     // takes them. An effect another counted item gives too stays. Before the totals are rebuilt, as the set effects.
-    private static void TakeUncountedItemEffects(FieldPlayer player) {
+    // The counted items' effects are given here as well: given while AddEquips added the stats, an effect that carries
+    // a status refreshed the stats from inside the rebuild (BuffManager.AddBuff).
+    private static void SyncItemEffects(FieldPlayer player) {
         Func<Item, int, bool> gives = Gives(player, DateTime.Now.ToEpochSeconds());
         ILookup<bool, Item> gear = player.Session.Item.Equips.Gear.Values.ToLookup(item => gives(item, 0));
         int[] taken = BuffManager.ItemEffectsToTake(gear[false].SelectMany(player.Buffs.ItemEffectIds),
             gear[true].SelectMany(player.Buffs.ItemEffectIds), id => player.Buffs.HasBuff(id));
         if (taken.Length > 0) {
             player.Buffs.Remove(taken.Select(id => (id, player.ObjectId)).ToArray());
+        }
+        foreach (Item item in gear[true]) {
+            player.Buffs.AddItemBuffs(item);
         }
     }
 
@@ -332,8 +366,6 @@ public class StatsManager {
                     }
                 }
             }
-
-            player.Buffs.AddItemBuffs(item);
 
             // The gear score, as the client computes it (GearScoreRules).
             int dataRank = item.Metadata.Property.Rank ?? 0;
