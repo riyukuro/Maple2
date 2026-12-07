@@ -199,7 +199,9 @@ public class BattleState {
             LostReason = "script path";
         }
 
-        if (TargetId != 0 && actor.Leashes && !KeepBattle && !keepsBattle) {
+        // Not in the middle of a skill cast or a jump: the cast's attacks go to the target, and a jump lands first.
+        if (TargetId != 0 && actor.Leashes && !KeepBattle && !keepsBattle && actor.MovementState.CastTask is null
+                && !actor.MovementState.IsJumping) {
             CheckAbandon(tickCount);
         }
 

@@ -206,4 +206,43 @@ public class NpcSkillCastTests : NpcCastFixture {
             Assert.That(Math.Min(Math.Min(20 - Math.Abs(nav.X), 20 - Math.Abs(nav.Z)), 1), Is.LessThan(0.2f), "on the boundary");
         });
     }
+
+    // A field monster in the middle of a skill cast when its 8 s abandon time comes keeps its target until the cast
+    // ends (the cast's attacks go to the target, and the battle flag stays on); it gives up once the cast is over.
+    [Test]
+    public void Abandon_WaitsForTheCastToEnd() {
+        StartCaster(Rig, new System.Collections.Generic.Dictionary<string, (string Name, float Time)[]> {
+            ["Attack_01_A"] = [("end", 1.5f)],
+        }, Skill(50100001, ("Attack_01_A", "")));
+        typeof(FieldNpc).GetField("<Owner>k__BackingField", Any)!.SetValue(npc,
+            System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.Model.FieldMobSpawn)));
+        long start = Field.FieldTick;
+
+        RunNpc(start + 7000);
+        NpcTask task = Cast(50100001);
+        RunNpc(start + 8100);
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.False, "mid-cast");
+            Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+            Assert.That(npc.BattleState.Abandoned, Is.False);
+            Assert.That(npc.BattleState.InBattle, Is.True);
+        });
+
+        RunNpc(start + 8500); // the end key
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.True);
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+            Assert.That(npc.BattleState.LostReason, Is.EqualTo("abandoned"));
+            Assert.That(npc.BattleState.Abandoned, Is.True);
+        });
+    }
+
+    // The npc's animation and update in 100 ms steps up to the tick.
+    private void RunNpc(long until) {
+        for (long tick = Field.FieldTick + 100; tick <= until; tick += 100) {
+            typeof(Maple2.Server.Game.Manager.Field.FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+            npc.Animation.Update(tick);
+            npc.Update(tick);
+        }
+    }
 }

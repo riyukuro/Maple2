@@ -1146,6 +1146,29 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
     }
 
+    // A monster in the air when its abandon time comes (an AI jump, or a step jump up a block) keeps its target until
+    // it lands.
+    [Test]
+    public void Abandon_WaitsForAJumpToLand() {
+        Spawn([Standby(1200)]);
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 7900);
+        npc.MovementState.StartJump(npc.Position, npc.Position + new Vector3(100, 0, 0), 1f, 1f);
+        RunTo(start + 8100);
+        Assert.Multiple(() => {
+            Assert.That(npc.MovementState.IsJumping, Is.True);
+            Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+            Assert.That(npc.BattleState.Abandoned, Is.False);
+        });
+        RunTo(start + 9000);
+        Assert.Multiple(() => {
+            Assert.That(npc.MovementState.IsJumping, Is.False);
+            Assert.That(npc.BattleState.TargetId, Is.Zero, "gave up once landed");
+        });
+    }
+
     // Retail: a target the monster cannot walk to (here 300 above the ground) is dropped after 6 s with no damage
     // between them, and not taken again until it is back in reach.
     [Test]
