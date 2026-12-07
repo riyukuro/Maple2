@@ -10,6 +10,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -215,6 +216,32 @@ public class WeddingReservationTests {
         Assume.That(held, Is.Not.Null);
         proposer.Session.Marriage.WeddingHall = held!;
         accepter.Session.Marriage.WeddingHall = held!;
+    }
+
+    // Wedding 26 enters the hall only while its ceremony has not been held: the client takes the ticket back once
+    // the couple is married or divorced (WeddingManager::CollectTickets), so a hall whose time is still in the
+    // window refuses the entry then. The session stands in the hall's own room, so an entry the server lets
+    // through ends at the same-place notice instead of a move.
+    [TestCase(MaritalStatus.Engaged, WeddingError.s_wedding_visit_failed_same_place)]
+    [TestCase(MaritalStatus.Married, WeddingError.s_wedding_result_err_invalid_wedding_hall)]
+    [TestCase(MaritalStatus.DivorceFiledByGroom, WeddingError.s_wedding_result_err_invalid_wedding_hall)]
+    [TestCase(MaritalStatus.Divorced, WeddingError.s_wedding_result_err_invalid_wedding_hall)]
+    public void EnterCeremony_OnlyBeforeTheCeremonyIsHeld(MaritalStatus status, WeddingError expected) {
+        Hold(Now);
+        long marriageId = proposer.Session.Marriage.Marriage.Id;
+        using (var context = new Ms2Context(options)) {
+            context.Marriage.Single(row => row.Id == marriageId).Status = status;
+            context.SaveChanges();
+        }
+        proposer.Session.Field!.Wedding = new WeddingCeremony(marriageId, proposer.CharacterId, accepter.CharacterId, proposer.CharacterId);
+        proposer.TakeSent();
+
+        handler.Handle(proposer.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(26);
+            writer.WriteLong(marriageId);
+        }));
+        byte[] answer = Maple2.Server.Game.Packets.WeddingPacket.Error(expected).ToArray();
+        Assert.That(proposer.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(answer) }));
     }
 
     // The halls the billboard (WeddingBillboard 4) lists to the session.

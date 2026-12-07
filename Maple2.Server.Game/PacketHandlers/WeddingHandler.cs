@@ -327,7 +327,10 @@ public class WeddingHandler : FieldPacketHandler {
             hall = db.GetWeddingHall(marriageId: marriageId);
             marriage = hall == null ? null : db.GetMarriage(weddingId: marriageId);
         }
-        if (hall == null || marriage == null) {
+        // A ticket is given only for the hall of an engaged couple (WeddingInviteRules CoupleTicket, GuestTicket), so
+        // the client holds none once the ceremony is held or the couple divorces, while the hall's row and its time
+        // window can still be there.
+        if (hall == null || marriage == null || !WeddingInviteRules.HallNotHeld(marriage.Status)) {
             session.Send(WeddingPacket.Error(WeddingError.s_wedding_result_err_invalid_wedding_hall));
             return;
         }
