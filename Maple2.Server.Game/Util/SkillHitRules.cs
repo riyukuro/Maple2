@@ -147,11 +147,13 @@ public static class SkillHitRules {
         bool repierce = false;
         int repierceMs = 0;
         if (pierces && paths is { Count: > 0 }) {
-            // One pass over the paths, no allocation: this runs for every target packet.
+            // One indexed pass over the paths (a foreach over the interface boxes its enumerator): this runs for every
+            // target packet.
             int minInterval = int.MaxValue;
             bool allMaxCount = true;
             int maxTargetCount = 0;
-            foreach (MagicPath path in paths) {
+            for (int i = 0; i < paths.Count; i++) {
+                MagicPath path = paths[i];
                 if (path.PiercingAttackInterval != 0) {
                     repierce = true;
                     if (path.PiercingAttackInterval > 0 && path.PiercingAttackInterval < minInterval) {
