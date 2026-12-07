@@ -35,13 +35,70 @@ public static class NpcTargetRules {
         return Math.Max(change, Math.Min(0, 1 - current));
     }
 
-    // A mob whose battle ended and that starts its walk home is healed to full (FieldNpc.RestoreHealthForReturn): not a
-    // dead one, not a linked member (its health is the link's), not one already at full health or with none left, and
-    // not one with a dealer of its damage still near it (dealerNear: the fight goes on, only the target was lost).
-    public static bool HealsOnReturn(bool dead, bool linked, long current, long total, bool dealerNear) =>
-        !dead && !linked && !dealerNear && current > 0 && current < total;
+    // A mob out of battle regains health (FieldNpc.RegenAfterBattle): not a dead one, not a linked member (its health is
+    // the link's), not one already at its return health or with none left.
+    public static bool Regenerates(bool dead, bool linked, long current, long total) =>
+        !dead && !linked && current > 0 && current < total;
 
-    // The health a leash heal brings a mob back to: its full health, or for a summon that took over its summoner's
+    // Out-of-battle regen (ConstantsTable NpcHpRegenStartTime 3 s, NpcHpRegenPeriod 1 s, NpcHpRegenPercent and
+    // NpcBossHpRegenPercent 1.6666; the same for a boss). Retail traffic after a mob leaves its battle: the first health
+    // rise comes 3.1 s after it (p10-p90 2.95-3.25 s), then one every 1.00 s (p10-p90 0.95-1.07 s) of 1.5-1.7% of the
+    // full health, on ground mobs, flying mobs and bosses; none snaps to full. Fallbacks for a missing or 0 constant are
+    // the same values.
+    public const int RegenStartSecondsFallback = 3;
+    public const int RegenPeriodSecondsFallback = 1;
+    public const float RegenPercentFallback = 1.6666f;
+
+    public static long RegenStartMs(int startSeconds) => (startSeconds > 0 ? startSeconds : RegenStartSecondsFallback) * 1000L;
+    public static long RegenPeriodMs(int periodSeconds) => (periodSeconds > 0 ? periodSeconds : RegenPeriodSecondsFallback) * 1000L;
+
+    // One regen tick's health: percent of the full health, at least 1.
+    public static long RegenStep(long total, float percent) {
+        double rate = percent > 0 ? percent : RegenPercentFallback;
+        return Math.Max(1, (long) (total * rate / 100));
+    }
+
+    // The tick of the next regen step: the start time after the battle's end or the last hit taken (whichever is
+    // later), then every period after the last step.
+    public static long NextRegenTick(long quietSince, long lastStep, long startMs, long periodMs) =>
+        lastStep > quietSince ? lastStep + periodMs : quietSince + startMs;
+
+    // How long a monster keeps a target with no damage between them before it gives up on it and walks home, in ms; 0
+    // never. The npc's own <combat combatAbandonTick> when set (every row that sets it sets 999999, 16 minutes), else
+    // ConstantsTable BossCombatAbandon (15000) for a boss and NpcCombatAbandon (8000) for any other monster. Retail
+    // traffic: field mobs in sight of their target that trade no damage let go of it 8.0-9.0 s after they took it or
+    // after the last hit either way, whatever the distance from their spawn (no spawn-distance leash: from 0 to past
+    // 5000 at the drop, as far as 8 s of running takes them); bosses at 13.7-16.8 s.
+    public const int CombatAbandonFallback = 8000;
+    public const int BossCombatAbandonFallback = 15000;
+
+    public static int AbandonMs(int npcAbandonTick, bool boss, int npcCombatAbandon, int bossCombatAbandon) {
+        if (npcAbandonTick > 0) {
+            return npcAbandonTick;
+        }
+        if (boss) {
+            return bossCombatAbandon > 0 ? bossCombatAbandon : BossCombatAbandonFallback;
+        }
+        return npcCombatAbandon > 0 ? npcCombatAbandon : CombatAbandonFallback;
+    }
+
+    // A target the monster cannot walk to (on a ledge above it, on a part of the ground no path reaches): retail field
+    // mobs whose target stood above them and that traded no damage let go of it 6.0-7.0 s after they took it, the last
+    // two of those seconds standing still below it. Measured, not a constant: NpcImpossibleCombatAbandon (15000) does
+    // not fit the traffic.
+    public const int UnreachableAbandonMs = 6000;
+
+    // Whether a monster gives up on its target at now: the abandon time (abandonMs, 0 never) has passed since it took
+    // the target or since the last damage between them (engaged), or the target has been out of its reach since
+    // unreachableSince (0 = in reach) for UnreachableAbandonMs, counted from the later of the two.
+    public static bool Abandons(long now, long engaged, int abandonMs, long unreachableSince) {
+        if (abandonMs > 0 && now - engaged >= abandonMs) {
+            return true;
+        }
+        return unreachableSince > 0 && now - Math.Max(engaged, unreachableSince) >= UnreachableAbandonMs;
+    }
+
+    // The health regen brings a mob back to: its full health, or for a summon that took over its summoner's
     // health (summonedHealth) that health, never above the full health.
     public static long ReturnHealth(long total, long? summonedHealth) => summonedHealth is { } summoned ? Math.Min(summoned, total) : total;
 

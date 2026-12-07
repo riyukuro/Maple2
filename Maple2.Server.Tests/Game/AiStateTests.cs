@@ -36,7 +36,7 @@ public class AiStateTests : TriggerTestBase {
 
     private FieldNpc Spawn(Entry[] battle, Condition[]? reserved = null, Vector3? position = null, string[]? sequences = null,
             NpcMetadataSkill? skill = null, Entry[]? battleEnd = null, bool onlyDead = false, AiPresetDefinition[]? presets = null,
-            string startAni = "", string endAni = "", int[]? summonNpcIds = null) {
+            string startAni = "", string endAni = "", int[]? summonNpcIds = null, System.Func<NpcMetadata, NpcMetadata>? edit = null) {
         Start();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
@@ -50,8 +50,9 @@ public class AiStateTests : TriggerTestBase {
             typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, new SkillMetadataStorage(
                 new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options)));
         }
-        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, NpcTable(sequences ?? [], summonNpcIds == null ? Npc(NpcId, skill)
-            : Npc(NpcId, skill) with { Basic = Npc(NpcId, skill).Basic with { SummonNpcIds = summonNpcIds } }));
+        NpcMetadata spawned = summonNpcIds == null ? Npc(NpcId, skill)
+            : Npc(NpcId, skill) with { Basic = Npc(NpcId, skill).Basic with { SummonNpcIds = summonNpcIds } };
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, NpcTable(sequences ?? [], edit?.Invoke(spawned) ?? spawned));
         typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
             AiTable(new AiMetadata(AiPath, reserved ?? [], battle, battleEnd ?? [], presets ?? [], onlyDead, startAni, endAni)));
         SetTick(1_000_000);
@@ -853,115 +854,265 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.AiExtraData["Ended"], Is.EqualTo(1));
     }
 
-    // A damaged mob whose battle ended and that walks home is healed to full as the walk starts, and the health goes to
-    // the field; it stays at full health when pulled again on the way, and a hit still kills it.
-    [Test]
-    public void ReturnWalk_HealsToFullAtTheStartAndBroadcastsTheHealth() {
-        Spawn([Standby(1200)]);
-        Stat health = npc.Stats.Values[BasicAttribute.Health];
-        long tick = Field.FieldTick;
-        for (int i = 0; i < 5; i++) {
-            npc.Update(++tick);
+    // Field time moves on in 100 ms updates up to until (the field tick and the npc's update tick are one clock).
+    private void RunTo(long until, FieldNpc? mob = null) {
+        mob ??= npc;
+        for (long tick = Field.FieldTick + 100; tick <= until; tick += 100) {
+            SetTick(tick);
+            mob.Update(tick);
         }
+    }
+
+    // A monster of one of the field's spawn regions (FieldNpc.Owner): it gives up on its target (FieldNpc.Leashes).
+    private void FromRegion() => typeof(FieldNpc).GetField("<Owner>k__BackingField", Any)!
+        .SetValue(npc, RuntimeHelpers.GetUninitializedObject(typeof(FieldMobSpawn)));
+
+    // A damaged npc in battle, then out of it with no player in sight: returns the tick its battle ended.
+    private long EndBattleDamaged(long health) {
+        RunTo(Field.FieldTick + 500);
         Assert.That(npc.BattleState.InBattle, Is.True);
-        health.Current = 50;
-        test.TakeSent();
-
-        // The player leaves the npc's sight, so the npc does not pick it up again.
+        npc.Stats.Values[BasicAttribute.Health].Current = health;
         EndBattle();
         test.Session.Player.Position = new Vector3(-20000, 0, 0);
-        for (int i = 0; i < 3; i++) {
-            npc.Update(++tick);
-        }
-
-        Assert.That(health.Current, Is.EqualTo(health.Total));
-        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.Stat), Is.EqualTo(1));
-
-        npc.BattleState.ForceTarget(test.Session.Player);
-        npc.Update(++tick);
-        Assert.That(health.Current, Is.EqualTo(health.Total), "pulled again on the way");
-        Assert.That(test.Errors, Is.Empty);
+        RunTo(Field.FieldTick + 100);
+        Assert.That(npc.BattleState.InBattle, Is.False);
+        test.TakeSent();
+        return Field.FieldTick;
     }
 
-    // A dealer still near the mob when its battle ends (here one it cannot target) keeps the fight on: no heal, and the
-    // damage stays credited. With the dealer gone from near it, the walk heals the mob and its earlier damage no longer
-    // counts for the kill.
-    [TestCase(500f, false)]
-    [TestCase(5000f, true)]
-    public void ReturnWalk_HealsOnlyWithNoDealerNear(float dealerDistance, bool heals) {
+    private int StatPackets() => test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.Stat);
+
+    // Retail: a mob out of battle regains 1.6666% of its full health every second from 3 s after the battle ended, and
+    // every step goes to the field; no snap to full health.
+    [Test]
+    public void Regen_StartsThreeSecondsAfterTheBattleAndStepsEverySecond() {
         Spawn([Standby(1200)]);
         Stat health = npc.Stats.Values[BasicAttribute.Health];
-        long tick = Field.FieldTick;
-        for (int i = 0; i < 5; i++) {
-            npc.Update(++tick);
-        }
-        FieldPlayer dealer = AddPlayer(9001, dealerDistance);
-        dealer.InvisibleFromNpc = true;
-        npc.RecordDamage(dealer, 50);
-        health.Current = 50;
+        long end = EndBattleDamaged(50);
 
-        EndBattle();
-        test.Session.Player.Position = new Vector3(-20000, 0, 0);
-        for (int i = 0; i < 3; i++) {
-            npc.Update(++tick);
-        }
-
-        Assert.That(health.Current, Is.EqualTo(heals ? health.Total : 50));
-        Assert.That(npc.DamageByDealer.Any(), Is.EqualTo(!heals));
+        RunTo(end + 2900);
+        Assert.That(health.Current, Is.EqualTo(50), "before the start time");
+        Assert.That(StatPackets(), Is.Zero);
+        RunTo(end + 3000);
+        Assert.That(health.Current, Is.EqualTo(51));
+        RunTo(end + 3900);
+        Assert.That(health.Current, Is.EqualTo(51));
+        RunTo(end + 5000);
+        Assert.That(health.Current, Is.EqualTo(53));
+        Assert.That(StatPackets(), Is.EqualTo(3));
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // A summon that took over its summoner's health (masterHP) is healed back to that health by the walk home, not to
-    // its full health.
+    // The step is the percent of the full health, at least 1.
     [Test]
-    public void ReturnWalk_HealsAMasterHpSummonToItsSummonedHealth() {
+    public void Regen_StepIsThePercentOfTheFullHealth() {
+        Spawn([Standby(1200)], edit: metadata => metadata with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 60000 }, [], [], [], []),
+        });
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        Assert.That(health.Total, Is.EqualTo(60000));
+        long end = EndBattleDamaged(1000);
+
+        RunTo(end + 3000);
+        Assert.That(health.Current, Is.EqualTo(1999));
+    }
+
+    // A hit taken out of battle puts the next step back to 3 s after it; a battle taken up again stops the regen.
+    [Test]
+    public void Regen_WaitsAfterAHitAndStopsInBattle() {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        FieldPlayer dealer = AddPlayer(9001, 5000);
+        dealer.InvisibleFromNpc = true;
+        long end = EndBattleDamaged(50);
+
+        RunTo(end + 2000);
+        npc.RecordDamage(dealer, 1);
+        RunTo(end + 4900);
+        Assert.That(health.Current, Is.EqualTo(50), "the hit put the start back");
+        RunTo(end + 5000);
+        Assert.That(health.Current, Is.EqualTo(51));
+
+        test.Session.Player.Position = Vector3.Zero;
+        npc.BattleState.ForceTarget(test.Session.Player);
+        RunTo(end + 10000);
+        Assert.That(npc.BattleState.InBattle, Is.True);
+        Assert.That(health.Current, Is.EqualTo(51), "in battle again");
+    }
+
+    // At full health the fight is over: the earlier damage no longer counts for the kill, and the regen stops.
+    [Test]
+    public void Regen_ClearsTheDealersAtFullHealth() {
+        Spawn([Standby(1200)]);
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        FieldPlayer dealer = AddPlayer(9001, 5000);
+        dealer.InvisibleFromNpc = true;
+        npc.RecordDamage(dealer, 2);
+        long end = EndBattleDamaged(99);
+
+        RunTo(end + 2900);
+        Assert.That(npc.DamageByDealer.Any(), Is.True);
+        RunTo(end + 3000);
+        Assert.That(health.Current, Is.EqualTo(100));
+        Assert.That(npc.DamageByDealer.Any(), Is.False);
+        StatPackets();
+        RunTo(end + 6000);
+        Assert.That(StatPackets(), Is.Zero);
+    }
+
+    // A summon that took over its summoner's health (masterHP) regains up to that health, not its full health.
+    [Test]
+    public void Regen_StopsAtAMasterHpSummonsSummonedHealth() {
         SpawnWithSummonable();
         npc.Stats.Values[BasicAttribute.Health].Current = 40;
         npc.Summon(Summoned(), SummonOf(1, 1, 7, NodeSummonMaster.Slave, NodeSummonOption.MasterHp));
         FieldNpc summon = Field.Mobs.Values.Single(mob => mob.Value.Id == SummonedId);
         Stat health = summon.Stats.Values[BasicAttribute.Health];
         summon.BattleState.ForceTarget(test.Session.Player);
-        long tick = Field.FieldTick;
-        for (int i = 0; i < 5; i++) {
-            summon.Update(++tick);
-        }
+        RunTo(Field.FieldTick + 500, summon);
         Assert.That(summon.BattleState.InBattle, Is.True);
-        health.Current = 20;
+        health.Current = 30;
 
         typeof(BattleState).GetField("target", Any)!.SetValue(summon.BattleState, null);
         test.Session.Player.Position = new Vector3(-20000, 0, 0);
-        for (int i = 0; i < 3; i++) {
-            summon.Update(++tick);
-        }
+        RunTo(Field.FieldTick + 30000, summon);
 
         Assert.That(health.Current, Is.EqualTo(40));
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // The heal waits for a hit that holds the health lock (a player's hit on the session thread): a killing hit that
-    // lands while the heal is due is not undone.
+    // The step waits for a hit that holds the health lock (a player's hit on the session thread): a killing hit that
+    // lands while the step is due is not undone.
     [Test]
-    public void ReturnWalk_HealWaitsForAHitInProgress() {
+    public void Regen_WaitsForAHitInProgress() {
         Spawn([Standby(1200)]);
         Stat health = npc.Stats.Values[BasicAttribute.Health];
-        long tick = Field.FieldTick;
-        for (int i = 0; i < 5; i++) {
-            npc.Update(++tick);
-        }
-        health.Current = 50;
-        EndBattle();
-        test.Session.Player.Position = new Vector3(-20000, 0, 0);
+        long end = EndBattleDamaged(50);
+        RunTo(end + 2900);
 
         System.Threading.Tasks.Task update;
         lock (npc.HealthLock) {
-            long next = ++tick;
+            long next = end + 3000;
+            SetTick(next);
             update = System.Threading.Tasks.Task.Run(() => npc.Update(next));
-            Assert.That(update.Wait(300), Is.False, "the heal did not wait for the hit");
+            Assert.That(update.Wait(300), Is.False, "the step did not wait for the hit");
             health.Current = 0; // the killing hit
         }
         Assert.That(update.Wait(10000), Is.True);
 
         Assert.That(health.Current, Is.EqualTo(0));
+    }
+
+    // Retail: a field monster that trades no damage with its target gives up on it 8 s after it took it, whatever the
+    // distance from its spawn, and walks home (Walk_A at its walk speed); it takes no target again on the way.
+    [Test]
+    public void Abandon_AFieldMonsterGivesUpAfterEightSecondsAndWalksHome() {
+        Spawn([Standby(1200)], sequences: Walker, position: new Vector3(500, 0, 0), edit: metadata => metadata with {
+            Action = metadata.Action with { WalkSpeed = 60, RunSpeed = 150 },
+        });
+        npc.Origin = new Vector3(1500, 0, 0);
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 7900);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+        RunTo(start + 8000);
+        Assert.Multiple(() => {
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+            Assert.That(npc.BattleState.LostReason, Is.EqualTo("abandoned"));
+            Assert.That(npc.BattleState.Abandoned, Is.True);
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Walk));
+            Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Walk_A"));
+            Assert.That(typeof(MovementState).GetField("baseSpeed", Any)!.GetValue(npc.MovementState), Is.EqualTo(60f), "the walk speed");
+        });
+        // The test model's walk lasts one tick: the npc stands still from here and looks for targets again.
+        RunTo(start + 8100);
+        Assert.That(npc.BattleState.Abandoned, Is.True, "not while walking");
+        RunTo(start + 9500);
+        Assert.Multiple(() => {
+            Assert.That(npc.BattleState.Abandoned, Is.False);
+            Assert.That(npc.BattleState.TargetId, Is.Not.Zero, "the walk home ended");
+        });
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // Damage between the monster and its target, either way, counts the 8 s again.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Abandon_ADamageExchangeCountsAgain(bool hitTaken) {
+        Spawn([Standby(1200)]);
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 6000);
+        if (hitTaken) {
+            npc.RecordDamage(test.Session.Player, 1);
+        } else {
+            npc.BattleState.Exchanged(test.Session.Player);
+        }
+        RunTo(start + 13900);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+        RunTo(start + 14000);
+        Assert.That(npc.BattleState.TargetId, Is.Zero);
+    }
+
+    // A boss gives up after 15 s; an npc with its own combatAbandonTick after that time (999999: never in a fight).
+    [TestCase(3, 0, 15000)]
+    [TestCase(1, 999999, 999999)]
+    [TestCase(1, 12000, 12000)]
+    public void Abandon_TimeOfABossAndOfAnNpcsOwnTick(int npcClass, int abandonTick, int expected) {
+        Spawn([Standby(1200)], edit: metadata => metadata with {
+            Basic = metadata.Basic with { Class = npcClass },
+            Combat = abandonTick == 0 ? null : new NpcMetadataCombat(abandonTick, 0, false, false),
+        });
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + System.Math.Min(expected, 20000) - 100);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+        if (expected <= 20000) {
+            RunTo(start + expected);
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+        }
+    }
+
+    // An npc of no spawn region (a script's or a trigger's) and a monster held in battle keep their target.
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public void Abandon_NotForAScriptNpcOrAMonsterHeldInBattle(bool region, bool keepBattle) {
+        Spawn([Standby(1200)]);
+        if (region) {
+            FromRegion();
+        }
+        npc.BattleState.KeepBattle = keepBattle;
+
+        RunTo(Field.FieldTick + 20000);
+
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+    }
+
+    // Retail: a target the monster cannot walk to (here 300 above the ground) is dropped after 6 s with no damage
+    // between them, and not taken again until it is back in reach.
+    [Test]
+    public void Abandon_ATargetOutOfWalkReachIsDroppedAfterSixSeconds() {
+        Spawn([Standby(1200)]);
+        FromRegion();
+        test.Session.Player.Position = new Vector3(0, 0, 300);
+        long start = Field.FieldTick;
+
+        RunTo(start + 5900);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+        RunTo(start + 6600);
+        Assert.Multiple(() => {
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+            Assert.That(npc.BattleState.LostReason, Is.EqualTo("target out of reach"));
+        });
+
+        RunTo(start + 12000);
+        Assert.That(npc.BattleState.TargetId, Is.Zero, "not taken again while out of reach");
+        test.Session.Player.Position = Vector3.Zero;
+        RunTo(start + 13000);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero, "taken again in reach");
     }
 
     // <battleEnd onlyDead="true">: no run when a battle ends with the npc alive.

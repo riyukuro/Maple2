@@ -348,6 +348,15 @@ public class FieldNpc : Actor<Npc> {
 
     private bool hasBeenBattling;
     private NpcTask? idleTask;
+    // The walk home after a battle (DoIdleBehavior); a monster that gave up on its target looks for none until it ends.
+    private NpcTask? returnTask;
+    // Out-of-battle regen (RegenAfterBattle): whether the npc was in battle at its last update, whether a regen is due
+    // since its last battle ended, the tick that battle ended, the last regen step and the last hit taken (field ticks).
+    private bool wasInBattle;
+    private bool regenPending;
+    private long battleEndTick;
+    private long lastRegenTick;
+    private long lastHitTick;
     private long idleTaskLimitTick;
     // The sequence an idle standby of the routines plays ("" = Idle_A): one loop of it is how long the npc stands.
     private string idleStandSequence = "";
@@ -538,6 +547,10 @@ public class FieldNpc : Actor<Npc> {
             }
         }
 
+        if (!isSpawning) {
+            RegenAfterBattle(tickCount);
+        }
+
         MovementState.Update(tickCount);
         FollowVehicle();
         HoldPatrolCorner();
@@ -600,12 +613,21 @@ public class FieldNpc : Actor<Npc> {
             hasBeenBattling = false;
         }
 
+        // A monster that gave up on its target looks for targets again once its walk home ended or stopped (it was
+        // put idle, or the walk could not start).
+        if (BattleState.Abandoned && !hasBeenBattling
+            && (returnTask is null || returnTask.IsDone || MovementState.State != ActorState.Walk)) {
+            BattleState.EndAbandon();
+            returnTask = null;
+        }
+
         if (hasBeenBattling && idleTask is null && MovementState.CastTask is null) {
             Vector3 spawnPoint = Navigation?.GetRandomPatrolPoint() ?? Origin;
 
-            idleTask = MovementState.TryMoveTo(spawnPoint, false);
+            // The walk home is a walk (Walk_A at the npc's walk speed), a run only for a model with no walk.
+            idleTask = MovementState.TryMoveTo(spawnPoint, false, ReturnSequence);
+            returnTask = idleTask;
             hasBeenBattling = false;
-            RestoreHealthForReturn();
         }
 
         // If an idle or emoting home maid is stranded outside a shrunk plot or inside a newly placed
@@ -633,41 +655,61 @@ public class FieldNpc : Actor<Npc> {
         }
     }
 
+    // Retail: Walk_A for the walk home; "" (Run_A at the run speed) for a model with no walk or no walk speed.
+    private string ReturnSequence => WalkSequence is not null && Value.Metadata.Action.WalkSpeed > 0 ? WalkSequence.Name : "";
+
     /// <summary>
-    /// A mob whose battle ended and that walks home is healed to full as the walk starts, and the health goes to every
-    /// client; one that was killed before the walk started stays dead, and one pulled again on the way keeps the full
-    /// health. Done at the start, not on arrival, so a player cannot keep a mob low by waiting for it to return.
-    /// A linked member's health belongs to its link. A mob with a dealer of its damage still near it only lost its
-    /// target (a ranged dealer outside its sight, a pet, a dead party member waiting to revive) and is not healed.
-    /// The heal ends the fight: the earlier damage no longer counts for the kill's loot, exp and quest credit.
-    /// A summon that took over its summoner's health is healed to the health it was summoned with.
-    /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the check or
-    /// after the heal, never in between, so a killing hit is not undone and a later hit is not overwritten.
+    /// An npc whose battle ended regains its health over time (NpcTargetRules regen constants: a step of 1.6666% of its
+    /// full health every second, from 3 s after the battle ended or after the last hit it took), and each step goes to
+    /// every client, so the bar climbs instead of snapping to full. A battle taken up again stops it; a later end of
+    /// battle starts it over. At full health the fight is over: the earlier damage no longer counts for the kill's
+    /// loot, exp and quest credit. Not a dead npc or a linked member (its health is the link's), nor a summoned pet.
+    /// A summon that took over its summoner's health regains up to that health (ReturnHealth).
+    /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the step or
+    /// after it, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
-    private void RestoreHealthForReturn() {
+    private void RegenAfterBattle(long tickCount) {
+        if (BattleState.InBattle) {
+            wasInBattle = true;
+            return;
+        }
+        if (wasInBattle) {
+            wasInBattle = false;
+            regenPending = this is not FieldPet { OwnerId: not 0 };
+            battleEndTick = tickCount;
+            lastRegenTick = 0;
+        }
+        if (!regenPending) {
+            return;
+        }
+
+        ConstantsTable constants = Field.ServerTableMetadata.ConstantsTable;
+        bool boss = Value.IsBoss;
+        long startMs = NpcTargetRules.RegenStartMs(boss ? constants.NpcBossHpRegenStartTime : constants.NpcHpRegenStartTime);
+        long periodMs = NpcTargetRules.RegenPeriodMs(constants.NpcHpRegenPeriod);
+        if (tickCount < NpcTargetRules.NextRegenTick(Math.Max(battleEndTick, lastHitTick), lastRegenTick, startMs, periodMs)) {
+            return;
+        }
+
         lock (HealthLock) {
             Stat health = Stats.Values[BasicAttribute.Health];
             long full = NpcTargetRules.ReturnHealth(health.Total, SummonedHealth);
-            if (!NpcTargetRules.HealsOnReturn(IsDead, HealthLink is not null, health.Current, full, DealerNear())) {
+            if (!NpcTargetRules.Regenerates(IsDead, HealthLink is not null, health.Current, full)) {
+                regenPending = false;
+                if (!IsDead && HealthLink is null && health.Current >= full) {
+                    DamageDealers.Clear();
+                }
                 return;
             }
 
-            health.Current = full;
-            DamageDealers.Clear();
+            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
+            lastRegenTick = tickCount;
             Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
-        }
-    }
-
-    // A dealer of this mob's damage (a player, alive or dead, a pet, an npc) still in the field within the mob's last
-    // sight radius.
-    private bool DealerNear() {
-        float radius = Value.Metadata.Distance.LastSightRadius;
-        foreach (int dealerId in DamageDealers.Keys) {
-            if (Field.TryGetActor(dealerId, out IActor? dealer) && Vector3.DistanceSquared(dealer.Position, Position) <= radius * radius) {
-                return true;
+            if (health.Current >= full) {
+                regenPending = false;
+                DamageDealers.Clear();
             }
         }
-        return false;
     }
 
     public override void KeyframeEvent(string keyName) {
@@ -932,6 +974,8 @@ public class FieldNpc : Actor<Npc> {
 
     private void CreditDamage(IActor caster, long amount) {
         LastDamageTick = Environment.TickCount64;
+        lastHitTick = Field.FieldTick;
+        BattleState.Hit();
         AccumulatedDamage += amount;
         if (Value.Metadata.Basic.HasPropertyTag("damaged_hp_upper_hp_bar")) {
             Field.Broadcast(FieldPacket.NpcAccumulatedDamage(this));
@@ -1446,6 +1490,12 @@ public class FieldNpc : Actor<Npc> {
 
     // On a path a script set that has not ended (a path that is not a loop ends at its last waypoint).
     public bool OnScriptPath => scriptPatrol && Patrol != null;
+
+    // A monster of a field's spawn regions gives up on a target it trades no damage with or cannot walk to
+    // (BattleState's combat abandon). Not a pet, a friendly npc, an npc a script spawned or walks along a path, or a
+    // dungeon's monster: those keep their target by their sight alone.
+    public bool Leashes => this is not FieldPet && Owner != null && Value.Metadata.Basic.Friendly == 0 && !OnScriptPath
+        && Field is not DungeonFieldManager;
 
     public void ClearPatrolData() {
         if (Patrol is null) {

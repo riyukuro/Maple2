@@ -32,8 +32,8 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     public virtual StatsManager Stats { get; }
 
     protected readonly ConcurrentDictionary<int, DamageRecordTarget> DamageDealers = new();
-    // Held while a hit (session thread) credits its dealer and takes its health, and while the field thread's leash heal
-    // (FieldNpc.RestoreHealthForReturn) checks and sets the health, so neither undoes the other. Made on first use
+    // Held while a hit (session thread) credits its dealer and takes its health, and while the field thread's regen
+    // (FieldNpc.RegenAfterBattle) checks and sets the health, so neither undoes the other. Made on first use
     // (one object for every thread), also on an actor built without its constructor.
     internal object HealthLock => LazyInitializer.EnsureInitialized(ref healthLock);
     private object? healthLock;
@@ -111,6 +111,10 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
 
         if (attack.Damage.Count <= 0) {
             return;
+        }
+        // A monster's hit on its target, landed or not, keeps its fight on (BattleState combat abandon).
+        if (caster is FieldNpc attacker) {
+            attacker.BattleState.Exchanged(this);
         }
 
         long damageAmount = 0;

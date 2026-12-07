@@ -852,6 +852,29 @@ public sealed class AgentNavigation {
         return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end);
     }
 
+    // True when the npc stands on the navmesh and a target at goal is beyond its walk: no poly near the goal, the goal
+    // off the mesh across the ground (OffMeshDistance) or more than ReachHeight above the mesh under it (a player on a
+    // box or a ledge the mesh leaves out), or on a part of the mesh no path from the npc reaches (GoalCutOff). An npc
+    // off the mesh (a flown leg) is never judged here.
+    public bool OutOfWalkReach(Vector3 goal) {
+        if (!NpcPoly(out long startRef, out RcVec3f start) || startRef == 0) {
+            return false;
+        }
+        if (!field.FindNearestPoly(goal, out long endRef, out RcVec3f end) || endRef == 0) {
+            return true;
+        }
+        Vector3 onMesh = navigation.NpcPosition(end);
+        if (new Vector2(onMesh.X - goal.X, onMesh.Y - goal.Y).Length() > OffMeshDistance || goal.Z - onMesh.Z > ReachHeight) {
+            return true;
+        }
+        return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end);
+    }
+
+    // How far above the mesh under it a target may stand and still be reached. Chosen here: two thirds of a block, above
+    // the few units between a player's feet and the mesh and below a one-block step; a jump lifts a player past it
+    // for less than the time the target must stay out of reach (NpcTargetRules.UnreachableAbandonMs).
+    public const float ReachHeight = 100;
+
     // The poly under the npc's own position. The agent is not used: a flown leg (MovementState's fly advance) moves
     // the npc and leaves the agent where the last walk ended, so checks from the agent judged the next leg from
     // there (02000422_bf: the navy's agent stayed on the lower floor by its spawn after it flew onto the deck).

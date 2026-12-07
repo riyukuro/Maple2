@@ -27,20 +27,60 @@ public class NpcTargetRulesTests {
         Assert.That(NpcTargetRules.FightsNpc(attackerFriendly, attackGroup, targetFriendly, defenseGroup), Is.EqualTo(expected));
     }
 
-    // The walk home heals a living mob that is below full health: not a dead one, not one killed before the walk
-    // started (no health left), not a linked member, not one already at full health, not one with a dealer still near.
-    [TestCase(false, false, 50L, 100L, false, true)]
-    [TestCase(false, false, 1L, 100L, false, true)]
-    [TestCase(false, false, 100L, 100L, false, false)]
-    [TestCase(false, false, 0L, 100L, false, false)]
-    [TestCase(true, false, 50L, 100L, false, false)]
-    [TestCase(false, true, 50L, 100L, false, false)]
-    [TestCase(false, false, 50L, 100L, true, false)]
-    public void HealsOnReturn_OnlyALivingDamagedMobOutsideALink(bool dead, bool linked, long current, long total, bool dealerNear, bool expected) {
-        Assert.That(NpcTargetRules.HealsOnReturn(dead, linked, current, total, dealerNear), Is.EqualTo(expected));
+    // The out-of-battle regen runs on a living mob below its return health: not a dead one, not one with no health
+    // left, not a linked member, not one already at full health.
+    [TestCase(false, false, 50L, 100L, true)]
+    [TestCase(false, false, 1L, 100L, true)]
+    [TestCase(false, false, 100L, 100L, false)]
+    [TestCase(false, false, 0L, 100L, false)]
+    [TestCase(true, false, 50L, 100L, false)]
+    [TestCase(false, true, 50L, 100L, false)]
+    public void Regenerates_OnlyALivingDamagedMobOutsideALink(bool dead, bool linked, long current, long total, bool expected) {
+        Assert.That(NpcTargetRules.Regenerates(dead, linked, current, total), Is.EqualTo(expected));
     }
 
-    // The leash heal's health: the full health, or a masterHP summon's summoned health within the full health.
+    // A regen step is the percent of the full health (1.6666 when unset), at least 1.
+    [TestCase(100L, 1.6666f, 1L)]
+    [TestCase(60000L, 1.6666f, 999L)]
+    [TestCase(60000L, 0f, 999L)]
+    [TestCase(10L, 1.6666f, 1L)]
+    public void RegenStep_IsThePercentOfTheTotal(long total, float percent, long expected) {
+        Assert.That(NpcTargetRules.RegenStep(total, percent), Is.EqualTo(expected));
+    }
+
+    // The first step 3 s after the quiet start (battle end or last hit), then every second; a later hit starts over.
+    [TestCase(1000L, 0L, 4000L)]
+    [TestCase(1000L, 4000L, 5000L)]
+    [TestCase(4500L, 4000L, 7500L)]
+    public void NextRegenTick_StartThenPeriod(long quietSince, long lastStep, long expected) {
+        Assert.That(NpcTargetRules.NextRegenTick(quietSince, lastStep, NpcTargetRules.RegenStartMs(0), NpcTargetRules.RegenPeriodMs(0)),
+            Is.EqualTo(expected));
+    }
+
+    // The abandon time: the npc's own tick, else 15 s for a boss and 8 s for another monster (constants or fallbacks).
+    [TestCase(0, false, 8000, 15000, 8000)]
+    [TestCase(0, true, 8000, 15000, 15000)]
+    [TestCase(999999, true, 8000, 15000, 999999)]
+    [TestCase(0, false, 0, 0, 8000)]
+    [TestCase(0, true, 0, 0, 15000)]
+    public void AbandonMs_OwnTickThenBossOrMonster(int own, bool boss, int npcConstant, int bossConstant, int expected) {
+        Assert.That(NpcTargetRules.AbandonMs(own, boss, npcConstant, bossConstant), Is.EqualTo(expected));
+    }
+
+    // Given up at the abandon time since the engagement, or 6 s out of reach (from the later of engagement and the first
+    // out-of-reach check).
+    [TestCase(7999L, 0L, 8000, 0L, false)]
+    [TestCase(8000L, 0L, 8000, 0L, true)]
+    [TestCase(6000L, 0L, 8000, 100L, false)]
+    [TestCase(6100L, 0L, 8000, 100L, true)]
+    [TestCase(6100L, 1000L, 8000, 100L, false)]
+    [TestCase(7000L, 1000L, 8000, 100L, true)]
+    [TestCase(50000L, 0L, 0, 0L, false)]
+    public void Abandons_AbandonTimeOrSixSecondsOutOfReach(long now, long engaged, int abandonMs, long unreachableSince, bool expected) {
+        Assert.That(NpcTargetRules.Abandons(now, engaged, abandonMs, unreachableSince), Is.EqualTo(expected));
+    }
+
+    // The regen's return health: the full health, or a masterHP summon's summoned health within the full health.
     [TestCase(100L, null, 100L)]
     [TestCase(100L, 40L, 40L)]
     [TestCase(100L, 400L, 100L)]

@@ -22,4 +22,18 @@ public class ConstantsTableDefaultsTests {
         Assert.That(constants.RecallPortalKeepTime, Is.EqualTo(60));
         Assert.That(constants.RecallPartyPortalKeepTime, Is.EqualTo(180));
     }
+
+    // The npc regen and combat abandon defaults are the retail values (NpcTargetRules).
+    [Test]
+    public void NpcRegenAndAbandon_DefaultToTheRetailValues() {
+        var constants = new ConstantsTable();
+
+        Assert.That(constants.NpcHpRegenStartTime, Is.EqualTo(3));
+        Assert.That(constants.NpcBossHpRegenStartTime, Is.EqualTo(3));
+        Assert.That(constants.NpcHpRegenPeriod, Is.EqualTo(1));
+        Assert.That(constants.NpcHpRegenPercent, Is.EqualTo(1.6666f));
+        Assert.That(constants.NpcBossHpRegenPercent, Is.EqualTo(1.6666f));
+        Assert.That(constants.NpcCombatAbandon, Is.EqualTo(8000));
+        Assert.That(constants.BossCombatAbandon, Is.EqualTo(15000));
+    }
 }

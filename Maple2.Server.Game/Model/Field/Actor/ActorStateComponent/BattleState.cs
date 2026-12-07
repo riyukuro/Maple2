@@ -70,6 +70,12 @@ public class BattleState {
                     battleKept = true;
                 }
                 LostReason = value == null ? "dropped" : "";
+                if (value != null) {
+                    engagedTick = actor.Field.FieldTick;
+                    unreachableSince = 0;
+                    nextReachCheckTick = 0;
+                    Abandoned = false;
+                }
                 if (actor is FieldNpc npc) {
                     Logger.Verbose("Npc {NpcId} object {ObjectId} target -> {TargetId}", npc.Value.Id, npc.ObjectId, value?.ObjectId ?? 0);
                 }
@@ -85,6 +91,20 @@ public class BattleState {
     // The target a target node kept because no actor was in its window; the node's window does not let go of it. Any
     // change of target ends it.
     private IActor? keptPastNode = null;
+
+    // The combat abandon of a field monster (FieldNpc.Leashes; NpcTargetRules.AbandonMs, Abandons): the tick it took its
+    // target or last traded damage with it, the tick its target was first seen out of its walk reach (0 = in reach),
+    // and the next reach check (a navmesh path query, every ReachCheckMs while it has a target).
+    private long engagedTick;
+    private long unreachableSince;
+    private long nextReachCheckTick;
+    private const int ReachCheckMs = 500;
+    // A monster that gave up on its target looks for no new one until its walk home ends (EndAbandon) or it is hit;
+    // else the player it gave up on, still in its sight, was taken again at the next search.
+    public bool Abandoned { get; private set; }
+    // The player last dropped as out of walk reach: the target search passes over it while it stays out of reach (else
+    // the monster, back home with the player still in its sight, took it again and stood under it for another 6 s).
+    private IActor? outOfReachFrom;
 
     public BattleState(FieldNpc actor) {
         this.actor = actor;
@@ -179,7 +199,11 @@ public class BattleState {
             LostReason = "script path";
         }
 
-        if (CanBattle && TargetId == 0 && nextTargetSearchTick <= tickCount) {
+        if (TargetId != 0 && actor.Leashes && !KeepBattle && !keepsBattle) {
+            CheckAbandon(tickCount);
+        }
+
+        if (CanBattle && TargetId == 0 && !Abandoned && nextTargetSearchTick <= tickCount) {
             if (actor is FieldPet { OwnerId: 0, TamingPoint: <= 0 }) {
                 return;
             }
@@ -344,6 +368,57 @@ public class BattleState {
 
     public const string IgnorePcTag = "ignore_pc";
 
+    private void CheckAbandon(long tickCount) {
+        if (tickCount >= nextReachCheckTick) {
+            nextReachCheckTick = tickCount + ReachCheckMs;
+            bool outOfReach = Target is { } current && actor.Navigation?.OutOfWalkReach(current.Position) == true;
+            unreachableSince = !outOfReach ? 0 : unreachableSince != 0 ? unreachableSince : tickCount;
+        }
+
+        ConstantsTable constants = actor.Field.ServerTableMetadata.ConstantsTable;
+        int abandonMs = NpcTargetRules.AbandonMs(actor.Value.Metadata.Combat?.AbandonTick ?? 0, actor.Value.IsBoss,
+            constants.NpcCombatAbandon, constants.BossCombatAbandon);
+        if (!NpcTargetRules.Abandons(tickCount, engagedTick, abandonMs, unreachableSince)) {
+            return;
+        }
+
+        bool outOfReachDrop = unreachableSince != 0 && !NpcTargetRules.Abandons(tickCount, engagedTick, abandonMs, 0);
+        actor.AppendDebugMessage($"Gave up on target '{GetTargetName()}'\n");
+        outOfReachFrom = outOfReachDrop ? Target : null;
+        Target = null;
+        LostReason = outOfReachDrop ? "target out of reach" : "abandoned";
+        Abandoned = true;
+    }
+
+    // Damage between the npc and its target (dealt either way) keeps the fight on: the abandon time counts again.
+    public void Exchanged(IActor other) {
+        if (other.ObjectId == TargetId) {
+            engagedTick = actor.Field.FieldTick;
+        }
+    }
+
+    // A hit taken from anyone keeps the fight on, and a monster that gave up on its target looks for one again.
+    public void Hit() {
+        engagedTick = actor.Field.FieldTick;
+        Abandoned = false;
+        outOfReachFrom = null;
+    }
+
+    // The player dropped as out of reach is still out of it (a path query, at most once per target search).
+    private bool StillOutOfReach(FieldPlayer player) {
+        if (player != outOfReachFrom) {
+            return false;
+        }
+        if (actor.Navigation?.OutOfWalkReach(player.Position) == true) {
+            return true;
+        }
+        outOfReachFrom = null;
+        return false;
+    }
+
+    // The walk home after an abandon ended: the monster looks for targets again.
+    public void EndAbandon() => Abandoned = false;
+
     // The target died or left the field.
     private bool TargetGone() {
         if (actor.Field.Players.TryGetValue(TargetId, out FieldPlayer? targetPlayer)) {
@@ -473,6 +548,9 @@ public class BattleState {
         if (friendlyType == 0 && actor is not FieldPet { OwnerId: not 0 }) {
             foreach (FieldPlayer player in actor.Field.Players.Values) {
                 if (!NpcTargetRules.CanTarget(player.IsDead, HiddenFrom(player))) {
+                    continue;
+                }
+                if (outOfReachFrom != null && StillOutOfReach(player)) {
                     continue;
                 }
                 if (ShouldTargetActor(player, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates)) {
