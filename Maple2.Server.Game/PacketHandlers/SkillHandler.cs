@@ -505,7 +505,7 @@ public class SkillHandler : FieldPacketHandler {
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.
-            HitRefusal refusal = record.Hits.TakeHit(targetUid, ids[i], ordinals[i], shape);
+            HitRefusal refusal = record.Hits.TakeHit(targetUid, ids[i], ordinals[i], shape, rounds, session.Field.FieldTick, session.Config.Lag);
             if (refusal == HitRefusal.None) {
                 if (found[i] is not { } actor) {
                     refusal = HitRefusal.NoActor;

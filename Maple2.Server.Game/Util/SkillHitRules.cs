@@ -145,13 +145,15 @@ public static class SkillHitRules {
         int max = Math.Max(1, arrow.BounceCount);
         bool pierces = arrow.BounceType is BounceType.Pierce or BounceType.Boomerang;
         bool repierce = false;
+        int repierceMs = 0;
         if (pierces && paths is { Count: > 0 }) {
             repierce = paths.Any(path => path.PiercingAttackInterval != 0);
+            repierceMs = paths.Where(path => path.PiercingAttackInterval > 0).Select(path => path.PiercingAttackInterval).DefaultIfEmpty(0).Min();
             if (!repierce && paths.All(path => path.PiercingAttackMaxTargetCount != 0)) {
                 max = Math.Min(max, paths.Max(path => path.PiercingAttackMaxTargetCount));
             }
         }
-        return new SkillHitShape(true, arrow.NonTarget == SkillTargetType.None, max, arrow.BounceType == BounceType.Boomerang, repierce, 0);
+        return new SkillHitShape(true, arrow.NonTarget == SkillTargetType.None, max, arrow.BounceType == BounceType.Boomerang, repierce, 0, repierceMs);
     }
 
     // How many times an attack's arrow sends its packets: a boomerang forgets what it hit at its move's end and
@@ -606,7 +608,8 @@ public static class SkillHitRules {
 // arrow hit before it; a region's carry 0. Targeted: only the attack's own target (the attack point packet's
 // TargetId). Max: the most objects one attack hits. Returns: the arrow comes back once and counts from 0 again.
 // Repierce: the arrow may hit an object again. PointGroup: a region's point group, 0 for none.
-public readonly record struct SkillHitShape(bool Arrow, bool Targeted, int Max, bool Returns, bool Repierce, int PointGroup);
+// RepierceMs: the shortest piercing interval of a re-piercing arrow's paths (0 when none).
+public readonly record struct SkillHitShape(bool Arrow, bool Targeted, int Max, bool Returns, bool Repierce, int PointGroup, int RepierceMs = 0);
 
 // Why a hit of a target packet pays nothing.
 public enum HitRefusal {
@@ -656,6 +659,7 @@ public sealed class SkillHitBudget {
         public bool Stepped;
         public Vector3 Point;
         public long PointTick;
+        public Dictionary<int, (int Hits, long DueTick)>? Repierced; // per object: hits taken, the next one's time
     }
 
     // The cast: the time window starts here.
@@ -824,7 +828,9 @@ public sealed class SkillHitBudget {
 
     // One hit of a target packet the attack's uid took (TakeTarget): objectId with the number the client sent with
     // it. A taken hit counts whether or not the field finds its object, as the client counted it.
-    public HitRefusal TakeHit(long attackUid, int objectId, byte ordinal, in SkillHitShape shape) {
+    // rounds, tick and lag bound a re-piercing arrow's hits of one object (TakeRepierce); the defaults do not.
+    public HitRefusal TakeHit(long attackUid, int objectId, byte ordinal, in SkillHitShape shape, int rounds = int.MaxValue,
+                              long tick = 0, LagBudget? lag = null) {
         if (!attacks.TryGetValue(attackUid, out Attack? attack)) {
             return HitRefusal.Undeclared;
         }
@@ -875,8 +881,41 @@ public sealed class SkillHitBudget {
         if (!added && !shape.Repierce) {
             return HitRefusal.Again;
         }
+        if (shape.Repierce && !TakeRepierce(attack, objectId, rounds, shape.RepierceMs, tick, lag)) {
+            return HitRefusal.Again;
+        }
         attack.Next = ordinal + (added ? 1 : 0);
         return HitRefusal.None;
+    }
+
+    // A re-piercing arrow hits one object at most once per piercing interval: the client forgets the objects of the
+    // interval (m_map220) every interval counted from the arrow's spawn and never the arrow's whole count (m_map1D8,
+    // magicdata.cpp:1883, :2380-2387), so one object takes at most the arrow's rounds (SkillHitRules.TargetRounds),
+    // and from its third hit on not sooner than an interval after the one before (the second may come right after the
+    // first, across the spawn-counted interval's end), by HeldArrivalAllowanceMs and then the session's LagBudget, as
+    // a held attack point's iterations (TakePoint). Before, the arrow's packet cap (1 + bounceCount) * rounds all went
+    // to one object, at once.
+    private static bool TakeRepierce(Attack attack, int objectId, int rounds, int intervalMs, long tick, LagBudget? lag) {
+        Dictionary<int, (int Hits, long DueTick)> repierced = attack.Repierced ??= new Dictionary<int, (int Hits, long DueTick)>();
+        repierced.TryGetValue(objectId, out (int Hits, long DueTick) taken);
+        if (taken.Hits >= Math.Max(1, rounds)) {
+            return false;
+        }
+        long due = taken.DueTick;
+        if (taken.Hits == 1) {
+            due = tick + intervalMs;
+        } else if (taken.Hits >= 2 && intervalMs > 0) {
+            long earlyBy = SkillHitRules.IterationEarlyBy(tick, due);
+            if (earlyBy > 0) {
+                if (lag == null || !lag.TryDraw(earlyBy, tick)) {
+                    return false;
+                }
+                due -= earlyBy;
+            }
+            due += intervalMs;
+        }
+        repierced[objectId] = (taken.Hits + 1, due);
+        return true;
     }
 
     // The cast's tick sync: the client forgets what its point groups hit (CSkillRecord::SendSkill). The client

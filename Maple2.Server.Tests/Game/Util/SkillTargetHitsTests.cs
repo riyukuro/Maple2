@@ -34,14 +34,19 @@ public class SkillTargetHitsTests {
 
     // One target packet as the handler takes it: TakeTarget for the attack, then each hit.
     private static List<int> Pay(SkillHitBudget budget, long attackUid, SkillMetadataAttack attack, IReadOnlyList<MagicPath>? paths,
+        params (int Id, byte Ordinal)[] hits) => PayAt(0, budget, attackUid, attack, paths, hits);
+
+    // The same at a field tick.
+    private static List<int> PayAt(long tick, SkillHitBudget budget, long attackUid, SkillMetadataAttack attack, IReadOnlyList<MagicPath>? paths,
         params (int Id, byte Ordinal)[] hits) {
         var paid = new List<int>();
-        if (!budget.TakeTarget(attackUid, 0, attack.Arrow.BounceCount, SkillHitRules.TargetRounds(attack, paths), hits.Length)) {
+        int rounds = SkillHitRules.TargetRounds(attack, paths);
+        if (!budget.TakeTarget(attackUid, 0, attack.Arrow.BounceCount, rounds, hits.Length)) {
             return paid;
         }
         SkillHitShape shape = SkillHitRules.Shape(attack, paths);
         foreach ((int id, byte ordinal) in hits) {
-            if (budget.TakeHit(attackUid, id, ordinal, shape) == HitRefusal.None) {
+            if (budget.TakeHit(attackUid, id, ordinal, shape, rounds, tick) == HitRefusal.None) {
                 paid.Add(id);
             }
         }
@@ -287,12 +292,14 @@ public class SkillTargetHitsTests {
         SkillMetadataAttack attack = Attack(1, SkillTargetType.Owner, methodType: 1, bounceType: BounceType.Pierce, bounceCount: 2);
         MagicPath[] paths = [Path(interval: 300)];
         Assert.That(SkillHitRules.TargetRounds(attack, paths), Is.EqualTo(7));
+        // One object takes a hit per round, an interval apart; the other packets of the cap go to other objects.
         SkillHitBudget budget = Cast((1, 0));
-        Assert.That(Pay(budget, 1, attack, paths, (101, 0)), Is.EqualTo(new[] { 101 }));
-        for (int i = 1; i < 21; i++) {
-            Assert.That(Pay(budget, 1, attack, paths, (101, 1)), Is.EqualTo(new[] { 101 }), $"packet {i}");
+        Assert.That(PayAt(0, budget, 1, attack, paths, (101, 0)), Is.EqualTo(new[] { 101 }));
+        for (int i = 1; i < 7; i++) {
+            Assert.That(PayAt(300 * i, budget, 1, attack, paths, (101, 1)), Is.EqualTo(new[] { 101 }), $"packet {i}");
         }
-        Assert.That(Pay(budget, 1, attack, paths, (101, 1)), Is.Empty, "past the flight");
+        Assert.That(PayAt(2100, budget, 1, attack, paths, (101, 1)), Is.Empty, "a round past the flight");
+        Assert.That(PayAt(2100, budget, 1, attack, paths, (102, 1)), Is.EqualTo(new[] { 102 }), "another object");
         Assert.That(SkillHitRules.TargetRounds(attack, [Path()]), Is.EqualTo(1), "no interval");
         Assert.That(SkillHitRules.TargetRounds(attack, [Path(interval: 300) with { MoveEndHoldDuration = 1000 }]), Is.EqualTo(10),
             "a 1 s hold at the move's end: 1 + ceil(2600 / 300)");
@@ -361,5 +368,32 @@ public class SkillTargetHitsTests {
     public void RegionWithTargetCountZeroHitsNothing() {
         SkillMetadataAttack attack = Attack(0, SkillTargetType.Owner);
         Assert.That(Pay(Cast((1, 0)), 1, attack, null, (101, 0)), Is.Empty);
+    }
+
+    // A re-piercing arrow (bounce count 8, a 200 ms interval over a 1.6 s flight: 9 rounds, a cap of 81 packets) that
+    // names one object in every packet: the client hits it once per interval (m_map220 is cleared each interval,
+    // magicdata.cpp:2380-2387), so at most 9 times and not all at once. Before, all 81 packets paid at once.
+    [Test]
+    public void RepiercingArrowHitsOneObjectOncePerRound() {
+        SkillMetadataAttack attack = Attack(1, SkillTargetType.Owner, methodType: 1, bounceType: BounceType.Pierce, bounceCount: 8);
+        MagicPath[] paths = [Path(interval: 200)];
+        Assert.That(SkillHitRules.TargetRounds(attack, paths), Is.EqualTo(9));
+
+        SkillHitBudget spaced = Cast((1, 0));
+        int paid = 0;
+        for (int i = 0; i < 12; i++) {
+            paid += PayAt(200 * i, spaced, 1, attack, paths, (101, (byte) (i == 0 ? 0 : 1))).Count;
+        }
+        Assert.That(paid, Is.EqualTo(9), "an interval apart: one per round");
+
+        // At once: the first two (the second may come right after, across the interval's end), then what the
+        // arrival allowance (500 ms) covers of the next intervals; without a lag budget nothing more.
+        SkillHitBudget burst = Cast((1, 0));
+        paid = 0;
+        for (int i = 0; i < 20; i++) {
+            paid += PayAt(0, burst, 1, attack, paths, (101, (byte) (i == 0 ? 0 : 1))).Count;
+        }
+        Assert.That(paid, Is.EqualTo(4), "20 packets at once");
+        Assert.That(PayAt(10, burst, 1, attack, paths, (102, 1)), Is.EqualTo(new[] { 102 }), "another object still");
     }
 }
