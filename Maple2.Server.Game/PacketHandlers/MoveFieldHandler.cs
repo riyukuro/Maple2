@@ -93,9 +93,9 @@ public class MoveFieldHandler : FieldPacketHandler {
         // the first (mypc.cpp:958-959, a home portal); a portal's own password box puts it in the second
         // (PortalAction::FUN_140956be0, actionkeyobject.cpp:1160). The other one is empty. Only the second was read,
         // so a home password never matched.
-        string firstPassword = packet.ReadUnicodeString();
-        string secondPassword = packet.ReadUnicodeString();
-        string password = secondPassword.Length > 0 ? secondPassword : firstPassword;
+        string homeCode = packet.ReadUnicodeString();
+        string portalCode = packet.ReadUnicodeString();
+        string code = portalCode.Length > 0 ? portalCode : homeCode;
 
         // The client uses only a portal that reaches the character (FieldPortal.Reaches).
         if (session.Field.TryGetPortal(portalId, out FieldPortal? fieldPortal) && !fieldPortal.Reaches(session.Player)) {
@@ -103,7 +103,7 @@ public class MoveFieldHandler : FieldPacketHandler {
             return;
         }
 
-        session.Field.UsePortal(session, portalId, password);
+        session.Field.UsePortal(session, portalId, code);
     }
 
     private void HandleVisitHome(GameSession session, IByteReader packet) {
