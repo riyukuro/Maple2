@@ -1,15 +1,18 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
+using Maple2.Database.Extensions;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -25,10 +28,10 @@ public class DungeonEnterLobbyTests {
     private GameSession session => test.Session;
     private readonly List<PartyRequest> partyAsked = [];
 
-    private void Start(MigrationError check = MigrationError.ok) {
+    private void Start(MigrationError check = MigrationError.ok, bool limitEnter = false) {
         test = new TestGameSession();
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> {
-            [Room] = TestGameSession.DungeonRoom(Room, 50000016),
+            [Room] = TestGameSession.DungeonRoom(Room, 50000016) with { LimitEnter = limitEnter },
         }));
         test.Start();
         session.Party = new PartyManager(test.World, session);
@@ -98,5 +101,50 @@ public class DungeonEnterLobbyTests {
         PartyRequest cleared = partyAsked.Single();
         Assert.That((cleared.SetDungeon.PartyId, cleared.SetDungeon.DungeonId, cleared.SetDungeon.Set), Is.EqualTo((5, 0, false)));
         Assert.That(session.Dungeon.Metadata, Is.Null);
+    }
+
+    // A member who joined the party after the room was made enters by its own request; it is held to what creating
+    // the room asks: its enter limits and a limitEnter room's count left.
+    private void JoinTheRoom() {
+        Join();
+        session.Dungeon.SetDungeon(Room, PartyRoomId, true);
+    }
+
+    [Test]
+    public void AMemberBelowTheRoomsLevel_IsRefusedBeforeTheMove() {
+        Start();
+        JoinTheRoom();
+        session.Player.Value.Character.DungeonEnterLimits[Room] = DungeonEnterLimit.MinLevel;
+
+        session.Dungeon.EnterLobby();
+
+        Assert.That(Ops(), Is.EqualTo(new[] { SendOp.FieldEntrance }));
+        Assert.That(test.World.Moves, Is.Empty);
+    }
+
+    [Test]
+    public void AVeteranMember_Enters() {
+        Start();
+        JoinTheRoom();
+        session.Player.Value.Character.DungeonEnterLimits[Room] = DungeonEnterLimit.Veteran;
+
+        session.Dungeon.EnterLobby();
+
+        Assert.That(test.World.Moves.Single().RoomId, Is.EqualTo(PartyRoomId));
+    }
+
+    [TestCase((byte) 10, false)]
+    [TestCase((byte) 9, true)]
+    public void ALimitEnterRoom_IsEnteredWhileTheMemberHasACountLeft(byte clears, bool enters) {
+        Start(limitEnter: true);
+        JoinTheRoom();
+        session.Dungeon.Records[Room] = new DungeonRecord(Room) { UnionClears = clears, UnionCooldownTimestamp = DateTime.Now.ToEpochSeconds() + 3600 };
+
+        session.Dungeon.EnterLobby();
+
+        Assert.That(test.World.Moves.Count, Is.EqualTo(enters ? 1 : 0));
+        if (!enters) {
+            Assert.That(Ops(), Is.EqualTo(new[] { SendOp.RoomDungeon }));
+        }
     }
 }

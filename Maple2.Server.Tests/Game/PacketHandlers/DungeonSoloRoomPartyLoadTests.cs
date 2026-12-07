@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
@@ -49,6 +51,12 @@ public class DungeonSoloRoomPartyLoadTests {
     [Test]
     public void TheLobbyPortalEntersTheFirstField() {
         Start();
+        // The lobby's enter portal, enabled, with the player in its box (the client sends RoomDungeon 9 only from it).
+        FieldManager lobby = test.Session.Field!;
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        portals.SetValue(lobby, Activator.CreateInstance(portals.FieldType));
+        lobby.SpawnPortal(new Portal(1, 0, 0, PortalType.DungeonEnter, PortalActionType.Interact, test.Session.Player.Position, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, true, true, true));
         // RoomDungeon 9 as the live client sent it; the client writes the mode byte alone
         // (PortalAction::SendRoomDungeon), the rest is the send buffer's leftover.
         // The move to the first field starts (State ChangeMap, then LeaveField); the test session lacks what

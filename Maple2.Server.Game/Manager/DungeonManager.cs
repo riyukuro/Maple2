@@ -712,12 +712,57 @@ public class DungeonManager {
             return;
         }
 
+        // A member enters the party's room by its own request (RoomDungeon 3, CPartyManager::SendRoomDungeon,
+        // partymanager.cpp:800), checked only on the leader's side when the room was made; a member who joined the
+        // party later, or whose limits changed since, is held to what creating the room asks of the creator: the
+        // enter limits (CPartyManager::CanEnterDungeonRoom, partymanager.cpp:561), the open hours and a limitEnter
+        // room's count left. Chosen here: a member whose count ran out on a clear is refused re-entering the room too.
+        DungeonRoomMetadata? metadata = Metadata;
+        if (metadata == null) {
+            session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(Party.DungeonId, out metadata);
+        }
+        if (metadata != null && RefusesEnter(metadata)) {
+            return;
+        }
+
         MigrateToDungeon();
+    }
+
+    // Sends the refusal and returns true when this player may not enter the room: the gates CreateDungeonRoom checks
+    // before a ticket is spent.
+    private bool RefusesEnter(DungeonRoomMetadata metadata) {
+        if (EnterLimits.TryGetValue(metadata.Id, out DungeonEnterLimit limit) && limit != DungeonEnterLimit.Veteran && limit != DungeonEnterLimit.Rookie) {
+            session.Send(FieldEntrancePacket.Error(metadata.Id, limit));
+            return true;
+        }
+        DungeonRoomError? closedError = ClosedError(metadata);
+        if (closedError != null) {
+            session.Send(DungeonRoomPacket.Error(closedError.Value));
+            return true;
+        }
+        if (metadata.LimitEnter) {
+            (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
+            Records.TryGetValue(rewardId, out DungeonRecord? rewardRecord);
+            if (!DungeonRoomRules.HasCountLeft(rewardRecord, rewardRoom.Reward.Count, rewardRoom.Reward.SubRewardCount, DateTime.Now.ToEpochSeconds(), ExtraRewardCount(rewardId))) {
+                session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, metadata.Id));
+                return true;
+            }
+        }
+        return false;
     }
 
     public void EnterInitField() {
         if (Lobby == null || Metadata == null || Lobby.RoomFields.IsEmpty) {
             logger.Error("Field is null, cannot enter dungeon");
+            return;
+        }
+
+        // The client sends RoomDungeon 9 only from the lobby's dungeon enter portal (PortalAction::UsePortal,
+        // actionkeyobject.cpp:1051, SendRoomDungeon :1091-1097): the character alive in the lobby, in reach of an
+        // enabled portal of that type (one a lobby trigger enables once the party is in).
+        if (session.Field != Lobby || Lobby.Disposed || session.Player.IsDead
+            || !Lobby.GetPortals().Any(portal => portal.Enabled && portal.Value.Type == PortalType.DungeonEnter && portal.Reaches(session.Player))) {
+            logger.Warning("Dungeon first field asked away from the lobby's enter portal by {CharacterId}", session.CharacterId);
             return;
         }
 
@@ -749,6 +794,7 @@ public class DungeonManager {
         } else {
             Metadata = null;
             LobbyRoomId = 0;
+            Lobby = null;
         }
     }
 
