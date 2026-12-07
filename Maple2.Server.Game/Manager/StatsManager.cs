@@ -182,23 +182,40 @@ public class StatsManager {
             return;
         }
         RefreshDeferred = false;
-        // A refresh asked for inside the rebuild (an effect given there that carries a status) runs once after it. Run
-        // inside, it rebuilt the totals halfway through the outer rebuild, which then added the rest of the items, the
-        // effects and the rates on top of them a second time.
+        // A refresh asked for inside the rebuild (an effect given or taken there that carries a status) is folded into
+        // it. Run inside, it rebuilt the totals halfway through the outer rebuild, which then added the rest of the
+        // items, the effects and the rates on top of them a second time, and sent a stats packet per nested rebuild.
         if (rebuilding) {
             rebuildAgain = true;
             rebuildAgainLevelUp |= levelUp;
             return;
         }
 
-        // Before the totals are rebuilt: giving or taking an effect that carries stats refreshes on its own. The worn
-        // items' own effects are given here too, not while their stats are added (AddEquips).
-        List<SetBonusMetadata> setBonuses = RefreshSetEffects(player);
-        SyncItemEffects(player);
-
         rebuilding = true;
         try {
-            Rebuild(player, setBonuses, levelUp);
+            bool doLevelUp = levelUp;
+            for (int pass = 0; pass < MaxRebuildPasses; pass++) {
+                rebuildAgain = false;
+                rebuildAgainLevelUp = false;
+                // Before the totals are rebuilt: the set effects and the worn items' own effects are given or taken
+                // here (not while their stats are added, AddEquips); the rebuild below counts them, so their own
+                // refreshes are not run again.
+                List<SetBonusMetadata> setBonuses = RefreshSetEffects(player);
+                SyncItemEffects(player);
+                doLevelUp |= rebuildAgainLevelUp;
+                rebuildAgain = false;
+                rebuildAgainLevelUp = false;
+
+                Rebuild(player, setBonuses, doLevelUp);
+                if (!rebuildAgain) {
+                    break;
+                }
+                // Something in the rebuild (a level up from a condition) asked for one more: run it before anything
+                // is sent, a bounded number of times.
+                doLevelUp = rebuildAgainLevelUp;
+            }
+            rebuildAgain = false;
+            rebuildAgainLevelUp = false;
         } finally {
             rebuilding = false;
         }
@@ -219,15 +236,11 @@ public class StatsManager {
         // Last, once this rebuild is sent: an effect given or taken here that carries a status rebuilds on its own,
         // after this one rather than inside it (the KR line effects carry none).
         RefreshLineEffects(player);
-
-        if (rebuildAgain) {
-            bool again = rebuildAgainLevelUp;
-            rebuildAgain = false;
-            rebuildAgainLevelUp = false;
-            Refresh(again);
-        }
     }
 
+    // Passes of one refresh when its rebuild keeps asking for another (server-side bound; the client sums the gear
+    // once per rebuild, equipment.cpp:2999-3052).
+    private const int MaxRebuildPasses = 3;
     private bool rebuilding;
     private bool rebuildAgain;
     private bool rebuildAgainLevelUp;

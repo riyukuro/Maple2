@@ -208,10 +208,18 @@ public class AdditionalEffectLineTests {
         Start(coat: true, healthOn14: 100, coatGives14: true);
         Player.Stats.Refresh();
         long bare = Health;
+        var sentTotals = new System.Collections.Generic.List<long>();
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) == SendOp.Stat) {
+                sentTotals.Add(Health);
+            }
+        };
 
         Equip();
+        test.OnSend = null;
         Assert.That(Levels(95000014), Is.EqualTo(new short[] { 1 }));
         Assert.That(Health, Is.EqualTo(bare + 100));
+        Assert.That(sentTotals, Is.EqualTo(new[] { bare + 100 }), "one rebuild, one stats packet");
         Player.Stats.Refresh();
         Assert.That(Health, Is.EqualTo(bare + 100), "a rebuild with the effect held");
     }
