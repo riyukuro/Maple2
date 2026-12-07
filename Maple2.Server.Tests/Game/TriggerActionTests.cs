@@ -1608,8 +1608,9 @@ public class TriggerNpcTests : TriggerTestBase {
         Assert.That((removed.ReadByte(), removed.ReadInt()), Is.EqualTo(((byte) 18, 9001)));
     }
 
-    // add_effect_nif without scale is drawn at scale 1 and its rotate_z is a float, as the client's effect reads them
-    // (GameObjectEffectNifCtx, gameobjecteffectnifctx.cpp:34-37 and 46-75). Before: scale 0 (not drawn), rotate 0.
+    // add_effect_nif without is_outline or scale defaults to outline true and scale 1, and its rotate_z is a float, as
+    // the client's effect reads them (GameObjectEffectNifCtx, gameobjecteffectnifctx.cpp:34-37 and 46-75).
+    // Explicit is_outline="0" still turns the outline off.
     [Test]
     public void EffectNif_ScaleOneWhenLeftOutAndAFloatRotation() {
         Mob(9001, 5);
@@ -1617,7 +1618,12 @@ public class TriggerNpcTests : TriggerTestBase {
         Action("""<action name="add_effect_nif" spawn_id="5" nif_path="Eff/a.nif" rotate_z="45.5" />""");
         ByteReader added = Sent(SendOp.Trigger).Single();
         Assert.That((added.ReadByte(), added.ReadInt(), added.ReadString(), added.ReadBool(), added.ReadFloat(), added.ReadFloat()),
-            Is.EqualTo(((byte) 17, 9001, "Eff/a.nif", false, 1f, 45.5f)));
+            Is.EqualTo(((byte) 17, 9001, "Eff/a.nif", true, 1f, 45.5f)));
+
+        Action("""<action name="add_effect_nif" spawn_id="5" nif_path="Eff/b.nif" is_outline="0" />""");
+        ByteReader noOutline = Sent(SendOp.Trigger).Single();
+        Assert.That((noOutline.ReadByte(), noOutline.ReadInt(), noOutline.ReadString(), noOutline.ReadBool(), noOutline.ReadFloat(), noOutline.ReadFloat()),
+            Is.EqualTo(((byte) 17, 9001, "Eff/b.nif", false, 1f, 0f)));
     }
 
     // set_ai_extra_data (166): the value is set on the npcs in the box (0: all), or added to the old one with
