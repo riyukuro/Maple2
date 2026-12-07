@@ -204,6 +204,10 @@ public sealed class QuestManager {
                 continue;
             }
 
+            if (!PlayedClientQuests.Known(metadata.Basic)) {
+                continue;
+            }
+
             if (!CanStart(metadata)) {
                 continue;
             }

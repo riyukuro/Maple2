@@ -247,6 +247,21 @@ public class QuestRequireTests {
         });
     }
 
+    // An auto-start quest absent from the played client is neither created nor sent (QuestManager.Initialize guards
+    // with PlayedClientQuests.Known, matching Start and Load).
+    [Test]
+    public void StartAutoQuests_SkipsQuestNotInPlayedClient() {
+        _ = session.QuestMetadata.GetQuests();
+        QuestMetadata metadata = TestGameSession.QuestData(GuildQuest);
+        test.Register(metadata with { Basic = metadata.Basic with { AutoStart = true, NotInPlayedClient = true } });
+        test.TakeSent();
+        session.Quest.StartAutoQuests();
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(GuildQuest, out _), Is.False);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.Quest));
+        });
+    }
+
     // EnterServer starts the auto start quests once their requires can be read (equips, dungeon records, gear score
     // after the stats refresh), after the entry's save and before the quest list.
     [Test]
