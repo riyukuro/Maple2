@@ -1078,6 +1078,23 @@ public sealed partial class GameSession : Core.Network.Session {
         Send(NoticeDialogPacket.Show());
     }
 
+    // The pet the player left the last field with comes out again. A field that allows no pet keeps the uid for the
+    // next field that does, as does a home whose pvp row stops the player's summon (HomeRowCheck.DismissBlockedPets).
+    internal void ResummonPet() {
+        if (Field == null) return;
+        if (resummonPetUid != 0 && Field.Metadata.Limit.Pet && !HomeRowCheck.Blocks(this, HomePermission.Pvp)) {
+            long petUid = resummonPetUid;
+            resummonPetUid = 0;
+            resummonUnSummonSent = false;
+            PacketHandlers.PetHandler.SummonPet(this, petUid, fieldEntry: true);
+        } else if (resummonPetUid != 0 && !resummonUnSummonSent) {
+            resummonUnSummonSent = true;
+            // The quiet unsummon in LeaveField left the client's summon uid set; clear it now that this
+            // field keeps the pet away (the client prints the dismiss line here).
+            Send(PetPacket.UnSummon(Player.ObjectId, resummonPetUid));
+        }
+    }
+
     // The Chaos Raid lines count only in their room and the massive event speed lines only in their game's field:
     // entering or leaving one rebuilds the stats with the new field, as does an entry without the pet the player
     // left the last field with. A rebuild sends the stats itself, so the entry
@@ -1138,19 +1155,8 @@ public sealed partial class GameSession : Core.Network.Session {
         Scheduler.Start();
         State = SessionState.Connected;
         RunPlayerActionsAtEntry();
-        // A field that allows no pet keeps the uid for the next field that does.
-        if (resummonPetUid != 0 && Field.Metadata.Limit.Pet) {
-            // Before the stats packets below: the summon rebuilds the owner's stats with the pet's.
-            long petUid = resummonPetUid;
-            resummonPetUid = 0;
-            resummonUnSummonSent = false;
-            PacketHandlers.PetHandler.SummonPet(this, petUid, fieldEntry: true);
-        } else if (resummonPetUid != 0 && !resummonUnSummonSent) {
-            resummonUnSummonSent = true;
-            // The quiet unsummon in LeaveField left the client's summon uid set; clear it now that this
-            // field keeps the pet away (the client prints the dismiss line here).
-            Send(PetPacket.UnSummon(Player.ObjectId, resummonPetUid));
-        }
+        // Before the stats packets below: the summon rebuilds the owner's stats with the pet's.
+        ResummonPet();
         Housing.EnterBuildField();
         // Survival match items do not outlive the match (SurvivalItemRules, Chosen here).
         Item.Inventory.ClearSurvivalItems(Field.Metadata.Property.Survival, Field.MapId, Field.Survival?.InRunningGame(CharacterId) == true);

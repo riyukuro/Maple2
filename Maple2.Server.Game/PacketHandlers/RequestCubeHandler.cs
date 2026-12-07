@@ -728,6 +728,9 @@ public class RequestCubeHandler : FieldPacketHandler {
             if (!MatchHolds(session, permission)) {
                 session.Field.Broadcast(CubePacket.EnablePermission(permission, enabled));
             }
+            if (permission == HomePermission.Pvp && session.Field is HomeFieldManager field) {
+                HomeRowCheck.DismissBlockedPets(field);
+            }
         }
     }
 
@@ -742,6 +745,9 @@ public class RequestCubeHandler : FieldPacketHandler {
             }
             if (!MatchHolds(session, permission)) {
                 session.Field.Broadcast(CubePacket.SetPermission(permission, applied));
+            }
+            if (permission == HomePermission.Pvp && session.Field is HomeFieldManager field) {
+                HomeRowCheck.DismissBlockedPets(field);
             }
         }
     }

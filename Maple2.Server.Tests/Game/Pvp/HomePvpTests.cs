@@ -138,12 +138,13 @@ public class HomePvpTests {
     }
 
     // The owner in its home with a visitor; the field can give buffs (the dialog's effects at levels 1 to 4).
-    private static Home InAHome() {
+    private static Home InAHome(Action<TestGameSession>? visitorBeforeStart = null) {
         var owner = new TestGameSession();
         owner.Start();
         owner.Session.Housing.InitNewHome("home", null);
         owner.EnterHome();
         var visitor = new TestGameSession(owner.Options);
+        visitorBeforeStart?.Invoke(visitor);
         visitor.Start();
         var field = (HomeFieldManager) owner.Session.Field!;
         // The test field is not constructed: its match lock is set here.
@@ -248,6 +249,24 @@ public class HomePvpTests {
         Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.Pvp), Is.EqualTo(2));
         Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.ResponseCube), Is.EqualTo(3));
         Assert.That(home.Field.StopPvp(), Is.False);
+    }
+
+    // A pet may not be summoned while the pvp row stops its owner (MyPC::FUN_14152aa90): one that was out before the
+    // fight is put away when it starts.
+    [Test]
+    public void TheFight_PutsAwayAPetThatWasOut() {
+        Item? pet = null;
+        Home home = InAHome(visitor => pet = PacketHandlers.HomePvpPetTests.StorePet(visitor));
+        GameSession session = home.Visitor.Session;
+        PacketHandlers.HomePvpPetTests.WithStats(session);
+        PacketHandlers.HomePvpPetTests.Summoned(session, pet!);
+        Dialog(home.Owner, 1, HomePvpSettings.Default);
+        var match = (HomePvpField) home.Field.PvpZone!;
+
+        match.Update(home.Field.FieldTick + HomePvpState.CountdownMs);
+
+        Assert.That(match.IsParticipant(session.Player), Is.True);
+        Assert.That(session.Pet, Is.Null);
     }
 
     [Test]

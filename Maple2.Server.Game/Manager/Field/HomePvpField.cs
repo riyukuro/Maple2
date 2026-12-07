@@ -5,6 +5,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Util;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager.Field;
@@ -112,6 +113,7 @@ public sealed class HomePvpField : IPvpZoneField {
             field.Broadcast(CubePacket.EnablePermission(row, true));
             field.Broadcast(CubePacket.SetPermission(row, HomePermissionSetting.None));
         }
+        HomeRowCheck.DismissBlockedPets(field);
         (int effectId, short level) = state.Settings.Effect;
         foreach (HomePvpEntry entry in entries) {
             if (!field.TryGetPlayerById(entry.CharacterId, out FieldPlayer? player)) {

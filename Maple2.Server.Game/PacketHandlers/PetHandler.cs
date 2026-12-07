@@ -691,7 +691,8 @@ public class PetHandler : FieldPacketHandler {
             if (pet == null || session.PcBang.Refuses(pet)) {
                 return;
             }
-            if (!PetRules.CanSummon(session.Field.Metadata.Limit.Pet, pet.Metadata.Limit.Level, session.Player.Value.Character.Level)) {
+            if (!PetRules.CanSummon(session.Field.Metadata.Limit.Pet, pet.Metadata.Limit.Level, session.Player.Value.Character.Level)
+                || HomeRowCheck.Blocks(session, HomePermission.Pvp)) {
                 return;
             }
 

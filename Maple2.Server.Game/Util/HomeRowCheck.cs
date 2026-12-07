@@ -1,6 +1,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Game.Util;
@@ -17,5 +18,18 @@ public static class HomeRowCheck {
         return session.Field is HomeFieldManager home && HomePermissionRules.Blocks(home.Home.Permissions, row,
             home.OwnerId, session.AccountId,
             () => session.Party?.Party?.Members.Values.Any(member => member.AccountId == home.OwnerId) == true);
+    }
+
+    // The pvp row forbids a summon (s_ugcmap_fun_pvp_ffa_forbiden_summon_pet, MyPC::FUN_14152aa90, mypc.cpp:3749-3754):
+    // a pet that was out before the row came to stop its owner (a match's start, the owner's change of the row) is
+    // put away, with its stats.
+    public static void DismissBlockedPets(HomeFieldManager home) {
+        foreach (FieldPlayer player in home.Players.Values) {
+            GameSession session = player.Session;
+            if (session.Pet != null && Blocks(session, HomePermission.Pvp)) {
+                session.Pet.Dispose();
+                session.Player.Stats.Refresh();
+            }
+        }
     }
 }
