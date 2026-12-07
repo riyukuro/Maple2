@@ -195,6 +195,35 @@ public class PickupReachTests {
         Assert.That(session.Field!.TryGetItem(drop.ObjectId, out _), Is.False);
     }
 
+    // A dead player with no pet that names a picker id: the id is no summoned pet, so the drop at its feet stays.
+    // Before, any picker id skipped the dead test and the player's own reach took the drop.
+    [Test]
+    public void ItemPickup_ADeadPlayersMadeUpPicker_IsRefused() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Stackable, 0f);
+        Dead(session, PickupRules.DeadRaceGraceMs + 1000);
+
+        PickItem(session, drop, pickerId: 12345);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field!.TryGetItem(drop.ObjectId, out _), Is.True);
+            Assert.That(session.Item.Inventory.Find(Stackable).Sum(entry => entry.Amount), Is.Zero);
+            Assert.That(Refusals(drop.ObjectId), Has.Length.EqualTo(1));
+        });
+    }
+
+    // The pet's pickup is measured from the pet: a drop at the player's feet, the pet far off, stays.
+    [Test]
+    public void ItemPickup_ThePetsPickupOutOfThePetsReach_IsRefused() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Stackable, 0f);
+        int petId = Summon(session, session.Player.Position + new Vector3(5000f, 0, 0));
+
+        PickItem(session, drop, pickerId: petId);
+
+        Assert.That(session.Field!.TryGetItem(drop.ObjectId, out _), Is.True);
+    }
+
     // A battle mount (KR 99910340) on for mountedMs: owned by the player or by another (the player a passenger).
     private static void Mount(GameSession session, bool disablePickUp, long mountedMs, bool owner = true) {
         var metadata = new RideMetadata(99910340, "", new RideMetadataBasic(RideOnType.Battle, 0, 0, 0, false, 0, 1, disablePickUp),

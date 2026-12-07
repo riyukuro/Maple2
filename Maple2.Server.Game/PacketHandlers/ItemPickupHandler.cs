@@ -33,8 +33,11 @@ public class ItemPickupHandler : FieldPacketHandler {
         // A refused pickup of a drop that stays is answered, so the client asks again later. The player's own pickup is
         // not the client's while it is dead or on a disablePickUp ride (PickupRules.OwnPickupRefuses); its answer lets it ask
         // again after the revival or the ride.
+        // A picker id comes only from the summoned pet (StateSummonItemPick, statesummon.cpp:908-909): any other id is
+        // refused, so it cannot skip the own-pickup test above.
         if ((fieldItem.ReceiverId != 0 && fieldItem.ReceiverId != session.CharacterId)
-            || (pickerId == 0 && PickupRules.OwnPickupRefuses(session, Environment.TickCount64))) {
+            || (pickerId == 0 && PickupRules.OwnPickupRefuses(session, Environment.TickCount64))
+            || (pickerId != 0 && pickerId != session.Pet?.ObjectId)) {
             session.Send(ItemPickupPacket.Refuse(objectId));
             return;
         }
@@ -100,11 +103,12 @@ public class ItemPickupHandler : FieldPacketHandler {
 
     private static bool InReach(GameSession session, FieldItem fieldItem, int pickerId) {
         float reach = PickupRules.Reach(session.ServerTableMetadata.ConstantsTable.DropItemMaxLength);
-        if (PickupRules.InReach(session.Player.Position, fieldItem.Position, reach)) {
-            return true;
+        if (pickerId == 0) {
+            return PickupRules.InReach(session.Player.Position, fieldItem.Position, reach);
         }
+        // The pet's pickup is in the pet's range, not the player's.
         PetManager? pet = session.Pet;
-        return pet != null && pickerId != 0 && pickerId == pet.ObjectId
+        return pet != null && pickerId == pet.ObjectId
                && PickupRules.InReach(pet.Position, fieldItem.Position, reach + pet.FollowDistance);
     }
 }
