@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Enum;
+﻿using System.Numerics;
+using Maple2.Model.Enum;
 
 namespace Maple2.Model.Validators;
 
@@ -7,6 +8,34 @@ public static class TombstoneRules {
     // The client reports one hit per packet and never for the tombstone its own player owns.
     public static bool IsHit(int hits, int ownerObjectId, int hitterObjectId) {
         return hits == 1 && ownerObjectId != hitterObjectId;
+    }
+
+    // The client sends a hit only when its own skill's attack box meets the tombstone's box (WorldService,
+    // worldservice_1.cpp:9330-9376), from a live player (a dead one casts nothing). Chosen here: the farthest such a hit
+    // lands from the hitter, a long ranged skill plus the position lag; on the ground plane.
+    public const float MaxHitRange = 1500f;
+
+    public static bool InHitRange(Vector3 hitter, Vector3 tombstone, float slack) {
+        return Vector2.Distance(new Vector2(hitter.X, hitter.Y), new Vector2(tombstone.X, tombstone.Y)) <= MaxHitRange + slack;
+    }
+
+    // The client sends one hit per attack tag that meets the box: a skill's tags come some frames apart. Chosen here:
+    // at most HitsPerWindow hits from one hitter in HitWindowMs, which a run of fast skills stays under and which stops
+    // a burst of packets breaking a tombstone at once.
+    public const long HitWindowMs = 1000;
+    public const int HitsPerWindow = 10;
+
+    // Counts the hit in the hitter's window (its start tick and hits so far) when it is allowed.
+    public static bool TakeHit(long tick, ref long windowStart, ref int hits) {
+        if (tick - windowStart >= HitWindowMs || tick < windowStart) {
+            windowStart = tick;
+            hits = 0;
+        }
+        if (hits >= HitsPerWindow) {
+            return false;
+        }
+        hits++;
+        return true;
     }
 
     // A broken tombstone takes no more hits: a repeat packet must not count for hit_tombstone.

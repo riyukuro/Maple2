@@ -205,6 +205,67 @@ public class TombstoneRevivalTests {
         Assert.That(tombstone.HitsRemaining, hits ? Is.EqualTo(before - 1) : Is.EqualTo(before));
     }
 
+    // Another player (object id 2) on the field, standing at the tombstone.
+    private GameSession Hitter() {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(other.Session.Player, 2);
+        session.Field!.Players[2] = other.Session.Player;
+        other.Session.Field = session.Field;
+        other.Session.Player.Position = session.Player.Position;
+        session.Player.DeathState = DeathState.FirstDeath;
+        return other.Session;
+    }
+
+    private void Hit(GameSession hitter) {
+        new TombstoneHandler().Handle(hitter, TestGameSession.Packet(writer => {
+            writer.WriteInt(session.Player.ObjectId);
+            writer.WriteInt(1);
+        }));
+    }
+
+    // The client's hit is its own skill meeting the tombstone (worldservice_1.cpp:9330-9376): a dead player casts no
+    // skill, and one across the map reaches no tombstone. Before, both hits counted.
+    [Test]
+    public void AnotherPlayersHit_FromADeadPlayer_IsRefused() {
+        GameSession hitter = Hitter();
+        typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(hitter.Player, true);
+        byte before = session.Player.Tombstone!.HitsRemaining;
+
+        Hit(hitter);
+
+        Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(before));
+    }
+
+    [TestCase(1000f, true)]
+    [TestCase(3000f, false)]
+    public void AnotherPlayersHit_OnlyFromNear(float away, bool hits) {
+        GameSession hitter = Hitter();
+        hitter.Player.Position = session.Player.Position + new Vector3(away, 0, 0);
+        byte before = session.Player.Tombstone!.HitsRemaining;
+
+        Hit(hitter);
+
+        Assert.That(session.Player.Tombstone!.HitsRemaining, Is.EqualTo(hits ? before - 1 : before));
+    }
+
+    // A burst of hit packets counts only a skill run's worth (TombstoneRules.HitsPerWindow) in a window. Before, each
+    // counted, so one burst broke any tombstone.
+    [Test]
+    public void AnotherPlayersHits_InABurst_CountUpToTheWindow() {
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { hitPerDeadCount = 30, maxDeadCount = 1 });
+        session.Player.Tombstone = new Tombstone(session.Player, 0);
+        GameSession hitter = Hitter();
+        byte before = session.Player.Tombstone.HitsRemaining;
+        Assume.That((int) before, Is.GreaterThan(TombstoneRules.HitsPerWindow + 5));
+
+        for (int i = 0; i < TombstoneRules.HitsPerWindow + 5; i++) {
+            Hit(hitter);
+        }
+
+        Assert.That(session.Player.Tombstone.HitsRemaining, Is.EqualTo(before - TombstoneRules.HitsPerWindow));
+    }
+
     // A disableRevivalHere buff on the owner blocks revival as the dark tombstone does (PC::IsRevivalBlocked, pc.cpp:2009):
     // the client shows no tombstone bar, and a break would revive in place where that buff refuses it.
     [Test]

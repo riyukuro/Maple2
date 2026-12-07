@@ -30,6 +30,13 @@ public class TombstoneHandler : FieldPacketHandler {
             return;
         }
 
+        // The hit is the hitter's skill meeting the tombstone (worldservice_1.cpp:9330-9376): a live hitter near it, at
+        // a skill's pace.
+        if (session.Player.IsDead
+            || !TombstoneRules.InHitRange(session.Player.Position, player.Position, InteractRules.ReachSlack)
+            || !TombstoneRules.TakeHit(Environment.TickCount64, ref session.Player.TombstoneHitWindowTick, ref session.Player.TombstoneHitsInWindow)) {
+            return;
+        }
         player.Tombstone.Hit();
         session.ConditionUpdate(ConditionType.hit_tombstone);
     }
