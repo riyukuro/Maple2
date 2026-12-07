@@ -191,6 +191,42 @@ public class AgentNavigationTests {
         Assert.That(AgentNavigation.PathCutOff(query, filter, startRef, nearRef, start, near), Is.False);
     }
 
+    // The reach check runs every half second per monster with a target: with both ends on one poly (a melee target) it
+    // allocates nothing, and with a buffer the path's list is the buffer (the query's own allocations stay).
+    [Test]
+    public void PathCutOff_AllocatesNothing_OnOnePoly_AndNoListWithABuffer() {
+        var query = new DtNavMeshQuery(TwoQuads());
+        var filter = new DtQueryDefaultFilter();
+        var extents = new RcVec3f(2, 4, 2);
+        var start = new RcVec3f(5, 0, 5);
+        var near = new RcVec3f(8, 0, 2);
+        var across = new RcVec3f(18, 0, 5);
+        query.FindNearestPoly(start, extents, filter, out long startRef, out _, out _);
+        query.FindNearestPoly(near, extents, filter, out long nearRef, out _, out _);
+        query.FindNearestPoly(across, extents, filter, out long acrossRef, out _, out _);
+        List<long> buffer = [];
+        AgentNavigation.PathCutOff(query, filter, startRef, acrossRef, start, across, buffer);
+        AgentNavigation.PathCutOff(query, filter, startRef, nearRef, start, near);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool samePoly = AgentNavigation.PathCutOff(query, filter, startRef, startRef, start, near);
+        long samePolyBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        bool cutOff = AgentNavigation.PathCutOff(query, filter, startRef, acrossRef, start, across, buffer);
+        long bufferBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        AgentNavigation.PathCutOff(query, filter, startRef, acrossRef, start, across);
+        long ownListBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Multiple(() => {
+            Assert.That(samePoly, Is.False);
+            Assert.That(samePolyBytes, Is.Zero, "same poly");
+            Assert.That(cutOff, Is.True);
+            Assert.That(buffer, Is.Not.Empty, "the path went to the buffer");
+            Assert.That(ownListBytes - bufferBytes, Is.GreaterThanOrEqualTo(32), "a list of its own");
+        });
+    }
+
     // A push of 1.5 units from 0.1 before a one-block wall: snapping the end to the nearest poly would put the
     // npc on the far side; the straight move stops at the wall.
     [Test]

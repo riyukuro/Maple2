@@ -849,7 +849,7 @@ public sealed class AgentNavigation {
         if (!field.FindNearestPoly(goal, out long endRef, out RcVec3f end) || endRef == 0) {
             return false;
         }
-        return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end);
+        return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end, reachPolys);
     }
 
     // True when the npc stands on the navmesh and a target at goal is beyond its walk: no poly near the goal, the goal
@@ -869,8 +869,11 @@ public sealed class AgentNavigation {
             return true;
         }
         IDtQueryFilter filter = CanStepJump ? navigation.StepJumpFilter : crowd.GetFilter(0);
-        return PathCutOff(crowd.GetNavMeshQuery(), filter, startRef, endRef, start, end);
+        return PathCutOff(crowd.GetNavMeshQuery(), filter, startRef, endRef, start, end, reachPolys);
     }
+
+    // The path polys of the reach checks (GoalCutOff, OutOfWalkReach); only the field's update uses them.
+    private readonly List<long> reachPolys = [];
 
     // How far above the mesh under it a target may stand and still be reached. Chosen here: two thirds of a block, above
     // the few units between a player's feet and the mesh and below a one-block step; a jump lifts a player past it
@@ -932,9 +935,16 @@ public sealed class AgentNavigation {
             inner.GetCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
     }
 
-    // True when the best path from startRef ends on a poly other than endRef (a partial path).
-    public static bool PathCutOff(DtNavMeshQuery query, IDtQueryFilter filter, long startRef, long endRef, RcVec3f start, RcVec3f end) {
-        List<long> polys = [];
+    // True when the best path from startRef ends on a poly other than endRef (a partial path). The same poly at both ends
+    // is joined without a query (a melee target, most reach checks). buffer takes the path's polys when given (cleared
+    // first): the reach check runs every BattleState.ReachCheckMs per monster with a target and allocates nothing.
+    public static bool PathCutOff(DtNavMeshQuery query, IDtQueryFilter filter, long startRef, long endRef, RcVec3f start, RcVec3f end,
+            List<long>? buffer = null) {
+        if (startRef == endRef) {
+            return false;
+        }
+        List<long> polys = buffer ?? [];
+        polys.Clear();
         query.FindPath(startRef, endRef, start, end, filter, ref polys, new DtFindPathOption(0, float.MaxValue));
         return polys.Count == 0 || polys[^1] != endRef;
     }
