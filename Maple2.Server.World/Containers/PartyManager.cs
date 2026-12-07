@@ -352,6 +352,12 @@ public class PartyManager : IDisposable {
         if (requestorId == Party.LeaderCharacterId) {
             FindNewLeader(requestorId);
         }
+        // A voter who logs out without an answer (the channel's no did not arrive) is taken off the vote, as the
+        // client takes a member who goes offline off it (PartyVoteReadyCli::vfunc_6): the vote does not wait for them.
+        PartyVote? vote = Party.Vote;
+        if (vote != null && vote.Voters.Contains(requestorId) && !vote.Approvals.Contains(requestorId) && !vote.Disapprovals.Contains(requestorId)) {
+            DropFromVote(requestorId);
+        }
     });
 
     // Drops this invite only: a newer invite to the same player, sent meanwhile, stays.
@@ -547,8 +553,14 @@ public class PartyManager : IDisposable {
             return PartyError.s_party_err_already_vote;
         }
 
+        // The online members but the target vote, as in the ready check: an offline member never gets the vote and
+        // could not answer it, so the vote could neither pass nor fail before its time ran out.
+        ICollection<long> voters = OnlineMembers(targetId).Where(member => member != requestorId).Prepend(requestorId).ToList();
+        if (voters.Count < 2) {
+            return PartyError.s_party_err_vote_need_more_people;
+        }
+
         int voteId = ++voteCount;
-        ICollection<long> voters = Party.Members.Keys.Where(member => member != targetId).ToList();
         Party.Vote = new PartyVote(PartyVoteType.Kick, voters, requestorId) {
             Id = voteId,
             TargetMember = target,

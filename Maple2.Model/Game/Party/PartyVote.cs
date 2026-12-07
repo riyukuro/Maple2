@@ -24,8 +24,9 @@ public class PartyVote : IByteSerializable {
         InitiatorId = requestorId;
         Approvals = new List<long> { requestorId };
         Disapprovals = new List<long>();
+        // A kick vote needs half its voters, and never the starter's answer alone (two voters: both).
         if (type == PartyVoteType.Kick) {
-            VotesNeeded = (byte) Math.Ceiling(Voters.Count / 2.0);
+            VotesNeeded = (byte) Math.Max(2, (int) Math.Ceiling(Voters.Count / 2.0));
         }
     }
 

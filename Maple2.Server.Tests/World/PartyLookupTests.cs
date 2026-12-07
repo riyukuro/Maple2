@@ -1056,6 +1056,53 @@ public class PartyLookupTests {
         Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
     }
 
+    // An offline member is not a kick vote's voter: they never get the vote. The online voters' no ends it at once.
+    [Test]
+    public void KickVoteSkipsOfflineVotersAndEndsWhenOnlineVotersReject() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+        party.Party.Members[others[2]].Info.Channel = -1;
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Vote!.Voters, Is.EquivalentTo(new[] { others[0], leader }));
+        Assert.That(party.Party.Vote!.VotesNeeded, Is.EqualTo(2));
+        Assert.That(party.ReadyCheckReply(leader, party.Party.Vote!.Id, false), Is.EqualTo(PartyError.none));
+
+        Assert.That(party.Party.Vote, Is.Null);
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+    }
+
+    // With the starter the only online voter the vote could never be answered: it is refused.
+    [Test]
+    public void KickVoteWithOnlyOneOnlineVoterIsRefused() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+        party.Party.Members[leader].Info.Channel = -1;
+        party.Party.Members[others[2]].Info.Channel = -1;
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.s_party_err_vote_need_more_people));
+        Assert.That(party.Party.Vote, Is.Null);
+    }
+
+    // A voter who logs out without an answer is taken off the vote; a vote left unable to pass ends.
+    [Test]
+    public void LogoutDropsAnUnansweredKickVoterAndEndsAVoteUnableToPass() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        Assert.That(party.ReadyCheckReply(leader, party.Party.Vote!.Id, false), Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Vote, Is.Not.Null);
+        party.Party.Members[others[2]].Info.Channel = -1;
+        party.Disband(others[2]);
+
+        Assert.That(party.Party.Vote, Is.Null);
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+    }
+
     // Party 0x17, the party finder's Join (partymanager.cpp:774-796).
     private static PartySearch List(PartyManager manager, int size, bool noApproval) {
         manager.Party.Search = new PartySearch(77, "listing", size) {
