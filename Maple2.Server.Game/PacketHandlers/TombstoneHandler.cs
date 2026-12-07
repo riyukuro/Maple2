@@ -34,7 +34,7 @@ public class TombstoneHandler : FieldPacketHandler {
         // a skill's pace.
         if (session.Player.IsDead
             || !TombstoneRules.InHitRange(session.Player.Position, player.Position, InteractRules.ReachSlack)
-            || !TombstoneRules.TakeHit(Environment.TickCount64, ref session.Player.TombstoneHitWindowTick, ref session.Player.TombstoneHitsInWindow)) {
+            || !player.Tombstone.TakeHit(session.Player.ObjectId, Environment.TickCount64)) {
             return;
         }
         player.Tombstone.Hit();

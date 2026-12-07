@@ -140,9 +140,6 @@ public class FieldPlayer : Actor<Player> {
     public FieldEntity? StandingOnBlock { get; set; }
 
     public Tombstone? Tombstone { get; set; }
-    // This player's tombstone hits on others in the current window (TombstoneRules.TakeHit), from its session thread.
-    public long TombstoneHitWindowTick;
-    public int TombstoneHitsInWindow;
     // The tick of the last spirit and stamina orb this player's hits dropped (NpcHitRewardRules). Hits land from the
     // session thread and the field thread: longs read and written with Interlocked; a race can at worst drop one orb early.
     public long SpiritOrbTick;

@@ -266,6 +266,41 @@ public class TombstoneRevivalTests {
         Assert.That(session.Player.Tombstone.HitsRemaining, Is.EqualTo(before - TombstoneRules.HitsPerWindow));
     }
 
+    // One area skill meets several tombstones and the client sends a hit for each (worldservice_1.cpp:9322-9377): the
+    // pace is per tombstone, so hits on a second tombstone count in full. Before, one hitter's budget was shared by all.
+    [Test]
+    public void AnotherPlayersAreaHits_OnTwoTombstones_CountOnEach() {
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { hitPerDeadCount = 30, maxDeadCount = 1 });
+        session.Player.Tombstone = new Tombstone(session.Player, 0);
+        GameSession hitter = Hitter();
+        var second = new TestGameSession(test.Options);
+        second.Start();
+        second.SetServerTable(second.ServerTableMetadata.ConstantsTable with { hitPerDeadCount = 30, maxDeadCount = 1 });
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(second.Session.Player, 3);
+        session.Field!.Players[3] = second.Session.Player;
+        second.Session.Field = session.Field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(second.Session.Player, session.Field);
+        second.Session.Player.Position = session.Player.Position;
+        second.Session.Player.DeathState = DeathState.FirstDeath;
+        second.Session.Player.Tombstone = new Tombstone(second.Session.Player, 0);
+        byte firstBefore = session.Player.Tombstone.HitsRemaining;
+        byte secondBefore = second.Session.Player.Tombstone.HitsRemaining;
+        Assume.That((int) secondBefore, Is.GreaterThan(TombstoneRules.HitsPerWindow));
+
+        for (int i = 0; i < TombstoneRules.HitsPerWindow; i++) {
+            Hit(hitter);
+        }
+        for (int i = 0; i < TombstoneRules.HitsPerWindow; i++) {
+            new TombstoneHandler().Handle(hitter, TestGameSession.Packet(writer => {
+                writer.WriteInt(3);
+                writer.WriteInt(1);
+            }));
+        }
+
+        Assert.That(session.Player.Tombstone.HitsRemaining, Is.EqualTo(firstBefore - TombstoneRules.HitsPerWindow));
+        Assert.That(second.Session.Player.Tombstone.HitsRemaining, Is.EqualTo(secondBefore - TombstoneRules.HitsPerWindow));
+    }
+
     // A disableRevivalHere buff on the owner blocks revival as the dark tombstone does (PC::IsRevivalBlocked, pc.cpp:2009):
     // the client shows no tombstone bar, and a break would revive in place where that buff refuses it.
     [Test]

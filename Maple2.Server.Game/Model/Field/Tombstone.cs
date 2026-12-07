@@ -37,10 +37,24 @@ public class Tombstone : IByteSerializable {
     // sub state 0x11 and plays the pet's revive motion and sound (OnTombstone, scenestategame.cpp:9644).
     public bool ByPet { get; private set; }
 
+    // Each hitter's hit window on this tombstone (window start tick, hits so far). Per tombstone: one area skill meets
+    // several tombstones and the client sends a hit for each (worldservice_1.cpp:9322-9377), so they share no budget.
+    private readonly Dictionary<int, (long WindowStart, int Hits)> hitterWindows = new();
+
     public Tombstone(FieldPlayer owner, int deathStreak) {
         Owner = owner;
         TotalHitCount = TombstoneRules.TotalHits(deathStreak, Constants.hitPerDeadCount, Constants.maxDeadCount);
         hitsRemaining = TotalHitCount;
+    }
+
+    // Counts a hit from the hitter in its window on this tombstone; false when the hitter is over the pace.
+    public bool TakeHit(int hitterObjectId, long tick) {
+        hitterWindows.TryGetValue(hitterObjectId, out (long WindowStart, int Hits) state);
+        if (!TombstoneRules.TakeHit(tick, ref state.WindowStart, ref state.Hits)) {
+            return false;
+        }
+        hitterWindows[hitterObjectId] = state;
+        return true;
     }
 
     // One hit by another player.

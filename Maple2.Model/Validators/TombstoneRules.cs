@@ -20,12 +20,12 @@ public static class TombstoneRules {
     }
 
     // The client sends one hit per attack tag that meets the box: a skill's tags come some frames apart. Chosen here:
-    // at most HitsPerWindow hits from one hitter in HitWindowMs, which a run of fast skills stays under and which stops
-    // a burst of packets breaking a tombstone at once.
+    // at most HitsPerWindow hits from one hitter on one tombstone in HitWindowMs, which a run of fast skills stays under
+    // and which stops a burst of packets breaking a tombstone at once.
     public const long HitWindowMs = 1000;
     public const int HitsPerWindow = 10;
 
-    // Counts the hit in the hitter's window (its start tick and hits so far) when it is allowed.
+    // Counts the hit in the hitter's window on the tombstone (its start tick and hits so far) when it is allowed.
     public static bool TakeHit(long tick, ref long windowStart, ref int hits) {
         if (tick - windowStart >= HitWindowMs || tick < windowStart) {
             windowStart = tick;
