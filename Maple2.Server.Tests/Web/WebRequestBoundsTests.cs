@@ -1,8 +1,13 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Text;
+using System.Threading.Tasks;
 using Maple2.Model.Enum;
 using Maple2.Server.Web.Controllers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Maple2.Server.Tests.Web;
@@ -80,6 +85,33 @@ public class WebRequestBoundsTests {
         }
         Assert.That(limiter.TryAcquire("198.51.100.7", 1000), Is.False);
         Assert.That(limiter.TryAcquire("198.51.100.8", 1000), Is.True);
+    }
+
+    // A body that fails when read: the refused request must be answered without it.
+    private sealed class UnreadStream : MemoryStream {
+        public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("body read");
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, System.Threading.CancellationToken token) => throw new InvalidOperationException("body read");
+        public override System.Threading.Tasks.ValueTask<int> ReadAsync(Memory<byte> buffer, System.Threading.CancellationToken token = default) => throw new InvalidOperationException("body read");
+        public override Task CopyToAsync(Stream destination, int bufferSize, System.Threading.CancellationToken token) => throw new InvalidOperationException("body read");
+    }
+
+    // An address over the limit gets the empty answer before its body is copied. Before, each refused request still
+    // copied up to the request size limit.
+    [Test]
+    public async Task RankingRequest_OverTheLimit_AnsweredWithoutReadingTheBody() {
+        var controller = new WebController(null!, null!, null!, null!, null!);
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.9");
+        controller.ControllerContext = new ControllerContext { HttpContext = context };
+        for (int i = 0; i < WebController.RankingLimit; i++) {
+            context.Request.Body = new MemoryStream();
+            await controller.Rankings();
+        }
+
+        context.Request.Body = new UnreadStream();
+        IResult result = await controller.Rankings();
+
+        Assert.That(result, Is.InstanceOf<FileContentHttpResult>());
     }
 
     [Test]

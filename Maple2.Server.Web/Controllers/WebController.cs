@@ -70,15 +70,16 @@ public class WebController : ControllerBase {
     [HttpPost("irrq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Rankings() {
+        // Before the body is read: a refused request costs no copy of it.
+        if (!RankingLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
+            return Results.File(ZlibCompress(new ByteWriter()), "application/octet-stream");
+        }
         Stream bodyStream = Request.Body;
         var memoryStream = new MemoryStream();
         await bodyStream.CopyToAsync(memoryStream);
         memoryStream.Position = 0; // reset position to beginning of stream before returning
         if (memoryStream.Length == 0) {
             return Results.BadRequest("Request was empty");
-        }
-        if (!RankingLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
-            return Results.File(ZlibCompress(new ByteWriter()), "application/octet-stream");
         }
         GameRankingRequest? request = GameRankingRequest.TryRead(memoryStream.ToArray());
         if (request == null) {
