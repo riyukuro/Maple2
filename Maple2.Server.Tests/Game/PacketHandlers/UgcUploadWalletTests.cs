@@ -307,6 +307,27 @@ public class UgcUploadWalletTests {
         Assert.That(coupons.Select(item => item.Amount), Has.All.LessThanOrEqualTo(999));
     }
 
+    // A failed upload paid with one coupon of a stack of 5 stores the lowered stack (4) with the coupon given back
+    // (1). Before, only the coupon's row was stored and the stack's row still held 5: 6 coupons after a stop.
+    [Test]
+    public void Voucher_Stack_UploadFailed_StoresLoweredStackWithReturnedCoupon() {
+        Item stack = StoreCoupon(amount: 5);
+        GameSession session = Start(1, meret: 0, red: 0);
+        test.TakeSent();
+        UgcHandler handler = Handler(session);
+
+        handler.Handle(session, Upload(voucher: true));
+        Uploaded();
+        handler.Handle(session, UploadFailed());
+
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        int storedTotal = context.Item.AsNoTracking()
+            .Where(item => item.OwnerId == test.CharacterId && item.ItemId == Coupon)
+            .Select(item => item.Amount)
+            .Sum();
+        Assert.That(storedTotal, Is.EqualTo(5));
+    }
+
     private long StoredMeret() {
         using var context = new Maple2.Database.Context.Ms2Context(test.Options);
         return context.Account.AsNoTracking().Single(account => account.Id == test.AccountId).Currency.Meret;

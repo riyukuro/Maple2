@@ -148,7 +148,9 @@ public class UgcHandler : FieldPacketHandler {
             // The coupon taken comes back as it was: the same item, with its binding and expiry (its uid too when it
             // was a whole stack). Before, a new coupon was made (full expiry, unbound, a second row while the taken
             // one was not yet stored as gone). It comes back in a slot of its own, never merged into a stack (a stack
-            // at its slot max went over it); its row is stored now. A full bag mails it with the bag.
+            // at its slot max went over it). It is stored with the bag in one save: the stack it was taken from is
+            // stored lowered with it (the coupon's row alone kept the stored stack whole, one coupon more after a
+            // stop). A full bag mails it with the bag.
             // Before, the stack it was taken from was kept and the amount added back to it: a stack the player had
             // stored, sold or dropped in between came back whole, under the same item as the storage's.
             Item? coupon = fee.TakenVoucher;
@@ -157,7 +159,7 @@ public class UgcHandler : FieldPacketHandler {
                 return;
             }
             if (session.Item.Inventory.PutBack([(coupon, coupon.Amount)])) {
-                if (!session.TrySavePurchase(db => db.SaveItems(session.CharacterId, coupon))) {
+                if (!session.SavePurchase(save => session.Item.Inventory.Save(save))) {
                     Logger.Warning("Design coupon {ItemId} of {CharacterId} given back, its row left to the next save", fee.VoucherItemId, session.CharacterId);
                 }
             } else if (!session.Item.MailWithBag(coupon)) {
