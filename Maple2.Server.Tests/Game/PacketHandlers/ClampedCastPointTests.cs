@@ -138,6 +138,32 @@ public class ClampedCastPointTests : TriggerTestBase {
         });
     }
 
+    // A sync (Skill 2) with a vector that is not finite is dropped whole: the cast's motion stays where it was. Before,
+    // the motion was moved before the vectors were read. The client sends finite vectors only
+    // (StateSkill::SendChargeState, stateskill.cpp:1271-1296).
+    [Test]
+    public void ANonFiniteSync_LeavesTheMotion() {
+        SkillMetadata cast = Field.SkillMetadata.TryGet(SkillId, 1, out SkillMetadata? metadata) ? metadata! : throw new AssertionException("no skill");
+        QuestConditionWiringTests.SetSkills(test, cast with { Data = cast.Data with { Motions = [cast.Data.Motions[0], cast.Data.Motions[0]] } });
+        SkillRecord record = CastAt(test.Session.Player.Position);
+        Assert.That(record.MotionPoint, Is.EqualTo(0));
+        Handle(writer => {
+            writer.WriteByte(2);
+            writer.WriteLong(CastUid);
+            writer.WriteInt(SkillId);
+            writer.WriteShort(1);
+            writer.WriteByte(1);
+            writer.Write(new Vector3(float.NaN, 0, 0));
+            writer.Write(Vector3.UnitY);
+            writer.Write(Vector3.Zero);
+            writer.Write(Vector3.Zero);
+            writer.WriteBool(false);
+            writer.WriteBool(false);
+            writer.WriteInt(0);
+        });
+        Assert.That(record.MotionPoint, Is.EqualTo(0));
+    }
+
     // A cast at a position that is not finite passed every reach check (a NaN compares false); the client writes only
     // finite positions (stateskill.cpp:2110). It is not cast.
     [Test]

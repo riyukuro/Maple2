@@ -638,8 +638,6 @@ public class SkillHandler : FieldPacketHandler {
             Logger.Warning("Last motion already expired on skill {SkillUid}", skillUid);
         }
 
-        record.TrySetMotionPoint(motionPoint);
-
         var position = packet.Read<Vector3>();
         var direction = packet.Read<Vector3>(); // either velocity or direction
         var rotation = packet.Read<Vector3>();
@@ -651,6 +649,8 @@ public class SkillHandler : FieldPacketHandler {
         if (!SkillHitRules.Finite(position) || !SkillHitRules.Finite(direction) || !SkillHitRules.Finite(rotation) || !SkillHitRules.Finite(input)) {
             return;
         }
+        // Only a packet that passed: a dropped one leaves the cast's motion where it was.
+        record.TrySetMotionPoint(motionPoint);
 
         session.Field?.Broadcast(SkillPacket.Sync(record, position, direction, rotation, input, isCharge, isRelease, unk3), session);
 
