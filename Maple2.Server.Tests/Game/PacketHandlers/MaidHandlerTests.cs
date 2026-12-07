@@ -187,6 +187,23 @@ public class MaidHandlerTests {
         });
     }
 
+    // The dialog never sends a name that is empty or only spaces; such a save left the maid unnamed, so the profile
+    // stayed open and every send counted for maid_profile.
+    [TestCase("")]
+    [TestCase("  ")]
+    public void Profile_WithoutAName_IsRefused(string name) {
+        Login();
+
+        List<byte[]> sent = SendProfile(maidUid, name: name);
+        sent.AddRange(SendProfile(maidUid, name: name));
+
+        Assert.Multiple(() => {
+            Assert.That(sent.Select(TestGameSession.Op), Does.Not.Contain(SendOp.UserMaid));
+            Assert.That(test.TrophyCounter(TrophyId), Is.Null);
+            Assert.That(Stored().Profile.Like, Is.Empty);
+        });
+    }
+
     // The limits are the dialog's two input limits (12 and 16); every edited text is held to the larger.
     [TestCase(16, true)]
     [TestCase(17, false)]

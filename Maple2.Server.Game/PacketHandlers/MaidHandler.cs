@@ -76,7 +76,7 @@ public class MaidHandler : FieldPacketHandler {
             OwnerName = packet.ReadUnicodeString(),
             BelongTo = packet.ReadUnicodeString(),
         };
-        if (!MaidRules.ProfileTextsFit(profile, Constants.MaidNameLengthMax, Constants.MaidDescLengthMax)
+        if (!MaidRules.HasName(profile) || !MaidRules.ProfileTextsFit(profile, Constants.MaidNameLengthMax, Constants.MaidDescLengthMax)
                 || MaidRules.ProfileTexts(profile).Any(BanWordStorage.ContainsBannedWord)) {
             return;
         }

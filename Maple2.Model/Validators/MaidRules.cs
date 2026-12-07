@@ -190,6 +190,15 @@ public static class MaidRules {
         return max <= 0 || EditedTexts(profile).All(text => text.Length <= max);
     }
 
+    // The dialog's save checks the name with CBanTextChecker::CheckMaidProfileField (UIMaidDialog::FUN_1412d8e10,
+    // uimaiddialog.cpp:463; commonstringtable.cpp:789), whose limit refuses a text shorter than 1 once trimmed
+    // (ScanLimit, commonstringtable.cpp:693), so a name that is empty or only spaces is never sent. A profile is edited
+    // only while the maid has no name (CanEditProfile), so such a save kept the profile open and counted maid_profile
+    // on every send.
+    public static bool HasName(MaidProfile profile) {
+        return !string.IsNullOrWhiteSpace(profile.Name);
+    }
+
     // The dialog's 12 fields, in its order: name, title, birthday, constellation, height, weight, special detail,
     // like, hate, hobby, owner name, belong to.
     public static IEnumerable<string> EditedTexts(MaidProfile profile) {
