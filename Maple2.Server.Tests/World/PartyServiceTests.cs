@@ -278,6 +278,8 @@ public class PartyServiceTests {
         int partyId = Create();
         Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
         Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.Zero);
+        Assert.That(Invite(partyId, Leader, Third).Error, Is.Zero);
+        Assert.That(Respond(partyId, Third, PartyInviteResponse.Accept).Error, Is.Zero);
         channel.Searches.Clear();
 
         lookup.DungeonMatchStep(() => {
@@ -287,7 +289,7 @@ public class PartyServiceTests {
         });
 
         PartySearchRequest set = channel.Searches.First(request => request.Set != null);
-        Assert.That(set.ReceiverIds, Is.EquivalentTo(new[] { Leader, Guest }));
+        Assert.That(set.ReceiverIds, Is.EquivalentTo(new[] { Leader, Guest, Third }));
     }
 
     // An accept that found the party before it was disbanded is refused once its step runs; the invitee keeps their
