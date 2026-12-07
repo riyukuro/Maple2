@@ -617,6 +617,18 @@ public class PartyLookupTests {
         Assert.That(lookup.DungeonRecruits.Get(party.Party.Id), Is.Not.Null);
     }
 
+    // A helper recruit (RoomDungeon 15) is joined only through the helper link (Party 39), which checks the helper
+    // reward; the member link (Party 43) is not found, and the other way round.
+    [TestCase(DungeonRecruitKind.Helper, DungeonRecruitKind.Member)]
+    [TestCase(DungeonRecruitKind.Member, DungeonRecruitKind.Helper)]
+    public void AJoinThroughTheOtherKindsLinkIsNotFound(DungeonRecruitKind recruited, DungeonRecruitKind link) {
+        PartyManager party = Party(1);
+        lookup.StartDungeonRecruit(Leader(party), recruited, RecruitRoom, []);
+        Assert.That(lookup.JoinDungeonRecruit(Player(), party.Party.Id, RecruitRoom.Id, link), Is.EqualTo(PartyError.s_party_err_not_found));
+        Assert.That(party.Party.Members, Has.Count.EqualTo(1));
+        Assert.That(lookup.JoinDungeonRecruit(Player(), party.Party.Id, RecruitRoom.Id, recruited), Is.EqualTo(PartyError.none));
+    }
+
     [Test]
     public void AJoinerInAPartyIsRefused() {
         PartyManager party = Party(1);

@@ -314,7 +314,9 @@ public class PartyHandler : FieldPacketHandler {
     // checks (UIMessenger::FUN_141a16cc0 / FUN_141a172a0, uimessenger.cpp:2365-2392 / :2405-2427): not in a party,
     // the enter state of the room under 10 (else ShowEnterLimitMessage, the message FieldEntrance 2 shows), and for
     // the helper link only, the helper reward claimable (CanClaimHelperReward, else s_party_join_only_dungeon_expert,
-    // a text with no string code, so a refused helper gets no reply).
+    // a text with no string code, so a refused helper gets no reply). Each link joins only a recruit of its own kind
+    // (the helper notice shows only the helper link, the member notice only the member link, uimessenger.cpp:3018-3066),
+    // so the World is told which link was used.
     private void HandleJoinDungeonRecruit(GameSession session, IByteReader packet, bool helper) {
         int partyId = packet.ReadInt();
         int roomId = packet.ReadInt();
@@ -340,6 +342,7 @@ public class PartyHandler : FieldPacketHandler {
             JoinDungeonRecruit = new PartyRequest.Types.JoinDungeonRecruit {
                 PartyId = partyId,
                 RoomId = roomId,
+                Helper = helper,
             },
         });
         if (response == null) {

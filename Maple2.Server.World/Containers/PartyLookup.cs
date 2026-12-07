@@ -368,7 +368,9 @@ public class PartyLookup : IDisposable {
     }
 
     // Party 39/43 (r63): a player with no party joins through a notice's chat link, as an ordinary member.
-    public PartyError JoinDungeonRecruit(PlayerInfo joiner, int partyId, int roomId) => DungeonMatchStep(() => {
+    // A link of the other kind than the recruit (a member link to a helper recruit, which skips the helper reward
+    // check, or an old link after the party recruited anew) is not found.
+    public PartyError JoinDungeonRecruit(PlayerInfo joiner, int partyId, int roomId, DungeonRecruitKind kind = DungeonRecruitKind.Member) => DungeonMatchStep(() => {
         if (TryGetByCharacter(joiner.CharacterId, out _)) {
             return PartyError.s_party_err_already;
         }
@@ -376,7 +378,7 @@ public class PartyLookup : IDisposable {
             return PartyError.s_party_err_not_found;
         }
         DungeonRecruit? recruit = DungeonRecruits.Find(partyId, roomId);
-        if (recruit == null) {
+        if (recruit == null || recruit.Kind != kind) {
             return PartyError.s_party_err_not_found;
         }
         if (DungeonMatch.IsSearching(partyId) || DungeonMatch.IsMatching(partyId)) {

@@ -334,7 +334,8 @@ public partial class WorldService {
         if (!playerLookup.TryGet(requestorId, out PlayerInfo? joiner)) {
             return new PartyResponse { Error = (int) PartyError.s_party_err_not_found };
         }
-        PartyError error = partyLookup.JoinDungeonRecruit(joiner, join.PartyId, join.RoomId);
+        PartyError error = partyLookup.JoinDungeonRecruit(joiner, join.PartyId, join.RoomId,
+            join.Helper ? DungeonRecruitKind.Helper : DungeonRecruitKind.Member);
         if (error != PartyError.none) {
             return new PartyResponse { Error = (int) error };
         }

@@ -675,6 +675,8 @@ message PartyRequest {
   message JoinDungeonRecruit {
     int32 party_id = 1;
     int32 room_id = 2;
+    // Party 39 (the helper link) rather than Party 43 (the member link): the recruit must be of that kind.
+    bool helper = 3;
   }
   // The run of a party's room got its result (a clear or a fail; DungeonFieldManager.ChangeState): the party's room
   // flag is cleared when the party still has this room set, so it can make a room or search again.

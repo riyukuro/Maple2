@@ -343,6 +343,7 @@ public class PartyHandlerTests {
         PartyRequest.Types.JoinDungeonRecruit join = asked.Single().JoinDungeonRecruit;
         Assert.That(join.PartyId, Is.EqualTo(9));
         Assert.That(join.RoomId, Is.EqualTo(23050003));
+        Assert.That(join.Helper, Is.False);
     }
 
     [Test]
