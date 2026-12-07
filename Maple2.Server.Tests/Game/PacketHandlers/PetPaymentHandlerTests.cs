@@ -7,6 +7,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
@@ -25,15 +26,16 @@ public class PetPaymentHandlerTests {
         return metadata with { Property = metadata.Property with { Tag = tag } };
     }
 
-    private static ItemMetadata PetItem() {
-        ItemMetadata metadata = TestGameSession.Metadata(PetId, type: 11, slotMax: 1);
-        return metadata with { Property = metadata.Property with { PetId = PetId } };
+    private static ItemMetadata PetItem(int itemId = PetId, int petId = PetId) {
+        ItemMetadata metadata = TestGameSession.Metadata(itemId, type: 11, slotMax: 1);
+        return metadata with { Property = metadata.Property with { PetId = petId } };
     }
 
     // The events the next Login gives the server: the session takes them as it starts.
     private readonly List<(int Id, SaleRemake Sale, bool Over)> sales = [];
 
-    private GameSession Login(long meso, int fragments = 0, int stones = 5, int cells = 100, int pets = 1, (int Rate, bool Over)[]? events = null) {
+    private GameSession Login(long meso, int fragments = 0, int stones = 5, int cells = 100, int pets = 1, (int Rate, bool Over)[]? events = null,
+                              int itemId = PetId, int petId = PetId) {
         test = new TestGameSession();
         int eventId = 7100;
         foreach ((int rate, bool over) in events ?? []) {
@@ -44,11 +46,11 @@ public class PetPaymentHandlerTests {
             test.AddEvent(id, GameEventType.SaleRemake, sale, over ? DateTime.Now.AddDays(-9) : null, over ? DateTime.Now.AddDays(-2) : null);
         }
         sales.Clear();
-        test.RegisterPet(PetId);
+        test.RegisterPet(petId);
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { PetMaxLevel = 50 });
         test.SetTable(new PetEvolutionTable(new Dictionary<int, PetEvolutionTable.Entry> { [0] = new(0, [10, 10, 10, 10]) }));
         test.SetTable(new PetExpTable(Enumerable.Range(1, 50).ToDictionary(level => level, _ => new long[] { 1_000_000, 1_000_000, 1_000_000, 1_000_000 })));
-        long[] uids = Enumerable.Range(0, pets).Select(_ => test.Store(PetItem()).Uid).ToArray();
+        long[] uids = Enumerable.Range(0, pets).Select(_ => test.Store(PetItem(itemId, petId)).Uid).ToArray();
         if (fragments > 0) {
             test.Store(Tagged(40100001, ItemTag.CrystalPiece), fragments);
         }
@@ -453,6 +455,51 @@ public class PetPaymentHandlerTests {
         Evolve(session);
 
         Assert.That(session.Player.Value.Unlock.Pets[pet.Id], Is.EqualTo((short) (rarity + 1)));
+    }
+
+    // The album is keyed by the pet id, not the item id (the client's album reads CPetManager's counts by the pet
+    // data id, tabcontentspetcollect.cpp:208, 374-380); in the KR data 245 of 522 pet items have another pet id,
+    // e.g. item 61020001, pet 61000001. Before, the evolved grade went in under the item id, and mode 8 sent that.
+    [Test]
+    public void Evolve_PetIdNotItemId_RaisesThePetsAlbumEntry() {
+        GameSession session = Login(meso: 0, itemId: 61020001, petId: 61000001);
+        pet.Pet!.Level = 50;
+        pet.Pet.EvolvePoints = 10;
+        int rarity = pet.Rarity;
+        session.Player.Value.Unlock.Pets[61000001] = (short) rarity;
+
+        Evolve(session);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assume.That(pet.Rarity, Is.EqualTo(rarity + 1));
+        Assert.That(session.Player.Value.Unlock.Pets[61000001], Is.EqualTo((short) (rarity + 1)));
+        Assert.That(session.Player.Value.Unlock.Pets.ContainsKey(61020001), Is.False);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString),
+            Does.Contain(Convert.ToHexString(PetPacket.AddCollection(61000001, (short) (rarity + 1)).ToArray())));
+    }
+
+    // An evolved pet new to the album is a pet collected, as at its first summon (PetManager): pet_collect with the
+    // grade reached and pet_first_collect with the pet id. Before, the album took it with no count, and the pet's
+    // first summon then found it in the album and counted nothing.
+    [Test]
+    public void Evolve_PetNewToTheAlbum_CountsItCollected() {
+        GameSession session = Login(meso: 0, itemId: 61020001, petId: 61000001);
+        pet.Pet!.Level = 50;
+        pet.Pet.EvolvePoints = 10;
+        int rarity = pet.Rarity;
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [
+                new ConditionMetadata(ConditionType.pet_collect, 5, null, new ConditionMetadata.Parameters(Integers: [rarity + 1])),
+                new ConditionMetadata(ConditionType.pet_first_collect, 1, new ConditionMetadata.Parameters(Integers: [61000001]), null),
+            ],
+        });
+
+        Evolve(session);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assume.That(pet.Rarity, Is.EqualTo(rarity + 1));
+        Assert.That(session.Player.Value.Unlock.Pets[61000001], Is.EqualTo((short) (rarity + 1)));
+        Assert.That((quest.Conditions[0].Counter, quest.Conditions[1].Counter), Is.EqualTo((1, 1)));
     }
 
     // The pet window has no evolution tab with PetEvolution01 off and no compose tab with PetBattle off

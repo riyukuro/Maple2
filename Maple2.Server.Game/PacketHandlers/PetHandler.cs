@@ -520,11 +520,21 @@ public class PetHandler : FieldPacketHandler {
             session.ConditionUpdate(ConditionType.pet_evolution_by_rank, codeLong: nextRarity);
             // The pet album keeps each pet's best grade (as a summon adds it, PetManager); the evolved grade goes in
             // now and the album's entry is sent (mode 8, a quiet map write in CPetManager::OnPetCountUpdate).
-            // Before, the album took it only at the pet's next summon.
-            IDictionary<int, short> album = session.Player.Value.Unlock.Pets;
-            if (!album.TryGetValue(pet.Id, out short best) || best < nextRarity) {
-                album[pet.Id] = (short) nextRarity;
-                session.Send(PetPacket.AddCollection(pet.Id, (short) nextRarity));
+            // Before, the album took it only at the pet's next summon. The album is keyed by the pet id, as the
+            // summon keys it and the client's album reads it (tabcontentspetcollect.cpp:208, 374-380), not the item
+            // id; a pet new to the album counts as collected, as at its first summon.
+            int petId = pet.Metadata.Property.PetId;
+            if (petId > 0) {
+                IDictionary<int, short> album = session.Player.Value.Unlock.Pets;
+                bool firstCollect = !album.TryGetValue(petId, out short best);
+                if (firstCollect || best < nextRarity) {
+                    album[petId] = (short) nextRarity;
+                    session.Send(PetPacket.AddCollection(petId, (short) nextRarity));
+                }
+                if (firstCollect) {
+                    session.ConditionUpdate(ConditionType.pet_collect, targetLong: nextRarity);
+                    session.ConditionUpdate(ConditionType.pet_first_collect, codeLong: petId);
+                }
             }
             if (session.Pet?.Pet.Uid == pet.Uid) {
                 // The summoned pet's stats count in the owner's totals.
