@@ -211,6 +211,29 @@ public class ChannelPartyNoticeTests {
         }));
     }
 
+    // A voter who leaves is taken off the kick vote: an answer they gave no longer counts, and a vote left short of
+    // its yes votes ends with the rejected notice.
+    [Test]
+    public void RemoveMember_OfAVoter_TakesTheirAnswerOffTheKickVote() {
+        Party party = Join();
+        Notify(request => request.StartVoteKick = new PartyRequest.Types.StartVoteKick {
+            CharacterId = OtherId, TargetId = ThirdId, ReceiverIds = { OtherId, session.CharacterId, ThirdId + 3 }, VoteId = 3,
+        });
+        Notify(request => request.RemoveMember = new PartyRequest.Types.RemoveMember { CharacterId = OtherId });
+        Assert.That(party.Vote!.Voters, Does.Not.Contain(OtherId));
+        Assert.That(party.Vote.Approvals, Does.Not.Contain(OtherId));
+        Notify(request => request.VoteReply = new PartyRequest.Types.VoteReply { CharacterId = session.CharacterId, Reply = true, PartyId = PartyId });
+        test.TakeSent();
+
+        Notify(request => request.EndVote = new PartyRequest.Types.EndVote { PartyId = PartyId });
+
+        Assert.That(party.Vote, Is.Null);
+        Assert.That(Sent(), Is.EqualTo(new[] {
+            Hex(PartyPacket.PartyNotice(PartyMessage.s_party_vote_rejected_kick_user)),
+            Hex(PartyPacket.EndVote()),
+        }));
+    }
+
     [Test]
     public void RemoveMember_OfThePlayer_LeavesTheParty() {
         Join();

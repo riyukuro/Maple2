@@ -239,8 +239,16 @@ public class PartyManager : IDisposable {
         }
         EndListen(member);
 
-        if (Party.Vote != null && Party.Vote.TargetMember?.CharacterId == characterId) {
-            EndVote();
+        // A kick vote on the departing member ends; a departing voter is taken off the vote, so an answer of theirs
+        // no longer counts when the vote ends (World's DropFromVote does the same).
+        if (Party.Vote != null) {
+            if (Party.Vote.TargetMember?.CharacterId == characterId) {
+                EndVote();
+            } else {
+                Party.Vote.Voters.Remove(characterId);
+                Party.Vote.Approvals.Remove(characterId);
+                Party.Vote.Disapprovals.Remove(characterId);
+            }
         }
 
         session.Send(isKick ? PartyPacket.Kicked(member.CharacterId) : PartyPacket.Leave(member.CharacterId, isSelf));
