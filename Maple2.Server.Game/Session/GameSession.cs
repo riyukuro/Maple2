@@ -81,6 +81,21 @@ public sealed partial class GameSession : Core.Network.Session {
         RecvOp.ServerEnter,
     };
     public override IReadOnlySet<RecvOp> OpsHandledElsewhere => LoginServerOps;
+    // The ops the client sends a game server before its login (ResponseKey) has made the player: the version answer
+    // (CNetworkService::OnRequestVersion, networkservice.cpp:845), the key or the reconnect request
+    // (CNetworkService::OnRequestKey, :860-865), and the heartbeat and time syncs. Every other op comes from
+    // CSceneStateGame::OnServerEnter (scenestategame.cpp:2068) on, after EnterServer. Before, any op of a socket that
+    // never logged in ran on its receive thread (a field handler with no field ran there too): database and World
+    // queries with no account, and handlers that read the missing player.
+    public static readonly IReadOnlySet<RecvOp> PreLoginOps = new HashSet<RecvOp> {
+        RecvOp.ResponseVersion,
+        RecvOp.ResponseKey,
+        RecvOp.Reconnect,
+        RecvOp.ResponseHeartbeat,
+        RecvOp.ResponseClientTickSync,
+        RecvOp.RequestTimeSync,
+    };
+    public override bool AcceptsPacket(RecvOp op) => (AccountId != 0 && Player is not null) || PreLoginOps.Contains(op);
     private volatile bool packetsClosed;
     // How long a closing session waits for its field's running packet batch to end (ClosePackets).
     internal static TimeSpan PacketBatchWait { get; set; } = TimeSpan.FromSeconds(10); // tests shorten it

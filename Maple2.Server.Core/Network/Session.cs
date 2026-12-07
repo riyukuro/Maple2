@@ -198,6 +198,9 @@ public abstract class Session : IDisposable {
     // Ops the client also sends to this server that only the other server handles (the login server's for a game
     // session): PacketRouter drops them without the unhandled-op line or count.
     public virtual IReadOnlySet<RecvOp> OpsHandledElsewhere => NoOps;
+
+    // False for an op the session takes no packet of yet (PacketRouter drops it): a game session before its login.
+    public virtual bool AcceptsPacket(RecvOp op) => true;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();
 
     // Held by PacketRouter around each handler it runs on the receive thread. A game session's move save takes it to

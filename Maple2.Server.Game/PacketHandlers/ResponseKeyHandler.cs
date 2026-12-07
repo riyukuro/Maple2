@@ -2,6 +2,7 @@
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
 using Maple2.Database.Storage;
@@ -13,7 +14,7 @@ using static Maple2.Model.Error.MigrationError;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
-public class ResponseKeyHandler : FieldPacketHandler {
+public class ResponseKeyHandler : PacketHandler<GameSession> {
     public override RecvOp OpCode => RecvOp.ResponseKey;
 
     #region Autofac Autowired
@@ -23,6 +24,13 @@ public class ResponseKeyHandler : FieldPacketHandler {
     #endregion
 
     public override void Handle(GameSession session, IByteReader packet) {
+        // The client sends the key once per game server socket (CNetworkService::OnRequestKey, networkservice.cpp:865,
+        // on the server's one RequestKey): a second one on a socket that is in game is cut.
+        if (session.AccountId != 0) {
+            Logger.Warning("ResponseKey on a socket that holds account {AccountId}: cut", session.AccountId);
+            session.Disconnect();
+            return;
+        }
         long accountId = packet.ReadLong();
         ulong token = packet.Read<ulong>();
         var machineId = packet.Read<Guid>();

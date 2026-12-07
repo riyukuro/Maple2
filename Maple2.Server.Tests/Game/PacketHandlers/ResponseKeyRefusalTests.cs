@@ -33,6 +33,8 @@ public class ResponseKeyRefusalTests {
         gameServer.GetField("mutex", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new object());
         gameServer.GetField("connectingSessions", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new HashSet<GameSession>());
         gameServer.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new System.Collections.Concurrent.ConcurrentDictionary<long, GameSession>());
+        // The key comes on a new socket, which holds no account yet (a second key on a logged-in one is cut).
+        typeof(Maple2.Server.Core.Network.Session).GetProperty(nameof(Maple2.Server.Core.Network.Session.AccountId), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, 0L);
     }
 
     [TearDown]

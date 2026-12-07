@@ -21,8 +21,10 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
             return false;
         }
 
+        // No field: the session has not entered one (a game session gets its field in EnterServer and keeps one
+        // after). The packet is dropped; before, it ran on the receive thread with no field.
         if (session.Field is null) {
-            return false;
+            return true;
         }
 
         byte[] bufferCopy = ArrayPool<byte>.Shared.Rent(packet.Length);
@@ -50,7 +52,10 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
     protected bool QueueAndWait(GameSession session, IByteReader reader) {
         var awaited = new AwaitedPacket(this);
         FieldManager? field = session.Field;
-        if (field == null || !Queue(awaited, session, reader)) {
+        if (field == null) {
+            return true;
+        }
+        if (!Queue(awaited, session, reader)) {
             return false;
         }
         long end = Environment.TickCount64 + (long) MoveWait.TotalMilliseconds;

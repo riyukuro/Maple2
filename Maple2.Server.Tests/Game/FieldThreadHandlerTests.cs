@@ -142,16 +142,16 @@ public class FieldThreadHandlerTests {
         Assert.That(handler.Moved.IsSet, Is.False);
     }
 
-    // Without a field (between fields) the packet is handled on the receive thread, as before.
+    // Without a field (a session that never entered one) the packet is dropped, not handled on the receive thread.
     [Test]
-    public void NoField_HandledInline() {
+    public void NoField_Dropped() {
         var test = new TestGameSession();
         GameSession session = test.Start();
         session.Field = null;
 
         FieldPacketHandler[] all = [.. Plain(), .. Moving(test)];
         foreach (FieldPacketHandler handler in all) {
-            Assert.That(handler.TryHandleDeferred(session, Unknown()), Is.False, handler.GetType().Name);
+            Assert.That(handler.TryHandleDeferred(session, Unknown()), Is.True, handler.GetType().Name);
         }
     }
 }

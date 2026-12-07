@@ -29,6 +29,14 @@ public class PacketRouter<T> where T : Session {
         if (sender is not T session) return;
         // A session that handles no more packets (a game session after its move's save, GameSession.DropsPackets).
         if (session.DropsPackets) return;
+        // An op the session does not take yet (a game session before its login, GameSession.AcceptsPacket): dropped,
+        // one line per op per session.
+        if (!session.AcceptsPacket(op)) {
+            if (session.UnhandledOps.ShouldLog(op)) {
+                logger.Warning("Dropped op {OpCode} before the session's login ({Session})", $"0x{(ushort) op:X4}", session);
+            }
+            return;
+        }
 
         // Let another system schedule when to call Handle
         if (handler?.TryHandleDeferred(session, reader) ?? false) {
