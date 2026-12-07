@@ -1429,8 +1429,18 @@ public partial class FieldManager : IField {
         }
     }
 
+    // Set by the first Dispose: a second one (a room timer and the factory's dispose loop at once) returns.
+    private int disposing;
+
     public void Dispose() {
-        if (Disposed) {
+        // Dispose waits for the field's thread to end, so the thread itself cannot run it: a room timer or a dungeon
+        // lobby whose time ran out (RoomTimer.Update, DungeonFieldManager.UpdateRoomTimer) closes the field from its
+        // update. Joined there, the thread waited for itself and the field never closed. It goes to the pool instead.
+        if (OnFieldThread) {
+            Task.Run(Dispose);
+            return;
+        }
+        if (Disposed || Interlocked.Exchange(ref disposing, 1) != 0) {
             return;
         }
         // An arena match whose field goes before its zone ended: the World lets its characters go.
@@ -1447,8 +1457,9 @@ public partial class FieldManager : IField {
         } catch (Exception e) {
             logger.Error(e, "Failed to cancel FieldManager thread, cancel.Cancel() threw an exception. Disposed: {Disposed}", Disposed);
         }
-        cancel.Dispose();
+        // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
+        cancel.Dispose();
         Navigation.Dispose();
 
         Disposed = true;
