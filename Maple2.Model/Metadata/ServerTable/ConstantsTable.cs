@@ -468,8 +468,8 @@ public record ConstantsTable(
     string RecallPartyPortalNif = "",
     string RecallWeddingPortalNif = "",
     int PartyRecallMerat = 30, // the client's own default (constants.xml has 30 for KR and NA, 150 for CN)
-    int RecallPortalKeepTime = 0,
-    int RecallPartyPortalKeepTime = 0,
+    int RecallPortalKeepTime = 60, // Server.m2d table/Server/constants.xml (60s)
+    int RecallPartyPortalKeepTime = 180, // Server.m2d table/Server/constants.xml (180s)
     float CashCallMedicLeaveDelay = 0f,
     int characterSlotBaseCount = 0,
     int characterSlotMaxExtraCount = 0,

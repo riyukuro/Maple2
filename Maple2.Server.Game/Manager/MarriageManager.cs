@@ -523,8 +523,10 @@ public sealed class MarriageManager {
     // The wedding recall works while the wedding is in progress.
     public static bool CanRecall(MaritalStatus status) => InProgress(status);
 
-    // How long the partner's recall notice stays open. The server pack has no keep-time row for it.
-    private const long RecallKeepSeconds = 300;
+    // Fallback when ConstantsTable.RecallPortalKeepTime is missing or 0 (Server.m2d sets 60s).
+    public const int DefaultRecallKeepSeconds = 60;
+
+    public static long RecallKeepSeconds(int configured) => configured > 0 ? configured : DefaultRecallKeepSeconds;
 
     /// <summary>
     /// The wedding recall scroll (RecallWedding): offers the recall to the partner, who must be online
@@ -539,6 +541,7 @@ public sealed class MarriageManager {
             return false;
         }
 
+        long keepSeconds = RecallKeepSeconds(session.ServerTableMetadata.ConstantsTable.RecallPortalKeepTime);
         try {
             MarriageResponse response = session.World.Marriage(new MarriageRequest {
                 ReceiverId = partnerId,
@@ -546,7 +549,7 @@ public sealed class MarriageManager {
                     CallerId = session.CharacterId,
                     Name = session.PlayerName,
                     MapId = session.Field.MapId,
-                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + RecallKeepSeconds,
+                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + keepSeconds,
                 },
             });
             return response.Error == 0;

@@ -19,5 +19,7 @@ public class ConstantsTableDefaultsTests {
         Assert.That(constants.WeddingProposeItemID, Is.EqualTo(11600482));
         Assert.That(constants.PetNameLengthMin, Is.EqualTo(2));
         Assert.That(constants.PetNameLengthMax, Is.EqualTo(12));
+        Assert.That(constants.RecallPortalKeepTime, Is.EqualTo(60));
+        Assert.That(constants.RecallPartyPortalKeepTime, Is.EqualTo(180));
     }
 }

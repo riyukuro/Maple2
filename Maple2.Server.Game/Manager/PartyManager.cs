@@ -41,8 +41,10 @@ public class PartyManager : IDisposable {
         }
     }
 
-    // How long a recall offer stays open. The server pack has no RecallPartyPortalKeepTime row; this is a guess.
-    private const int RecallKeepSeconds = 300;
+    // Fallback when ConstantsTable.RecallPartyPortalKeepTime is missing or 0 (Server.m2d sets 180s).
+    public const int DefaultRecallKeepSeconds = 180;
+
+    public static int RecallKeepSeconds(int configured) => configured > 0 ? configured : DefaultRecallKeepSeconds;
 
     /// <summary>
     /// The members a party recall calls, as the client counts them before it offers one
@@ -83,13 +85,14 @@ public class PartyManager : IDisposable {
             return false;
         }
 
+        int keepSeconds = RecallKeepSeconds(session.ServerTableMetadata.ConstantsTable.RecallPartyPortalKeepTime);
         try {
             PartyResponse response = world.Party(new PartyRequest {
                 RequestorId = session.CharacterId,
                 Recall = new PartyRequest.Types.Recall {
                     PartyId = Party.Id,
                     MapId = session.Field.MapId,
-                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + RecallKeepSeconds,
+                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + keepSeconds,
                 },
             });
             return response.Error == (int) PartyError.none;

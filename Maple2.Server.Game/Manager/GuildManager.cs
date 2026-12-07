@@ -540,8 +540,10 @@ public class GuildManager : IDisposable {
         }
     }
 
-    // How long a guild recall offer stays open; as for the party recall, the server pack has no keep-time row for it.
-    private const int RecallKeepSeconds = 300;
+    // Fallback when ConstantsTable.RecallPortalKeepTime is missing or 0 (Server.m2d sets 60s).
+    public const int DefaultRecallKeepSeconds = 60;
+
+    public static int RecallKeepSeconds(int configured) => configured > 0 ? configured : DefaultRecallKeepSeconds;
 
     /// <summary>
     /// The members a guild recall scroll calls, as the client counts them before it casts the recall
@@ -565,13 +567,14 @@ public class GuildManager : IDisposable {
             return false;
         }
 
+        int keepSeconds = RecallKeepSeconds(session.ServerTableMetadata.ConstantsTable.RecallPortalKeepTime);
         try {
             GuildResponse response = session.World.Guild(new GuildRequest {
                 RequestorId = session.CharacterId,
                 Recall = new GuildRequest.Types.Recall {
                     GuildId = Guild.Id,
                     MapId = session.Field.MapId,
-                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + RecallKeepSeconds,
+                    EndTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + keepSeconds,
                 },
             });
             return response.Error == (int) GuildError.none;
