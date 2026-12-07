@@ -62,7 +62,11 @@ public class TaskState {
         }
 
         taskQueue.Dequeue();
-
+        // A task that ended while it waited under this one (cancelled from outside) is still in the queue: the next one to
+        // start is the first live task under it.
+        while (taskQueue.TryPeek(out currentTask, out _) && currentTask.IsDone) {
+            taskQueue.Dequeue();
+        }
         if (!taskQueue.TryPeek(out currentTask, out _)) {
             return;
         }
@@ -79,7 +83,7 @@ public class TaskState {
             pendingTask = null;
 
             NpcTask? task;
-            while (taskQueue.TryPeek(out task, out _) && task.Status == NpcTaskStatus.Cancelled) {
+            while (taskQueue.TryPeek(out task, out _) && task.IsDone) {
                 taskQueue.Dequeue();
             }
 
