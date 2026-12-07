@@ -372,10 +372,23 @@ public class FieldNpc : Actor<Npc> {
     }
 
     // An idle standby of the routines, standing for one loop of the sequence from the update it is rolled on.
-    private NpcTask Stand(long tickCount, string sequence = "") {
+    protected NpcTask Stand(long tickCount, string sequence = "") {
         idleStandSequence = sequence;
         idleTaskLimitTick = tickCount + StandLimitMs(sequence);
         return MovementState.TryStandby(null, true, sequence);
+    }
+
+    protected string? RollRoutine() => defaultRoutines.Count == 0 ? null : defaultRoutines.Get();
+
+    protected void InterruptIdleTask() {
+        idleTask?.Cancel();
+        idleTask = null;
+        idleTaskLimitTick = 0;
+    }
+
+    protected void StandIdle(long tickCount) {
+        InterruptIdleTask();
+        idleTask = Stand(tickCount);
     }
 
     private long StandLimitMs(string sequence) {

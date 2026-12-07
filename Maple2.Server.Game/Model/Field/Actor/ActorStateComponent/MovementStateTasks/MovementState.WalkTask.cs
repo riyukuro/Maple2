@@ -185,6 +185,8 @@ public partial class MovementState {
         public float Distance { get; init; }
         public string Sequence { get; init; } = string.Empty;
         public float Speed { get; init; }
+        // The speed Speed multiplies; 0 takes the npc's walk or run speed for the sequence.
+        public float BaseSpeed { get; init; }
         public override bool CancelOnInterrupt => Priority == NpcTaskPriority.IdleAction;
 
         public NpcMoveTargetDistanceTask(TaskState taskState, NpcTaskPriority priority, MovementState movement, IActor target) : base(taskState, priority) {
@@ -193,7 +195,7 @@ public partial class MovementState {
         }
 
         protected override void TaskResumed() {
-            movement.MoveTargetDistance(this, Target, Distance, Sequence, Speed);
+            movement.MoveTargetDistance(this, Target, Distance, Sequence, Speed, BaseSpeed);
         }
 
         protected override void TaskPaused() {
@@ -207,7 +209,7 @@ public partial class MovementState {
         }
     }
 
-    private void MoveTargetDistance(NpcTask task, IActor target, float distance, string sequence, float speed) {
+    private void MoveTargetDistance(NpcTask task, IActor target, float distance, string sequence, float speed, float baseOverride = 0) {
         if (!CanTransitionToState(ActorState.Walk)) {
             task.Cancel();
 
@@ -252,6 +254,6 @@ public partial class MovementState {
         walkTask = task;
 
         UpdateMoveSpeed(speed);
-        StartWalking(sequence, task);
+        StartWalking(sequence, task, baseOverride);
     }
 }

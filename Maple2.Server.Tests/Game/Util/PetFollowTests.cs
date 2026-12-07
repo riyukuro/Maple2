@@ -148,4 +148,49 @@ public class PetFollowTests {
             Assert.That(writer.Length, Is.EqualTo(2 + 1 + 4 + 8));
         });
     }
+
+    // On the original server KMS2/GMS2 summoned pets run-follow at 525 u/s (350 * 1.5), scale with owner movement
+    // buffs and fast mounts, and run at 787.5 u/s (525 * 1.5) for loot pickup.
+    [Test]
+    public void CatchUpAndPickSpeed_MatchOriginalServerBaseline() {
+        Assert.Multiple(() => {
+            Assert.That(PetFollow.CatchUpSpeed(100, 0, 150), Is.EqualTo(525f).Within(0.01f));
+            Assert.That(PetFollow.CatchUpSpeed(114, 0, 150), Is.EqualTo(598.5f).Within(0.01f));
+            Assert.That(PetFollow.CatchUpSpeed(50, 0, 150), Is.EqualTo(525f).Within(0.01f), "slowed owner does not drop pet below 525 u/s");
+            Assert.That(PetFollow.CatchUpSpeed(100, 500, 150), Is.EqualTo(525f).Within(0.01f), "standard mount keeps 525 u/s");
+            Assert.That(PetFollow.CatchUpSpeed(100, 700, 150), Is.EqualTo(700f).Within(0.01f), "fast mount raises catch-up to mount speed");
+            Assert.That(PetFollow.CatchUpSpeed(100, 0, 100), Is.EqualTo(525f).Within(0.01f), "low pet msp keeps original server baseline");
+            Assert.That(PetFollow.PickSpeed(100, 0, 150), Is.EqualTo(787.5f).Within(0.01f));
+        });
+    }
+
+    [Test]
+    public void OwnerRideSpeed_ScalesRunAndRunXWithBonuses() {
+        var fastMount = new RideMetadataSpeed(1f, 5.25f, 7.0f, 1f);
+        Assert.Multiple(() => {
+            Assert.That(PetFollow.OwnerRideSpeed(null, 100, 0, 0), Is.EqualTo(0f));
+            Assert.That(PetFollow.OwnerRideSpeed(fastMount, 100, 0, 0), Is.EqualTo(700f).Within(0.01f));
+            Assert.That(PetFollow.OwnerRideSpeed(fastMount, 100, 0.1, 0.1), Is.EqualTo(770f).Within(0.01f));
+        });
+    }
+
+    [Test]
+    public void StopDistanceAndStrollRadius_StayInsideTraceDistance() {
+        var row200 = new PetMetadataDistance(1200, 200, 0);
+        var row300 = new PetMetadataDistance(3000, 300, 5000);
+        Assert.Multiple(() => {
+            Assert.That(PetFollow.StopDistanceFor(row300), Is.EqualTo(150f));
+            Assert.That(PetFollow.StopDistanceFor(row200), Is.EqualTo(100f));
+            Assert.That(PetFollow.StrollRadius(150, row300), Is.EqualTo(150f));
+            Assert.That(PetFollow.StrollRadius(150, row200), Is.EqualTo(150f));
+            Assert.That(PetFollow.StrollRadius(400, row200), Is.EqualTo(150f));
+        });
+
+        var rng = new Random(12345);
+        for (int i = 0; i < 100; i++) {
+            Vector3 p = PetFollow.StrollPoint(Owner, 150f, rng);
+            Assert.That(Vector2.Distance(new Vector2(p.X, p.Y), new Vector2(Owner.X, Owner.Y)), Is.LessThanOrEqualTo(150.01f));
+            Assert.That(p.Z, Is.EqualTo(Owner.Z));
+        }
+    }
 }

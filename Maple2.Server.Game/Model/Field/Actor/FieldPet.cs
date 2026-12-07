@@ -235,6 +235,45 @@ public sealed class FieldPet : FieldNpc {
         if (pickDropId != 0 && (BattleState.InBattle || IsDead || OwnerDown || !Field.TryGetItem(pickDropId, out _))) {
             EndPick(tried: false);
         }
+        // Keep summoned pet follow responsive: warp immediately if the owner teleports/drops past warpDistance,
+        // interrupt idle/stroll as soon as the owner moves past traceDistance, and keep run speed synced with mounts/buffs.
+        if (owner != null && owner.Field == Field && !BattleState.InBattle && !IsDead && !OwnerDown && !AiOff
+            && MovementState.State is not (ActorState.Spawn or ActorState.Regen or ActorState.Stun or ActorState.Hit or ActorState.SummonRevive)) {
+            PetFollow.Action action = PetFollow.Decide(Position, owner.Position, Metadata.Distance, out Vector3 warpTarget);
+            if (action == PetFollow.Action.Warp) {
+                if (pickDropId != 0) {
+                    EndPick(tried: false);
+                }
+                if (followWalk is { IsDone: false }) {
+                    followWalk.Cancel();
+                }
+                followWalk = null;
+                if (strollWalk is { IsDone: false }) {
+                    strollWalk.Cancel();
+                }
+                strollWalk = null;
+                WarpTo(warpTarget);
+                StandIdle(tickCount);
+            } else if (action == PetFollow.Action.Walk) {
+                bool coolingDown = tickCount < warpCooldownUntil
+                    && Vector2.DistanceSquared(new Vector2(owner.Position.X, owner.Position.Y), new Vector2(lastWarpOwnerPos.X, lastWarpOwnerPos.Y)) < 50f * 50f;
+                if (pickDropId == 0 && followWalk is null && !coolingDown) {
+                    if (strollWalk is { IsDone: false }) {
+                        MovementState.HoldStop();
+                        strollWalk.Cancel();
+                    }
+                    strollWalk = null;
+                    InterruptIdleTask();
+                } else if (followWalk is { IsDone: false }) {
+                    MovementState.UpdateWalkBaseSpeed(FollowRunSpeed());
+                }
+            }
+        } else if (owner != null && (BattleState.InBattle || IsDead || OwnerDown
+            || MovementState.State is ActorState.Stun or ActorState.Hit or ActorState.SummonRevive)) {
+            // Battle/stun/hit/revive cancels idle tasks externally; clear followWalk so it is not mistaken for an unreachable path.
+            followWalk = null;
+            strollWalk = null;
+        }
         base.Update(tickCount);
     }
 
@@ -291,7 +330,11 @@ public sealed class FieldPet : FieldNpc {
         damage.Targets.TryAdd(ObjectId, targetRecord);
     }
 
+    private const long WarpRetryCooldownMs = 1000;
+    private long warpCooldownUntil;
+    private Vector3 lastWarpOwnerPos;
     private NpcTask? followWalk;
+    private NpcTask? strollWalk;
 
     // The drop the pet picks (PetPickRules): its object id (0 for none), the walk to it, and until when the pet stands
     // on it (0 while it walks). Drops it could not get to, or the client did not pick, are not tried again.
@@ -373,13 +416,14 @@ public sealed class FieldPet : FieldNpc {
         }
 
         followWalk = null;
+        strollWalk = null;
         pickDropId = best.ObjectId;
         SendControl = true;
         if (bestSquared <= DropReach * DropReach) {
             pickHoldUntil = now + PetPickRules.HoldMs;
             return MovementState.TryStandby(null, true);
         }
-        pickWalk = MovementState.TryMoveTo(best.Position, false);
+        pickWalk = MovementState.TryMoveTo(best.Position, false, FollowRunSequence(), speed: 1f, baseSpeed: FollowPickSpeed());
         return pickWalk;
     }
 
@@ -389,9 +433,77 @@ public sealed class FieldPet : FieldNpc {
 
     private float FlatDistance(Vector3 position) => Vector2.Distance(new Vector2(position.X, position.Y), new Vector2(Position.X, Position.Y));
 
+    private string FollowRunSequence() =>
+        Value.Animations.ContainsKey("Run_A") ? "Run_A" : WalkSequence?.Name ?? "Run_A";
+
+    private float FollowRunSpeed() {
+        float ownerMsp = owner?.Stats?.Values[BasicAttribute.MovementSpeed].Current ?? 100f;
+        float petMsp = Stats.Values[BasicAttribute.MovementSpeed].Current;
+        Ride? ride = owner?.Session?.Ride?.Ride;
+        float rideSpeed = ride == null || owner?.Stats == null ? 0f : PetFollow.OwnerRideSpeed(
+            ride.Metadata.Speed,
+            ownerMsp,
+            owner.Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(),
+            owner.Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier());
+        return PetFollow.CatchUpSpeed(ownerMsp, rideSpeed, petMsp);
+    }
+
+    private float FollowPickSpeed() => FollowRunSpeed() * PetFollow.PickSpeedMultiplier;
+
+    private bool TryPickStrollTarget(out Vector3 target) {
+        target = Position;
+        if (owner == null || Navigation == null || Field.Navigation == null) {
+            return false;
+        }
+        float radius = PetFollow.StrollRadius(Value.Metadata.Action.MoveArea, Metadata.Distance);
+        if (radius < PetFollow.MinStrollDistance) {
+            return false;
+        }
+        float radiusSq = radius * radius;
+        float minSq = PetFollow.MinStrollDistance * PetFollow.MinStrollDistance;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            Vector3 candidate = PetFollow.StrollPoint(owner.Position, radius, Random.Shared);
+            if (!Field.FindNearestPoly(candidate, out long polyRef, out DotRecast.Core.Numerics.RcVec3f snapped) || polyRef == 0) {
+                continue;
+            }
+            Vector3 point = Field.Navigation.NpcPosition(snapped);
+            if (Vector2.DistanceSquared(new Vector2(point.X, point.Y), new Vector2(owner.Position.X, owner.Position.Y)) > radiusSq) {
+                continue;
+            }
+            if (Vector2.DistanceSquared(new Vector2(point.X, point.Y), new Vector2(Position.X, Position.Y)) < minSq) {
+                continue;
+            }
+            if (Reaches(point) == false) {
+                continue;
+            }
+            target = point;
+            return true;
+        }
+        return false;
+    }
+
+    private NpcTask NextNearOwnerTask() {
+        string? routine = RollRoutine();
+        if (routine is null || !Value.Animations.TryGetValue(routine, out AnimationSequenceMetadata? sequence)) {
+            return Stand(Field.FieldTick);
+        }
+        if (routine.Contains("Idle_")) {
+            return Stand(Field.FieldTick, sequence.Name);
+        }
+        if (routine.Contains("Bore_")) {
+            return MovementState.TryEmote(sequence.Name, true);
+        }
+        if (routine.StartsWith("Walk_") && WalkSequence != null && TryPickStrollTarget(out Vector3 strollTarget)) {
+            strollWalk = MovementState.TryMoveTo(strollTarget, false, WalkSequence.Name);
+            return strollWalk;
+        }
+        return Stand(Field.FieldTick);
+    }
+
     /// <summary>
-    /// The next idle task of a summoned pet: pick a drop its loot flags take (PetPickRules), stay, run to the owner, or
-    /// (far away, e.g. after a GM coordinate move) appear next to the owner. See <see cref="PetFollow"/>.
+    /// The next idle task of a summoned pet: pick a drop its loot flags take (PetPickRules), stroll/idle near a still
+    /// owner, run continuously after a moving owner, or (far away, e.g. after a GM coordinate move) appear next to the
+    /// owner. See <see cref="PetFollow"/>.
     /// </summary>
     public NpcTask? NextFollowTask() {
         if (owner == null || owner.Field != Field) {
@@ -409,26 +521,40 @@ public sealed class FieldPet : FieldNpc {
         switch (follow) {
             case PetFollow.Action.Warp:
                 followWalk = null;
+                strollWalk = null;
                 WarpTo(target);
-                return MovementState.TryStandby(null, true);
+                return Stand(Field.FieldTick);
             case PetFollow.Action.Walk:
+                strollWalk = null;
                 if (followWalk is { Status: NpcTaskStatus.Cancelled }) {
                     // The last walk found no path (another floor, off the navmesh): put the pet with its owner.
                     followWalk = null;
                     WarpTo(owner.Position);
-                    return MovementState.TryStandby(null, true);
+                    return Stand(Field.FieldTick);
                 }
-                followWalk = MovementState.TryMoveTo(target, false);
+                float stopDistance = PetFollow.StopDistanceFor(Metadata.Distance);
+                followWalk = MovementState.TryMoveTargetDistance(owner, stopDistance, isBattle: false,
+                    sequence: FollowRunSequence(), speed: 1f, baseSpeed: FollowRunSpeed());
                 return followWalk;
             default:
+                bool finishedMove = followWalk is { IsDone: true } || strollWalk is { IsDone: true };
                 followWalk = null;
-                return MovementState.TryStandby(null, true);
+                strollWalk = null;
+                if (finishedMove) {
+                    return Stand(Field.FieldTick);
+                }
+                return NextNearOwnerTask();
         }
     }
 
     private void WarpTo(Vector3 position) {
         if (Navigation == null || !Navigation.UpdatePosition(position)) {
             Position = Field.NpcStand(position);
+        }
+        MovementState.ReleaseStopHold();
+        warpCooldownUntil = Field.FieldTick + WarpRetryCooldownMs;
+        if (owner != null) {
+            lastWarpOwnerPos = owner.Position;
         }
         SendControl = true;
         // KMS2 sends the owner ResponsePet 2 with the warp; the client plays the pet summon sound.

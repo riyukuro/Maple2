@@ -97,7 +97,7 @@ public partial class MovementState {
         };
     }
 
-    public NpcTask TryMoveTargetDistance(IActor target, float distance, bool isBattle, string sequence = "", float speed = 0) {
+    public NpcTask TryMoveTargetDistance(IActor target, float distance, bool isBattle, string sequence = "", float speed = 0, float baseSpeed = 0) {
         walkTask?.Cancel();
 
         NpcTaskPriority priority = isBattle ? NpcTaskPriority.BattleWalk : NpcTaskPriority.IdleAction;
@@ -106,7 +106,15 @@ public partial class MovementState {
             Distance = distance,
             Sequence = sequence,
             Speed = speed,
+            BaseSpeed = baseSpeed,
         };
+    }
+
+    // Updates the base speed of an active walk (e.g. a summoned pet whose owner mounts or gains a speed buff mid-follow).
+    public void UpdateWalkBaseSpeed(float baseOverride) {
+        if (State == ActorState.Walk && baseOverride > 0 && float.IsFinite(baseOverride)) {
+            baseSpeed = baseOverride;
+        }
     }
 
     public NpcTask TryStandby(IActor? target, bool isIdle, string sequence = "", Vector3 facePos = default) {
@@ -461,6 +469,12 @@ public partial class MovementState {
         }
         stopHoldTaken = true;
         stopHeldUntil = actor.Field.FieldTick + NpcControlCadence.BattleIntervalMs;
+    }
+
+    // Releases a held stop so an immediate state change (such as a pet warp) broadcasts NpcControl on the same tick.
+    public void ReleaseStopHold() {
+        stopHeldUntil = 0;
+        stopHoldTaken = false;
     }
 
     // True while the stop of a cut chase is held: the npc stands (idle, or the next walk set but not yet moved: its
