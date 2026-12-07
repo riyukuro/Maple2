@@ -63,6 +63,11 @@ public class WorldChampionHandler : FieldPacketHandler {
     }
 
     private static void HandleMove(GameSession session) {
+        // The move revives (PrepareField): a dead player's would skip the revival's price. The dialog's move
+        // (UIWorldChampionRewardDialog::FUN_140fec310, uiworldchampionrewarddialog.cpp:371-387) tests only the field.
+        if (session.Field == null || session.Player.IsDead) {
+            return;
+        }
         WorldChampionTable.Season? season = WorldChampionRules.On(session.ServerTableMetadata.FeatureTable)
             ? WorldChampionRules.Current(session.ServerTableMetadata.WorldChampionTable, DateTime.Now) : null;
         if (season == null) {

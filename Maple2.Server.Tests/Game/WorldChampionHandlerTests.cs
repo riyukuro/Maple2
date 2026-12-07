@@ -98,6 +98,17 @@ public class WorldChampionHandlerTests {
         Assert.That(Send(WorldChampionHandler.MoveMode), Is.Empty);
     }
 
+    // A dead player's move is refused with no answer: the move would revive it at full health.
+    [Test]
+    public void Move_Dead_IsRefused() {
+        Start(2000062);
+        typeof(Maple2.Server.Game.Model.FieldPlayer).GetField("isDead", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
+        Assert.Multiple(() => {
+            Assert.That(Send(WorldChampionHandler.MoveMode), Is.Empty);
+            Assert.That(test.World.Moves, Is.Empty);
+        });
+    }
+
     // The WorldChampionMushroom feature off (feature 199: the client shows no menu entry, gameeventmanagercli.cpp:936):
     // no season and no move.
     [Test]

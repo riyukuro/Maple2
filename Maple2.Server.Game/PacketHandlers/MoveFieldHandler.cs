@@ -42,6 +42,13 @@ public class MoveFieldHandler : FieldPacketHandler {
         if (command is Command.BlueprintDesigner or Command.ModelHome && !session.ServerTableMetadata.FeatureTable.IsOn(BlueprintFeature)) {
             return;
         }
+        // A move revives (PrepareField), so a dead player's move would skip the revival's price. A dead character
+        // uses no portal (the action key and touch run for a live one), and the planner and model home menus are
+        // refused for it here: the way out of death is the revival box, and its leave (mode 1) stays served.
+        if (command is Command.Portal or Command.DecorPlanner or Command.BlueprintDesigner or Command.ModelHome
+            && session.Player.IsDead) {
+            return;
+        }
 
         switch (command) {
             case Command.Portal:
@@ -52,6 +59,10 @@ public class MoveFieldHandler : FieldPacketHandler {
                 return;
             case Command.LeaveDungeon:
             case Command.Return:
+                if (!LeaveOffered(session)) {
+                    Logger.Debug("Leave {Command} on map {MapId}, which offers none", command, session.Field?.MapId);
+                    return;
+                }
                 HandleReturn(session);
                 return;
             case Command.DecorPlanner: // s_tutorial_designHome_limit
@@ -122,6 +133,16 @@ public class MoveFieldHandler : FieldPacketHandler {
         }
 
         session.Migrate(home.Indoor.MapId, home.Indoor.OwnerId);
+    }
+
+    // The fields the client sends a leave or return from (FieldLeaveRules): the system menu's map types, a dungeon or
+    // home of any map type, the OX quiz stadium (its host's leave) and a guild's or wedding's own room.
+    private static bool LeaveOffered(GameSession session) {
+        return session.Field is { } field
+               && (FieldLeaveRules.LeaveOffered(field.Metadata.Property.Type)
+                   || field is DungeonFieldManager or HomeFieldManager
+                   || field.UgcOx != null
+                   || field.FieldInstance is { Type: InstanceType.GuildEvent or InstanceType.GuildHouse or InstanceType.WeddingHall });
     }
 
     private void HandleReturn(GameSession session) {

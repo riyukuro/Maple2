@@ -22,11 +22,14 @@ public class PortalReachTests : TriggerTestBase {
     // The character's held state and the portal's kind for StartWithPortal; each test starts standing at a key portal.
     private ActorState heldState;
     private PortalActionType portalKind;
+    // The character is dead when it uses the portal.
+    private bool dead;
 
     [SetUp]
     public void StartStandingAtAKeyPortal() {
         heldState = ActorState.Idle;
         portalKind = PortalActionType.Interact;
+        dead = false;
     }
 
     private FieldManager StartWithPortal(Vector3 player, ActorState state, PortalActionType actionType) {
@@ -49,6 +52,9 @@ public class PortalReachTests : TriggerTestBase {
         }
         test.Session.Player.Position = player;
         test.Session.Player.State = heldState;
+        if (dead) {
+            typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
+        }
         test.TakeSent();
         FieldManager field = Field;
         new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
@@ -66,6 +72,17 @@ public class PortalReachTests : TriggerTestBase {
     [Test]
     public void APortalFarAway_IsRefusedWithNoAnswer() {
         FieldManager field = StartWithPortal(Vector3.Zero);
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.Session.Field, Is.SameAs(field));
+        });
+    }
+
+    // A dead character uses no portal (a move revives at full health, past the revival's price).
+    [Test]
+    public void APortalAtADeadPlayer_IsRefusedWithNoAnswer() {
+        dead = true;
+        FieldManager field = StartWithPortal(new Vector3(1020, 0, 0));
         Assert.Multiple(() => {
             Assert.That(test.TakeSent(), Is.Empty);
             Assert.That(test.Session.Field, Is.SameAs(field));
