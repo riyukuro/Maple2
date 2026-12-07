@@ -301,18 +301,23 @@ public class TriggerFieldObjectTests : TriggerTestBase {
     public void RandomPicks_LeaveTheActionsListAsParsed() {
         Start(new Ms2TriggerCube(601, false), new Ms2TriggerCube(602, false), new Ms2TriggerCube(603, false));
         int[] ids = Enumerable.Range(601, 20).ToArray();
+        int[] spawnIds = Enumerable.Range(701, 20).ToArray();
         string[] states = Enumerable.Range(0, 20).Select(i => $"s{i}").ToArray();
         int[] idsBefore = ids.ToArray();
+        int[] spawnIdsBefore = spawnIds.ToArray();
         string[] statesBefore = states.ToArray();
-        // The test field skips the FieldManager ctor: its state table is made here.
-        typeof(FieldManager).GetField(nameof(FieldManager.States), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!.SetValue(Field, new Dictionary<int, List<TriggerState>>());
+        // The test field skips the FieldManager ctor: its state table and item spawn map are made here.
+        typeof(FieldManager).GetField(nameof(FieldManager.States), BindingFlags.Instance | BindingFlags.Public)!.SetValue(Field, new Dictionary<int, List<TriggerState>>());
+        typeof(MapEntityMetadata).GetField("<EventItemSpawns>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Field.Entities, new Dictionary<int, EventSpawnPointItem>());
         for (int i = 0; i < 5; i++) {
             context.SetCube(ids, true, 2);
             context.SetRandomMesh(ids, true, 0, 0, 0);
+            context.SpawnItemRange(spawnIds, 2);
             context.SetState(1, states, true);
         }
         Assert.Multiple(() => {
             Assert.That(ids, Is.EqualTo(idsBefore));
+            Assert.That(spawnIds, Is.EqualTo(spawnIdsBefore));
             Assert.That(states, Is.EqualTo(statesBefore));
         });
     }
