@@ -290,6 +290,28 @@ public class PartyServiceTests {
         Assert.That(set.ReceiverIds, Is.EquivalentTo(new[] { Leader, Guest }));
     }
 
+    // An accept that found the party before it was disbanded is refused once its step runs; the invitee keeps their
+    // own party of one. Before, the accept joined the removed party and the invitee's own party went.
+    [Test]
+    public void Accept_ToAPartyDisbandedMeanwhile_IsNotFound() {
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+
+        PartyResponse? joined = null;
+        var accept = new System.Threading.Thread(() => joined = Respond(partyId, Guest, PartyInviteResponse.Accept));
+        lookup.DungeonMatchStep(() => {
+            accept.Start();
+            // The accept has looked the party up and waits for the step.
+            System.Threading.SpinWait.SpinUntil(() => (accept.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000);
+            lookup.Disband(partyId);
+        });
+        Assert.That(accept.Join(5000), Is.True);
+
+        Assert.That(joined!.Error, Is.EqualTo((int) PartyError.s_party_err_not_found));
+        Assert.That(lookup.TryGet(own, out PartyManager? kept) && kept!.Party.Members.ContainsKey(Guest), Is.True);
+    }
+
     [Test]
     public void Respond_WithoutAnInvite_IsRefused() {
         int partyId = Create();
