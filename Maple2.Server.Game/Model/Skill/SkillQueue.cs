@@ -25,7 +25,14 @@ public class SkillQueue {
     }
 
     // tick: the field tick of the add. keepMs: how long the cast may still be named (SkillHitRules.CastKeepMs).
+    // A later motion of a cast comes with the cast's uid (StateSkill, stateskill.cpp:2971-2986: m_nCastId kept,
+    // m_nMotion + 1), and replaces the earlier motion's pending record.
     public void Add(SkillRecord cast, long tick, long keepMs = SkillHitRules.HitWindowMs) {
+        for (int i = 0; i < MAX_PENDING; i++) {
+            if (casts[i]?.CastUid == cast.CastUid) {
+                casts[i] = null;
+            }
+        }
         casts[index] = cast;
 
         if (cast.Metadata.Property.State != ActorState.None) {
@@ -58,10 +65,13 @@ public class SkillQueue {
     // 1956, 2402), with the cast's id, after the player may have cast three times more.
     public SkillRecord? Find(long uid, long tick) => Get(uid) ?? GetRecent(uid, tick);
 
+    // The newest pending record of the uid. Searched oldest slot first, a later motion's packets found the motion
+    // before it (its attack points already taken) in two of the three slot positions.
     public SkillRecord? Get(long uid) {
         for (int i = 0; i < MAX_PENDING; i++) {
-            if (casts[i]?.CastUid == uid) {
-                return casts[i];
+            int idx = (index - 1 - i + MAX_PENDING) % MAX_PENDING;
+            if (casts[idx]?.CastUid == uid) {
+                return casts[idx];
             }
         }
 
@@ -75,7 +85,6 @@ public class SkillQueue {
             }
 
             casts[i] = null;
-            return;
         }
     }
 
