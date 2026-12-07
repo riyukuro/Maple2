@@ -294,6 +294,29 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That((id, visible), Is.EqualTo((601, true)));
     }
 
+    // The id and state lists the random picks shuffle are the parsed action's, which the trigger cache shares between
+    // every field of the map: each pick shuffles a copy, so the list stays as parsed (it was shuffled in place, from
+    // several field threads at once).
+    [Test]
+    public void RandomPicks_LeaveTheActionsListAsParsed() {
+        Start(new Ms2TriggerCube(601, false), new Ms2TriggerCube(602, false), new Ms2TriggerCube(603, false));
+        int[] ids = Enumerable.Range(601, 20).ToArray();
+        string[] states = Enumerable.Range(0, 20).Select(i => $"s{i}").ToArray();
+        int[] idsBefore = ids.ToArray();
+        string[] statesBefore = states.ToArray();
+        // The test field skips the FieldManager ctor: its state table is made here.
+        typeof(FieldManager).GetField(nameof(FieldManager.States), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!.SetValue(Field, new Dictionary<int, List<TriggerState>>());
+        for (int i = 0; i < 5; i++) {
+            context.SetCube(ids, true, 2);
+            context.SetRandomMesh(ids, true, 0, 0, 0);
+            context.SetState(1, states, true);
+        }
+        Assert.Multiple(() => {
+            Assert.That(ids, Is.EqualTo(idsBefore));
+            Assert.That(states, Is.EqualTo(statesBefore));
+        });
+    }
+
     // set_cube: random_count shows that many of the named cubes.
     [Test]
     public void SetCube_RandomCount() {

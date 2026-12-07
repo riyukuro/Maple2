@@ -202,6 +202,9 @@ public partial class TriggerContext {
         int count = triggerIds.Length;
         if (randomCount > 0 && randomCount < triggerIds.Length) {
             count = randomCount;
+            // A copy: the id list is the parsed action's, which the trigger cache shares between every field of the
+            // map (TriggerCache), so a shuffle in place raced other fields' threads and reordered the script for all.
+            triggerIds = triggerIds.ToArray();
             Random.Shared.Shuffle(triggerIds);
         }
 
@@ -312,6 +315,8 @@ public partial class TriggerContext {
     public void SetRandomMesh(int[] triggerIds, bool visible, int startDelay, int interval, int fade) {
         DebugLog("[SetRandomMesh] triggerIds:{Ids}, visible:{Visible}, startDelay:{StartDelay}, interval:{Interval}, fade:{Fade}",
             string.Join(", ", triggerIds), visible, startDelay, interval, fade);
+        // A copy, not the cached action's list (see SetCube).
+        triggerIds = triggerIds.ToArray();
         Random.Shared.Shuffle(triggerIds);
         UpdateMesh(triggerIds, visible, startDelay, interval, fade);
     }
@@ -519,6 +524,8 @@ public partial class TriggerContext {
 
     public void SpawnItemRange(int[] rangeIds, int randomPickCount) {
         DebugLog("[SpawnItemRange] rangeIds:{Ids}, randomPickCount:{Count}", string.Join(", ", rangeIds), randomPickCount);
+        // A copy, not the cached action's list (see SetCube).
+        rangeIds = rangeIds.ToArray();
         Random.Shared.Shuffle(rangeIds);
         int[] pickedIds = rangeIds.Take(randomPickCount).ToArray();
         int sent = 0;

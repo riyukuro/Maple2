@@ -255,6 +255,8 @@ public partial class TriggerContext {
     public void SetState(int triggerId, string[] states, bool randomize) {
         DebugLog("[SetState] triggerId:{TriggerId}, states:{States}, randomize:{Randomize}", triggerId, string.Join(", ", states), randomize);
         if (randomize) {
+            // A copy, not the cached action's list (TriggerContext.SetCube).
+            states = states.ToArray();
             Random.Shared.Shuffle(states);
         }
 
