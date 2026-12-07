@@ -8,6 +8,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
@@ -319,11 +320,12 @@ public sealed class PetManager : IDisposable {
     }
 
     public void Rename(string name) {
-        if (!PetRules.IsName(name) || name == ItemPet.Name) {
+        ConstantsTable constants = session.ServerTableMetadata.ConstantsTable;
+        if (!PetRules.IsName(name, constants.PetNameLengthMin, constants.PetNameLengthMax, Target.LOCALE) || name == ItemPet.Name) {
             return;
         }
 
-        int cost = PetRules.RenameCost(ItemPet.RenameRemaining, session.ServerTableMetadata.ConstantsTable.PetChangeNameMerat);
+        int cost = PetRules.RenameCost(ItemPet.RenameRemaining, constants.PetChangeNameMerat);
         if (cost > 0) {
             // The merets are held in memory, and the wallet and the pet's row with its new name stored in one
             // transaction. Before, the take and the name were left to the next session save.

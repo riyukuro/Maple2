@@ -164,6 +164,49 @@ public class PetHandlerTests {
         });
     }
 
+    // Mode 4 (rename): the client enforces constants.xml PetNameLengthMin and PetNameLengthMax
+    // (CBanTextChecker::CheckPetName, commonstringtable.cpp:754-761; PetInfoBasic::OnChangeName,
+    // tabcontentspetinfo.cpp:583-590). KR sets 2..12 and NA 2..25; names outside the table limits are refused.
+    [Test]
+    public void Rename_UsesConstantsTablePetNameLengthLimits() {
+        (TestGameSession test, GameSession session, _, _) = Setup();
+        session.Pet!.Pet.Pet = new ItemPet { Name = "Init", RenameRemaining = 5 };
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { PetNameLengthMin = 2, PetNameLengthMax = 12 });
+        var handler = new PetHandler { BanWordStorage = TestGameSession.BanWords("bad") };
+
+        void SendRename(string name) {
+            handler.Handle(session, TestGameSession.Packet(writer => {
+                writer.WriteByte(4);
+                writer.WriteUnicodeString(name);
+            }));
+        }
+
+        // Below min (1 < 2) and above KR max (13 > 12) are refused; an over-limit banned name sends nothing.
+        SendRename("a");
+        SendRename("abcdefghijklm");
+        SendRename("aaaaaaaaaaabad");
+        Assert.Multiple(() => {
+            Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo("Init"));
+            Assert.That(test.TakeSent(), Is.Empty);
+        });
+
+        // A name within 2..12 is accepted.
+        SendRename("abcdefghijkl");
+        Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo("abcdefghijkl"));
+        test.TakeSent();
+
+        // With NA's PetNameLengthMax = 25, 25 characters pass and 26 are refused.
+        session.Pet.Pet.Pet.RenameRemaining = 1;
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { PetNameLengthMin = 2, PetNameLengthMax = 25 });
+        string len25 = new('b', 25);
+        SendRename(new string('c', 26));
+        Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo("abcdefghijkl"));
+        Assert.That(test.TakeSent(), Is.Empty);
+
+        SendRename(len25);
+        Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo(len25));
+    }
+
     // Mode 15 (the attack flag) is read and needs no answer; mode 16 for a player that is not in the field has none.
     [Test]
     public void TheAttackFlagAndAViewOfAnAbsentOwner_SendNothing() {

@@ -16,5 +16,8 @@ public class ConstantsTableDefaultsTests {
         Assert.That(constants.PetChangeNameMerat, Is.EqualTo(100));
         Assert.That(constants.SkillBookTreeAddTabFeeMerat, Is.EqualTo(1000));
         Assert.That(constants.UGCShopAdFeeMerat, Is.EqualTo(100));
+        Assert.That(constants.WeddingProposeItemID, Is.EqualTo(11600482));
+        Assert.That(constants.PetNameLengthMin, Is.EqualTo(2));
+        Assert.That(constants.PetNameLengthMax, Is.EqualTo(12));
     }
 }

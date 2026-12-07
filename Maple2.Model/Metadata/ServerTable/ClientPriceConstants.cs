@@ -31,6 +31,8 @@ public static partial class ClientPriceConstants {
     // a request the client's window allows.
     private static readonly HashSet<string> ClientCaps = new(StringComparer.OrdinalIgnoreCase) {
         "ItemBoxMultiOpenMaxCount",
+        "PetNameLengthMin",
+        "PetNameLengthMax",
     };
 
     public static bool IsClientCap(string key) {

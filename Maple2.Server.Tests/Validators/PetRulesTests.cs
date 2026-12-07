@@ -5,9 +5,9 @@ namespace Maple2.Server.Tests.Validators;
 
 public class PetRulesTests {
     // RequestPet 4 after the mode byte: the new name.
-    private static bool Read(byte[] body) {
+    private static bool Read(byte[] body, int min = 2, int max = 12, string locale = "KR") {
         var packet = new ByteReader(body, 0);
-        return PetRules.IsName(packet.ReadUnicodeString());
+        return PetRules.IsName(packet.ReadUnicodeString(), min, max, locale);
     }
 
     private static byte[] Body(string name) {
@@ -16,15 +16,49 @@ public class PetRulesTests {
         return writer.ToArray();
     }
 
+    // Client: CBanTextChecker::CheckPetName (commonstringtable.cpp:754-761) reads constants.xml PetNameLengthMin (2)
+    // and PetNameLengthMax (KR 12, NA 25) with wide characters counted twice, plus the < 32 guard (tabcontentspetinfo.cpp:608).
     [Test]
-    public void NameIsOneToThirtyOneCharacters() {
+    public void NameFollowsConstantsTableLimitsAndWideWidth() {
         // "Bo": 02 00 and two wide characters.
         Assert.That(Read(new byte[] { 0x02, 0x00, 0x42, 0x00, 0x6F, 0x00 }), Is.True);
-        // Empty name: 00 00.
+        // Empty and 1-char names are below PetNameLengthMin (2).
         Assert.That(Read(new byte[] { 0x00, 0x00 }), Is.False);
-        Assert.That(Read(Body(new string('a', 31))), Is.True);
-        Assert.That(Read(Body(new string('a', 32))), Is.False);
-        Assert.That(Read(Body(new string('a', 4000))), Is.False);
+        Assert.That(Read(Body("a")), Is.False);
+        // Leading/trailing whitespace is refused by ScanLimit (bSkipTrimCheck = false).
+        Assert.That(Read(Body(" Bo")), Is.False);
+        Assert.That(Read(Body("Bo ")), Is.False);
+        // KR max = 12: 12 ASCII or 6 Hangul syllables (\uAC00 = Hangul syllable Ga) fit; 13 ASCII or 7 Hangul do not.
+        Assert.That(Read(Body(new string('a', 12)), 2, 12, "KR"), Is.True);
+        Assert.That(Read(Body(new string('a', 13)), 2, 12, "KR"), Is.False);
+        Assert.That(Read(Body(new string('\uAC00', 6)), 2, 12, "KR"), Is.True);
+        Assert.That(Read(Body(new string('\uAC00', 7)), 2, 12, "KR"), Is.False);
+        // NA max = 25: 25 ASCII fit, 26 do not; hard cap stays at 31 even if a table sets a higher max.
+        Assert.That(Read(Body(new string('a', 25)), 2, 25, "NA"), Is.True);
+        Assert.That(Read(Body(new string('a', 26)), 2, 25, "NA"), Is.False);
+        Assert.That(Read(Body(new string('a', 31)), 2, 40, "NA"), Is.True);
+        Assert.That(Read(Body(new string('a', 32)), 2, 40, "NA"), Is.False);
+        Assert.That(Read(Body(new string('a', 4000)), 2, 12, "KR"), Is.False);
+    }
+
+    // Client: CBanTextChecker::CheckPetName sets bAllowSpace=true, bSkipTrimCheck=false, bNoCharCheck=false,
+    // bWideCountsTwice=true, bAllowPunct=true (commonstringtable.cpp:759; ScanLimit, :690-750).
+    [Test]
+    public void NameFollowsScanLimitCharacterSetAndSpaces() {
+        // Single interior space and allowed punctuation (' - _ .) pass.
+        Assert.That(Read(Body("Bo 1-_'."), 2, 12, "KR"), Is.True);
+        // Consecutive spaces, control characters, and disallowed punctuation/markup are refused.
+        Assert.That(Read(Body("Bo  1"), 2, 12, "KR"), Is.False);
+        Assert.That(Read(Body("a\nb"), 2, 12, "KR"), Is.False);
+        Assert.That(Read(Body("a\0b"), 2, 12, "KR"), Is.False);
+        Assert.That(Read(Body("<font>"), 2, 12, "KR"), Is.False);
+        // Locale letter sets: NA accepts umlauts (K\u00F6nig) and refuses Hangul (\uAC00 = Hangul syllable Ga);
+        // KR refuses NA umlauts; CN counts CJK ideographs (\u4E00) twice.
+        Assert.That(Read(Body("K\u00F6nig"), 2, 25, "NA"), Is.True);
+        Assert.That(Read(Body("\uAC00\uAC00"), 2, 25, "NA"), Is.False);
+        Assert.That(Read(Body("K\u00F6nig"), 2, 12, "KR"), Is.False);
+        Assert.That(Read(Body(new string('\u4E00', 6)), 2, 12, "CN"), Is.True);
+        Assert.That(Read(Body(new string('\u4E00', 7)), 2, 12, "CN"), Is.False);
     }
 
     [Test]
@@ -32,12 +66,12 @@ public class PetRulesTests {
         System.Func<string, bool> banned = name => name.Contains("bad") || name.Trim().Length == 0;
         // "bad": 03 00 62 00 61 00 64 00.
         var packet = new ByteReader(new byte[] { 0x03, 0x00, 0x62, 0x00, 0x61, 0x00, 0x64, 0x00 }, 0);
-        Assert.That(PetRules.IsBannedName(packet.ReadUnicodeString(), banned), Is.True);
-        Assert.That(PetRules.IsBannedName("Bo", banned), Is.False);
+        Assert.That(PetRules.IsBannedName(packet.ReadUnicodeString(), 2, 12, "KR", banned), Is.True);
+        Assert.That(PetRules.IsBannedName("Bo", 2, 12, "KR", banned), Is.False);
         // Names the client's box never sends stay unanswered.
-        Assert.That(PetRules.IsBannedName("", banned), Is.False);
-        Assert.That(PetRules.IsBannedName("   ", banned), Is.False);
-        Assert.That(PetRules.IsBannedName(new string('a', 29) + "bad", banned), Is.False);
+        Assert.That(PetRules.IsBannedName("", 2, 12, "KR", banned), Is.False);
+        Assert.That(PetRules.IsBannedName("   ", 2, 12, "KR", banned), Is.False);
+        Assert.That(PetRules.IsBannedName(new string('a', 10) + "bad", 2, 12, "KR", banned), Is.False);
         // The message is the client's s_ban_check_err_any, string 2234 of the KMS table.
         Assert.That(Maple2.Model.Enum.StringCodeMap.ToClient(Maple2.Model.Enum.StringCode.s_ban_check_err_any), Is.EqualTo(2234));
     }
@@ -45,11 +79,11 @@ public class PetRulesTests {
     [Test]
     public void BannedAndBlankNamesAreRefused() {
         System.Func<string, bool> banned = name => name.Contains("bad");
-        Assert.That(PetRules.IsAllowedName("Bo", banned), Is.True);
-        Assert.That(PetRules.IsAllowedName("sobad", banned), Is.False);
+        Assert.That(PetRules.IsAllowedName("Bo", 2, 12, "KR", banned), Is.True);
+        Assert.That(PetRules.IsAllowedName("sobad", 2, 12, "KR", banned), Is.False);
         // Three spaces: 03 00 20 00 20 00 20 00.
         var packet = new ByteReader(new byte[] { 0x03, 0x00, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00 }, 0);
-        Assert.That(PetRules.IsAllowedName(packet.ReadUnicodeString(), banned), Is.False);
+        Assert.That(PetRules.IsAllowedName(packet.ReadUnicodeString(), 2, 12, "KR", banned), Is.False);
     }
 
     [Test]

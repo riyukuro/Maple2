@@ -666,8 +666,8 @@ public record ConstantsTable(
     int TamingPetEscapeTime = 0,
     int TamingPetMaxPoint = 0,
     float TamingPetValidDistance = 0f,
-    int PetNameLengthMin = 0,
-    int PetNameLengthMax = 0,
+    int PetNameLengthMin = 2, // the client's built-in default (unit_1402ab440_constantsblocks.cpp:1191)
+    int PetNameLengthMax = 12, // the client's built-in default (unit_1402ab440_constantsblocks.cpp:1192)
     int PetTrapDropVisibleDelay = 0,
     int PetMaxLevel = 0,
     string VisitorBookURL = "",

@@ -1,6 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using M2dXmlGenerator;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
+using Maple2.File.IO;
+using Maple2.File.Parser.Tools;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Metadata;
@@ -112,6 +118,54 @@ public class ClientPriceConstantsTests {
             ClientPriceConstants.Select([("ItemBoxMultiOpenMaxCount", "20")]),
             ClientPriceConstants.Select([("ItemBoxMultiOpenMaxCount", "50")]));
         Assert.That(smaller.Single().ServerValue, Is.EqualTo("20"));
+    }
+
+    // Pet name length limits: the client reads PetNameLengthMin and PetNameLengthMax from its own
+    // table/constants.xml (KR 2..12, NA 2..25), while Server.m2d has only 2..12 with no NA row.
+    [Test]
+    public void Differences_ClientValueWinsForPetNameLimits() {
+        List<ClientPriceConstants.Override> result = ClientPriceConstants.Differences(
+            ClientPriceConstants.Select([("PetNameLengthMin", "2"), ("PetNameLengthMax", "12")]),
+            ClientPriceConstants.Select([("PetNameLengthMin", "2"), ("PetNameLengthMax", "25")]));
+        Assert.That(result.Select(entry => (entry.Key, entry.ServerValue, entry.ClientValue)),
+            Is.EquivalentTo(new[] { ("PetNameLengthMax", "12", "25") }));
+
+        List<ClientPriceConstants.Override> minDiff = ClientPriceConstants.Differences(
+            ClientPriceConstants.Select([("PetNameLengthMin", "2")]),
+            ClientPriceConstants.Select([("PetNameLengthMin", "3")]));
+        Assert.That(minDiff.Select(entry => (entry.Key, entry.ServerValue, entry.ClientValue)),
+            Is.EquivalentTo(new[] { ("PetNameLengthMin", "2", "3") }));
+    }
+
+    // Real data-pack ingest check: ServerTableMapper.ParseConstants() takes the client pack's PetNameLengthMax
+    // (KR 12, NA 25) and keeps PetNameLengthMin = 2. Skips when MS2_DATA_FOLDER is not set.
+    [Test]
+    public void ParseConstants_UsesClientPetNameLimitsForLocale() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root)
+            || !System.IO.File.Exists(Path.Combine(root, "Server.m2d"))
+            || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Server.m2d and Xml.m2d");
+        }
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+        string? played = ClientPriceConstants.PackOption(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"));
+        using var serverReader = new M2dReader(Path.Combine(root!, "Server.m2d"));
+        using var clientReader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        using M2dReader? playedReader = played is { } playedPath && System.IO.File.Exists(playedPath) ? new M2dReader(playedPath) : null;
+
+        Filter.Load(clientReader, locale, env);
+        FeatureLevels.Apply();
+        if (playedReader != null && FeatureLevels.PlayedEnabled(playedReader, locale, env, out int playedLevel) is { } playedFeatures && playedLevel > 0) {
+            FeatureLocaleFilter.Features = playedFeatures;
+        }
+
+        ConstantsTable constants = new ServerTableMapper(serverReader, clientReader, playedReader).ParseConstants();
+        int expectedMax = string.Equals(locale, "NA", StringComparison.OrdinalIgnoreCase) ? 25 : 12;
+        Assert.Multiple(() => {
+            Assert.That(constants.PetNameLengthMin, Is.EqualTo(2));
+            Assert.That(constants.PetNameLengthMax, Is.EqualTo(expectedMax));
+        });
     }
 
     // The meret air taxi: the played KR client's table has no row, so the client asks its built-in 390, while the

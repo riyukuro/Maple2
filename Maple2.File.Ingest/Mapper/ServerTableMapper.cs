@@ -4064,7 +4064,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                 npcClass => (IReadOnlyDictionary<int, NpcStatFactorMetadata>) npcClass.Value)));
     }
 
-    private ConstantsTable ParseConstants() {
+    internal ConstantsTable ParseConstants() {
         var constants = new ConstantsTable();
         Dictionary<string, PropertyInfo> propertyLookup = typeof(ConstantsTable).GetProperties()
             .ToDictionary(p => p.Name.Trim(), p => p, StringComparer.OrdinalIgnoreCase);

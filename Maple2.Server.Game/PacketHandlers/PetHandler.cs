@@ -158,13 +158,14 @@ public class PetHandler : FieldPacketHandler {
         }
 
         string name = packet.ReadUnicodeString();
+        ConstantsTable constants = session.ServerTableMetadata.ConstantsTable;
         // The client's rename box shows its own error for a name its filter refuses and never sends it.
         // The server's list can hold a word the client's does not: that name gets the filter's message box.
-        if (PetRules.IsBannedName(name, BanWordStorage.ContainsBannedWord)) {
+        if (PetRules.IsBannedName(name, constants.PetNameLengthMin, constants.PetNameLengthMax, Target.LOCALE, BanWordStorage.ContainsBannedWord)) {
             session.Send(NoticePacket.MessageBox(StringCode.s_ban_check_err_any));
             return;
         }
-        if (!PetRules.IsAllowedName(name, BanWordStorage.ContainsBannedWord)) {
+        if (!PetRules.IsAllowedName(name, constants.PetNameLengthMin, constants.PetNameLengthMax, Target.LOCALE, BanWordStorage.ContainsBannedWord)) {
             return;
         }
         session.Pet.Rename(name);

@@ -55,22 +55,50 @@ public static class PetRules {
         return requestedUid != 0 && summonedUid == requestedUid;
     }
 
-    // RequestPet 4 (rename): the client's name box sends a name that is not empty and is shorter than 32 characters.
-    public const int MaxNameLength = 31;
+    // RequestPet 4 (rename): the client caps the box at constants.xml PetNameLengthMax (PetInfoBasic::OnChangeName,
+    // tabcontentspetinfo.cpp:583-590), rejects empty or >= 32 chars (tabcontentspetinfo.cpp:608), and checks
+    // PetNameLengthMin..PetNameLengthMax with wide characters counted twice, no leading/trailing or consecutive
+    // spaces, and the region's name letters plus ' - _ . (CBanTextChecker::CheckPetName,
+    // commonstringtable.cpp:754-761; ScanLimit, commonstringtable.cpp:690-750).
+    public const int DefaultMinNameLength = 2;
+    public const int DefaultMaxNameLength = 12;
+    public const int HardMaxNameLength = 31;
 
-    public static bool IsName(string name) {
-        return name.Length > 0 && name.Length <= MaxNameLength;
+    public static bool IsName(string name, int minLength = DefaultMinNameLength, int maxLength = DefaultMaxNameLength, string locale = "KR") {
+        int min = Math.Max(minLength > 0 ? minLength : DefaultMinNameLength, 1);
+        int max = Math.Min(maxLength > 0 ? maxLength : DefaultMaxNameLength, HardMaxNameLength);
+        if (name.Length < min || name.Length > HardMaxNameLength || name.Trim().Length != name.Length) {
+            return false;
+        }
+        int width = 0;
+        for (int i = 0; i < name.Length; i++) {
+            char ch = name[i];
+            width++;
+            if (ch == ' ' && (i == 0 || name[i - 1] != ' ')) {
+                continue;
+            }
+            if (ch is '\'' or '-' or '_' or '.') {
+                continue;
+            }
+            if (!NameValidator.IsNameLetter(ch, locale, out bool wide)) {
+                return false;
+            }
+            if (wide) {
+                width++;
+            }
+        }
+        return width <= max;
     }
 
     // The client also runs its pet name filter; the server runs its ban-word list.
-    public static bool IsAllowedName(string name, Func<string, bool> isBanned) {
-        return IsName(name) && !string.IsNullOrWhiteSpace(name) && !isBanned(name);
+    public static bool IsAllowedName(string name, int minLength, int maxLength, string locale, Func<string, bool> isBanned) {
+        return IsName(name, minLength, maxLength, locale) && !string.IsNullOrWhiteSpace(name) && !isBanned(name);
     }
 
     // A name the client's box can send but the server's ban-word list refuses. The client's own filter
     // passed it, so the player has seen no error yet and the server has to show one.
-    public static bool IsBannedName(string name, Func<string, bool> isBanned) {
-        return IsName(name) && !string.IsNullOrWhiteSpace(name) && isBanned(name);
+    public static bool IsBannedName(string name, int minLength, int maxLength, string locale, Func<string, bool> isBanned) {
+        return IsName(name, minLength, maxLength, locale) && !string.IsNullOrWhiteSpace(name) && isBanned(name);
     }
 
     // The client asks for no merets while the pet has a rename left, and for the pet rename price after that.
