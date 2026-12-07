@@ -86,10 +86,10 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(stands, Has.All.GreaterThanOrEqualTo(1000), "the npc stands a second after each walk");
     }
 
-    // A friendly npc (a town npc) keeps the old routines: a walk may follow a walk on the next updates, and a stand
-    // lasts 1 s whatever its sequence's loop.
+    // A friendly npc (a town npc) follows the same post-walk stand and Idle_A-loop standby rules as field mobs:
+    // on the original server TownFriendly Standby/Idle_A p50 is 1.96 loops (2.81 s) in KMS2 and 1.97 loops (2.46 s) in GMS2.
     [Test]
-    public void Wander_FriendlyNpc_ChainsWalks() {
+    public void Wander_FriendlyNpc_StandsAfterEachWalk() {
         NpcMetadata metadata = AiStateTests.Npc(CasterId);
         CasterMetadata = metadata with {
             Basic = metadata.Basic with { Friendly = 1 },
@@ -99,14 +99,14 @@ public class NpcWalkChainTests : NpcCastFixture {
         StartCaster(Walker, EndKeys);
         EndBattle();
 
-        List<long> walks = Stands(Run(30_000));
+        List<long> stands = Stands(Run(30_000));
 
-        Assert.That(walks, Is.Not.Empty, "the npc walked more than once");
-        Assert.That(walks, Has.Some.LessThan(1000), "a walk follows a walk without the mob stand");
+        Assert.That(stands, Is.Not.Empty, "the friendly npc walked more than once");
+        Assert.That(stands, Has.All.GreaterThanOrEqualTo(1000), "the friendly npc stands after each walk");
     }
 
     [Test]
-    public void Wander_FriendlyNpc_StandsOneSecond() {
+    public void Wander_FriendlyNpc_StandsWholeIdleLoops() {
         NpcMetadata metadata = AiStateTests.Npc(CasterId);
         CasterMetadata = metadata with {
             Basic = metadata.Basic with { Friendly = 1 },
@@ -116,12 +116,38 @@ public class NpcWalkChainTests : NpcCastFixture {
         StartCaster(Walker, EndKeys);
         EndBattle();
 
-        List<long> stands = Stands(Run(60_000));
+        List<long> stands = Stands(Run(120_000));
 
-        Assert.That(stands, Is.Not.Empty, "the npc stood between walks");
-        // Five 1 s standbys rolled in a row stand 5 x 1005 + 30 = 5055 ms, so the range starts above that: one 5.2 s loop
-        // of Idle_A stands 5170 to 5320 ms (Wander_StandsWholeIdleLoops).
-        Assert.That(stands, Has.None.InRange(5150, 5400), "no stand is one 5.2 s loop of Idle_A");
+        Assert.That(stands, Is.Not.Empty, "the friendly npc stood between walks");
+        Assert.That(stands.Select(stand => (stand + 2 * Step) % 5200), Has.All.LessThanOrEqualTo(10 * Step), "each friendly stand is whole loops of 5.2 s");
+    }
+
+    // A patrolling friendly npc still walks around corners without an arrive animation (NextWaypoint runs before the wander stand).
+    [Test]
+    public void Patrol_FriendlyNpc_CornersWithoutArrive_SendNoStop() {
+        NpcMetadata metadata = AiStateTests.Npc(CasterId);
+        CasterMetadata = metadata with {
+            Basic = metadata.Basic with { Friendly = 2 },
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_FriendlyTest", false, 1, true, [
+            new MS2WayPoint("w1", true, new Vector3(1300, 0, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w2", true, new Vector3(1300, 300, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w3", true, new Vector3(1000, 300, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w4", true, new Vector3(1000, 0, 0), Vector3.Zero, "", "", 0, false),
+        ]));
+
+        var sent = new List<(int Step, Vector3 Velocity)>();
+        List<Vector3> velocities = Run(20_000, sent: sent);
+        int headings = sent.Select(block => block.Velocity).Where(velocity => velocity.LengthSquared() > 1)
+            .Select(velocity => (Math.Sign(MathF.Round(velocity.X)), Math.Sign(MathF.Round(velocity.Y)))).Distinct().Count();
+
+        Assert.That(headings, Is.GreaterThanOrEqualTo(3), "the patrolling friendly npc walked around several corners");
+        Assert.That(Stands(sent.Select(block => block.Velocity).ToList()), Is.Empty, "no stop block at a corner");
+        Assert.That(Stands(velocities), Has.All.LessThanOrEqualTo(3 * Step), "the next leg starts within a few updates");
     }
 
     // A stand lasts whole loops of the idle sequence, each followed by the 200 ms roll of the next routine: here Idle_A
