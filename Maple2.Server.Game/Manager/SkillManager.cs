@@ -186,10 +186,20 @@ public class SkillManager {
     }
 
     // clientRank: the client's rank number of the request, echoed in the reply.
-    public bool SaveSkillTab(long activeSkillTabId, SkillRank ranks, int clientRank, SkillTab? tab = null) {
+    // banned: the ban word check for a new tab's name (BanWordStorage.ContainsBannedWord).
+    public bool SaveSkillTab(long activeSkillTabId, SkillRank ranks, int clientRank, SkillTab? tab = null, Func<string, bool>? banned = null) {
         // The active tab named is taken only with a save that is taken (a refused save leaves it as it was) and only
         // when that tab already existed, as before.
         bool activeKnown = GetSkillTab(activeSkillTabId) != null;
+        // A change of the active tab comes only through the tab switch's confirm, which the client opens only when it
+        // can apply a tree (UISkillBookTreeDialog::PromptChangeTab asks CanApply, uiskillbookautodistributedialog.cpp:
+        // 612-631, :1165-1168): no battle stance, no map with limit content 0x10 (JobHandler.ApplyRefused, as the
+        // RequestJob after it). Before, the tab changed in battle while the RequestJob that follows was refused.
+        bool switches = activeKnown && activeSkillTabId != SkillBook.ActiveSkillTabId;
+        if (switches && Maple2.Server.Game.PacketHandlers.JobHandler.ApplyRefused(session)) {
+            logger.Information("Skill tab switch to {TabId} refused in battle or on a limited map for {CharacterId}", activeSkillTabId, session.CharacterId);
+            return false;
+        }
 
         // Switching Active Tab
         if (tab == null) {
@@ -199,6 +209,13 @@ public class SkillManager {
             SkillTab? activeTab = GetActiveTab();
             if (activeTab != null) {
                 SkillInfo.SetTab(activeTab);
+                // The switched tab's passives and hot bar follow at once, as after a RequestJob (JobHandler.HandleUpdate).
+                if (switches) {
+                    session.Config.UpdateHotbarSkills();
+                    if (session.Field != null) {
+                        UpdatePassiveBuffs();
+                    }
+                }
             }
             session.Send(SkillBookPacket.Save(SkillBook, 0, clientRank));
             return true;
@@ -232,7 +249,13 @@ public class SkillManager {
         // to its max level.
         List<JobSkillState>? tree = JobSkillRules.TabTree(Tree(), skills);
         JobSkillError error = tree == null ? JobSkillError.MaxLevel : Check(tree);
-        if (error != JobSkillError.None || (existingTab == null && tab.Name.Length > SkillBookRules.MaxNameLength)) {
+        // A new tab's name: the client sends none empty (OnAddTabConfirm, uiskillbookautodistributedialog.cpp:1074) and
+        // checks it as a rename (SkillBookHandler.HandleRename: SkillBookRules.NameAllowed and the ban words).
+        if (existingTab == null && banned != null && SkillBookRules.NameAllowed(tab.Name) && SkillBookRules.NameBanned(tab.Name, banned)) {
+            session.Send(NoticePacket.MessageBox(StringCode.s_ban_check_err_any));
+            return false;
+        }
+        if (error != JobSkillError.None || (existingTab == null && !SkillBookRules.NameAllowed(tab.Name))) {
             logger.Information("Skill tab {TabId} save refused ({Error}) for {CharacterId}", tab.Id, error, session.CharacterId);
             return false;
         }

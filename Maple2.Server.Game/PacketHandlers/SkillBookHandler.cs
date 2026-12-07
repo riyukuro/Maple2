@@ -57,12 +57,13 @@ public class SkillBookHandler : FieldPacketHandler {
     // could not be created stayed in the window and was saved into again. Mode 0 rebuilds the tabs and their trees
     // from the list and the stored book (:1966-2010).
     private void HandleSave(GameSession session, IByteReader packet) {
-        if (!Save(session, packet)) {
+        Func<string, bool>? banned = BanWordStorage is { } words ? words.ContainsBannedWord : null;
+        if (!Save(session, packet, banned)) {
             session.Config.Skill.LoadSkillBook();
         }
     }
 
-    private static bool Save(GameSession session, IByteReader packet) {
+    private static bool Save(GameSession session, IByteReader packet, Func<string, bool>? banned) {
         long activeSkillTab = packet.ReadLong();
         long savedSkillTab = packet.ReadLong();
         // The client's job rank number (0 every rank, 1 base job, 2 awakening; skillpointsimulator.cpp GetUsedPoints),
@@ -88,7 +89,7 @@ public class SkillBookHandler : FieldPacketHandler {
             var skillTab = packet.ReadClass<SkillTab>();
             if (skillTab.Id != savedSkillTab) continue;
 
-            return session.Config.Skill.SaveSkillTab(activeSkillTab, ranksToSave, clientRank, skillTab);
+            return session.Config.Skill.SaveSkillTab(activeSkillTab, ranksToSave, clientRank, skillTab, banned);
         }
         return false;
     }

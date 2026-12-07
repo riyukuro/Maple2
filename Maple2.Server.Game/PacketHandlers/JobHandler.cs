@@ -115,7 +115,7 @@ public class JobHandler : FieldPacketHandler {
     // could not send stores nothing; the reply still carries the stored tree, so the dialog re-reads it and does not
     // wait. Reset (10) is sent from its confirm box with no second check, so a stance that came after the box is
     // the client's own and is served.
-    private static bool ApplyRefused(GameSession session) {
+    internal static bool ApplyRefused(GameSession session) {
         return session.Field != null && (session.Player.ShowsBattleStance(Environment.TickCount64)
                                          || (session.Field.Metadata.Property.LimitContent & SkillTreeLimitContent) != 0);
     }

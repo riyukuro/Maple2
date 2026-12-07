@@ -101,4 +101,34 @@ public class SkillTabSwitchTests {
             Assert.That(SkillBookSaveTests.Answer(test), Is.EqualTo(0));
         });
     }
+
+    // The client opens the tab switch only when it can apply a tree (PromptChangeTab asks CanApply,
+    // uiskillbookautodistributedialog.cpp:612-631, :1165-1168): not in battle, not on a map with limit content 0x10.
+    // Before, the tab changed there while the RequestJob after it was refused.
+    [Test]
+    public void SwitchingTabsOnAMapWithLimitedContent_KeepsTheActiveTab() {
+        test.EnterMap(TestGameSession.Map(2000001, limitContent: JobHandler.SkillTreeLimitContent));
+        test.TakeSent();
+        Switch(7);
+        Assert.Multiple(() => {
+            Assert.That(Skill.SkillBook.ActiveSkillTabId, Is.EqualTo(3));
+            Assert.That(Skill.SkillInfo.TreeLevel(SkillId), Is.Not.EqualTo(4));
+            Assert.That(Answered(), Is.True, "the stored book (mode 0)");
+        });
+    }
+
+    // A new tab's name is checked as a rename's: the client sends none empty (OnAddTabConfirm,
+    // uiskillbookautodistributedialog.cpp:1074). Before, an empty name was stored.
+    [Test]
+    public void ANewTabWithNoName_IsNotStored() {
+        new SkillBookHandler { BanWordStorage = null! }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(1);
+            writer.WriteLong(3);
+            writer.WriteLong(-1);
+            writer.WriteInt(0);
+            writer.WriteInt(1);
+            writer.WriteClass<SkillTab>(new SkillTab("") { Id = -1 });
+        }));
+        Assert.That(Skill.SkillBook.SkillTabs.Select(skillTab => skillTab.Name), Is.EqualTo(new[] { "one", "seven" }));
+    }
 }
