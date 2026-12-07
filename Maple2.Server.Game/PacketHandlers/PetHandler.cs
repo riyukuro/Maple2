@@ -260,6 +260,12 @@ public class PetHandler : FieldPacketHandler {
                 if (!SavePetAs(session, db, fused, item => (item.Pet!.Level, item.Pet.Exp) = ((short, long)) Fused())) {
                     return false;
                 }
+                // The day's fusion count caps the pet fodders' bonus exp (DailyPetEnchantMaxCount); it is stored with
+                // the fusion's rows. Before, it was set in memory only, so a crash before the next session save kept
+                // the fused exp and gave the day's count back.
+                if (!SaveFusionCount(session, db, dailyCount + petFodders, now)) {
+                    return false;
+                }
             }
             // Under the account lock, so no session save between the commit and memory writes the old rows.
             db.AfterCommit(() => {
@@ -381,16 +387,32 @@ public class PetHandler : FieldPacketHandler {
     internal static bool SavePetAs(GameSession session, GameStorage.Request db, Item pet, Action<Item> change) {
         lock (session.Item) {
             ItemPet before = pet.Pet!.Clone();
+            int rarity = pet.Rarity;
+            ItemStats? stats = pet.Stats;
             change(pet);
             try {
                 return db.SaveItems(session.CharacterId, pet);
             } finally {
+                pet.Rarity = rarity;
+                pet.Stats = stats;
                 pet.Pet.Name = before.Name;
                 pet.Pet.Exp = before.Exp;
                 pet.Pet.EvolvePoints = before.EvolvePoints;
                 pet.Pet.Level = before.Level;
                 pet.Pet.RenameRemaining = before.RenameRemaining;
             }
+        }
+    }
+
+    // The character's cooldown row written with the day's fusion count; memory keeps the old count until the commit.
+    private static bool SaveFusionCount(GameSession session, GameStorage.Request db, int count, long time) {
+        Character character = session.Player.Value.Character;
+        (int oldCount, long oldTime) = (character.PetFusionCount, character.PetFusionTime);
+        (character.PetFusionCount, character.PetFusionTime) = (count, time);
+        try {
+            return db.SaveCooldown(session.Player.Value);
+        } finally {
+            (character.PetFusionCount, character.PetFusionTime) = (oldCount, oldTime);
         }
     }
 
@@ -435,28 +457,75 @@ public class PetHandler : FieldPacketHandler {
             return;
         }
 
+        // The evolved pet's row (rarity, stats, level, exp, points) is stored before memory takes it, as the points
+        // that pay for it are (mode 18). Before, all of it was left to the next session save, so a crash before it
+        // gave the evolution back to be rolled again.
+        Item? Ready(out int nextRarity, out int resultLevel) {
+            nextRarity = resultLevel = 0;
+            Item? found = FindOwnPet(session, petUid);
+            if (found?.Pet == null || !IsEvolveTarget(session, found)) {
+                return null;
+            }
+            int need = PetEvolveRules.Need(session.TableMetadata.PetEvolutionTable, found.Metadata.Limit.Level, found.Rarity);
+            nextRarity = found.Rarity + 1;
+            resultLevel = Lua.CalcPetEvolutionResultLevel(nextRarity, found.Metadata.Limit.Level);
+            return PetEvolveRules.CanEvolve(found.Pet.EvolvePoints, need, resultLevel) ? found : null;
+        }
+
+        Item? pet;
+        int nextRarity;
+        int resultLevel;
         lock (session.Item) {
-            Item? pet = FindOwnPet(session, petUid);
-            if (pet?.Pet == null || !IsEvolveTarget(session, pet)) {
-                return;
+            pet = Ready(out nextRarity, out resultLevel);
+        }
+        if (pet == null) {
+            return;
+        }
+        ItemStats? evolved = null;
+        bool stored = session.TrySavePurchase(db => {
+            lock (session.Item) {
+                // Checked again with the bag held until the row is written.
+                if (Ready(out int again, out int againLevel) != pet || again != nextRarity || againLevel != resultLevel) {
+                    return false;
+                }
+                if (!SavePetAs(session, db, pet, item => {
+                        item.Rarity = nextRarity;
+                        evolved = PetEvolveRules.EvolvedStats(session.Field.ItemStatsCalc.GetStats(item), item.Stats);
+                        item.Stats = evolved;
+                        item.Pet!.Level = (short) resultLevel;
+                        item.Pet.Exp = 0;
+                        item.Pet.EvolvePoints = 0;
+                    })) {
+                    return false;
+                }
             }
+            db.AfterCommit(() => {
+                lock (session.Item) {
+                    pet.Rarity = nextRarity;
+                    pet.Stats = evolved;
+                    pet.Pet!.Level = (short) resultLevel;
+                    pet.Pet.Exp = 0;
+                    pet.Pet.EvolvePoints = 0;
+                }
+            });
+            return true;
+        });
+        if (!stored) {
+            session.Send(PetPacket.Error(PetError.s_common_error_unknown));
+            return;
+        }
 
-            int need = PetEvolveRules.Need(session.TableMetadata.PetEvolutionTable, pet.Metadata.Limit.Level, pet.Rarity);
-            int nextRarity = pet.Rarity + 1;
-            int resultLevel = Lua.CalcPetEvolutionResultLevel(nextRarity, pet.Metadata.Limit.Level);
-            if (!PetEvolveRules.CanEvolve(pet.Pet.EvolvePoints, need, resultLevel)) {
-                return;
-            }
-
-            ItemStats? old = pet.Stats;
-            pet.Rarity = nextRarity;
-            pet.Stats = PetEvolveRules.EvolvedStats(session.Field.ItemStatsCalc.GetStats(pet), old);
-            pet.Pet.Level = (short) resultLevel;
-            pet.Pet.Exp = 0;
-            pet.Pet.EvolvePoints = 0;
-
+        lock (session.Item) {
             session.Send(PetPacket.Evolve(session.Player.ObjectId, pet));
             session.ConditionUpdate(ConditionType.pet_evolution_by_rank, codeLong: nextRarity);
+            // The pet album keeps each pet's best grade (as a summon adds it, PetManager); the evolved grade goes in
+            // now and the album's entry is sent (mode 8, a quiet map write in CPetManager::OnPetCountUpdate).
+            // Before, the album took it only at the pet's next summon.
+            IDictionary<int, short> album = session.Player.Value.Unlock.Pets;
+            if (!album.TryGetValue(pet.Id, out short best) || best < nextRarity) {
+                album[pet.Id] = (short) nextRarity;
+                session.Send(PetPacket.AddCollection(pet.Id, (short) nextRarity));
+            }
             if (session.Pet?.Pet.Uid == pet.Uid) {
                 // The summoned pet's stats count in the owner's totals.
                 session.Player.Stats.Refresh();

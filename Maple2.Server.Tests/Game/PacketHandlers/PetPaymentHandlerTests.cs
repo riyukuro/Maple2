@@ -396,6 +396,65 @@ public class PetPaymentHandlerTests {
         Assert.That(test.TrophyCounter(23100384), Is.Null);
     }
 
+    private void Evolve(GameSession session) {
+        new PetHandler { BanWordStorage = null! }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(17);
+            writer.WriteLong(pet.Uid);
+        }));
+    }
+
+    // The evolved pet's row is stored at once: its rarity, level and spent points. Before, the evolution was made in
+    // memory only, so a stop before the next session save gave it back.
+    [Test]
+    public void Evolve_IsStoredAtOnce() {
+        GameSession session = Login(meso: 0);
+        pet.Pet!.Level = 50;
+        pet.Pet.EvolvePoints = 10;
+        int rarity = pet.Rarity;
+
+        Evolve(session);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assume.That(pet.Rarity, Is.EqualTo(rarity + 1));
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Item stored = db.GetItem(pet.Uid)!;
+        Assert.That(stored.Rarity, Is.EqualTo(rarity + 1));
+        Assert.That((stored.Pet!.Level, stored.Pet.Exp, stored.Pet.EvolvePoints), Is.EqualTo((pet.Pet.Level, 0L, 0)));
+    }
+
+    // An evolution whose store fails changes nothing: the pet keeps its rarity, stats and points.
+    [Test]
+    public void Evolve_NotStored_KeepsThePet() {
+        GameSession session = Login(meso: 0);
+        pet.Pet!.Level = 50;
+        pet.Pet.EvolvePoints = 10;
+        int rarity = pet.Rarity;
+        ItemStats? stats = pet.Stats;
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any();
+
+        Evolve(session);
+        test.FailSave = null;
+
+        Assert.That(pet.Rarity, Is.EqualTo(rarity));
+        Assert.That(pet.Stats, Is.SameAs(stats));
+        Assert.That((pet.Pet.Level, pet.Pet.EvolvePoints), Is.EqualTo(((short) 50, 10)));
+    }
+
+    // The pet album keeps each pet's best grade: the evolved grade goes in at once (mode 8 sends the entry), not
+    // at the pet's next summon.
+    [Test]
+    public void Evolve_RaisesTheAlbumGrade() {
+        GameSession session = Login(meso: 0);
+        pet.Pet!.Level = 50;
+        pet.Pet.EvolvePoints = 10;
+        int rarity = pet.Rarity;
+        session.Player.Value.Unlock.Pets[pet.Id] = (short) rarity;
+
+        Evolve(session);
+
+        Assert.That(session.Player.Value.Unlock.Pets[pet.Id], Is.EqualTo((short) (rarity + 1)));
+    }
+
     // The pet window has no evolution tab with PetEvolution01 off and no compose tab with PetBattle off
     // (uipetsystemdialog.cpp:339/369): nothing changes and nothing is paid.
     [Test]
@@ -479,6 +538,27 @@ public class PetPaymentHandlerTests {
         Assert.That(StoredMeso(), Is.EqualTo(session.Currency.Meso));
         Assert.That(test.Row(Fodders[0].Uid)!.OwnerId, Is.EqualTo(0));
         Assert.That(StoredPet(), Is.EqualTo((pet.Pet.Level, pet.Pet.Exp, pet.Pet.EvolvePoints)));
+    }
+
+    // The day's fusion count is stored with the fusion (it caps the pet fodders' bonus exp). Before, it was set in
+    // memory only, so a stop before the next session save gave the day's count back.
+    [Test]
+    public void Fusion_StoresTheDaysCountWithIt() {
+        GameSession session = Login(meso: 10_000_000, pets: 2);
+
+        new PetHandler { BanWordStorage = null! }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(12);
+            writer.WriteLong(pet.Uid);
+            writer.WriteShort(1);
+            writer.WriteLong(Fodders[0].Uid);
+            writer.WriteInt(1);
+        }));
+
+        Assume.That(session.Player.Value.Character.PetFusionCount, Is.EqualTo(1));
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Maple2.Database.Model.Cooldown stored = context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).Cooldown;
+        Assert.That(stored.PetFusionCount, Is.EqualTo(1));
+        Assert.That(stored.PetFusionTime, Is.EqualTo(session.Player.Value.Character.PetFusionTime));
     }
 
     // A fusion whose store fails takes nothing: the mesos are given back, the fodder stays and the pet keeps its exp.
