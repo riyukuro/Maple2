@@ -1199,6 +1199,9 @@ public sealed class TestGameSession {
         typeof(FieldManager).GetField("entryLock", Any)!.SetValue(field, new object());
         typeof(FieldManager).GetField(nameof(FieldManager.Metadata), Any)!.SetValue(field, map);
         typeof(FieldManager).GetField("<MapId>k__BackingField", Any)!.SetValue(field, map.Id);
+        // The constructor's instance before an instance field's own: a plain field.
+        typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(field,
+            new InstanceFieldMetadata(0, InstanceType.none, 0, false, 0, true, 0, 0, 0, 0));
         typeof(FieldManager).GetField(nameof(FieldManager.Plots), Any)!.SetValue(field, new ConcurrentDictionary<int, Plot>());
         typeof(FieldManager).GetField("<ItemMetadata>k__BackingField", Any)!.SetValue(field, itemMetadata);
         // An item a player drops is saved before it lands (SpawnItem).

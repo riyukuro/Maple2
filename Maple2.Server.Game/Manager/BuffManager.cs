@@ -230,8 +230,9 @@ public class BuffManager : IUpdatable {
             setHolder.Session.SkillSets.Add(additionalEffect.Property.SkillSetId);
         }
 
-        // A player gaining a buff: the GainBuff missions of a dungeon room.
-        if (Actor is FieldPlayer missionPlayer && Actor.Field is DungeonFieldManager dungeonField) {
+        // A player gaining a buff: the GainBuff missions of a dungeon room. A saved buff put back (SetCacheBuffs on
+        // entering) was gained before and is no step.
+        if (!restored && Actor is FieldPlayer missionPlayer && Actor.Field is DungeonFieldManager dungeonField) {
             dungeonField.CountMissions(missionPlayer, mission => mission.AddBuff(id));
         }
 

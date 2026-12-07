@@ -468,6 +468,11 @@ public class DungeonFieldManager : FieldManager {
     }
 
     public void CountMissions(FieldPlayer player, Func<DungeonMission, bool> step) {
+        // The client shows the missions only from the room's first field on (RoomStageDungeon mode 0, never sent in
+        // the lobby): a buff, death or hit in the lobby counts none.
+        if (FieldInstance.Type == InstanceType.DungeonLobby) {
+            return;
+        }
         foreach ((long characterId, List<DungeonMission> missions) in CountMissions(DungeonRoomRecord, player.Value.Character.Id, step)) {
             foreach (FieldPlayer roomPlayer in Players.Values) {
                 if (roomPlayer.Value.Character.Id == characterId) {
