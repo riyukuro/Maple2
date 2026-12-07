@@ -614,9 +614,11 @@ public class FieldNpc : Actor<Npc> {
         }
 
         // A monster that gave up on its target looks for targets again once its walk home ended or stopped (it was
-        // put idle, or the walk could not start).
+        // put idle, or the walk could not start). A walk still queued behind the battle's endAni (Down_A) has not
+        // stopped: before, the npc took its target back during the animation and never walked home.
         if (BattleState.Abandoned && !hasBeenBattling
-            && (returnTask is null || returnTask.IsDone || MovementState.State != ActorState.Walk)) {
+            && (returnTask is null || returnTask.IsDone
+                || (returnTask.Status == NpcTaskStatus.Running && MovementState.State != ActorState.Walk))) {
             BattleState.EndAbandon();
             returnTask = null;
         }

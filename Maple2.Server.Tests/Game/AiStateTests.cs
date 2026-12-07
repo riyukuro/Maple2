@@ -1036,6 +1036,38 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A monster whose battle ends with an endAni (Down_A) walks home once the animation is over, standing or chasing
+    // when it gave up; while Down_A plays it takes no target, though its old target is still in sight.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Abandon_TheWalkHomeFollowsTheBattleEndAnimation(bool chasing) {
+        Spawn([chasing ? Trace(20000) : Standby(1200)], sequences: [.. Walker, "Up_A", "Down_A"], position: new Vector3(500, 0, 0),
+            endAni: "Down_A", edit: metadata => metadata with {
+                Action = metadata.Action with { WalkSpeed = 60, RunSpeed = 150 },
+            });
+        npc.Origin = new Vector3(1500, 0, 0);
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 8000);
+        Assert.That(npc.BattleState.Abandoned, Is.True);
+        RunTo(start + 9000);
+        Assert.Multiple(() => {
+            Assert.That(((MovementState.NpcEmoteTask) CurrentTask!).Sequence, Is.EqualTo("Down_A"));
+            Assert.That(npc.BattleState.Abandoned, Is.True, "not while Down_A plays");
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+        });
+
+        CurrentTask!.Cancel(); // the animation's end
+        RunTo(start + 9100);
+        Assert.Multiple(() => {
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Walk));
+            Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Walk_A"));
+            Assert.That(npc.BattleState.Abandoned, Is.True);
+        });
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // Damage between the monster and its target, either way, counts the 8 s again.
     [TestCase(true)]
     [TestCase(false)]
