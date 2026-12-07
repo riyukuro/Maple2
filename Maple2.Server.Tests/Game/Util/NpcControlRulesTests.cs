@@ -310,6 +310,13 @@ public class NpcControlRulesTests {
         Assert.That(NpcControlRules.WireSequence(ActorState.SummonRevive, 12, null), Is.EqualTo(-1));
     }
 
+    [Test]
+    public void SkillCastIsSentWithoutASequence() {
+        // SkillUse drives StateSkill on the client; NpcControl during a cast sends state 0 with sequence -1.
+        Assert.That(NpcControlRules.WireSequence(ActorState.PcSkill, 12), Is.EqualTo(-1));
+        Assert.That(NpcControlRules.WireSequence(ActorState.PcSkill, 12, null), Is.EqualTo(-1));
+    }
+
     // The client's npc enters its stun state for every nonzero stun value of an enabled buff (AdditionalCliList::
     // FUN_1409713b0): 1 to 8 and 99 are the values in the data.
     [Test]

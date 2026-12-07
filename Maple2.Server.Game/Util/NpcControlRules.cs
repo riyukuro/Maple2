@@ -23,8 +23,9 @@ public static class NpcControlRules {
 
     public static byte JumpFlags(byte flags) => (byte) (flags | RotateFlag);
 
-    // A cast goes out as state 0 with the skill's sequence: the reader leaves the state alone for 0 and plays the
-    // sequence. KMS2 never sends state 16 (the client's StateSkill) for an npc.
+    // A cast goes out as state 0 with sequence -1 (WireSequence): the client's StateSkill plays the cast motion from
+    // SkillUse at its own speed, and CNpc::ApplySyncBlock leaves the animation alone for -1 while still placing the npc
+    // (KMS2 sends state 0, sequence -1 in 811 of 820 blocks during casts). KMS2 never sends state 16 for an npc.
     // An npc's emote goes out as state 1 with its sequence. KMS2 sends emotion sequences in state 1 (7,786 entries) and
     // never state 11 or 15 for an npc: the client's npc has neither state, so it drops the change (CStateManager::
     // ChangeState returns for a state the npc has not registered).
@@ -73,9 +74,10 @@ public static class NpcControlRules {
     // the entry that ends the state; otherwise the sequence playing.
     public static short SpawnSequenceId(bool modelHasSequence, bool spawnEnd, short playing) => modelHasSequence && !spawnEnd ? playing : (short) -1;
 
-    // A stunned npc is sent with sequence -1.
-    // Stun and a pet's revive state (StateSummonRevive picks its own motion) go out without a sequence.
-    public static short WireSequence(ActorState state, short sequence) => state is ActorState.Stun or ActorState.SummonRevive ? (short) -1 : sequence;
+    // Stun, a pet's revive state (StateSummonRevive picks its own motion), and skill casts (StateSkill plays the
+    // cast motion from SkillUse; KMS2 sends -1 in 98.9% of cast blocks) go out without a sequence.
+    public static short WireSequence(ActorState state, short sequence) =>
+        state is ActorState.Stun or ActorState.SummonRevive or ActorState.PcSkill ? (short) -1 : sequence;
 
     public static short WireSequence(ActorState state, short sequence, HitEntry? hit) => state == ActorState.Hit ? hit?.SequenceId ?? -1 : WireSequence(state, sequence);
 

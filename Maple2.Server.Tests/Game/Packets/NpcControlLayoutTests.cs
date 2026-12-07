@@ -300,14 +300,20 @@ public class NpcControlLayoutTests : NpcLayoutTestBase {
         Assert.That(Read(NpcControlPacket.Control(npc), false)[0].Speed, Is.EqualTo((short) 100));
     }
 
-    // A cast's motion speed stays on the server's clock; the entry carries 1.
+    // A cast's motion speed stays on the server's clock; the entry carries state 0, sequence -1, speed 1.
     [Test]
     public void Cast_SentAtOneKeepsItsMotionSpeed() {
         FieldNpc npc = SpawnMover();
         Assert.That(npc.Animation.TryPlaySequence("Attack_01_A", 1.5f, AnimationType.Skill), Is.True);
+        SetState(npc, ActorState.PcSkill);
 
-        Assert.That(npc.Animation.SequenceSpeed, Is.EqualTo(1.5f));
-        Assert.That(Read(NpcControlPacket.Control(npc), false)[0].Speed, Is.EqualTo((short) 100));
+        Entry entry = Read(NpcControlPacket.Control(npc), false)[0];
+        Assert.Multiple(() => {
+            Assert.That(npc.Animation.SequenceSpeed, Is.EqualTo(1.5f));
+            Assert.That(entry.State, Is.EqualTo((byte) ActorState.None));
+            Assert.That(entry.Sequence, Is.EqualTo((short) -1));
+            Assert.That(entry.Speed, Is.EqualTo((short) 100));
+        });
     }
 
     // An npc whose model anispeed is 1.5 plays its idle at 1.5 on the server and sends 1, as retail captures do; only a
