@@ -133,13 +133,13 @@ public sealed class NpcScriptManager {
         return true;
     }
 
-    public void EnterDialog() {
+    public bool EnterDialog() {
         // Basic shops are treated slightly different
         if (Npc?.Value.Metadata.Basic.Kind is 1 or > 10 and < 20) {
             TalkType = NpcTalkType.Talk;
             State = null;
             Button = GetButton();
-            return;
+            return false;
         }
         // The alliance npcs (kinds 100 to 108) open their own window (CNpc::GetTalkUiId 0x4f50): a Dialog answer with
         // no script finds no job talk on the client (UITalkManager::FindTalkScript, flag 1) and opens the window
@@ -148,19 +148,19 @@ public sealed class NpcScriptManager {
             TalkType = NpcTalkType.Dialog;
             State = null;
             Button = GetButton();
-            return;
+            return false;
         }
 
-        EnterTalk();
+        return EnterTalk();
     }
 
-    public void EnterTalk() {
+    public bool EnterTalk() {
         if (Npc == null) {
-            return;
+            return false;
         }
         ScriptState? scriptState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Script, metadata, Npc.Value.Id, Npc.MaidUid);
         if (scriptState == null) {
-            return;
+            return false;
         }
         if (scriptState.Type == ScriptStateType.Job) {
             JobCondition = session.ServerTableMetadata.JobConditionTable.Entries.GetValueOrDefault(Npc.Value.Id);
@@ -174,8 +174,7 @@ public sealed class NpcScriptManager {
         Index = 0;
         Button = GetButton();
         TalkReached();
-        // The first page's enter function; the caller sends the page (as Continue runs it before its page).
-        ProcessScriptFunction();
+        return true;
     }
 
     // talk_in with a target: the target is the npc script the talk reaches (every KR row's target is a <script> id of

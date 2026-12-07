@@ -332,16 +332,22 @@ public class NpcTalkHandler : FieldPacketHandler {
             if (script.TalkType.HasFlag(NpcTalkType.Dialog)) {
                 addedOptions++;
                 if (pick < addedOptions) {
-                    script.EnterDialog();
+                    bool entered = script.EnterDialog();
                     dialogue = new NpcDialogue(script.State?.Id ?? 0, script.Index, script.Button);
                     session.Send(NpcTalkPacket.Continue(script.TalkType, dialogue));
+                    if (entered) {
+                        script.ProcessScriptFunction();
+                    }
                     return;
                 }
             }
 
-            script.EnterTalk();
+            bool enteredTalk = script.EnterTalk();
             dialogue = new NpcDialogue(script.State?.Id ?? 0, script.Index, script.Button);
             session.Send(NpcTalkPacket.Continue(script.TalkType, dialogue));
+            if (enteredTalk) {
+                script.ProcessScriptFunction();
+            }
             return;
         }
 
@@ -493,11 +499,13 @@ public class NpcTalkHandler : FieldPacketHandler {
                 // The quest's start talk, as the client asks for it (see BeginAllianceQuest); a quest without a
                 // start script is started at once.
                 if (session.NpcScript?.Npc is { } npc && session.ScriptMetadata.TryGet(questId, out ScriptMetadata? script)) {
+                    NpcScriptManager? previous = session.NpcScript;
                     var talk = new NpcScriptManager(session, npc, script, null, NpcTalkType.Quest);
+                    session.NpcScript = talk;
                     if (talk.BeginAllianceQuest()) {
-                        session.NpcScript = talk;
                         return;
                     }
+                    session.NpcScript = previous;
                 }
                 QuestError error = session.Quest.Start(questId);
                 if (error != QuestError.none) {
@@ -537,11 +545,15 @@ public class NpcTalkHandler : FieldPacketHandler {
     }
 
     private void HandleTalkAlliance(GameSession session) {
-        if (session.NpcScript == null) {
+        NpcScriptManager? script = session.NpcScript;
+        if (script == null) {
             return;
         }
-        session.NpcScript.EnterTalk();
-        var dialogue = new NpcDialogue(session.NpcScript.State?.Id ?? 0, session.NpcScript.Index, session.NpcScript.Button);
-        session.Send(NpcTalkPacket.AllianceTalk(session.NpcScript.TalkType, dialogue));
+        bool entered = script.EnterTalk();
+        var dialogue = new NpcDialogue(script.State?.Id ?? 0, script.Index, script.Button);
+        session.Send(NpcTalkPacket.AllianceTalk(script.TalkType, dialogue));
+        if (entered) {
+            script.ProcessScriptFunction();
+        }
     }
 }

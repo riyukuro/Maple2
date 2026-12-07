@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -19,18 +20,28 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // UITalkManager::FindTalkScript, uitalkcinematic.cpp:1953-1956), a negated buff condition, the close for a quest with
 // no script (NpcTalk 7) and the first page's enter function. The npc, quest and item ids are made up.
 public class NpcTalkQuestScriptTests {
-    private const int NpcId = 11900003, NoScriptQuest = 10000011, ScriptQuest = 10000012, Present = 30000145;
+    private const int NpcId = 11900003, NoScriptQuest = 10000011, ScriptQuest = 10000012, Present = 30000145, FromMap = 2000001, ToMap = 2000002;
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     private TestGameSession test = null!;
 
-    private static FieldNpc Npc() {
-        var basic = new NpcMetadataBasic(0, 0, 0, 0, 0, 0, 0, 1, 0, false, 0, 0, 0, 0, [], [], 0);
+    private static FieldNpc Npc(int kind = 0) {
+        var basic = new NpcMetadataBasic(0, 0, 0, kind, 0, 0, 0, 1, 0, false, 0, 0, 0, 0, [], [], 0);
         var metadata = new NpcMetadata(NpcId, "npc", "", null!, null!, basic, null!, null!, null!, null!, null!, null!, null, null!);
         var npc = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", Any)!.SetValue(npc, new Npc(metadata, null));
         return npc;
     }
+
+    private static MapMetadata Field(int id) {
+        MapMetadata map = TestGameSession.Map(id);
+        return map with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], false, false, false, false, false, false, false) };
+    }
+
+    private static ScriptMetadata NpcPickScript(int scriptId = 10, ScriptStateType type = ScriptStateType.Script) => new(NpcId, ScriptType.Npc, new Dictionary<int, ScriptState> {
+        [1] = new ScriptState(1, ScriptStateType.Select, false, null, [new CinematicContent("", NpcTalkButton.SelectableTalk, 0, [], [])]),
+        [scriptId] = new ScriptState(scriptId, type, type == ScriptStateType.Script, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]),
+    });
 
     private static ScriptMetadata QuestScript(int questId) => new(questId, ScriptType.Quest, new Dictionary<int, ScriptState> {
         [100] = new ScriptState(100, ScriptStateType.Quest, false, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]),
@@ -40,6 +51,7 @@ public class NpcTalkQuestScriptTests {
         test = new TestGameSession();
         test.Register(TestGameSession.Metadata(Present));
         test.SetServerTable(conditions ?? new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new JobConditionTable(new Dictionary<int, JobConditionMetadata>()));
         if (functions != null) {
             test.SetServerTable(functions);
         }
@@ -128,5 +140,148 @@ public class NpcTalkQuestScriptTests {
         session.NpcScript = script;
         Assume.That(script.BeginQuest(), Is.True);
         Assert.That(session.Item.Inventory.Find(Present).Sum(item => item.Amount), Is.EqualTo(1));
+    }
+
+    // Entering a talk or dialog from the select list sends Continue (mode 2) before page 0's enter function runs
+    // (here a present, mode 3) so the page arrives before the function's packets or a warp.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SelectEnterTalk_SendsContinueBeforePageZeroFunction(bool dialog) {
+        var function = new ScriptFunctionMetadata(NpcId, 10, ScriptType.Npc, 1, false, 0, "", "", "", 0, 0, "", "",
+            [new ItemComponent(Present, 1, 1, ItemTag.None)], [], 0, "", "", "", 0, 0, 0, 0, false);
+        GameSession session = Start(functions: new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
+            [NpcId] = new() { [10] = new() { [1] = function } },
+        }));
+        ScriptMetadata script = NpcPickScript(10, dialog ? ScriptStateType.Job : ScriptStateType.Script);
+        NpcTalkType talkType = NpcTalkType.Select | (dialog ? NpcTalkType.Dialog : NpcTalkType.Talk);
+        session.NpcScript = new NpcScriptManager(session, Npc(), script, script.States[1], talkType);
+
+        var handler = new NpcTalkHandler { NpcMetadata = null!, ScriptMetadata = null!, ServerTableMetadata = test.ServerTableMetadata };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteInt(0);
+        }));
+
+        byte[] modes = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk).Select(packet => packet[2]).ToArray();
+        Assert.That(modes, Is.EqualTo(new byte[] { 2, 3 }));
+    }
+
+    // A page-0 warp entered from the select list sends Continue before the field change, not after it.
+    [Test]
+    public void SelectEnterTalk_PageZeroWarpSendsContinueBeforeFieldChange() {
+        var function = new ScriptFunctionMetadata(NpcId, 10, ScriptType.Npc, 1, false, 0, "", "", "", ToMap, 0, "", "",
+            [], [], 0, "", "", "", 0, 0, 0, 0, false);
+        test = new TestGameSession();
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
+            [NpcId] = new() { [10] = new() { [1] = function } },
+        }));
+        MapMetadata from = Field(FromMap);
+        test.AddMap(from, Field(ToMap));
+        GameSession session = test.Start();
+        test.EnterMovingOut(from);
+        test.TakeSent();
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) != SendOp.NpcTalk) {
+                session.NpcScript = null;
+            }
+        };
+
+        ScriptMetadata script = NpcPickScript();
+        session.NpcScript = new NpcScriptManager(session, Npc(), script, script.States[1], NpcTalkType.Select | NpcTalkType.Talk);
+        var handler = new NpcTalkHandler { NpcMetadata = null!, ScriptMetadata = null!, ServerTableMetadata = test.ServerTableMetadata };
+        Assert.DoesNotThrow(() => handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteInt(0);
+        })));
+
+        SendOp[] ops = test.TakeSent().Select(TestGameSession.Op).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(session.NpcScript, Is.Null);
+            Assert.That(Array.IndexOf(ops, SendOp.NpcTalk), Is.GreaterThanOrEqualTo(0));
+            Assert.That(ops.Last(), Is.Not.EqualTo(SendOp.NpcTalk));
+        });
+    }
+
+    // NpcTalk 9 (alliance officer's talk): sends AllianceTalk (mode 9) before page 0's enter function, and does not
+    // throw when that function leaves the field (clearing session.NpcScript).
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AllianceTalk_SendsPageBeforePageZeroFunctionAndSurvivesWarp(bool warp) {
+        var function = new ScriptFunctionMetadata(NpcId, 10, ScriptType.Npc, 1, false, 0, "", "", "", warp ? ToMap : 0, 0, "", "",
+            warp ? [] : [new ItemComponent(Present, 1, 1, ItemTag.None)], [], 0, "", "", "", 0, 0, 0, 0, false);
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(Present));
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
+            [NpcId] = new() { [10] = new() { [1] = function } },
+        }));
+        MapMetadata from = Field(FromMap);
+        test.AddMap(from, Field(ToMap));
+        GameSession session = test.Start();
+        if (warp) {
+            test.EnterMovingOut(from);
+            test.OnSend = packet => {
+                if (TestGameSession.Op(packet) != SendOp.NpcTalk) {
+                    session.NpcScript = null;
+                }
+            };
+        }
+        test.TakeSent();
+
+        ScriptMetadata script = NpcPickScript();
+        session.NpcScript = new NpcScriptManager(session, Npc(101), script, null, NpcTalkType.Dialog);
+        var handler = new NpcTalkHandler { NpcMetadata = null!, ScriptMetadata = null!, ServerTableMetadata = test.ServerTableMetadata };
+        Assert.DoesNotThrow(() => handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(9))));
+
+        List<byte[]> sent = test.TakeSent();
+        byte[] talkModes = sent.Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk).Select(packet => packet[2]).ToArray();
+        if (warp) {
+            SendOp[] ops = sent.Select(TestGameSession.Op).ToArray();
+            Assert.Multiple(() => {
+                Assert.That(session.NpcScript, Is.Null);
+                Assert.That(talkModes, Is.EqualTo(new byte[] { 9 }));
+                Assert.That(ops.Last(), Is.Not.EqualTo(SendOp.NpcTalk));
+            });
+        } else {
+            Assert.That(talkModes, Is.EqualTo(new byte[] { 9, 3 }));
+        }
+    }
+
+    // NpcTalk 8 mode 0 (alliance quest start talk): if page 0's enter function warps and clears session.NpcScript,
+    // the handler must not re-assign the stale officer talk afterward.
+    [Test]
+    public void AllianceQuestStart_PageZeroWarpLeavesNoStaleOfficerScript() {
+        var function = new ScriptFunctionMetadata(ScriptQuest, 100, ScriptType.Quest, 1, false, 0, "", "", "", ToMap, 0, "", "",
+            [], [], 0, "", "", "", 0, 0, 0, 0, false);
+        test = new TestGameSession();
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType> { [101] = AllianceType.KritiasMapleAlliance }));
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
+            [ScriptQuest] = new() { [100] = new() { [1] = function } },
+        }));
+        MapMetadata from = Field(FromMap);
+        test.AddMap(from, Field(ToMap));
+        GameSession session = test.Start();
+        test.EnterMovingOut(from);
+        _ = session.QuestMetadata.GetQuests();
+        QuestMetadata quest = TestGameSession.QuestData(ScriptQuest, QuestType.AllianceQuest);
+        test.Register(quest with { Basic = quest.Basic with { Alliance = AllianceType.KritiasMapleAlliance } });
+        test.Register(QuestScript(ScriptQuest));
+        test.TakeSent();
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) != SendOp.NpcTalk) {
+                session.NpcScript = null;
+            }
+        };
+
+        session.NpcScript = new NpcScriptManager(session, Npc(101), null, null, NpcTalkType.Dialog);
+        NpcTalkHandler.HandleAllianceQuest(session, ScriptQuest, 0);
+
+        byte[] talkModes = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk).Select(packet => packet[2]).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(talkModes, Is.EqualTo(new byte[] { 8 }));
+            Assert.That(session.NpcScript, Is.Null);
+        });
     }
 }
