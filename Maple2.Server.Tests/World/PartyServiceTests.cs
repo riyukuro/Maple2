@@ -271,6 +271,25 @@ public class PartyServiceTests {
             Is.EqualTo(new[] { PartySearchRequest.PartySearchOneofCase.Set, PartySearchRequest.PartySearchOneofCase.Remove }));
     }
 
+    // A listing's update is told to the members of the step it was made in: a member who leaves later in the same
+    // step still hears it. Before, the members were read after the step.
+    [Test]
+    public void PartySearchCreate_TellsTheMembersOfItsStep() {
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+        Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.Zero);
+        channel.Searches.Clear();
+
+        lookup.DungeonMatchStep(() => {
+            Assert.That(List(partyId).Error, Is.Zero);
+            Assert.That(lookup.TryGet(partyId, out PartyManager? manager), Is.True);
+            Assert.That(manager!.Leave(Guest), Is.EqualTo(PartyError.none));
+        });
+
+        PartySearchRequest set = channel.Searches.First(request => request.Set != null);
+        Assert.That(set.ReceiverIds, Is.EquivalentTo(new[] { Leader, Guest }));
+    }
+
     [Test]
     public void Respond_WithoutAnInvite_IsRefused() {
         int partyId = Create();
