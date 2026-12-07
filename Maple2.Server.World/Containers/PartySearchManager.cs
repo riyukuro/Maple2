@@ -54,14 +54,20 @@ public class PartySearchManager : IDisposable {
 
         request.PartyId = Party.Id;
         request.Id = PartySearch.Id;
+        // The members now, under the lock, as PartyManager.SendTo takes them: a later change in the step does not
+        // change who hears this one.
+        (short Channel, long[] Ids)[] targets = Party.Members.Values
+            .GroupBy(member => member.Info.Channel)
+            .Select(group => (group.Key, group.Select(member => member.Info.CharacterId).ToArray()))
+            .ToArray();
         PartyLookup.Defer(() => {
-            foreach (IGrouping<short, PartyMember> group in Party.Members.Values.GroupBy(member => member.Info.Channel)) {
-                if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
+            foreach ((short channel, long[] ids) in targets) {
+                if (!ChannelClients.TryGetClient(channel, out ChannelClient? client)) {
                     continue;
                 }
 
                 request.ReceiverIds.Clear();
-                request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
+                request.ReceiverIds.AddRange(ids);
 
                 try {
                     client.PartySearch(request);
