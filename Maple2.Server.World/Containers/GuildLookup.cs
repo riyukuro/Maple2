@@ -197,8 +197,9 @@ public class GuildLookup : IDisposable {
             ItemMetadata = itemMetadata,
             ServerTableMetadata = serverTableMetadata,
         };
+        // Two first lookups of one guild at once both read it; the second takes the one that is cached.
         if (!guilds.TryAdd(guild.Id, manager)) {
-            return null;
+            return guilds.TryGetValue(guild.Id, out GuildManager? cached) ? cached : null;
         }
         manager.RollPvp(DateTime.Now);
         return manager;

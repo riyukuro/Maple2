@@ -142,7 +142,13 @@ public class ClubManager : IDisposable {
         RemoveClub();
     }
 
+    // The player is out of the club: the other members are no longer followed (their listeners would keep this
+    // manager, which logout no longer disposes, and send their updates to the player).
     public void RemoveClub() {
+        foreach (ClubMember member in Club.Members.Values) {
+            EndListen(member);
+        }
+        tokenSource.Cancel();
         session.Clubs.TryRemove(Id, out _);
         session.Player.Value.Character.ClubIds.Remove(Id);
         session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {

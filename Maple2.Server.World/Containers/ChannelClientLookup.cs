@@ -342,13 +342,18 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                 if (id == channelId) {
                     continue;
                 }
-                channelClient.UpdatePlayer(new PlayerUpdateRequest {
-                    AccountId = playerInfo.AccountId,
-                    CharacterId = playerInfo.CharacterId,
-                    LastOnlineTime = DateTime.UtcNow.ToEpochSeconds(),
-                    Channel = -1,
-                    Async = true,
-                });
+                // Another channel that is down too must not keep the rest from the update, nor end the monitor.
+                try {
+                    channelClient.UpdatePlayer(new PlayerUpdateRequest {
+                        AccountId = playerInfo.AccountId,
+                        CharacterId = playerInfo.CharacterId,
+                        LastOnlineTime = DateTime.UtcNow.ToEpochSeconds(),
+                        Channel = -1,
+                        Async = true,
+                    });
+                } catch (RpcException ex) {
+                    logger.Warning("{Error} telling channel {Channel} that {CharacterId} is offline", ex.Message, id, playerInfo.CharacterId);
+                }
             }
         }
     }
@@ -360,11 +365,16 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
             }
 
             List<int> channelList = channels.Values.Where(ch => ch.Status is ChannelStatus.Active && !ch.InstancedContent).Select(ch => ch.Id).ToList();
-            channelClient.UpdateChannels(new Maple2.Server.Channel.Service.ChannelsUpdateRequest {
-                Channels = {
-                    channelList,
-                },
-            });
+            // A channel that does not answer is skipped: the others still get the list.
+            try {
+                channelClient.UpdateChannels(new Maple2.Server.Channel.Service.ChannelsUpdateRequest {
+                    Channels = {
+                        channelList,
+                    },
+                });
+            } catch (RpcException ex) {
+                logger.Warning("{Error} sending the channel list to channel {Channel}", ex.Message, id);
+            }
         }
     }
 

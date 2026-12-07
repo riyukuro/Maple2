@@ -169,6 +169,37 @@ public class GuildJoinTests {
         }));
     }
 
+    // A player who leaves the guild and joins again follows each member once: one field change is one row update.
+    [Test]
+    public void LeaveAndRejoin_FollowsAMemberOnce() {
+        var test = new TestGameSession();
+        test.Start();
+        test.SetTable(new Maple2.Model.Metadata.GuildTable(
+            new System.Collections.Generic.Dictionary<int, System.Collections.Generic.IReadOnlyDictionary<short, Maple2.Model.Metadata.GuildTable.Buff>>(),
+            new System.Collections.Generic.Dictionary<int, System.Collections.Generic.IReadOnlyDictionary<int, Maple2.Model.Metadata.GuildTable.House>>(),
+            new System.Collections.Generic.Dictionary<GuildNpcType, System.Collections.Generic.IReadOnlyDictionary<short, Maple2.Model.Metadata.GuildTable.Npc>>(),
+            new System.Collections.Generic.Dictionary<short, Maple2.Model.Metadata.GuildTable.Property>()));
+        test.World.AddPlayer(111, 11, "Joiner");
+        Assert.That(test.Session.PlayerInfo.GetOrFetch(11, out _), Is.True);
+        GuildManager manager = Manager(test, OneMemberGuild());
+        Assert.That(manager.AddMember("Leader", Member(11, "Joiner", 5)), Is.True);
+        manager.RemoveGuild();
+        typeof(GuildManager).GetProperty("Guild", Any)!.SetValue(manager, OneMemberGuild());
+        Assert.That(manager.AddMember("Leader", Member(11, "Joiner", 5)), Is.True);
+        test.TakeSent();
+
+        test.Session.PlayerInfo.ReceiveUpdate(new PlayerUpdateRequest {
+            AccountId = 111,
+            CharacterId = 11,
+            MapId = 2000062,
+        });
+
+        byte[][] sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Guild).ToArray();
+        Assert.That(sent.Select(System.Convert.ToHexString), Is.EqualTo(new[] {
+            System.Convert.ToHexString(GuildPacket.UpdateMemberMap("Joiner", 2000062).ToArray()),
+        }));
+    }
+
     [Test]
     public void AddMember_WithoutAGuildSendsNothing() {
         var test = new TestGameSession();

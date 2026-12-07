@@ -78,7 +78,8 @@ public class ClubLookup : IDisposable {
             ChannelClients = channelClients,
         };
 
-        return clubs.TryAdd(clubId, manager) ? manager : null;
+        // Two first lookups of one club at once both read it; both take the one that is cached.
+        return clubs.GetOrAdd(clubId, manager);
     }
 
     public ClubError Create(string name, long leaderId, out long clubId) {

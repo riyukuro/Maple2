@@ -209,6 +209,11 @@ public class GuildManager : IDisposable {
             });
         }
 
+        // The members are no longer followed: a listener left on them sent each update twice after a rejoin.
+        // The manager's own token stays, as it serves the next guild.
+        foreach (GuildMember member in Guild.Members.Values) {
+            EndListen(member);
+        }
         Guild = null;
         session.Player.Value.Character.GuildId = 0;
         // A guild recall can no longer be answered out of the guild.

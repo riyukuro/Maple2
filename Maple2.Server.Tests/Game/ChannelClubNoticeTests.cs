@@ -263,5 +263,17 @@ public class ChannelClubNoticeTests {
 
         Assert.That(Sent(), Is.Empty);
     }
+
+    // The player who leaves the club no longer follows the members who stay: their updates send nothing.
+    [Test]
+    public void LeavingTheClub_StopsFollowingTheOthers() {
+        Listen();
+        manager.RemoveMember(session.CharacterId);
+        test.TakeSent();
+
+        Update(request => request.Level = 40);
+
+        Assert.That(Sent(), Is.Empty);
+    }
     #endregion
 }

@@ -61,7 +61,12 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         // If data is not cached, fetch from database.
         using GameStorage.Request db = gameStorage.Context();
         info = db.GetPlayerInfo(characterId);
-        return info != null && cache.TryAdd(characterId, info);
+        if (info == null) {
+            return false;
+        }
+        // Two first lookups of one player at once both read it; both take the one that is cached.
+        info = cache.GetOrAdd(characterId, info);
+        return true;
     }
 
     // Try to get a cached player by account id and that's online, since we need a ChannelClient to notify.
