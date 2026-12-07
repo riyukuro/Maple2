@@ -234,7 +234,10 @@ public partial class FieldManager {
             Owner = owner,
             Position = spawnPosition,
             Rotation = rotation,
-            Origin = owner?.Position ?? spawnPosition,
+            // A mob wanders around the tile it spawned on, not around its spawner's centre: the group spreads up to
+            // SpawnDistance (250) from the centre, so a MoveArea circle around the centre sent edge mobs 2-3x their
+            // MoveArea away from where they stood (on the original server fresh spawns stay within MoveArea of their own spawn).
+            Origin = spawnPosition,
             SpawnPointId = owner?.Value.Id ?? 0,
             MaidUid = maidUid,
             PlayerSummon = playerSummon,
@@ -330,7 +333,9 @@ public partial class FieldManager {
             Owner = owner,
             Position = position,
             Rotation = rotation,
-            Origin = owner?.Position ?? position,
+            // A wild pet of a mob spawn wanders around the tile it spawned on, as the spawn's mobs do (SpawnNpc); a
+            // summoned pet has no spawn owner and follows its player.
+            Origin = position,
         };
         Pets[fieldPet.ObjectId] = fieldPet;
 

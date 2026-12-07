@@ -690,4 +690,23 @@ public class AgentNavigationTests {
         Assert.That(end.X, Is.EqualTo(0f).Within(0.01));
         Assert.That(end.Y, Is.EqualTo(0f).Within(0.05));
     }
+    // A wander point (GetRandomPatrolPoint) stays inside the MoveArea circle even when one poly is far bigger than
+    // the circle: DotRecast's FindRandomPointWithinCircle clips the poly to the circle (FindRandomPointAroundCircle
+    // would not), so a mob's wander reach is its MoveArea from its Origin.
+    [Test]
+    public void RandomPointWithinCircle_StaysInsideTheCircle_OnABigPoly() {
+        DtNavMesh navMesh = FlatQuad();
+        var query = new DtNavMeshQuery(navMesh);
+        var filter = new DtQueryDefaultFilter();
+        var center = new RcVec3f(5, 0, 5);
+        query.FindNearestPoly(center, new RcVec3f(2, 4, 2), filter, out long startRef, out _, out _);
+        var rand = new RcRand(1);
+        var distances = new List<float>();
+        for (int i = 0; i < 500; i++) {
+            Assert.That(query.FindRandomPointWithinCircle(startRef, center, 1f, filter, rand, out _, out RcVec3f point).Succeeded(), Is.True);
+            distances.Add(MathF.Sqrt((point.X - 5) * (point.X - 5) + (point.Z - 5) * (point.Z - 5)));
+        }
+        Assert.That(distances, Has.All.LessThanOrEqualTo(1.0001f));
+        Assert.That(distances.Max(), Is.GreaterThan(0.8f), "spread over the circle, not bunched at the center");
+    }
 }

@@ -128,7 +128,40 @@ public class MobSpawnEntityTests : TriggerTestBase {
         Assert.That(Alive().Max(npc => MathF.Max(MathF.Abs(npc.Position.X - 100), MathF.Abs(npc.Position.Y - 200))), Is.GreaterThan(75f), "250 reach");
     }
 
+    // Each mob of a group wanders around the tile it spawned on (its Origin), not around the spawner's centre: the
+    // group spreads up to SpawnDistance from the centre, and a MoveArea circle around the centre sent the edge mobs
+    // two to three times their MoveArea away from where they stood.
+    [Test]
+    public void SpreadMobs_WanderAroundTheirOwnSpawnTile() {
+        FieldMobSpawn spawn = Spawn(20, 30);
+
+        spawn.Update(1000);
+
+        List<FieldNpc> placed = Alive();
+        Assert.That(placed, Has.Count.EqualTo(20));
+        Assert.That(placed.Count(npc => Vector2.Distance(new Vector2(npc.Position.X, npc.Position.Y), new Vector2(spawn.Position.X, spawn.Position.Y)) > 10f),
+            Is.GreaterThan(0), "the group is spread around the centre");
+        Assert.That(placed, Has.All.Matches<FieldNpc>(npc => npc.Origin == npc.Position));
+    }
+
     private List<FieldNpc> Alive() => Field.Mobs.Values.Where(npc => npc.SpawnPointId == SpawnId).ToList();
+
+    // A wild pet of a spread spawn wanders around the tile it spawned on too, not the spawn's centre.
+    [Test]
+    public void AWildPet_WandersAroundItsOwnSpawnTile() {
+        FieldMobSpawn spawn = Spawn(1, 30);
+        test.RegisterPet(MobId, type: 2);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiStateTests.AiTable(new AiMetadata(Constant.PetFieldAiPath, [], [], [], [])));
+        ItemMetadata metadata = TestGameSession.Metadata(MobId, type: 11, slotMax: 1);
+        var item = new Item(metadata with { Property = metadata.Property with { PetId = MobId } });
+
+        FieldPet? pet = Field.SpawnPet(item, new Vector3(300, 200, 0), Vector3.Zero, owner: spawn);
+
+        Assert.That(pet, Is.Not.Null);
+        Assert.That(pet!.Origin, Is.EqualTo(pet.Position));
+        Assert.That(pet.Origin, Is.Not.EqualTo(spawn.Position));
+    }
 
     [Test]
     public void FirstUpdate_FillsThePopulation_AndAnnouncesEachMob() {
