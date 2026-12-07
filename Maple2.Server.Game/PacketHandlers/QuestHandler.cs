@@ -139,7 +139,11 @@ public class QuestHandler : FieldPacketHandler {
                 // id of an alliance quest in progress that the player wants to complete with completion
                 // tickets. The client reads no answer for a success (the completion packet shows it); a refusal
                 // is its text for a ticket that could not be used (Quest error 7).
-                if (!session.Quest.CompleteWithTickets(packet.ReadInt())) {
+                // The window is open in a talk with an officer of the quest's alliance and closes on death
+                // (UIAllianceQuestDialog::vfunc_67 ends the talk on close, :260-266): a request from anywhere else
+                // is refused like a ticket that could not be used.
+                int ticketQuestId = packet.ReadInt();
+                if (!CompletesWithTicketsHere(session, ticketQuestId) || !session.Quest.CompleteWithTickets(ticketQuestId)) {
                     session.Send(QuestPacket.Error(QuestError.s_alliance_quest_completion_ticket_error));
                 }
                 break;
@@ -188,6 +192,16 @@ public class QuestHandler : FieldPacketHandler {
     // any officer.
     internal static bool OfficerOf(IReadOnlyDictionary<int, AllianceType> officerNpcKinds, int kind, AllianceType alliance) {
         return officerNpcKinds.TryGetValue(kind, out AllianceType officer) && (alliance == AllianceType.AnyFaction || officer == alliance);
+    }
+
+    // Quest 33 comes from the alliance window of an officer's talk: the player is alive and talks with an officer of
+    // the quest's alliance.
+    internal static bool CompletesWithTicketsHere(GameSession session, int questId) {
+        if (session.Player.IsDead || !session.Quest.TryGetQuest(questId, out Quest? quest)) {
+            return false;
+        }
+        int kind = session.NpcScript?.Npc?.Value.Metadata.Basic.Kind ?? 0;
+        return OfficerOf(session.TableMetadata.FameTable.OfficerNpcKinds, kind, quest.Metadata.Basic.Alliance);
     }
 
     private static QuestError AcceptError(GameSession session, int questId, int npcObjectId) {

@@ -956,7 +956,10 @@ public sealed class QuestManager {
     /// <summary>
     /// Gives the player the rewards for completing the quest.
     /// </summary>
-    public bool Complete(Quest quest, bool bypassConditions = false) {
+    // consume: bag stacks (uid, amount) the completion takes (completion tickets). Their rows are stored in the
+    // completion's own purchase save, so the quest is stored completed only with them taken, and they leave the bag
+    // once it commits; the save takes the account lock before the bag lock, as the session save does.
+    public bool Complete(Quest quest, bool bypassConditions = false, IReadOnlyList<(long Uid, int Amount)>? consume = null) {
         completeResetRefused = false;
         // A quest the played client lacks is not completed (no reward, no packet), also not with bypassConditions.
         if (quest.State == QuestState.Completed || !PlayedClientQuests.Known(quest.Metadata.Basic)) {
@@ -1065,12 +1068,29 @@ public sealed class QuestManager {
         (long Meso, long Meret, long GameMeret) addedMeso = default;
         CurrencyManager.Added addedTreva = default, addedRue = default, addedMentee = default;
         long menteeMentorId = 0;
+        bool consumeTaken = true;
+        var consumeHeld = new List<int>();
         if (!session.TrySavePurchase(db => {
                 addedMeso = session.Currency.AddUnsent(meso + extraMeso, 0, 0);
                 addedTreva = session.Currency.AddUnsent(CurrencyType.Treva, treva);
                 addedRue = session.Currency.AddUnsent(CurrencyType.Rue, rue + extraRue);
-                return session.Mentoring.WriteMenteeCoin(db, menteeGrant, true, out addedMentee, out menteeMentorId)
-                       && db.SaveQuests(ownerId, [quest]) && db.SaveCurrency(session.Player);
+                if (!(session.Mentoring.WriteMenteeCoin(db, menteeGrant, true, out addedMentee, out menteeMentorId)
+                      && db.SaveQuests(ownerId, [quest]) && db.SaveCurrency(session.Player))) {
+                    return false;
+                }
+                if (consume != null) {
+                    foreach ((long uid, int amount) in consume) {
+                        if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
+                            return false;
+                        }
+                    }
+                    db.AfterCommit(() => {
+                        foreach ((long uid, int amount) in consume) {
+                            consumeTaken &= session.Item.Inventory.ConsumeStored(uid, amount, consumeHeld);
+                        }
+                    });
+                }
+                return true;
             }, undo: () => {
                 session.Currency.TakeBackAdded(addedMeso);
                 session.Currency.TakeBackAdded(addedTreva);
@@ -1080,6 +1100,12 @@ public sealed class QuestManager {
             (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount) =
                 (endTime, lastStartTime, lastEndTime, state, completionCount);
             return false;
+        }
+        if (consume != null) {
+            session.Item.Inventory.UpdateHeld(consumeHeld);
+            if (!consumeTaken) {
+                logger.Error("Quest {QuestId} stored with its items taken, but one left the bag before the commit", quest.Id);
+            }
         }
         session.Send(QuestPacket.Complete(quest));
         OfferDispatch(quest, QuestDispatchType.MonologueComplete);
@@ -1278,28 +1304,21 @@ public sealed class QuestManager {
             return false;
         }
 
-        lock (session.Item) {
-            if (session.Item.Inventory.Find(ItemTag.FameCompletionTicket).Sum(item => item.Amount) < cost) {
-                return false;
-            }
-            if (!Complete(quest, bypassConditions: true)) {
-                return false;
-            }
-            // Taken under the lock that counted them, so no other spend can take them between the count and the take.
-            if (!session.Item.Inventory.Consume([new IngredientInfo(ItemTag.FameCompletionTicket, cost)])) {
-                logger.Error("Quest {QuestId} completed but {Count} completion tickets could not be taken", questId, cost);
-            }
+        // The window lists only quests in progress (the client drops an expired one).
+        if (IsExpired(quest)) {
+            return false;
         }
-        // The completion and its rewards are stored at once, so the bag (the tickets taken) is stored right after,
-        // outside the bag lock as the purchase save needs: left to the session save, a crash gave the tickets back with
-        // the quest completed.
-        if (!session.TrySavePurchase(db => {
-                session.Item.Inventory.Save(db);
-                return true;
-            })) {
-            logger.Error("Quest {QuestId} completed with tickets, the bag not stored with it", questId);
+        // Only spendable tickets count (not locked, unlocking or expired), as the take needs. The tickets are stored
+        // as taken in the completion's own save (Complete's consume), not in a second one after it: a refused or
+        // failed second save left the quest completed and rewarded with the tickets kept. And the bag lock is no
+        // longer held around Complete, whose purchase save takes the account lock: a session save takes the account
+        // lock and then the bag lock, so the two could wait on each other.
+        IReadOnlyList<(long Uid, int Amount)>? plan = session.Item.Inventory.PlanConsume([new IngredientInfo(ItemTag.FameCompletionTicket, cost)]);
+        if (plan == null) {
+            return false;
         }
-        return true;
+        List<(long Uid, int Amount)> parts = plan.GroupBy(part => part.Uid).Select(group => (group.Key, group.Sum(part => part.Amount))).ToList();
+        return Complete(quest, bypassConditions: true, consume: parts);
     }
 
     private List<QuestMetadata> Missions() {

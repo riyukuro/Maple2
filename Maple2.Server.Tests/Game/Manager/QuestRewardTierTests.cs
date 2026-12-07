@@ -216,6 +216,58 @@ public class QuestRewardTierTests {
         Assert.That(context.Item.Where(row => row.ItemId == TicketId && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount), Is.EqualTo(left));
     }
 
+    // Only spendable tickets count: locked ones were counted, the quest completed and rewarded, and then the take
+    // (which skips locked items) failed, so the completion was free.
+    [Test]
+    public void CompleteWithTickets_LockedTicketsAreRefused() {
+        var prepared = new TestGameSession();
+        prepared.Store(Ticket(), 15);
+        GameSession session = Login(Job.Knight, prepared: prepared, items: [Ticket(), TestGameSession.Metadata(RewardId)]);
+        Quest quest = TicketQuest();
+        foreach (Maple2.Model.Game.Item ticket in session.Item.Inventory.Find(TicketId)) {
+            ticket.IsLocked = true;
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.CompleteWithTickets(quest.Id), Is.False);
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+            Assert.That(Held(session, TicketId), Is.EqualTo(15));
+            Assert.That(Held(session, RewardId), Is.EqualTo(0));
+        });
+    }
+
+    // Quest 33 comes from the alliance window of an officer's talk (UIAllianceQuestDialog, which ends the talk on
+    // close): outside a talk with an officer of the quest's alliance it is refused; in one it completes.
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public void Quest33_NeedsAnOfficersTalk(bool officer, bool completed) {
+        const int officerKind = 101;
+        var prepared = new TestGameSession();
+        prepared.Store(Ticket(), 15);
+        GameSession session = Login(Job.Knight, prepared: prepared, items: [Ticket(), TestGameSession.Metadata(RewardId)]);
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType> { [officerKind] = AllianceType.MapleAlliance }));
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        Quest quest = TicketQuest();
+        if (officer) {
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var basic = new NpcMetadataBasic(0, 0, 0, officerKind, 0, 0, 0, 1, 0, false, 0, 0, 0, 0, [], [], 0);
+            var metadata = new NpcMetadata(11900004, "npc", "", null!, null!, basic, null!, null!, null!, null!, null!, null!, null, null!);
+            var npc = (Maple2.Server.Game.Model.FieldNpc) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.Model.FieldNpc));
+            typeof(Maple2.Server.Game.Model.Actor<Npc>).GetField("<Value>k__BackingField", any)!.SetValue(npc, new Npc(metadata, null));
+            session.NpcScript = new Maple2.Server.Game.Manager.NpcScriptManager(session, npc, null, null, NpcTalkType.Dialog);
+        }
+        var handler = new Maple2.Server.Game.PacketHandlers.QuestHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(33);
+            writer.WriteInt(quest.Id);
+        }));
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(completed ? QuestState.Completed : QuestState.Started));
+            Assert.That(Held(session, TicketId), Is.EqualTo(completed ? 5 : 15));
+        });
+    }
+
     // With FameCompletionTicket off the client offers no ticket, so none is taken and the quest stays.
     [Test]
     public void CompleteWithTickets_NeedsTheFeature() {
