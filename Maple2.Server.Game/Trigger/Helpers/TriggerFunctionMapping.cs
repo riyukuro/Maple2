@@ -263,7 +263,7 @@ public static class TriggerFunctionMapping {
         { "monster_dead", attrs => new Trigger.MonsterDead(ParseIntArray(attrs?["spawn_ids"]?.Value), ParseBool(attrs?["auto_target"]?.Value), ParseBool(attrs?["negate"]?.Value)) },
         { "monster_in_combat", attrs => new Trigger.MonsterInCombat(ParseIntArray(attrs?["spawn_ids"]?.Value), ParseBool(attrs?["negate"]?.Value)) },
         { "npc_detected", attrs => new Trigger.NpcDetected(ParseInt(attrs?["box_id"]?.Value), ParseIntArray(attrs?["spawn_ids"]?.Value), ParseBool(attrs?["negate"]?.Value)) },
-        { "npc_is_dead", attrs => new Trigger.MonsterDead(ParseIntArray(attrs?["arg1"]?.Value), false, false) },
+        { "npc_is_dead", attrs => new Trigger.MonsterDead(ParseIntArray(attrs?["arg1"]?.Value), false, ParseBool(attrs?["negate"]?.Value)) },
         { "npc_is_dead_by_string_id", attrs => new Trigger.NpcIsDeadByStringId(attrs?["string_id"]?.Value ?? string.Empty) },
         { "object_interacted", attrs => new Trigger.ObjectInteracted(ParseIntArray(attrs?["interact_ids"]?.Value), ParseInt(attrs?["state"]?.Value)) },
         { "pvp_zone_ended", attrs => new Trigger.PvpZoneEnded(ParseInt(attrs?["box_id"]?.Value)) },

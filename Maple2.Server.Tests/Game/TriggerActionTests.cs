@@ -1888,6 +1888,9 @@ public class TriggerNpcTests : TriggerTestBase {
         Mob(9002, 6, dead: true);
         Assert.That(Condition("""<condition name="npc_is_dead" arg1="6" />"""), Is.True);
         Assert.That(Condition("""<condition name="npc_is_dead" arg1="5" />"""), Is.False);
+        // !NpcIsDead: the ingest writes negate="true" (TriggerMapper), which the condition reads as monster_dead does.
+        Assert.That(Condition("""<condition name="npc_is_dead" arg1="6" negate="true" />"""), Is.False);
+        Assert.That(Condition("""<condition name="npc_is_dead" arg1="5" negate="true" />"""), Is.True);
 
         Action("""<action name="remove_npc" arg1="5" />""");
         Field.Scheduler.InvokeAll();
