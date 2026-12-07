@@ -678,13 +678,6 @@ public class DungeonManager {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_NotFoundParty));
             return;
         }
-        // A limitEnter room is entered only with a count left, as CreateDungeonRoom asks; the button stays on the
-        // party panel of a member out of counts (UIDungeonRoomInfo::IsCooldown, uidungeonroomdialog.cpp:1798, only
-        // marks the room).
-        if (Metadata != null && !HasEnterCountLeft(Metadata)) {
-            session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, Metadata.Id));
-            return;
-        }
 
         // The room is closed some time after everyone left it, and the party panel keeps its Enter Dungeon button.
         // Ask before the move: once the client is told to move it leaves the field for the loading screen.

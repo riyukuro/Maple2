@@ -70,31 +70,8 @@ public class DungeonEnterLobbyTests {
 
     private SendOp[] Ops() => test.TakeSent().Select(TestGameSession.Op).ToArray();
 
-    // A limitEnter room without a count left is not entered from the party panel: the cooldown error, no move.
-    [Test]
-    public void ALimitEnterRoomWithNoCountLeft_TheCooldownError() {
-        Start();
-        Join();
-        DungeonRoomMetadata room = test.TableMetadata.DungeonRoomTable.Entries[Room];
-        room = room with { LimitEnter = true, Reward = room.Reward with { Count = 1 } };
-        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
-        session.Dungeon.Metadata = room;
-        session.Dungeon.Records[Room].UnionClears = 1;
-        session.Dungeon.Records[Room].UnionCooldownTimestamp = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
-        bool checkedRoom = false;
-        test.World.FieldWorld = _ => {
-            checkedRoom = true;
-            return new FieldResponse();
-        };
-
-        session.Dungeon.EnterLobby();
-
-        Assert.That(Ops(), Is.EqualTo(new[] { SendOp.RoomDungeon }));
-        Assert.That(checkedRoom, Is.False);
-    }
-
-    // The same room asked for through World (a party match or the party's Enter Dungeon on another channel): the
-    // channel holding the requester's session refuses to make it when no count is left.
+    // A limitEnter room without a count left, asked for through World (a party match or the party's Enter Dungeon
+    // on another channel): the channel holding the requester's session refuses to make it.
     [Test]
     public void CreateDungeon_ALimitEnterRoomWithNoCountLeft_IsRefused() {
         Start();
