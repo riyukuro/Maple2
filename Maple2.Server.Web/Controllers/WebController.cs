@@ -49,6 +49,24 @@ public class WebController : ControllerBase {
     // Kestrel's default 30 MB body, read whole into memory, from anyone (no login).
     public const int SmallRequestLimit = 0x10000;
 
+    // Each entry kept in the memory cache counts 1 against WebCacheEntries (Program.cs sets it as the cache's SizeLimit).
+    // The board keys take any search text and the personal ones any character id, all from requests without a login,
+    // so before, the cache grew with every new key for an hour. When it is full a new entry is not kept and the least
+    // used ones are dropped. Chosen here: 4096 entries.
+    public const long WebCacheEntries = 4096;
+
+    public static void SetCached<T>(IMemoryCache cache, string key, T value, TimeSpan duration) {
+        cache.Set(key, value, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = duration });
+    }
+
+    // irrq carries no token either, and an answer can be a board query. The client asks once per board, tab or page it
+    // shows (CGameRankingCli::RequestWeb, gamerankingcli.cpp:903 -> CSoapClient::RequestGameRanking), so each address
+    // (an IPv6 /56) is held to RankingLimit a minute. A refused one gets the empty answer: a 400 makes the client ask
+    // twice more. Chosen here: 120 a minute.
+    public const int RankingLimit = 120;
+    public static readonly TimeSpan RankingWindow = TimeSpan.FromMinutes(1);
+    private static readonly AddressRateLimiter RankingLimiter = new(RankingLimit, RankingWindow);
+
     [HttpPost("irrq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Rankings() {
@@ -59,8 +77,13 @@ public class WebController : ControllerBase {
         if (memoryStream.Length == 0) {
             return Results.BadRequest("Request was empty");
         }
-        IByteReader packet = new ByteReader(memoryStream.ToArray());
-        var request = GameRankingRequest.Read(packet);
+        if (!RankingLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
+            return Results.File(ZlibCompress(new ByteWriter()), "application/octet-stream");
+        }
+        GameRankingRequest? request = GameRankingRequest.TryRead(memoryStream.ToArray());
+        if (request == null) {
+            return Results.BadRequest("Request was short");
+        }
         (GameRankingType type, int unknown, long accountId, long characterId, long characterIdSearch, int rankingId, int seasonId, string userName) = request;
 
         // No key: an empty answer, as for a board with nothing to serve. A 400 makes the client send the request
@@ -161,6 +184,24 @@ public class WebController : ControllerBase {
     public const int UploadHeaderSize = 4 + 4 + 8 + 8 + 8 + 8 + 8;
     public const int MaxUploadFileSize = 0x100000 - 1;
 
+    public record UploadRequest(UgcType Type, long AccountId, long CharacterId, long UgcUid, byte[] File);
+
+    // Null for a body shorter than the header (before, its reads ran past the end of the body).
+    public static UploadRequest? ReadUpload(byte[] body) {
+        if (body.Length < UploadHeaderSize) {
+            return null;
+        }
+        var packet = new ByteReader(body);
+        packet.ReadInt();
+        var type = (UgcType) packet.ReadInt();
+        long accountId = packet.ReadLong();
+        long characterId = packet.ReadLong();
+        long ugcUid = packet.ReadLong();
+        packet.ReadLong(); // the upload's own value (FUN_1418a41a0); the folder id comes from the resource
+        packet.ReadLong(); // the file size
+        return new UploadRequest(type, accountId, characterId, ugcUid, packet.ReadBytes(packet.Available));
+    }
+
     [HttpPost("urq.aspx")]
     [RequestSizeLimit(UploadHeaderSize + MaxUploadFileSize)]
     public async Task<IResult> Upload() {
@@ -172,16 +213,11 @@ public class WebController : ControllerBase {
             return Results.BadRequest("Request was empty");
         }
 
-        IByteReader packet = new ByteReader(memoryStream.ToArray());
-        packet.ReadInt();
-        var type = (UgcType) packet.ReadInt();
-        long accountId = packet.ReadLong();
-        long characterId = packet.ReadLong();
-        long ugcUid = packet.ReadLong();
-        packet.ReadLong(); // the upload's own value (FUN_1418a41a0); the folder id comes from the resource
-        packet.ReadLong(); // the file size
-
-        byte[] fileBytes = packet.ReadBytes(packet.Available);
+        UploadRequest? upload = ReadUpload(memoryStream.ToArray());
+        if (upload == null) {
+            return Results.BadRequest("Request was short");
+        }
+        (UgcType type, long accountId, long characterId, long ugcUid, byte[] fileBytes) = upload;
 
         Log.Logger.Debug("Upload: type={Type}, accountId={AccountId}, characterId={CharacterId}, ugcUid={UgcUid}", type, accountId, characterId, ugcUid);
 
@@ -470,7 +506,7 @@ public class WebController : ControllerBase {
 
             ByteWriter writer = InGameRankPacket.Trophy(rankInfos);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -486,7 +522,7 @@ public class WebController : ControllerBase {
             TrophyRankInfo? info = db.GetTrophyRankInfo(characterId);
             ByteWriter writer = InGameRankPacket.PersonalRank(GameRankingType.PersonalTrophy, info?.Rank ?? 0);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -514,7 +550,7 @@ public class WebController : ControllerBase {
                 }
 
                 cachedData = writer.Buffer[..writer.Length];
-                cache.Set(cacheKey, cachedData, RankingCacheDuration);
+                SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
             }
 
             var result = new ByteWriter();
@@ -542,7 +578,7 @@ public class WebController : ControllerBase {
             }
 
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -557,7 +593,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = DarkStreamRanking.Board(db, type, jobCode, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -573,7 +609,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = RankDuelRanking.Board(db, type, season, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -589,7 +625,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = RankDuelRanking.Personal(db, type, season, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -615,7 +651,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = SurvivalRanking.Board(db, type, season, seasons, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -631,7 +667,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = SurvivalRanking.Personal(db, type, season, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -646,7 +682,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = ArcadeRanking.Board(db, type, arcadeId, seasonId, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -661,7 +697,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = ArcadeRanking.Personal(db, type, arcadeId, seasonId, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -678,7 +714,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = GuildPvpRanking.Board(db, type, season, seasons, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -694,7 +730,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = GuildPvpRanking.Personal(db, type, season, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -710,7 +746,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = ColosseumRanking.Board(db, type, season, jobCode, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -726,7 +762,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = ColosseumRanking.Personal(db, type, season, jobCode, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -742,7 +778,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = HomeCommendRanking.Board(db, type, month, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -758,7 +794,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = HomeCommendRanking.Personal(db, type, month, accountId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -773,7 +809,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = DarkStreamRanking.Personal(db, type, jobCode, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -788,7 +824,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.Board(db, type, rankingId, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -803,7 +839,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.WorldBossBoard(db, type, rankingId, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -818,7 +854,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.WorldBossPersonal(db, type, rankingId, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -833,7 +869,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.FameChallengeBoard(db, type, rankingId, userName ?? string.Empty);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -848,7 +884,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.FameChallengePersonal(db, type, rankingId, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -863,7 +899,7 @@ public class WebController : ControllerBase {
             using GameStorage.Request db = gameStorage.Context();
             ByteWriter writer = BossRanking.Personal(db, rankingId, characterId);
             cachedData = writer.Buffer[..writer.Length];
-            cache.Set(cacheKey, cachedData, RankingCacheDuration);
+            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
         }
 
         var result = new ByteWriter();
@@ -877,7 +913,7 @@ public class WebController : ControllerBase {
         if (!cache.TryGetValue(cacheKey, out IList<GuildTrophyRankInfo>? rankings)) {
             using GameStorage.Request db = gameStorage.Context();
             rankings = db.GetGuildTrophyRankings();
-            cache.Set(cacheKey, rankings, RankingCacheDuration);
+            SetCached(cache, cacheKey, rankings, RankingCacheDuration);
         }
 
         return rankings!;

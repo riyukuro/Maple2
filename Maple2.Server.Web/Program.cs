@@ -54,7 +54,7 @@ builder.WebHost.UseKestrel(options => {
     // });
 });
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
-builder.Services.AddMemoryCache();
+builder.Services.AddMemoryCache(options => options.SizeLimit = Maple2.Server.Web.Controllers.WebController.WebCacheEntries);
 builder.Services.AddControllers();
 
 builder.Logging.ClearProviders();

@@ -1,5 +1,6 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Network;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Web.Controllers;
@@ -21,6 +22,15 @@ public record GameRankingRequest(
     // get tabs from a season of the client's Table/SeasonData_<type>.xml that holds the server time. The client has no
     // answer reader for type 0, so whatever is sent back, the board stays empty.
     public bool KeyNotBuilt => Type == 0;
+
+    // Null for a body shorter than its fields or than the search length it names (before, the reads ran past the end).
+    public static GameRankingRequest? TryRead(byte[] body) {
+        try {
+            return Read(new BoundedPacketReader(new ByteReader(body), body.Length));
+        } catch (PacketOverreadException) {
+            return null;
+        }
+    }
 
     public static GameRankingRequest Read(IByteReader packet) {
         var type = packet.Read<GameRankingType>();

@@ -109,7 +109,7 @@ public class RankController : ControllerBase {
                 return page!;
             }
             page = build();
-            cache.Set(cacheKey, page, duration);
+            WebController.SetCached(cache, cacheKey, page, duration);
             return page;
         }
     }
