@@ -55,11 +55,15 @@ public sealed class QuestManager {
         characterValues = db.GetQuests(session.CharacterId);
     }
 
-    // The auto start quests the player can start now. Called at login once the guild is loaded: CanStart reads the
-    // guild's quest npc level (require guildNpcLevel), and EnterServer makes the guild manager after this one.
-    public void StartAutoQuests() {
+    // The auto start quests the player can start now. At login EnterServer calls it once every manager its requires
+    // read is made (the guild's quest npc level, the equips, the dungeon records, the gear score after the stats
+    // refresh) and after the entry's save, with notify false: the quest list (Quest 0x15 then 0x16) follows at once and
+    // carries the new quests, and 0x15 drops every quest the client held (CQuestManager::OnQuest,
+    // questmanager_2.cpp:948-958), so a start packet before it is lost. Later (an epic restart) each new quest, the
+    // account's as well, goes out as its start packet (Quest 2, questmanager_2.cpp:1004-1022).
+    public void StartAutoQuests(bool notify = true) {
         using GameStorage.Request db = session.GameStorage.Context();
-        Initialize(db);
+        Initialize(db, notify);
     }
 
     public void Load() {
@@ -177,7 +181,7 @@ public sealed class QuestManager {
         return values.TryGetValue(quest.Id, out Quest? held) && ReferenceEquals(held, quest);
     }
 
-    private void Initialize(GameStorage.Request db) {
+    private void Initialize(GameStorage.Request db, bool notify) {
         IEnumerable<QuestMetadata> quests = session.QuestMetadata.GetQuests();
         foreach (QuestMetadata metadata in quests) {
             // A live card's quest is started whether or not it is an auto start quest (the replayed card's are).
@@ -225,11 +229,10 @@ public sealed class QuestManager {
                 continue;
             }
 
-            if (metadata.Basic.Account > 0) {
-                accountValues.Add(metadata.Id, quest);
+            Add(quest);
+            if (!notify) {
                 continue;
             }
-            Add(quest);
             session.Send(QuestPacket.Start(quest));
             OfferDispatch(quest, QuestDispatchType.MonologueAccept);
         }

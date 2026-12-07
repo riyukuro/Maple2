@@ -419,8 +419,6 @@ public sealed partial class GameSession : Core.Network.Session {
         Quest = new QuestManager(this);
         Shop = new ShopManager(this);
         Guild = new GuildManager(this);
-        // After the guild: an auto start quest's guildNpcLevel require reads the guild's quest npc.
-        Quest.StartAutoQuests();
         Buddy = new BuddyManager(db, this);
         Item = new ItemManager(db, this, ItemStatsCalc);
         Buffs = new BuffManager(Player);
@@ -677,6 +675,9 @@ public sealed partial class GameSession : Core.Network.Session {
         Send(PrestigePacket.LoadMissions(player.Account));
         Item.Inventory.Load();
         Item.Furnishing.Load();
+        // The auto start quests, once their requires can be read (guild, equips, dungeon records, gear score after
+        // the stats refresh) and after the entry's save; Quest.Load sends them with the rest of the list.
+        Quest.StartAutoQuests(notify: false);
         // Load Quests
         Quest.Load();
         Quest.LoadAllianceMissions();

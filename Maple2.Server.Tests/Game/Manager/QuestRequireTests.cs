@@ -1,8 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
+using Maple2.Server.Core.Constants;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
@@ -211,6 +214,61 @@ public class QuestRequireTests {
         });
         session.Quest.StartAutoQuests();
         Assert.That(session.Quest.TryGetQuest(GuildQuest, out Quest? quest) && quest.State == QuestState.Started, Is.EqualTo(started));
+    }
+
+    // An account-wide auto start quest is held and its start packet (Quest 2) sent like a character's one: the client
+    // adds a quest only from Quest 2 or the login list (CQuestManager::OnQuest, questmanager_2.cpp:959-1022).
+    [Test]
+    public void StartAutoQuests_SendsTheAccountQuestStart() {
+        _ = session.QuestMetadata.GetQuests();
+        QuestMetadata metadata = TestGameSession.QuestData(GuildQuest);
+        test.Register(metadata with { Basic = metadata.Basic with { AutoStart = true, Account = 1 } });
+        test.TakeSent();
+        session.Quest.StartAutoQuests();
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Quest).ToList();
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(GuildQuest, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+            Assert.That(sent.Any(packet => packet[2] == 2 && BitConverter.ToInt32(packet, 3) == GuildQuest), Is.True);
+        });
+    }
+
+    // At login the new quests go out with the quest list (Quest 0x15 drops every quest the client held,
+    // questmanager_2.cpp:948-958), so the login start sends nothing of its own.
+    [Test]
+    public void StartAutoQuests_WithoutNotify_HoldsAndSendsNothing() {
+        _ = session.QuestMetadata.GetQuests();
+        QuestMetadata metadata = TestGameSession.QuestData(GuildQuest);
+        test.Register(metadata with { Basic = metadata.Basic with { AutoStart = true } });
+        test.TakeSent();
+        session.Quest.StartAutoQuests(notify: false);
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(GuildQuest, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.Quest));
+        });
+    }
+
+    // EnterServer starts the auto start quests once their requires can be read (equips, dungeon records, gear score
+    // after the stats refresh), after the entry's save and before the quest list.
+    [Test]
+    public void EnterServer_StartsAutoQuestsBeforeTheListAndAfterTheManagers() {
+        string text = System.IO.File.ReadAllText(Path.Combine(RepositoryRoot(), "Maple2.Server.Game", "Session", "GameSession.cs"));
+        int start = text.IndexOf("Quest.StartAutoQuests(", StringComparison.Ordinal);
+        Assert.Multiple(() => {
+            Assert.That(start, Is.GreaterThan(0));
+            foreach (string before in new[] { "Item = new ItemManager(", "Dungeon = new DungeonManager(", "if (!EntrySave())", "Stats.Refresh();" }) {
+                int at = text.IndexOf(before, StringComparison.Ordinal);
+                Assert.That(at, Is.GreaterThan(0).And.LessThan(start), before);
+            }
+            Assert.That(text.IndexOf("Quest.Load();", StringComparison.Ordinal), Is.GreaterThan(start));
+        });
+    }
+
+    private static string RepositoryRoot() {
+        DirectoryInfo? directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (directory != null && !Directory.Exists(Path.Combine(directory.FullName, "Maple2.File.Ingest"))) {
+            directory = directory.Parent;
+        }
+        return directory?.FullName ?? throw new InvalidOperationException("repository root not found");
     }
 
     // Accepted at quest npc level 1; the guild then upgrades its npc to 2. The quest is no longer offered, but the
