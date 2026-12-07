@@ -28,7 +28,7 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
         // on the server's one RequestKey): a second one on a socket that is in game is cut.
         if (session.AccountId != 0) {
             Logger.Warning("ResponseKey on a socket that holds account {AccountId}: cut", session.AccountId);
-            session.Disconnect();
+            session.Cut();
             return;
         }
         long accountId = packet.ReadLong();
