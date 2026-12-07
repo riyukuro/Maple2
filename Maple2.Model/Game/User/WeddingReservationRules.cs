@@ -37,8 +37,7 @@ public static class WeddingReservationRules {
     // weddingmanager.cpp:1061, WeddingProxy::CheckBase and CheckVisit, weddingproxy.cpp:531 and :545): only the
     // engaged couple (0x23), not from promiseLimitDays (WeddingPromiseLimitDay) after the engagement on (0x29), not
     // while the hall already reserved is still ahead (0x2b; heldTime is its ceremony time, 0 for none), and a
-    // ceremony at least modifyLimitHours (WeddingHallModifyLimitHour) away (0x36). A time of 0 is left to the hall
-    // time check.
+    // ceremony at least modifyLimitHours (WeddingHallModifyLimitHour) away (0x36, which a time of 0 fails too).
     public static WeddingError CheckReserve(MaritalStatus status, long engagedTime, long heldTime, long ceremonyTime, long now, int promiseLimitDays, int modifyLimitHours) {
         if (status != MaritalStatus.Engaged) {
             return WeddingError.s_wedding_result_err_only_promise_user;
@@ -49,8 +48,27 @@ public static class WeddingReservationRules {
         if (HoldsReservation(heldTime, now)) {
             return WeddingError.s_wedding_result_already_reservation;
         }
-        if (ceremonyTime > 0 && ceremonyTime < now + modifyLimitHours * 3600L) {
+        if (ceremonyTime < now + modifyLimitHours * 3600L) {
             return WeddingError.s_wedding_result_early_wedding_reserve;
+        }
+        return WeddingError.none;
+    }
+
+    // The schedule page the reservation and its change pick the time from (FUN_140fe3c40,
+    // uiweddinghallreservationpageschedule.cpp:253) opens hours from 4 hours ahead up to 7 days after the engagement
+    // (only the engaged couple reserves or changes, so up to 7 days from now). A time already past or more than
+    // MaxDaysAhead away is never sent, and is refused before the hall's time is looked up: an epoch out of the date
+    // range threw there. The change is not held to the modify limit: the client's change test
+    // (WeddingProxy::CheckReservationChange) does not look at the new time, and the page's first open hour starts up
+    // to an hour short of the 4 and draws nearer while the dialog stays open.
+    public const int MaxDaysAhead = 8;
+
+    public static WeddingError CheckTime(long ceremonyTime, long now) {
+        if (ceremonyTime < now) {
+            return WeddingError.s_wedding_result_early_wedding_reserve;
+        }
+        if (ceremonyTime > now + MaxDaysAhead * 86400L) {
+            return WeddingError.s_wedding_result_late_promise_time;
         }
         return WeddingError.none;
     }

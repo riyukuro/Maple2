@@ -1041,19 +1041,15 @@ public sealed class MarriageManager {
     }
 
     public bool ValidHallTime(long ceremonyTime, out WeddingError error) {
-        using GameStorage.Request db = session.GameStorage.Context();
-        if (ceremonyTime > 0) {
-            if (!db.WeddingHallTimeIsAvailable(ceremonyTime)) {
-                error = WeddingError.s_wedding_result_already_same_reservation;
-                return false;
-            }
-
-            if (ceremonyTime < DateTime.Now.ToEpochSeconds()) {
-                error = WeddingError.s_wedding_result_early_wedding_reserve;
-                return false;
-            }
+        error = WeddingReservationRules.CheckTime(ceremonyTime, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if (error != WeddingError.none) {
+            return false;
         }
-        error = WeddingError.none;
+        using GameStorage.Request db = session.GameStorage.Context();
+        if (!db.WeddingHallTimeIsAvailable(ceremonyTime)) {
+            error = WeddingError.s_wedding_result_already_same_reservation;
+            return false;
+        }
         return true;
     }
 

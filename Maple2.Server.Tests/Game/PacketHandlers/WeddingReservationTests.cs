@@ -1,4 +1,4 @@
-using Maple2.Tools.Extensions;
+﻿using Maple2.Tools.Extensions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -111,7 +111,7 @@ public class WeddingReservationTests {
     // Either partner may reserve; the other one is asked and the one who reserved pays.
     [Test]
     public void Reserve_ByEitherPartner_AsksTheOther() {
-        Assert.That(accepter.Session.Marriage.ReserveHall(Reservation(accepter, 0)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        Assert.That(accepter.Session.Marriage.ReserveHall(Reservation(accepter, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
         Assert.Multiple(() => {
             Assert.That(Modes(accepter), Is.Empty);
             Assert.That(Modes(proposer), Is.EqualTo(new List<byte> { 0xd }));
@@ -129,7 +129,7 @@ public class WeddingReservationTests {
     // id the packet named was inserted as sent.
     [Test]
     public void Reserve_ThePacketsHallId_IsNotStored() {
-        WeddingHall sent = Reservation(proposer, 0);
+        WeddingHall sent = Reservation(proposer, Now + 86400);
         sent.Id = 777;
         handler.Handle(proposer.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(13);
@@ -148,7 +148,7 @@ public class WeddingReservationTests {
     // The one who reserved cannot answer their own ask: that stored the hall on the other partner's merets.
     [Test]
     public void Reserve_TheReserversOwnYes_IsRefused() {
-        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, 0)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
         Answer(proposer, 7);
         Assert.Multiple(() => {
             Assert.That(StoredHalls(), Is.EqualTo(0));
@@ -161,7 +161,7 @@ public class WeddingReservationTests {
     // A second yes stored and paid the hall again.
     [Test]
     public void Reserve_ASecondYes_DoesNotPayAgain() {
-        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, 0)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
         Answer(accepter, 7);
         Assume.That(StoredHalls(), Is.EqualTo(1));
         Answer(accepter, 7);
@@ -173,7 +173,7 @@ public class WeddingReservationTests {
 
     [Test]
     public void Reserve_ANo_EndsTheAsk() {
-        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, 0)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
         Answer(accepter, 8);
         Answer(accepter, 7);
         Assert.Multiple(() => {
@@ -185,13 +185,36 @@ public class WeddingReservationTests {
     // The box answers 7 or 8 only; another answer was sent back as a result of its own.
     [Test]
     public void Reserve_AnotherAnswer_SendsNothing() {
-        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, 0)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
         accepter.TakeSent();
         Answer(accepter, 0x25);
         Assert.Multiple(() => {
             Assert.That(Modes(accepter), Is.Empty);
             Assert.That(StoredHalls(), Is.EqualTo(0));
         });
+    }
+
+    // The schedule page sends a time from 4 hours to 7 days ahead. A time of 0 or before skipped every time test and
+    // was stored; a time out of the date range threw where the hall's time was looked up.
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    [TestCase(long.MaxValue)]
+    [TestCase(long.MinValue)]
+    public void Reserve_AZeroOrOutOfRangeTime_IsRefused(long time) {
+        WeddingError error = WeddingError.none;
+        Assert.DoesNotThrow(() => error = proposer.Session.Marriage.ReserveHall(Reservation(proposer, time)));
+        Answer(accepter, 7);
+        Assert.Multiple(() => {
+            Assert.That(error, Is.Not.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+            Assert.That(StoredHalls(), Is.EqualTo(0));
+            Assert.That(proposer.Session.Currency.Meret, Is.EqualTo(1000));
+        });
+    }
+
+    [Test]
+    public void Reserve_MoreThanAWeekAhead_IsRefused() {
+        Assert.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 9 * 86400L)),
+            Is.EqualTo(WeddingError.s_wedding_result_late_promise_time));
     }
 
     [Test]

@@ -141,6 +141,7 @@ public class WeddingReservationPayTests(bool mysql) {
         MarriageId = payer.Session.Marriage.Marriage.Id,
         PackageId = packageId,
         PackageHallId = 1,
+        CeremonyTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400,
         ReserverAccountId = payer.AccountId,
         ReserverCharacterId = payer.CharacterId,
         ReserverName = payer.Session.PlayerName,

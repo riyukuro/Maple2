@@ -364,6 +364,16 @@ public class WeddingReservationEditTests(bool mysql) {
             Is.EqualTo(WeddingError.s_wedding_result_late_wedding_reserve_modify_time));
     }
 
+    // A change's new time out of the date range threw where the hall's time was looked up, and one of 0 or before was
+    // only tested against now.
+    [TestCase(-1L)]
+    [TestCase(long.MaxValue)]
+    public void Change_AnOutOfRangeTime_IsRefused(long time) {
+        WeddingError error = WeddingError.none;
+        Assert.DoesNotThrow(() => error = payer.Session.Marriage.ChangeReservationRequest(Reservation(time, hallId: 2)));
+        Assert.That(error, Is.EqualTo(time < 0 ? WeddingError.s_wedding_result_early_wedding_reserve : WeddingError.s_wedding_result_late_promise_time));
+    }
+
     // 23100425: <condition type="wedding_hall_change" value="1" />: a stored change counts for both of the couple.
     private static Quest WatchHallChange(TestGameSession test) => test.StartQuest(TestGameSession.QuestData(91000001) with {
         Conditions = [new ConditionMetadata(ConditionType.wedding_hall_change, 1, null, null)],
