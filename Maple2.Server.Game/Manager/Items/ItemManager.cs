@@ -110,7 +110,8 @@ public class ItemManager {
         return true;
     }
 
-    public bool MailItem(Item item) {
+    // onAdded: called with the item the mail holds (for a new item, its stored row with the uid).
+    public bool MailItem(Item item, Action<Item>? onAdded = null) {
         lock (session.Item) {
             using GameStorage.Request db = session.GameStorage.Context();
             var mail = new Mail {
@@ -141,6 +142,7 @@ public class ItemManager {
                 session.World.NotifyMail(session.CharacterId, mail.Id);
             } catch { /* ignored */ }
         }
+        onAdded?.Invoke(item);
         return true;
     }
 

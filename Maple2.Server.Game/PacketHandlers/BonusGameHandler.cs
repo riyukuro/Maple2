@@ -121,11 +121,14 @@ public class BonusGameHandler : FieldPacketHandler {
                 break;
             }
 
-            if (!session.Item.Inventory.Add(createdItem, true)) {
-                session.Item.MailItem(createdItem);
+            // The notice links the item that is held: the bag's row (or the stack it merged into) or the mail's row.
+            // The made item has no uid; the bag and the mail store a copy of it.
+            Item won = createdItem;
+            if (!session.Item.Inventory.Add(createdItem, true, onAdded: added => won = added)) {
+                session.Item.MailItem(createdItem, added => won = added);
             }
             rewardedItems.Add(new KeyValuePair<Item, int>(createdItem, result.Index));
-            wins.Add((result.DropItem, createdItem));
+            wins.Add((result.DropItem, won));
         }
 
         session.Send(BonusGamePacket.Spin(rewardedItems));
