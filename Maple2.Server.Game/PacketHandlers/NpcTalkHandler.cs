@@ -181,9 +181,11 @@ public class NpcTalkHandler : FieldPacketHandler {
         ScriptState? selectState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Select, metadata, npc.Value.Id, npc.MaidUid);
         ScriptState? questState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Quest, metadata, npc.Value.Id);
 
+        // Each quest the talk lists is an option of the pick menu (QuestPacket.Talk sends them all).
+        SortedDictionary<int, QuestMetadata> talkableQuests = NpcTalkUtil.TalkableQuests(session, npc.Value.Id);
         if (questState != null) {
             talkType |= NpcTalkType.Quest;
-            options++;
+            options += talkableQuests.Count;
         }
 
         if (scriptState?.Type == ScriptStateType.Job) {
@@ -240,7 +242,7 @@ public class NpcTalkHandler : FieldPacketHandler {
             selectedState = questState;
             talkType = NpcTalkType.Quest;
             // now that quest is selected, change the metadata to the quest's metadata
-            if (!session.ScriptMetadata.TryGet(session.Quest.GetAvailableQuests(npc.Value.Id).Keys.Min(), out metadata)) {
+            if (!session.ScriptMetadata.TryGet(talkableQuests.Keys.Min(), out metadata)) {
                 session.Send(NpcTalkPacket.Close());
                 npc.StopTalk();
                 return;
@@ -420,7 +422,10 @@ public class NpcTalkHandler : FieldPacketHandler {
             return;
         }
         if (!session.ScriptMetadata.TryGet(questId, out ScriptMetadata? metadata)) {
-            session.Send(NpcTalkPacket.Respond(npc, NpcTalkType.None, default));
+            // No page to open: Close (s2c mode 0) ends the talk (UITalkManager::OnTalkPacket, uitalkcinematic.cpp:1030),
+            // as the pick of a quest with no script does; a Respond left the talk scene open with dead buttons.
+            session.Send(NpcTalkPacket.Close());
+            npc.StopTalk();
             session.NpcScript = null;
             return;
         }

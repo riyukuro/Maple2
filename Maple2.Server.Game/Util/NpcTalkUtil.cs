@@ -57,12 +57,8 @@ public static class NpcTalkUtil {
                 scriptStates = MaidRules.PickStates(maidUid != 0, scriptStates, unconditioned);
                 return scriptStates.Count == 0 ? null : scriptStates[Random.Shared.Next(scriptStates.Count)];
             case ScriptStateType.Quest:
-                SortedDictionary<int, QuestMetadata> quests = session.Quest.GetAvailableQuests(npcId);
-                if (quests.Count == 0) {
-                    return null;
-                }
-
-                if (!session.ScriptMetadata.TryGet(quests.Keys.Min(), out ScriptMetadata? questMetadata)) {
+                SortedDictionary<int, QuestMetadata> quests = TalkableQuests(session, npcId);
+                if (quests.Count == 0 || !session.ScriptMetadata.TryGet(quests.Keys.Min(), out ScriptMetadata? questMetadata)) {
                     return null;
                 }
                 return GetQuestScriptState(session, questMetadata, npcId);
@@ -239,6 +235,11 @@ public static class NpcTalkUtil {
             if (scriptCondition.Buff.Value && !session.Player.Buffs.HasBuff(scriptCondition.Buff.Key)) {
                 return false;
             }
+
+            // buff="!id": the talker must not hold the buff, as the negated meso, level and trophy conditions.
+            if (!scriptCondition.Buff.Value && session.Player.Buffs.HasBuff(scriptCondition.Buff.Key)) {
+                return false;
+            }
         }
 
         if (scriptCondition.Meso.Key > 0) {
@@ -295,12 +296,30 @@ public static class NpcTalkUtil {
         return true;
     }
 
+    // The quests an npc's talk lists (QuestPacket.Talk, Quest 1): those it offers now that have a talk for their
+    // state. The client fills its talk's quest list in the order sent (CQuestManager::OnQuest mode 1,
+    // questmanager_2.cpp:996-1003) and, with no pick menu, opens the first one's talk (UITalkManager::FindTalkScript,
+    // uitalkcinematic.cpp:1953-1956, FindQuestTalk(m_ids[0])); a quest without a script row (10 in the KR data) or
+    // without a state for its talk has no talk to open, and when it was the lowest id it hid every other quest.
+    public static SortedDictionary<int, QuestMetadata> TalkableQuests(GameSession session, int npcId) {
+        var result = new SortedDictionary<int, QuestMetadata>();
+        foreach ((int questId, QuestMetadata quest) in session.Quest.GetAvailableQuests(npcId)) {
+            if (session.ScriptMetadata.TryGet(questId, out ScriptMetadata? script) && GetQuestScriptState(session, script, npcId) != null) {
+                result.Add(questId, quest);
+            }
+        }
+        return result;
+    }
+
     public static ScriptState? GetQuestScriptState(GameSession session, ScriptMetadata? scriptMetadata, int npcId) {
         if (scriptMetadata is null) {
             return null;
         }
         session.Quest.TryGetQuest(scriptMetadata.Id, out Quest? quest);
-        int stateBase = QuestRules.TalkStateBase(quest?.State, quest != null && QuestManager.CanStartAgain(quest),
+        // An event quest held from another run of its term starts again (QuestManager.Start, GetAvailableQuests), so
+        // its talk is the start talk, as for a quest whose repeat allows it.
+        int stateBase = QuestRules.TalkStateBase(quest?.State,
+            quest != null && (QuestManager.CanStartAgain(quest) || session.Quest.HeldFromAnotherTerm(quest)),
             quest != null && session.Quest.CanComplete(quest), quest != null && quest.Metadata.Basic.CompleteNpc == npcId);
         int stateId = stateBase == 0 ? 0 : GetFirstStateScript(scriptMetadata.States.Keys.ToArray(), stateBase, stateBase + 100);
 

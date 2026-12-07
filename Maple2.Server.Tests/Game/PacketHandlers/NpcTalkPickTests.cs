@@ -63,6 +63,7 @@ public class NpcTalkPickTests {
         test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
         var state = new ScriptState(100, ScriptStateType.Quest, false, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]);
         test.Register(new ScriptMetadata(questId, ScriptType.Quest, new Dictionary<int, ScriptState> { [100] = state }));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>>()));
         GameSession session = test.Start();
         test.TakeSent();
 

@@ -46,11 +46,13 @@ public sealed class NpcScriptManager {
         State = state;
 
         if (Npc != null) {
-            if (session.ServerTableMetadata.ScriptConditionTable.Entries.TryGetValue(Npc.Value.Id, out Dictionary<int, ScriptConditionMetadata>? scriptConditionMetadata)) {
+            // The script's own conditions: a quest script's are under its quest id (questScriptCondition), an npc
+            // script's under the npc id (npcScriptCondition); the ingest puts both in one table.
+            if (session.ServerTableMetadata.ScriptConditionTable.Entries.TryGetValue(metadata?.Id ?? Npc.Value.Id, out Dictionary<int, ScriptConditionMetadata>? scriptConditionMetadata)) {
                 scriptConditions = scriptConditionMetadata;
             }
             if (talkType.HasFlag(NpcTalkType.Quest)) {
-                Quests = session.Quest.GetAvailableQuests(Npc.Value.Id);
+                Quests = NpcTalkUtil.TalkableQuests(session, Npc.Value.Id);
             }
 
             if (state?.Type == ScriptStateType.Job) {
@@ -111,6 +113,8 @@ public sealed class NpcScriptManager {
 
         var dialogue = new NpcDialogue(State.Id, Index, Button);
         session.Send(NpcTalkPacket.AllianceQuestTalk(TalkType, dialogue, metadata.Id));
+        // The first page's enter function, as a talk's first page (BeginNpcTalk) and every later page (Continue).
+        ProcessScriptFunction();
         return true;
     }
 
@@ -125,6 +129,7 @@ public sealed class NpcScriptManager {
 
         var dialogue = new NpcDialogue(State.Id, Index, Button);
         session.Send(NpcTalkPacket.Continue(TalkType, dialogue, metadata!.Id));
+        ProcessScriptFunction();
         return true;
     }
 
@@ -166,8 +171,11 @@ public sealed class NpcScriptManager {
         TalkType = scriptState.Type == ScriptStateType.Script ? NpcTalkType.Talk : NpcTalkType.Dialog;
 
         State = scriptState;
+        Index = 0;
         Button = GetButton();
         TalkReached();
+        // The first page's enter function; the caller sends the page (as Continue runs it before its page).
+        ProcessScriptFunction();
     }
 
     // talk_in with a target: the target is the npc script the talk reaches (every KR row's target is a <script> id of
