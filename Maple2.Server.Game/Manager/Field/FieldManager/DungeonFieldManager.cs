@@ -191,10 +191,14 @@ public class DungeonFieldManager : FieldManager {
                 resultLogger.Debug("Dungeon {DungeonId} already has its result {State}; {NewState} ignored", DungeonId, DungeonRoomRecord.State, state);
                 return false;
             }
-            if (state == DungeonState.Clear && DungeonRoomRecord.State == DungeonState.None) {
+            if (state == DungeonState.Clear) {
                 long seconds = (FieldTick - DungeonRoomRecord.StartTick) / 1000;
-                playTime = ScorePlayTime(DungeonRoomRecord, seconds);
-                KeepBossClear(seconds);
+                if (DungeonRoomRecord.State == DungeonState.None) {
+                    playTime = ScorePlayTime(DungeonRoomRecord, seconds);
+                    KeepBossClear(seconds);
+                }
+                // Each end of a Colosseum run is offered to the board (a later run of the room can go further); the
+                // season keeps the best.
                 KeepColosseumRun(seconds);
             }
             // Under the missions' lock: a count running on another thread ends before the result, and none starts after it.
@@ -430,8 +434,8 @@ public class DungeonFieldManager : FieldManager {
         return (room.FirstCharacterId, record.Round);
     }
 
-    // The first end of a Colosseum room keeps the run as the character's best of the season, when it is in the
-    // field. A run outside every Colosseum season keeps nothing.
+    // A Colosseum run's end keeps the run as the character's best of the season, when it is in the field and goes
+    // further than the best. The time counts from the room's entry. A run outside every Colosseum season keeps nothing.
     private void KeepColosseumRun(long seconds) {
         if (ColosseumRun(DungeonMetadata, DungeonRoomRecord) is not { } run || !TryGetPlayerById(run.CharacterId, out FieldPlayer? _)) {
             return;

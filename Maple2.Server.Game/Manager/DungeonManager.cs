@@ -1056,7 +1056,10 @@ public class DungeonManager {
         } else {
             // The rounds the period counted before this clear (the Colosseum keeps its rounds as the reward count).
             int roundsBefore = RewardCount(record, clearTimeStamp);
-            if (DungeonRoomRules.HasCountLeft(record, Metadata.Reward.Count, Metadata.Reward.SubRewardCount, clearTimeStamp, ExtraRewardCount(Metadata.Id))) {
+            // A Colosseum run that adds no round to the period's count is no counted clear: it pays no round, and no
+            // clear flag (prestige, event boxes, dungeon_reward), as each round is paid once per period.
+            bool addsRounds = Metadata.GroupType != DungeonGroupType.colosseum || UserRecord.Round > roundsBefore;
+            if (addsRounds && DungeonRoomRules.HasCountLeft(record, Metadata.Reward.Count, Metadata.Reward.SubRewardCount, clearTimeStamp, ExtraRewardCount(Metadata.Id))) {
                 UpdateUnionRecord(record, Metadata, clearTimeStamp);
                 UpdateDungeonRecord(record, Metadata, clearTimeStamp);
                 UserRecord.Flag |= DungeonBonusFlag.Clear;
@@ -1384,7 +1387,8 @@ public class DungeonManager {
         }
 
         if (metadata.GroupType == DungeonGroupType.colosseum) {
-            record.TotalClears = UserRecord.Round;
+            // The highest round reached: a shorter run does not lower it.
+            record.TotalClears = Math.Max(record.TotalClears, UserRecord.Round);
         } else {
             record.TotalClears++;
         }

@@ -131,6 +131,20 @@ public class DungeonBoardClearTests {
         Assert.That(Best()?.Rounds, Is.EqualTo(7));
     }
 
+    // A later run in the same room (the Colosseum's script starts over after each end) that goes further is the
+    // new best; the room's earlier result does not keep it off the board.
+    [Test]
+    public void ColosseumClear_ALaterRunInTheRoom_IsKept() {
+        Enter(DungeonGroupType.colosseum);
+        record.UserResults[test.CharacterId].Round = 3;
+        Field.ChangeState(DungeonState.Clear, showResult: false);
+        record.UserResults[test.CharacterId].Round = 7;
+
+        Field.ChangeState(DungeonState.Clear, showResult: false);
+
+        Assert.That(Best()?.Rounds, Is.EqualTo(7));
+    }
+
     // Outside every Colosseum season the run is not kept.
     [Test]
     public void ColosseumClear_OutsideASeason_KeepsNothing() {

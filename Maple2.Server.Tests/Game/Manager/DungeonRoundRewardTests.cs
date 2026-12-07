@@ -110,6 +110,20 @@ public class DungeonRoundRewardTests {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A run that ends below the period's rounds adds none: no clear (no prestige, event box or dungeon_reward), and
+    // the room's highest round stays.
+    [Test]
+    public void ARunWithNoNewRound_IsNoClear_AndKeepsTheHighestRound() {
+        Clear(3);
+        session.Dungeon.UserRecord = new DungeonUserRecord(Room, test.CharacterId);
+
+        Clear(1);
+
+        Assert.That(session.Dungeon.UserRecord!.Flag.HasFlag(DungeonBonusFlag.Clear), Is.False);
+        Assert.That(session.Dungeon.Records[Room].TotalClears, Is.EqualTo(3));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     [Test]
     public void RoundRewardIds_FollowTheClientsRange() {
         DungeonRoundMetadata[] rounds = [new(901, 0), new(0, 0), new(903, 0)];
