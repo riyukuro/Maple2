@@ -57,21 +57,29 @@ public partial class GameStorage {
         // one: a visitor whose play was lost played again for another drop and owner mail. The row is now read again
         // under its lock (the in-memory store of the tests has none) and the change made on it, in the caller's
         // transaction when it has one (a feeding's, with the feed's take), else in its own.
+        // The lock and the read are one locking select: it reads the row as last committed. A plain read after the
+        // lock read the transaction's snapshot, which a feeding's transaction took at its first read (the wallet,
+        // the feed), before a play committed on another channel, so the feeding wrote that play away.
         private Maple2.Model.Game.Nurturing? StoreNurturing(long ownerId, InteractCube cube, Func<Maple2.Model.Game.Nurturing, bool> apply,
                                                             NurturingDaily? daily) {
             bool relational = Context.Database.IsRelational();
             IDbContextTransaction? own = relational && Context.Database.CurrentTransaction == null ? Context.Database.BeginTransaction() : null;
             try {
+                Nurturing? row;
                 if (relational) {
-                    Context.Database.ExecuteSqlRaw("SELECT `AccountId` FROM `nurturing` WHERE `AccountId` = {0} AND `InteractId` = {1} FOR UPDATE",
-                        ownerId, cube.Metadata.Id);
+                    // A row this request tracks already would be returned as tracked, not as read.
+                    if (Context.Nurturing.Local.FirstOrDefault(entry => entry.AccountId == ownerId && entry.InteractId == cube.Metadata.Id)
+                        is { } tracked) {
+                        Context.Entry(tracked).State = EntityState.Detached;
+                    }
+                    // AsEnumerable: the select runs as written (a composed LIMIT would wrap it).
+                    row = Context.Nurturing.FromSqlRaw("SELECT * FROM `nurturing` WHERE `AccountId` = {0} AND `InteractId` = {1} FOR UPDATE",
+                        ownerId, cube.Metadata.Id).AsEnumerable().FirstOrDefault();
+                } else {
+                    row = Context.Nurturing.Find(ownerId, cube.Metadata.Id);
                 }
-                Nurturing? row = Context.Nurturing.Find(ownerId, cube.Metadata.Id);
                 if (row is null) {
                     return null;
-                }
-                if (Context.Entry(row).State == EntityState.Unchanged) {
-                    Context.Entry(row).Reload();
                 }
                 var stored = new Maple2.Model.Game.Nurturing(row.Exp, row.ClaimedGiftForStage, row.PlayedBy, row.CreationTime, row.LastFeedTime,
                     cube.Metadata.Nurturing);
