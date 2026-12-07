@@ -34,7 +34,8 @@ public sealed class NpcScriptManager {
     public int Index { get; private set; } = 0;
     private readonly ILogger logger = Log.Logger.ForContext<NpcScriptManager>();
 
-    public NpcScriptManager(GameSession session, FieldNpc? npc, ScriptMetadata? metadata, ScriptState? state, NpcTalkType talkType) {
+    public NpcScriptManager(GameSession session, FieldNpc? npc, ScriptMetadata? metadata, ScriptState? state, NpcTalkType talkType,
+                            SortedDictionary<int, QuestMetadata>? talkableQuests = null) {
         this.session = session;
         // A new talk offers no roulette until it opens one (BonusGameHandler.HandleLoad).
         session.BonusGameOffered = 0;
@@ -52,7 +53,7 @@ public sealed class NpcScriptManager {
                 scriptConditions = scriptConditionMetadata;
             }
             if (talkType.HasFlag(NpcTalkType.Quest)) {
-                Quests = NpcTalkUtil.TalkableQuests(session, Npc.Value.Id);
+                Quests = talkableQuests ?? NpcTalkUtil.TalkableQuests(session, Npc.Value.Id);
             }
 
             if (state?.Type == ScriptStateType.Job) {

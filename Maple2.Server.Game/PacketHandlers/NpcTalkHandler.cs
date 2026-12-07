@@ -179,10 +179,10 @@ public class NpcTalkHandler : FieldPacketHandler {
         }
         ScriptState? scriptState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Script, metadata, npc.Value.Id, npc.MaidUid);
         ScriptState? selectState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Select, metadata, npc.Value.Id, npc.MaidUid);
-        ScriptState? questState = NpcTalkUtil.GetInitialScriptType(session, ScriptStateType.Quest, metadata, npc.Value.Id);
 
         // Each quest the talk lists is an option of the pick menu (QuestPacket.Talk sends them all).
         SortedDictionary<int, QuestMetadata> talkableQuests = NpcTalkUtil.TalkableQuests(session, npc.Value.Id);
+        ScriptState? questState = NpcTalkUtil.FirstQuestScriptState(session, talkableQuests, npc.Value.Id);
         if (questState != null) {
             talkType |= NpcTalkType.Quest;
             options += talkableQuests.Count;
@@ -259,7 +259,7 @@ public class NpcTalkHandler : FieldPacketHandler {
             selectedState = scriptState ?? selectState;
         }
 
-        session.NpcScript = new NpcScriptManager(session, npc, metadata, selectedState, talkType);
+        session.NpcScript = new NpcScriptManager(session, npc, metadata, selectedState, talkType, talkableQuests);
         if (!session.NpcScript.BeginNpcTalk()) {
             session.NpcScript = null;
         }

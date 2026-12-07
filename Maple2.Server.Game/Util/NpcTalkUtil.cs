@@ -57,11 +57,7 @@ public static class NpcTalkUtil {
                 scriptStates = MaidRules.PickStates(maidUid != 0, scriptStates, unconditioned);
                 return scriptStates.Count == 0 ? null : scriptStates[Random.Shared.Next(scriptStates.Count)];
             case ScriptStateType.Quest:
-                SortedDictionary<int, QuestMetadata> quests = TalkableQuests(session, npcId);
-                if (quests.Count == 0 || !session.ScriptMetadata.TryGet(quests.Keys.Min(), out ScriptMetadata? questMetadata)) {
-                    return null;
-                }
-                return GetQuestScriptState(session, questMetadata, npcId);
+                return FirstQuestScriptState(session, TalkableQuests(session, npcId), npcId);
             case ScriptStateType.Select:
                 if (metadata is null) {
                     return null;
@@ -309,6 +305,13 @@ public static class NpcTalkUtil {
             }
         }
         return result;
+    }
+
+    public static ScriptState? FirstQuestScriptState(GameSession session, SortedDictionary<int, QuestMetadata> quests, int npcId) {
+        if (quests.Count == 0 || !session.ScriptMetadata.TryGet(quests.Keys.Min(), out ScriptMetadata? questMetadata)) {
+            return null;
+        }
+        return GetQuestScriptState(session, questMetadata, npcId);
     }
 
     public static ScriptState? GetQuestScriptState(GameSession session, ScriptMetadata? scriptMetadata, int npcId) {

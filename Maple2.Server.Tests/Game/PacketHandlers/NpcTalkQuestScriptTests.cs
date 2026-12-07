@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -12,6 +13,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -30,6 +32,8 @@ public class NpcTalkQuestScriptTests {
         var metadata = new NpcMetadata(NpcId, "npc", "", null!, null!, basic, null!, null!, null!, null!, null!, null!, null, null!);
         var npc = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", Any)!.SetValue(npc, new Npc(metadata, null));
+        typeof(Actor<Npc>).GetField("<Transform>k__BackingField", Any)!.SetValue(npc, new Transform());
+        typeof(FieldNpc).GetField(nameof(FieldNpc.SpawnAnimation), Any)!.SetValue(npc, "spawn");
         return npc;
     }
 
@@ -52,6 +56,7 @@ public class NpcTalkQuestScriptTests {
         test.Register(TestGameSession.Metadata(Present));
         test.SetServerTable(conditions ?? new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
         test.SetServerTable(new JobConditionTable(new Dictionary<int, JobConditionMetadata>()));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>>()));
         if (functions != null) {
             test.SetServerTable(functions);
         }
@@ -283,5 +288,75 @@ public class NpcTalkQuestScriptTests {
             Assert.That(talkModes, Is.EqualTo(new byte[] { 8 }));
             Assert.That(session.NpcScript, Is.Null);
         });
+    }
+
+    // An event quest held from a prior run of its active term (HeldFromAnotherTerm) gets its start talk (state 100)
+    // and is listed by TalkableQuests; one completed during the current run has no start talk.
+    [Test]
+    public void EventQuestHeldFromAnotherTerm_GetsItsStartTalk() {
+        const string termTag = "202612_TermTest";
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        test = new TestGameSession();
+        test.SetServerTable(new TermTagTable(new Dictionary<int, TermTagTable.Entry> {
+            [1] = new(1, termTag, now - 3600, now + 3600),
+        }));
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>>()));
+        GameSession session = test.Start();
+        _ = session.QuestMetadata.GetQuests();
+
+        QuestMetadata metadata = TestGameSession.QuestData(ScriptQuest, QuestType.EventQuest);
+        metadata = metadata with { Basic = metadata.Basic with { StartNpc = NpcId, EventTag = termTag } };
+        test.Register(metadata);
+        ScriptMetadata script = QuestScript(ScriptQuest);
+        test.Register(script);
+
+        Quest held = test.StartQuest(metadata);
+        held.State = QuestState.Completed;
+        held.StartTime = now - 7200; // prior run of the term
+        Assume.That(session.Quest.HeldFromAnotherTerm(held), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, NpcId)?.Id, Is.EqualTo(100));
+            Assert.That(NpcTalkUtil.TalkableQuests(session, NpcId).Keys, Is.EqualTo(new[] { ScriptQuest }));
+        });
+
+        held.StartTime = now - 100; // completed in the current run
+        Assume.That(session.Quest.HeldFromAnotherTerm(held), Is.False);
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, NpcId), Is.Null);
+    }
+
+    // BeginTalk computes TalkableQuests once per talk and passes it to both the initial quest state lookup and
+    // NpcScriptManager (avoiding three redundant TalkableQuests scans per talk).
+    [Test]
+    public void BeginTalk_ComputesTalkableQuestsOnce() {
+        GameSession session = Start();
+        OfferQuests();
+        NpcTalkHandler.BeginTalk(session, Npc());
+
+        string source = System.IO.File.ReadAllText(Path.Combine(RepositoryRoot(), "Maple2.Server.Game", "PacketHandlers", "NpcTalkHandler.cs"));
+        int start = source.IndexOf("public static void BeginTalk(", StringComparison.Ordinal);
+        int end = source.IndexOf("private void HandleContinue(", start, StringComparison.Ordinal);
+        string body = source[start..end];
+
+        var passed = new SortedDictionary<int, QuestMetadata>();
+        var reused = new NpcScriptManager(session, Npc(), null, null, NpcTalkType.Quest, passed);
+
+        Assert.Multiple(() => {
+            Assert.That(session.NpcScript?.State?.Id, Is.EqualTo(100));
+            Assert.That(session.NpcScript?.Quests.Keys, Is.EqualTo(new[] { ScriptQuest }));
+            Assert.That(reused.Quests, Is.SameAs(passed));
+            Assert.That(body, Does.Not.Contain("ScriptStateType.Quest"));
+            Assert.That(body, Does.Contain("NpcTalkUtil.FirstQuestScriptState(session, talkableQuests"));
+            Assert.That(body, Does.Contain("new NpcScriptManager(session, npc, metadata, selectedState, talkType, talkableQuests)"));
+        });
+    }
+
+    private static string RepositoryRoot() {
+        DirectoryInfo? directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (directory != null && !Directory.Exists(Path.Combine(directory.FullName, "Maple2.File.Ingest"))) {
+            directory = directory.Parent;
+        }
+        return directory?.FullName ?? throw new InvalidOperationException("repository root not found");
     }
 }
