@@ -32,8 +32,9 @@ public class WeddingModeHandlerTests {
             Assume.That(db.CreateBuddy(proposer.CharacterId, target.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(target.CharacterId, proposer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        proposer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        target.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        proposer.Store(TestGameSession.Metadata(ringId));
+        target.Register(TestGameSession.Metadata(ringId));
         foreach (TestGameSession test in new[] { proposer, target }) {
             test.World.AddPlayer(proposer.AccountId, proposer.CharacterId, "proposer");
             test.World.AddPlayer(target.AccountId, target.CharacterId, "target");
@@ -100,7 +101,7 @@ public class WeddingModeHandlerTests {
         Assert.Multiple(() => {
             Assert.That(proposer.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Single));
             Assert.That(target.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Single));
-            Assert.That(proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Sum(item => item.Amount), Is.EqualTo(1));
         });
     }
 

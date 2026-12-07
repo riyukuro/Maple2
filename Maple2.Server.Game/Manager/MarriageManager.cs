@@ -961,7 +961,10 @@ public sealed class MarriageManager {
                 session.ServerTableMetadata.FeatureTable.IsOn(WeddingProposeRules.BlockSexFeature))) {
             return WeddingError.s_wedding_result_err_wedding_block_gender;
         }
-        if (!session.Item.Inventory.Find(Constant.ProposalItemId).Any()) {
+        // Client checks constants.xml WeddingProposeItemID (GetWeddingProposeItemId, weddingproxy.cpp:678;
+        // WeddingManager::CheckPropose, weddingmanager.cpp:1047; KMS 20001697, built-in default 11600482).
+        int proposeItemId = session.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        if (!session.Item.Inventory.Find(proposeItemId).Any()) {
             return WeddingError.s_wedding_result_err_not_find_propose_item;
         }
 
@@ -993,7 +996,8 @@ public sealed class MarriageManager {
     // the proposer and stores no marriage. Before, the ring was taken only in memory after the marriage was
     // committed, so a crash before the proposer's next session save kept both the marriage and the ring.
     public WeddingError AcceptProposal(FieldPlayer target) {
-        if (!target.Session.Item.Inventory.Find(Constant.ProposalItemId).Any()) {
+        int proposeItemId = target.Session.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        if (!target.Session.Item.Inventory.Find(proposeItemId).Any()) {
             return WeddingError.s_wedding_result_err_not_find_propose_item;
         }
 
@@ -1001,7 +1005,7 @@ public sealed class MarriageManager {
         bool ringTaken = true;
         bool noRing = false;
         bool stored = target.Session.TrySavePurchase(db => {
-            if (!target.Session.Item.Inventory.Find(Constant.ProposalItemId).Any()) {
+            if (!target.Session.Item.Inventory.Find(proposeItemId).Any()) {
                 noRing = true;
                 return false;
             }
@@ -1010,7 +1014,7 @@ public sealed class MarriageManager {
                 return false;
             }
             // The ring is looked up after the row is written: the stack found before may have moved or merged since.
-            Item? ring = target.Session.Item.Inventory.Find(Constant.ProposalItemId).FirstOrDefault();
+            Item? ring = target.Session.Item.Inventory.Find(proposeItemId).FirstOrDefault();
             if (ring == null || !target.Session.Item.Inventory.SaveConsumed(db, ring.Uid, 1)) {
                 noRing = true;
                 marriage = null;

@@ -43,8 +43,9 @@ public class WeddingReservationTests {
             Assume.That(db.CreateBuddy(proposer.CharacterId, accepter.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(accepter.CharacterId, proposer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        proposer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        accepter.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        proposer.Store(TestGameSession.Metadata(ringId));
+        accepter.Register(TestGameSession.Metadata(ringId));
         var hall = new WeddingPackage.HallData(1, 2000023, 2000023, 1, Cost, [], []);
         var table = new WeddingTable(new Dictionary<MarriageExpType, WeddingReward>(),
             new Dictionary<int, WeddingPackage> { [1] = new WeddingPackage(1, 0, new Dictionary<int, WeddingPackage.HallData> { [1] = hall }) });

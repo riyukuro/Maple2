@@ -29,8 +29,9 @@ public class WeddingProposeGenderTests {
             Assume.That(db.CreateBuddy(proposer.CharacterId, target.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(target.CharacterId, proposer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        proposer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        target.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        proposer.Store(TestGameSession.Metadata(ringId));
+        target.Register(TestGameSession.Metadata(ringId));
         foreach (TestGameSession test in new[] { proposer, target }) {
             test.World.AddPlayer(proposer.AccountId, proposer.CharacterId, "proposer");
             test.World.AddPlayer(target.AccountId, target.CharacterId, "target");
@@ -65,7 +66,7 @@ public class WeddingProposeGenderTests {
         Assert.Multiple(() => {
             Assert.That(Wedding(proposer), Is.EqualTo(new List<byte[]> { new byte[] { 2, 0x15 } }));
             Assert.That(Wedding(target), Is.Empty);
-            Assert.That(proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Count(), Is.EqualTo(1));
+            Assert.That(proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Count(), Is.EqualTo(1));
         });
     }
 

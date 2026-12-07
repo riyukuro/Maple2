@@ -42,8 +42,9 @@ public class WeddingProposalTests {
             Assume.That(db.CreateBuddy(proposer.CharacterId, target.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(target.CharacterId, proposer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        proposer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        target.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        proposer.Store(TestGameSession.Metadata(ringId));
+        target.Register(TestGameSession.Metadata(ringId));
         foreach (TestGameSession test in new[] { proposer, target }) {
             test.World.AddPlayer(proposer.AccountId, proposer.CharacterId, "proposer");
             test.World.AddPlayer(target.AccountId, target.CharacterId, "target");
@@ -67,7 +68,7 @@ public class WeddingProposalTests {
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
     private static int Rings(TestGameSession test) =>
-        test.Session.Item.Inventory.Find(Constant.ProposalItemId).Sum(item => item.Amount);
+        test.Session.Item.Inventory.Find(test.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Sum(item => item.Amount);
 
     private void SendPropose() {
         handler.Handle(proposer.Session, TestGameSession.Packet(writer => {
@@ -94,7 +95,7 @@ public class WeddingProposalTests {
         Assert.That(Sent(proposer), Is.EqualTo(new[] { Hex(WeddingPacket.Error(WeddingError.s_wedding_msg_box_propose_to)) }));
         Assert.That(Sent(target), Is.EqualTo(new[] { Hex(WeddingPacket.Proposal(proposer.Session.PlayerName, proposer.CharacterId)) }));
 
-        Item held = proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Single();
+        Item held = proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Single();
         SendAccept();
         Assert.That(proposer.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Engaged));
         Assert.That(target.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Engaged));
@@ -139,7 +140,7 @@ public class WeddingProposalTests {
     // A proposer without a ring is told so (error 0x1f) and nothing is sent to the target.
     [Test]
     public void Propose_WithoutRing_IsRefused() {
-        Item ring = proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Single();
+        Item ring = proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Single();
         Assume.That(proposer.Session.Item.Inventory.Consume(ring.Uid, 1), Is.True);
         proposer.TakeSent();
 
@@ -156,7 +157,7 @@ public class WeddingProposalTests {
         SendPropose();
         proposer.TakeSent();
         target.TakeSent();
-        Item ring = proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Single();
+        Item ring = proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Single();
         Assume.That(proposer.Session.Item.Inventory.Consume(ring.Uid, 1), Is.True);
         proposer.TakeSent();
 
@@ -198,7 +199,7 @@ public class WeddingProposalTests {
         proposer.TakeSent();
         target.TakeSent();
         fault.OnSave = () => {
-            Item ring = proposer.Session.Item.Inventory.Find(Constant.ProposalItemId).Single();
+            Item ring = proposer.Session.Item.Inventory.Find(proposer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID).Single();
             Assume.That(proposer.Session.Item.Inventory.Consume(ring.Uid, 1), Is.True);
             Item moved;
             using (GameStorage.Request db = proposer.Storage.Context()) {
@@ -227,6 +228,55 @@ public class WeddingProposalTests {
         Marriage? found = db.GetMarriage(proposer.CharacterId);
         Assert.That(found, Is.Not.Null);
         Assert.That(new[] { found!.Partner1.CharacterId, found.Partner2.CharacterId }, Is.EquivalentTo(new[] { proposer.CharacterId, target.CharacterId }));
+    }
+
+    // Client: GetWeddingProposeItemId (weddingproxy.cpp:678) reads constants.xml WeddingProposeItemID (KMS 20001697),
+    // checked by WeddingManager::CheckPropose (weddingmanager.cpp:1047). Holding only the old default 11600482 is
+    // refused when the table sets 20001697, while holding only 20001697 proposes, accepts and consumes it.
+    [Test]
+    public void ProposeAndAccept_UsesConstantsTableWeddingProposeItemId() {
+        const int kmsRingId = 20001697;
+        const int oldRingId = 11600482;
+        ConstantsTable constants = proposer.ServerTableMetadata.ConstantsTable with { WeddingProposeItemID = kmsRingId };
+        proposer.SetServerTable(constants);
+        target.SetServerTable(constants);
+
+        // With only the old built-in default 11600482 held, proposing is refused.
+        Assume.That(proposer.Session.Item.Inventory.Find(oldRingId).Sum(item => item.Amount), Is.EqualTo(1));
+        Assume.That(proposer.Session.Item.Inventory.Find(kmsRingId).Sum(item => item.Amount), Is.EqualTo(0));
+        SendPropose();
+        Assert.Multiple(() => {
+            Assert.That(Sent(proposer), Is.EqualTo(new[] { Hex(WeddingPacket.Error(WeddingError.s_wedding_result_err_not_find_propose_item)) }));
+            Assert.That(Sent(target), Is.Empty);
+        });
+
+        // Swap to only the table's 20001697 ring: proposal and accept both succeed and consume it.
+        Item oldRing = proposer.Session.Item.Inventory.Find(oldRingId).Single();
+        Assume.That(proposer.Session.Item.Inventory.Consume(oldRing.Uid, 1), Is.True);
+        ItemMetadata kmsRingMeta = TestGameSession.Metadata(kmsRingId);
+        proposer.Register(kmsRingMeta);
+        target.Register(kmsRingMeta);
+        Item kmsRing;
+        using (GameStorage.Request db = proposer.Storage.Context()) {
+            kmsRing = db.CreateItem(proposer.CharacterId, new Item(kmsRingMeta)) ?? throw new InvalidOperationException("ring not created");
+        }
+        Assume.That(proposer.Session.Item.Inventory.Add(kmsRing), Is.True);
+        proposer.TakeSent();
+        target.TakeSent();
+
+        SendPropose();
+        Assert.Multiple(() => {
+            Assert.That(Sent(proposer), Is.EqualTo(new[] { Hex(WeddingPacket.Error(WeddingError.s_wedding_msg_box_propose_to)) }));
+            Assert.That(Sent(target), Is.EqualTo(new[] { Hex(WeddingPacket.Proposal(proposer.Session.PlayerName, proposer.CharacterId)) }));
+        });
+
+        SendAccept();
+        Assert.Multiple(() => {
+            Assert.That(proposer.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Engaged));
+            Assert.That(target.Session.Marriage.Marriage.Status, Is.EqualTo(MaritalStatus.Engaged));
+            Assert.That(proposer.Session.Item.Inventory.Find(kmsRingId).Sum(item => item.Amount), Is.EqualTo(0));
+            Assert.That(proposer.Row(kmsRing.Uid)!.OwnerId, Is.EqualTo(0));
+        });
     }
 
     // Wedding 26 from a tombstoned player is refused with the dead notice (0x3a) before any hall is looked up.

@@ -63,8 +63,9 @@ public class WeddingReservationEditTests(bool mysql) {
             Assume.That(db.CreateBuddy(payer.CharacterId, confirmer.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(confirmer.CharacterId, payer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        payer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        confirmer.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = payer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        payer.Store(TestGameSession.Metadata(ringId));
+        confirmer.Register(TestGameSession.Metadata(ringId));
         ItemMetadata coupon = TestGameSession.Metadata(Constant.Grade1WeddingCouponItemId);
         // As the KR grade 2 coupon (20303167): rank 3, its option constant 3, stacked to 999.
         coupon = coupon with {

@@ -58,8 +58,9 @@ public class WeddingReservationPayTests(bool mysql) {
             Assume.That(db.CreateBuddy(payer.CharacterId, confirmer.CharacterId, BuddyType.Default), Is.Not.Null);
             Assume.That(db.CreateBuddy(confirmer.CharacterId, payer.CharacterId, BuddyType.Default), Is.Not.Null);
         }
-        payer.Store(TestGameSession.Metadata(Constant.ProposalItemId));
-        confirmer.Register(TestGameSession.Metadata(Constant.ProposalItemId));
+        int ringId = payer.ServerTableMetadata.ConstantsTable.WeddingProposeItemID;
+        payer.Store(TestGameSession.Metadata(ringId));
+        confirmer.Register(TestGameSession.Metadata(ringId));
         ItemMetadata coupon = TestGameSession.Metadata(CouponId);
         payer.Store(coupon with { Property = coupon.Property with { Tag = ItemTag.WeddingHallCoupon_Grade1 } });
         ItemMetadata grade3 = TestGameSession.Metadata(Grade3CouponId);

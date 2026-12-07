@@ -1623,6 +1623,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
 - **Home portal passwords:** RequestMoveField 0 carries two strings and the home password box puts its code in the first (`MyPC::SendRequestMoveFieldMode0`, mypc.cpp:958-959 and 3143-3159), a portal's own password box in the second (actionkeyobject.cpp:1160). Only the second was read, so a password-protected home never opened; the code is now taken from whichever string holds it.
 - **Trigger add_user_value:** an add to a key never set starts from 0 (an unset key reads 0), as the AI's user value add does; it was dropped.
 - **Trigger add_effect_nif:** a missing `is_outline` is true, a missing `scale` is 1 (it was 0, so the nif was not drawn), and `rotate_z` is read as a float, as the client's effect reads them (`GameObjectEffectNifCtx`, gameobjecteffectnifctx.cpp:34-75).
+- **Wedding proposal item:** `MarriageManager.Propose` and `AcceptProposal` now check and consume `ConstantsTable.WeddingProposeItemID` instead of the hardcoded `Constant.ProposalItemId` (11600482). The client checks `constants.xml` `WeddingProposeItemID` (`GetWeddingProposeItemId`, weddingproxy.cpp:678; `WeddingManager::CheckPropose`, weddingmanager.cpp:1047), which is 20001697 in KMS data (11600482 is only the built-in fallback). Tested: `WeddingProposalTests.ProposeAndAccept_UsesConstantsTableWeddingProposeItemId`.
 
 ## Maple Survival (Mushking Royale)
 
