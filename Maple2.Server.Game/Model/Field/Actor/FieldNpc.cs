@@ -322,7 +322,7 @@ public class FieldNpc : Actor<Npc> {
     public long MinimumHealth => NpcTargetRules.MinimumHealth(MinimumHpPercent, Stats.Values[BasicAttribute.Health].Total);
     // Called with the player and the damage of each hit a player deals.
     public Action<FieldPlayer, long>? PlayerDamageCallback { get; set; }
-    private long lastCorpseBroadcastTick;
+    private long lastDeadBroadcastTick;
     // The corpse box rolls, once a second a player (CorpseLootRolls).
     private readonly CorpseLootRolls corpseRolls = new();
     private byte lastControlFlags;
@@ -476,10 +476,13 @@ public class FieldNpc : Actor<Npc> {
 
     public override void Update(long tickCount) {
         if (IsDead) {
-            if (IsCorpse && tickCount - lastCorpseBroadcastTick >= 1000) {
-                lastCorpseBroadcastTick = tickCount;
-                SequenceCounter++;
-                Field.Broadcast(NpcControlPacket.Dead(this));
+            // Original KMS2 sends a dead heartbeat (st0, seq=-1, flags=0) every ~200 ms until FieldRemoveNpc.
+            if (tickCount - lastDeadBroadcastTick >= NpcControlCadence.DeadIntervalMs) {
+                lastDeadBroadcastTick = tickCount;
+                if (!Field.Players.IsEmpty) {
+                    SequenceCounter++;
+                    Field.Broadcast(NpcControlPacket.Dead(this));
+                }
             }
             return;
         }
@@ -491,6 +494,9 @@ public class FieldNpc : Actor<Npc> {
 
         HealthLink?.Share();
         base.Update(tickCount);
+        if (IsDead) {
+            lastDeadBroadcastTick = tickCount;
+        }
 
         if (interactCoolingDown && tickCount >= InteractReadyTick) {
             interactCoolingDown = false;
@@ -776,14 +782,17 @@ public class FieldNpc : Actor<Npc> {
         return fallback.FirstOrDefault(Value.Animations.ContainsKey);
     }
 
+    private NpcTask? patrolLegTask;
+
     private NpcTask PatrolLeg(Vector3 position, string sequence, bool fly, bool air) {
         int patrolSpeed = Patrol!.PatrolSpeed;
         NpcMetadataAction action = Value.Metadata.Action;
         float baseSpeed = PatrolRules.SpeedlessBase(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed, air);
         float speed = baseSpeed > 0 ? 1 : air ? PatrolRules.AirMultiplier(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed)
             : PatrolRules.GroundMultiplier(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed);
-        return fly ? MovementState.TryFlyTo(position, false, sequence, speed, lookAt: air, baseSpeed: baseSpeed)
+        patrolLegTask = fly ? MovementState.TryFlyTo(position, false, sequence, speed, lookAt: air, baseSpeed: baseSpeed)
             : MovementState.TryMoveTo(position, false, sequence, speed, baseSpeed: baseSpeed);
+        return patrolLegTask;
     }
 
     // The waypoint the last patrol leg went to (the one before the current), null before the first leg of a path that
@@ -812,6 +821,11 @@ public class FieldNpc : Actor<Npc> {
             MovementState.HoldStop();
         }
     }
+
+    // False only while actively walking a patrol leg to a waypoint without an arrive animation (the npc walks straight around the corner).
+    internal bool WillStopAtPatrolWaypoint =>
+        Patrol is not { WayPoints.Count: > 0 } || !MovementState.IsActiveWalk(patrolLegTask)
+        || WaypointBefore() is not { } target || HasArrive(target);
 
     // The leg ended at the waypoint: a walk whose path runs out at its goal ends as cancelled, not complete
     // (MovementState.Walk), so where the npc stands tells an arrival from a leg cut short.
@@ -948,13 +962,13 @@ public class FieldNpc : Actor<Npc> {
         // Before the death: a held client whose grabber is dead falls out of the grab (GrabReleaseRules).
         GrabReleaseRules.OnGrabberDeath(Field, ObjectId);
         SequenceCounter++;
+        lastDeadBroadcastTick = Field.FieldTick;
         Field.Broadcast(NpcControlPacket.Dead(this));
         // After RemoveSummons: 44 battleEnd trees summon at the death.
         AiState.RunDeathBattleEnd();
 
         if (Value.Metadata.Corpse?.HitAble == true) {
             IsCorpse = true;
-            lastCorpseBroadcastTick = Environment.TickCount64;
         }
 
         HandleDamageDealers();

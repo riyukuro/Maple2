@@ -29,6 +29,8 @@ public class NpcControlCadenceTests {
         public bool InBattle;
         public bool Talking;
         public bool Jumping;
+        public bool IsBoss;
+        public bool IsFriendly;
 
         // The client's picture: the last block's position moved on by its velocity.
         private Vector3 sentPosition;
@@ -38,11 +40,11 @@ public class NpcControlCadenceTests {
         public float MaxHeightError;
 
         public bool Step() {
-            var frame = new NpcControlFrame(Tick, Position, Velocity, Facing, State, Speed, Skill, InBattle, Talking, Jumping);
+            var frame = new NpcControlFrame(Tick, Position, Velocity, Facing, State, Speed, Skill, InBattle, Talking, Jumping, IsBoss, IsFriendly);
             bool due = Cadence.Due(frame);
             if (due) {
                 Sends.Add(Tick);
-                Cadence.Sent(Tick, Position, Velocity, Skill, State);
+                Cadence.Sent(Tick, Position, Velocity, Skill, State, Facing);
                 sentPosition = Position;
                 sentVelocity = Velocity;
                 sentTick = Tick;
@@ -215,14 +217,52 @@ public class NpcControlCadenceTests {
     }
 
     [Test]
-    public void StandingStill_TurnOrBattleChange_WaitsForThePeriod() {
+    public void StandingStill_TurnSentOnTheTick_BattleChangeWaitsForPeriod() {
         var npc = new SimNpc();
         npc.Step();
         npc.Step();
+        // A tiny jitter (under 5 degrees) waits for the periodic block.
+        npc.Facing = Vector3.Normalize(new Vector3(1, 0.03f, 0));
+        Assert.That(npc.Step(), Is.False, "tiny facing jitter waits");
+        // A real turn while standing goes out on the tick.
         npc.Facing = Vector3.UnitY;
-        Assert.That(npc.Step(), Is.False, "turn on the spot");
+        Assert.That(npc.Step(), Is.True, "turn on the spot goes out promptly");
+        Assert.That(npc.Step(), Is.False, "once");
         npc.InBattle = true;
-        Assert.That(npc.Step(), Is.False, "battle on");
+        Assert.That(npc.Step(), Is.False, "battle on waits for ControlFlags");
+    }
+
+    [Test]
+    public void Boss_IdleAndPatrol_AboutEvery200Ms() {
+        var npc = new SimNpc { IsBoss = true };
+        double idle = SteadyRate(npc, () => npc.Hold(10));
+        Assert.That(idle, Is.InRange(4.5, 5.5));
+
+        long start = npc.Tick;
+        npc.Walk(Straight(npc.Position, Vector3.UnitX, 10));
+        Assert.That(npc.PerSecond(start + 100, npc.Tick), Is.InRange(4.5, 5.6));
+    }
+
+    [Test]
+    public void FriendlyNpc_MovingEvery300Ms_IdleEvery400Ms() {
+        var npc = new SimNpc { IsFriendly = true };
+        double idle = SteadyRate(npc, () => npc.Hold(20));
+        Assert.That(idle, Is.InRange(2.2, 2.8));
+
+        long start = npc.Tick;
+        npc.Walk(Straight(npc.Position, Vector3.UnitX, 20));
+        Assert.That(npc.PerSecond(start + 100, npc.Tick), Is.InRange(3.0, 3.7));
+    }
+
+    [Test]
+    public void ClampArrivalVelocity_ScalesWhenWithinOneInterval() {
+        var vel = new Vector3(100, 0, 0);
+        // More than one interval (40 units) away: unchanged.
+        Assert.That(NpcControlCadence.ClampArrivalVelocity(vel, 60f, 400), Is.EqualTo(vel));
+        // Half an interval (20 units) away: clamped to 50 u/s.
+        Assert.That(NpcControlCadence.ClampArrivalVelocity(vel, 20f, 400).X, Is.EqualTo(50f).Within(0.01f));
+        // Very close (0.2 units): floored so Vector3S does not round to zero while moving.
+        Assert.That(NpcControlCadence.ClampArrivalVelocity(vel, 0.2f, 400).X, Is.EqualTo(2f).Within(0.01f));
     }
 
     // A stun on a standing npc changes neither its velocity nor its position, nor (with no hit reaction) does it send

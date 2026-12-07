@@ -205,6 +205,41 @@ public sealed class AgentNavigation {
         return true;
     }
 
+    /// <summary>
+    /// Remaining distance along the current world or navmesh path from <paramref name="from"/> through
+    /// <paramref name="segmentEnd"/>, stopping early once it reaches <paramref name="maxDistance"/>.
+    /// Returns null when no path is active (e.g., flying).
+    /// </summary>
+    public float? RemainingPathDistance(Vector3 from, Vector3 segmentEnd, float maxDistance) {
+        if (currentWorldPath is { Count: >= 2 }) {
+            float worldRemaining = Vector3.Distance(from, segmentEnd);
+            if (worldRemaining >= maxDistance || currentPathIndex >= currentWorldPath.Count - 1) {
+                return worldRemaining;
+            }
+            worldRemaining += Vector3.Distance(currentWorldPath[currentPathIndex], currentWorldPath[currentPathIndex + 1]) * (1f - currentPathProgress);
+            for (int i = currentPathIndex + 1; i < currentWorldPath.Count - 1 && worldRemaining < maxDistance; i++) {
+                worldRemaining += Vector3.Distance(currentWorldPath[i], currentWorldPath[i + 1]);
+            }
+            return worldRemaining;
+        }
+        if (currentPath == null || currentPath.Count < 2) {
+            return null;
+        }
+        float remaining = Vector3.Distance(from, segmentEnd);
+        if (remaining >= maxDistance) {
+            return remaining;
+        }
+        if (currentPathIndex >= currentPath.Count - 1) {
+            return remaining;
+        }
+        float invScale = 1f / DotRecastHelper.MapRotation.GetRightAxis().Length();
+        remaining += RcVec3f.Distance(currentPath[currentPathIndex], currentPath[currentPathIndex + 1]) * (1f - currentPathProgress) * invScale;
+        for (int i = currentPathIndex + 1; i < currentPath.Count - 1 && remaining < maxDistance; i++) {
+            remaining += RcVec3f.Distance(currentPath[i], currentPath[i + 1]) * invScale;
+        }
+        return remaining;
+    }
+
     // The search box around a point for its nearest poly, in navmesh space: 200 across and 400 up and down in game units.
     public static readonly RcVec3f NearestPolyExtents = new(2, 4, 2);
 

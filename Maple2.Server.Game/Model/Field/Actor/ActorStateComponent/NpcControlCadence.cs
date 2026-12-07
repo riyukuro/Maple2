@@ -16,36 +16,47 @@ public readonly record struct NpcControlFrame(
     object? Skill,
     bool InBattle,
     bool Talking,
-    bool Jumping = false);
+    bool Jumping = false,
+    bool IsBoss = false,
+    bool IsFriendly = false);
 
 /// <summary>
 /// Decides on which ticks an npc's control block (NpcControl) goes out.
 /// The client draws an npc on a straight line from its last block (position + velocity * time, CNpc::ApplySyncBlock),
 /// so a block is needed when that line goes wrong, and otherwise only now and then:
 /// <list type="bullet">
-/// <item>at once when the npc starts or stops moving, turns or changes speed while moving, is moved off the drawn
-/// line (knockback, warp, a stuck walk), changes state (stun, hit end, spawn end), or starts a skill or skill motion;</item>
+/// <item>at once when the npc starts or stops moving, turns or changes speed while moving, turns while standing, is
+/// moved off the drawn line (knockback, warp, a stuck walk), changes state (stun, hit end, spawn end), or starts a
+/// skill or skill motion;</item>
 /// <item>else every <see cref="TalkIntervalMs"/> while a player talks to it, every <see cref="BattleIntervalMs"/>
-/// in battle, while spawning and while casting, and every <see cref="IdleIntervalMs"/> otherwise.</item>
+/// in battle, for bosses, while spawning and while casting, every <see cref="FriendlyMoveIntervalMs"/> while a
+/// friendly npc moves, and every <see cref="IdleIntervalMs"/> otherwise.</item>
 /// </list>
-/// A change of facing or animation while standing waits for the next periodic block. While the npc flies an AI
-/// jump the client does not place it from these blocks, so only the period applies until it lands.
+/// A change of animation while standing waits for the next periodic block. While the npc flies an AI jump the client
+/// does not place it from these blocks, so only the period applies until it lands.
 /// </summary>
 public sealed class NpcControlCadence {
     public const long IdleIntervalMs = 400;
+    public const long FriendlyMoveIntervalMs = 300;
     public const long BattleIntervalMs = 200;
+    public const long DeadIntervalMs = 200;
     public const long TalkIntervalMs = 100;
     // Off the drawn line by more than this many units along the floor, or this many in height: send.
     public const float DriftTolerance = 12f;
     public const float HeightTolerance = 5f;
     // Turn of more than 3 degrees, or speed change of more than 3%, while moving: send.
     private const float TurnCosine = 0.99863f;
+    // Turn of more than 5 degrees while standing: send promptly.
+    private const float StandingTurnCosine = 0.99619f;
     private const float SpeedTolerance = 0.03f;
+    // Floor for arrival-clamped wire velocity so Vector3S rounding stays non-zero while still moving.
+    private const float MinArrivalSpeed = 2f;
 
     private bool hasSent;
     private long sentTick;
     private Vector3 sentPosition;
     private Vector3 sentVelocity;
+    private Vector3 sentFacing;
     private object? sentSkill;
     private ActorState sentState;
 
@@ -68,12 +79,32 @@ public sealed class NpcControlCadence {
         return velocity;
     }
 
+    /// <summary>
+    /// Clamps the wire velocity on the last moving block before a stop to remainingDistance / sendInterval so the
+    /// client does not dead-reckon past the stopping point and snap back (KMS2/GMS2 final-block p50 ~0.5 of walk speed).
+    /// </summary>
+    public static Vector3 ClampArrivalVelocity(Vector3 velocity, float remainingDistance, long intervalMs) {
+        if (velocity == Vector3.Zero || intervalMs <= 0 || !float.IsFinite(remainingDistance) || remainingDistance < 0) {
+            return velocity;
+        }
+        float speed = velocity.Length();
+        float intervalSec = intervalMs / 1000f;
+        if (speed <= 0 || remainingDistance >= speed * intervalSec) {
+            return velocity;
+        }
+        float clampedSpeed = Math.Min(speed, Math.Max(remainingDistance / intervalSec, MinArrivalSpeed));
+        return velocity * (clampedSpeed / speed);
+    }
+
     public static long IntervalMs(in NpcControlFrame frame) {
         if (frame.Talking) {
             return TalkIntervalMs;
         }
-        if (frame.InBattle || frame.State is ActorState.Spawn or ActorState.Regen or ActorState.PcSkill) {
+        if (frame.InBattle || frame.IsBoss || frame.State is ActorState.Spawn or ActorState.Regen or ActorState.PcSkill) {
             return BattleIntervalMs;
+        }
+        if (frame.IsFriendly && frame.Velocity != Vector3.Zero) {
+            return FriendlyMoveIntervalMs;
         }
         return IdleIntervalMs;
     }
@@ -101,6 +132,9 @@ public sealed class NpcControlCadence {
         if (moving && VelocityChanged(sentVelocity, frame.Velocity)) {
             return true;
         }
+        if (!moving && FacingChanged(sentFacing, frame.Facing)) {
+            return true;
+        }
 
         Vector3 drawn = sentPosition + sentVelocity * (elapsed / 1000f);
         Vector3 off = frame.Position - drawn;
@@ -114,13 +148,25 @@ public sealed class NpcControlCadence {
     /// <summary>
     /// A block went out on this tick with these values.
     /// </summary>
-    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill, ActorState state) {
+    public void Sent(long tick, Vector3 position, Vector3 velocity, object? skill, ActorState state, Vector3 facing = default) {
         hasSent = true;
         sentTick = tick;
         sentPosition = position;
         sentVelocity = velocity;
+        sentFacing = facing;
         sentSkill = skill;
         sentState = state;
+    }
+
+    private static bool FacingChanged(Vector3 sent, Vector3 now) {
+        var sentFlat = new Vector2(sent.X, sent.Y);
+        var nowFlat = new Vector2(now.X, now.Y);
+        float sentLength = sentFlat.Length();
+        float nowLength = nowFlat.Length();
+        if (sentLength < 1e-3f || nowLength < 1e-3f) {
+            return false;
+        }
+        return Vector2.Dot(sentFlat, nowFlat) < StandingTurnCosine * sentLength * nowLength;
     }
 
     private static bool VelocityChanged(Vector3 sent, Vector3 now) {

@@ -204,6 +204,10 @@ public partial class MovementState {
                     actor.Transform.LookTo(Vector3.Normalize(walkTargetOffset));
                 }
 
+                if (ShouldHoldChaseStop()) {
+                    HoldStop();
+                }
+
                 walkTask?.Cancel();
 
                 return;
@@ -248,8 +252,30 @@ public partial class MovementState {
                 actor.Transform.LookTo(Vector3.Normalize(targetOffset));
             }
 
+            if (ShouldHoldChaseStop()) {
+                HoldStop();
+            }
+
             walkTask?.Completed();
         }
+    }
+
+    // Hold the Attack_Idle_A stop for one battle interval when a battle chase/runaway finishes so a resumed Run_A,
+    // turnaround, or immediate skill cast does not flash a sub-200 ms vel=0 stop block.
+    private bool ShouldHoldChaseStop() =>
+        actor.BattleState.InBattle && walkType is WalkType.ToTarget or WalkType.FromTarget;
+
+    internal bool IsActiveWalk(NpcTask? task) => task is not null && ReferenceEquals(walkTask, task);
+
+    private float? RemainingMoveToDistance(float maxDistance) {
+        if (State != ActorState.Walk || walkType != WalkType.MoveTo || !actor.WillStopAtPatrolWaypoint) {
+            return null;
+        }
+        if (isFlying || !walkSegmentSet || actor.Navigation is null) {
+            return Vector3.Distance(actor.Position, walkTargetPosition);
+        }
+        return actor.Navigation.RemainingPathDistance(actor.Position, walkSegment.end, maxDistance)
+            ?? Vector3.Distance(actor.Position, walkTargetPosition);
     }
 
     public void StateWalkEvent(string keyName) {

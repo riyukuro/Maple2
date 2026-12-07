@@ -18,6 +18,8 @@ public partial class MovementState {
     private AnimationSequenceMetadata? stateSequence;
     private readonly NpcControlCadence controlCadence = new();
     private Vector3 lastPosition;
+    private Vector3 cadenceVelocity;
+    private int stuckTicks;
     private bool talking;
     private bool hasIdleA;
     private long lastTick;
@@ -293,6 +295,9 @@ public partial class MovementState {
             return;
         }
 
+        if (State != state) {
+            stuckTicks = 0;
+        }
         State = state;
     }
 
@@ -443,12 +448,32 @@ public partial class MovementState {
     }
 
     private void UpdateControl(long tickDelta) {
-        Velocity = NpcControlCadence.ReportedVelocity(Velocity, actor.Position, lastPosition, tickDelta);
+        // Require two consecutive low-delta ticks before zeroing velocity when already moving so a single navmesh
+        // seam tick during a skill dash or walk does not emit a spurious vel=0 stop blip, without emitting a fake
+        // moving block into a wall from a standing start.
+        Vector3 reported = NpcControlCadence.ReportedVelocity(Velocity, actor.Position, lastPosition, tickDelta);
+        if (Velocity != Vector3.Zero && reported == Vector3.Zero) {
+            if (!controlCadence.SentMoving || ++stuckTicks >= 2) {
+                Velocity = Vector3.Zero;
+            }
+        } else {
+            stuckTicks = 0;
+            Velocity = reported;
+        }
         lastPosition = actor.Position;
+        cadenceVelocity = Velocity;
 
-        var frame = new NpcControlFrame(actor.Field.FieldTick, actor.Position, Velocity, actor.Transform.FrontAxis,
-            State, Speed, castSkill, actor.BattleState.InBattle, talking, IsJumping);
+        var frame = new NpcControlFrame(actor.Field.FieldTick, actor.Position, cadenceVelocity, actor.Transform.FrontAxis,
+            State, Speed, castSkill, actor.BattleState.InBattle, talking, IsJumping,
+            actor.Value.IsBoss, actor.Value.Metadata.Basic.Friendly != 0);
         actor.SendControl |= controlCadence.Due(frame);
+
+        if (cadenceVelocity != Vector3.Zero) {
+            long intervalMs = NpcControlCadence.IntervalMs(frame);
+            if (RemainingMoveToDistance(cadenceVelocity.Length() * (intervalMs / 1000f)) is { } remaining) {
+                Velocity = NpcControlCadence.ClampArrivalVelocity(cadenceVelocity, remaining, intervalMs);
+            }
+        }
     }
 
     // A chase walk the AI cut at its node's limit, or a patrol leg ended at a waypoint the npc walks on from: until
@@ -490,7 +515,7 @@ public partial class MovementState {
     /// </summary>
     public void ControlSent() {
         stopHoldTaken = false;
-        controlCadence.Sent(actor.Field.FieldTick, actor.Position, Velocity, castSkill, State);
+        controlCadence.Sent(actor.Field.FieldTick, actor.Position, cadenceVelocity, castSkill, State, actor.Transform.FrontAxis);
     }
 
     private bool CanTransitionToState(ActorState state) {

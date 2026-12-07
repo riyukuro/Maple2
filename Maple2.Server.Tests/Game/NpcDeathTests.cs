@@ -13,7 +13,7 @@ namespace Maple2.Server.Tests.Game;
 public class NpcDeathTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
 
-    private void Kill() {
+    private long Kill() {
         var property = (SkillMetadataProperty) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
         var skill = new SkillMetadata(1, 1, null, property, null!, null!);
         SkillMetadataAttack attack = Attack("p0") with {
@@ -22,7 +22,9 @@ public class NpcDeathTests : NpcCastFixture {
         };
         npc.ApplyDamage(test.Session.Player, new DamageRecord(skill, attack), attack);
         // The death is taken at the npc's next update.
-        npc.Update(System.Environment.TickCount64);
+        long tick = Field.FieldTick + 1000;
+        npc.Update(tick);
+        return tick;
     }
 
     private void Hit() {
@@ -38,34 +40,43 @@ public class NpcDeathTests : NpcCastFixture {
     }
 
     [Test]
-    public void LethalHit_KillsTheNpc_AndTellsTheFieldOnce() {
+    public void LethalHit_KillsTheNpc_AndHeartbeatsEvery200MsUntilRemoved() {
         StartCaster(Rig);
         int queued = Field.Scheduler.Count;
 
-        Kill();
+        long killedAt = Kill();
         int dead = Sent(SendOp.NpcControl, out _);
-        npc.Update(Field.FieldTick + 5000);
+        short serialAfterDeath = npc.SequenceCounter;
+
+        // Before 200 ms: no heartbeat yet.
+        npc.Update(killedAt + 100);
+        int early = Sent(SendOp.NpcControl, out _);
+
+        // At 200 ms: dead heartbeat goes out with incremented serial.
+        npc.Update(killedAt + 200);
+        int due = Sent(SendOp.NpcControl, out _);
 
         Assert.Multiple(() => {
             Assert.That(npc.IsDead, Is.True);
             Assert.That(npc.IsCorpse, Is.False);
             Assert.That(dead, Is.GreaterThanOrEqualTo(1));
-            Assert.That(Sent(SendOp.NpcControl, out _), Is.EqualTo(0), "no corpse: a dead npc says nothing more");
+            Assert.That(early, Is.EqualTo(0));
+            Assert.That(due, Is.EqualTo(1));
+            Assert.That(npc.SequenceCounter, Is.EqualTo((short) (serialAfterDeath + 1)));
             Assert.That(Field.Scheduler.Count, Is.GreaterThan(queued), "its removal is queued");
         });
     }
 
     [Test]
-    public void HittableCorpse_StaysAndAnnouncesEverySecond() {
+    public void HittableCorpse_StaysAndHeartbeatsAtDeadCadence() {
         CasterMetadata = WithCorpse(true);
         StartCaster(Rig);
 
-        Kill();
+        long killedAt = Kill();
         test.TakeSent();
-        long now = System.Environment.TickCount64;
-        npc.Update(now + 500);
+        npc.Update(killedAt + 100);
         int early = Sent(SendOp.NpcControl, out _);
-        npc.Update(now + 1500);
+        npc.Update(killedAt + 200);
         int due = Sent(SendOp.NpcControl, out _);
 
         Assert.Multiple(() => {
