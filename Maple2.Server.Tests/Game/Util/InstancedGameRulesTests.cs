@@ -1,6 +1,11 @@
-﻿using Maple2.Server.Game.Util;
+﻿using System;
+using System.Collections;
+using System.Net;
+using System.Reflection;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
+using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -82,14 +87,37 @@ public class InstancedGameRulesTests {
         });
     }
 
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    private sealed class FakeChannel : ChannelClient;
+
+    // Puts a channel in the lookup directly (Register would start the probe of its server).
+    private static void AddChannel(ChannelClientLookup lookup, int id, bool instanced, string status) {
+        Type channelType = typeof(ChannelClientLookup).GetNestedType("Channel", BindingFlags.NonPublic)!;
+        Type statusType = typeof(ChannelClientLookup).GetNestedType("ChannelStatus", BindingFlags.NonPublic)!;
+        object channel = Activator.CreateInstance(channelType, Any, null,
+            [Enum.Parse(statusType, status), id, instanced, new IPEndPoint(IPAddress.Loopback, 0), new FakeChannel(), null, (ushort) 0, 0], null)!;
+        var channels = (IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(lookup)!;
+        channels[id] = channel;
+    }
+
     // A World with no active instanced channel (none registered, or one still starting) puts rooms on the first
-    // channel, as before.
+    // channel, as before; with one active, rooms go there.
     [Test]
-    public void WithoutAnActiveInstancedChannel_RoomsStayOnTheFirstChannel() {
+    public void RoomChannel_IsTheInstancedChannelOnlyWhileItIsActive() {
         var lookup = new ChannelClientLookup();
-        Assert.That(lookup.RoomChannel(), Is.EqualTo(lookup.FirstChannel()));
-        lookup.Register("127.0.0.1", "127.0.0.1", false, 1, "game-a");
-        lookup.Register("127.0.0.1", "127.0.0.1", true, 0, "game-instanced");
-        Assert.That(lookup.RoomChannel(), Is.EqualTo(lookup.FirstChannel()));
+        Assert.That(lookup.RoomChannel(), Is.EqualTo(-1), "no channel");
+
+        AddChannel(lookup, 1, false, "Active");
+        Assert.That(lookup.RoomChannel(), Is.EqualTo(1), "a channel of the list only");
+
+        AddChannel(lookup, 0, true, "Pending");
+        Assert.That(lookup.RoomChannel(), Is.EqualTo(1), "the instanced channel still starting");
+
+        AddChannel(lookup, 0, true, "Active");
+        Assert.That(lookup.RoomChannel(), Is.EqualTo(0), "the instanced channel active");
+
+        AddChannel(lookup, 0, true, "Inactive");
+        Assert.That(lookup.RoomChannel(), Is.EqualTo(1), "the instanced channel gone again");
     }
 }

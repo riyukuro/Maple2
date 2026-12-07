@@ -101,6 +101,62 @@ public class RefusedMoveTests {
         });
     }
 
+    private PlayerInfo OnChannel(short channel) {
+        PlayerInfo info = OnAnotherChannel();
+        info.Channel = channel;
+        return info;
+    }
+
+    // A move onto the instanced channel (0) from a channel of the list records that channel, so the way back lands on it.
+    [Test]
+    public void GoToPlayer_OntoTheInstancedChannel_RecordsTheReturnChannel() {
+        Character character = session.Player.Value.Character;
+        character.Channel = 2;
+        character.ReturnChannel = 0;
+
+        Assert.That(PlayerWarpUtil.GoToPlayer(session, OnChannel(0)), Is.True);
+
+        Assert.That(character.ReturnChannel, Is.EqualTo(2));
+    }
+
+    // A stale return channel (from an earlier session on another channel) is replaced, not kept.
+    [Test]
+    public void GoToPlayer_OntoTheInstancedChannel_ReplacesAStaleReturnChannel() {
+        Character character = session.Player.Value.Character;
+        character.Channel = 2;
+        character.ReturnChannel = 3;
+
+        Assert.That(PlayerWarpUtil.GoToPlayer(session, OnChannel(0)), Is.True);
+
+        Assert.That(character.ReturnChannel, Is.EqualTo(2));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void GoToPlayer_OntoTheInstancedChannel_RefusedMovePutsTheReturnChannelBack(bool badAddress) {
+        Character character = session.Player.Value.Character;
+        character.Channel = 2;
+        character.ReturnChannel = 3;
+        PlayerInfo target = OnChannel(0);
+        Refuse(badAddress);
+
+        Assert.That(PlayerWarpUtil.GoToPlayer(session, target), Is.False);
+
+        Assert.That(character.ReturnChannel, Is.EqualTo(3));
+    }
+
+    // A move to a channel of the list leaves the return channel alone.
+    [Test]
+    public void GoToPlayer_OntoAChannelOfTheList_KeepsTheReturnChannel() {
+        Character character = session.Player.Value.Character;
+        character.Channel = 2;
+        character.ReturnChannel = 3;
+
+        Assert.That(PlayerWarpUtil.GoToPlayer(session, OnChannel(1)), Is.True);
+
+        Assert.That(character.ReturnChannel, Is.EqualTo(3));
+    }
+
     private void EnterGlobalPortal() {
         test.World.OpenPortal = new GlobalPortalInfo { EventId = 7, Channel = 1, MapId = 65000001, RoomId = 3, PortalId = 1 };
         new Maple2.Server.Game.PacketHandlers.GlobalPortal { World = test.World }.Handle(session, TestGameSession.Packet(writer => {

@@ -96,8 +96,17 @@ public static class PlayerWarpUtil {
             return true;
         }
 
+        // A move onto the instanced channel (0) records the channel the player comes from, so the way back lands on
+        // it (as every other move into an instance does); put back when the move does not happen.
+        Character character = session.Player.Value.Character;
+        short returnBefore = character.ReturnChannel;
+        if (playerInfo.Channel == 0) {
+            character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
+        }
+        void Undo() => character.ReturnChannel = returnBefore;
+
         // A save that did not store refuses the move (GameSession.MigrationSave).
-        if (!session.MigrationSave()) {
+        if (!session.MigrationSave(Undo)) {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
             return false;
         }
@@ -142,6 +151,7 @@ public static class PlayerWarpUtil {
         if (moved) {
             session.Disconnect();
         } else {
+            Undo();
             session.MigrationRefused();
         }
         return moved; // false: the World server refused the channel change
