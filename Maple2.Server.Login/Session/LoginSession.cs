@@ -75,7 +75,24 @@ public class LoginSession : Core.Network.Session {
         return true;
     }
 
+    // True, and the session is cut, when a login or a move key comes on a socket that already holds an account. The
+    // client logs in once per connection; the entry of the account it holds is released first, so the cut never
+    // leaves it behind (an entry naming a closed socket answers every later login of that account AlreadyLogin).
+    public bool ReauthRefuses(string what) {
+        if (AccountId == 0) {
+            return false;
+        }
+        Logger.Warning("{What} on a socket that holds account {AccountId}: cut", what, AccountId);
+        Server.Release(this);
+        Cut();
+        return true;
+    }
+
     public void Init(long accountId, Guid machineId) {
+        // The table entry follows the account: an entry of the account this socket held before goes first.
+        if (AccountId != 0 && AccountId != accountId) {
+            Server.Release(this);
+        }
         AccountId = accountId;
         MachineId = machineId;
 

@@ -63,9 +63,15 @@ public class LoginServer : Server<LoginSession> {
         }
     }
 
+    // An entry whose socket has closed is dropped, not returned: it would answer every later login of the account
+    // AlreadyLogin (its Cut does nothing on a closed socket).
     public bool GetSession(long accountId, [NotNullWhen(true)] out LoginSession? session) {
         lock (mutex) {
-            return sessions.TryGetValue(accountId, out session);
+            if (sessions.TryGetValue(accountId, out session) && session.Closed) {
+                sessions.Remove(accountId);
+                session = null;
+            }
+            return session != null;
         }
     }
 

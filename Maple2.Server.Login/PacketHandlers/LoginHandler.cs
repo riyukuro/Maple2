@@ -28,6 +28,12 @@ public class LoginHandler : PacketHandler<LoginSession> {
     #endregion
 
     public override void Handle(LoginSession session, IByteReader packet) {
+        // The client sends ResponseLogin once per connection (UILoginDialog::SendLoginRequest,
+        // UIServerListDialog::SendLoginRequest after ConnectTo opened a new one). A second login on a socket that already
+        // holds an account would move the socket to the other account and leave the first account's entry behind.
+        if (session.ReauthRefuses("ResponseLogin")) {
+            return;
+        }
         ResponseLoginData request = ResponseLoginData.Read(packet);
         var command = (Command) request.Type;
         string user = request.User;

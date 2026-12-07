@@ -23,6 +23,10 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
     public ResponseKeyHandler() { }
 
     public override void Handle(LoginSession session, IByteReader packet) {
+        // CNetworkService::OnRequestKey sends ResponseKey once, on the new socket of a move.
+        if (session.ReauthRefuses("ResponseKey")) {
+            return;
+        }
         long accountId = packet.ReadLong();
         ulong token = packet.Read<ulong>();
         var machineId = packet.Read<Guid>();

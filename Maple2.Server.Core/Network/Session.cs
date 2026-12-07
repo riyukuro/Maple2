@@ -37,6 +37,8 @@ public abstract class Session : IDisposable {
     public Action? OnLoop;
 
     private bool disposed;
+    // True once the socket is closed (Dispose ran).
+    public bool Closed => disposed;
     private int disconnecting; // 0 = not disconnecting, 1 = disconnect in progress/already triggered (reentrancy guard)
     private volatile bool sendFailed; // set on first SendRaw failure to stop send queue drain
     private long lastReceivedMs = Environment.TickCount64;
