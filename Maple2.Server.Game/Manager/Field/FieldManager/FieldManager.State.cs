@@ -367,8 +367,8 @@ public partial class FieldManager {
         var fieldPortal = new FieldQuestPortal(owner, this, NextLocalId(), portal) {
             Position = portal.Position,
             Rotation = portal.Rotation,
-            EndTick = (FieldTick + (long) TimeSpan.FromSeconds(Constants.QuestPortalKeepTime).TotalMilliseconds).Truncate32(),
-            StartTick = FieldTickInt,
+            EndTick = FieldTick + (long) TimeSpan.FromSeconds(Constants.QuestPortalKeepTime).TotalMilliseconds,
+            StartTick = FieldTick,
             Model = Constants.QuestPortalKeepNif,
         };
         fieldPortals[fieldPortal.ObjectId] = fieldPortal;
@@ -1646,7 +1646,7 @@ public partial class FieldManager {
             new Vector3(200, 200, 250), 0, 0, true, false, true);
         FieldPortal fieldPortal = SpawnPortal(portal);
         fieldPortal.Model = room.AssetName;
-        fieldPortal.EndTick = (FieldTick + (long) TimeSpan.FromSeconds(Math.Max(durationSeconds, 1)).TotalMilliseconds).Truncate32();
+        fieldPortal.EndTick = FieldTick + (long) TimeSpan.FromSeconds(Math.Max(durationSeconds, 1)).TotalMilliseconds;
         fieldPortal.RandomRoom = room;
         Broadcast(PortalPacket.Add(fieldPortal));
         return fieldPortal;
@@ -1786,7 +1786,7 @@ public partial class FieldManager {
         fieldPortal.Model = "Eff_Com_Portal_E";
         fieldPortal.Password = password;
         fieldPortal.OwnerName = player.Value.Character.Name;
-        fieldPortal.EndTick = (int) (Environment.TickCount64 + portalDurationTick);
+        fieldPortal.EndTick = Environment.TickCount64 + portalDurationTick;
         fieldPortal.MassiveMaxCount = maxCount;
         Broadcast(PortalPacket.Add(fieldPortal));
         return fieldPortal;

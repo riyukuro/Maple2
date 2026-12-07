@@ -2,6 +2,7 @@
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -21,7 +22,7 @@ public static class RoomTimerPacket {
         var pWriter = Packet.Of(SendOp.RoomTimer);
         pWriter.WriteByte((byte) Command.Start);
         pWriter.WriteByte((byte) timer.Type);
-        pWriter.WriteInt(timer.StartTick);
+        pWriter.WriteInt(timer.StartTick.Truncate32());
         pWriter.WriteInt(timer.Duration);
         pWriter.WriteInt(); // offset in seconds, added to the client's tick
 
@@ -33,10 +34,10 @@ public static class RoomTimerPacket {
 
     // RoomTimerManager::Update: notice 1 shows the added or removed seconds and runs the timer's effect, 2 a fixed
     // notice, any other value (0 here) only moves the time.
-    public static ByteWriter Modify(int startTick, int duration, int delta, bool showEffect) {
+    public static ByteWriter Modify(long startTick, int duration, int delta, bool showEffect) {
         var pWriter = Packet.Of(SendOp.RoomTimer);
         pWriter.WriteByte((byte) Command.Modify);
-        pWriter.WriteInt(startTick);
+        pWriter.WriteInt(startTick.Truncate32());
         pWriter.WriteInt(duration); // the client closes the timer when this is 0 or less
         pWriter.WriteInt(showEffect ? 1 : 0);
         pWriter.WriteInt(delta);
@@ -49,7 +50,7 @@ public static class RoomTimerPacket {
         var pWriter = Packet.Of(SendOp.RoomTimer);
         pWriter.WriteByte((byte) Command.Restart);
         pWriter.WriteByte((byte) timer.Type);
-        pWriter.WriteInt(timer.StartTick);
+        pWriter.WriteInt(timer.StartTick.Truncate32());
         pWriter.WriteInt(timer.Duration);
         pWriter.WriteInt(); // offset
 

@@ -12,17 +12,19 @@ namespace Maple2.Server.Game.Model;
 public class RoomTimerClock {
     // Every field of a dungeon room runs on its own thread and may change the room's one clock.
     private readonly object mutex = new();
-    private volatile int startTick;
+    // The field tick (64-bit, like FieldTick): an int cast turned negative after ~24.8 days of uptime, and the
+    // room then never ran out. Packets write the low 32 bits (Truncate32), the client's int tick.
+    private long startTick;
     private volatile int duration;
     private volatile bool started;
     private volatile bool ended;
     private volatile bool stopped;
-    private volatile int stoppedTick;
+    private long stoppedTick;
     private volatile int generation;
     private volatile int lapsVersion;
     private volatile bool lastModifyEffect = true;
 
-    public int StartTick => startTick;
+    public long StartTick => Volatile.Read(ref startTick);
     public int Duration => duration;
     /// <summary>The time runs (Start or Restart was called).</summary>
     public bool Started => started;
@@ -33,7 +35,7 @@ public class RoomTimerClock {
     public bool Ended => ended;
     /// <summary>The time was stopped (dungeon_stop_timer) at StoppedTick: the timer never runs out.</summary>
     public bool Stopped => stopped;
-    public int StoppedTick => stoppedTick;
+    public long StoppedTick => Volatile.Read(ref stoppedTick);
     /// <summary>Counts the restarts (dungeon_reset_time), so each field of the room sees one it did not make.</summary>
     public int Generation => generation;
     /// <summary>Counts the lap changes, so each field of the room sends the new marks.</summary>
@@ -47,7 +49,7 @@ public class RoomTimerClock {
         this.duration = duration;
     }
 
-    public void Start(int tick) {
+    public void Start(long tick) {
         lock (mutex) {
             startTick = tick;
             started = true;
@@ -55,7 +57,7 @@ public class RoomTimerClock {
     }
 
     /// <summary>Starts the time unless another field of the room already did.</summary>
-    public void StartOnce(int tick) {
+    public void StartOnce(long tick) {
         lock (mutex) {
             if (started) {
                 return;
@@ -75,7 +77,7 @@ public class RoomTimerClock {
         }
     }
 
-    public void Restart(int tick, int duration) {
+    public void Restart(long tick, int duration) {
         lock (mutex) {
             startTick = tick;
             this.duration = Math.Max(0, duration);
@@ -88,7 +90,7 @@ public class RoomTimerClock {
 
     public void End() => ended = true;
 
-    public void Stop(int tick) {
+    public void Stop(long tick) {
         lock (mutex) {
             if (stopped) {
                 return;
@@ -101,7 +103,7 @@ public class RoomTimerClock {
     /// <summary>The time ran out (a stopped time never does).</summary>
     public bool Expired(long tickCount) {
         lock (mutex) {
-            return !stopped && tickCount > (long) startTick + duration;
+            return !stopped && tickCount > startTick + duration;
         }
     }
 
@@ -115,9 +117,9 @@ public class RoomTimerClock {
         }
     }
 
-    public void MoveLapToNow(int id, int tick) {
+    public void MoveLapToNow(int id, long tick) {
         lock (mutex) {
-            Laps[id] = Math.Max(0, (stopped ? stoppedTick : tick) - startTick);
+            Laps[id] = (int) Math.Clamp((stopped ? stoppedTick : tick) - startTick, 0, int.MaxValue);
             lapsVersion++;
         }
     }
@@ -146,7 +148,7 @@ public class RoomTimer : IUpdatable {
     private int seenDuration;
     private int seenLapsVersion;
 
-    public int StartTick => Clock.StartTick;
+    public long StartTick => Clock.StartTick;
     public int Duration => Clock.Duration;
 
     private readonly ILogger logger = Log.Logger.ForContext<RoomTimer>();
@@ -198,7 +200,7 @@ public class RoomTimer : IUpdatable {
 
     /// <summary>dungeon_reset_time: the timer runs again for the given time from now.</summary>
     public void Restart(int duration) {
-        Clock.Restart((int) field.FieldTick, duration);
+        Clock.Restart(field.FieldTick, duration);
         started = true;
         Sync(broadcast: true);
     }
@@ -208,7 +210,7 @@ public class RoomTimer : IUpdatable {
 
     /// <summary>dungeon_stop_timer: the time stops and the client's timer window closes.</summary>
     public void Stop() {
-        Clock.Stop((int) field.FieldTick);
+        Clock.Stop(field.FieldTick);
         if (seenStopped) {
             // An earlier stop (here or in another field) the field's players saw: the window is already closed.
             Closed = true;
@@ -229,7 +231,7 @@ public class RoomTimer : IUpdatable {
     }
 
     public void MoveLapToNow(int id) {
-        Clock.MoveLapToNow(id, (int) field.FieldTick);
+        Clock.MoveLapToNow(id, field.FieldTick);
         Sync(broadcast: true);
     }
 
@@ -248,7 +250,7 @@ public class RoomTimer : IUpdatable {
     public void Update(long tickCount) {
         if (!started) {
             // A shared clock another field of the room started keeps its time.
-            Clock.StartOnce((int) tickCount);
+            Clock.StartOnce(tickCount);
             started = true;
             Sync(broadcast: false);
             field.Broadcast(RoomTimerPacket.Start(this));

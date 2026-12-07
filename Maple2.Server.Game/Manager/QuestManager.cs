@@ -2045,7 +2045,7 @@ public sealed class QuestManager {
 
         FieldPortal portal = session.Field.SpawnPortal(quest.Metadata.SummonPortal!, session.NpcScript.Npc, session.Player);
         session.Send(PortalPacket.Add(portal));
-        session.Send(QuestPacket.SummonPortal(session.NpcScript.Npc.ObjectId, portal.Value.Id, portal.StartTick));
+        session.Send(QuestPacket.SummonPortal(session.NpcScript.Npc.ObjectId, portal.Value.Id, portal.StartTick.Truncate32()));
     }
 
     /// <summary>

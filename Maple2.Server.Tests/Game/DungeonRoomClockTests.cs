@@ -1,7 +1,11 @@
+using System;
 using System.Collections.Generic;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Packets;
+using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -130,5 +134,25 @@ public class DungeonRoomClockTests {
         stage1.RoomTimer.Stop();
 
         Assert.That(lobby.LobbyExpires(10_000_000), Is.False);
+    }
+
+    // Field ticks are 64-bit (Environment.TickCount64). Past ~24.8 days of uptime an int start went negative, so the
+    // room's time had run out the moment it started. The client still gets the low 32 bits, its own int tick.
+    [Test]
+    public void AStartPastTheIntRange_StillCounts() {
+        const long start = 2_200_000_000L;
+        (_, DungeonFieldManager stage1, _) = Enter();
+
+        stage1.StartRoomTimer();
+        stage1.RoomTimer!.Update(start);
+        ByteWriter packet = RoomTimerPacket.Start(stage1.RoomTimer);
+
+        Assert.Multiple(() => {
+            Assert.That(stage1.RoomTimer.StartTick, Is.EqualTo(start));
+            Assert.That(stage1.RoomTimer.Counting, Is.True);
+            Assert.That(stage1.RoomTimer.TimedOut(start + 900_000), Is.False);
+            Assert.That(stage1.RoomTimer.TimedOut(start + 900_001), Is.True);
+            Assert.That(BitConverter.ToInt32(packet.Buffer, 4), Is.EqualTo(start.Truncate32()));
+        });
     }
 }

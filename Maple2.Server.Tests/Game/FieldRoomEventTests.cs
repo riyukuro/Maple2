@@ -191,4 +191,20 @@ public class FieldRoomEventTests {
         field.UpdateRoomEvents(Start.AddSeconds(1));
         Assert.That(Rooms(field), Has.Count.EqualTo(count));
     }
+
+    // A portal's end is a 64-bit field tick: cut to an int past ~24.8 days of uptime it was negative, and the portal
+    // closed at its first update.
+    [Test]
+    public void APortal_OpenedPastTheIntRange_StaysItsTime() {
+        const long tick = 2_200_000_000L;
+        FieldManager field = Field();
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(field, tick);
+
+        FieldPortal portal = field.SpawnRandomRoomPortal(1, 29, Vector3.Zero, Vector3.Zero)!;
+        portal.Update(tick + 1_000);
+        bool open = Rooms(field).Contains(portal);
+        portal.Update(tick + 29_001);
+
+        Assert.That((open, Rooms(field).Contains(portal)), Is.EqualTo((true, false)));
+    }
 }

@@ -8,8 +8,9 @@ public class FieldPortal : FieldEntity<Portal> {
     public bool Visible;
     public bool Enabled;
     public bool MinimapVisible;
-    public int EndTick;
-    public int StartTick;
+    // Field ticks (64-bit): the packet writes their low 32 bits, the client's int tick.
+    public long EndTick;
+    public long StartTick;
     public string Model = "";
     public long HomeId;
     public string OwnerName = "";

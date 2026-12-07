@@ -5,6 +5,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -34,9 +35,9 @@ public static class PortalPacket {
         pWriter.WriteBool(fieldPortal.MinimapVisible);
         pWriter.WriteLong(fieldPortal.HomeId);
         pWriter.Write<PortalType>(portal.Type);
-        pWriter.WriteInt(fieldPortal.EndTick);
+        pWriter.WriteInt(fieldPortal.EndTick.Truncate32());
         pWriter.WriteShort();
-        pWriter.WriteInt(fieldPortal.StartTick);
+        pWriter.WriteInt(fieldPortal.StartTick.Truncate32());
         pWriter.WriteBool(!string.IsNullOrEmpty(fieldPortal.Password));
         pWriter.WriteUnicodeString(fieldPortal.OwnerName);
         pWriter.WriteUnicodeString();
