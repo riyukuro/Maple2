@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -9,7 +11,9 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Service;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
 using Maple2.Database.Extensions;
@@ -87,6 +91,28 @@ public class DungeonEnterLobbyTests {
 
         Assert.That(Ops(), Is.EqualTo(new[] { SendOp.RoomDungeon }));
         Assert.That(checkedRoom, Is.False);
+    }
+
+    // The same room asked for through World (a party match or the party's Enter Dungeon on another channel): the
+    // channel holding the requester's session refuses to make it when no count is left.
+    [Test]
+    public void CreateDungeon_ALimitEnterRoomWithNoCountLeft_IsRefused() {
+        Start();
+        DungeonRoomMetadata room = test.TableMetadata.DungeonRoomTable.Entries[Room];
+        room = room with { LimitEnter = true, Reward = room.Reward with { Count = 1 } };
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
+        session.Dungeon.Records[Room].UnionClears = 1;
+        session.Dungeon.Records[Room].UnionCooldownTimestamp = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
+        var server = (GameServer) RuntimeHelpers.GetUninitializedObject(typeof(GameServer));
+        typeof(GameServer).GetField("sessions", Any)!.SetValue(server, new ConcurrentDictionary<long, GameSession> { [session.CharacterId] = session });
+        var channel = new ChannelService(server, null!, test.Storage, test.ServerTableMetadata, test.TableMetadata, test.ItemMetadata);
+
+        FieldResponse response = channel.Field(new FieldRequest {
+            RequesterId = session.CharacterId,
+            CreateDungeon = new FieldRequest.Types.CreateDungeon { DungeonId = Room, Size = 1, PartyId = 5, RandomMatch = true },
+        }, null!).GetAwaiter().GetResult();
+
+        Assert.That((MigrationError) response.Error, Is.EqualTo(MigrationError.s_move_err_FailCreateDungeon));
     }
 
     [Test]
