@@ -236,7 +236,8 @@ public partial class TriggerContext {
     #region CathyMart
     // The client (WorldService::AddEffect, worldservice_1.cpp) keys the effect by the object id it names and
     // draws the nif on that entity; the script names the npc by its spawn point.
-    public void AddEffectNif(int spawnPointId, string nifPath, bool isOutline, float scale, int rotateZ) {
+    // rotateZ is a float, as the client reads it (GameObjectEffectNifCtx::LoadXml and Read, gameobjecteffectnifctx.cpp:46-75).
+    public void AddEffectNif(int spawnPointId, string nifPath, bool isOutline, float scale, float rotateZ) {
         foreach (FieldNpc npc in Field.EnumerateNpcs().Where(npc => npc.SpawnPointId == spawnPointId)) {
             Field.NpcEffects[npc.ObjectId] = (nifPath, isOutline, scale, rotateZ);
             Broadcast(TriggerPacket.AddEffect(npc.ObjectId, nifPath, isOutline, scale, rotateZ));

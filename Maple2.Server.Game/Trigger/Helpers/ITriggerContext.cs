@@ -13,7 +13,7 @@ public interface ITriggerContext {
     public void LookCenterCameraSetting(int boxId, Vector3 centerPos, int outDist, int inDist);
     public void RemoveAdditionalEffect(int boxId, int additionalEffectId);
     public void AddCinematicTalk(int npcId, string illustId, string msg, int duration, Align align, int delayTick);
-    public void AddEffectNif(int spawnId, string nifPath, bool isOutline, float scale, int rotateZ);
+    public void AddEffectNif(int spawnId, string nifPath, bool isOutline, float scale, float rotateZ);
     public void AddUserValue(string key, int value);
     public void AllocateBattlefieldPoints(int boxId, int points);
     public void Announce(int type, string content, bool arg3);

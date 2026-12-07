@@ -39,7 +39,7 @@ public partial class Trigger {
         public void Execute(TriggerContext context) => context.AddCinematicTalk(npcId, illustId, msg, duration, align, delayTick);
     }
 
-    public class AddEffectNif(int spawnId, string nifPath, bool isOutline, float scale, int rotateZ) : IAction {
+    public class AddEffectNif(int spawnId, string nifPath, bool isOutline, float scale, float rotateZ) : IAction {
         public void Execute(TriggerContext context) => context.AddEffectNif(spawnId, nifPath, isOutline, scale, rotateZ);
     }
 

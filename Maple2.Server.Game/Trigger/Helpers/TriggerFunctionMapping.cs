@@ -11,7 +11,7 @@ public static class TriggerFunctionMapping {
         { "add_additional_effect", attrs => new Trigger.AddAdditionalEffect(ParseInt(attrs?["arg1"]?.Value), ParseInt(attrs?["arg2"]?.Value), ParseInt(attrs?["arg3"]?.Value), ParseInt(attrs?["arg6"]?.Value), ParseBool(attrs?["arg7"]?.Value), ParseInt(attrs?["arg8"]?.Value)) },
         { "add_buff", attrs => new Trigger.AddBuff(ParseIntArray(attrs?["box_ids"]?.Value), ParseInt(attrs?["skill_id"]?.Value), ParseInt(attrs?["level"]?.Value), ParseBool(attrs?["ignore_player"]?.Value), ParseBool(attrs?["is_skill_set"]?.Value), attrs?["feature"]?.Value ?? string.Empty) },
         { "add_cinematic_talk", attrs => new Trigger.AddCinematicTalk(ParseInt(attrs?["npc_id"]?.Value), attrs?["illust_id"]?.Value ?? string.Empty, attrs?["msg"]?.Value ?? string.Empty, ParseInt(attrs?["duration"]?.Value), ParseAlign(attrs?["align"]?.Value), ParseInt(attrs?["delay_tick"]?.Value)) },
-        { "add_effect_nif", attrs => new Trigger.AddEffectNif(ParseInt(attrs?["spawn_id"]?.Value), attrs?["nif_path"]?.Value ?? string.Empty, ParseBool(attrs?["is_outline"]?.Value), ParseFloat(attrs?["scale"]?.Value), ParseInt(attrs?["rotate_z"]?.Value)) },
+        { "add_effect_nif", attrs => new Trigger.AddEffectNif(ParseInt(attrs?["spawn_id"]?.Value), attrs?["nif_path"]?.Value ?? string.Empty, ParseBool(attrs?["is_outline"]?.Value), ParseFloatOr(attrs?["scale"]?.Value, 1f), ParseFloat(attrs?["rotate_z"]?.Value)) },
         { "add_user_value", attrs => new Trigger.AddUserValue(attrs?["key"]?.Value ?? string.Empty, ParseInt(attrs?["value"]?.Value)) },
         { "allocate_battlefield_points", attrs => new Trigger.AllocateBattlefieldPoints(ParseInt(attrs?["box_id"]?.Value), ParseInt(attrs?["points"]?.Value)) },
         { "announce", attrs => new Trigger.Announce(ParseInt(attrs?["type"]?.Value), attrs?["content"]?.Value ?? string.Empty, ParseBool(attrs?["arg3"]?.Value)) },
@@ -421,6 +421,12 @@ public static class TriggerFunctionMapping {
     // player effects (RemoveOnLogout, 70000019's experience rate), and the skill-set flag would drop them all.
     public static bool ParseBoolOr(string? value, bool absent) {
         return string.IsNullOrEmpty(value) ? absent : ParseBool(value);
+    }
+
+    // A number whose absence is not 0: add_effect_nif's scale is 1 when left out, as the client's effect starts it
+    // (GameObjectEffectNifCtx(), gameobjecteffectnifctx.cpp:34-37, m_fScale 1.0f).
+    public static float ParseFloatOr(string? value, float absent) {
+        return string.IsNullOrEmpty(value) ? absent : ParseFloat(value);
     }
 
     // A flag: "1" or "true"; any other number than 0 reads as set too. The NA 52000135_qd main script writes
