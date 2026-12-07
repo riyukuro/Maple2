@@ -1,4 +1,4 @@
-using System.Xml;
+﻿using System.Xml;
 using Maple2.File.Ingest.Mapper;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -31,5 +31,57 @@ public class TriggerSkipStateIngestTests {
         Assert.That(actions[0]!.Attributes!["state"]!.Value, Is.EqualTo(target));
         Assert.That(actions[1]!.Attributes!["name"]!.Value, Is.EqualTo("set_scene_skip"));
         Assert.That(actions[1]!.Attributes!["state"]!.Value, Is.EqualTo(target));
+    }
+
+    // An empty skip target clears the skip key (set_skip state=""): it stays empty. It became "State", which named a
+    // state of that name or none, so the skip was never cleared.
+    [Test]
+    public void EmptySkipTargets_StayEmpty() {
+        var xml = new XmlDocument();
+        xml.LoadXml("""
+            <ms2>
+                <state name="1-a">
+                    <onEnter>
+                        <action name="SetSkip" arg1="" />
+                        <action name="SetSceneSkip" arg1="" />
+                    </onEnter>
+                </state>
+            </ms2>
+            """);
+        TriggerMapper.NormalizeTriggerXmlNames(xml);
+
+        XmlNodeList actions = xml.SelectNodes("//action")!;
+        Assert.Multiple(() => {
+            Assert.That(actions[0]!.Attributes!["name"]!.Value, Is.EqualTo("set_skip"));
+            Assert.That(actions[0]!.Attributes!["state"]?.Value ?? "", Is.Empty);
+            Assert.That(actions[1]!.Attributes!["name"]!.Value, Is.EqualTo("set_scene_skip"));
+            Assert.That(actions[1]!.Attributes!["state"]?.Value ?? "", Is.Empty);
+        });
+    }
+
+    // set_state names states in its list: they are fixed like the state names, or GetStates finds none of them.
+    [Test]
+    public void SetStateTargets_MatchTheFixedStateNames() {
+        var xml = new XmlDocument();
+        xml.LoadXml("""
+            <ms2>
+                <state name="1-a">
+                    <onEnter>
+                        <action name="SetState" arg1="1" arg2="1-a,2-b" />
+                    </onEnter>
+                </state>
+                <state name="2-b" />
+            </ms2>
+            """);
+        TriggerMapper.NormalizeTriggerXmlNames(xml);
+
+        XmlNodeList states = xml.SelectNodes("//state")!;
+        string first = states[0]!.Attributes!["name"]!.Value, second = states[1]!.Attributes!["name"]!.Value;
+        XmlNode action = xml.SelectNodes("//action")![0]!;
+        Assert.Multiple(() => {
+            Assert.That(first, Is.Not.EqualTo("1-a"));
+            Assert.That(action.Attributes!["name"]!.Value, Is.EqualTo("set_state"));
+            Assert.That(action.Attributes!["states"]!.Value, Is.EqualTo($"{first},{second}"));
+        });
     }
 }

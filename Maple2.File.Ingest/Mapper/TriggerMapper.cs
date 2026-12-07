@@ -288,8 +288,13 @@ public class TriggerMapper : TypeMapper<TriggerMetadata> {
             RenameParams(xml, node, nodeParams, overrideValue.Names);
 
             // The skip target is a state name: fix it like the state and transition names, or it is never found.
+            // An empty target clears the skip (SetSkip(""), CinematicPacket.ClearSkip): it stays empty, as FixClassName
+            // would turn it into "State". set_state's states list names states too.
             if (node.Attributes["name"]?.Value is "set_skip" or "set_scene_skip" && node.Attributes["state"] is { } skipState) {
-                skipState.Value = FixClassName(skipState.Value);
+                skipState.Value = string.IsNullOrWhiteSpace(skipState.Value) ? string.Empty : FixClassName(skipState.Value);
+            } else if (node.Attributes["name"]?.Value == "set_state" && node.Attributes["states"] is { } setStates) {
+                setStates.Value = string.Join(",", setStates.Value.Split(',')
+                    .Select(name => string.IsNullOrWhiteSpace(name) ? name : FixClassName(name.Trim())));
             }
         }
 
