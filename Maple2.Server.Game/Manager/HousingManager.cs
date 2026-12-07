@@ -1035,6 +1035,7 @@ public class HousingManager {
             }
 
             plot.Cubes.Add(position, result);
+            plot.MarkCubesChanged();
             return true;
         }
 
@@ -1160,6 +1161,7 @@ public class HousingManager {
                     return false;
                 }
                 plot.Cubes.Add(position, result);
+                plot.MarkCubesChanged();
                 session.Field.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
                 return true;
             }
@@ -1167,6 +1169,7 @@ public class HousingManager {
         }
 
         plot.Cubes.Add(position, result);
+        plot.MarkCubesChanged();
         session.Field.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
         return true;
     }
@@ -1211,6 +1214,7 @@ public class HousingManager {
             return false;
         }
         plot.Cubes.Remove(position);
+        plot.MarkCubesChanged();
 
         if (cube.Interact?.PortalSettings is not null) {
             session.Field?.RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
@@ -1242,6 +1246,7 @@ public class HousingManager {
         if (!ReturnToStorage(cube)) {
             // The cube stays where it is: on the plot and in its row (and in storage nothing changed).
             plot.Cubes[position] = cube;
+            plot.MarkCubesChanged();
             notify.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, notify.Player.ObjectId));
             cube = null;
             return false;

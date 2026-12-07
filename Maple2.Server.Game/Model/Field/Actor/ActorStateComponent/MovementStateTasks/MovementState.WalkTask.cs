@@ -61,6 +61,7 @@ public partial class MovementState {
     public class NpcMoveToTask : NpcTask {
         private readonly MovementState movement;
         public Vector3 Position { get; init; }
+        public IReadOnlyList<Vector3>? WorldPath { get; init; }
         public string Sequence { get; init; } = "";
         public float Speed { get; init; }
         // The speed Speed multiplies; 0 takes the npc's walk or run speed for the sequence.
@@ -73,7 +74,7 @@ public partial class MovementState {
         }
 
         protected override void TaskResumed() {
-            movement.MoveTo(this, Position, Sequence, Speed, LookAt, BaseSpeed);
+            movement.MoveTo(this, Position, Sequence, Speed, LookAt, BaseSpeed, WorldPath);
         }
 
         protected override void TaskPaused() {
@@ -115,7 +116,7 @@ public partial class MovementState {
         }
     }
 
-    private void MoveTo(NpcTask task, Vector3 position, string sequence, float speed, bool lookAt, float baseOverride = 0) {
+    private void MoveTo(NpcTask task, Vector3 position, string sequence, float speed, bool lookAt, float baseOverride = 0, IReadOnlyList<Vector3>? worldPath = null) {
         if (!CanTransitionToState(ActorState.Walk)) {
             task.Cancel();
 
@@ -128,14 +129,21 @@ public partial class MovementState {
             return;
         }
 
-        actor.Navigation.UpdatePosition();
+        if (worldPath is not null) {
+            if (!actor.Navigation.SetWorldPath(worldPath)) {
+                task.Cancel();
+                return;
+            }
+        } else {
+            actor.Navigation.UpdatePosition();
 
-        actor.AppendDebugMessage($"> Pathing to position\n");
+            actor.AppendDebugMessage($"> Pathing to position\n");
 
-        if (!actor.Navigation.PathTo(position)) {
-            task.Cancel();
+            if (!actor.Navigation.PathTo(position)) {
+                task.Cancel();
 
-            return;
+                return;
+            }
         }
 
         walkTargetPosition = position;

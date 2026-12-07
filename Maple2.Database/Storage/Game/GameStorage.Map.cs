@@ -1002,6 +1002,7 @@ public partial class GameStorage {
                 plot.Cubes.Add(plotCube.Position, plotCube);
             }
 
+            plot.MarkCubesChanged();
             return plot;
         }
 

@@ -140,6 +140,7 @@ public partial class ChannelService {
                 plotCube.PlotId = plot.Number;
 
                 plot.Cubes.Add(plotCube.Position, plotCube);
+                plot.MarkCubesChanged();
                 if (plotCube.Interact is not null) {
                     fieldManager.AddFieldFunctionInteract(plotCube, plot, announce: false);
                 }
@@ -162,6 +163,7 @@ public partial class ChannelService {
                     logger.Error("Failed to remove cube at position {Position} in plot {PlotNumber}", positionToRemove, plotNumber);
                     return;
                 }
+                plot.MarkCubesChanged();
                 if (cubeToRemove.Interact is not null) {
                     fieldManager.RemoveFieldFunctionInteract(cubeToRemove.Interact.Id);
                 }

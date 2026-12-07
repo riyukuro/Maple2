@@ -173,6 +173,7 @@ public partial class FieldManager {
                     }
                     plot.Cubes[position] = result;
                 }
+                plot.MarkCubesChanged();
                 // Written under the edit lock, as a rotation is (HousingManager.TryRotateCube), and not under
                 // lock(Plots). A turn whose row cannot be written is undone, so the cube stays what its row holds.
                 foreach ((PlotCube cube, float rotation) in turned) {
@@ -279,6 +280,7 @@ public partial class FieldManager {
                     Rotation = rotation,
                 };
                 if (plot.Cubes.TryAdd(position, cube)) {
+                    plot.MarkCubesChanged();
                     Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
                 }
                 Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));

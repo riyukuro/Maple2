@@ -68,6 +68,21 @@ public partial class MovementState {
         };
     }
 
+    public NpcTask TryMoveAlongPath(IReadOnlyList<Vector3> worldPath, bool isBattle, string sequence = "", float speed = 0, bool lookAt = false, float baseSpeed = 0) {
+        walkTask?.Cancel();
+
+        NpcTaskPriority priority = isBattle ? NpcTaskPriority.BattleWalk : NpcTaskPriority.IdleAction;
+
+        return new NpcMoveToTask(actor.TaskState, priority, this) {
+            Position = worldPath[^1],
+            WorldPath = worldPath,
+            Sequence = sequence,
+            Speed = speed,
+            BaseSpeed = baseSpeed,
+            LookAt = lookAt,
+        };
+    }
+
     public NpcTask TryFlyTo(Vector3 position, bool isBattle, string sequence = "", float speed = 0, bool lookAt = false, float baseSpeed = 0) {
         walkTask?.Cancel();
 

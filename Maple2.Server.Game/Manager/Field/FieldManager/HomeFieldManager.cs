@@ -3,12 +3,33 @@ using Maple2.Database.Storage;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Pvp;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 
 namespace Maple2.Server.Game.Manager.Field;
 
 public class HomeFieldManager : FieldManager {
     public long OwnerId => Home.AccountId;
     public Home Home { get; init; }
+
+    public int ActiveArea => Home is null ? Constant.MinHomeArea : Home.IsPlanner ? Home.PlannerArea : Home.Area;
+    public int ActiveHeight => Home is null ? 1 : Home.IsPlanner ? Home.PlannerHeight : Home.Height;
+
+    // Reads the current plot area, height, and the plot's published immutable walk-space snapshot.
+    // Lock-free and allocation-free on the field tick thread: session threads publish a fresh
+    // snapshot via Plot.MarkCubesChanged() while they already hold plot.EditLock.
+    public bool TryGetWalkSpace(out int area, out int height, out IReadOnlyDictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry> cubes) {
+        area = ActiveArea;
+        height = ActiveHeight;
+        cubes = Plot.WalkSpaceSnapshot.Empty.Cubes;
+        if (Home is null) {
+            return false;
+        }
+        Plot? plot = Plots.TryGetValue(Home.Indoor.Number, out Plot? indoor) ? indoor : Plots.Values.FirstOrDefault();
+        if (plot is not null) {
+            cubes = plot.WalkSpace.Cubes;
+        }
+        return true;
+    }
 
     public HomeSurvey? HomeSurvey { get; private set; }
 
@@ -71,6 +92,7 @@ public class HomeFieldManager : FieldManager {
             if (roomId == -1) {
                 plot.Cubes.Clear();
             }
+            plot.MarkCubesChanged();
             Plots[plot.Number] = plot;
             Saved(plot);
 

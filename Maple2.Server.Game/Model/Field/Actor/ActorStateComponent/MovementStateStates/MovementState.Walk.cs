@@ -1,5 +1,7 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Enum;
 using System.Numerics;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
@@ -174,7 +176,9 @@ public partial class MovementState {
 
         if (!walkSegmentSet || distanceSquared < tickDistance * tickDistance) {
             if (walkSegmentSet) {
-                actor.Position = walkSegment.end;
+                if (!TryCommitHomeMaidStep(walkSegment.end)) {
+                    return;
+                }
 
                 tickDistance -= (float) Math.Sqrt(distanceSquared);
             }
@@ -214,7 +218,9 @@ public partial class MovementState {
         }
 
         Velocity = Speed * walkDirection;
-        actor.Position += tickDistance * walkDirection;
+        if (!TryCommitHomeMaidStep(actor.Position + tickDistance * walkDirection)) {
+            return;
+        }
 
         // A walk to a target is judged by where the target is now.
         Vector3 targetOffset = (walkType == WalkType.ToTarget && walkTarget is not null ? walkTarget.Position : walkTargetPosition) - actor.Position;
@@ -262,5 +268,30 @@ public partial class MovementState {
             default:
                 break;
         }
+    }
+
+    // Commits a home maid's next walk position only while it remains inside the active home plot and
+    // on a walkable floor cell (lock-free cached snapshot). If the step would enter a newly placed
+    // cube or step off a removed floor/shrunk plot, stops cleanly before the obstacle; if the maid's
+    // current cell itself became unwalkable, relocates her to a walkable cell instead of clamping
+    // into furniture. Non-maid npcs (including summoned pets) commit directly without home bounds.
+    private bool TryCommitHomeMaidStep(Vector3 nextPosition) {
+        if (actor.MaidUid == 0 || actor.Field is not HomeFieldManager homeField || !homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
+            actor.Position = nextPosition;
+            return true;
+        }
+
+        if (HomePlotWalkRules.IsWalkablePosition(nextPosition, area, height, cubes, actor.MaidUid)) {
+            actor.Position = nextPosition;
+            return true;
+        }
+
+        if (!HomePlotWalkRules.IsWalkablePosition(actor.Position, area, height, cubes, actor.MaidUid)) {
+            actor.Position = HomePlotWalkRules.FindNearestWalkablePosition(actor.Position, actor.Origin, area, height, cubes, actor.MaidUid);
+        }
+        Velocity = Vector3.Zero;
+        actor.SendControl = true;
+        walkTask?.Cancel();
+        return false;
     }
 }

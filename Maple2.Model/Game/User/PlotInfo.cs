@@ -1,6 +1,7 @@
 ﻿using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 
 namespace Maple2.Model.Game;
 
@@ -48,6 +49,12 @@ public class PlotInfo {
 }
 
 public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
+    // Immutable walk-space snapshot published atomically when Cubes changes so the field tick
+    // thread reads cube occupancy and solid-floor flags lock-free with zero allocations.
+    public sealed record WalkSpaceSnapshot(int Version, IReadOnlyDictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry> Cubes) {
+        public static readonly WalkSpaceSnapshot Empty = new(0, new Dictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry>());
+    }
+
     public readonly Dictionary<Vector3B, PlotCube> Cubes = new();
     // Held while a cube is placed, removed, rotated or replaced: the owner and its build helpers edit the
     // same plot from their own sessions.
@@ -55,6 +62,28 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
     // Rows of cubes this instance took off the plot but could not delete (a place refused after its row was written,
     // a remove): the instance's next save deletes them. Read and changed under EditLock.
     public readonly HashSet<long> StrayRows = [];
+
+    private int cubeVersion;
+    private volatile WalkSpaceSnapshot walkSpace = WalkSpaceSnapshot.Empty;
+
+    public int CubeVersion => Volatile.Read(ref cubeVersion);
+    public WalkSpaceSnapshot WalkSpace => walkSpace;
+
+    // Called under EditLock (or during single-threaded plot load) right after mutating Cubes.
+    // Bumps CubeVersion and publishes a fresh immutable snapshot for lock-free field-thread reads.
+    public void MarkCubesChanged() {
+        int next = Interlocked.Increment(ref cubeVersion);
+        if (Cubes.Count == 0) {
+            walkSpace = new WalkSpaceSnapshot(next, WalkSpaceSnapshot.Empty.Cubes);
+            return;
+        }
+        var dict = new Dictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry>(Cubes.Count);
+        foreach (PlotCube cube in Cubes.Values) {
+            dict[(cube.Position.X, cube.Position.Y, cube.Position.Z)] =
+                new HomePlotWalkRules.CubeEntry(cube.Id, cube.Metadata.Install?.IsSolidCube == true);
+        }
+        walkSpace = new WalkSpaceSnapshot(next, dict);
+    }
 
     public void SetPlannerMode(PlotMode mode) {
         PlotMode = mode;

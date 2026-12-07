@@ -1933,7 +1933,8 @@ public partial class FieldManager {
             if (!maids.TryGetValue(slot.Maid.Uid, out MaidSlot? current) || current != slot) {
                 return; // removed before the field thread got to it
             }
-            // No AI: the maid stands on its furnishing.
+            // No AI script: active maids wander within the home plot's walkable floor cells via their
+            // action routines, and expired maids stand idle on their furnishing.
             FieldNpc? fieldNpc = SpawnNpc(npc, position, rotation, disableAi: true, maidUid: slot.Maid.Uid);
             if (fieldNpc == null) {
                 maids.TryRemove(new KeyValuePair<long, MaidSlot>(slot.Maid.Uid, slot));
@@ -2137,6 +2138,7 @@ public partial class FieldManager {
         }
 
         if (Plots[0].Cubes.Remove(fieldLiftable.Position)) {
+            Plots[0].MarkCubesChanged();
             Broadcast(CubePacket.RemoveCube(fieldLiftable.ObjectId, fieldLiftable.Position));
         }
 

@@ -590,6 +590,16 @@ public class FieldNpc : Actor<Npc> {
             RestoreHealthForReturn();
         }
 
+        // If an idle or emoting home maid is stranded outside a shrunk plot or inside a newly placed
+        // cube (or over a removed raised floor), relocate her to a walkable cell on this tick instead
+        // of waiting for the next walk roll. Lock-free cached snapshot, zero allocation.
+        if (MaidUid != 0 && Field is HomeFieldManager idleHomeField && MovementState.State != ActorState.Walk
+            && idleHomeField.TryGetWalkSpace(out int idleArea, out int idleHeight, out var idleCubes)
+            && !HomePlotWalkRules.IsWalkablePosition(Position, idleArea, idleHeight, idleCubes, MaidUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, idleArea, idleHeight, idleCubes, MaidUid);
+            SendControl = true;
+        }
+
         if (idleTask is MovementState.NpcStandbyTask && idleTaskLimitTick == 0) {
             idleTaskLimitTick = tickCount + StandLimitMs(idleStandSequence);
         } else if (idleTask is not MovementState.NpcStandbyTask && idleTaskLimitTick != 0) {
@@ -692,6 +702,11 @@ public class FieldNpc : Actor<Npc> {
             return Stand(tickCount);
         }
 
+        // Expired home maids stand idle on their cube and do not wander (matching the original server).
+        if (MaidUid != 0 && Field.GetMaid(MaidUid) is { } maid && MaidRules.IsExpired(maid, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+            return Stand(tickCount, Value.Metadata.Action.MaidExpired);
+        }
+
         string? routineName = defaultRoutines.Count == 0 ? null : defaultRoutines.Get();
         if (routineName is null || !Value.Animations.TryGetValue(routineName, out AnimationSequenceMetadata? sequence)) {
             return Stand(tickCount);
@@ -704,6 +719,9 @@ public class FieldNpc : Actor<Npc> {
                 return MovementState.TryEmote(sequence.Name, true);
             case not null when routineName.StartsWith("Walk_"):
             case not null when routineName.StartsWith("Run_"):
+                if (MaidUid != 0 && Field is HomeFieldManager homeField) {
+                    return NextHomeMaidWalk(tickCount, homeField, sequence.Name);
+                }
                 return MovementState.TryMoveTo(Navigation?.GetRandomPatrolPoint() ?? Position, false, sequence.Name);
             case not null:
                 if (!Value.Animations.TryGetValue(routineName, out AnimationSequenceMetadata? animationSequence)) {
@@ -714,6 +732,21 @@ public class FieldNpc : Actor<Npc> {
 
         Logger.Warning("Unhandled routine: {Routine} for npc {NpcId}", routineName, Value.Metadata.Id);
 
+        return Stand(tickCount);
+    }
+
+    private NpcTask NextHomeMaidWalk(long tickCount, HomeFieldManager homeField, string sequenceName) {
+        if (!homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
+            return Stand(tickCount);
+        }
+        if (!HomePlotWalkRules.IsWalkablePosition(Position, area, height, cubes, MaidUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, area, height, cubes, MaidUid);
+            SendControl = true;
+            return Stand(tickCount);
+        }
+        if (HomePlotWalkRules.PlanWalk(Position, Origin, Value.Metadata.Action.MoveArea, area, height, cubes, MaidUid, Random.Shared) is { Count: >= 2 } path) {
+            return MovementState.TryMoveAlongPath(path, false, sequenceName);
+        }
         return Stand(tickCount);
     }
 

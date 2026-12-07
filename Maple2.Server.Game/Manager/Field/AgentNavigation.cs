@@ -4,6 +4,7 @@ using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Detour.Crowd;
 using Maple2.Model.Game.Field;
+using Maple2.Model.Validators;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.DotRecast;
 using Maple2.Tools.Extensions;
@@ -21,6 +22,7 @@ public sealed class AgentNavigation {
     private readonly Navigation navigation;
 
     public List<RcVec3f>? currentPath = [];
+    private List<Vector3>? currentWorldPath;
     private int currentPathIndex = 0;
     private float currentPathProgress = 0;
 
@@ -186,7 +188,22 @@ public sealed class AgentNavigation {
             npc.Value.Metadata.Id, npc.ObjectId, goal, field.MapId);
     }
 
-    public bool HasPath => currentPath != null && currentPath.Count > 0;
+    public bool HasPath => (currentPath != null && currentPath.Count > 0)
+        || (currentWorldPath != null && currentWorldPath.Count > 0);
+
+    // Sets a world-space waypoint path directly (used for home maid grid walks where the static
+    // navmesh covers a larger floor than the owner's active plot and omits placed cubes).
+    public bool SetWorldPath(IReadOnlyList<Vector3> path) {
+        currentPath = [];
+        currentPathIndex = 0;
+        currentPathProgress = 0;
+        if (path.Count < 2) {
+            currentWorldPath = null;
+            return false;
+        }
+        currentWorldPath = [.. path];
+        return true;
+    }
 
     // The search box around a point for its nearest poly, in navmesh space: 200 across and 400 up and down in game units.
     public static readonly RcVec3f NearestPolyExtents = new(2, 4, 2);
@@ -448,6 +465,7 @@ public sealed class AgentNavigation {
         }
 
         currentPath = [];
+        currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
         agent.npos = floor;
@@ -524,6 +542,10 @@ public sealed class AgentNavigation {
     }
 
     public (Vector3 Start, Vector3 End) Advance(TimeSpan timeSpan, float speed, out bool followSegment) {
+        if (currentWorldPath is { Count: >= 2 }) {
+            return AdvanceWorldPath(timeSpan, speed, out followSegment);
+        }
+
         followSegment = false;
         if (currentPath?.Count < 2) {
             return default;
@@ -563,6 +585,29 @@ public sealed class AgentNavigation {
         return (start, navigation.NpcPosition(end));
     }
 
+    private (Vector3 Start, Vector3 End) AdvanceWorldPath(TimeSpan timeSpan, float speed, out bool followSegment) {
+        followSegment = false;
+        if (currentWorldPath is null || currentWorldPath.Count < 2 || currentPathIndex >= currentWorldPath.Count - 1) {
+            return default;
+        }
+
+        Vector3 start = currentWorldPath[currentPathIndex];
+        followSegment = true;
+        float distance = Vector3.Distance(currentWorldPath[currentPathIndex], currentWorldPath[currentPathIndex + 1]);
+        float timeLeft = speed > 0 ? distance * (1 - currentPathProgress) / speed : float.PositiveInfinity;
+        if (timeLeft < timeSpan.TotalSeconds) {
+            currentPathIndex++;
+            currentPathProgress = 0;
+            return (start, currentWorldPath[currentPathIndex]);
+        }
+
+        if (distance > 0 && speed > 0) {
+            currentPathProgress += (float) timeSpan.TotalSeconds * speed / distance;
+        }
+        Vector3 end = Vector3.Lerp(currentWorldPath[currentPathIndex], currentWorldPath[currentPathIndex + 1], currentPathProgress);
+        return (start, end);
+    }
+
     /// <summary>
     /// Advances the actor in a straight line towards the target position, ignoring navmesh.
     /// </summary>
@@ -595,13 +640,26 @@ public sealed class AgentNavigation {
         }
 
         moveArea *= DotRecastHelper.MapRotation.GetRightAxis().Length(); // changing moveArea to navmesh space
-        DtStatus end = crowd.GetNavMeshQuery().FindRandomPointWithinCircle(startRef, startVec, moveArea, crowd.GetFilter(0), new RcRand(), out _, out RcVec3f randomPt);
-        if (end.Failed()) {
-            return npc.Origin;
+        // Placed home maids stay within the owner's active plot; pets and other npcs keep standard navmesh patrol.
+        int maidHomeArea = npc.MaidUid != 0 && field is HomeFieldManager homeField ? homeField.ActiveArea : 0;
+        int attempts = maidHomeArea > 0 ? 8 : 1;
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            DtStatus end = crowd.GetNavMeshQuery().FindRandomPointWithinCircle(startRef, startVec, moveArea, crowd.GetFilter(0), new RcRand(), out _, out RcVec3f randomPt);
+            if (end.Failed()) {
+                break;
+            }
+
+            Vector3 point = navigation.NpcPosition(randomPt);
+            if (InSolid(point)) {
+                continue;
+            }
+            if (maidHomeArea > 0 && !HomePlotWalkRules.InPlot(point, maidHomeArea)) {
+                continue;
+            }
+            return point;
         }
 
-        Vector3 point = navigation.NpcPosition(randomPt);
-        return InSolid(point) ? npc.Origin : point;
+        return maidHomeArea > 0 ? HomePlotWalkRules.ClampToPlot(npc.Origin, maidHomeArea) : npc.Origin;
     }
 
     public Vector3 FindRandomPointAround(Vector3 point, int maxDistance, Vector3 fallback) {
@@ -625,6 +683,10 @@ public sealed class AgentNavigation {
     }
 
     public bool PathTo(Vector3 goal) {
+        if (npc.MaidUid != 0 && field is HomeFieldManager homeField && !HomePlotWalkRules.InPlot(goal, homeField.ActiveArea)) {
+            return false;
+        }
+
         if (!field.FindNearestPoly(agent.npos, out _, out _)) {
             return false;
         }
@@ -734,6 +796,7 @@ public sealed class AgentNavigation {
 
     private bool SetPathTo(RcVec3f target) {
         currentPath = [];
+        currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
         try {
@@ -786,6 +849,7 @@ public sealed class AgentNavigation {
 
     private bool SetPathAway(RcVec3f target) {
         currentPath = [];
+        currentWorldPath = null;
         currentPathIndex = 0;
         currentPathProgress = 0;
         try {
