@@ -137,4 +137,27 @@ public class ClampedCastPointTests : TriggerTestBase {
             Assert.That(record.Position, Is.EqualTo(player + new Vector3(0, 100.5f, 0)));
         });
     }
+
+    // A cast at a position that is not finite passed every reach check (a NaN compares false); the client writes only
+    // finite positions (stateskill.cpp:2110). It is not cast.
+    [Test]
+    public void ACastAtANonFinitePosition_IsNotCast() {
+        Handle(writer => {
+            writer.WriteByte(0);
+            writer.WriteLong(CastUid);
+            writer.WriteInt((int) Field.FieldTick);
+            writer.WriteInt(SkillId);
+            writer.WriteShort(1);
+            writer.WriteByte(0);
+            writer.Write(new Vector3(float.NaN, 0, 0));
+            writer.Write(Vector3.UnitY);
+            writer.Write(Vector3.Zero);
+            writer.WriteFloat(0);
+            writer.WriteInt(0);
+            writer.WriteBool(false);
+            writer.WriteLong(0);
+            writer.WriteLong(0);
+        });
+        Assert.That(test.Session.Player.ActiveSkills.Get(CastUid), Is.Null);
+    }
 }

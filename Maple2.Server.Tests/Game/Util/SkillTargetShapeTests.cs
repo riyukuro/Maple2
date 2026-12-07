@@ -251,4 +251,30 @@ public class SkillTargetShapeTests {
             Assert.That(tall.Contains(At(0, 250)), Is.False, "35010010 over its height");
         });
     }
+
+    // A NaN or infinite position compares false with every distance, so it passed every reach check: a cast sent at
+    // NaN let a later impact land anywhere on the map, and a breakable broke from anywhere. The client writes only
+    // finite positions (stateskill.cpp:1376, :2110; magicdata.cpp:1163, :1851-1853, :1961-1963).
+    [Test]
+    public void NonFinitePositionsAreAlwaysTooFar() {
+        var nan = new Vector3(float.NaN, 0, 0);
+        var inf = new Vector3(0, float.PositiveInfinity, 0);
+        var far = new Vector3(10000, 10000, 0);
+        MagicPath[] paths = [Path(500, 800)];
+        SkillMetadataAttack attack = Region(SkillRegion.Box, 300, 100);
+        Assert.Multiple(() => {
+            Assert.That(SkillHitRules.CastTooFar(nan, Vector3.Zero, sinceSyncMs: 0), Is.True, "cast, fresh sync");
+            Assert.That(SkillHitRules.CastTooFar(inf, Vector3.Zero, sinceSyncMs: 5000), Is.True, "cast, old sync");
+            Assert.That(SkillHitRules.CastTooFar(Vector3.Zero, Vector3.Zero, sinceSyncMs: 0), Is.False);
+            Assert.That(SkillHitRules.PointMoved(nan, Vector3.Zero), Is.True, "point");
+            Assert.That(SkillHitRules.PointMoved(Vector3.Zero, nan), Is.True, "point's cast");
+            Assert.That(SkillHitRules.ImpactTooFar(far, nan, 300), Is.True, "impact's cast");
+            Assert.That(SkillHitRules.ImpactTooFar(nan, Vector3.Zero, 300), Is.True, "impact");
+            Assert.That(SkillHitRules.ReachTooFar(far, nan, Arrow(), paths, Vector3.Zero), Is.True, "arrow's cast");
+            Assert.That(SkillHitRules.ReachTooFar(nan, Vector3.Zero, Arrow(), paths, Vector3.Zero), Is.True, "arrow point");
+            Assert.That(SkillHitRules.ReachTooFar(nan, Vector3.Zero, Arrow(), null, Vector3.Zero), Is.True, "arrow point, no path");
+            Assert.That(SkillHitRules.BreakableTooFar(far, nan, nan, attack, null, null), Is.True, "breakable");
+            Assert.That(SkillHitRules.BreakableTooFar(Vector3.Zero, Vector3.Zero, Vector3.Zero, attack, null, null), Is.False);
+        });
+    }
 }

@@ -43,11 +43,14 @@ public static class SkillHitRules {
     // that continues while held counts from its last taken attack point packet instead (SkillHitBudget).
     public const long HitWindowMs = 5000;
 
+    // A point that is not finite (NaN or infinity) is always too far: every distance with it compares false, so before it
+    // passed every check of this class. The client writes only finite world positions (stateskill.cpp:1376, :2110,
+    // magicdata.cpp:1163, :1851-1853, :1961-1963).
     public static bool CastTooFar(Vector3 cast, Vector3 player, long sinceSyncMs) {
-        return sinceSyncMs <= FreshSyncMs && Vector3.Distance(cast, player) > CastReach;
+        return !Finite(cast) || sinceSyncMs <= FreshSyncMs && Vector3.Distance(cast, player) > CastReach;
     }
 
-    public static bool PointMoved(Vector3 point, Vector3 cast) => Vector3.Distance(point, cast) > PointSlack;
+    public static bool PointMoved(Vector3 point, Vector3 cast) => !Finite(point) || !Finite(cast) || Vector3.Distance(point, cast) > PointSlack;
 
     public static float ImpactReach(float rangeDistance) {
         float distance = MathF.Max(0f, rangeDistance);
@@ -55,7 +58,7 @@ public static class SkillHitRules {
     }
 
     public static bool ImpactTooFar(Vector3 impact, Vector3 cast, float rangeDistance) {
-        return Vector3.Distance(impact, cast) > ImpactReach(rangeDistance);
+        return !Finite(impact) || !Finite(cast) || Vector3.Distance(impact, cast) > ImpactReach(rangeDistance);
     }
 
     // Whether a target packet's impact position drops the packet: past ImpactReach from the cast, except for an arrow
@@ -303,6 +306,9 @@ public static class SkillHitRules {
     // nearer of the cast and the owner's position now: the client starts a magic at the owner's fire node when it
     // spawns (:1408), after any dash or leap of the motion, and a boomerang's way back homes on its owner (:1386).
     public static bool ReachTooFar(Vector3 point, Vector3 cast, SkillMetadataArrow arrow, IReadOnlyList<MagicPath>? paths, Vector3 owner) {
+        if (!Finite(point) || !Finite(cast) || !Finite(owner)) {
+            return true;
+        }
         float? reach = ArrowReach(arrow, paths);
         if (reach is not > 0) {
             return false;
@@ -348,6 +354,9 @@ public static class SkillHitRules {
     // BreakableReach) and BreakableMargin. A path from a fixed point is not checked.
     public static bool BreakableTooFar(Vector3 breakable, Vector3 cast, Vector3 player, SkillMetadataAttack attack,
                                        IReadOnlyList<MagicPath>? paths, IReadOnlyList<MagicPath>? cubePaths, float boxReach = 0) {
+        if (!Finite(breakable) || !Finite(cast) || !Finite(player)) {
+            return true;
+        }
         SkillMetadataRange range = attack.Range;
         float extent = MathF.Max(MathF.Max(range.Distance, range.Height), MathF.Max(range.Width, range.EndWidth));
         float reach = ImpactReach(extent) + range.RangeAdd.Length() + range.RangeOffset.Length();
@@ -523,7 +532,7 @@ public static class SkillHitRules {
         return boxes;
     }
 
-    private static bool Finite(Vector3 point) => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
+    public static bool Finite(Vector3 point) => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
 
     // Whether the segment from start over delta passes through the inside of the box.
     private static bool SegmentCrosses(Vector3 start, Vector3 delta, Vector3 min, Vector3 max) {

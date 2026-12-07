@@ -91,6 +91,13 @@ public class SkillHandler : FieldPacketHandler {
         var rotation = packet.Read<Vector3>();
         float rotate2Z = packet.ReadFloat(); // Rotation2Z
 
+        // The client writes finite vectors only (stateskill.cpp:2110); a NaN or infinity is dropped before anything is cast
+        // or relayed (SkillHitRules.Finite).
+        if (!SkillHitRules.Finite(position) || !SkillHitRules.Finite(direction) || !SkillHitRules.Finite(rotation) || !float.IsFinite(rotate2Z)) {
+            Logger.Debug("Skill.Use dropped, a vector is not finite: skill {SkillId} cast {SkillUid}", skillId, skillUid);
+            return;
+        }
+
         SkillRecord? record = session.Player.CastSkill(skillId, level, skillUid, serverTick, position, direction, rotation, rotate2Z, motionPoint);
         if (record == null) {
             return;
@@ -211,7 +218,7 @@ public class SkillHandler : FieldPacketHandler {
         // An attack point packet outside what a cast sends (SkillHitRules) is dropped: nothing is declared or relayed. The
         // client's point carries its own cast position (stateskill.cpp:1376), the one it sent with the use, so the point is
         // held to that, not to where the server stood a cast too far from the player.
-        bool taken = !SkillHitRules.PointMoved(position, record.SentPosition)
+        bool taken = !SkillHitRules.PointMoved(position, record.SentPosition) && SkillHitRules.Finite(direction)
             && record.Hits.TakePoint(attackPoint, iterations, record.Metadata.Property.ContinueSkill, count, session.Field.FieldTick,
                 SkillHitRules.MaxAttacks(record.Attack.TargetCount, record.Attack.Arrow.NonTarget == SkillTargetType.Owner),
                 session.Config.HeldInterval(record.Motion.MotionProperty, record.CastUid), session.Config.Lag, CastCheckSetting.Enforce);
@@ -413,9 +420,10 @@ public class SkillHandler : FieldPacketHandler {
         bool impactRefused = magicGuide != null
             ? MagicControlRules.HitTooFar(impactPosition, magicGuide.Position, record.Attack.Arrow)
             : SkillHitRules.ImpactRefused(impactPosition, record.CastPosition, session.Player.Position, record.Attack, paths);
+        int rounds = SkillHitRules.TargetRounds(record.Attack, paths, holdMs);
         if (record.Hits.MagicTooLate(session.Field.FieldTick)
-            || impactRefused
-            || !record.Hits.TakeTarget(targetUid, attackPoint, record.Attack.Arrow.BounceCount, SkillHitRules.TargetRounds(record.Attack, paths, holdMs), count)) {
+            || impactRefused || !SkillHitRules.Finite(impactPosition2) || !SkillHitRules.Finite(direction)
+            || !record.Hits.TakeTarget(targetUid, attackPoint, record.Attack.Arrow.BounceCount, rounds, count)) {
             Logger.Debug("Target packet dropped: attack {AttackUid} AttackPoint={AttackPoint} impact {Impact}: {Record}",
                 targetUid, attackPoint, impactPosition, record);
             return;
@@ -587,7 +595,8 @@ public class SkillHandler : FieldPacketHandler {
         // interval, in the hit window and its magic's flight, from a point its paths reach (SkillHitBudget.TakeRegionPath and
         // SkillHitRules.ReachTooFar, as a target packet's). Anything else places nothing.
         session.Field.TableMetadata.MagicPathTable.Entries.TryGetValue(record.Attack.MagicPathId, out IReadOnlyList<MagicPath>? paths);
-        bool far = SkillHitRules.ReachTooFar(path.Position, record.CastPosition, record.Attack.Arrow, paths, session.Player.Position);
+        bool far = SkillHitRules.ReachTooFar(path.Position, record.CastPosition, record.Attack.Arrow, paths, session.Player.Position)
+            || !SkillHitRules.Finite(path.Rotation);
         if (far || !record.Hits.TakeRegionPath(attackPoint, path.SendCount, path.Arrow, SkillHitRules.RegionPathRounds(record.Attack, paths), session.Field.FieldTick,
                 SkillHitRules.RegionPathHitCap(record.Attack))) {
             if (session.Config.HitLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
@@ -638,6 +647,10 @@ public class SkillHandler : FieldPacketHandler {
         bool isCharge = packet.ReadBool();
         bool isRelease = packet.ReadBool();
         int unk3 = packet.ReadInt();
+
+        if (!SkillHitRules.Finite(position) || !SkillHitRules.Finite(direction) || !SkillHitRules.Finite(rotation) || !SkillHitRules.Finite(input)) {
+            return;
+        }
 
         session.Field?.Broadcast(SkillPacket.Sync(record, position, direction, rotation, input, isCharge, isRelease, unk3), session);
 
