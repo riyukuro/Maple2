@@ -13,7 +13,7 @@ public class RoomTimerClock {
     // Every field of a dungeon room runs on its own thread and may change the room's one clock.
     private readonly object mutex = new();
     // The field tick (64-bit, like FieldTick): an int cast turned negative after ~24.8 days of uptime, and the
-    // room then never ran out. Packets write the low 32 bits (Truncate32), the client's int tick.
+    // room then ran out the moment it started. Packets write the low 32 bits (Truncate32), the client's int tick.
     private long startTick;
     private volatile int duration;
     private volatile bool started;

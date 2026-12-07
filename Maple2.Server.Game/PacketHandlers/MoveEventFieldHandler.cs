@@ -79,7 +79,8 @@ public class MoveEventFieldHandler : FieldPacketHandler {
                 session.EventFields = eventFields;
                 session.EventFieldsAskedAt = now;
             } else {
-                session.EventFieldsFailedAt = now;
+                // The back-off runs from the failure's return, not from the call (a timed-out call took its deadline).
+                session.EventFieldsFailedAt = DateTime.UtcNow;
             }
         }
 

@@ -567,7 +567,9 @@ public class DungeonManager {
             Records.TryGetValue(rewardId, out DungeonRecord? rewardRecord);
             if (!DungeonRoomRules.HasCountLeft(rewardRecord, rewardRoom.Reward.Count, rewardRoom.Reward.SubRewardCount, DateTime.Now.ToEpochSeconds(), ExtraRewardCount(rewardId))) {
                 if (!useTicket) {
-                    session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, metadata.Id));
+                    // The reward room's record (a union's shared room) holds the count: the client's OnError 4 shows the
+                    // expiry of the record of the room it is given (dungeonrecordcli.cpp:338-349).
+                    session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, rewardId));
                     return;
                 }
                 ticketReward = (rewardRoom, rewardId);
@@ -744,7 +746,8 @@ public class DungeonManager {
             (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
             Records.TryGetValue(rewardId, out DungeonRecord? rewardRecord);
             if (!DungeonRoomRules.HasCountLeft(rewardRecord, rewardRoom.Reward.Count, rewardRoom.Reward.SubRewardCount, DateTime.Now.ToEpochSeconds(), ExtraRewardCount(rewardId))) {
-                session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, metadata.Id));
+                // As above: the room whose record holds the count.
+                session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, rewardId));
                 return true;
             }
         }

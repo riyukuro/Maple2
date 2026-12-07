@@ -23,15 +23,21 @@ public class DungeonEnterLobbyTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int Room = 23050501;
     private const int PartyRoomId = 55;
+    private const int Union = 23050502;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
     private readonly List<PartyRequest> partyAsked = [];
 
-    private void Start(MigrationError check = MigrationError.ok, bool limitEnter = false) {
+    private void Start(MigrationError check = MigrationError.ok, bool limitEnter = false, bool union = false) {
         test = new TestGameSession();
+        DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 50000016) with { LimitEnter = limitEnter };
+        if (union) {
+            room = room with { Reward = room.Reward with { UnionRewardId = Union } };
+        }
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> {
-            [Room] = TestGameSession.DungeonRoom(Room, 50000016) with { LimitEnter = limitEnter },
+            [Room] = room,
+            [Union] = TestGameSession.DungeonRoom(Union, 50000016) with { LimitEnter = limitEnter },
         }));
         test.Start();
         session.Party = new PartyManager(test.World, session);
@@ -146,5 +152,22 @@ public class DungeonEnterLobbyTests {
         if (!enters) {
             Assert.That(Ops(), Is.EqualTo(new[] { SendOp.RoomDungeon }));
         }
+    }
+
+    // A union room's count is on the union's record: the cooldown error names the union, whose record the client
+    // shows (dungeonrecordcli.cpp:338-349); the entered room has no record of its own.
+    [Test]
+    public void AUnionRoomWithNoCountLeft_TheCooldownErrorNamesTheUnion() {
+        Start(limitEnter: true, union: true);
+        JoinTheRoom();
+        session.Dungeon.Records[Union] = new DungeonRecord(Union) { UnionClears = 10, UnionCooldownTimestamp = DateTime.Now.ToEpochSeconds() + 3600 };
+
+        session.Dungeon.EnterLobby();
+
+        Assert.That(test.World.Moves, Is.Empty);
+        byte[] error = test.TakeSent().Single();
+        Assert.That(TestGameSession.Op(error), Is.EqualTo(SendOp.RoomDungeon));
+        Assert.That(BitConverter.ToInt32(error, 2 + 1), Is.EqualTo(4));
+        Assert.That(BitConverter.ToInt32(error, 2 + 1 + 4), Is.EqualTo(Union));
     }
 }
