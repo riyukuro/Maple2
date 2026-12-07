@@ -147,10 +147,26 @@ public static class SkillHitRules {
         bool repierce = false;
         int repierceMs = 0;
         if (pierces && paths is { Count: > 0 }) {
-            repierce = paths.Any(path => path.PiercingAttackInterval != 0);
-            repierceMs = paths.Where(path => path.PiercingAttackInterval > 0).Select(path => path.PiercingAttackInterval).DefaultIfEmpty(0).Min();
-            if (!repierce && paths.All(path => path.PiercingAttackMaxTargetCount != 0)) {
-                max = Math.Min(max, paths.Max(path => path.PiercingAttackMaxTargetCount));
+            // One pass over the paths, no allocation: this runs for every target packet.
+            int minInterval = int.MaxValue;
+            bool allMaxCount = true;
+            int maxTargetCount = 0;
+            foreach (MagicPath path in paths) {
+                if (path.PiercingAttackInterval != 0) {
+                    repierce = true;
+                    if (path.PiercingAttackInterval > 0 && path.PiercingAttackInterval < minInterval) {
+                        minInterval = path.PiercingAttackInterval;
+                    }
+                }
+                if (path.PiercingAttackMaxTargetCount == 0) {
+                    allMaxCount = false;
+                } else if (path.PiercingAttackMaxTargetCount > maxTargetCount) {
+                    maxTargetCount = path.PiercingAttackMaxTargetCount;
+                }
+            }
+            repierceMs = minInterval == int.MaxValue ? 0 : minInterval;
+            if (!repierce && allMaxCount) {
+                max = Math.Min(max, maxTargetCount);
             }
         }
         return new SkillHitShape(true, arrow.NonTarget == SkillTargetType.None, max, arrow.BounceType == BounceType.Boomerang, repierce, 0, repierceMs);

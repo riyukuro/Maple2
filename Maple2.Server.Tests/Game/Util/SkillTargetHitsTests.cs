@@ -306,6 +306,21 @@ public class SkillTargetHitsTests {
         Assert.That(SkillHitRules.TargetRounds(Attack(5, SkillTargetType.Owner), paths), Is.EqualTo(1), "a region");
     }
 
+    // The shape of a piercing arrow over several paths: the shortest interval, and the piercing cap only when no
+    // path re-pierces and every path sets one (the most lenient of them).
+    [Test]
+    public void PiercingShapeTakesTheShortestIntervalAndTheLargestCap() {
+        SkillMetadataAttack attack = Attack(1, SkillTargetType.Owner, methodType: 1, bounceType: BounceType.Pierce, bounceCount: 5);
+        SkillHitShape shape = SkillHitRules.Shape(attack, [Path(interval: 300), Path(interval: 200), Path()]);
+        Assert.That((shape.Repierce, shape.RepierceMs, shape.Max), Is.EqualTo((true, 200, 5)));
+        shape = SkillHitRules.Shape(attack, [Path(interval: -1)]);
+        Assert.That((shape.Repierce, shape.RepierceMs), Is.EqualTo((true, 0)), "a negative interval re-pierces without a time");
+        shape = SkillHitRules.Shape(attack, [Path(maxTargets: 2), Path(maxTargets: 3)]);
+        Assert.That((shape.Repierce, shape.RepierceMs, shape.Max), Is.EqualTo((false, 0, 3)));
+        shape = SkillHitRules.Shape(attack, [Path(maxTargets: 2), Path()]);
+        Assert.That(shape.Max, Is.EqualTo(5), "a path without a cap");
+    }
+
     // Region paths (Skill 1 2): one at the arrow's end (CMagic::FUN_14145f570) and one per piercing interval
     // (FUN_141466da0). Before, a boomerang without an interval was allowed 2 per arrow (its target packet rounds),
     // and a boomerang with one 2 + ceil(2F / I).
