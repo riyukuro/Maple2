@@ -119,7 +119,9 @@ public class NpcWalkChainTests : NpcCastFixture {
         List<long> stands = Stands(Run(60_000));
 
         Assert.That(stands, Is.Not.Empty, "the npc stood between walks");
-        Assert.That(stands, Has.None.InRange(5000, 5400), "no stand is one 5.2 s loop of Idle_A");
+        // Five 1 s standbys rolled in a row stand 5 x 1005 + 30 = 5055 ms, so the range starts above that: one 5.2 s loop
+        // of Idle_A stands 5170 to 5320 ms (Wander_StandsWholeIdleLoops).
+        Assert.That(stands, Has.None.InRange(5150, 5400), "no stand is one 5.2 s loop of Idle_A");
     }
 
     // A stand lasts whole loops of the idle sequence, each followed by the 200 ms roll of the next routine: here Idle_A
