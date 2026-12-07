@@ -149,7 +149,7 @@ public class FieldEntryTests {
         Assert.That(test.TakeSentOps().Count(op => op == SendOp.HideVibrate), Is.EqualTo(1));
     }
 
-    // A displayed trigger timer is shown to the field again; a hidden one is not.
+    // A displayed trigger timer is shown to the newcomer; a hidden one is not.
     [Test]
     public void Enter_ShowsTheDisplayedTimers() {
         Field.Timers["shown"] = new TickTimer(60000, display: true);
@@ -160,6 +160,31 @@ public class FieldEntryTests {
         List<SendOp> ops = test.TakeSentOps();
         Assert.That(ops.Count(op => op == SendOp.Trigger), Is.EqualTo(2)); // Load, then the timer dialog
         Assert.That(ops[^1], Is.EqualTo(SendOp.Trigger));
+    }
+
+    // A displayed trigger timer goes only to the entering player, not to players already in the field.
+    [Test]
+    public void Enter_WithActiveDisplayTimer_SendsTimerDialogOnlyToNewcomer() {
+        TestGameSession other = SecondPlayer();
+        other.TakeSent();
+        var timer = new TickTimer(60000, display: true);
+        Field.Timers["shown"] = timer;
+
+        Field.OnAddPlayer(test.Session.Player);
+
+        List<byte[]> newcomerPackets = test.TakeSent();
+        List<byte[]> timerPackets = newcomerPackets
+            .Where(packet => TestGameSession.Op(packet) == SendOp.Trigger && packet.Length >= 4 && packet[2] == 15 && packet[3] == 1)
+            .ToList();
+        Assert.That(timerPackets, Has.Count.EqualTo(1));
+        var reader = new ByteReader(timerPackets[0]);
+        reader.Skip(4);
+        Assert.That(reader.ReadInt(), Is.EqualTo(timer.StartTick));
+        Assert.That(reader.ReadInt(), Is.EqualTo(timer.Duration));
+
+        List<SendOp> otherOps = other.TakeSentOps();
+        Assert.That(otherOps, Does.Not.Contain(SendOp.Trigger));
+        Assert.That(otherOps, Is.EqualTo(new[] { SendOp.FieldAddUser, SendOp.ProxyGameObj }));
     }
 
     private static FieldVibrateEntity Vibrate(string id, int hideGroup) {

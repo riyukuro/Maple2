@@ -2416,7 +2416,7 @@ public partial class FieldManager {
         added.Session.Send(FieldPropertyPacket.Load(fieldProperties.Values));
 
         foreach (TickTimer timer in Timers.Values.Where(timer => timer.Display)) {
-            Broadcast(TriggerPacket.TimerDialog(timer));
+            added.Session.Send(TriggerPacket.TimerDialog(timer));
         }
 
         RankDuel?.Enter(added);
