@@ -98,15 +98,17 @@ public class ChannelPartyNoticeTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartyPacket.Invite(9, "Leader")) }));
     }
 
+    // A party of one stays while the invite is open (the client answers from it, OnPartyInvite); only an accept
+    // replaces it.
     [Test]
-    public void Invite_DropsThePlayersPartyOfOne() {
+    public void Invite_KeepsThePlayersPartyOfOne() {
         Join(members: 2);
         session.Party.Party!.Members.TryRemove(OtherId, out _);
 
         Notify(request => request.Invite = new PartyRequest.Types.Invite { SenderId = 900, SenderName = "Leader" }, partyId: 9);
 
-        Assert.That(session.Party.Party, Is.Null);
-        Assert.That(session.Player.Value.Character.PartyId, Is.Zero);
+        Assert.That(session.Party.Id, Is.EqualTo(PartyId));
+        Assert.That(session.Player.Value.Character.PartyId, Is.EqualTo(PartyId));
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartyPacket.Invite(9, "Leader")) }));
     }
 
