@@ -4,6 +4,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
+using System.Numerics;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -54,7 +55,12 @@ public class StateSkillHandler : FieldPacketHandler {
 
         // The client's checks of a state skill are those of any skill (MyPC::vfunc_102, CSkillSystem), so the
         // same cast checks run here, without the timing ones: no state-skill cast time is kept.
-        var cast = new SkillRecord(metadata, skillCastUid, session.Player) { ItemUid = itemUid };
+        // The client sends the cast right after its position (StateSkill::UseStateSkill syncs it first,
+        // stateskill.cpp:2004), so the cast stands at the player: at the origin, its attack points were dropped.
+        Vector3 position = session.Player.Position;
+        var cast = new SkillRecord(metadata, skillCastUid, session.Player) {
+            ItemUid = itemUid, Position = position, CastPosition = position, SentPosition = position,
+        };
         if (!SkillCastCheck.Allowed(session, cast, session.Field.FieldTick, null, out SkillCooldown? blocking)
             || !session.Player.SkillCastConsume(cast)) {
             Refuse(session, skillCastUid, skillId, state, metadata, blocking);
@@ -67,6 +73,11 @@ public class StateSkillHandler : FieldPacketHandler {
         cast.Hits.Open(session.Field.FieldTick);
         cast.Hits.FlightMs = SkillHitRules.CastFlightMs(metadata, paths);
         session.Player.ActiveSkills.Add(cast, session.Field.FieldTick, SkillHitRules.CastKeepMs(metadata, paths));
+        // The state is the main type's (SkillCastRules.ExpectedState): the played client's skills carry no data state,
+        // so SkillQueue.Add left them out and their state's cost each second (FieldPlayer.UpdateStateSkill) was never
+        // taken. The client starts the skill's cooldown at the cast (MyPC::vfunc_102, mypc.cpp:1205, :1230-1231).
+        session.Player.ActiveSkills.StateSkill = cast;
+        session.Config.SaveSkillCooldown(metadata, session.Field.FieldTick);
         session.Field.Broadcast(SkillPacket.StateSkill(session.Player, skillId, skillCastUid));
     }
 

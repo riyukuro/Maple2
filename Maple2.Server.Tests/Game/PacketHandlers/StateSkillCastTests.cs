@@ -87,6 +87,25 @@ public class StateSkillCastTests : TriggerTestBase {
         });
     }
 
+    // A state skill of a main type (a played client's skill has no data state) is the player's state skill, so its
+    // cost each second is taken; it stands at the player (the client syncs its position first, stateskill.cpp:2004) and
+    // starts its cooldown (MyPC::vfunc_102, mypc.cpp:1230). Before, none of the three: no state skill, a cast at the
+    // origin, no cooldown.
+    [Test]
+    public void AMainTypeStateSkill_IsTheStateSkillAtThePlayerWithItsCooldown() {
+        Begin(StateSkill(ActorState.None, mainType: 13, condition: begin => begin with { CooldownTime = 5 }));
+        var position = new System.Numerics.Vector3(1500, 2000, 300);
+        test.Session.Player.Position = position;
+        Assert.That(Send(ActorState.Climb), Is.True);
+        Maple2.Server.Game.Model.Skill.SkillRecord? state = test.Session.Player.ActiveSkills.StateSkill;
+        Assert.Multiple(() => {
+            Assert.That(state?.CastUid, Is.EqualTo(5));
+            Assert.That(state?.CastPosition, Is.EqualTo(position));
+            Assert.That(state?.SentPosition, Is.EqualTo(position));
+            Assert.That(test.Session.Config.GetSkillCooldown(SkillId), Is.Not.Null);
+        });
+    }
+
     // A climb is taken only on a field with checkClimb (FUN_14176a8c0 answer 0x10).
     [Test]
     public void AClimb_IsNotTakenOnAFieldWithoutCheckClimb() {

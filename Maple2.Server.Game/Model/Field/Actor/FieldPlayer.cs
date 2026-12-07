@@ -411,7 +411,8 @@ public class FieldPlayer : Actor<Player> {
                 return;
             }
 
-            if (stateSkill.Metadata.Property.State != State) {
+            // The state of the skill is its main type's when it has one (a played client's skill has no data state).
+            if (SkillCastRules.ExpectedState(stateSkill.Metadata.Property.MainType, stateSkill.Metadata.Property.State) != State) {
                 Field.Broadcast(SkillPacket.Cancel(stateSkill));
                 ActiveSkills.StateSkill = null;
                 return;
