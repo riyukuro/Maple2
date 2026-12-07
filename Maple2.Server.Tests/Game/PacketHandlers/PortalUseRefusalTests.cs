@@ -56,7 +56,8 @@ public class PortalUseRefusalTests : TriggerTestBase {
         // The dungeon lobby portal: past the password it is refused outside a dungeon with no answer, so a matched code
         // sends nothing and a wrong one the notice.
         FieldPortal portal = StartWithPortal(PortalType.DungeonReturnToLobby);
-        portal.Password = TestPortalCode;
+        portal.Password =
+            TestPortalCode;
         test.Session.Player.Position = Vector3.Zero;
 
         new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
