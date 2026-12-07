@@ -149,6 +149,42 @@ public class MobChaseSpacingTests : TriggerTestBase {
         });
     }
 
+    // A chase whose path to its slot ends short of the slot (as a navmesh path can) but in reach of the target ends
+    // there, and holds its stop for one battle period as a chase that ends in reach does: a run within the period
+    // sends no stop. Here each chaser's slot is moved 30 in toward the target as it comes to it, so its path ends
+    // 30 from the slot it heads for. A block goes out on every update, so every chase end may take a hold.
+    [Test]
+    public void AChaseEndedShortOfItsSlot_HoldsTheStop() {
+        SpawnHeap(8, new Vector3(1000, 0, 0), Vector3.Zero);
+        FieldInfo slotField = typeof(MovementState).GetField("chaseSlot", Any)!;
+        FieldInfo heldUntil = typeof(MovementState).GetField("stopHeldUntil", Any)!;
+
+        var moved = new HashSet<FieldNpc>();
+        int ends = 0, held = 0;
+        for (int i = 0; i < 200; i++) {
+            SetTick(Field.FieldTick + 100);
+            foreach (FieldNpc npc in mobs) {
+                bool walking = npc.MovementState.State == ActorState.Walk;
+                if (walking && !moved.Contains(npc) && ChaseSlotOf(npc) is { } slot && Flat(npc.Position, slot) < 40) {
+                    slotField.SetValue(npc.MovementState, (Vector3?) (slot - 30 * Vector3.Normalize(slot with { Z = 0 })));
+                    moved.Add(npc);
+                }
+                npc.MovementState.ControlSent();
+                npc.Update(Field.FieldTick);
+                if (walking && moved.Contains(npc) && npc.MovementState.State != ActorState.Walk) {
+                    ends++;
+                    if ((long) heldUntil.GetValue(npc.MovementState)! > Field.FieldTick) {
+                        held++;
+                    }
+                }
+            }
+        }
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(ends, Is.GreaterThan(0), "chases end short of their slots");
+        Assert.That(held, Is.EqualTo(ends), "every such chase end holds the stop");
+    }
+
     // A walk to a target out of battle (here a mob that cannot fight, walked to the player) takes no slot: it ends
     // where it enters the reach, as before, not on the ring 0.8 of the reach in.
     [Test]
