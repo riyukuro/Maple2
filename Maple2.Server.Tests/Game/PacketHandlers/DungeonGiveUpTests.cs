@@ -25,7 +25,8 @@ public class DungeonGiveUpTests {
     private DungeonRoomRecord record = null!;
     private DungeonFieldManager field = null!;
 
-    private void Start(bool leader = true, bool enabled = true, DungeonState state = DungeonState.None) {
+    // roomParty: the party the room was made for (0 for a room made alone); playerParty: the sender's party.
+    private void Start(bool leader = true, bool enabled = true, DungeonState state = DungeonState.None, int roomParty = 1, int playerParty = 1) {
         test = new TestGameSession();
         DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 2000023);
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
@@ -35,10 +36,11 @@ public class DungeonGiveUpTests {
         record.State = state;
         field = (DungeonFieldManager) test.Session.Field!;
         field.GiveUpEnabled = enabled;
+        typeof(DungeonFieldManager).GetField("<PartyId>k__BackingField", Any)!.SetValue(field, roomParty);
         typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(field,
             new InstanceFieldMetadata(0, InstanceType.none, 0, false, 0, true, 0, 0, 0, 0));
         test.Session.Party = new PartyManager(test.World, test.Session);
-        var party = new Party(1, test.AccountId, leader ? test.CharacterId : test.CharacterId + 1, "leader");
+        var party = new Party(playerParty, test.AccountId, leader ? test.CharacterId : test.CharacterId + 1, "leader");
         typeof(PartyManager).GetField("<Party>k__BackingField", Any)!.SetValue(test.Session.Party, party);
         test.TakeSent();
     }
@@ -74,5 +76,33 @@ public class DungeonGiveUpTests {
         Start(leader: leader, state: state);
         Assert.That(GiveUp(), Is.Empty);
         Assert.That(record.State, Is.EqualTo(state));
+    }
+
+    // A member who left the room's party inside the room and leads a new one is no leader of the room's party: the
+    // client shows the button to the room party's leader only.
+    [Test]
+    public void TheLeaderOfAnotherParty_DoesNotFailTheRoom() {
+        Start(roomParty: 1, playerParty: 2);
+        Assert.That(GiveUp(), Is.Empty);
+        Assert.That(record.State, Is.EqualTo(DungeonState.None));
+    }
+
+    // A room made alone is the player's own: the leader of a party made inside it gives it up while no one else is in.
+    [Test]
+    public void ARoomMadeAlone_IsGivenUpByThePartyMadeInside() {
+        Start(roomParty: 0, playerParty: 2);
+        Assert.That(TestGameSession.Op(GiveUp()[0]), Is.EqualTo(SendOp.DungeonMission));
+        Assert.That(record.State, Is.EqualTo(DungeonState.Fail));
+    }
+
+    [Test]
+    public void ARoomMadeAlone_WithAnotherPlayerIn_IsNotFailed() {
+        Start(roomParty: 0, playerParty: 2);
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        field.Players[other.Session.Player.ObjectId + 1000] = other.Session.Player;
+
+        Assert.That(GiveUp(), Is.Empty);
+        Assert.That(record.State, Is.EqualTo(DungeonState.None));
     }
 }
