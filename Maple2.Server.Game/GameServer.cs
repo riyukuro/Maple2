@@ -43,6 +43,9 @@ public class GameServer : Server<GameSession> {
     private readonly ItemMetadataStorage itemMetadataStorage;
 
     private static short _channel = 0;
+    // This Game server runs the instanced content (INSTANCED_CONTENT or --instanced): homes and dungeon rooms. A
+    // server with one Game server, or with no instanced one, has none of these; InstancedGameRules reads it.
+    private static bool _instancedContent;
 
     // The shutdown time a GM announced (Unix seconds, 0 for none), sent to the players who enter this channel later.
     public long ShutdownTime { get; set; }
@@ -52,9 +55,10 @@ public class GameServer : Server<GameSession> {
     private TermTagState? termTags;
     public TermTagState TermTags => LazyInitializer.EnsureInitialized(ref termTags);
 
-    public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel)
+    public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel, bool instancedContent = false)
             : base((ushort) port, router, context, serverTableMetadataStorage) {
         _channel = (short) channel;
+        _instancedContent = instancedContent;
         this.fieldFactory = fieldFactory;
         connectingSessions = [];
         sessions = new ConcurrentDictionary<long, GameSession>();
@@ -430,4 +434,6 @@ public class GameServer : Server<GameSession> {
     public static short GetChannel() {
         return _channel;
     }
+
+    public static bool InstancedContent => _instancedContent;
 }

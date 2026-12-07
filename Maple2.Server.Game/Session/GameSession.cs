@@ -914,6 +914,13 @@ public sealed partial class GameSession : Core.Network.Session {
                 newField = null;
                 return false;
             }
+        } else if (InstancedGameRules.FieldChangeMigrates(GameServer.InstancedContent, Field == null,
+                       ServerTableMetadata.InstanceFieldTable.Entries.ContainsKey(mapId), roomId)) {
+            // The instanced Game server opens homes and dungeon rooms only: a map of the list is on the player's channel.
+            Migrate(mapId, beforeMove: beforeMove, position: position, portalId: portalId, moveUndone: moveUndone);
+            fieldChangeMigrated = true;
+            newField = null;
+            return false;
         } else {
             newField = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
             if (newField == null) {
@@ -1688,6 +1695,9 @@ public sealed partial class GameSession : Core.Network.Session {
         SessionState state = State;
         bool moved = false, saved = false;
         try {
+            // The home is on the instanced Game server when the server has one; the way back is to this channel.
+            Character character = Player.Value.Character;
+            character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
             // Saved before the World is asked for the move (see Migrate).
             saved = !preMigrationSaved;
             if (!MigrationSave()) {
@@ -1797,9 +1807,11 @@ public sealed partial class GameSession : Core.Network.Session {
                 moveUndone?.Invoke();
             }
         }
+        // From the instanced Game server to a map of the list: back to the channel the player came from.
+        int? returnChannel = InstancedGameRules.ReturnChannelRequest(GameServer.InstancedContent, isInstanced, character.ReturnChannel);
         try {
             if (isInstanced) {
-                character.ReturnChannel = character.Channel;
+                character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
             } else {
                 character.MapId = mapId;
                 character.ReturnChannel = 0;
@@ -1829,6 +1841,9 @@ public sealed partial class GameSession : Core.Network.Session {
                 // The portal the player arrives at (EnterServer); -1, none, rather than an unset 0.
                 PortalId = portalId,
             };
+            if (returnChannel is int back) {
+                request.Channel = back;
+            }
             if (position != default) {
                 request.PositionX = position.X;
                 request.PositionY = position.Y;

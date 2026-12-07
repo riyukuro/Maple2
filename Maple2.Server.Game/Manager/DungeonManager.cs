@@ -1509,6 +1509,10 @@ public class DungeonManager {
             return;
         }
 
+        // The room is on the instanced Game server when the server has one (World RoomChannel); the way back is
+        // to this channel. Saved with the move.
+        Character character = session.Player.Value.Character;
+        character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
         // A save that did not store refuses the move (GameSession.MigrationSave).
         if (!session.MigrationSave()) {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
@@ -1522,6 +1526,8 @@ public class DungeonManager {
                 Server = Server.World.Service.Server.Game,
                 MapId = Metadata.LobbyFieldId,
                 RoomId = LobbyRoomId,
+                // To the instanced Game server, where the World made the room; a World without one picks as before.
+                InstancedContent = true,
                 Type = MigrationType.Dungeon,
                 PetUid = session.SummonedPetUid,
                 PetAttackOff = session.PetAttackOff,

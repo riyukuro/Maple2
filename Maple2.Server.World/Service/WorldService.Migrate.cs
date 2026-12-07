@@ -193,14 +193,14 @@ public partial class WorldService {
                 return Task.FromResult(CreateDungeon(request));
             case FieldRequest.FieldOneofCase.DestroyDungeon:
             case FieldRequest.FieldOneofCase.CheckDungeon:
-                return Task.FromResult(ForwardToFirstChannel(request));
+                return Task.FromResult(ForwardToRoomChannel(request));
             default:
                 return Task.FromResult(new FieldResponse { Error = (int) MigrationError.ok });
         }
     }
 
     private FieldResponse CreateDungeon(FieldRequest request) {
-        if (!channelClients.TryGetClient(channelClients.FirstChannel(), out Channel.Service.Channel.ChannelClient? client)) {
+        if (!channelClients.TryGetClient(channelClients.RoomChannel(), out Channel.Service.Channel.ChannelClient? client)) {
             return new FieldResponse {
                 Error = (int) MigrationError.s_move_err_no_server,
             };
@@ -209,10 +209,10 @@ public partial class WorldService {
         return client.Field(request);
     }
 
-    // Dungeon rooms live on the first channel, the one CreateDungeon is sent to; a request to close a room or
-    // to ask whether it still runs goes there unchanged.
-    private FieldResponse ForwardToFirstChannel(FieldRequest request) {
-        if (!channelClients.TryGetClient(channelClients.FirstChannel(), out Channel.Service.Channel.ChannelClient? client)) {
+    // Dungeon rooms live on the room channel (the instanced-content channel, else the first channel), the one
+    // CreateDungeon is sent to; a request to close a room or to ask whether it still runs goes there unchanged.
+    private FieldResponse ForwardToRoomChannel(FieldRequest request) {
+        if (!channelClients.TryGetClient(channelClients.RoomChannel(), out Channel.Service.Channel.ChannelClient? client)) {
             return new FieldResponse {
                 Error = (int) MigrationError.s_move_err_no_server,
             };

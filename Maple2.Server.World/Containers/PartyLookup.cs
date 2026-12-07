@@ -623,7 +623,7 @@ public class PartyLookup : IDisposable {
 
     // Virtual: the tests' seam for the channel call.
     protected virtual int CreateMatchedRoom(FieldRequest request) {
-        if (!channelClients.TryGetClient(channelClients.FirstChannel(), out Channel.Service.Channel.ChannelClient? client)) {
+        if (!channelClients.TryGetClient(channelClients.RoomChannel(), out Channel.Service.Channel.ChannelClient? client)) {
             return 0;
         }
         try {
@@ -637,7 +637,7 @@ public class PartyLookup : IDisposable {
 
     // The room made for a party that went before it was set: it is destroyed on the channel that made it.
     protected virtual void DestroyMatchedRoom(int lobbyRoomId) {
-        if (!channelClients.TryGetClient(channelClients.FirstChannel(), out Channel.Service.Channel.ChannelClient? client)) {
+        if (!channelClients.TryGetClient(channelClients.RoomChannel(), out Channel.Service.Channel.ChannelClient? client)) {
             return;
         }
         try {

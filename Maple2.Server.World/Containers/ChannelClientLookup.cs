@@ -116,6 +116,16 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         return false;
     }
 
+    // The channel dungeon rooms are made on, closed on and asked about (a solo room, a party's room, a matched room):
+    // the instanced-content channel while one is active, else the first channel, as on a server without one.
+    public int RoomChannel() {
+        return PickRoomChannel(TryGetInstancedChannelId(out int instanced) ? instanced : null, FirstChannel());
+    }
+
+    public static int PickRoomChannel(int? activeInstanced, int firstChannel) {
+        return activeInstanced ?? firstChannel;
+    }
+
     public bool ValidChannel(int channel) {
         return channel >= 0 && channels.ContainsKey(channel);
     }

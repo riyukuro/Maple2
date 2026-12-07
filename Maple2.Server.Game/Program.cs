@@ -110,7 +110,8 @@ builder.Services.AddSingleton<GameServer>(provider => new GameServer(
     provider.GetRequiredService<ServerTableMetadataStorage>(),
     debugGraphicsContext,
     response.GamePort,
-    response.GameChannel
+    response.GameChannel,
+    overrideInstanced || Target.InstancedContent
 ));
 builder.Services.AddHostedService<GameServer>(provider => provider.GetService<GameServer>()!);
 
