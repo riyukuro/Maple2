@@ -3,6 +3,7 @@ using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
@@ -50,7 +51,7 @@ public class UgcUploadWalletTests {
     }
 
     // Ugc 1: the upload control's item uid, the upload head (kind 1, an item), then the item's part.
-    private static ByteReader Upload() => TestGameSession.Packet(writer => {
+    private static ByteReader Upload(bool voucher = false) => TestGameSession.Packet(writer => {
         writer.WriteByte(1);
         writer.WriteLong(0);
         writer.WriteByte(1);
@@ -71,7 +72,7 @@ public class UgcUploadWalletTests {
         writer.WriteUnicodeString("shirt");
         writer.WriteByte(0);
         writer.WriteLong(Price);
-        writer.WriteBool(false);
+        writer.WriteBool(voucher);
     });
 
     // Ugc 0: the client's upload failed after the server answered.
@@ -175,6 +176,82 @@ public class UgcUploadWalletTests {
 
         handler.Handle(session, UploadFailed());
         Assert.That(StoredMeret(), Is.EqualTo(1000));
+    }
+
+    // A meret fee counts as merets spent (use_merat) once the design is made: a failed upload gives the merets back
+    // and counts nothing. Before, the count rose at the upload and stayed, so upload and fail in a loop raised it
+    // with no merets spent.
+    [Test]
+    public void UploadFailed_CountsNoMeretsSpent() {
+        const int Counting = 23200041;
+        test.AddAchievement(TestGameSession.Trophy(Counting, ConditionType.use_merat, [100000]));
+        GameSession session = Start(1, meret: 1000, red: 0);
+        UgcHandler handler = Handler(session);
+
+        handler.Handle(session, Upload());
+        Uploaded();
+        handler.Handle(session, UploadFailed());
+
+        Assert.That(session.Currency.Meret, Is.EqualTo(1000));
+        Assert.That(test.TrophyCounter(Counting) ?? 0, Is.EqualTo(0));
+    }
+
+    private const int Coupon = 20300581;
+
+    private Item StoreCoupon(System.Action<Item>? change = null) {
+        ItemMetadata metadata = TestGameSession.Metadata(Coupon);
+        metadata = metadata with { Property = metadata.Property with { Tag = ItemTag.FreeDesignCoupon } };
+        Item coupon = test.Store(metadata);
+        if (change != null) {
+            change(coupon);
+            using GameStorage.Request db = test.Storage.Context();
+            Assert.That(db.SaveItems(test.CharacterId, coupon), Is.True);
+        }
+        return coupon;
+    }
+
+    // A locked design coupon is not spent (the bag's other uses refuse it too): an upload with the voucher byte and
+    // only a locked coupon is refused as one with no coupon. Before, the locked coupon was taken.
+    [Test]
+    public void Voucher_LockedCoupon_RefusedAndKept() {
+        Item coupon = StoreCoupon(item => item.IsLocked = true);
+        GameSession session = Start(1, meret: 1000, red: 0);
+        Assert.That(session.Item.Inventory.Get(coupon.Uid), Is.Not.Null, "loaded with the bag");
+        test.TakeSent();
+
+        Handler(session).Handle(session, Upload(voucher: true));
+
+        byte[] error = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.Ugc);
+        Assert.That(error.Skip(2).ToArray(), Is.EqualTo(new byte[] { 0, 1, (byte) UgcError.Refused }));
+        Assert.That(session.Item.Inventory.Get(coupon.Uid)?.Amount, Is.EqualTo(1));
+        Assert.That(session.Currency.Meret, Is.EqualTo(1000));
+    }
+
+    // A failed upload paid with a coupon gives back the coupon taken: the same item (uid, expiry), one row. Before, a
+    // new coupon was made (new uid, full expiry, unbound), and the taken one's row stayed the character's too.
+    [Test]
+    public void Voucher_UploadFailed_GivesBackTheSameCoupon() {
+        long expiry = System.DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        Item coupon = StoreCoupon(item => item.ExpiryTime = expiry);
+        GameSession session = Start(1, meret: 0, red: 0);
+        Assert.That(session.Item.Inventory.Get(coupon.Uid), Is.Not.Null, "loaded with the bag");
+        test.TakeSent();
+        UgcHandler handler = Handler(session);
+
+        handler.Handle(session, Upload(voucher: true));
+        Uploaded();
+        Assert.That(session.Item.Inventory.Get(coupon.Uid), Is.Null);
+        // A session save between the upload and its failure writes the taken coupon's row to owner 0.
+        Assert.That(session.SavePurchase(save => session.Item.Inventory.Save(save)), Is.True);
+
+        handler.Handle(session, UploadFailed());
+
+        Item[] held = session.Item.Inventory.Filter(item => item.Id == Coupon).ToArray();
+        Assert.That(held.Select(item => item.Uid), Is.EqualTo(new[] { coupon.Uid }));
+        Assert.That(held[0].ExpiryTime, Is.EqualTo(expiry));
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Assert.That(context.Item.AsNoTracking().Where(item => item.ItemId == Coupon).Select(item => new { item.Id, item.OwnerId }).ToArray(),
+            Is.EqualTo(new[] { new { Id = coupon.Uid, OwnerId = test.CharacterId } }));
     }
 
     private long StoredMeret() {

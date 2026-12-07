@@ -1,6 +1,7 @@
 ﻿using Grpc.Core;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -108,10 +109,15 @@ public class UgcHandler : FieldPacketHandler {
     // taken in memory only at the upload (the wallet, or the design voucher in the bag), and the design's rows are
     // written at once, so a crash before the next session save kept the design and gave the fee back. The currency is
     // stored now (SavePurchase), with the bag when a voucher paid. A failed store is logged; the next save stores it.
+    // A meret fee counts as spent (use_merat) here, once the design is made: counted at the upload, a failed upload
+    // (mode 0) gave the merets back and the count stayed, so upload and fail in a loop raised it for nothing.
     private void StoreFee(GameSession session, UgcPendingFee fee) {
         bool stored = fee.VoucherItemId != 0 ? session.SavePurchase(save => session.Item.Inventory.Save(save)) : session.SavePurchase();
         if (!stored) {
             Logger.Error("UGC fee of {UgcUid} for {CharacterId} not stored now, left to the next save", fee.UgcUid, session.CharacterId);
+        }
+        if (fee.VoucherItemId == 0 && fee.Currency is MeretMarketCurrencyType.Meret or MeretMarketCurrencyType.RedMeret) {
+            session.Currency.ReportMeretSpent(-fee.Amount);
         }
     }
 
@@ -134,10 +140,16 @@ public class UgcHandler : FieldPacketHandler {
         }
 
         if (fee.VoucherItemId != 0) {
-            Item? voucher = session.Field?.ItemDrop.CreateItem(fee.VoucherItemId);
-            // With no room in the bag the coupon goes by mail.
-            if (voucher == null || !session.Item.AddOrMail(voucher, true)) {
+            // The coupon taken comes back as it was: the same item, with its uid, binding and expiry. Before, a new
+            // coupon was made (full expiry, unbound, a second row while the taken one was not yet stored as gone).
+            // Its row is stored now: a session save since the upload may have written it to owner 0.
+            IReadOnlyList<(Item Item, int Amount)> taken = fee.TakenVoucher ?? [];
+            if (taken.Count == 0 || !session.Item.Inventory.PutBack(taken)) {
                 Logger.Error("Failed to give back design coupon {ItemId} to {CharacterId}", fee.VoucherItemId, session.CharacterId);
+            }
+            Item[] held = taken.Select(part => session.Item.Inventory.Get(part.Item.Uid)).OfType<Item>().ToArray();
+            if (held.Length > 0 && !session.TrySavePurchase(db => db.SaveItems(session.CharacterId, held))) {
+                Logger.Warning("Design coupon {ItemId} of {CharacterId} given back, its row left to the next save", fee.VoucherItemId, session.CharacterId);
             }
             return;
         }
@@ -203,7 +215,7 @@ public class UgcHandler : FieldPacketHandler {
             return UgcError.Refused;
         }
         Item? voucher = useVoucher
-            ? session.Item.Inventory.Filter(item => item.Metadata.Property.Tag == ItemTag.FreeDesignCoupon).FirstOrDefault()
+            ? session.Item.Inventory.Filter(item => item.Metadata.Property.Tag == ItemTag.FreeDesignCoupon && item.IsSpendable()).FirstOrDefault()
             : null;
         UgcUploadPayment.Currency currency = UgcUploadPayment.Of(ugcMetadata.CurrencyType);
         var paid = new UgcPendingFee(session.CharacterId, 0, MeretMarketCurrencyType.Meso, price, 0);
@@ -215,11 +227,13 @@ public class UgcHandler : FieldPacketHandler {
         };
         switch (UgcUploadPayment.Decide(useVoucher, voucher != null, owned >= price)) {
             case UgcUploadPayment.Result.Voucher:
-                if (!session.Item.Inventory.Consume(voucher!.Uid, 1)) {
+                // Kept as taken, for a give-back of the same coupon.
+                List<(Item Item, int Amount)>? taken = session.Item.Inventory.ConsumeToPutBack([(voucher!.Uid, 1)]);
+                if (taken == null) {
                     session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_invalid_item));
                     return UgcError.Refused;
                 }
-                paid = paid with { VoucherItemId = voucher.Id };
+                paid = paid with { VoucherItemId = voucher.Id, TakenVoucher = taken };
                 break;
             case UgcUploadPayment.Result.Pay:
                 // Each wallet is taken in one step. Another thread can take from it between the check and here
@@ -235,9 +249,15 @@ public class UgcHandler : FieldPacketHandler {
                     UgcUploadPayment.Currency.RedMeret => MeretCost.Wallet.Red,
                     _ => MeretCost.Wallet.RedElseMeret,
                 };
-                if (!session.Currency.TryTakeMerets(wallet, price, out bool red)) {
+                // Counted as spent (use_merat) once the design is made (StoreFee).
+                if (!session.Currency.TryTakeMerets(wallet, price, out bool red, notify: false)) {
                     session.Send(NoticePacket.MessageBox(LackText(currency)));
                     return UgcError.Refused;
+                }
+                if (red) {
+                    session.Currency.NotifyGameMeretTaken(price, report: false);
+                } else {
+                    session.Currency.NotifyMeretTaken(price, report: false);
                 }
                 // The give-back returns the fee to the wallet that paid it.
                 paid = paid with { Currency = red ? MeretMarketCurrencyType.RedMeret : MeretMarketCurrencyType.Meret };
@@ -339,7 +359,8 @@ public class UgcHandler : FieldPacketHandler {
             Logger.Fatal("Failed to create UGC resource for banner {BannerId}", bannerId);
             throw new InvalidOperationException($"Fatal: Creating UGC resource: {bannerId}");
         }
-        session.Currency.NotifyMeretTaken(fee);
+        // Counted as spent (use_merat) once the banner design is made (StoreFee).
+        session.Currency.NotifyMeretTaken(fee, report: false);
         session.UgcFees.Paid(new UgcPendingFee(session.CharacterId, resource.Id, MeretMarketCurrencyType.Meret, fee, 0));
 
         UgcItemLook ugc = new() {
