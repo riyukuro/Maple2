@@ -1169,6 +1169,25 @@ public class AiStateTests : TriggerTestBase {
         });
     }
 
+    // A monster that gives up next to its home (its walk home ends at once) looks for a target again 500 ms later, as
+    // after any target search; the player it gave up on, still in its sight, is not taken back in the next update.
+    [Test]
+    public void Abandon_NextToHome_TheNextSearchIsHalfASecondLater() {
+        Spawn([Standby(1200)]);
+        npc.Origin = npc.Position;
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 8000);
+        Assert.That(npc.BattleState.Abandoned, Is.True);
+        RunTo(start + 8100);
+        Assert.That(npc.BattleState.Abandoned, Is.False, "home at once");
+        RunTo(start + 8500);
+        Assert.That(npc.BattleState.TargetId, Is.Zero);
+        RunTo(start + 8600);
+        Assert.That(npc.BattleState.TargetId, Is.Not.Zero);
+    }
+
     // Retail: a target the monster cannot walk to (here 300 above the ground) is dropped after 6 s with no damage
     // between them, and not taken again until it is back in reach.
     [Test]

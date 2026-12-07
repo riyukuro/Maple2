@@ -418,8 +418,12 @@ public class BattleState {
         return false;
     }
 
-    // The walk home after an abandon ended: the monster looks for targets again.
-    public void EndAbandon() => Abandoned = false;
+    // The walk home after an abandon ended: the monster looks for targets again, from the next search time on (else one
+    // that gave up next to its home took its old target back 100 ms later, from a search time 8 s old).
+    public void EndAbandon() {
+        Abandoned = false;
+        nextTargetSearchTick = Math.Max(nextTargetSearchTick, actor.Field.FieldTick + 500);
+    }
 
     // The target died or left the field.
     private bool TargetGone() {
