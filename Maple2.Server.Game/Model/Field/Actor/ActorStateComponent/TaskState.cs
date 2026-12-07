@@ -71,20 +71,22 @@ public class TaskState {
     }
 
     public void Update(long tickCount) {
-        if (isPendingStart) {
-            NpcTask? task;
+        // A task can finish as it resumes (an emote whose sequence the model lacks cancels itself): FinishTask then marks the next
+        // one to start, which starts here too instead of waiting in the queue for good.
+        for (int i = 0; isPendingStart && i <= runningTasks.Length; i++) {
+            NpcTask? pending = pendingTask;
+            isPendingStart = false;
+            pendingTask = null;
 
+            NpcTask? task;
             while (taskQueue.TryPeek(out task, out _) && task.Status == NpcTaskStatus.Cancelled) {
                 taskQueue.Dequeue();
             }
 
-            if (taskQueue.TryPeek(out task, out _) && task == pendingTask) {
+            if (taskQueue.TryPeek(out task, out _) && task == pending) {
                 task.Resume();
             }
         }
-
-        isPendingStart = false;
-        pendingTask = null;
     }
 
     public abstract class NpcTask {

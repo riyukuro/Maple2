@@ -1068,6 +1068,29 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A rig without the battle's endAni plays nothing (the emote cancels itself as it starts): the walk home queued
+    // behind it starts in the same update instead of waiting in the task queue for good.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Abandon_TheWalkHomeStartsWhenTheRigHasNoEndAnimation(bool chasing) {
+        Spawn([chasing ? Trace(20000) : Standby(1200)], sequences: Walker, position: new Vector3(500, 0, 0),
+            endAni: "Down_A", edit: metadata => metadata with {
+                Action = metadata.Action with { WalkSpeed = 60, RunSpeed = 150 },
+            });
+        npc.Origin = new Vector3(1500, 0, 0);
+        FromRegion();
+        long start = Field.FieldTick;
+
+        RunTo(start + 8000);
+        Assert.Multiple(() => {
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Walk));
+            Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Walk_A"));
+            Assert.That(npc.BattleState.TargetId, Is.Zero);
+            Assert.That(npc.BattleState.Abandoned, Is.True);
+        });
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // Damage between the monster and its target, either way, counts the 8 s again.
     [TestCase(true)]
     [TestCase(false)]
