@@ -58,6 +58,35 @@ public class TreasureMapHandlerTests {
         }));
     }
 
+    // The free appraise ends with the field the appraiser's talk was in: the dialog closes with it. Before, the
+    // flag stayed until the next npc talk, so every map could be appraised free anywhere after one talk.
+    [Test]
+    public void FreeAppraise_AfterAFieldChange_Refused() {
+        GameSession session = Login();
+        session.TreasureMapFree = true;
+        // What the leave clears that the test session is made without (FishingCastTests); the field's own removal of
+        // the player is not under test, and the next field stands in for the same one.
+        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging))!.SetValue(session, new long[18]);
+        System.Reflection.FieldInfo dismantle = typeof(GameSession).GetField(nameof(GameSession.DismantleStaging))!;
+        dismantle.SetValue(session, Array.CreateInstance(dismantle.FieldType.GetElementType()!, 0));
+        var field = session.Field;
+        session.Field = null;
+        typeof(GameSession).GetMethod("LeaveField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(session, null);
+        session.Field = field;
+        test.TakeSent();
+
+        var handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteLong(map.Uid);
+            writer.WriteUnicodeString(TreasureMapRules.FreeArgument);
+        }));
+
+        Assert.That(session.TreasureMapFree, Is.False);
+        Assert.That(Held(session, FreeReward), Is.EqualTo(0));
+        Assert.That(Held(session, MapItemId), Is.EqualTo(2));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Hex(ItemScriptPacket.TreasureMapFailed())));
+    }
+
     private static int Held(GameSession session, int itemId) => session.Item.Inventory.Find(itemId).Sum(item => item.Amount);
 
     private static string Hex(ByteWriter writer) => Convert.ToHexString(writer.ToArray());

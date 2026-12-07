@@ -70,7 +70,8 @@ public partial class GameSession {
     // Each new talk (NpcScriptManager) starts with none.
     public int BonusGameOffered;
     // Whether the current npc talk opened the treasure map appraise free (OpenDialog ItemTreasureMapDialog "free"):
-    // only then may an appraise roll the map's free box. Each new talk (NpcScriptManager) starts without it.
+    // only then may an appraise roll the map's free box. Each new talk (NpcScriptManager) and each field change
+    // (LeaveField) starts without it.
     public bool TreasureMapFree;
     // The npc whose talk opened a beauty dialog (OpenDialog BeautyShopDialog or BeautyStyleDialog): the only npc a
     // Beauty shop open may name. Each new talk (NpcScriptManager) starts with none; the open takes it.

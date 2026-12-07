@@ -789,6 +789,10 @@ public sealed partial class GameSession : Core.Network.Session {
         HeldCube = null;
         HeldLiftup = null;
         NpcScript = null;
+        // The treasure map dialog keeps its free flag for every map appraised while it is open (m_bFree, cleared only on
+        // its close, uiitemtreasuremapdialog.cpp:153-162), and it closes with the field. The free appraise was kept
+        // until the next npc talk, so after one talk with the appraiser every map anywhere was appraised for nothing.
+        TreasureMapFree = false;
         // The beauty dialogs close with the field and have no close packet: a shop kept past it took edits and fees in
         // any later field. A random pick still waiting keeps the new hair, as a new shop open does (HandleShop).
         BeautyShop = null;
