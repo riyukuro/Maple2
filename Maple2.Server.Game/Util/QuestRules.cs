@@ -1,4 +1,4 @@
-using Maple2.Model.Enum;
+﻿using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 
@@ -178,15 +178,23 @@ public static class QuestRules {
     // field (CStoryQuest::FUN_14180fc80, client/ms2/stringtable.cpp:334-338). One with requireDungeonClear (3 KMS2
     // quests) also needs a dungeon or mini game result shown on this field since its entry (dungeonResult,
     // QuestManager.DungeonResultMarked; the same function, :342-345).
+    // A named npc must be the quest's complete npc: the talk's complete page (state 300) is offered only at it
+    // (TalkStateBase), so a quest without a complete npc is never completed from an npc talk; any npc of the field
+    // passed for one and skipped its remote field and dungeon gates. Without an npc, a quest without a complete npc
+    // and without a remote completion is not one of the types the client claims on their own pages (Quest 0x18 daily
+    // and level-up guide, 0x1b event missions, 0x1d mentoring, 0x27 wedding; the alliance window, the field mission
+    // count): the popup talk sends Quest 4 with no npc only for a field quest or a remote completion
+    // (UIPopupNpcTalkDialog, uipopupnpctalkdialog.cpp:127-135, 156-175).
     public static bool CanCompleteAt(QuestMetadata metadata, bool named, int npcId, int mapId, bool dungeonResult) {
         if (named) {
-            return npcId != 0 && (metadata.Basic.CompleteNpc == 0 || metadata.Basic.CompleteNpc == npcId);
+            return npcId != 0 && metadata.Basic.CompleteNpc != 0 && metadata.Basic.CompleteNpc == npcId;
         }
         if (metadata.RemoteComplete.Type != QuestRemoteType.None) {
             return (metadata.RemoteComplete.MapId == 0 || metadata.RemoteComplete.MapId == mapId) &&
                 (!metadata.RemoteComplete.RequireDungeonClear || dungeonResult);
         }
-        return metadata.Basic.CompleteNpc == 0;
+        return metadata.Basic.CompleteNpc == 0 && metadata.Basic.Type is not (QuestType.DailyMission or QuestType.FieldMission
+            or QuestType.EventMission or QuestType.MentoringMission or QuestType.AllianceQuest or QuestType.WeddingMission);
     }
 
     // CQuestCommon::GetEndTime (questdata.cpp:253), in epoch seconds: a reset weekday gives the start of that weekday

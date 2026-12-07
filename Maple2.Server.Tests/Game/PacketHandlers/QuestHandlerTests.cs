@@ -57,6 +57,7 @@ public class QuestHandlerTests {
         test.SetTable(new FameTable([], new Dictionary<int, AllianceType>()));
         test.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata>()));
         test.SetTable(new ChapterBookTable(new Dictionary<int, ChapterBookTable.Entry>()));
+        test.SetTable(new QuestMaskNpcTable(new Dictionary<int, IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>>()));
         GameSession session = test.Start();
         handler = new QuestHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata };
         test.TakeSent();
@@ -221,6 +222,8 @@ public class QuestHandlerTests {
         typeof(NpcMetadata).GetField("<Basic>k__BackingField", any)!.SetValue(metadata, basic);
         var npc = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", any)!.SetValue(npc, new Npc(metadata, null));
+        // At the player's place (a quest request's npc must be within talk reach).
+        typeof(Actor<Npc>).GetField("<Transform>k__BackingField", any)!.SetValue(npc, new Maple2.Tools.VectorMath.Transform { Position = session.Player.Position });
         session.Field!.Npcs[objectId] = npc;
     }
 
@@ -254,6 +257,39 @@ public class QuestHandlerTests {
             Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Error(QuestError.s_quest_error_consume_fail) }));
             Assert.That(quest.State, Is.EqualTo(QuestState.Started));
             Assert.That(Held(session), Is.EqualTo(0));
+        });
+    }
+
+    // The quest's npc out of its talk reach (the client ends a talk out of reach, uitalkcinematic.cpp:1624): the
+    // completion is refused as at another npc. Before, the npc counted from anywhere on the field.
+    [Test]
+    public void Complete_AtTheQuestsNpcOutOfReachGivesNothing() {
+        GameSession session = Login();
+        Quest quest = Started(remote: false);
+        AddNpc(session, 55, Npc);
+        session.Field!.Npcs[55].Position = new System.Numerics.Vector3(5000, 0, 0);
+
+        Complete(session, npcObjectId: 55);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Error(QuestError.s_quest_error_consume_fail) }));
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+        });
+    }
+
+    // The alliance window's completion (NpcTalk 8 mode 2) is open only in a talk with an officer of the quest's
+    // alliance, as its accept (mode 0) checks: without one it is refused.
+    [Test]
+    public void AllianceWindowComplete_OutsideAnOfficersTalkGivesNothing() {
+        GameSession session = Login();
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType> { [101] = AllianceType.MapleAlliance }));
+        Quest quest = Started(remote: false, type: QuestType.AllianceQuest);
+
+        NpcTalkHandler.HandleAllianceQuest(session, quest.Id, 2);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Error(QuestError.s_quest_error_consume_fail) }));
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
         });
     }
 
@@ -1108,6 +1144,10 @@ public class QuestHandlerTests {
         quest.Conditions[0].Counter = 1;
         quest.StartTime = DateTimeOffset.UtcNow.AddMinutes(startedMinutesAgo).ToUnixTimeSeconds();
         long meso = session.Currency.Meso;
+        // The window is open in a talk with an officer (any alliance's for a quest of none).
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType> { [101] = AllianceType.MapleAlliance }));
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        session.NpcScript = new NpcScriptManager(session, TalkNpc(11900004, 101), null, null, NpcTalkType.Dialog);
 
         NpcTalkHandler.HandleAllianceQuest(session, QuestId, 2);
 

@@ -524,6 +524,13 @@ public class NpcTalkHandler : FieldPacketHandler {
                     session.Send(QuestPacket.Error(QuestError.s_quest_error_fail_complete_by_dead));
                     return;
                 }
+                // The same window as mode 0, open only in a talk with an officer of the quest's alliance
+                // (UIAllianceQuestDialog, unit_140bf60f0_uialliancequestdialog.cpp:288-309).
+                if (!QuestHandler.OfficerOf(session.TableMetadata.FameTable.OfficerNpcKinds,
+                        session.NpcScript?.Npc?.Value.Metadata.Basic.Kind ?? 0, quest.Metadata.Basic.Alliance)) {
+                    session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
+                    return;
+                }
                 session.Quest.Complete(quest);
                 return;
         }

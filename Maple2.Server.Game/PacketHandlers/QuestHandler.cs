@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using System.Diagnostics.CodeAnalysis;
 using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
@@ -204,6 +205,15 @@ public class QuestHandler : FieldPacketHandler {
         return OfficerOf(session.TableMetadata.FameTable.OfficerNpcKinds, kind, quest.Metadata.Basic.Alliance);
     }
 
+    // The npc a talk's Quest 2 or 4 names: one the client can talk to, shown by the player's quest masks and within
+    // its talk reach (the client hides a masked npc and ends a talk out of reach, uitalkcinematic.cpp:1624), as
+    // NpcTalk 1 checks it (NpcTalkHandler). Before, any npc of the field passed from anywhere on it.
+    private static bool TalkNpc(GameSession session, int npcObjectId, [NotNullWhen(true)] out FieldNpc? npc) {
+        return session.Field!.Npcs.TryGetValue(npcObjectId, out npc)
+               && session.Quest.MaskShows(session.Field.MapId, npc.Value.Id)
+               && npc.InTalkRange(session.Player.Position, session.ServerTableMetadata.ConstantsTable.TalkableDistance);
+    }
+
     private static QuestError AcceptError(GameSession session, int questId, int npcObjectId) {
         if (!session.QuestMetadata.TryGet(questId, out QuestMetadata? metadata)) {
             return QuestError.s_quest_error_accept_fail;
@@ -231,7 +241,7 @@ public class QuestHandler : FieldPacketHandler {
         // quest's alliance: the window lists the missions of its npc's alliance (UIAllianceQuestDialog::FUN_140bf6af0,
         // CFameTable::GetAllianceByNpc), so no client talk sends one from another npc or none.
         if (metadata.Basic.Type == QuestType.AllianceQuest && metadata.Basic.StartNpc == 0) {
-            int kind = session.Field!.Npcs.TryGetValue(npcObjectId, out FieldNpc? officer) ? officer.Value.Metadata.Basic.Kind : 0;
+            int kind = TalkNpc(session, npcObjectId, out FieldNpc? officer) ? officer.Value.Metadata.Basic.Kind : 0;
             if (!OfficerOf(session.TableMetadata.FameTable.OfficerNpcKinds, kind, metadata.Basic.Alliance)) {
                 return QuestError.s_quest_error_accept_fail;
             }
@@ -240,7 +250,7 @@ public class QuestHandler : FieldPacketHandler {
 
         bool isPostbox = npcObjectId == 0 && metadata.Basic.UsePostbox;
         // The talk's npc is the quest's start npc (CQuestManagerCommon::vfunc_o10_21, commonfiles/questdata.cpp:330).
-        bool atStartNpc = session.Field!.Npcs.TryGetValue(npcObjectId, out FieldNpc? npc) && npc.Value.Id == metadata.Basic.StartNpc;
+        bool atStartNpc = TalkNpc(session, npcObjectId, out FieldNpc? npc) && npc.Value.Id == metadata.Basic.StartNpc;
 
         if (!isPostbox && !atStartNpc) {
             return QuestError.s_quest_error_accept_fail;
@@ -277,7 +287,7 @@ public class QuestHandler : FieldPacketHandler {
         // The npc talk names its npc; the popup talk (UIPopupNpcTalkDialog) of a quest that is completed without
         // one writes 0.
         int npcId = 0;
-        if (npcObjectId != 0 && session.Field!.Npcs.TryGetValue(npcObjectId, out FieldNpc? npc)) {
+        if (npcObjectId != 0 && TalkNpc(session, npcObjectId, out FieldNpc? npc)) {
             npcId = npc.Value.Id;
         }
         if (!QuestRules.CanCompleteAt(quest.Metadata, npcObjectId != 0, npcId, session.Player.Value.Character.MapId,

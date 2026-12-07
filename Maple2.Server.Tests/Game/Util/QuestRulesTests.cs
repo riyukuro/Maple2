@@ -228,7 +228,8 @@ public class QuestRulesTests {
     [TestCase(11000001, QuestRemoteType.None, true, 11000002, false)]
     [TestCase(11000001, QuestRemoteType.None, true, 0, false)]
     [TestCase(11000001, QuestRemoteType.Popup, true, 11000001, true)]
-    [TestCase(0, QuestRemoteType.None, true, 11000002, true)]
+    [TestCase(0, QuestRemoteType.None, true, 11000002, false)]
+    [TestCase(0, QuestRemoteType.Cinematic, true, 11000002, false, 2000001)]
     [TestCase(11000001, QuestRemoteType.None, false, 0, false)]
     [TestCase(11000001, QuestRemoteType.Popup, false, 0, true)]
     [TestCase(0, QuestRemoteType.None, false, 0, true)]
@@ -243,6 +244,24 @@ public class QuestRulesTests {
             RemoteComplete = new Maple2.Model.Metadata.QuestRemoteComplete(remote, remoteMap, false),
         };
         Assert.That(QuestRules.CanCompleteAt(data, named, npcId, 2000023, false), Is.EqualTo(expected));
+    }
+
+    // Without an npc, a quest without a complete npc or a remote completion is completed by Quest 4 only when it is
+    // no type the client claims on its own page (Quest 0x18, 0x1b, 0x1d, 0x27, the alliance window, the field mission
+    // count): the popup talk sends Quest 4 without an npc only for a field quest or a remote completion
+    // (uipopupnpctalkdialog.cpp:127-135, 156-175).
+    [TestCase(QuestType.EpicQuest, true)]
+    [TestCase(QuestType.FieldQuest, true)]
+    [TestCase(QuestType.WorldQuest, true)]
+    [TestCase(QuestType.DailyMission, false)]
+    [TestCase(QuestType.FieldMission, false)]
+    [TestCase(QuestType.EventMission, false)]
+    [TestCase(QuestType.MentoringMission, false)]
+    [TestCase(QuestType.AllianceQuest, false)]
+    [TestCase(QuestType.WeddingMission, false)]
+    public void CanCompleteAt_WithoutAnNpc_NotTheClaimPageTypes(QuestType type, bool expected) {
+        Maple2.Model.Metadata.QuestMetadata data = Maple2.Server.Tests.Game.TestGameSession.QuestData(90000001, type);
+        Assert.That(QuestRules.CanCompleteAt(data, false, 0, 2000023, false), Is.EqualTo(expected));
     }
 
     // remoteComplete requireDungeonClear (10003060/61/65): the remote complete is taken only after a dungeon or mini
