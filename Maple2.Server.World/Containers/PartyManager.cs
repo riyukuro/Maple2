@@ -432,8 +432,10 @@ public class PartyManager : IDisposable {
         if (Party.Vote == null) {
             return PartyError.s_party_err_not_found;
         }
-        // An answer to an earlier vote (the client sends the number it was given) is not counted in this one.
-        if (voteId != 0 && voteId != Party.Vote.Id) {
+        // An answer to an earlier vote (the client sends the number it was given, PartyVoteCli::SendParty,
+        // partyvotecli.cpp:168-175) is not counted in this one, and only a voter answers: the client of a kick vote's
+        // target or of a member not online at the start never has the vote.
+        if (voteId != Party.Vote.Id || !Party.Vote.Voters.Contains(requestorId)) {
             return PartyError.none;
         }
 
@@ -468,16 +470,15 @@ public class PartyManager : IDisposable {
     // A member who left or was kicked has no answer to give. The client takes a member who goes offline off its ready
     // check (PartyVoteReadyCli::vfunc_6); a member who leaves is taken off too, and the check ends once everyone
     // left has answered. A kick vote whose target is gone ends: each channel ends its copy when the target's
-    // RemoveMember arrives (Game PartyManager.RemoveMember), so nothing more is sent.
+    // RemoveMember arrives (Game PartyManager.RemoveMember), so nothing more is sent. A kick vote's voter who goes is
+    // taken off it, and the vote ends when it can no longer pass.
     private void DropFromVote(long characterId) {
         PartyVote? vote = Party.Vote;
         if (vote == null) {
             return;
         }
-        if (vote.Type == PartyVoteType.Kick) {
-            if (vote.TargetMember?.CharacterId == characterId) {
-                Party.Vote = null;
-            }
+        if (vote.Type == PartyVoteType.Kick && vote.TargetMember?.CharacterId == characterId) {
+            Party.Vote = null;
             return;
         }
 
@@ -505,19 +506,30 @@ public class PartyManager : IDisposable {
                 }
                 break;
             case PartyVoteType.Kick:
-                if (Party.Vote.Type == PartyVoteType.Kick &&
-                    Party.Vote.Approvals.Count >= Party.Vote.VotesNeeded) {
-                    // Any member may start a kick vote; once it passes, the party removes the target as its leader would.
-                    Kick(Party.LeaderCharacterId, Party.Vote.TargetMember!.CharacterId);
-
-                    Broadcast(new PartyRequest {
-                        EndVote = new PartyRequest.Types.EndVote {
-                            PartyId = Party.Id,
-                        },
-                    });
-                    // The vote is over: later answers must not kick again, and a new vote can start.
-                    Party.Vote = null;
+                if (Party.Vote.Approvals.Count >= Party.Vote.VotesNeeded) {
+                    // Any member may start a kick vote; once it passes, the party removes the target as its leader
+                    // would. The target may be the leader (a member's menu offers the kick vote on every member,
+                    // uipartydialog.cpp:2949-2953): the party is handed over first, as when the leader leaves.
+                    long targetId = Party.Vote.TargetMember!.CharacterId;
+                    if (targetId == Party.LeaderCharacterId) {
+                        FindNewLeader(targetId);
+                    }
+                    if (!PartyLookup.TryGet(Party.Id, out _)) {
+                        return;
+                    }
+                    Kick(Party.LeaderCharacterId, targetId);
+                } else if (Party.Vote.Voters.Count - Party.Vote.Disapprovals.Count >= Party.Vote.VotesNeeded) {
+                    break;
                 }
+                // Passed, or it can no longer pass: it ends now (the channels send the rejected notice for the
+                // latter), not when its time runs out.
+                Broadcast(new PartyRequest {
+                    EndVote = new PartyRequest.Types.EndVote {
+                        PartyId = Party.Id,
+                    },
+                });
+                // The vote is over: later answers must not kick again, and a new vote can start.
+                Party.Vote = null;
                 break;
         }
     }

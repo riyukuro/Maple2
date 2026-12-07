@@ -111,13 +111,15 @@ public class PartyManager : IDisposable {
             member.Dispose();
         }
 
-        if (Party.Vote != null) {
+        // A voter who logs out answers no to the vote it has, under its number.
+        if (Party.Vote != null && Party.Vote.Voters.Contains(session.CharacterId)) {
             if (!Party.Vote.Approvals.Contains(session.CharacterId) && !Party.Vote.Disapprovals.Contains(session.CharacterId)) {
                 try {
                     world.Party(new PartyRequest {
                         RequestorId = session.CharacterId,
                         VoteReply = new PartyRequest.Types.VoteReply {
                             PartyId = Party.Id,
+                            VoteId = Party.Vote.Id,
                             Reply = false,
                         },
                     });
@@ -369,8 +371,10 @@ public class PartyManager : IDisposable {
             return;
         }
 
+        // The expired notice only: a kick vote that ran out was not rejected.
         session.Send(PartyPacket.PartyNotice(PartyMessage.s_party_vote_expired));
-        EndVote();
+        session.Send(PartyPacket.EndVote());
+        Party.Vote = null;
     }
 
     public void StartVoteKick(long requestorId, long targetId, ICollection<long> receiverIds, int voteId) {

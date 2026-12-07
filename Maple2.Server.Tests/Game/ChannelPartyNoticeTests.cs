@@ -386,6 +386,48 @@ public class ChannelPartyNoticeTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartyPacket.PartyNotice(PartyMessage.s_party_vote_expired)), Hex(PartyPacket.EndVote()) }));
     }
 
+    // A kick vote that ran out shows the expired notice only, not the rejected one as well.
+    [Test]
+    public void ExpiredVote_OfAKickVote_HasNoRejectedNotice() {
+        Party party = Join();
+        Notify(request => request.StartVoteKick = new PartyRequest.Types.StartVoteKick {
+            CharacterId = session.CharacterId, TargetId = ThirdId, ReceiverIds = { session.CharacterId, OtherId, ThirdId + 3 }, VoteId = 3,
+        });
+        test.TakeSent();
+
+        Notify(request => request.ExpiredVote = new PartyRequest.Types.ExpiredVote { PartyId = PartyId });
+
+        Assert.That(party.Vote, Is.Null);
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartyPacket.PartyNotice(PartyMessage.s_party_vote_expired)), Hex(PartyPacket.EndVote()) }));
+    }
+
+    // A voter who logs out answers no under the vote's number (the world counts only an answer to its vote); the
+    // target of a kick vote has no vote to answer.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void LogoutDuringAVote_AnswersNoOnlyAsAVoter(bool voter) {
+        Join();
+        long target = voter ? ThirdId : session.CharacterId;
+        Notify(request => request.StartVoteKick = new PartyRequest.Types.StartVoteKick {
+            CharacterId = OtherId, TargetId = target, ReceiverIds = { OtherId, voter ? session.CharacterId : ThirdId }, VoteId = 6,
+        });
+        var replies = new List<Maple2.Server.World.Service.PartyRequest.Types.VoteReply>();
+        test.World.PartyWorld = request => {
+            if (request.VoteReply != null) {
+                replies.Add(request.VoteReply);
+            }
+            return new Maple2.Server.World.Service.PartyResponse();
+        };
+
+        session.Party.Dispose();
+
+        if (voter) {
+            Assert.That(replies.Select(reply => (reply.VoteId, reply.Reply)), Is.EqualTo(new[] { (6, false) }));
+        } else {
+            Assert.That(replies, Is.Empty);
+        }
+    }
+
     // A kick vote that got its votes ends without the rejected notice.
     [Test]
     public void EndVote_OfAPassedKickVote_HasNoRejectedNotice() {

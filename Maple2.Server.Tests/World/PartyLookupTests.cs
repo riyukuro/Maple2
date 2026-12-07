@@ -987,6 +987,75 @@ public class PartyLookupTests {
         Assert.That(party.StartReadyCheck(leader), Is.EqualTo(PartyError.none));
     }
 
+    // Only a voter's answer to this vote counts: the client sends the vote's number (partyvotecli.cpp:168-175), and a
+    // kick vote's target never gets the vote.
+    [Test]
+    public void KickVoteCountsOnlyAVotersAnswerToThisVote() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        int id = party.Party.Vote!.Id;
+        Assert.That(party.ReadyCheckReply(others[1], id, true), Is.EqualTo(PartyError.none));
+        Assert.That(party.ReadyCheckReply(others[2], 0, true), Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Vote!.Approvals, Is.EqualTo(new[] { others[0] }));
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+
+        Assert.That(party.ReadyCheckReply(others[2], id, true), Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.False);
+    }
+
+    // A member's menu offers the kick vote on the leader too (uipartydialog.cpp:2949-2953): once it passes the party
+    // is handed over and the old leader removed.
+    [Test]
+    public void PassedKickVoteAgainstTheLeaderHandsOverAndKicks() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], leader), Is.EqualTo(PartyError.none));
+        Assert.That(party.ReadyCheckReply(others[1], party.Party.Vote!.Id, true), Is.EqualTo(PartyError.none));
+
+        Assert.That(party.Party.Members.ContainsKey(leader), Is.False);
+        Assert.That(party.Party.LeaderCharacterId, Is.Not.EqualTo(leader));
+        Assert.That(party.Party.Members.ContainsKey(party.Party.LeaderCharacterId), Is.True);
+        Assert.That(party.Party.Vote, Is.Null);
+    }
+
+    // A kick vote that can no longer pass ends at once, so the party can vote again before its time runs out.
+    [Test]
+    public void KickVoteThatCanNoLongerPassEndsAtOnce() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        int id = party.Party.Vote!.Id;
+        Assert.That(party.ReadyCheckReply(leader, id, false), Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Vote, Is.Not.Null);
+        Assert.That(party.ReadyCheckReply(others[2], id, false), Is.EqualTo(PartyError.none));
+
+        Assert.That(party.Party.Vote, Is.Null);
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+    }
+
+    // The same when a voter leaves: it is taken off the kick vote, and a vote left unable to pass ends.
+    [Test]
+    public void KickVoteEndsWhenAVoterLeavesItUnableToPass() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        Assert.That(party.ReadyCheckReply(leader, party.Party.Vote!.Id, false), Is.EqualTo(PartyError.none));
+        Assert.That(party.Leave(others[2]), Is.EqualTo(PartyError.none));
+
+        Assert.That(party.Party.Vote, Is.Null);
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+    }
+
     // Party 0x17, the party finder's Join (partymanager.cpp:774-796).
     private static PartySearch List(PartyManager manager, int size, bool noApproval) {
         manager.Party.Search = new PartySearch(77, "listing", size) {
