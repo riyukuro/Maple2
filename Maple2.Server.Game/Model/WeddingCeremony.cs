@@ -28,11 +28,15 @@ public sealed class WeddingCeremony {
     // Trigger and npc script attribute values.
     public const string EntryGroomBride = "GroomBride";
     public const string StateComplete = "weddingComplete";
+    // The client's hall states (commonenum Parse_14021b9d0): ready 0, openingComplete 1, weddingBroken 2,
+    // weddingComplete 3.
+    public const string StateBroken = "weddingBroken";
 
     public readonly long MarriageId;
     private readonly long[] couple;
     private readonly Dictionary<WeddingAgreeType, Dictionary<long, bool>> asked = new();
     private bool complete;
+    private bool broken;
 
     // groomId: the one of the couple who reserved the hall, the groom of the invitation mail and the hall link;
     // the other is the bride. 0 when unknown: then neither role names anyone.
@@ -149,10 +153,31 @@ public sealed class WeddingCeremony {
         }
     }
 
-    // WeddingVowComplete: once per ceremony. Returns false when the ceremony was already complete.
+    // The hall state weddingBroken: the hall trigger declared that the wedding fell through.
+    public bool Broken {
+        get {
+            lock (asked) {
+                return broken;
+            }
+        }
+    }
+
+    // WeddingBroken: once per ceremony, and never after the vow. Returns false when nothing changed.
+    public bool TryBreak() {
+        lock (asked) {
+            if (complete || broken) {
+                return false;
+            }
+
+            broken = true;
+            return true;
+        }
+    }
+
+    // WeddingVowComplete: once per ceremony. Returns false when the ceremony was already complete or broken.
     public bool TryComplete() {
         lock (asked) {
-            if (complete) {
+            if (complete || broken) {
                 return false;
             }
 

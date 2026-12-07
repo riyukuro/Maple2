@@ -22,8 +22,18 @@ public partial class TriggerContext {
         fieldPlayerSpawn.Enable = enabled;
     }
 
+    // Every player in the box (the whole field for box 0) gets the mini game exp row times expRate, as
+    // mini_game_give_exp pays it but without a game record: the massive game scripts replaced their give_exp lines
+    // with mini_game_give_exp at the same step, and the one live use is a test map. arg3 is not read: no live
+    // script sets it.
     public void GiveExp(int boxId, float expRate, bool arg3) {
-        ErrorLog("[GiveExp] boxId:{BoxId}, expRate:{ExpRate}", boxId, expRate);
+        DebugLog("[GiveExp] boxId:{BoxId}, expRate:{ExpRate}", boxId, expRate);
+        if (expRate <= 0) {
+            return;
+        }
+        foreach (FieldPlayer player in PlayersInBox(boxId).ToList()) {
+            player.Session.Exp.AddExp(ExpType.miniGame, expRate);
+        }
     }
 
     // Every player in the field gets the reward content (rewardcontent.xml): its exp, meso and item tables, the

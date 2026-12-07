@@ -16,15 +16,42 @@ namespace Maple2.Server.Game.Trigger;
 // false and every action does nothing.
 public partial class TriggerContext {
     // The hall scripts call it when the couple did not come in time (the 12 KR hall wait scripts, between the
-    // closing notice and moving everyone out) and note it as the declaration that the wedding fell through, for the
-    // log. Nothing in the client or the scripts shows a state it changes, so its effect is this one log line.
+    // closing notice and moving everyone out) and note it as the declaration that the wedding fell through. The
+    // ceremony takes the client's hall state weddingBroken (2): no vow completes in the room after it. The hall
+    // reservation ends as it does at its expiry: the row is deleted, so its tickets open no room any more, and each
+    // of the couple drops the hall (Wedding hall update); the couple stays engaged and may reserve again. Once per
+    // ceremony; never after the vow; a room without a ceremony does nothing.
     public void WeddingBroken() {
         WeddingCeremony? ceremony = Field.Wedding;
-        if (ceremony == null) {
+        if (ceremony == null || !ceremony.TryBreak()) {
             return;
         }
         logger.Information("[WeddingBroken] marriage:{MarriageId}, couple:{Partner1},{Partner2}, map:{MapId}, room:{RoomId}",
             ceremony.MarriageId, ceremony.Couple[0], ceremony.Couple[1], Field.MapId, Field.RoomId);
+
+        using (GameStorage.Request db = Field.GameStorage.Context()) {
+            WeddingHall? hall = db.GetWeddingHall(marriageId: ceremony.MarriageId);
+            if (hall == null) {
+                return;
+            }
+            if (!db.DeleteWeddingHall(hall.Id)) {
+                logger.Error("Wedding broken: hall {HallId} of marriage {MarriageId} could not be deleted", hall.Id, ceremony.MarriageId);
+                return;
+            }
+        }
+
+        foreach (long characterId in ceremony.Couple.Distinct()) {
+            if (Field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                player.Session.Marriage.RemoveWeddingHall();
+                continue;
+            }
+            try {
+                (Field.FieldFactory?.World ?? Field.Players.Values.Select(p => p.Session.World).FirstOrDefault())?.Marriage(new MarriageRequest {
+                    ReceiverId = characterId,
+                    RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+                });
+            } catch { /* not online */ }
+        }
     }
 
     // Moves the players of one role to a random portal of the list, in this hall (the hall scripts' own note on
@@ -263,14 +290,18 @@ public partial class TriggerContext {
         return ceremony.CoupleInField(isInField, id => Field.TryGetPlayerById(id, out _));
     }
 
-    // The only state the hall triggers test is weddingComplete; success 0 is the test that it has not happened.
+    // The hall triggers test weddingComplete (success 0: it has not happened); weddingBroken is answered the same way.
     public bool WeddingHallState(string state, bool success) {
         WeddingCeremony? ceremony = Field.Wedding;
-        if (ceremony == null || state != WeddingCeremony.StateComplete) {
+        if (ceremony == null) {
             return false;
         }
 
-        return ceremony.Complete == success;
+        return state switch {
+            WeddingCeremony.StateComplete => ceremony.Complete == success,
+            WeddingCeremony.StateBroken => ceremony.Broken == success,
+            _ => false,
+        };
     }
 
     public bool WeddingMutualAgreeResult(string type, bool success) {

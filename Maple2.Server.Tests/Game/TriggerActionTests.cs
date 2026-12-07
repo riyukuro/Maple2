@@ -3235,6 +3235,28 @@ public class TriggerRoomRowTests : TriggerTestBase {
         Assert.That(gained, Is.EqualTo(1000));
         Assert.That(test.Session.MiniGameRecord.Rewards[DungeonRewardType.Exp], Is.EqualTo(1000));
     }
+
+    // give_exp (the GiveExp test map): each player in the box gets the mini game exp row times rate, with no game
+    // record needed; out of the box nothing. Before, the action only logged.
+    [Test]
+    public void GiveExp_ThePlayersInTheBox() {
+        Start(new Ms2TriggerBox(Vector3.Zero, new Vector3(300, 300, 300), 1, true),
+            new Ms2TriggerBox(new Vector3(5000, 0, 0), new Vector3(300, 300, 300), 2, true));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.miniGame] = new(1, 1f) }));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, level => level * 10L),
+        }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1_000_000L)));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.Session.Player.Value.Character.Level = 50;
+        test.Session.Player.Position = Vector3.Zero;
+
+        Action("""<action name="give_exp" box_id="2" rate="2" />""");
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.Zero);
+
+        Action("""<action name="give_exp" box_id="1" rate="2" />""");
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(1000));
+        Assert.That(test.Session.MiniGameRecord, Is.Null);
+    }
 }
 
 // The MassiveEvent banner and round rows (client UIMassiveEvent::FUN_1419f5e90, uimassiveevent.cpp:183) and the

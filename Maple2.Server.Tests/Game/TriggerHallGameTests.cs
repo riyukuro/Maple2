@@ -178,6 +178,72 @@ public class TriggerHallGameTests : TriggerTestBase {
         }));
     }
 
+    // wedding_broken ends the ceremony and its hall: the room takes the hall state weddingBroken (the client's state 2),
+    // no vow completes after it, the reserved hall row is deleted (its tickets open no room), the one of the couple in
+    // the room drops the hall and the other is told through the world. A second call changes nothing more. Before,
+    // the action only logged and the hall stayed reserved.
+    [Test]
+    public void WeddingBroken_EndsTheHall() {
+        StartHall();
+        long marriageId;
+        long partnerId;
+        WeddingHall hall;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Account account = db.CreateAccount(new Account { Username = "partner" }, "pw");
+            var partner = new Character { AccountId = account.Id, Name = "partner", Mastery = new Mastery() };
+            partner.ReturnMaps.Push(2000062);
+            partnerId = db.CreateCharacter(partner)!.Id;
+            Marriage marriage = db.CreateMarriage(CharacterId, partnerId)!;
+            marriageId = marriage.Id;
+            hall = db.CreateWeddingHall(new WeddingHall {
+                Id = 0,
+                MarriageId = marriageId,
+                PackageId = 1,
+                PackageHallId = 1,
+                CeremonyTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                ReserverAccountId = test.Session.AccountId,
+                ReserverCharacterId = CharacterId,
+                ReserverName = test.Session.PlayerName,
+                PartnerName = "partner",
+            }, marriage)!;
+            test.Session.Marriage.Marriage = db.GetMarriage(CharacterId)!;
+        }
+        Assume.That(hall, Is.Not.Null);
+        test.Session.Marriage.WeddingHall = hall;
+
+        WeddingCeremony ceremony = Field.Wedding = new WeddingCeremony(marriageId, CharacterId, partnerId, CharacterId);
+        Assert.That(context.WeddingHallState(WeddingCeremony.StateBroken, true), Is.False);
+        Action("""<action name="wedding_broken" />""");
+
+        Assert.Multiple(() => {
+            Assert.That(ceremony.Broken, Is.True);
+            Assert.That(context.WeddingHallState(WeddingCeremony.StateBroken, true), Is.True);
+            Assert.That(context.WeddingHallState(WeddingCeremony.StateComplete, false), Is.True);
+            Assert.That(ceremony.TryComplete(), Is.False);
+            Assert.That(test.Session.Marriage.WeddingHall.Id, Is.Zero);
+            Assert.That(test.World.MarriageRequests.Select(request => (request.ReceiverId, request.RemoveWeddingHall != null)),
+                Is.EqualTo(new[] { (partnerId, true) }));
+        });
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.GetWeddingHall(marriageId: marriageId), Is.Null);
+            Assert.That(db.GetMarriage(CharacterId)!.Status, Is.EqualTo(MaritalStatus.Engaged));
+        }
+
+        Action("""<action name="wedding_broken" />""");
+        Assert.That(test.World.MarriageRequests, Has.Count.EqualTo(1));
+    }
+
+    // A completed vow is never broken afterwards: the hall state stays weddingComplete.
+    [Test]
+    public void WeddingBroken_NotAfterTheVow() {
+        StartHall();
+        WeddingCeremony ceremony = Field.Wedding = new WeddingCeremony(7001, CharacterId, PartnerId, CharacterId);
+        Assume.That(ceremony.TryComplete(), Is.True);
+
+        Action("""<action name="wedding_broken" />""");
+        Assert.That((ceremony.Broken, ceremony.Complete), Is.EqualTo((false, true)));
+    }
+
     private sealed class CollectSink : Serilog.Core.ILogEventSink {
         private readonly ConcurrentQueue<Serilog.Events.LogEvent> events = new();
 
