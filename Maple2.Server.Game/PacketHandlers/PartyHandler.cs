@@ -371,7 +371,9 @@ public class PartyHandler : FieldPacketHandler {
 
     // Party 32: the dungeon match search (PartyDungeonMatch.ReadSearch). World runs the matchmaker (the user's
     // rules, FORK.md); Game picks the rooms the search may use. With no picked room the client asks for the
-    // recommended rooms (DungeonRoomTable::GetMatchRooms of the lowest member's level and gear score).
+    // recommended rooms (DungeonRoomTable::GetMatchRooms of the lowest member's level and gear score). Both senders
+    // (UIDungeonSearchPage and UIDungeonControlCenter::SendPartyMode32, uidungeonsearchdialog.cpp:450,
+    // uidungeoncategory.cpp:630) write kind 1; another kind is searched as kind 0, which no room passes.
     private void HandleDungeonMatch(GameSession session, IByteReader packet) {
         PartyDungeonMatchRequest? request = PartyDungeonMatch.ReadSearch(packet);
         if (request == null) {
@@ -380,12 +382,13 @@ public class PartyHandler : FieldPacketHandler {
         (short level, int gearScore) = LowestMember(session);
         IReadOnlyDictionary<int, DungeonRoomMetadata> table = session.TableMetadata.DungeonRoomTable.Entries;
         bool picked = request.Value.RoomIds.Count > 0;
+        byte kind = request.Value.Kind == 1 ? (byte) 1 : (byte) 0;
         List<DungeonRoomMetadata?> candidates = picked
             ? request.Value.RoomIds.Distinct().Select(id => table.GetValueOrDefault(id)).ToList()
-            : request.Value.Kind == 1
+            : kind == 1
                 ? DungeonMatchRules.MatchRooms(table.Values, level, gearScore, Constants.DungeonMatchRecommendPickCount).ToList<DungeonRoomMetadata?>()
                 : [];
-        SearchDungeonMatch(session, request.Value.Kind, picked, candidates, level);
+        SearchDungeonMatch(session, kind, picked, candidates, level);
     }
 
     // Party 33: the party search for one dungeon room (PartyDungeonMatch.ReadPartySearch), under the match kind of
@@ -422,7 +425,8 @@ public class PartyHandler : FieldPacketHandler {
         var accepted = new List<DungeonRoomMetadata>();
         var refused = new List<(DungeonMatchError Error, int MaxUsers)>();
         foreach (DungeonRoomMetadata? room in candidates) {
-            bool closed = room != null && session.Dungeon.ClosedError(room) != null;
+            // A limitEnter room without a count left is not entered either (CreateDungeonRoom's cooldown error).
+            bool closed = room != null && (session.Dungeon.ClosedError(room) != null || !session.Dungeon.HasEnterCountLeft(room));
             DungeonEnterLimit? limit = room != null ? DungeonRoomRules.PartyBlockingLimit(limits, room.Id) : null;
             DungeonMatchError error = DungeonMatchRules.RoomError(room, kind, level, members, closed, limit);
             if (error == DungeonMatchError.ok) {

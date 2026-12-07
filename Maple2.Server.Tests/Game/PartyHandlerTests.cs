@@ -471,6 +471,38 @@ public class PartyHandlerTests {
         Assert.That(asked, Is.Empty);
     }
 
+    // The client sends Party 32 with kind 1 only; a picked room under another kind is a room that cannot be entered.
+    [TestCase((byte) 3, DungeonGroupType.@event)]
+    [TestCase((byte) 4, DungeonGroupType.lapenta)]
+    public void DungeonMatch_AnotherKindWithAPickedRoomIsRefused(byte kind, DungeonGroupType group) {
+        Rooms(Room(103, group));
+
+        Search(kind, 103);
+
+        Assert.That(MatchErrors(), Is.EqualTo(new[] { (DungeonMatchError.s_dungeonMatch_error_containCouldNotEnter, 0) }));
+        Assert.That(asked, Is.Empty);
+    }
+
+    // A limitEnter room without a count left cannot be entered, so it is not searched (Party 32 and 33).
+    [TestCase((byte) 32)]
+    [TestCase((byte) 33)]
+    public void DungeonMatch_ALimitEnterRoomWithNoCountLeftIsRefused(byte command) {
+        DungeonRoomMetadata room = Room(101, DungeonGroupType.normal, randomMatch: true);
+        Rooms(room with { LimitEnter = true, Reward = room.Reward with { Count = 1 } });
+        session.Dungeon.Records[101] = new Maple2.Model.Game.Dungeon.DungeonRecord(101) {
+            UnionClears = 1, UnionCooldownTimestamp = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600,
+        };
+
+        if (command == 32) {
+            Search(1, 101);
+        } else {
+            Send(33, writer => writer.WriteInt(101));
+        }
+
+        Assert.That(MatchErrors(), Is.EqualTo(new[] { (DungeonMatchError.s_dungeonMatch_error_containCouldNotEnter, 0) }));
+        Assert.That(asked, Is.Empty);
+    }
+
     // An offline member's level does not count: the client's GetMinMemberLevel and GetMinMemberGearScore skip
     // offline members (partymanager.cpp:860-888).
     [Test]

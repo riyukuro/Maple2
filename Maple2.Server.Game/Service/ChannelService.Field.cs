@@ -37,9 +37,10 @@ public partial class ChannelService {
             };
         }
 
-        // A room that has closed since it was asked for (a match found later) is not made; the requester's own
-        // session tells, when it is on this channel.
-        if (server.GetSession(requestorId, out GameSession? requester) && requester.Dungeon.ClosedError(dungeonRoom) != null) {
+        // A room that has closed since it was asked for (a match found later), or a limitEnter room the requester has
+        // no count left for, is not made; the requester's own session tells, when it is on this channel.
+        if (server.GetSession(requestorId, out GameSession? requester)
+            && (requester.Dungeon.ClosedError(dungeonRoom) != null || !requester.Dungeon.HasEnterCountLeft(dungeonRoom))) {
             return new FieldResponse {
                 Error = (int) MigrationError.s_move_err_FailCreateDungeon,
             };

@@ -678,6 +678,13 @@ public class DungeonManager {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_NotFoundParty));
             return;
         }
+        // A limitEnter room is entered only with a count left, as CreateDungeonRoom asks; the button stays on the
+        // party panel of a member out of counts (UIDungeonRoomInfo::IsCooldown, uidungeonroomdialog.cpp:1798, only
+        // marks the room).
+        if (Metadata != null && !HasEnterCountLeft(Metadata)) {
+            session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, Metadata.Id));
+            return;
+        }
 
         // The room is closed some time after everyone left it, and the party panel keeps its Enter Dungeon button.
         // Ask before the move: once the client is told to move it leaves the field for the loading screen.
@@ -1330,6 +1337,16 @@ public class DungeonManager {
             session.Send(DungeonRoomPacket.Update(record));
             session.Send(DungeonRoomPacket.Modify(DungeonRoomModify.GiveDungeonHelperReward, dungeonId));
         });
+    }
+
+    // Whether the player may enter the room: a limitEnter room only while its reward record has a count left.
+    public bool HasEnterCountLeft(DungeonRoomMetadata metadata) {
+        if (!metadata.LimitEnter) {
+            return true;
+        }
+        (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
+        Records.TryGetValue(rewardId, out DungeonRecord? rewardRecord);
+        return DungeonRoomRules.HasCountLeft(rewardRecord, rewardRoom.Reward.Count, rewardRoom.Reward.SubRewardCount, DateTime.Now.ToEpochSeconds(), ExtraRewardCount(rewardId));
     }
 
     // The room whose record and coupon count the rewards: the unionRewardID room if it is set (DungeonRoom::GetCoupon,
