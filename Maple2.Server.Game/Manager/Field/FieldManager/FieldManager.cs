@@ -1008,7 +1008,7 @@ public partial class FieldManager : IField {
             return false;
         }
         // A quest's summoned portal is its owner's: only the owner is sent it (PortalPacket.Add to the owner), so no
-        // other client has it to use, and another's use took the owner into the quest map and removed the portal.
+        // other client has it to use, and another's use took the other player into the quest map and removed the portal.
         if (fieldPortal is FieldQuestPortal questPortal && questPortal.Owner != session.Player) {
             return false;
         }
