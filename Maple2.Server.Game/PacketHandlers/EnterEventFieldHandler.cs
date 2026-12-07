@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -39,6 +40,13 @@ public class EnterEventFieldHandler : FieldPacketHandler {
             case EnterEventFieldRules.Result.InBattle:
                 session.Send(ChatPacket.Alert(StringCode.s_err_timeevent_battle));
                 return;
+        }
+
+        // The client shows no popup in these fields (EventFieldRules.SourceAllows).
+        MapMetadataProperty source = session.Field!.Metadata.Property;
+        if (!EventFieldRules.SourceAllows(source.Type, source.TutorialType)) {
+            session.Send(ChatPacket.Alert(StringCode.s_err_timeevent_move_field));
+            return;
         }
 
         session.SendFieldEnter(session.PrepareField(fieldPopup!.MapId));

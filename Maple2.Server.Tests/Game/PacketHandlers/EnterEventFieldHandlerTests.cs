@@ -21,13 +21,19 @@ public class EnterEventFieldHandlerTests {
         Limit = new MapMetadataLimit(0, 0, 0, 0, [], false, false, false, false, false, false, false),
     };
 
-    private void Start(bool popup = true, int fieldId = From) {
+    private static MapMetadata Shaped(MapMetadata map, Func<MapMetadataProperty, MapMetadataProperty> property) =>
+        map with { Property = property(map.Property) };
+
+    private void Start(bool popup = true, int fieldId = From, Func<MapMetadataProperty, MapMetadataProperty>? property = null) {
         test = new TestGameSession();
         if (popup) {
             test.AddEvent(150017, GameEventType.EventFieldPopup, new EventFieldPopup(EventField));
         }
         test.Start();
         MapMetadata from = Field(fieldId);
+        if (property != null) {
+            from = Shaped(from, property);
+        }
         test.AddMap(fieldId == EventField ? [from] : [from, Field(EventField)]);
         test.EnterMovingOut(from);
         test.TakeSent();
@@ -73,5 +79,33 @@ public class EnterEventFieldHandlerTests {
 
         Assert.That(Enter(), Is.EqualTo(new[] { Alert(StringCode.s_err_timeevent_battle) }));
         Assert.That(test.World.Moves, Is.Empty);
+    }
+    // The client shows no popup in a dungeon, pocket realm, event, pvp, event2 or field war map, nor on a tutorial
+    // field (UIEnterEventFieldDialog::UpdateVisible, uientereventfielddialog.cpp:219-238).
+    [TestCase(MapType.Dungeon)]
+    [TestCase(MapType.Pvp)]
+    [TestCase(MapType.FieldWar)]
+    public void FromADungeonOrMatchField_AnswersMoveField(MapType type) {
+        Start(property: property => property with { Type = type });
+
+        Assert.That(Enter(), Is.EqualTo(new[] { Alert(StringCode.s_err_timeevent_move_field) }));
+        Assert.That(test.World.Moves, Is.Empty);
+    }
+
+    [Test]
+    public void FromATutorialField_AnswersMoveField() {
+        Start(property: property => property with { TutorialType = 1 });
+
+        Assert.That(Enter(), Is.EqualTo(new[] { Alert(StringCode.s_err_timeevent_move_field) }));
+        Assert.That(test.World.Moves, Is.Empty);
+    }
+
+    [Test]
+    public void FromAHome_EntersItsField() {
+        Start(property: property => property with { Type = MapType.Home, HomeReturnable = false });
+
+        Enter();
+
+        Assert.That(test.World.Moves.Select(move => move.MapId), Is.EqualTo(new[] { EventField }));
     }
 }

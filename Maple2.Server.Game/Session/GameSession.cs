@@ -128,6 +128,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // MoveEventField: the last answer of the World server about the fields with a running event.
     public HashSet<int> EventFields = [];
     public DateTime EventFieldsAskedAt;
+    public DateTime EventFieldsFailedAt;
     // Environment.TickCount64 of the last minimap ping passed on; 0 when there was none.
     public long MinimapPingTick;
     public required NpcMetadataStorage NpcMetadata { get; init; }

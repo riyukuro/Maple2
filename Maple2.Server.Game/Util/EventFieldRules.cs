@@ -1,3 +1,5 @@
+using Maple2.Model.Enum;
+
 namespace Maple2.Server.Game.Util;
 
 // The world map's time event portal (client: UIWorldMapDialog "OnPortal" and MoveByPortal,
@@ -38,5 +40,25 @@ public static class EventFieldRules {
 
     public static bool IsFresh(DateTime askedAt, DateTime now) {
         return now >= askedAt && now - askedAt < CacheTime;
+    }
+
+    // After a World call that failed, requests in this time are answered without a new call: each call can wait
+    // the whole deadline on the field's thread.
+    public static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(3);
+
+    public static bool IsBackedOff(DateTime failedAt, DateTime now) {
+        return now >= failedAt && now - failedAt < FailureBackoff;
+    }
+
+    // The fields the event field popup shows in (client: UIEnterEventFieldDialog::UpdateVisible @0x140f403d0,
+    // uientereventfielddialog.cpp:219-238, hides it on a tutorial field and where CFieldData::FUN_1403752c0
+    // @0x1403752c0, fielddata.cpp:783-787, is false: dungeon, pocket realm, event, pvp, event2 and field war maps).
+    // The world map's portal is held to the same fields, so a dungeon or match is not left through it.
+    public static bool SourceAllows(MapType type, int tutorialType) {
+        if (tutorialType != 0) {
+            return false;
+        }
+
+        return type is not (MapType.Dungeon or MapType.PocketRealm or MapType.Event or MapType.Pvp or MapType.Event2 or MapType.FieldWar);
     }
 }

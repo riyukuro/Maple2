@@ -31,6 +31,12 @@ public class MoveEventFieldHandler : FieldPacketHandler {
             return;
         }
 
+        MapMetadataProperty source = session.Field.Metadata.Property;
+        if (!EventFieldRules.SourceAllows(source.Type, source.TutorialType)) {
+            session.Send(MoveEventFieldPacket.Refuse(MoveEventFieldPacket.NO_EVENT));
+            return;
+        }
+
         // The client refuses a field outside the continent group itself; a changed client gets its notice.
         // A field id the map data does not know is no event field.
         if (!session.MapMetadata.TryGet(fieldId, out MapMetadata? target)) {
@@ -47,6 +53,8 @@ public class MoveEventFieldHandler : FieldPacketHandler {
         DateTime now = DateTime.UtcNow;
         if (EventFieldRules.IsFresh(session.EventFieldsAskedAt, now)) {
             eventFields = session.EventFields;
+        } else if (EventFieldRules.IsBackedOff(session.EventFieldsFailedAt, now)) {
+            eventFields = [];
         } else {
             eventFields = [];
             bool answered = true;
@@ -66,10 +74,12 @@ public class MoveEventFieldHandler : FieldPacketHandler {
                 Logger.Warning(ex, "Event field move: the World server did not answer");
                 answered = false;
             }
-            // Only an answer is kept: after a failed call the next request asks again.
+            // An answer is kept for the cache time; after a failed call the World is asked again once the backoff ends.
             if (answered) {
                 session.EventFields = eventFields;
                 session.EventFieldsAskedAt = now;
+            } else {
+                session.EventFieldsFailedAt = now;
             }
         }
 
