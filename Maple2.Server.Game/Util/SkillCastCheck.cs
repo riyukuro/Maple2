@@ -158,14 +158,18 @@ public static class SkillCastCheck {
             Logger.Debug("Cast refused, skill {SkillId}: item {ItemId} is shut down by a running event", record.SkillId, inventoryItemId);
             return false;
         }
-        bool useItem = record.Metadata.Data.Consume.UseItem;
-        if (castTick is { } sentTick && !TimingAllows(session, record, useItem, inAnyTree, sentTick, tick)) {
+        // An item skill is one that takes its item as the cost takes it (SkillCastRules.ConsumesItem: useItem, a
+        // targetItem's takesItem, the pet taming items), not only useItem: the client checks the item, the full pool
+        // and the cooldown for each (CSkillSystem::FUN_14176a530, skillslot.cpp:3109-3146).
+        bool consumesItem = SkillCastRules.ConsumesItem(record.Metadata.Data.Consume.UseItem, record.Metadata.Property.MainType,
+            itemConsumed: false, record.Metadata.Data.Consume.TakesItem);
+        if (castTick is { } sentTick && !TimingAllows(session, record, consumesItem, laterMotion, sentTick, tick)) {
             return false;
         }
         if (!HandsAndSpiritAllow(session, record)) {
             return false;
         }
-        if (!useItem) {
+        if (!consumesItem) {
             return true;
         }
         if (RecoveryFull(session, record) is { } full) {
@@ -211,8 +215,11 @@ public static class SkillCastCheck {
             .Where(skillId => skillId > 0).ToHashSet());
 
     // The two timing checks (ConfigManager.CastTimingRefusal) refuse only when CastCheckSetting says so, else they log.
-    private static bool TimingAllows(GameSession session, SkillRecord record, bool useItem, bool inAnyTree, int castTick, long tick) {
-        string? early = session.Config.CastTimingRefusal(record.Metadata, !useItem && SkillCastRules.IsJobSkill(record.SkillId, inAnyTree), castTick, tick, out bool clockTurnedFast);
+    // The cooldown is checked for every skill but an item's (its own check, BlockingCooldown) and a later motion of the
+    // cast (it starts no cooldown, stateskill.cpp:2977, mypc.cpp:2541): the client's cast check asks it of every
+    // skill (CSkillSystem::FUN_14176a530 calls FUN_141765fe0, skillslot.cpp:3129-3145). Before, only a job skill's.
+    private static bool TimingAllows(GameSession session, SkillRecord record, bool consumesItem, bool laterMotion, int castTick, long tick) {
+        string? early = session.Config.CastTimingRefusal(record.Metadata, !consumesItem && !laterMotion, castTick, tick, out bool clockTurnedFast);
         if (clockTurnedFast) {
             Logger.Information("Fast clock: the cast ticks of {Player} ({CharacterId}) run ahead of the server's time or jump back", session.PlayerName, session.CharacterId);
         }

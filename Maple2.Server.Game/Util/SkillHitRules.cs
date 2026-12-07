@@ -637,6 +637,9 @@ public sealed class SkillHitBudget {
     private long windowTick;
     private long syncTick; // the cast's tick, or the time the last sync taken was due (Sync)
     private readonly Dictionary<byte, int> iterations = new();
+
+    // Whether the cast took an attack point packet.
+    public bool HasPoint => iterations.Count > 0;
     private readonly Dictionary<byte, long> dueTicks = new(); // when an attack point's next iteration is due
     private readonly Dictionary<long, Attack> attacks = new();
     // The objects each point group hit since the cast's last tick sync: (point group << 32) | object id.

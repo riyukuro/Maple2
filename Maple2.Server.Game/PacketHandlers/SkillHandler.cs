@@ -762,7 +762,12 @@ public class SkillHandler : FieldPacketHandler {
         if (session.Player.DebugSkills) {
             session.Send(NoticePacket.Message($"Skill.Cancel: {skillUid}"));
         }
-        session.Config.ClearCastMotion(record.SkillId);
+        // The client cancels a cast after an attack point only past its motion's combo or end key (stateskill.cpp:952,
+        // :1004, :1025, :1064, :1541-1561), so a cast that took one keeps its motion for the next cast: cleared, a cancel
+        // let the next cast in with no motion time at all.
+        if (!record.Hits.HasPoint) {
+            session.Config.ClearCastMotion(record.SkillId);
+        }
 
         session.Animation.CancelSequence();
     }
