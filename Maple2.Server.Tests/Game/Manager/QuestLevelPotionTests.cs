@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Maple2.Model.Enum;
@@ -48,6 +48,32 @@ public class QuestLevelPotionTests {
         Assert.That(session.Quest.TryGetQuest(Opener, out var quest) ? quest.State : QuestState.None, Is.EqualTo(QuestState.Completed));
         Assert.That(DailyLists(), Is.EqualTo(1));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The potion's last quest stops the run whether it was held in progress or done before: a held one was completed
+    // without the stop, and a done one was passed over, so the quests after it were completed too.
+    [TestCase(QuestState.Started)]
+    [TestCase(QuestState.Completed)]
+    public void TheLastQuestStopsTheRunWhenHeld(QuestState held) {
+        Login(91000015);
+        test.StartQuest(TestGameSession.QuestData(Other)).State = held;
+        session.Quest.LevelPotion(69, Other);
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(Other, out var other) ? other.State : QuestState.None, Is.EqualTo(QuestState.Completed));
+            Assert.That(session.Quest.TryGetQuest(Opener, out var after) ? after.State : QuestState.None, Is.EqualTo(QuestState.Started));
+        });
+    }
+
+    // A held quest the potion completes advances the job when it ends the job change row, as a new one does.
+    [Test]
+    public void AHeldJobChangeQuestAdvancesTheJob() {
+        Login(91000015);
+        PacketHandlers.ProgressionOrderTests.LoadConfig(test, session);
+        test.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata> {
+            [Job.Newbie] = new(Job.Newbie, Job.Knight, 0, Opener),
+        }));
+        session.Quest.LevelPotion(69);
+        Assert.That(session.Player.Value.Character.Job, Is.EqualTo(Job.Knight));
     }
 
     [Test]

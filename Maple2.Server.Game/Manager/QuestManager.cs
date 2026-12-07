@@ -1987,18 +1987,25 @@ public sealed class QuestManager {
                 break;
             }
             foreach (QuestMetadata metadata in chapterQuests.OrderBy(q => q.Id)) {
+                // A held quest is completed like a new one (its job advance and chapter reward too), and the potion's
+                // last quest stops the run whether it was held, done before or new: a held one skipped both, and the
+                // run went on past a last quest already done.
                 if (TryGetQuest(metadata.Id, out Quest? quest)) {
-                    if (quest.State == QuestState.Completed) {
-                        continue;
+                    if (quest.State != QuestState.Completed) {
+                        foreach (Quest.Condition condition in quest.Conditions.Values) {
+                            condition.Counter = (int) condition.Metadata.Value;
+                        }
+                        quest.State = QuestState.Completed;
+                        quest.CompletionCount++;
+                        quest.EndTime = DateTime.Now.ToEpochSeconds();
+                        completed.Add(quest.Id);
+                        TryJobAdvance(quest.Id);
+                        CompleteChapter(quest.Id, true);
                     }
-
-                    foreach (Quest.Condition condition in quest.Conditions.Values) {
-                        condition.Counter = (int) condition.Metadata.Value;
+                    if (quest.Id == lastQuest) {
+                        lastQuestFound = true;
+                        break;
                     }
-                    quest.State = QuestState.Completed;
-                    quest.CompletionCount++;
-                    quest.EndTime = DateTime.Now.ToEpochSeconds();
-                    completed.Add(quest.Id);
                     continue;
                 }
 
