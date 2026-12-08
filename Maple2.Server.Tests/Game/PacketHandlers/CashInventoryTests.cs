@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -559,23 +560,22 @@ public class CashInventoryTests {
         WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
         long meretAfterBuy = session.Currency.Meret;
 
-        var other = new TestGameSession(test.Options, accountId: test.AccountId);
-        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
-        other.Start();
-        other.TakeSent();
-
-        // While Refund enters TrySavePurchase, the second session picks up the row first.
-        test.World.OnAcquire = () => Pickup(other.Session, row.Serial, row.SubId, 1, 0);
+        // While Refund enters TrySavePurchase, a concurrent Pickup on the same account consumes the row first.
+        List<byte[]> pickupSent = [];
+        test.World.OnAcquire = () => {
+            test.World.OnAcquire = null;
+            Task.Run(() => Pickup(session, row.Serial, row.SubId, 1, 0)).GetAwaiter().GetResult();
+            pickupSent = test.TakeSent();
+        };
         Refund(session, row.Serial, row.SubId, 1);
-        test.World.OnAcquire = null;
 
         List<byte[]> allRefundSent = test.TakeSent();
         List<byte[]> refundCash = allRefundSent.Where(p => TestGameSession.Op(p) == SendOp.Cash).ToList();
-        List<byte[]> pickupCash = CashPackets(other);
+        List<byte[]> pickupCash = pickupSent.Where(p => TestGameSession.Op(p) == SendOp.Cash).ToList();
         Assert.Multiple(() => {
             Assert.That(pickupCash, Has.Count.EqualTo(2));
             Assert.That(pickupCash[0], Is.EqualTo(CashPacket.PickupResult(row.Serial, row.SubId, 1, product.Id).ToArray()));
-            Assert.That(BagCount(other.Session, product.ItemId), Is.EqualTo(1));
+            Assert.That(BagCount(session, product.ItemId), Is.EqualTo(1));
             Assert.That(refundCash.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
             Assert.That(allRefundSent.Where(p => TestGameSession.Op(p) == SendOp.Meret), Is.Empty);
             Assert.That(session.Currency.Meret, Is.EqualTo(meretAfterBuy));
@@ -589,24 +589,23 @@ public class CashInventoryTests {
         Buy(product.Id);
         WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
 
-        var other = new TestGameSession(test.Options, accountId: test.AccountId);
-        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
-        other.Start();
-        other.Session.Currency.Meret = session.Currency.Meret;
-        other.TakeSent();
-
-        // While Pickup enters TrySavePurchase, the second session refunds the row first.
-        test.World.OnAcquire = () => Refund(other.Session, row.Serial, row.SubId, 1);
+        // While Pickup enters TrySavePurchase, a concurrent Refund on the same account consumes the row first.
+        List<byte[]> refundSent = [];
+        test.World.OnAcquire = () => {
+            test.World.OnAcquire = null;
+            Task.Run(() => Refund(session, row.Serial, row.SubId, 1)).GetAwaiter().GetResult();
+            refundSent = test.TakeSent();
+        };
         Pickup(session, row.Serial, row.SubId, 1, 0);
-        test.World.OnAcquire = null;
 
         List<byte[]> pickupCash = CashPackets(test);
-        List<byte[]> refundCash = CashPackets(other);
+        List<byte[]> refundCash = refundSent.Where(p => TestGameSession.Op(p) == SendOp.Cash).ToList();
         Assert.Multiple(() => {
             Assert.That(refundCash, Has.Count.EqualTo(3));
             Assert.That(refundCash[0], Is.EqualTo(CashPacket.RefundResult(row.Serial, row.SubId, 1).ToArray()));
             Assert.That(pickupCash.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.PickupError(2).ToArray()) }));
             Assert.That(BagCount(session, product.ItemId), Is.Zero);
+            Assert.That(session.Currency.Meret, Is.EqualTo(500_000));
             Assert.That(StoredMeret(), Is.EqualTo(500_000));
         });
     }
