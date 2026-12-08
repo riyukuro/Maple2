@@ -8,9 +8,10 @@ using Maple2.Server.Game.Packets;
 namespace Maple2.Server.Tests.Game.Packets;
 
 // HomeBlock read as HomeBlockManager::OnPacket (homeblockmanager.cpp:58) reads it: 4 (list) an int count and a
-// HomeBlockInfo each; 2 (add) one HomeBlockInfo (commonstruct_wa.cpp:826: int64 id, int64 character, int64 account,
-// name, short level, int job code, int job, picture, memo); 3 (remove) an int64 id; 5 (memo) an int64 id and a unicode
-// memo; 6 (result) an int code.
+// HomeBlockInfo each; 2 (add) one HomeBlockInfo (commonstruct_wa.cpp:826 + HomeBlockManager::ToBuddy,
+// homeblockmanager.cpp:231-237: int64 id, int64 account -> buddy->m_48, int64 character -> buddy->account and
+// m_byAccount queried by character id at uipartydialog.cpp:2017/2093/2764, name, short level, int job code,
+// int job, picture, memo); 3 (remove) an int64 id; 5 (memo) an int64 id and a unicode memo; 6 (result) an int code.
 public class HomeBlockLayoutTests {
     private static HomeBlockEntry Entry() => new() { Id = 7, CharacterId = 8, AccountId = 9, Name = "Nm", Level = 42, Job = Job.Knight, Picture = "pic", Memo = "memo" };
 
@@ -22,7 +23,7 @@ public class HomeBlockLayoutTests {
     }
 
     private static void ReadEntry(ByteReader reader) {
-        Assert.That((reader.ReadLong(), reader.ReadLong(), reader.ReadLong()), Is.EqualTo((7L, 8L, 9L)));
+        Assert.That((reader.ReadLong(), reader.ReadLong(), reader.ReadLong()), Is.EqualTo((7L, 9L, 8L)));
         Assert.That(reader.ReadUnicodeString(), Is.EqualTo("Nm"));
         Assert.That(reader.ReadShort(), Is.EqualTo(42));
         Assert.That(reader.ReadInt(), Is.EqualTo((int) Job.Knight.Code()));

@@ -15,11 +15,13 @@ public class HomeBlockEntry : IByteSerializable {
     public string Picture { get; init; } = string.Empty;
     public string Memo { get; set; } = string.Empty;
 
-    // HomeBlockInfo::Read.
+    // HomeBlockInfo::Read (commonstruct_wa.cpp:826-829) + HomeBlockManager::ToBuddy (homeblockmanager.cpp:231-237):
+    // m_18 (id), m_20 -> buddy->m_48 (account id), m_28 -> buddy->account and m_byAccount (character id, queried with
+    // character id in uipartydialog.cpp:2017/2093/2764).
     public void WriteTo(IByteWriter writer) {
         writer.WriteLong(Id);
-        writer.WriteLong(CharacterId);
         writer.WriteLong(AccountId);
+        writer.WriteLong(CharacterId);
         writer.WriteUnicodeString(Name);
         writer.WriteShort(Level);
         writer.WriteInt((int) Job.Code());

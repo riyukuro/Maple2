@@ -97,11 +97,13 @@ public static class PlayerHostPacket {
         return pWriter;
     }
 
+    // BillBoardInfo::Read (commonstruct.cpp:54-62): first i64 is character id (profile image at
+    // uiitembillboarddialog.cpp:278), second i64 is account id (OpenHome at uiitembillboarddialog.cpp:564-567).
     public static ByteWriter AdBalloonWindow(InteractBillBoardObject billboard) {
         var pWriter = Packet.Of(SendOp.PlayerHost);
         pWriter.Write<Command>(Command.AdBalloonWindow);
-        pWriter.WriteLong(billboard.OwnerAccountId);
         pWriter.WriteLong(billboard.OwnerCharacterId);
+        pWriter.WriteLong(billboard.OwnerAccountId);
         pWriter.WriteUnicodeString(billboard.OwnerPicture);
         pWriter.WriteUnicodeString(billboard.OwnerName);
         pWriter.WriteShort(billboard.OwnerLevel);

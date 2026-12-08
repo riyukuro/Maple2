@@ -1,7 +1,10 @@
+using Maple2.Model;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 
 namespace Maple2.Server.Tests.Validators;
@@ -74,6 +77,46 @@ public class BillboardRulesTests {
         long second = BillboardRules.NextBoardUid();
         Assert.That(first, Is.Not.EqualTo(0));
         Assert.That(second, Is.GreaterThan(first));
+    }
+
+    // BillBoardInfo::Read (commonstruct.cpp:54-62): firstId (character id, profile image at
+    // uiitembillboarddialog.cpp:278), secondId (account id, OpenHome at uiitembillboarddialog.cpp:564-567),
+    // picture, name, level, job (i32), title, description, publicHouse, start, end, boardUid.
+    [Test]
+    public void AdBalloonWindowWritesCharacterIdThenAccountId() {
+        var owner = new Character {
+            AccountId = 10000000005L,
+            Id = 20000000014L,
+            Name = "Owner",
+            Picture = "profile/0e/3f/20000000014/1.png",
+            Level = 60,
+            Job = Job.Knight,
+            Mastery = new Mastery(),
+        };
+        var board = new InteractBillBoardObject("BillBoard_x", new Ms2InteractMesh(5, default, default), owner) {
+            Title = "Shop",
+            Description = "Welcome",
+            PublicHouse = true,
+            CreationTime = 1700000000L,
+            ExpirationTime = 1700086400L,
+            BoardUid = 0x1122334455667788L,
+        };
+        var reader = new ByteReader(PlayerHostPacket.AdBalloonWindow(board).ToArray(), 0);
+        Assert.That(reader.ReadShort(), Is.EqualTo((short) Maple2.Server.Core.Constants.SendOp.PlayerHost));
+        Assert.That(reader.ReadByte(), Is.EqualTo(6));
+        Assert.That(reader.ReadLong(), Is.EqualTo(owner.Id));
+        Assert.That(reader.ReadLong(), Is.EqualTo(owner.AccountId));
+        Assert.That(reader.ReadUnicodeString(), Is.EqualTo(owner.Picture));
+        Assert.That(reader.ReadUnicodeString(), Is.EqualTo(owner.Name));
+        Assert.That(reader.ReadShort(), Is.EqualTo(owner.Level));
+        Assert.That(reader.ReadInt(), Is.EqualTo((int) owner.Job.Code()));
+        Assert.That(reader.ReadUnicodeString(), Is.EqualTo("Shop"));
+        Assert.That(reader.ReadUnicodeString(), Is.EqualTo("Welcome"));
+        Assert.That(reader.ReadBool(), Is.True);
+        Assert.That(reader.ReadLong(), Is.EqualTo(1700000000L));
+        Assert.That(reader.ReadLong(), Is.EqualTo(1700086400L));
+        Assert.That(reader.ReadLong(), Is.EqualTo(0x1122334455667788L));
+        Assert.That(reader.Available, Is.EqualTo(0));
     }
 
     [Test]
