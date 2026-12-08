@@ -68,10 +68,14 @@ public static class CashPacket {
     private static int SoldForProduct(CashProduct product, IReadOnlyDictionary<int, int>? personalBought) {
         if (product.LimitType == 3) {
             int globalSold = CashTestCatalog.Sold(product);
-            if (personalBought != null && product.HasBuyLimit && personalBought.TryGetValue(product.Id, out int bought)) {
-                return bought >= product.EffectiveBuyLimitMax
-                    ? Math.Max(globalSold, product.LimitTotal)
-                    : Math.Max(globalSold, bought);
+            // The client reads this field only as soldout = LimitSold >= LimitTotal (uicashshopdialog.cpp:862); it is
+            // never shown as a number. So the personal count only matters once it reaches the personal cap (then the
+            // row is sold out for this character); below the cap the global stock alone decides, even when the
+            // character bought LimitTotal or more of a product whose personal cap is above the stock.
+            if (personalBought != null && product.HasBuyLimit
+                && personalBought.TryGetValue(product.Id, out int bought)
+                && bought >= product.EffectiveBuyLimitMax) {
+                return Math.Max(globalSold, product.LimitTotal);
             }
             return globalSold;
         }

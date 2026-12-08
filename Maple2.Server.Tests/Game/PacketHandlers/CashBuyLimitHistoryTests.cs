@@ -542,6 +542,24 @@ public class CashBuyLimitHistoryTests {
         });
     }
 
+    // A LimitType 3 product with a personal cap above its stock: the client only tests LimitSold >= LimitTotal
+    // (uicashshopdialog.cpp:862), so a character who bought LimitTotal (3) but not the cap (5) must not see the row
+    // sold out; at the cap it is sold out for that character.
+    [Test]
+    public void SaleProducts_StockBelowPersonalCap_SoldOutOnlyAtTheCap() {
+        var product = new CashProduct(91000050, 20300006, "Stock Below Cap", 1000, 1000, 0, 1, 1, true, true,
+            Open, Forever, 3, 3, BuyLimitType: CashBuyLimitType.Character, BuyLimitMax: 5);
+
+        (byte, int, int) Limits(int bought) =>
+            ReadSaleLimits(CashPacket.Products([product], new Dictionary<int, int> { [product.Id] = bought }).ToArray())[product.Id];
+
+        Assert.Multiple(() => {
+            Assert.That(Limits(3), Is.EqualTo(((byte) 3, 3, 0)), "3 bought, cap 5, 3 in stock: not sold out");
+            Assert.That(Limits(4), Is.EqualTo(((byte) 3, 3, 0)), "4 bought, cap 5: not sold out");
+            Assert.That(Limits(5), Is.EqualTo(((byte) 3, 3, 3)), "at the cap: sold out for this character");
+        });
+    }
+
     private static readonly string[] HistoryColumns =
         ["Id", "AccountId", "CharacterId", "LimitType", "ProductId", "Count", "ItemUid", "PurchaseTime"];
 
