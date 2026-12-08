@@ -27,8 +27,10 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 [NonParallelizable]
 public class CashInventoryTests {
     private const byte ModeBuy = 2;
+    private const byte ModeGift = 3;
     private const byte ModeRefund = 4;
     private const byte ModeInventory = 5;
+    private const byte ModeAcceptGift = 6;
     private const byte ModePickup = 7;
 
     private TestGameSession test = null!;
@@ -89,6 +91,18 @@ public class CashInventoryTests {
         writer.WriteInt(subId);
         writer.WriteInt(count);
         writer.WriteByte(flag);
+    });
+
+    private void Gift(int productId, int quantity, string receiver, string message) => Send(session, ModeGift, writer => {
+        writer.WriteInt(productId);
+        writer.WriteInt(quantity);
+        writer.WriteUnicodeString(receiver);
+        writer.WriteUnicodeString(message);
+    });
+
+    private void AcceptGift(GameSession target, int serial, int subId) => Send(target, ModeAcceptGift, writer => {
+        writer.WriteInt(serial);
+        writer.WriteInt(subId);
     });
 
     private static void FillBag(GameSession target, int itemId) {
@@ -641,6 +655,73 @@ public class CashInventoryTests {
         });
         RequestInventory(session, 1);
         Assert.That(ReadInventoryPacket(CashPackets(test).Single()).Rows, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Gift_EntersReceiverInventory_AcceptSetsFlag_RefundRefusedCode8_PickupDelivers() {
+        var receiver = new TestGameSession(test.Options);
+        foreach (int itemId in CashTestCatalog.Products.Select(product => product.ItemId).Distinct()) {
+            receiver.Register(TestGameSession.Metadata(itemId, slotMax: 10));
+        }
+        receiver.Start();
+        receiver.TakeSent();
+
+        CashProduct product = CashTestCatalog.Find(19)!;
+        Gift(product.Id, 1, receiver.Session.PlayerName, "enjoy");
+        Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Convert.ToHexString(CashPacket.GiftResult(1, receiver.Session.PlayerName).ToArray()),
+            Convert.ToHexString(CashPacket.Balance(500_000 - product.SalePrice).ToArray()),
+        }));
+
+        RequestInventory(receiver.Session, 1);
+        List<byte[]> recvInv = CashPackets(receiver);
+        Assert.That(recvInv, Has.Count.EqualTo(1));
+        List<WireInventoryRow> rows = ReadInventoryPacket(recvInv[0]).Rows;
+        Assert.That(rows, Has.Count.EqualTo(1));
+        WireInventoryRow giftRow = rows[0];
+        Assert.Multiple(() => {
+            Assert.That(giftRow.ProductId, Is.EqualTo(product.Id));
+            Assert.That(giftRow.Flags, Is.EqualTo(0));
+            Assert.That(giftRow.SenderName, Is.EqualTo(session.PlayerName));
+            Assert.That(giftRow.GiftMessage, Is.EqualTo("enjoy"));
+        });
+
+        // Refunding a gift returns code 8 (refund_gift).
+        Refund(receiver.Session, giftRow.Serial, giftRow.SubId, 1);
+        Assert.That(CashPackets(receiver).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(8).ToArray()) }));
+
+        // AcceptGift (mode 6) sends no reply and flips Flags to 1 on subsequent inventory requests.
+        AcceptGift(receiver.Session, giftRow.Serial, giftRow.SubId);
+        Assert.That(CashPackets(receiver), Is.Empty);
+
+        RequestInventory(receiver.Session, 1);
+        WireInventoryRow accepted = ReadInventoryPacket(CashPackets(receiver).Single()).Rows.Single();
+        Assert.That(accepted.Flags, Is.EqualTo(1));
+
+        // Pickup delivers the gifted item to receiver's bag and removes it from cash inventory.
+        Pickup(receiver.Session, giftRow.Serial, giftRow.SubId, 1, 0);
+        List<byte[]> picked = CashPackets(receiver);
+        Assert.Multiple(() => {
+            Assert.That(picked, Has.Count.EqualTo(2));
+            Assert.That(ReadInventoryPacket(picked[1]).Rows, Is.Empty);
+            Assert.That(BagCount(receiver.Session, product.ItemId), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void Gift_MessageOverCapRefused() {
+        var receiver = new TestGameSession(test.Options);
+        receiver.Start();
+        receiver.TakeSent();
+
+        Gift(1, 1, receiver.Session.PlayerName, new string('x', CashHandler.MaxGiftMessageLength + 1));
+
+        Assert.Multiple(() => {
+            Assert.That(CashPackets(test).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(CashPacket.GiftResult(0, receiver.Session.PlayerName).ToArray()) }));
+            Assert.That(session.Currency.Meret, Is.EqualTo(500_000));
+        });
     }
 
     private sealed class SqlRecorder : DbCommandInterceptor {

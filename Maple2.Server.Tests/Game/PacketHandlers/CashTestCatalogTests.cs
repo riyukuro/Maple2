@@ -484,9 +484,9 @@ public class CashTestCatalogTests {
     // ---- gift ----
 
     [Test]
-    public void On_Gift_TakesTheMeretsAndMailsTheItem() {
+    public void On_Gift_TakesTheMeretsAndStoresInReceiverCashInventory() {
         Target.CashTestCatalog = true;
-        long friendId = MakeFriend();
+        MakeFriend();
         CashProduct product = CashTestCatalog.Find(3)!;
 
         Gift(product.Id, 2, "FRIEND");
@@ -495,12 +495,9 @@ public class CashTestCatalogTests {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(1, Friend)), Hex(CashPacket.Balance(100_000 - 2 * product.SalePrice)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 2L * product.SalePrice));
             Assert.That(StoredMeret(), Is.EqualTo(100_000 - 2L * product.SalePrice));
-            Assert.That(FriendMail(friendId), Is.EqualTo(1));
-            Assert.That(test.World.MailNotifications.Select(notice => notice.CharacterId), Is.EqualTo(new[] { friendId }));
+            Assert.That(StoredCashInventoryQuantity(product.Id, OtherAccount), Is.EqualTo(2));
             Assert.That(BagCount(product.ItemId), Is.Zero);
         });
-        using GameStorage.Request db = test.Storage.Context();
-        Assert.That(db.GetAllMail(friendId).Single().Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (product.ItemId, 2) }));
     }
 
     private void AssertRefusedGift(ByteWriter expected, long friendId = 0) {
@@ -508,8 +505,8 @@ public class CashTestCatalogTests {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(expected) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
-            Assert.That(friendId == 0 || FriendMail(friendId) == 0);
-            Assert.That(test.World.MailNotifications, Is.Empty);
+            Assert.That(friendId == 0 || StoredCashInventoryRows(OtherAccount) == 0);
+            Assert.That(StoredCashInventoryRows(), Is.Zero);
         });
     }
 
@@ -615,7 +612,7 @@ public class CashTestCatalogTests {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(PurchaseUnknown, Friend)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
-            Assert.That(FriendMail(friendId), Is.Zero);
+            Assert.That(StoredCashInventoryRows(OtherAccount), Is.Zero);
             Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
         });
     }

@@ -19,8 +19,10 @@ namespace Maple2.Server.Game.PacketHandlers;
 // test catalog (Target.CashTestCatalog, off by default) the server has no cash products, so the window lists none and
 // the other requests (2 buy, 3 gift, 4, 6 and 7 for a bought product), which need a listed product, are read as far as
 // their mode and logged. With it on, the window lists the CashTestCatalog products and shows the merets as its
-// balance; a buy (2) takes the merets, records a row in the account's cash inventory (cash-inventory) and pushes
-// page 1 of the inventory packet (5).
+// balance; a buy (2) takes the merets, records a row in the buyer's cash inventory (cash-inventory) and pushes page 1
+// of the inventory packet (5); a gift (3) takes them and records a row in the receiver's cash inventory; refund (4)
+// refunds an un-picked-up refundable non-gift purchase within 7 days; accept gift (6) marks a received gift
+// acknowledged with no reply; and pickup (7) moves a row from cash inventory into the character's bag.
 public class CashHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.Cash;
 
@@ -28,6 +30,7 @@ public class CashHandler : FieldPacketHandler {
     public const int InventoryPageSize = 30;
     // 7-day refund window (s_cashshop_refund: items kept in cash storage can be refunded within 7 days of purchase).
     public const long RefundWindowSeconds = 7L * 24 * 60 * 60;
+    public const int MaxGiftMessageLength = 512;
 
     internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
 
@@ -119,6 +122,7 @@ public class CashHandler : FieldPacketHandler {
                 HandlePickup(session, packet.ReadInt(), packet.ReadInt(), packet.ReadInt(), packet.ReadByte());
                 return;
             case Command.AcceptGift when Target.CashTestCatalog:
+                HandleAcceptGift(session, packet.ReadInt(), packet.ReadInt());
                 return;
             default:
                 Logger.Debug("Cash {Command} from {CharacterId}: no cash products", (byte) command, session.CharacterId);
@@ -390,13 +394,11 @@ public class CashHandler : FieldPacketHandler {
             Fail(GiftErrorNotGiftable);
             return;
         }
-        // The message goes into the receiver's mail, whose content cap bounds it.
-        if (message.Length > MailRules.MaxContentLength) {
+        if (message.Length > MaxGiftMessageLength) {
             Fail(ErrorUnknown);
             return;
         }
-        Item? item = CreateItem(session, product, quantity);
-        if (item == null) {
+        if (CreateItem(session, product, quantity) == null) {
             Fail(ErrorUnknown);
             return;
         }
@@ -425,28 +427,44 @@ public class CashHandler : FieldPacketHandler {
             Fail(ErrorLackMeret);
             return;
         }
-        long receiverId = receiver.Value.CharacterId;
-        Mail? mail = null;
+        long receiverAccountId = receiver.Value.AccountId;
+        long now = UtcNow().ToUnixTimeSeconds();
+        CashInventoryItem? giftRow = null;
         bool stored = session.TrySavePurchase(save => {
-            mail = MeretMarketHandler.WriteGiftMail(save, receiverId, session.PlayerName, message, item);
-            return mail != null;
+            giftRow = save.CreateCashInventoryItem(new CashInventoryItem {
+                AccountId = receiverAccountId,
+                ProductId = product.Id,
+                ItemId = product.ItemId,
+                Rarity = 1,
+                ProductName = product.Name,
+                Price = product.Price,
+                UnitPrice = product.SalePrice,
+                Quantity = quantity,
+                GiftAllowed = product.GiftAllowed,
+                Refundable = product.Refundable,
+                GiftAccepted = false,
+                SenderName = session.PlayerName,
+                GiftMessage = message,
+                PurchaseTime = now,
+            });
+            return giftRow != null;
         }, undo: () => {
             session.Currency.ReturnMeret(price);
             CashTestCatalog.Release(product, quantity);
         });
-        if (!stored || mail == null) {
-            Logger.Error("Cash gift of {ProductId} to {CharacterId} not stored, nothing given or charged", product.Id, receiverId);
+        if (!stored || giftRow == null) {
+            Logger.Error("Cash gift of {ProductId} to AccountId={AccountId} not stored, nothing given or charged", product.Id, receiverAccountId);
             Fail(ErrorUnknown);
             return;
         }
         session.Currency.NotifyMeretTaken(price);
-        try {
-            session.World.MailNotification(new MailNotificationRequest {
-                CharacterId = receiverId,
-                MailId = mail.Id,
-            });
-        } catch { /* ignored: the mail is there at the next mailbox load */ }
         session.Send(CashPacket.GiftResult(1, receiver.Value.Name));
-        session.Send(CashPacket.Balance((int) Math.Min(session.Currency.Meret, int.MaxValue)));
+        session.Send(CashPacket.Balance(ClampedMeret(session)));
+    }
+
+    // Mode 6 (SendCashMode6, cashinventorybag.cpp:408): marks a received gift acknowledged (m_nB8 = 1) with no reply.
+    private static void HandleAcceptGift(GameSession session, int serial, int subId) {
+        using GameStorage.Request db = session.GameStorage.Context();
+        db.AcceptCashGift(session.AccountId, serial, subId);
     }
 }
