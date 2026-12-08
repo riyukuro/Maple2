@@ -746,7 +746,7 @@ public class ConfigManager {
     }
 
     public void LoadRevival() {
-        if (session.Player.Field.FieldTick > DeathPenaltyEndTick) {
+        if (RevivalRules.PenaltyLapsed(session.Player.Field.FieldTick, DeathPenaltyEndTick, DeathCount)) {
             DeathPenaltyEndTick = 0;
             DeathCount = 0;
         }
@@ -780,6 +780,23 @@ public class ConfigManager {
         }
 
         // Send update to client
+        session.Send(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount));
+    }
+
+    /// <summary>
+    /// Sends RevivalConfirm for a revive. The original server sends it at every revive: on a field with the death penalty it carries
+    /// the new penalty, elsewhere (and below the penalty level) the penalty as it stands, 0 and 0 when there is none.
+    /// </summary>
+    /// <param name="penaltyEndTick">The new penalty end on a field with the death penalty, else 0</param>
+    public void ConfirmRevival(long penaltyEndTick) {
+        if (penaltyEndTick != 0 && session.Player.Value.Character.Level >= Constants.UserRevivalPaneltyMinLevel) {
+            UpdateDeathPenalty(penaltyEndTick);
+            return;
+        }
+        if (RevivalRules.PenaltyLapsed(session.Field?.FieldTick ?? 0, DeathPenaltyEndTick, DeathCount)) {
+            DeathPenaltyEndTick = 0;
+            DeathCount = 0;
+        }
         session.Send(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount));
     }
 

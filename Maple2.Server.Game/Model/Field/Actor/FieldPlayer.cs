@@ -820,6 +820,11 @@ public class FieldPlayer : Actor<Player> {
         reviveInField = false;
 
         IsDead = false;
+        // The original server's order: RevivalCount (a paid revive), RevivalConfirm (every revive), the stats, Revival, then Tombstone.
+        if (instant) {
+            Session.Send(RevivalPacket.RevivalCount(Session.Config.InstantReviveCount));
+        }
+        Session.Config.ConfirmRevival(Field.Metadata.Property.DeathPenalty ? Field.FieldTick + Constants.UserRevivalPaneltyTick : 0);
         // OnDeath took every buff without keepOnDeath, the lasting ones too: passive skills, gear and set
         // effects, character abilities, prestige, lapenshards, premium club, guild and insignia. A field entry
         // gives them again; a revive must too, or the player keeps the lower stats (a character ability's +31 HP)
@@ -830,22 +835,16 @@ public class FieldPlayer : Actor<Player> {
         Field.PvpZone?.Revived(this);
         RecoverHp((int) Stats.Values[BasicAttribute.Health].Total);
 
-        // Apply death penalty if field requires it
-        if (Field.Metadata.Property.DeathPenalty) {
-            Session.Config.UpdateDeathPenalty(Field.FieldTick + Constants.UserRevivalPaneltyTick);
-        }
-
-        // Update revival condition
-        Session.ConditionUpdate(ConditionType.revival);
-
-        // Mark tombstone as cleared
-        Tombstone.Clear();
-
         // Handle revival return to different map
         // When the return field cannot be entered (a GM-only or missing map, a field that failed to load), the player
         // has the move error and comes back here: before, the revive stopped with the player alive on the server and
         // no revive packet, the client still showing the death.
+        bool conditionUpdated = false;
         if (!instant && !inField && Field.Metadata.Property.RevivalReturnId != 0 && Field.Metadata.Property.RevivalReturnId != Field.Metadata.Id) {
+            // The tombstone goes away on the field the player leaves.
+            Session.ConditionUpdate(ConditionType.revival);
+            conditionUpdated = true;
+            Tombstone.Clear();
             bool prepared = Session.PrepareField(Field.Metadata.Property.RevivalReturnId);
             Session.SendFieldEnter(prepared);
             if (RevivalRules.LeftForTheReturnField(prepared, Session.FieldChangeMigrated)) {
@@ -857,10 +856,8 @@ public class FieldPlayer : Actor<Player> {
 
         // Send revival packets
         Session.Send(StatsPacket.Init(this));
-        if (instant) {
-            Session.Send(RevivalPacket.RevivalCount(Session.Config.InstantReviveCount));
-        }
         Field.Broadcast(RevivalPacket.Revive(ObjectId));
+        Tombstone.Clear();
         invincibleUntil = Field.FieldTick + Session.ServerTableMetadata.ConstantsTable.UserRevivalInvincibleTick;
         // A participant of a running PvP zone comes back with the PvP revive buff and the PvP invincible time (the
         // server constants ModePvPReviveBuff and ModePvPInvincibleTime; chosen here: level 1, and the longer of the two
@@ -893,6 +890,9 @@ public class FieldPlayer : Actor<Player> {
             }
         }
 
+        if (!conditionUpdated) {
+            Session.ConditionUpdate(ConditionType.revival);
+        }
         Buffs.UpdateEnabled();
         CheckRegen();
         return true;

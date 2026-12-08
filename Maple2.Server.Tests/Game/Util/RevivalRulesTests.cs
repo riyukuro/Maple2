@@ -275,4 +275,12 @@ public class RevivalRulesTests {
     public void ATombBreakRevivesInPlaceUnlessTheMapClosesIt(bool noRevivalHere, bool inPlace) {
         Assert.That(RevivalRules.TombBreakRevivesInPlace(noRevivalHere), Is.EqualTo(inPlace));
     }
+
+    [TestCase(100, 200, 1, false)]
+    [TestCase(300, 200, 1, true)]
+    [TestCase(100, 200, 0, true)]
+    [TestCase(0, 0, 0, true)]
+    public void PenaltyLapsed(long fieldTick, long endTick, int count, bool lapsed) {
+        Assert.That(RevivalRules.PenaltyLapsed(fieldTick, endTick, count), Is.EqualTo(lapsed));
+    }
 }

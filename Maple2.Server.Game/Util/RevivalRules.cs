@@ -173,6 +173,10 @@ public static class RevivalRules {
     // no count then; a revive the event paid for leaves the day's own ones for after it).
     public static bool CountsTowardDailyMax(bool homeField, bool mesoEvent = false) => !homeField && !mesoEvent;
 
+    // The death penalty is over once its end tick has passed, and a count of 0 has no end tick: the original server shows a count of
+    // 0 with end tick 0 at login and at a revive.
+    public static bool PenaltyLapsed(long fieldTick, long endTick, int count) => count <= 0 || fieldTick > endTick;
+
     // A running MesoRevival event for everyone (a PC-bang-only one applies to no player of this server).
     public static bool MesoEventOn(IEnumerable<GameEvent> events) =>
         events.Any(gameEvent => gameEvent.Metadata.Data is MesoRevival { PcBangOnly: false });

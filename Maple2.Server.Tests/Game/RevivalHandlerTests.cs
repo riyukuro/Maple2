@@ -252,4 +252,65 @@ public class RevivalHandlerTests {
         Assert.That(session.Currency.Meret, Is.EqualTo(price - 1));
         Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Contain(SendOp.Notice));
     }
+
+    // A tombstone with hits left, so its clear at the revive sends the Tombstone packet (the test tables have no hit
+    // count constants).
+    private void DieWithHitsLeft() {
+        Die();
+        typeof(Tombstone).GetField("hitsRemaining", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Player.Tombstone, (byte) 1);
+    }
+
+    // The original server's revive order: RevivalCount (a paid revive), RevivalConfirm, the stats, Revival, then Tombstone.
+    private static void AssertOriginalOrder(List<SendOp> ops, bool paid) {
+        int confirm = ops.IndexOf(SendOp.RevivalConfirm);
+        int stat = ops.IndexOf(SendOp.Stat);
+        int revival = ops.IndexOf(SendOp.Revival);
+        int tombstone = ops.IndexOf(SendOp.Tombstone);
+        Assert.That(confirm, Is.GreaterThanOrEqualTo(0), "RevivalConfirm");
+        Assert.That(stat, Is.GreaterThan(confirm), "Stat after RevivalConfirm");
+        Assert.That(revival, Is.GreaterThan(stat), "Revival after Stat");
+        Assert.That(tombstone, Is.GreaterThan(revival), "Tombstone after Revival");
+        if (paid) {
+            int count = ops.IndexOf(SendOp.RevivalCount);
+            Assert.That(count, Is.GreaterThanOrEqualTo(0).And.LessThan(confirm), "RevivalCount before RevivalConfirm");
+        } else {
+            Assert.That(ops, Does.Not.Contain(SendOp.RevivalCount));
+        }
+    }
+
+    [Test]
+    public void SafeRevive_SendsTheOriginalOrderOnAFieldWithoutPenalty() {
+        Assert.That(session.Field!.Metadata.Property.DeathPenalty, Is.False);
+        DieWithHitsLeft();
+        Send(0);
+
+        var sent = test.TakeSent();
+        AssertOriginalOrder(sent.Select(TestGameSession.Op).ToList(), paid: false);
+        byte[] confirm = sent.First(packet => TestGameSession.Op(packet) == SendOp.RevivalConfirm);
+        Assert.That(BitConverter.ToInt32(confirm, 6), Is.EqualTo(0), "end tick");
+        Assert.That(BitConverter.ToInt32(confirm, 10), Is.EqualTo(0), "count");
+    }
+
+    [Test]
+    public void MesoRevive_SendsTheOriginalOrder() {
+        session.Currency.ChangeMeso(MesoPrice(Level, 0));
+        DieWithHitsLeft();
+        Send(2, 0);
+
+        Assert.That(session.Player.IsDead, Is.False);
+        AssertOriginalOrder(test.TakeSent().Select(TestGameSession.Op).ToList(), paid: true);
+    }
+
+    [Test]
+    public void Login_ZeroDeathCountSendsNoEndTick() {
+        session.Player.Value.Character.DeathCount = 0;
+        session.Player.Value.Character.DeathTick = session.Field!.FieldTick + 60000;
+        test.TakeSent();
+
+        session.Config.LoadRevival();
+
+        byte[] confirm = test.TakeSent().First(packet => TestGameSession.Op(packet) == SendOp.RevivalConfirm);
+        Assert.That(BitConverter.ToInt32(confirm, 6), Is.EqualTo(0), "end tick");
+        Assert.That(BitConverter.ToInt32(confirm, 10), Is.EqualTo(0), "count");
+    }
 }
