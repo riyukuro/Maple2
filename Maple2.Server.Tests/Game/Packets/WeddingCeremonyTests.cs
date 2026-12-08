@@ -174,6 +174,17 @@ public class WeddingCeremonyTests {
         Assert.That(WeddingCeremony.ScriptCondition(ceremony, Groom, "weddingComplete", false, null, true), Is.False);
     }
 
+    [Test]
+    public void ScriptCondition_BrokenHallState() {
+        WeddingCeremony ceremony = Make();
+        Assert.That(WeddingCeremony.ScriptCondition(ceremony, Groom, "weddingBroken", true, null, true), Is.False);
+        Assert.That(WeddingCeremony.ScriptCondition(ceremony, Groom, "weddingBroken", false, null, true), Is.True);
+        Assert.That(WeddingCeremony.ScriptCondition(null, Groom, "weddingBroken", true, null, true), Is.False, "no ceremony");
+        Assert.That(ceremony.TryBreak(out _), Is.True);
+        Assert.That(WeddingCeremony.ScriptCondition(ceremony, Groom, "weddingBroken", true, null, true), Is.True);
+        Assert.That(WeddingCeremony.ScriptCondition(ceremony, Groom, "weddingBroken", false, null, true), Is.False);
+    }
+
     private static Marriage MakeMarriage() {
         return new Marriage {
             Id = 9,

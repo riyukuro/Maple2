@@ -233,6 +233,10 @@ public sealed class WeddingCeremony {
             return false;
         }
 
+        if (hallState == StateBroken && (ceremony?.Broken ?? false) != hallStateValue) {
+            return false;
+        }
+
         if (entryType == EntryGroomBride && (ceremony?.IsCouple(characterId) ?? false) != entryTypeValue) {
             return false;
         }
