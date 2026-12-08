@@ -185,6 +185,37 @@ public class CachedMemberSweepTests {
         Assert.That(notified, Is.EqualTo(UpdateField.GearScore));
     }
 
+    // On a cold cache miss where GetOrFetch already saw one field (Level) from World while another (GearScore)
+    // differs, ReceiveUpdate must still notify all PresentFields on the request so listeners never miss Level.
+    [Test]
+    public void PlayerInfoStorage_ColdCacheMultiFieldPartialDiff_NotifiesAllPresentFields() {
+        var test = new TestGameSession();
+        long charId = 5002;
+        test.World.AddPlayer(4002, charId, "ColdMulti");
+        test.World.Players[charId].Level = 50;
+        test.World.Players[charId].GearScore = 1000;
+
+        using var storage = new PlayerInfoStorage(test.World);
+        UpdateField? notified = null;
+        storage.Listen(charId, new PlayerInfoListener(UpdateField.All, (type, _) => {
+            notified = type;
+            return false;
+        }));
+
+        bool result = storage.ReceiveUpdate(new PlayerUpdateRequest {
+            AccountId = 4002,
+            CharacterId = charId,
+            Level = 50,
+            GearScore = 2000,
+        });
+
+        Assert.That(result, Is.True);
+        Assert.That(storage.GetOrFetch(charId, out PlayerInfo? cached), Is.True);
+        Assert.That(cached!.Level, Is.EqualTo(50));
+        Assert.That(cached.GearScore, Is.EqualTo(2000));
+        Assert.That(notified, Is.EqualTo(UpdateField.Level | UpdateField.GearScore));
+    }
+
     // Activating VIP (ConfigManager.UpdatePremiumTime) updates World and channel PlayerInfo.PremiumTime immediately
     // so BlackMarket fee checks and VIP dungeon limits never see stale 0.
     [Test]

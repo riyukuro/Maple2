@@ -204,10 +204,11 @@ public class PlayerInfoStorage : IDisposable {
             return false; // Character does not exist
         }
 
-        // GetOrFetch already read the latest snapshot from World; apply any delta under lock and notify only
-        // the fields actually carried by the request (avoiding UpdateField.All wiping ClubIds on partial updates).
-        PlayerInfoUpdateEvent? fetchedEvent = info.ApplyChanged(request);
-        UpdateField notifyType = fetchedEvent?.Type ?? PlayerInfoUpdateEvent.PresentFields(request);
+        // GetOrFetch already read the latest snapshot from World; apply any delta under lock and notify every
+        // field carried by the request so listeners never miss fields World already had (while avoiding UpdateField.All
+        // wiping ClubIds on partial updates).
+        info.ApplyChanged(request);
+        UpdateField notifyType = PlayerInfoUpdateEvent.PresentFields(request);
         return notifyType != UpdateField.None && Notify(info, notifyType);
     }
 
