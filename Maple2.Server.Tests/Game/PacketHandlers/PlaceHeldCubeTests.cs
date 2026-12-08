@@ -23,6 +23,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // and places and takes nothing. The item ids are made up.
 public class PlaceHeldCubeTests {
     private const int Cube = 50200911, OtherCube = 50200912, House = 50200913, TemplateCube = 50200914, TrophyCube = 50200915, CategoryCube = 50200916;
+    private const int NotForSaleCube = 50400018; // KR/NA shop_ugcall.xml: ugcHousingBuy="0" (fitting doll)
     private const int QuestCube = 50400341; // the install_item code of KR 80000631
     private const int RedCushion = 50200108; // the install_item code of KR 90000661
     private const int Trophy = 23100098; // made up
@@ -46,6 +47,7 @@ public class PlaceHeldCubeTests {
             [QuestCube] = new(QuestCube, true, FurnishingCurrencyType.Meso, 1000),
             [RedCushion] = new(RedCushion, true, FurnishingCurrencyType.Meso, 1000),
             [CategoryCube] = new(CategoryCube, true, FurnishingCurrencyType.Meso, 1000),
+            [NotForSaleCube] = new(NotForSaleCube, false, FurnishingCurrencyType.Meso, 0),
         }));
         // No construct row: a place gives no decorating exp unless a test sets one (ConstructExpTests below).
         test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
@@ -54,7 +56,8 @@ public class PlaceHeldCubeTests {
         test.Register(Furnishing(Cube), Furnishing(OtherCube), house with { Property = house.Property with { Type = 6, SubType = 4 } },
             Furnishing(TemplateCube) with { Mesh = "ugc_mesh" }, Furnishing(QuestCube), Furnishing(RedCushion),
             Furnishing(TrophyCube) with { Housing = new ItemMetadataHousing(Trophy, 1, 0, HousingCategory.None, false) },
-            Furnishing(CategoryCube) with { Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false) { CategoryIndex = 3 } });
+            Furnishing(CategoryCube) with { Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false) { CategoryIndex = 3 } },
+            Furnishing(NotForSaleCube));
         test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.home_goto, [1, 2]));
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
@@ -893,6 +896,58 @@ public class PlaceHeldCubeTests {
             Assert.That(session.Item.Furnishing.GetItem(TemplateCube, "ugc/b.png")?.Uid, Is.EqualTo(b));
             Assert.That(session.Item.Furnishing.GetItem(TemplateCube, "ugc/a.png")?.Uid, Is.EqualTo(a));
             Assert.That(session.Item.Furnishing.GetItem(TemplateCube, "ugc/c.png"), Is.Null);
+        });
+    }
+
+    // A cube whose furnishing shop row has ugcHousingBuy="0" (e.g. 50400018) cannot be bought on place;
+    // when not held in furnishing storage, the server answers ResponseCube 0x0A/0x0F with s_ugcmap_not_for_sale (0x2e)
+    // so the client clears its pending placement and shows the notice (CSceneStateGame::OnResponseCube,
+    // CubeMapInformationService::GetMessageText).
+    [Test]
+    public void ANotForSaleCube_NotInStorage_IsRefusedWithNotForSale() {
+        (GameSession session, Plot plot) = StartInHome();
+
+        Place(session, NotForSaleCube, NotForSaleCube);
+
+        byte[] refusal = CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_not_for_sale, session.Player.ObjectId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(refusal) }));
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void AReplaceWithANotForSaleCube_NotInStorage_IsRefusedWithNotForSale() {
+        (GameSession session, Plot plot) = StartInHome();
+        Place(session, Cube, Cube);
+        Assert.That(plot.Cubes.Count, Is.EqualTo(1));
+        test.TakeSent();
+
+        Replace(session, NotForSaleCube, NotForSaleCube);
+
+        byte[] refusal = CubePacket.EditError(CubePacket.Edit.Replace, UgcMapError.s_ugcmap_not_for_sale, session.Player.ObjectId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(refusal) }));
+            Assert.That(plot.Cubes.Values.Single().ItemId, Is.EqualTo(Cube));
+            Assert.That(session.Currency.Meso, Is.EqualTo(4000));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void ANotForSaleCube_InStorage_IsPlaced() {
+        (GameSession session, Plot plot) = StartInHome();
+        long uid = session.Item.Furnishing.AddCube(NotForSaleCube);
+        test.TakeSent();
+
+        Place(session, NotForSaleCube, NotForSaleCube, uid: uid);
+
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes.Values.Single().ItemId, Is.EqualTo(NotForSaleCube));
+            Assert.That(session.Item.Furnishing.GetCube(uid)?.Amount, Is.EqualTo(0));
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000));
         });
     }
 }

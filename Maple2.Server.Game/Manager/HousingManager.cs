@@ -979,6 +979,7 @@ public class HousingManager {
                     return false;
                 }
                 if (!shopEntry.Buyable) {
+                    Refuse(UgcMapError.s_ugcmap_not_for_sale);
                     return false;
                 }
                 UgcMapError payError = session.Item.Furnishing.CanPay(shopEntry);
