@@ -33,6 +33,7 @@ public class CashTestCatalogTests {
     private const byte GiftCommand = 3;
     private const int PurchaseUnknown = 0;     // 0xa7c purchase_unknown / 0xa9b gift_unknown
     private const int SoldOut = 3;             // 0xa7d purchase_total_sale_count_over
+    private const int BuyLimitOver = 4;        // 0xa7e purchase_sale_count_over / 0xa9c gift_sale_count_over
     private const int LackBalance = 0x2f08;    // 0xa88 purchase_lack_balance
     private const int NotGiftable = 0x1a;      // 0xa80 purchase_invalid_gift_product
     private const int InvalidGiftName = 0x67;  // 0xa6d invalid_gift_name
@@ -229,7 +230,11 @@ public class CashTestCatalogTests {
         Send(0);
         Send(1);
 
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.Products(CashTestCatalog.Products)), Hex(CashPacket.Balance(100_000)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] {
+            Hex(CashPacket.BuyLimitHistory([])),
+            Hex(CashPacket.Products(CashTestCatalog.Products)),
+            Hex(CashPacket.Balance(100_000)),
+        }));
     }
 
     [Test]
@@ -291,18 +296,31 @@ public class CashTestCatalogTests {
         CashProduct product = CashTestCatalog.Find(90000002)!;
 
         Buy(product.Id, 2);
-        Assert.That(Sent(), Has.Count.EqualTo(3));
+        Assert.That(Sent(), Has.Count.EqualTo(4), "limited buy sends BuyResult, Balance, Inventory, and 0xCA BuyLimitUpdate");
         Buy(product.Id, 2);
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(BuyLimitOver)) }));
         Buy(product.Id, 1);
-        Assert.That(Sent(), Has.Count.EqualTo(3));
+        Assert.That(Sent(), Has.Count.EqualTo(4));
         Buy(product.Id, 1);
 
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(BuyLimitOver)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 3L * product.SalePrice));
             Assert.That(StoredCashInventoryQuantity(product.Id), Is.EqualTo(3));
         });
+
+        // Another character whose personal count is still 0 hits the global stock limit (code 3, sold out).
+        var other = new TestGameSession();
+        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
+        other.Start();
+        other.Session.Currency.Meret = 100_000;
+        other.TakeSent();
+        handler.Handle(other.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteInt(product.Id);
+            writer.WriteInt(1);
+        }));
+        Assert.That(Cash(other.TakeSent()).Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
     }
 
     // Two sessions buy the last piece of a limited product at the same moment: exactly one gets it and pays, the stock is

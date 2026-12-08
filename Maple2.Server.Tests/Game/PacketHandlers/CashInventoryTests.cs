@@ -318,14 +318,14 @@ public class CashInventoryTests {
         CashProduct limited = CashTestCatalog.Find(90000002)!;
         Buy(limited.Id);
         List<byte[]> buySent = CashPackets(test);
-        Assert.That(buySent, Has.Count.EqualTo(3));
+        Assert.That(buySent, Has.Count.EqualTo(4), "limited buy emits BuyResult, Balance, Inventory, and 0xCA BuyLimitUpdate");
         WireInventoryRow row = ReadInventoryPacket(buySent[2]).Rows.Single();
         Assert.That(CashTestCatalog.Remaining(limited), Is.EqualTo(2));
 
         Refund(session, row.Serial, row.SubId, 1);
 
         List<byte[]> sent = CashPackets(test);
-        Assert.That(sent, Has.Count.EqualTo(3));
+        Assert.That(sent, Has.Count.EqualTo(4), "limited refund emits RefundResult, Balance, Inventory, and refreshed 0xC9 BuyLimitHistory");
         var r = new ByteReader(sent[0], 0);
         r.ReadShort();
         Assert.Multiple(() => {
@@ -339,6 +339,7 @@ public class CashInventoryTests {
             (_, int page, List<WireInventoryRow> afterRefund) = ReadInventoryPacket(sent[2]);
             Assert.That(page, Is.EqualTo(1));
             Assert.That(afterRefund, Is.Empty);
+            Assert.That(sent[3], Is.EqualTo(CashPacket.BuyLimitHistory([]).ToArray()));
             Assert.That(session.Currency.Meret, Is.EqualTo(500_000));
             Assert.That(StoredMeret(), Is.EqualTo(500_000));
             Assert.That(CashTestCatalog.Remaining(limited), Is.EqualTo(3));

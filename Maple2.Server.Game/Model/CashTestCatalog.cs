@@ -7,10 +7,26 @@ using Maple2.Server.Core.Constants;
 namespace Maple2.Server.Game.Model;
 
 // A cash shop product as the cash shop window reads it (CCashSaleProduct / CCashProductData, client/commonfiles/cashproductdata.cpp).
-// Prices are merets. Stock only matters for LimitType 3.
+// Prices are merets. Global stock uses LimitType 3; per-account (1) and per-character (2) purchase caps use
+// BuyLimitType / BuyLimitMax / BuyLimitResetType (or LimitType 1/2 with LimitTotal) and persist in cash-buy-limit-history.
 public sealed record CashProduct(
     int Id, int ItemId, string Name, int Price, int SalePrice, byte SaleTag, int Slot, int Page, bool GiftAllowed, bool Refundable,
-    long Start, long End, byte LimitType, int LimitTotal, int LimitSold = 0, long ListTime = 1430406000);
+    long Start, long End, byte LimitType, int LimitTotal, int LimitSold = 0, long ListTime = 1430406000,
+    CashBuyLimitType BuyLimitType = CashBuyLimitType.None, int BuyLimitMax = 0, ResetType BuyLimitResetType = ResetType.Default) {
+    public CashBuyLimitType EffectiveBuyLimitType => BuyLimitType != CashBuyLimitType.None
+        ? BuyLimitType
+        : LimitType is (byte) CashBuyLimitType.Account or (byte) CashBuyLimitType.Character
+            ? (CashBuyLimitType) LimitType
+            : CashBuyLimitType.None;
+
+    public int EffectiveBuyLimitMax => BuyLimitType != CashBuyLimitType.None
+        ? BuyLimitMax
+        : LimitType is (byte) CashBuyLimitType.Account or (byte) CashBuyLimitType.Character
+            ? LimitTotal
+            : 0;
+
+    public bool HasBuyLimit => EffectiveBuyLimitType != CashBuyLimitType.None && EffectiveBuyLimitMax > 0;
+}
 
 // A test cash shop catalog for test servers, off by default (Target.CashTestCatalog, the CASH_TEST_CATALOG setting).
 // Every item is a real item of the KMS item data; each product has an id the client keys it by.
@@ -48,7 +64,8 @@ public static class CashTestCatalog {
         new(30000015, 20300006, "Name Change Voucher", 9900, 9900, 0, 12, 2, true, true, 1577804399, Forever, 0, 0),
         new(30000013, 20302746, "Guild Name Change Voucher", 12900, 12900, 0, 18, 3, true, true, 1564012800, Forever, 0, 0, ListTime: 1564012800),
         new(90000001, 20300052, "1-slot Character Card", 7900, 5900, 1, 19, 3, true, true, Open, Forever, 0, 0),
-        new(90000002, 20300006, "Name Change Voucher", 9900, 9900, 0, 20, 3, true, true, Open, Forever, 3, 3),
+        new(90000002, 20300006, "Name Change Voucher", 9900, 9900, 0, 20, 3, true, true, Open, Forever, 3, 3,
+            BuyLimitType: CashBuyLimitType.Character, BuyLimitMax: 3, BuyLimitResetType: ResetType.Default),
         new(90000003, 20300007, "Gender Change Voucher", 14900, 14900, 0, 21, 3, true, true, Open, Forever, 3, 1, 1),
         new(90000004, 20300052, "1-slot Character Card", 7900, 7900, 0, 22, 3, false, false, Open, Forever, 0, 0),
         new(90000005, 20300006, "Name Change Voucher", 9900, 9900, 0, 23, 3, true, true, 4070908800, Forever, 0, 0),

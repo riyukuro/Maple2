@@ -73,6 +73,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<PromotionCount> PromotionCount { get; set; } = null!;
     internal DbSet<StoreMark> StoreMark { get; set; } = null!;
     internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
+    internal DbSet<CashBuyLimitHistory> CashBuyLimitHistory { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
@@ -148,5 +149,6 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<PromotionCount>(Maple2.Database.Model.PromotionCount.Configure);
         modelBuilder.Entity<StoreMark>(Maple2.Database.Model.StoreMark.Configure);
         modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);
+        modelBuilder.Entity<CashBuyLimitHistory>(Maple2.Database.Model.CashBuyLimitHistory.Configure);
     }
 }

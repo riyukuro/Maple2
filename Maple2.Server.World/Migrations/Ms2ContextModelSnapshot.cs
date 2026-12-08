@@ -464,6 +464,42 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("buddy-notice", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.CashBuyLimitHistory", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CharacterId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ItemUid")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("LimitType")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("PurchaseTime")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "ItemUid");
+
+                    b.HasIndex("AccountId", "ProductId");
+
+                    b.ToTable("cash-buy-limit-history", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.CashInventoryItem", b =>
                 {
                     b.Property<int>("Id")
@@ -2583,6 +2619,15 @@ namespace Maple2.Server.World.Migrations
                     b.HasOne("Maple2.Database.Model.Character", null)
                         .WithMany()
                         .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.CashBuyLimitHistory", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -18,6 +18,8 @@ public static class CashPacket {
         PickupResult = 7,
         Error = 8,
         Enabled = 9,
+        BuyLimitHistory = 0xC9,
+        BuyLimitUpdate = 0xCA,
     }
 
     // The products on sale: a count, then one product each. None here.
@@ -31,11 +33,12 @@ public static class CashPacket {
 
     // The test catalog's products (CCashSaleProduct::Read, commonfiles/cashproductdata.cpp:179): a count, then per product
     // its key and its sale price, and the product's data (CCashProductData::Read, :118).
-    public static ByteWriter Products(IReadOnlyList<CashProduct> products) {
+    public static ByteWriter Products(IReadOnlyList<CashProduct> products, IReadOnlyDictionary<int, int>? personalBought = null) {
         var pWriter = Packet.Of(SendOp.Cash);
         pWriter.Write<Command>(Command.Products);
         pWriter.WriteInt(products.Count);
         foreach (CashProduct product in products) {
+            int limitSold = SoldForProduct(product, personalBought);
             pWriter.WriteInt(product.Id);
             pWriter.WriteInt(product.SalePrice);
             WriteProductData(
@@ -56,10 +59,26 @@ public static class CashPacket {
                 product.End,
                 product.LimitType,
                 product.LimitTotal,
-                CashTestCatalog.Sold(product));
+                limitSold);
         }
 
         return pWriter;
+    }
+
+    private static int SoldForProduct(CashProduct product, IReadOnlyDictionary<int, int>? personalBought) {
+        if (product.LimitType == 3) {
+            int globalSold = CashTestCatalog.Sold(product);
+            if (personalBought != null && product.HasBuyLimit && personalBought.TryGetValue(product.Id, out int bought)) {
+                return bought >= product.EffectiveBuyLimitMax
+                    ? Math.Max(globalSold, product.LimitTotal)
+                    : Math.Max(globalSold, bought);
+            }
+            return globalSold;
+        }
+        if (product.LimitType is (byte) CashBuyLimitType.Account or (byte) CashBuyLimitType.Character) {
+            return personalBought?.GetValueOrDefault(product.Id) ?? 0;
+        }
+        return 0;
     }
 
     // CCashProductData::Read (commonfiles/cashproductdata.cpp:118).
@@ -234,6 +253,43 @@ public static class CashPacket {
         var pWriter = Packet.Of(SendOp.Cash);
         pWriter.Write<Command>(Command.Enabled);
         pWriter.WriteBool(enabled);
+
+        return pWriter;
+    }
+
+    // Mode 0xC9: full buy-limit history (CCashMarketMan::FUN_140b06bd0, cashinventorybag.cpp:528-545;
+    // CMarketBuyLimitHistory::Read @0x140268e70, unit_140268b20_marketbuylimithistory.cpp:81-94).
+    public static ByteWriter BuyLimitHistory(IReadOnlyList<CashBuyLimitHistoryEntry> entries) {
+        var pWriter = Packet.Of(SendOp.Cash);
+        pWriter.Write<Command>(Command.BuyLimitHistory);
+        pWriter.WriteInt(entries.Count);
+        foreach (CashBuyLimitHistoryEntry entry in entries) {
+            pWriter.WriteByte(1);
+            pWriter.WriteLong(entry.AccountId);
+            pWriter.WriteLong(entry.CharacterId);
+            pWriter.WriteByte((byte) entry.Type);
+            pWriter.WriteInt(entry.ProductId);
+            pWriter.WriteInt(entry.Count);
+            pWriter.WriteInt(entry.ItemUids.Count);
+            foreach (long uid in entry.ItemUids) {
+                pWriter.WriteLong(uid);
+            }
+        }
+
+        return pWriter;
+    }
+
+    // Mode 0xCA: one buy-limit history row merged into the client's map (CCashMarketMan::OnBuyLimitHistoryUpdate,
+    // cashinventorybag.cpp:547-567; CDBMarketBuyLimitHistory::Read @0x140268a00, unit_140268010_sharedstatemap.cpp:215-223).
+    public static ByteWriter BuyLimitUpdate(CashBuyLimitHistoryRow row) {
+        var pWriter = Packet.Of(SendOp.Cash);
+        pWriter.Write<Command>(Command.BuyLimitUpdate);
+        pWriter.WriteLong(row.AccountId);
+        pWriter.WriteLong(row.CharacterId);
+        pWriter.WriteByte((byte) row.Type);
+        pWriter.WriteInt(row.ProductId);
+        pWriter.WriteInt(row.Count);
+        pWriter.WriteLong(row.ItemUid);
 
         return pWriter;
     }
