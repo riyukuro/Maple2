@@ -624,6 +624,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private const int PurchaseErrorOwnProduct = 0x90; // s_meratmarket_error_result_buy_own_product
     internal const int PurchaseErrorNotSale = 0x6A; // s_meratmarket_error_result_buy_not_sale
     internal const int PurchaseErrorSoldOut = 0x9F; // s_meratmarket_error_result_buy_sold_out_limitedbundle
+    internal const int PurchaseErrorRandomCouponNotExist = 0xA3; // s_meratmarket_error_random_coupon_not_exist
     internal const int PurchaseErrorNotSaleExpired = 0xAC; // s_meratmarket_error_not_sale_expired
     // The bill dialog's pay type for merets (its choice 1 is sent as 3). The client offers a gift only on
     // a design (IsUgcProduct sets bGift) and a design's GetCurrency is merets, so no other pay type is a gift.
@@ -664,7 +665,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         if (entry.ProductType == 8) {
             randomPick = CashTestCatalog.GetRandomSalePick(session.AccountId, entry.Id, now);
             if (randomPick == null) {
-                error = PurchaseErrorNotSaleExpired;
+                error = PurchaseErrorRandomCouponNotExist;
                 return null;
             }
         }
