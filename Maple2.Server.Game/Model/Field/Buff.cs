@@ -392,12 +392,28 @@ public class Buff : IUpdatable, IByteSerializable {
             updated.Add(BasicAttribute.Stamina);
         }
 
-        if (updated.Count > 0) {
+        SendStatUpdates(updated);
+        Field.Broadcast(SkillDamagePacket.Heal(record));
+    }
+
+    // The holder's changed stats. A player's spirit and stamina go to the player alone, as the original server sends
+    // them: the other clients get its health only.
+    private void SendStatUpdates(List<BasicAttribute> updated) {
+        if (updated.Count == 0) {
+            return;
+        }
+        if (Owner is not FieldPlayer player) {
             foreach (ByteWriter packet in StatsPacket.Updates(Owner, updated)) {
                 Field.Broadcast(packet);
             }
+            return;
         }
-        Field.Broadcast(SkillDamagePacket.Heal(record));
+        foreach (ByteWriter packet in StatsPacket.Updates(Owner, updated)) {
+            player.Session.Send(packet);
+        }
+        if (updated.Contains(BasicAttribute.Health)) {
+            Field.Broadcast(StatsPacket.Update(Owner, BasicAttribute.Health), player.Session);
+        }
     }
 
     // The DPS meters' effective heal: the health this heal actually restored, to the caster (given) and the holder
@@ -490,11 +506,7 @@ public class Buff : IUpdatable, IByteSerializable {
             return;
         }
 
-        if (targetUpdated.Count > 0) {
-            foreach (ByteWriter packet in StatsPacket.Updates(Owner, targetUpdated)) {
-                Field.Broadcast(packet);
-            }
-        }
+        SendStatUpdates(targetUpdated);
         Field.Broadcast(SkillDamagePacket.DotDamage(record));
         // A tick of another player's dot that takes the last health on a pk field is that player's kill.
         if (Owner is FieldPlayer victim) {

@@ -953,10 +953,10 @@ public class FieldPlayer : Actor<Player> {
         Stat stat = Stats.Values[BasicAttribute.Health];
         stat.Add(-amount);
         DelayHpRegen();
-        Session.Send(StatsPacket.Update(this, BasicAttribute.Health));
 
         healthSync.Sent(healthSyncTick);
         SendHealth();
+        // One health update to the field, the player too: the original server sends one per loss.
         Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
     }
 
@@ -989,7 +989,8 @@ public class FieldPlayer : Actor<Player> {
         }
 
         Stats.Values[BasicAttribute.Spirit].Add(-amount);
-        Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Spirit));
+        // Spirit goes to the player alone: the original server sends other players no spirit or stamina.
+        Session.Send(StatsPacket.Update(this, BasicAttribute.Spirit));
     }
 
     /// <summary>
@@ -1024,7 +1025,7 @@ public class FieldPlayer : Actor<Player> {
 
         Stats.Values[BasicAttribute.Stamina].Add(-amount);
         DelayStaminaRegen();
-        Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Stamina));
+        Session.Send(StatsPacket.Update(this, BasicAttribute.Stamina));
     }
 
     /// <summary>
@@ -1125,7 +1126,6 @@ public class FieldPlayer : Actor<Player> {
         int damage = (int) damageD;
         if (damage > 0) {
             ConsumeHp(damage);
-            Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             Session.Send(FallDamagePacket.FallDamage(ObjectId, damage));
             Session.ConditionUpdate(ConditionType.fall_damage, targetLong: damage);
             if (!IsDead) {

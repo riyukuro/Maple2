@@ -175,13 +175,13 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
 
         // constDamageByTargetSP: the spirit of a player hit (npcs have none) goes down to the value as well, when a hit
         // landed: not when every hit missed, was blocked, or was taken by invincibility or refused (attackPossible).
-        if (attack.Damage.ConstDamageByTargetSp > 0 && this is FieldPlayer
+        if (attack.Damage.ConstDamageByTargetSp > 0 && this is FieldPlayer spiritHolder
             && targetRecord.Damage.Any(hit => hit.Type is DamageType.Normal or DamageType.Critical)) {
             Stat spirit = Stats.Values[BasicAttribute.Spirit];
             long down = DamageCalculator.DownTo(spirit.Current, attack.Damage.ConstDamageByTargetSp);
             if (down > 0) {
                 spirit.Add(-down);
-                Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Spirit));
+                spiritHolder.Session.Send(StatsPacket.Update(this, BasicAttribute.Spirit));
             }
         }
 

@@ -1098,6 +1098,38 @@ public class BuffAttributeTests {
         Assert.That(effective, Is.EqualTo(hurt ? new[] { (false, (int) restored), (true, (int) restored) } : Array.Empty<(bool, int)>()));
     }
 
+    // A recovery proc that heals a player's health, spirit and stamina sends the player all three and the other
+    // players of the field its health alone: the original server sends other players no spirit or stamina.
+    [Test]
+    public void Recovery_SendsOtherPlayersTheHealthAlone() {
+        var recovery = new AdditionalEffectMetadataRecovery(RecoveryRate: 0, HpValue: 0, HpRate: 0.11f, HpConsumeRate: 0,
+            SpValue: 0, SpRate: 0.11f, SpConsumeRate: 0, EpValue: 40, EpRate: 0, DisableCrit: true);
+        Start(MapType.None, Effect(10000051, Plain with { DurationTick = 100, IntervalTick = 100 })
+            with { Recovery = recovery, Dot = new AdditionalEffectMetadataDot(null, null) });
+        Field.Players[Player.ObjectId] = Player;
+        var watcher = new TestGameSession(test.Options);
+        watcher.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(watcher.Session.Player, Player.ObjectId + 1);
+        Field.Players[Player.ObjectId + 1] = watcher.Session.Player;
+        watcher.Session.Field = Field;
+        (Player.Stats.Values[BasicAttribute.Health].Total, Player.Stats.Values[BasicAttribute.Health].Current) = (10000, 1);
+        (Player.Stats.Values[BasicAttribute.Spirit].Total, Player.Stats.Values[BasicAttribute.Spirit].Current) = (100, 0);
+        (Player.Stats.Values[BasicAttribute.Stamina].Total, Player.Stats.Values[BasicAttribute.Stamina].Current) = (120, 0);
+        Add(10000051);
+        test.TakeSent();
+        watcher.TakeSent();
+
+        Buffs.Update(1000);
+
+        static List<byte[]> Stats(TestGameSession session, int objectId) => session.TakeSent()
+            .Where(packet => TestGameSession.Op(packet) == SendOp.Stat && BitConverter.ToInt32(packet, 2) == objectId).ToList();
+        List<byte[]> own = Stats(test, Player.ObjectId);
+        List<byte[]> seen = Stats(watcher, Player.ObjectId);
+        Assert.That(own.Sum(packet => packet[7]), Is.EqualTo(3));
+        Assert.That(seen.Select(packet => (packet[7], packet[8])),
+            Is.EqualTo(new[] { ((byte) 1, BasicAttribute.Health.ClientStat()) }));
+    }
+
     // One add is one Buff add packet to the holder (and to each other player in the field), whatever the effect.
     [Test]
     public void Add_SendsOneAddPacketToTheHolder() {
