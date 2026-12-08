@@ -419,10 +419,12 @@ public class PartyHandler : FieldPacketHandler {
 
         int members = session.Party.Party?.Members.Count ?? 1;
         // Every member's enter state, as the client tests the party's entry (CanEnterDungeonRoom,
-        // partymanager.cpp:561): the requester's own, then each member's from the party's member info.
+        // partymanager.cpp:561): the requester's own live state, then each other member's from the party's member info.
         var limits = new List<IReadOnlyDictionary<int, DungeonEnterLimit>> { session.Player.Value.Character.DungeonEnterLimits };
         if (session.Party.Party != null) {
-            limits.AddRange(session.Party.Party.Members.Values.OrderBy(member => member.JoinTime)
+            limits.AddRange(session.Party.Party.Members.Values
+                .Where(member => member.CharacterId != session.CharacterId)
+                .OrderBy(member => member.JoinTime)
                 .Select(member => (IReadOnlyDictionary<int, DungeonEnterLimit>) member.Info.DungeonEnterLimits));
         }
         var accepted = new List<DungeonRoomMetadata>();
@@ -504,17 +506,22 @@ public class PartyHandler : FieldPacketHandler {
 
     // The lowest level and gear score among the party's online members (or the player alone): the client's
     // GetAvailableRooms, whose GetMinMemberLevel and GetMinMemberGearScore skip offline members
-    // (partymanager.cpp:860-888).
+    // (partymanager.cpp:860-888). Uses the caller's live level and gear score rather than a cached self snapshot.
     private static (short Level, int GearScore) LowestMember(GameSession session) {
+        short ownLevel = session.Player.Value.Character.Level;
+        int ownGearScore = session.Stats.Values.GearScore;
         if (session.Party.Party != null) {
-            PlayerInfo[] infos = session.Party.Party.Members.Values.Select(member => member.Info).Where(info => info.Online).ToArray();
-            if (infos.Length > 0) {
-                return (infos.Min(info => info.Level), infos.Min(info => info.GearScore));
+            (short Level, int GearScore)[] stats = session.Party.Party.Members.Values
+                .Where(member => member.CharacterId == session.CharacterId || member.Info.Online)
+                .Select(member => member.CharacterId == session.CharacterId
+                    ? (ownLevel, ownGearScore)
+                    : (member.Info.Level, member.Info.GearScore))
+                .ToArray();
+            if (stats.Length > 0) {
+                return (stats.Min(item => item.Level), stats.Min(item => item.GearScore));
             }
         }
-        return session.PlayerInfo.GetOrFetch(session.CharacterId, out PlayerInfo? self)
-            ? (self.Level, self.GearScore)
-            : (session.Player.Value.Character.Level, 0);
+        return (ownLevel, ownGearScore);
     }
 
     // The party list offers the vote kick (popup menu 0xcc) only while PartyVoteKick (id 224, 0xe0) is on

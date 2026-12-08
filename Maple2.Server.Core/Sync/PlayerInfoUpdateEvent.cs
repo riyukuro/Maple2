@@ -39,6 +39,53 @@ public class PlayerInfoUpdateEvent {
         Request = request;
     }
 
+    // The fields actually present in a PlayerUpdateRequest, used when a channel receives a partial update
+    // for a character not yet in its local cache (so absent repeated fields like Clubs are not treated as changed).
+    public static UpdateField PresentFields(PlayerUpdateRequest request) {
+        UpdateField type = UpdateField.None;
+        if (request.HasName || request.HasPicture || request.HasMotto || request.HasGender
+            || request.HasGuildId || request.HasGuildName || request.HasAdminPermissions || request.HasMentorRole) {
+            type |= UpdateField.Profile;
+        }
+        if (request.HasJob) {
+            type |= UpdateField.Job;
+        }
+        if (request.HasLevel) {
+            type |= UpdateField.Level;
+        }
+        if (request.HasGearScore) {
+            type |= UpdateField.GearScore;
+        }
+        if (request.HasMapId || request.HasRoomId || request.HasDungeonId) {
+            type |= UpdateField.Map;
+        }
+        if (request.HasChannel || request.HasLastOnlineTime) {
+            type |= UpdateField.Channel;
+        }
+        if (request.Health != null) {
+            type |= UpdateField.Health;
+        }
+        if (request.HasDeathState) {
+            type |= UpdateField.Death;
+        }
+        if (request.Home != null) {
+            type |= UpdateField.Home;
+        }
+        if (request.Trophy != null) {
+            type |= UpdateField.Trophy;
+        }
+        if (request.HasPremiumTime) {
+            type |= UpdateField.PremiumTime;
+        }
+        if (request.Clubs.Count > 0) {
+            type |= UpdateField.Clubs;
+        }
+        if (request.DungeonEnterLimits.Count > 0) {
+            type |= UpdateField.Dungeon;
+        }
+        return type;
+    }
+
     public PlayerInfoUpdateEvent(IPlayerInfo player, PlayerUpdateRequest request) {
         Request = request;
         if (request.HasName && player.Name != request.Name) {

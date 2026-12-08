@@ -631,7 +631,7 @@ public class ConfigManager {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             PremiumTime = session.Player.Value.Account.PremiumTime,
-            Async = true,
+            Async = false,
         });
     }
 

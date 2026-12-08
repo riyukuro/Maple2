@@ -51,10 +51,12 @@ public class PlayerInfo : CharacterInfo, IPlayerInfo, IByteSerializable {
 
     public PlayerInfo Clone() {
         // The copy holds its own club list and dungeon limits: the original's are changed in place by updates.
-        var clone = (PlayerInfo) MemberwiseClone();
-        clone.ClubIds = new List<long>(ClubIds);
-        clone.DungeonEnterLimits = new Dictionary<int, DungeonEnterLimit>(DungeonEnterLimits);
-        return clone;
+        lock (this) {
+            var clone = (PlayerInfo) MemberwiseClone();
+            clone.ClubIds = new List<long>(ClubIds);
+            clone.DungeonEnterLimits = new Dictionary<int, DungeonEnterLimit>(DungeonEnterLimits);
+            return clone;
+        }
     }
 
     public void WriteTo(IByteWriter writer) => Write(writer, Channel);
@@ -176,6 +178,10 @@ public class CharacterInfo {
         Gender = other.Gender;
         Job = other.Job;
         Level = other.Level;
+        GearScore = other.GearScore;
+        CurrentHp = other.CurrentHp;
+        TotalHp = other.TotalHp;
+        DeathState = other.DeathState;
         MapId = other.MapId;
         RoomId = other.RoomId;
         DungeonId = other.DungeonId;
@@ -183,6 +189,7 @@ public class CharacterInfo {
         LastOnlineTime = other.LastOnlineTime;
         GuildId = other.GuildId;
         GuildName = other.GuildName;
+        UpdateTime = other.UpdateTime;
         MentorRole = other.MentorRole;
     }
 

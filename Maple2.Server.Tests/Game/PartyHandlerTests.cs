@@ -46,6 +46,7 @@ public class PartyHandlerTests {
             Info = new PlayerInfo(new CharacterInfo(characterId + 1000, characterId, $"member{characterId}", "", "", Gender.Male, Job.Newbie, 20),
                 "", new AchievementInfo(), []) { Channel = 1 },
         };
+        session.Player.Value.Character.Level = 20;
         PartyMember me = Member(session.CharacterId);
         PartyMember leader = leaderIsSelf ? me : Member(session.CharacterId + 1);
         var party = new Maple2.Model.Game.Party.Party(partyId, leader);

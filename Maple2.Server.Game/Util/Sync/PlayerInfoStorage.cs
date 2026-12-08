@@ -103,20 +103,23 @@ public class PlayerInfoStorage {
     }
 
     public bool ReceiveUpdate(PlayerUpdateRequest request) {
-        PlayerInfoUpdateEvent @event = cache.TryGetValue(request.CharacterId, out PlayerInfo? info)
-            ? new PlayerInfoUpdateEvent(info, request)
-            : new PlayerInfoUpdateEvent(request);
-
-        if (@event.Type == UpdateField.None) {
-            return false; // No fields changed
+        if (cache.TryGetValue(request.CharacterId, out PlayerInfo? info)) {
+            PlayerInfoUpdateEvent? @event = info.ApplyChanged(request);
+            if (@event == null) {
+                return false; // No fields changed
+            }
+            return Notify(info, @event.Type);
         }
 
-        if (!GetOrFetch(@event.Request.CharacterId, out info)) {
+        if (!GetOrFetch(request.CharacterId, out info)) {
             return false; // Character does not exist
         }
 
-        info.Update(@event);
-        return Notify(info, @event.Type);
+        // GetOrFetch already read the latest snapshot from World; apply any delta under lock and notify only
+        // the fields actually carried by the request (avoiding UpdateField.All wiping ClubIds on partial updates).
+        PlayerInfoUpdateEvent? fetchedEvent = info.ApplyChanged(request);
+        UpdateField notifyType = fetchedEvent?.Type ?? PlayerInfoUpdateEvent.PresentFields(request);
+        return notifyType != UpdateField.None && Notify(info, notifyType);
     }
 
     private bool Notify(PlayerInfo info, UpdateField type) {

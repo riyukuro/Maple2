@@ -221,6 +221,7 @@ public class ClubManager : IDisposable {
             session.Send(ClubPacket.UpdateMemberName(Club.Id, name, member.Name));
         }
 
+        type &= UpdateField.Club;
         if (type == UpdateField.Map) {
             session.Send(ClubPacket.UpdateMemberMap(Id, member.Name, member.Info.MapId));
         } else {
