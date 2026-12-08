@@ -532,8 +532,9 @@ public class FieldNpc : Actor<Npc> {
             string? aiFile = Interlocked.Exchange(ref pendingAiFile, null);
             if (aiFile != null) {
                 AiState = new AiState(this, aiFile);
-                // The floor belongs to the AI that set it: a new AI file starts without one.
+                // The floor and the target node belong to the AI that set them: a new AI file starts without either.
                 MinimumHpPercent = 0;
+                BattleState.TargetNode = null;
             }
             BattleState.Update(tickCount);
             MovementState.SetStunned(TakesStun());

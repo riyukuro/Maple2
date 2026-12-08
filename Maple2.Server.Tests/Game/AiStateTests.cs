@@ -281,6 +281,25 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.MinimumHealth, Is.EqualTo(0));
     }
 
+    // A GM AI swap (RequestAiFile) starts the new AI file without the old one's target node: an npc swapped mid-battle
+    // to an AI with no battle tree never ends a battle under its new AI, so the old node's window would hold its
+    // target search for good.
+    [Test]
+    public void RequestAiFile_DropsTheOldTargetNode() {
+        Spawn([Target(NodeTargetType.Near, 10, 300)], position: Vector3.Zero);
+        Run();
+        Assert.That(npc.BattleState.TargetNode, Is.Not.Null);
+
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiTable(new AiMetadata(AiPath, [], [Target(NodeTargetType.Near, 10, 300)], [], []), new AiMetadata("AI_StateTest2.xml", [], [], [], [])));
+        npc.RequestAiFile("AI_StateTest2.xml");
+        npc.Update(Field.FieldTick + 1);
+        npc.Update(Field.FieldTick + 2);
+        Assert.That(npc.PendingAiFile, Is.Null);
+        Assert.That(npc.BattleState.TargetNode, Is.Null);
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // A linkHP member (AiSummon.SharedHealth) that runs a Suicide node leaves the link and goes to 0 health: the
     // link's damage floor (here the owner's MinimumHp floor of 50) holds the others, not the member that ended itself.
     [Test]
@@ -652,12 +671,13 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // KR AI_Default.xml (every AI_DefaultNew monster): a near node, 10 to 1200, in the battle tree; the npcs have a
-    // sight of up to 6000. Once the battle ends the node's window is gone: the npc's next search is its own sight, so
-    // a player 2000 away (in sight 3000, out of the window 10 to 300) is taken.
-    [Test]
-    public void Target_BattleEnd_SearchesTheSightNotTheNodeWindow() {
-        Spawn([Target(NodeTargetType.Near, 10, 300)], position: Vector3.Zero);
+    // KR AI_Default.xml (every AI_DefaultNew monster): a nearAssociated node, 10 to 1200, in the battle tree; the npcs
+    // have a sight of up to 6000. Once the battle ends the node's window is gone: the npc's next search is its own
+    // sight, so a player 2000 away (in sight 3000, out of the window 10 to 300) is taken. Near nodes alike.
+    [TestCase(NodeTargetType.Near)]
+    [TestCase(NodeTargetType.NearAssociated)]
+    public void Target_BattleEnd_SearchesTheSightNotTheNodeWindow(NodeTargetType type) {
+        Spawn([Target(type, 10, 300)], position: Vector3.Zero);
         Run();
         Assert.That(npc.BattleState.TargetNode, Is.Not.Null);
 
