@@ -50,6 +50,18 @@ public class PortalArrivalTests : TriggerTestBase {
         return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle() - 25);
     }
 
+    // A portal used on the same map: the original server sends UserMoveByPortal with bFlyCamera set, so the camera flies to the arrival.
+    [Test]
+    public void SameMap_MoveFliesTheCamera() {
+        StartSameMap(PortalActionType.Touch, 0, 25, Box);
+
+        Assert.That(Field.UsePortal(test.Session, 1, ""), Is.True);
+
+        byte[] packet = test.TakeSent().Single(sent => TestGameSession.Op(sent) == SendOp.UserMoveByPortal);
+        Assert.That(packet, Has.Length.EqualTo(2 + 4 + 12 + 12 + 1));
+        Assert.That(packet[^1], Is.EqualTo(1));
+    }
+
     // The box the client tests: centred on the position moved by the offset.
     private static bool InDestination(Portal portal, Vector3 spot) =>
         PortalRules.InBox(spot, portal.Position + portal.Offset, portal.Rotation, portal.Dimension, Vector3.Zero, 0);

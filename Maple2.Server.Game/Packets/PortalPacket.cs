@@ -88,14 +88,15 @@ public static class PortalPacket {
     }
 
     // The server moves the actor itself: a player's move check starts again (MoveWindow), and the jump does not count
-    // for movement trophies (TrophyMoveBudget).
-    public static ByteWriter MoveByPortal(IActor actor, Vector3 position, Vector3 rotation) {
+    // for movement trophies (TrophyMoveBudget). flyCamera is the client's bFlyCamera (MyPC::FUN_141528e50, mypc.cpp:2738):
+    // the original server sets it for a portal the player walked through on the same map.
+    public static ByteWriter MoveByPortal(IActor actor, Vector3 position, Vector3 rotation, bool flyCamera = false) {
         (actor as FieldPlayer)?.ServerMoved(Environment.TickCount64);
         var pWriter = Packet.Of(SendOp.UserMoveByPortal);
         pWriter.WriteInt(actor.ObjectId);
         pWriter.Write<Vector3>(position + new Vector3(0, 0, 25)); // Always seems to be offset by 25
         pWriter.Write<Vector3>(rotation);
-        pWriter.WriteBool(false); // isPortal?
+        pWriter.WriteBool(flyCamera);
 
         return pWriter;
     }
