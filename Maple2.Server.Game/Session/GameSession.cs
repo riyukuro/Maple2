@@ -723,6 +723,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // left it at, which the client keeps across the move (one CPetManager for the process). It is not stored.
         Send(petAuto);
         Send(FieldEnterPacket.Request(Player));
+        Dungeon.SendStageEnter();
         // The design market's charge table, where KMS2 sends it.
         Send(UgcPacket.CostTable(UgcMarketRules.CostRows));
         Party = new PartyManager(World, this);
@@ -897,6 +898,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public void SendFieldEnter(bool prepared) {
         if (prepared) {
             Send(FieldEnterPacket.Request(Player));
+            Dungeon?.SendStageEnter();
         } else if (!fieldChangeMigrated) {
             Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
         }

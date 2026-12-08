@@ -36,6 +36,7 @@ public class DungeonManager {
     public DungeonRoomRecord? DungeonRoomRecord => Lobby?.DungeonRoomRecord;
     public DungeonUserRecord? UserRecord;
     private int LobbyRoomId { get; set; }
+    private DungeonFieldManager? stageField;
 
     private Party? Party => session.Party.Party;
 
@@ -298,31 +299,46 @@ public class DungeonManager {
         session.Send(DungeonRoomPacket.Load(Records));
     }
 
+    // The original server sends the stage burst right after RequestFieldEnter (before ResponseFieldEnter), once when
+    // the player first enters a non-lobby field of the room, never in the lobby and never repeated across
+    // intra-dungeon stage maps (the client replaces RoomStageDungeonCli on every RoomStageDungeon mode 0). On later
+    // stage transitions, only per-field give-up or post-result stage changes are synced without recreating the stage.
+    public void SendStageEnter() {
+        if (Lobby == null || Metadata == null
+            || session.Field is not DungeonFieldManager field
+            || field.FieldInstance.Type == InstanceType.DungeonLobby) {
+            return;
+        }
+
+        byte stage = (byte) (Lobby.DungeonRoomRecord.State != DungeonState.None ? 1 : 0);
+        if (stageField != null) {
+            if (field.GiveUpEnabled) {
+                session.Send(DungeonMissionPacket.SetAbandon(true));
+            } else if (stageField.GiveUpEnabled) {
+                session.Send(DungeonMissionPacket.SetAbandon(false));
+            }
+            if (stage != 0) {
+                session.Send(DungeonMissionPacket.Stage(stage));
+            }
+            stageField = field;
+            return;
+        }
+
+        stageField = field;
+        session.Send(RoomStageDungeonPacket.Set(Metadata.Id, stage, field.GiveUpEnabled));
+        if (UserRecord != null && UserRecord.Missions.Count > 0) {
+            session.Send(DungeonMissionPacket.Load(UserRecord.Missions));
+        }
+        session.Send(RevivalPacket.DungeonReviveCount(UserRecord?.RevivalCount ?? 0));
+    }
+
     public void LoadField() {
         if (Lobby == null || session.Field is not DungeonFieldManager) {
             return;
         }
 
-        // The client keeps the count in a global that no other packet resets, so every dungeon field gets it.
-        session.Send(RevivalPacket.DungeonReviveCount(UserRecord?.RevivalCount ?? 0));
-
         if (session.Field.FieldInstance.Type == InstanceType.DungeonLobby) {
             session.Send(DungeonWaitingPacket.Set(Lobby.DungeonId, Lobby.Size));
-        } else if (Metadata != null) {
-            // The client makes its mission list (RoomStageDungeonCli) only on RoomStageDungeon mode 0 and
-            // registers the DungeonMission handler there. It drops them only on mode 1 (LeaveStage).
-            session.Send(RoomStageDungeonPacket.Set(Metadata.Id));
-            if (UserRecord != null && UserRecord.Missions.Count > 0) {
-                session.Send(DungeonMissionPacket.Load(UserRecord.Missions));
-            }
-            // The new stage starts without the give-up flag and with stage 0; a player who enters after the
-            // script set the flag, or after the result, gets them here.
-            if (session.Field is DungeonFieldManager { GiveUpEnabled: true }) {
-                session.Send(DungeonMissionPacket.SetAbandon(true));
-            }
-            if (Lobby.DungeonRoomRecord.State != DungeonState.None) {
-                session.Send(DungeonMissionPacket.Stage(1));
-            }
         }
     }
 
@@ -330,6 +346,7 @@ public class DungeonManager {
     // field mission skip) until RoomStageDungeon mode 1; a field change alone does not clear it. KMS2 sends it
     // as the player leaves a dungeon room field. A move to another room field of the dungeon keeps the stage.
     public void LeaveStage() {
+        stageField = null;
         if (session.Field is DungeonFieldManager field && field.FieldInstance.Type != InstanceType.DungeonLobby) {
             session.Send(RoomStageDungeonPacket.Clear());
         }
@@ -488,6 +505,9 @@ public class DungeonManager {
     }
 
     public void SetDungeon(DungeonFieldManager field) {
+        if (Lobby != field) {
+            stageField = null;
+        }
         Lobby = field;
         LobbyRoomId = field.RoomId;
         Metadata = field.DungeonMetadata;
@@ -798,6 +818,7 @@ public class DungeonManager {
             Metadata = null;
             LobbyRoomId = 0;
             Lobby = null;
+            stageField = null;
         }
     }
 
