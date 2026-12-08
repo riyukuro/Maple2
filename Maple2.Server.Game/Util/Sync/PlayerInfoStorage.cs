@@ -21,7 +21,10 @@ public class PlayerInfoStorage : IDisposable {
     private readonly bool inlineSend;
     private readonly Channel<OutboundItem> outbound;
     private readonly CancellationTokenSource disposeCts;
+    private readonly CancellationToken disposeToken;
     private int workerStarted;
+    private int disposed;
+    private Task? workerTask;
 
     // TODO: Just using dictionary for now, might need eviction at some point (LRUCache)
     private readonly ConcurrentDictionary<long, PlayerInfo> cache;
@@ -38,14 +41,21 @@ public class PlayerInfoStorage : IDisposable {
         this.inlineSend = inlineSend;
         outbound = System.Threading.Channels.Channel.CreateUnbounded<OutboundItem>(new UnboundedChannelOptions { SingleReader = true });
         disposeCts = new CancellationTokenSource();
+        disposeToken = disposeCts.Token;
 
         cache = new ConcurrentDictionary<long, PlayerInfo>();
         listeners = new ConcurrentDictionary<long, IDictionary<int, PlayerInfoListener>>();
     }
 
     public void Dispose() {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) {
+            return;
+        }
         outbound.Writer.TryComplete();
         disposeCts.Cancel();
+        try {
+            Volatile.Read(ref workerTask)?.Wait(TimeSpan.FromSeconds(1));
+        } catch (AggregateException) { /* ignored */ }
         disposeCts.Dispose();
     }
 
@@ -127,6 +137,9 @@ public class PlayerInfoStorage : IDisposable {
     // Non-blocking FIFO dispatch for gameplay updates: keeps strict send order without stalling the field thread
     // or holding session locks across gRPC.
     public void SendUpdateAsync(PlayerUpdateRequest request) {
+        if (Volatile.Read(ref disposed) != 0) {
+            return;
+        }
         if (inlineSend) {
             SendUpdateAsyncInline(request);
             return;
@@ -136,7 +149,7 @@ public class PlayerInfoStorage : IDisposable {
     }
 
     internal bool Flush(TimeSpan? timeout = null) {
-        if (inlineSend || disposeCts.IsCancellationRequested) {
+        if (inlineSend || Volatile.Read(ref disposed) != 0) {
             return true;
         }
         EnsureWorkerStarted();
@@ -144,18 +157,25 @@ public class PlayerInfoStorage : IDisposable {
         if (!outbound.Writer.TryWrite(new OutboundItem(null, barrier))) {
             return false;
         }
-        return barrier.Task.Wait(timeout ?? TimeSpan.FromSeconds(5));
+        try {
+            return barrier.Task.Wait(timeout ?? TimeSpan.FromSeconds(5));
+        } catch (AggregateException) {
+            return false;
+        }
     }
 
     private void EnsureWorkerStarted() {
+        if (Volatile.Read(ref disposed) != 0) {
+            return;
+        }
         if (Interlocked.CompareExchange(ref workerStarted, 1, 0) == 0) {
-            _ = Task.Run(DrainOutboundAsync);
+            Volatile.Write(ref workerTask, Task.Run(DrainOutboundAsync));
         }
     }
 
     private void SendUpdateAsyncInline(PlayerUpdateRequest request) {
         try {
-            using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(request, deadline: DateTime.UtcNow + RpcDeadline);
+            using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(request, deadline: DateTime.UtcNow + RpcDeadline, cancellationToken: disposeToken);
             call.ResponseAsync.GetAwaiter().GetResult();
         } catch (RpcException) { /* ignored */ }
     }
@@ -165,7 +185,7 @@ public class PlayerInfoStorage : IDisposable {
 
     private async Task DrainOutboundAsync() {
         try {
-            await foreach (OutboundItem item in outbound.Reader.ReadAllAsync(disposeCts.Token).ConfigureAwait(false)) {
+            await foreach (OutboundItem item in outbound.Reader.ReadAllAsync(disposeToken).ConfigureAwait(false)) {
                 if (item.Barrier != null) {
                     item.Barrier.TrySetResult();
                     continue;
@@ -175,16 +195,19 @@ public class PlayerInfoStorage : IDisposable {
                 }
                 for (int attempt = 0; ; attempt++) {
                     try {
-                        using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(item.Request, deadline: DateTime.UtcNow + RpcDeadline);
+                        using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(
+                            item.Request, deadline: DateTime.UtcNow + RpcDeadline, cancellationToken: disposeToken);
                         await call.ResponseAsync.ConfigureAwait(false);
                         break;
-                    } catch (RpcException ex) when (attempt < RetryDelaysMs.Length && IsTransient(ex.StatusCode) && !disposeCts.IsCancellationRequested) {
-                        await Task.Delay(RetryDelaysMs[attempt], disposeCts.Token).ConfigureAwait(false);
+                    } catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled && Volatile.Read(ref disposed) != 0) {
+                        return;
+                    } catch (RpcException ex) when (attempt < RetryDelaysMs.Length && IsTransient(ex.StatusCode) && Volatile.Read(ref disposed) == 0) {
+                        await Task.Delay(RetryDelaysMs[attempt], disposeToken).ConfigureAwait(false);
                     } catch (RpcException ex) {
                         logger.Warning("[{Status}] Dropped PlayerUpdateRequest for {CharacterId} after {Attempts} attempt(s)",
                             ex.StatusCode, item.Request.CharacterId, attempt + 1);
                         break;
-                    } catch (OperationCanceledException) when (disposeCts.IsCancellationRequested) {
+                    } catch (OperationCanceledException) when (Volatile.Read(ref disposed) != 0) {
                         return;
                     } catch (Exception ex) {
                         logger.Warning(ex, "Failed to dispatch async PlayerUpdateRequest for {CharacterId}", item.Request.CharacterId);

@@ -533,4 +533,56 @@ public class PlayerInfoNonBlockingSyncTests {
         Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
         Assert.That(deliveredGearScore, Is.EqualTo(1004));
     }
+
+    private sealed class CancellableInFlightWorldClient(ManualResetEventSlim started) : WorldClient {
+        public CancellationToken ObservedToken;
+        public bool CancelledByToken;
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            ObservedToken = options.CancellationToken;
+            started.Set();
+            Task<PlayerUpdateResponse> answer = WaitForCancelAsync(options.CancellationToken);
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                answer,
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+
+        private async Task<PlayerUpdateResponse> WaitForCancelAsync(CancellationToken ct) {
+            try {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                return new PlayerUpdateResponse();
+            } catch (OperationCanceledException) {
+                CancelledByToken = true;
+                throw;
+            }
+        }
+    }
+
+    // Dispose must cancel an in-flight UpdatePlayerAsync via its CancellationToken, join the worker cleanly,
+    // be idempotent on repeated calls, and never throw ObjectDisposedException on subsequent SendUpdateAsync/Flush.
+    [Test]
+    public void PlayerInfoStorage_Dispose_CancelsInFlightRpcIsIdempotentAndSafeAfterDispose() {
+        using var started = new ManualResetEventSlim(false);
+        var world = new CancellableInFlightWorldClient(started);
+        var storage = new PlayerInfoStorage(world);
+
+        storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 999, Async = false });
+        Assert.That(started.Wait(TimeSpan.FromMilliseconds(500)), Is.True);
+
+        var sw = Stopwatch.StartNew();
+        Assert.DoesNotThrow(() => storage.Dispose());
+        sw.Stop();
+
+        Assert.That(world.ObservedToken.CanBeCanceled, Is.True, "UpdatePlayerAsync must receive the dispose cancellation token");
+        Assert.That(world.ObservedToken.IsCancellationRequested, Is.True);
+        Assert.That(world.CancelledByToken, Is.True);
+        Assert.That(sw.ElapsedMilliseconds, Is.LessThan(500));
+
+        Assert.DoesNotThrow(() => storage.Dispose());
+        Assert.DoesNotThrow(() => storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 1000, Async = false }));
+        Assert.DoesNotThrow(() => storage.Flush(TimeSpan.FromMilliseconds(200)));
+    }
 }
