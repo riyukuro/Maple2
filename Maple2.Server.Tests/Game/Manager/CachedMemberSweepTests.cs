@@ -79,11 +79,12 @@ public class CachedMemberSweepTests {
         test.EnterMap(TestGameSession.Map(2000023));
         GameSession session = test.Session;
 
-        // Seed stale cache for self: level 10, gear score 0, dungeon limit Gearscore.
+        // Seed stale cache for self: level 10, gear score 0, stale DungeonId, dungeon limit Gearscore.
         test.World.AddPlayer(session.AccountId, session.CharacterId, session.PlayerName);
         test.World.Players[session.CharacterId].Level = 10;
         test.World.Players[session.CharacterId].GearScore = 0;
         test.World.Players[session.CharacterId].Channel = 1;
+        test.World.Players[session.CharacterId].DungeonId = RoomId;
         test.World.Players[session.CharacterId].DungeonEnterLimits.Add(new DungeonEnterLimitUpdate {
             DungeonId = RoomId,
             Limit = (int) DungeonEnterLimit.Gearscore,

@@ -449,12 +449,16 @@ public class PartyHandler : FieldPacketHandler {
         RequestDungeonMatch(session, kind, accepted);
     }
 
-    // The dungeon ids of the party members' fields (or the player's alone), as World's member info carries them.
+    // The dungeon ids of the party members' fields (or the player's alone), using the caller's live field/character
+    // dungeon id rather than a cached self snapshot.
     private static IEnumerable<int> MemberDungeonIds(GameSession session) {
+        int ownDungeonId = session.Field?.DungeonId ?? session.Player.Value.Character.DungeonId;
         if (session.Party.Party != null) {
-            return session.Party.Party.Members.Values.Select(member => member.Info.DungeonId).ToArray();
+            return session.Party.Party.Members.Values
+                .Select(member => member.CharacterId == session.CharacterId ? ownDungeonId : member.Info.DungeonId)
+                .ToArray();
         }
-        return [session.Field?.DungeonId ?? session.Player.Value.Character.DungeonId];
+        return [ownDungeonId];
     }
 
     // Party 34: cancel the search; the byte is the match kind. Any member can send it; World takes the leader's
