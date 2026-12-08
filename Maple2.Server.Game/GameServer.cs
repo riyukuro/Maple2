@@ -219,8 +219,8 @@ public class GameServer : Server<GameSession> {
         return GameEvents.Find(eventId, DateTime.Now);
     }
 
-    public void AddEvent(GameEvent gameEvent) {
-        List<GameSession>? receivers = GameEvents.Add(gameEvent, DateTime.Now);
+    public void AddEvent(GameEvent gameEvent, bool expire = false) {
+        List<GameSession>? receivers = GameEvents.Add(gameEvent, DateTime.Now, expire);
         if (receivers == null) {
             return;
         }
@@ -275,17 +275,17 @@ public class GameServer : Server<GameSession> {
         try {
             edges = GameEvents.Tick(now);
         } catch (Exception ex) {
-            Logger.Error(ex, "Failed to find the game event edges");
+            Logger?.Error(ex, "Failed to find the game event edges");
             return;
         }
         if (!edges.Any) {
             return;
         }
         foreach (GameEvent gameEvent in edges.Started) {
-            Logger.Information("Game event {Id} ({Type}) comes on", gameEvent.Id, gameEvent.Metadata.Type);
+            Logger?.Information("Game event {Id} ({Type}) comes on", gameEvent.Id, gameEvent.Metadata.Type);
         }
         foreach (GameEvent gameEvent in edges.Stopped) {
-            Logger.Information("Game event {Id} ({Type}) goes off", gameEvent.Id, gameEvent.Metadata.Type);
+            Logger?.Information("Game event {Id} ({Type}) goes off", gameEvent.Id, gameEvent.Metadata.Type);
         }
         foreach (GameSession session in edges.Receivers) {
             GameEvent[] started = edges.Started.Where(session.SendsEvent).ToArray();

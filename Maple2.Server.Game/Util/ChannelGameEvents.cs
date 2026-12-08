@@ -15,8 +15,10 @@ public sealed class ChannelGameEvents<T> where T : class {
 
     private readonly object mutex = new();
     private readonly IDictionary<int, GameEvent> events;
-    // Whether each edge event is on, as the loaded receivers last got it.
+    // Whether each edge event (or channel-local expiring event) is on, as the loaded receivers last got it.
     private readonly Dictionary<int, bool> edgeStates = [];
+    // Channel-local events whose EndTime removes them on Tick without waiting for the World.
+    private readonly HashSet<int> expiring = [];
     private readonly HashSet<T> loaded = new(ReferenceEqualityComparer.Instance);
 
     public ChannelGameEvents(IDictionary<int, GameEvent> events, DateTime now) {
@@ -64,15 +66,18 @@ public sealed class ChannelGameEvents<T> where T : class {
         }
     }
 
-    // An event the World started: the loaded receivers to send it to, none while its day or time is off (Tick
-    // sends it when it comes on). Null when the channel holds it already.
-    public List<T>? Add(GameEvent gameEvent, DateTime now) {
+    // An event the World started (or a channel-local timed event when expire is true): the loaded receivers to send
+    // it to, none while its day or time is off (Tick sends it when it comes on). Null when the channel holds it already.
+    public List<T>? Add(GameEvent gameEvent, DateTime now, bool expire = false) {
         lock (mutex) {
             if (!events.TryAdd(gameEvent.Id, gameEvent)) {
                 return null;
             }
-            if (!HasEdges(gameEvent)) {
+            if (!HasEdges(gameEvent) && !expire) {
                 return loaded.ToList();
+            }
+            if (expire) {
+                expiring.Add(gameEvent.Id);
             }
             bool on = gameEvent.IsActive(now);
             edgeStates[gameEvent.Id] = on;
@@ -87,6 +92,7 @@ public sealed class ChannelGameEvents<T> where T : class {
             if (!events.Remove(eventId, out GameEvent? gameEvent)) {
                 return null;
             }
+            expiring.Remove(eventId);
             bool on = !edgeStates.Remove(eventId, out bool state) || state;
             return (gameEvent, on ? loaded.ToList() : []);
         }
@@ -97,8 +103,10 @@ public sealed class ChannelGameEvents<T> where T : class {
         lock (mutex) {
             var started = new List<GameEvent>();
             var stopped = new List<GameEvent>();
+            List<int>? expiredIds = null;
             foreach (GameEvent gameEvent in events.Values) {
-                if (!HasEdges(gameEvent)) {
+                bool isExpiring = expiring.Contains(gameEvent.Id);
+                if (!HasEdges(gameEvent) && !isExpiring) {
                     continue;
                 }
                 bool on = gameEvent.IsActive(now);
@@ -108,10 +116,23 @@ public sealed class ChannelGameEvents<T> where T : class {
                     continue;
                 }
                 if (was == on) {
+                    if (isExpiring && !on && now > gameEvent.Metadata.EndTime) {
+                        (expiredIds ??= []).Add(gameEvent.Id);
+                    }
                     continue;
                 }
                 edgeStates[gameEvent.Id] = on;
                 (on ? started : stopped).Add(gameEvent);
+                if (isExpiring && !on && now > gameEvent.Metadata.EndTime) {
+                    (expiredIds ??= []).Add(gameEvent.Id);
+                }
+            }
+            if (expiredIds != null) {
+                foreach (int id in expiredIds) {
+                    events.Remove(id);
+                    edgeStates.Remove(id);
+                    expiring.Remove(id);
+                }
             }
             return new Edges(started, stopped, started.Count > 0 || stopped.Count > 0 ? loaded.ToList() : []);
         }
