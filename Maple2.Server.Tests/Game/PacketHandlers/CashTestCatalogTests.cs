@@ -14,6 +14,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -563,6 +564,28 @@ public class CashTestCatalogTests {
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(FriendMail(friendId), Is.Zero);
             Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
+        });
+    }
+
+    // The receiver lookup gives its database connection back before the store: no request is open when the account lock is
+    // taken, so the store's own never waits behind one held by the same call.
+    [Test]
+    public void On_Gift_NoRequestIsOpenWhileTheStoreRuns() {
+        Target.CashTestCatalog = true;
+        MakeFriend();
+        int open = 0;
+        int openAtLock = -1;
+        var options = new DbContextOptionsBuilder(test.Options).LogTo(
+            message => open += message.Contains("initialized") ? 1 : -1,
+            [CoreEventId.ContextInitialized, CoreEventId.ContextDisposed]).Options;
+        typeof(GameStorage).GetField("options", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, options);
+        test.World.OnAcquire = () => openAtLock = open;
+
+        Gift(1, 1, Friend);
+
+        Assert.Multiple(() => {
+            Assert.That(openAtLock, Is.Zero);
+            Assert.That(Sent(), Has.Count.EqualTo(2));
         });
     }
 

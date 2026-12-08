@@ -208,8 +208,11 @@ public class CashHandler : FieldPacketHandler {
             return;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        (long AccountId, long CharacterId, string Name)? receiver = string.IsNullOrWhiteSpace(receiverName) ? null : db.FindCharacterByName(receiverName, skipPendingDelete: true);
+        // The lookup's connection is given back before the store, which takes its own behind the account lock.
+        (long AccountId, long CharacterId, string Name)? receiver;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            receiver = string.IsNullOrWhiteSpace(receiverName) ? null : db.FindCharacterByName(receiverName, skipPendingDelete: true);
+        }
         if (receiver == null) {
             General(GeneralErrorInvalidGiftName);
             return;
