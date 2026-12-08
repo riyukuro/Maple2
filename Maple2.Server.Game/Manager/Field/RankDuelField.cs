@@ -332,7 +332,7 @@ public sealed class RankDuelField {
         foreach (long characterId in new[] { state.First, state.Second }) {
             if (field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
                 if (player.IsDead) {
-                    player.Revive(instant: true);
+                    player.Revive(instant: true, requested: false);
                 }
                 player.RecoverHp((int) player.Stats.Values[BasicAttribute.Health].Total);
                 if (spawns.Count >= 2) {

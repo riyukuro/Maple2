@@ -103,7 +103,7 @@ public partial class HomeActionHandler : FieldPacketHandler {
                 target!.ConsumeHp((int) Math.Min(int.MaxValue, target.Stats.Values[BasicAttribute.Health].Current));
                 break;
             case HomeVisitorRules.Action.Revive:
-                if (target!.Revive(true)) {
+                if (target!.Revive(true, requested: false)) {
                     target.Tombstone = null;
                 }
                 break;

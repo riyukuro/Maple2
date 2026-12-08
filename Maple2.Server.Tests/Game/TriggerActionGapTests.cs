@@ -147,7 +147,8 @@ public class TriggerActionGapTests : TriggerTestBase {
         Assert.That(test.TakeSentOps(), Is.Empty);
 
         Action($"""<action name="move_random_user" map_id="{map}" portal_id="5" box_id="1" count="3" />""");
-        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal }));
+        // The original server follows the player's own portal move with a new sync number.
+        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal, SendOp.SyncNumber }));
     }
 
     // create_widget: the script's widget type picks the widget class the later widget actions find under that name;

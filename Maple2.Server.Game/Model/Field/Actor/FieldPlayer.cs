@@ -808,7 +808,8 @@ public class FieldPlayer : Actor<Player> {
     /// Revives the player from death state.
     /// </summary>
     /// <param name="instant">If true, performs an instant revival without moving to spawn point.</param>
-    public bool Revive(bool instant = false) {
+    /// <param name="requested">The player asked for it (a new sync number follows RevivalConfirm); false for a revive the server makes.</param>
+    public bool Revive(bool instant = false, bool requested = true) {
         // Check if player can be revived
         if (!IsDead || Tombstone == null) {
             return false;
@@ -825,6 +826,9 @@ public class FieldPlayer : Actor<Player> {
             Session.Send(RevivalPacket.RevivalCount(Session.Config.InstantReviveCount));
         }
         Session.Config.ConfirmRevival(Field.Metadata.Property.DeathPenalty ? Field.FieldTick + Constants.UserRevivalPaneltyTick : 0);
+        if (requested) {
+            Session.SendSyncNumber();
+        }
         // OnDeath took every buff without keepOnDeath, the lasting ones too: passive skills, gear and set
         // effects, character abilities, prestige, lapenshards, premium club, guild and insignia. A field entry
         // gives them again; a revive must too, or the player keeps the lower stats (a character ability's +31 HP)

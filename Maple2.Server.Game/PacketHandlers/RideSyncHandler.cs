@@ -25,6 +25,10 @@ public class RideSyncHandler : FieldPacketHandler {
             return;
         }
 
+        // The sync number, as UserSync: a ride sync written before the client had the last new one is dropped.
+        if (!session.AcceptsSync(packet.Peek<byte>())) {
+            return;
+        }
         StateSync[]? stateSyncs = ReadRecords(packet, out int[] ticks);
         if (stateSyncs == null) {
             return;

@@ -292,6 +292,19 @@ public class RevivalHandlerTests {
     }
 
     [Test]
+    public void SafeRevive_NewSyncNumberAfterRevivalConfirmAndAfterTheMove() {
+        Die();
+        Send(0);
+
+        var ops = test.TakeSent().Select(TestGameSession.Op).ToList();
+        int confirm = ops.IndexOf(SendOp.RevivalConfirm);
+        int move = ops.IndexOf(SendOp.UserMoveByPortal);
+        Assert.That(ops[confirm + 1], Is.EqualTo(SendOp.SyncNumber));
+        Assert.That(ops[move + 1], Is.EqualTo(SendOp.SyncNumber));
+        Assert.That(session.SyncNumber, Is.EqualTo(2));
+    }
+
+    [Test]
     public void MesoRevive_SendsTheOriginalOrder() {
         session.Currency.ChangeMeso(MesoPrice(Level, 0));
         DieWithHitsLeft();

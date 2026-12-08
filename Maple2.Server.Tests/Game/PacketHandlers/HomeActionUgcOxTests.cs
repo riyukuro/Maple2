@@ -370,7 +370,7 @@ public class HomeActionUgcOxTests {
         Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.HomeAction }));
     }
 
-    // c2s 18: a player in the fallen box (104) goes back on top of the stage box (105); one outside it stays.
+    // c2s 18: a player in the fallen box (104) goes back on top of the stage box (105); one outside it stays; the move brings a new sync number.
     [Test]
     public void Resurrect_MovesTheFallenOntoTheStage() {
         Begin(ticket: false);
@@ -393,7 +393,7 @@ public class HomeActionUgcOxTests {
 
         session.Player.Position = new Vector3(-500, -500, 0);
         Quiz(18);
-        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal }));
+        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal, SendOp.SyncNumber }));
     }
 
     // Without the stadium's boxes (another map's trigger set) the resurrect does nothing.

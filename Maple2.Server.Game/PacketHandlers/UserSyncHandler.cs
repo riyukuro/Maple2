@@ -17,7 +17,10 @@ public class UserSyncHandler : FieldPacketHandler {
             return;
         }
 
-        packet.ReadByte(); // Unknown
+        // The sync number: a sync written before the client had the last new one is dropped (SyncNumberRules).
+        if (!session.AcceptsSync(packet.ReadByte())) {
+            return;
+        }
         packet.ReadInt(); // ServerTicks
         packet.ReadInt(); // ClientTicks
 

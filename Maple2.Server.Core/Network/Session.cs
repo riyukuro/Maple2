@@ -399,8 +399,15 @@ public abstract class Session : IDisposable {
      * packet: packet to send
      * length: length of packet that only includes data
      */
+    // Called around each packet this session queues: before it and after it, on the sending thread. A packet sent from
+    // either is queued in that place (the game session's sync number goes next to the packets that start one).
+    protected virtual void OnSending(byte[] packet, int length) { }
+
+    protected virtual void OnSent(byte[] packet, int length) { }
+
     private void SendInternal(byte[] packet, int length) {
         if (disposed || disconnecting == 1) return;
+        OnSending(packet, length);
 #if DEBUG
         LogSend(packet, length);
 #endif
@@ -419,7 +426,9 @@ public abstract class Session : IDisposable {
         } catch (InvalidOperationException) {
             // Queue was completed/disposed
             Logger.Debug("SendQueue add failed - queue completed");
+            return;
         }
+        OnSent(packet, length);
     }
 
     private void SendRaw(ByteWriter packet) {
