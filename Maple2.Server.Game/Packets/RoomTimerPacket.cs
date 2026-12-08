@@ -29,17 +29,23 @@ public static class RoomTimerPacket {
         return pWriter;
     }
 
-    public static ByteWriter Modify(RoomTimer timer, int delta, bool showEffect = true) =>
-        Modify(timer.StartTick, timer.Duration, delta, showEffect);
+    public static ByteWriter Modify(RoomTimer timer, int delta, RoomTimerNotice notice) =>
+        Modify(timer.StartTick, timer.Duration, delta, notice);
 
-    // RoomTimerManager::Update: notice 1 shows the added or removed seconds and runs the timer's effect, 2 a fixed
-    // notice, any other value (0 here) only moves the time.
-    public static ByteWriter Modify(long startTick, int duration, int delta, bool showEffect) {
+    public static ByteWriter Modify(RoomTimer timer, int delta, bool showEffect = true) =>
+        Modify(timer.StartTick, timer.Duration, delta, showEffect ? RoomTimerNotice.Delta : RoomTimerNotice.None);
+
+    public static ByteWriter Modify(long startTick, int duration, int delta, bool showEffect) =>
+        Modify(startTick, duration, delta, showEffect ? RoomTimerNotice.Delta : RoomTimerNotice.None);
+
+    // RoomTimerManager::Update: notice 1 shows the added or removed seconds and runs the timer's effect, 2 shows the
+    // boss-kill bonus notice (0x9a0) and increase effect, any other value (0 here) only moves the time.
+    public static ByteWriter Modify(long startTick, int duration, int delta, RoomTimerNotice notice) {
         var pWriter = Packet.Of(SendOp.RoomTimer);
         pWriter.WriteByte((byte) Command.Modify);
         pWriter.WriteInt(startTick.Truncate32());
         pWriter.WriteInt(duration); // the client closes the timer when this is 0 or less
-        pWriter.WriteInt(showEffect ? 1 : 0);
+        pWriter.WriteInt((int) notice);
         pWriter.WriteInt(delta);
 
         return pWriter;

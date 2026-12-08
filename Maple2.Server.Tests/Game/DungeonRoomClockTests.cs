@@ -78,6 +78,44 @@ public class DungeonRoomClockTests {
         Assert.That(stage2.RoomTimer!.Duration, Is.EqualTo(960_000));
     }
 
+    // The original server sends RoomTimer Update notice type 2 (boss-kill bonus banner, 0x9a0) for extendRoomTime,
+    // both on the field where the boss died and on sibling fields syncing the shared room clock,
+    // whereas ModifyRoomTime sends notice type 1 (delta seconds) or 0 (silent).
+    [Test]
+    public void Extend_SendsNoticeType2OnCurrentAndSiblingStage() {
+        (_, DungeonFieldManager stage1, DungeonFieldManager stage2) = Enter();
+        stage1.Players[test.Session.Player.ObjectId] = test.Session.Player;
+        stage1.StartRoomTimer();
+        stage1.RoomTimer!.Update(1_000);
+        stage2.StartRoomTimer();
+        stage2.RoomTimer!.Update(1_000);
+        test.TakeSent();
+
+        Assert.That(stage1.RoomTimer.Extend(60_000), Is.True);
+        byte[] stage1Packet = test.TakeSent()[0];
+        var reader1 = new ByteReader(stage1Packet, 2);
+        Assert.Multiple(() => {
+            Assert.That(reader1.ReadByte(), Is.EqualTo(1));       // Modify
+            Assert.That(reader1.ReadInt(), Is.EqualTo(1_000));    // start
+            Assert.That(reader1.ReadInt(), Is.EqualTo(960_000));  // duration
+            Assert.That(reader1.ReadInt(), Is.EqualTo(2));        // notice type 2 (boss-kill extend)
+            Assert.That(reader1.ReadInt(), Is.EqualTo(60_000));   // delta
+        });
+
+        // A player standing in stage 2 gets the same notice type 2 when stage 2 syncs the shared clock.
+        stage2.Players[test.Session.Player.ObjectId] = test.Session.Player;
+        stage2.RoomTimer.Update(2_000);
+        byte[] stage2Packet = test.TakeSent()[0];
+        var reader2 = new ByteReader(stage2Packet, 2);
+        Assert.Multiple(() => {
+            Assert.That(reader2.ReadByte(), Is.EqualTo(1));
+            Assert.That(reader2.ReadInt(), Is.EqualTo(1_000));
+            Assert.That(reader2.ReadInt(), Is.EqualTo(960_000));
+            Assert.That(reader2.ReadInt(), Is.EqualTo(2));
+            Assert.That(reader2.ReadInt(), Is.EqualTo(60_000));
+        });
+    }
+
     // A stop or restart one field's script makes reaches the other fields of the room: their window closes or opens
     // again, and a restarted time counts down to the room's close there too.
     [Test]

@@ -3144,7 +3144,7 @@ public class TriggerDungeonTests : TriggerTestBase {
 
         Assert.That((Field.RoomTimer.Extend(0), Field.RoomTimer.Extend(60_000), Field.RoomTimer.Duration), Is.EqualTo((false, true, 120_000)));
         Assert.That(test.TakeSent().Select(Convert.ToHexString).ToArray(),
-            Is.EqualTo(new[] { Hex(RoomTimerPacket.Modify(Field.RoomTimer.StartTick, 120_000, 60_000, true)) }));
+            Is.EqualTo(new[] { Hex(RoomTimerPacket.Modify(Field.RoomTimer.StartTick, 120_000, 60_000, RoomTimerNotice.Extend)) }));
 
         // An ended time function still closes the room at its time, so a kill still adds to it.
         Action("""<action name="dungeon_set_end_time" />""");

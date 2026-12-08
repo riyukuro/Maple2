@@ -7,6 +7,16 @@ using Serilog;
 namespace Maple2.Server.Game.Model;
 
 /// <summary>
+/// Client notice type on RoomTimer Update (RoomTimerManager::Update, roomtimermanager.cpp:68-82):
+/// 0 updates time silently, 1 shows added/removed seconds (0x99f/0x9a1), 2 shows the boss-kill bonus banner (0x9a0).
+/// </summary>
+public enum RoomTimerNotice {
+    None = 0,
+    Delta = 1,
+    Extend = 2,
+}
+
+/// <summary>
 /// The time state of a room timer, without the field, so the rules can be tested.
 /// </summary>
 public class RoomTimerClock {
@@ -22,7 +32,7 @@ public class RoomTimerClock {
     private long stoppedTick;
     private volatile int generation;
     private volatile int lapsVersion;
-    private volatile bool lastModifyEffect = true;
+    private volatile int lastModifyNotice = (int) RoomTimerNotice.Delta;
 
     public long StartTick => Volatile.Read(ref startTick);
     public int Duration => duration;
@@ -40,8 +50,10 @@ public class RoomTimerClock {
     public int Generation => generation;
     /// <summary>Counts the lap changes, so each field of the room sends the new marks.</summary>
     public int LapsVersion => lapsVersion;
-    /// <summary>Whether the last time change showed the client's notice.</summary>
-    public bool LastModifyEffect => lastModifyEffect;
+    /// <summary>The notice type of the last time change.</summary>
+    public RoomTimerNotice LastModifyNotice => (RoomTimerNotice) lastModifyNotice;
+    /// <summary>Whether the last time change showed a client notice.</summary>
+    public bool LastModifyEffect => LastModifyNotice != RoomTimerNotice.None;
     /// <summary>The lap marks of the gauge timer: id to milliseconds from the start.</summary>
     public SortedDictionary<int, int> Laps { get; } = [];
 
@@ -68,14 +80,18 @@ public class RoomTimerClock {
     }
 
     /// <summary>Adds (or removes) time; returns the change actually made.</summary>
-    public int Modify(int delta, bool showEffect = true) {
+    public int Modify(int delta, RoomTimerNotice notice) {
         lock (mutex) {
             int original = duration;
+            lastModifyNotice = (int) notice;
             duration = Math.Max(0, original + delta);
-            lastModifyEffect = showEffect;
             return duration - original;
         }
     }
+
+    /// <summary>Adds (or removes) time; returns the change actually made.</summary>
+    public int Modify(int delta, bool showEffect = true) =>
+        Modify(delta, showEffect ? RoomTimerNotice.Delta : RoomTimerNotice.None);
 
     public void Restart(long tick, int duration) {
         lock (mutex) {
@@ -174,11 +190,14 @@ public class RoomTimer : IUpdatable {
         Closed = clock.Stopped;
     }
 
-    public void Modify(int tick, bool showEffect = true) {
-        int delta = Clock.Modify(tick, showEffect);
+    public void Modify(int tick, RoomTimerNotice notice) {
+        int delta = Clock.Modify(tick, notice);
         seenDuration += delta;
-        field.Broadcast(RoomTimerPacket.Modify(this, delta, showEffect));
+        field.Broadcast(RoomTimerPacket.Modify(this, delta, notice));
     }
+
+    public void Modify(int tick, bool showEffect = true) =>
+        Modify(tick, showEffect ? RoomTimerNotice.Delta : RoomTimerNotice.None);
 
     /// <summary>
     /// The time still counts down to the room's close: started, not stopped and not run out. An ended time function
@@ -187,14 +206,14 @@ public class RoomTimer : IUpdatable {
     public bool Counting => started && !Clock.Stopped && !expiredHandled;
 
     /// <summary>
-    /// A dead npc's extendRoomTime: adds that time, with the client's notice, while the time counts. A timer that has
-    /// not started, was stopped or ran out is left alone.
+    /// A dead npc's extendRoomTime: adds that time, with the boss-kill bonus notice (type 2), while the time counts.
+    /// A timer that has not started, was stopped or ran out is left alone.
     /// </summary>
     public bool Extend(int tick) {
         if (tick <= 0 || !Counting) {
             return false;
         }
-        Modify(tick, showEffect: true);
+        Modify(tick, RoomTimerNotice.Extend);
         return true;
     }
 
@@ -301,7 +320,7 @@ public class RoomTimer : IUpdatable {
             int delta = duration - seenDuration;
             seenDuration = duration;
             if (broadcast) {
-                field.Broadcast(RoomTimerPacket.Modify(this, delta, Clock.LastModifyEffect));
+                field.Broadcast(RoomTimerPacket.Modify(this, delta, Clock.LastModifyNotice));
             }
         }
         int lapsVersion = Clock.LapsVersion;
