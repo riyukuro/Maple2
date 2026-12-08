@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -20,6 +22,8 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // The test cash shop catalog (Target.CashTestCatalog, off by default): the window's list, balance, buy (2) and gift (3).
 // Off, the cash shop answers as before: no products and a balance of 0, and a buy or a gift sends nothing and takes nothing.
+// NonParallelizable: the tests switch Target.CashTestCatalog and use the catalog's stock, both static.
+[NonParallelizable]
 public class CashTestCatalogTests {
     private const int OtherAccount = 987654;
     private const string Friend = "friend";
@@ -224,6 +228,10 @@ public class CashTestCatalogTests {
         Send(1);
 
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.Balance(int.MaxValue)) }));
+        // The clamp is only what the window is shown: the wallet keeps its value, and a buy takes from it.
+        Assert.That(session.Currency.Meret, Is.EqualTo(long.MaxValue));
+        Buy(1);
+        Assert.That(session.Currency.Meret, Is.EqualTo(long.MaxValue - CashTestCatalog.Find(1)!.SalePrice));
     }
 
     [Test]
@@ -282,6 +290,51 @@ public class CashTestCatalogTests {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 3L * product.SalePrice));
             Assert.That(BagCount(product.ItemId), Is.EqualTo(3));
+        });
+    }
+
+    // Two sessions buy the last piece of a limited product at the same moment: exactly one gets it and pays, the stock is
+    // 0, and the other is refused as sold out and keeps its merets.
+    [Test]
+    public void On_Buy_ConcurrentLastLimitedItemOnlyOneWins() {
+        Target.CashTestCatalog = true;
+        CashProduct product = CashTestCatalog.Find(90000002)!;
+        Buy(product.Id, 2);
+        Assert.That(CashTestCatalog.Remaining(product), Is.EqualTo(1));
+
+        var other = new TestGameSession();
+        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
+        other.Start();
+        other.Session.Currency.Meret = 100_000;
+        test.TakeSent();
+        other.TakeSent();
+
+        using var gate = new Barrier(2);
+        Task first = Task.Run(() => {
+            gate.SignalAndWait();
+            Buy(product.Id);
+        });
+        Task second = Task.Run(() => {
+            gate.SignalAndWait();
+            handler.Handle(other.Session, TestGameSession.Packet(writer => {
+                writer.WriteByte(2);
+                writer.WriteInt(product.Id);
+                writer.WriteInt(1);
+            }));
+        });
+        Task.WaitAll(first, second);
+
+        int bagged = BagCount(product.ItemId) + other.Session.Item.Inventory.Filter(item => item.Id == product.ItemId).Sum(item => item.Amount);
+        long spent = 100_000 - session.Currency.Meret - 2L * product.SalePrice + 100_000 - other.Session.Currency.Meret;
+        List<byte[]> answers = Cash(test.TakeSent()).Concat(Cash(other.TakeSent())).ToList();
+        Assert.Multiple(() => {
+            Assert.That(bagged, Is.EqualTo(3));
+            Assert.That(spent, Is.EqualTo(product.SalePrice));
+            Assert.That(CashTestCatalog.Remaining(product), Is.Zero);
+            Assert.That(answers.Select(Convert.ToHexString), Does.Contain(Hex(CashPacket.BuyError(SoldOut))));
+            // The loser keeps what it had: the first session its 2 earlier buys, the other all of it.
+            Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 2L * product.SalePrice).Or.EqualTo(100_000 - 3L * product.SalePrice));
+            Assert.That(other.Session.Currency.Meret, Is.EqualTo(100_000L).Or.EqualTo(100_000L - product.SalePrice));
         });
     }
 
