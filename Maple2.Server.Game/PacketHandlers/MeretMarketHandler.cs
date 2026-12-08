@@ -701,16 +701,20 @@ public class MeretMarketHandler : FieldPacketHandler {
             return null;
         }
 
-        // The client bills the sale price less the running PremiumMarketSale events (GetSalePrice); a row without a
-        // sale price (a metadata db from before the ingest filled it) keeps the list price, undiscounted.
-        long price = entry.Metadata.SalePrice > 0
-            ? EventSaleRules.PremiumMarketPrice(entry.Metadata.SalePrice, entry.Metadata.CurrencyType, entry.TabId,
-                session.FindEvent(GameEventType.PremiumMarketSale))
-            : entry.Price;
-        // Type 8 (random discount coupon): CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-691).
+        // Type 8 (random discount coupon): CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-695)
+        // applies the coupon rate directly to SalePrice and bypasses CShopEventManager (PremiumMarketSale).
+        long price;
         if (entry.ProductType == 8 && randomPick is { } activePick) {
+            long basePrice = entry.Metadata.SalePrice > 0 ? entry.Metadata.SalePrice : entry.Price;
             int rate = Math.Clamp(activePick.Rate, 0, 100);
-            price = price * (100 - rate) / 100;
+            price = basePrice * (100 - rate) / 100;
+        } else {
+            // The client bills the sale price less the running PremiumMarketSale events (GetSalePrice); a row without a
+            // sale price (a metadata db from before the ingest filled it) keeps the list price, undiscounted.
+            price = entry.Metadata.SalePrice > 0
+                ? EventSaleRules.PremiumMarketPrice(entry.Metadata.SalePrice, entry.Metadata.CurrencyType, entry.TabId,
+                    session.FindEvent(GameEventType.PremiumMarketSale))
+                : entry.Price;
         }
         if (price < 0) {
             return null;

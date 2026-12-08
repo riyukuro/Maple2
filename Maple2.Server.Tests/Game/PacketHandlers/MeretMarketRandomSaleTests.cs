@@ -350,6 +350,26 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
+    // CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-695) bypasses CShopEventManager for type 8:
+    // a running PremiumMarketSale event must not stack onto the random discount coupon.
+    [Test]
+    public void On_BuyType8DuringPremiumMarketSale_DoesNotStackEventSaleDiscount() {
+        Target.CashTestCatalog = true;
+        session.AddEvent(new Maple2.Model.Game.Event.GameEvent(new GameEventMetadata(
+            7400, GameEventType.PremiumMarketSale, DateTime.Now.AddHours(-1), DateTime.Now.AddHours(1),
+            TimeSpan.Zero, TimeSpan.Zero, [], new PremiumMarketSale(2000, [0], 100000),
+            string.Empty, string.Empty, string.Empty, string.Empty)));
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1)); // rate 25%
+
+        (byte sub, int code) = Buy(RandomProductId);
+
+        long expectedPrice = 7900L * (100 - 25) / 100; // 5925, not 4740
+        Assert.Multiple(() => {
+            Assert.That((sub, code), Is.EqualTo(((byte) 0x1E, 0)));
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000 - expectedPrice));
+        });
+    }
+
     [Test]
     public void On_BuyWithTooFewMerets_RefusedAndRestoresStock() {
         Target.CashTestCatalog = true;
