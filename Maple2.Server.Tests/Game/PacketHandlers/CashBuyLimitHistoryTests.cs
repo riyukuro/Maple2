@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -11,6 +13,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -537,6 +540,55 @@ public class CashBuyLimitHistoryTests {
             Assert.That(ReadBuyErrorCode(cashSent[0]), Is.EqualTo(ErrorBuyLimit));
             Assert.That(StoredHistoryCount(), Is.EqualTo(1));
         });
+    }
+
+    private static readonly string[] HistoryColumns =
+        ["Id", "AccountId", "CharacterId", "LimitType", "ProductId", "Count", "ItemUid", "PurchaseTime"];
+
+    private static GameStorage RelationalStorage(CashInventoryTests.SqlRecorder recorder, CashInventoryTests.FakeRelationalConnection conn) {
+        DbContextOptions options = new DbContextOptionsBuilder()
+            .UseMySql(conn, new MySqlServerVersion(new Version(8, 0, 32)))
+            .AddInterceptors(recorder)
+            .Options;
+        var storage = (GameStorage) RuntimeHelpers.GetUninitializedObject(typeof(GameStorage));
+        typeof(GameStorage).GetField("options", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(storage, options);
+        typeof(GameStorage).GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(storage, NullLogger<GameStorage>.Instance);
+        return storage;
+    }
+
+    // The fake reader returns no row; a SQL SUM wants one and EF throws then. Only the statement sent is checked.
+    private static void SendOnly(Action read) {
+        try {
+            read();
+        } catch (InvalidOperationException) { }
+    }
+
+    // In a purchase transaction on MySQL the count must be a locking read (FOR UPDATE): a plain SELECT reads the
+    // REPEATABLE READ snapshot, which misses another session's buy committed after the snapshot opened.
+    [Test]
+    public void GetCashBuyLimitCount_InTransactionOnRelationalProvider_IssuesSelectForUpdate() {
+        var recorder = new CashInventoryTests.SqlRecorder(HistoryColumns);
+        using var conn = new CashInventoryTests.FakeRelationalConnection();
+        using GameStorage.Request db = RelationalStorage(recorder, conn).Context();
+
+        db.BeginTransaction();
+        recorder.Commands.Clear();
+        SendOnly(() => db.GetCashBuyLimitCount(test.AccountId, test.CharacterId, CashBuyLimitType.Character, 90000002, 0));
+
+        Assert.That(recorder.Commands, Has.Count.EqualTo(1));
+        Assert.That(recorder.Commands[0], Does.Contain("FOR UPDATE").And.Contain("`cash-buy-limit-history`"));
+    }
+
+    [Test]
+    public void GetCashBuyLimitCount_OutsideTransaction_IsAPlainRead() {
+        var recorder = new CashInventoryTests.SqlRecorder();
+        using var conn = new CashInventoryTests.FakeRelationalConnection();
+        using GameStorage.Request db = RelationalStorage(recorder, conn).Context();
+
+        SendOnly(() => db.GetCashBuyLimitCount(test.AccountId, test.CharacterId, CashBuyLimitType.Account, 90000002, 0));
+
+        Assert.That(recorder.Commands, Has.Count.EqualTo(1));
+        Assert.That(recorder.Commands[0], Does.Contain("`cash-buy-limit-history`").And.Not.Contain("FOR UPDATE"));
     }
 
     [Test]

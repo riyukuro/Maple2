@@ -724,7 +724,9 @@ public class CashInventoryTests {
         });
     }
 
-    private sealed class SqlRecorder : DbCommandInterceptor {
+    // Shared with CashBuyLimitHistoryTests. Columns: the reader's column names (a FromSql query maps its entity's
+    // columns by name before it reads, so an empty result still needs them).
+    internal sealed class SqlRecorder(params string[] columns) : DbCommandInterceptor {
         public List<string> Commands { get; } = [];
 
         public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result) {
@@ -734,11 +736,11 @@ public class CashInventoryTests {
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result) {
             Commands.Add(command.CommandText);
-            return InterceptionResult<DbDataReader>.SuppressWithResult(new EmptyReader());
+            return InterceptionResult<DbDataReader>.SuppressWithResult(new EmptyReader(columns));
         }
     }
 
-    private sealed class FakeRelationalConnection : DbConnection {
+    internal sealed class FakeRelationalConnection : DbConnection {
         private ConnectionState state = ConnectionState.Closed;
         [AllowNull]
         public override string ConnectionString { get; set; } = "Server=localhost;Database=test;";
@@ -776,7 +778,7 @@ public class CashInventoryTests {
         public override object? ExecuteScalar() => null;
         public override void Prepare() { }
         protected override DbParameter CreateDbParameter() => new FakeParameter();
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => new EmptyReader();
+        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => new EmptyReader([]);
     }
 
     private sealed class FakeParameter : DbParameter {
@@ -816,11 +818,11 @@ public class CashInventoryTests {
         protected override void SetParameter(string parameterName, DbParameter value) { }
     }
 
-    private sealed class EmptyReader : DbDataReader {
+    private sealed class EmptyReader(string[] columns) : DbDataReader {
         public override object this[int ordinal] => throw new IndexOutOfRangeException();
         public override object this[string name] => throw new IndexOutOfRangeException();
         public override int Depth => 0;
-        public override int FieldCount => 0;
+        public override int FieldCount => columns.Length;
         public override bool HasRows => false;
         public override bool IsClosed => false;
         public override int RecordsAffected => 0;
@@ -839,8 +841,8 @@ public class CashInventoryTests {
         public override short GetInt16(int ordinal) => 0;
         public override int GetInt32(int ordinal) => 0;
         public override long GetInt64(int ordinal) => 0;
-        public override string GetName(int ordinal) => string.Empty;
-        public override int GetOrdinal(string name) => -1;
+        public override string GetName(int ordinal) => columns[ordinal];
+        public override int GetOrdinal(string name) => Array.IndexOf(columns, name);
         public override string GetString(int ordinal) => string.Empty;
         public override object GetValue(int ordinal) => DBNull.Value;
         public override int GetValues(object[] values) => 0;
