@@ -1,4 +1,5 @@
-﻿using Maple2.Database.Extensions;
+﻿using System.Runtime.CompilerServices;
+using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -18,11 +19,17 @@ namespace Maple2.Server.Game.PacketHandlers;
 // test catalog (Target.CashTestCatalog, off by default) the server has no cash products, so the window lists none and
 // the other requests (2 buy, 3 gift, 4, 6 and 7 for a bought product), which need a listed product, are read as far as
 // their mode and logged. With it on, the window lists the CashTestCatalog products and shows the merets as its
-// balance; a buy (2) takes the merets and puts the item in the bag, a gift (3) takes them and mails the item to the
-// receiver. There is no cash inventory to take a bought product from, so a refund (4) and a pickup (7) answer that no
-// such product is there, and a gift accept (6) is not answered, as in the client.
+// balance; a buy (2) takes the merets, records a row in the account's cash inventory (cash-inventory) and pushes
+// page 1 of the inventory packet (5).
 public class CashHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.Cash;
+
+    // 0x1e slots per cash inventory page (CashInventoryBag::vfunc_10, cashinventorybag.cpp:217; uicashshopdialog.cpp:815).
+    public const int InventoryPageSize = 30;
+
+    internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private readonly ConditionalWeakTable<GameSession, StrongBox<int>> sessionPages = new();
 
     private enum Command : byte {
         Products = 0,
@@ -55,7 +62,23 @@ public class CashHandler : FieldPacketHandler {
     // A refusal: a mode 8 general error when General, else the code of the buy (2) or gift (3) answer.
     private readonly record struct Refusal(bool General, int Code);
 
-    private static int orderId = 0x51000000;
+    private static int ClampedMeret(GameSession session) => (int) Math.Min(session.Currency.Meret, int.MaxValue);
+
+    private int GetCurrentPage(GameSession session) => sessionPages.TryGetValue(session, out StrongBox<int>? box) ? box.Value : 1;
+
+    private void SetCurrentPage(GameSession session, int page) {
+        if (page >= 1) {
+            sessionPages.GetOrCreateValue(session).Value = page;
+        }
+    }
+
+    private void SendInventoryPage(GameSession session, int page) {
+        IReadOnlyList<CashInventoryItem> rows;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            rows = db.GetCashInventoryPage(session.AccountId, page, InventoryPageSize);
+        }
+        session.Send(CashPacket.Inventory(page, rows));
+    }
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
@@ -64,11 +87,18 @@ public class CashHandler : FieldPacketHandler {
                 session.Send(Target.CashTestCatalog ? CashPacket.Products(CashTestCatalog.Products) : CashPacket.Products());
                 return;
             case Command.Balance:
-                session.Send(CashPacket.Balance(Target.CashTestCatalog ? (int) Math.Min(session.Currency.Meret, int.MaxValue) : 0));
+                session.Send(CashPacket.Balance(Target.CashTestCatalog ? ClampedMeret(session) : 0));
                 return;
-            case Command.Inventory:
-                session.Send(CashPacket.Inventory(packet.ReadInt()));
+            case Command.Inventory: {
+                int page = packet.ReadInt();
+                if (!Target.CashTestCatalog) {
+                    session.Send(CashPacket.Inventory(page));
+                    return;
+                }
+                SetCurrentPage(session, page);
+                SendInventoryPage(session, page);
                 return;
+            }
             case Command.Buy when Target.CashTestCatalog:
                 HandleBuy(session, packet.ReadInt(), packet.ReadInt());
                 return;
@@ -92,7 +122,7 @@ public class CashHandler : FieldPacketHandler {
     // The checks both a buy and a gift make before anything is taken: the quantity, the product, its sale time and its
     // stock. Null with the refusal when one fails: the client's own checks answer a product it does not know with
     // general error 0x6d and one outside its sale time with 0x6a (FUN_140b06680, cashinventorybag.cpp:425).
-    private static CashProduct? Check(int productId, int quantity, out Refusal refusal) {
+    private CashProduct? Check(int productId, int quantity, out Refusal refusal) {
         refusal = default;
         if (quantity < 1 || quantity > CashTestCatalog.MaxQuantity) {
             refusal = new Refusal(false, ErrorUnknown);
@@ -103,7 +133,7 @@ public class CashHandler : FieldPacketHandler {
             refusal = new Refusal(true, GeneralErrorNullProduct);
             return null;
         }
-        if (!CashTestCatalog.OnSale(product, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+        if (!CashTestCatalog.OnSale(product, UtcNow().ToUnixTimeSeconds())) {
             refusal = new Refusal(true, GeneralErrorNotPurchaseDate);
             return null;
         }
@@ -127,17 +157,12 @@ public class CashHandler : FieldPacketHandler {
             session.Send(refusal.General ? CashPacket.Error((byte) Command.Buy, refusal.Code) : CashPacket.BuyError(refusal.Code));
             return;
         }
-        Item? item = CreateItem(session, product, quantity);
-        if (item == null) {
+        if (CreateItem(session, product, quantity) == null) {
             session.Send(CashPacket.BuyError(ErrorUnknown));
             return;
         }
-        if (!session.Item.Inventory.HasRoomFor(item)) {
-            session.Send(CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot));
-            return;
-        }
-        // The price is held (taken, not yet shown) and the wallet and the item are stored in one transaction
-        // (TrySavePurchase); a buy that is not stored gives nothing, and the merets and the stock are put back before
+        // The price is held (taken, not yet shown) and the wallet and cash inventory row are stored in one transaction
+        // (TrySavePurchase); a buy that is not stored records nothing, and the merets and the stock are put back before
         // the account lock is given back (undo), so a session save waiting for the lock writes the old balance.
         long price = (long) product.SalePrice * quantity;
         if (!CashTestCatalog.TryReserve(product, quantity)) {
@@ -149,35 +174,37 @@ public class CashHandler : FieldPacketHandler {
             session.Send(CashPacket.BuyError(ErrorLackMeret));
             return;
         }
-        Item? bagRow = null;
-        bool bagFull = false;
+        long now = UtcNow().ToUnixTimeSeconds();
+        CashInventoryItem? storedRow = null;
         bool stored = session.TrySavePurchase(db => {
-            if (!session.Item.Inventory.HasRoomFor(item)) {
-                bagFull = true;
-                return false;
-            }
-            bagRow = db.CreateItem(session.CharacterId, item);
-            return bagRow != null;
-        }, refused: () => bagFull, undo: () => {
+            storedRow = db.CreateCashInventoryItem(new CashInventoryItem {
+                AccountId = session.AccountId,
+                ProductId = product.Id,
+                ItemId = product.ItemId,
+                Rarity = 1,
+                ProductName = product.Name,
+                Price = product.Price,
+                UnitPrice = product.SalePrice,
+                Quantity = quantity,
+                GiftAllowed = product.GiftAllowed,
+                Refundable = product.Refundable,
+                PurchaseTime = now,
+            });
+            return storedRow != null;
+        }, undo: () => {
             session.Currency.ReturnMeret(price);
             CashTestCatalog.Release(product, quantity);
-        }, out _);
-        if (!stored || bagRow == null) {
-            if (!bagFull) {
-                Logger.Error("Cash buy of {ProductId} not stored, nothing given or charged CharacterId={CharacterId}", product.Id, session.CharacterId);
-            }
-            session.Send(bagFull ? CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot) : CashPacket.BuyError(ErrorUnknown));
+        });
+        if (!stored || storedRow == null) {
+            Logger.Error("Cash buy of {ProductId} not stored, nothing given or charged CharacterId={CharacterId}", product.Id, session.CharacterId);
+            session.Send(CashPacket.BuyError(ErrorUnknown));
             return;
         }
         session.Currency.NotifyMeretTaken(price);
-        // The room was checked in the transaction; a bag filled meanwhile gets the stored row by mail.
-        if (!session.Item.Inventory.Add(bagRow, true)) {
-            bool mailed = session.Item.MailHeldItem(bagRow);
-            Logger.Error("Cash item {ItemId} x{Amount} (paid {Price}) not added to the bag of {CharacterId}: {Outcome}",
-                bagRow.Id, bagRow.Amount, price, session.CharacterId, mailed ? "mailed" : "not mailed, the row stays the character's");
-        }
-        session.Send(CashPacket.BuyResult(Interlocked.Increment(ref orderId), product.Id));
-        session.Send(CashPacket.Balance((int) Math.Min(session.Currency.Meret, int.MaxValue)));
+        session.Send(CashPacket.BuyResult(storedRow.Id, product.Id));
+        session.Send(CashPacket.Balance(ClampedMeret(session)));
+        SetCurrentPage(session, 1);
+        SendInventoryPage(session, 1);
     }
 
     private void HandleGift(GameSession session, int productId, int quantity, string receiverName, string message) {

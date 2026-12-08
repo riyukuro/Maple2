@@ -72,6 +72,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<NurturingDaily> NurturingDaily { get; set; } = null!;
     internal DbSet<PromotionCount> PromotionCount { get; set; } = null!;
     internal DbSet<StoreMark> StoreMark { get; set; } = null!;
+    internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
@@ -146,5 +147,6 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<NurturingDaily>(Maple2.Database.Model.NurturingDaily.Configure);
         modelBuilder.Entity<PromotionCount>(Maple2.Database.Model.PromotionCount.Configure);
         modelBuilder.Entity<StoreMark>(Maple2.Database.Model.StoreMark.Configure);
+        modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);
     }
 }

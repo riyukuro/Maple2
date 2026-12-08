@@ -32,7 +32,7 @@ public sealed record CashProduct(
 //  - Sale over: 90000006 (End is before now; not listed and not bought, the same check).
 public static class CashTestCatalog {
     private const long Open = 1430406000;
-    private const long Forever = 4102412399;
+    internal const long Forever = 4102412399;
 
     public static IReadOnlyList<CashProduct> Products { get; } = [
         new(1, 20300013, "5-Rotors-Walkie-talkie Pack", 1000, 1000, 0, 1, 1, true, true, Open, Forever, 0, 0),

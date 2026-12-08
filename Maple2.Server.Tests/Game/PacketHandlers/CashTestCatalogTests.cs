@@ -99,6 +99,18 @@ public class CashTestCatalogTests {
         return context.Account.AsNoTracking().Single(row => row.Id == test.AccountId).Currency.Meret;
     }
 
+    private int StoredCashInventoryRows(long? accountId = null) {
+        long owner = accountId ?? test.AccountId;
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.CashInventory.AsNoTracking().Count(row => row.AccountId == owner);
+    }
+
+    private int StoredCashInventoryQuantity(int productId, long? accountId = null) {
+        long owner = accountId ?? test.AccountId;
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.CashInventory.AsNoTracking().Where(row => row.AccountId == owner && row.ProductId == productId).Sum(row => row.Quantity);
+    }
+
     private int StoredItemRows() {
         using var context = new Maple2.Database.Context.Ms2Context(test.Options);
         return context.Item.AsNoTracking().Count(row => row.OwnerId == test.CharacterId);
@@ -235,7 +247,7 @@ public class CashTestCatalogTests {
     }
 
     [Test]
-    public void On_Buy_TakesTheMeretsAndGivesTheItem() {
+    public void On_Buy_TakesTheMeretsAndRecordsCashInventoryRow() {
         Target.CashTestCatalog = true;
         CashProduct product = CashTestCatalog.Find(2)!;
 
@@ -245,7 +257,7 @@ public class CashTestCatalogTests {
         var reader = new ByteReader(sent[0], 0);
         reader.ReadShort();
         Assert.Multiple(() => {
-            Assert.That(sent, Has.Count.EqualTo(2));
+            Assert.That(sent, Has.Count.EqualTo(3));
             Assert.That(reader.ReadByte(), Is.EqualTo(2));
             Assert.That(reader.ReadInt(), Is.EqualTo(1));
             int order = reader.ReadInt();
@@ -253,8 +265,8 @@ public class CashTestCatalogTests {
             Assert.That(sent[1], Is.EqualTo(CashPacket.Balance(100_000 - product.SalePrice).ToArray()));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - product.SalePrice));
             Assert.That(StoredMeret(), Is.EqualTo(100_000 - product.SalePrice));
-            Assert.That(BagCount(product.ItemId), Is.EqualTo(1));
-            Assert.That(StoredItemRows(), Is.EqualTo(1));
+            Assert.That(BagCount(product.ItemId), Is.Zero);
+            Assert.That(StoredCashInventoryQuantity(product.Id), Is.EqualTo(1));
         });
     }
 
@@ -269,7 +281,7 @@ public class CashTestCatalogTests {
 
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 3L * product.SalePrice));
-            Assert.That(BagCount(product.ItemId), Is.EqualTo(3));
+            Assert.That(StoredCashInventoryQuantity(product.Id), Is.EqualTo(3));
         });
     }
 
@@ -279,17 +291,17 @@ public class CashTestCatalogTests {
         CashProduct product = CashTestCatalog.Find(90000002)!;
 
         Buy(product.Id, 2);
-        Assert.That(Sent(), Has.Count.EqualTo(2));
+        Assert.That(Sent(), Has.Count.EqualTo(3));
         Buy(product.Id, 2);
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
         Buy(product.Id, 1);
-        Assert.That(Sent(), Has.Count.EqualTo(2));
+        Assert.That(Sent(), Has.Count.EqualTo(3));
         Buy(product.Id, 1);
 
         Assert.Multiple(() => {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 3L * product.SalePrice));
-            Assert.That(BagCount(product.ItemId), Is.EqualTo(3));
+            Assert.That(StoredCashInventoryQuantity(product.Id), Is.EqualTo(3));
         });
     }
 
@@ -324,11 +336,15 @@ public class CashTestCatalogTests {
         });
         Task.WaitAll(first, second);
 
-        int bagged = BagCount(product.ItemId) + other.Session.Item.Inventory.Filter(item => item.Id == product.ItemId).Sum(item => item.Amount);
+        int otherStored;
+        using (var otherCtx = new Maple2.Database.Context.Ms2Context(other.Options)) {
+            otherStored = otherCtx.CashInventory.AsNoTracking().Where(row => row.AccountId == other.AccountId && row.ProductId == product.Id).Sum(row => row.Quantity);
+        }
+        int bought = StoredCashInventoryQuantity(product.Id) + otherStored;
         long spent = 100_000 - session.Currency.Meret - 2L * product.SalePrice + 100_000 - other.Session.Currency.Meret;
         List<byte[]> answers = Cash(test.TakeSent()).Concat(Cash(other.TakeSent())).ToList();
         Assert.Multiple(() => {
-            Assert.That(bagged, Is.EqualTo(3));
+            Assert.That(bought, Is.EqualTo(3));
             Assert.That(spent, Is.EqualTo(product.SalePrice));
             Assert.That(CashTestCatalog.Remaining(product), Is.Zero);
             Assert.That(answers.Select(Convert.ToHexString), Does.Contain(Hex(CashPacket.BuyError(SoldOut))));
@@ -346,6 +362,7 @@ public class CashTestCatalogTests {
             Assert.That(session.Currency.Meret, Is.EqualTo(merets));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(StoredCashInventoryRows(), Is.Zero);
             Assert.That(session.Item.Inventory.Filter(_ => true), Is.Empty);
         });
     }
@@ -361,7 +378,7 @@ public class CashTestCatalogTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(LackBalance)), Hex(CashPacket.BuyError(LackBalance)) }));
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meret, Is.EqualTo(999));
-            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(StoredCashInventoryRows(), Is.Zero);
             Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
         });
     }
@@ -375,18 +392,22 @@ public class CashTestCatalogTests {
 
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meret, Is.Zero);
-            Assert.That(BagCount(CashTestCatalog.Find(1)!.ItemId), Is.EqualTo(1));
+            Assert.That(StoredCashInventoryQuantity(1), Is.EqualTo(1));
         });
     }
 
     [Test]
-    public void On_Buy_FullBagRefused() {
+    public void On_Buy_FullBagStillStoresInCashInventory() {
         Target.CashTestCatalog = true;
         FillBag();
 
         Buy(1);
 
-        AssertRefusedBuy(CashPacket.Error(BuyCommand, NoEmptySlot));
+        Assert.Multiple(() => {
+            Assert.That(Sent(), Has.Count.EqualTo(3));
+            Assert.That(StoredCashInventoryQuantity(1), Is.EqualTo(1));
+            Assert.That(BagCount(CashTestCatalog.Find(1)!.ItemId), Is.Zero);
+        });
     }
 
     [Test]
@@ -439,8 +460,8 @@ public class CashTestCatalogTests {
     private void WatchRelease(CashProduct product) =>
         test.World.OnRelease = () => atRelease = (session.Currency.Meret, CashTestCatalog.Remaining(product));
 
-    // The wallet and the item are stored together; a store that fails gives nothing and takes nothing, and the stock stays.
-    // Both are back before the account lock is given back, and given back once.
+    // The wallet and the cash inventory row are stored together; a store that fails gives nothing and takes nothing,
+    // and the stock stays. Both are back before the account lock is given back, and given back once.
     [Test]
     public void On_Buy_StoreFailureGivesNothingAndChargesNothing() {
         Target.CashTestCatalog = true;
@@ -455,28 +476,7 @@ public class CashTestCatalogTests {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(PurchaseUnknown)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
-            Assert.That(StoredItemRows(), Is.Zero);
-            Assert.That(BagCount(CashTestCatalog.Find(90000002)!.ItemId), Is.Zero);
-            Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
-        });
-    }
-
-    // The bag has room when the buy is checked and none by the time the rows are stored: the buy is refused as a full bag
-    // (no error is logged), and the merets and the stock are back before the lock is given back.
-    [Test]
-    public void On_Buy_BagFilledInsideTheStoreRefused() {
-        Target.CashTestCatalog = true;
-        WatchRelease(CashTestCatalog.Find(90000002)!);
-        test.World.OnAcquire = FillBag;
-
-        Buy(90000002);
-
-        Assert.Multiple(() => {
-            Assert.That(atRelease, Is.EqualTo((100_000L, 3)));
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.Error(BuyCommand, NoEmptySlot)) }));
-            Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
-            // The wallet row is not checked: the in-memory store of the tests has no transaction to roll back.
-            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(StoredCashInventoryRows(), Is.Zero);
             Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
         });
     }

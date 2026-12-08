@@ -1,12 +1,12 @@
-﻿using Maple2.PacketLib.Tools;
+﻿using Maple2.Model.Game;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 
 namespace Maple2.Server.Game.Packets;
 
-// Cash 0x00AD, read by the client's CCashMarketMan::OnCash (client/ms2/cashinventorybag.cpp). The server has no
-// cash products and no cash balance, so the lists are empty and the balance is 0.
+// Cash 0x00AD, read by the client's CCashMarketMan::OnCash (client/ms2/cashinventorybag.cpp).
 public static class CashPacket {
     private enum Command : byte {
         Products = 0,
@@ -38,29 +38,54 @@ public static class CashPacket {
         foreach (CashProduct product in products) {
             pWriter.WriteInt(product.Id);
             pWriter.WriteInt(product.SalePrice);
-
-            pWriter.WriteInt(product.Id);
-            pWriter.WriteUnicodeString(product.Name);
-            pWriter.WriteInt(product.ItemId);
-            pWriter.WriteByte(1); // rarity
-            pWriter.WriteLong(product.Price);
-            pWriter.WriteLong(product.SalePrice);
-            pWriter.WriteByte(product.SaleTag);
-            pWriter.WriteByte(1);
-            pWriter.WriteByte(1);
-            pWriter.WriteInt(product.Slot);
-            pWriter.WriteInt(product.Page);
-            pWriter.WriteBool(product.GiftAllowed);
-            pWriter.WriteBool(product.Refundable);
-            pWriter.WriteLong(product.ListTime);
-            pWriter.WriteLong(product.Start);
-            pWriter.WriteLong(product.End);
-            pWriter.WriteByte(product.LimitType);
-            pWriter.WriteInt(product.LimitTotal);
-            pWriter.WriteInt(CashTestCatalog.Sold(product));
+            WriteProductData(
+                pWriter,
+                product.Id,
+                product.Name,
+                product.ItemId,
+                rarity: 1,
+                product.Price,
+                product.SalePrice,
+                product.SaleTag,
+                product.Slot,
+                product.Page,
+                product.GiftAllowed,
+                product.Refundable,
+                product.ListTime,
+                product.Start,
+                product.End,
+                product.LimitType,
+                product.LimitTotal,
+                CashTestCatalog.Sold(product));
         }
 
         return pWriter;
+    }
+
+    // CCashProductData::Read (commonfiles/cashproductdata.cpp:118).
+    private static void WriteProductData(
+        ByteWriter pWriter, int productId, string name, int itemId, byte rarity, long price, long salePrice,
+        byte saleTag, int slot, int page, bool giftAllowed, bool refundable, long listTime, long start, long end,
+        byte limitType, int limitTotal, int limitSold) {
+        pWriter.WriteInt(productId);
+        pWriter.WriteUnicodeString(name);
+        pWriter.WriteInt(itemId);
+        pWriter.WriteByte(rarity);
+        pWriter.WriteLong(price);
+        pWriter.WriteLong(salePrice);
+        pWriter.WriteByte(saleTag);
+        pWriter.WriteByte(1);
+        pWriter.WriteByte(1);
+        pWriter.WriteInt(slot);
+        pWriter.WriteInt(page);
+        pWriter.WriteBool(giftAllowed);
+        pWriter.WriteBool(refundable);
+        pWriter.WriteLong(listTime);
+        pWriter.WriteLong(start);
+        pWriter.WriteLong(end);
+        pWriter.WriteByte(limitType);
+        pWriter.WriteInt(limitTotal);
+        pWriter.WriteInt(limitSold);
     }
 
     // Code 1 of a buy (CCashMarketMan::OnCash, cashinventorybag.cpp:304): the order, then the products bought, which the window
@@ -135,13 +160,46 @@ public static class CashPacket {
         return pWriter;
     }
 
-    // Code 1, the page asked for and the bought products of that page: a count, then one product each. None here.
-    public static ByteWriter Inventory(int page) {
+    // Code 1, the page asked for and the bought products of that page (CCashInventoryProduct::Read,
+    // commonfiles/cashproductdata.cpp:215).
+    public static ByteWriter Inventory(int page) => Inventory(page, []);
+
+    public static ByteWriter Inventory(int page, IReadOnlyList<CashInventoryItem> items) {
         var pWriter = Packet.Of(SendOp.Cash);
         pWriter.Write<Command>(Command.Inventory);
         pWriter.WriteInt(1);
         pWriter.WriteInt(page);
-        pWriter.WriteInt(0);
+        pWriter.WriteInt(items.Count);
+        foreach (CashInventoryItem row in items) {
+            pWriter.WriteInt(row.SubId);
+            pWriter.WriteInt(row.Id);
+            pWriter.WriteInt(row.ProductId);
+            pWriter.WriteInt(row.Quantity);
+            pWriter.WriteByte(row.GiftAccepted ? (byte) 1 : (byte) 0);
+            pWriter.WriteUnicodeString(row.SenderName);
+            pWriter.WriteUnicodeString(row.GiftMessage);
+
+            CashProduct? catalog = Target.CashTestCatalog ? CashTestCatalog.Find(row.ProductId) : null;
+            WriteProductData(
+                pWriter,
+                row.ProductId,
+                row.ProductName,
+                row.ItemId,
+                row.Rarity,
+                row.Price,
+                row.UnitPrice,
+                catalog?.SaleTag ?? 0,
+                catalog?.Slot ?? 0,
+                catalog?.Page ?? 0,
+                row.GiftAllowed,
+                row.Refundable,
+                catalog?.ListTime ?? row.PurchaseTime,
+                catalog?.Start ?? row.PurchaseTime,
+                catalog?.End ?? CashTestCatalog.Forever,
+                catalog?.LimitType ?? 0,
+                catalog?.LimitTotal ?? 0,
+                catalog != null ? CashTestCatalog.Sold(catalog) : 0);
+        }
 
         return pWriter;
     }
