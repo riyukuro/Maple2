@@ -23,6 +23,19 @@ public class CashTestCatalogTests {
     private const int OtherAccount = 987654;
     private const string Friend = "friend";
 
+    // The command bytes and the codes the client maps to each message (cashinventorybag.cpp:304-961, commonstringtable.cpp:4272-4324).
+    private const byte BuyCommand = 2;
+    private const byte GiftCommand = 3;
+    private const int PurchaseUnknown = 0;     // 0xa7c purchase_unknown / 0xa9b gift_unknown
+    private const int SoldOut = 3;             // 0xa7d purchase_total_sale_count_over
+    private const int LackBalance = 0x2f08;    // 0xa88 purchase_lack_balance
+    private const int NotGiftable = 0x1a;      // 0xa80 purchase_invalid_gift_product
+    private const int InvalidGiftName = 0x67;  // 0xa6d invalid_gift_name
+    private const int SameAccount = 0x68;      // 0xa6e same_account
+    private const int NoEmptySlot = 0x69;      // 0xa6f no_empty_slot
+    private const int NotPurchaseDate = 0x6a;  // 0xa71 not_purchase_date
+    private const int NullProduct = 0x6d;      // 0xa74 null_cash_product_data
+
     private TestGameSession test = null!;
     private CashHandler handler = null!;
     private GameSession session => test.Session;
@@ -259,13 +272,13 @@ public class CashTestCatalogTests {
         Buy(product.Id, 2);
         Assert.That(Sent(), Has.Count.EqualTo(2));
         Buy(product.Id, 2);
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(0x16)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
         Buy(product.Id, 1);
         Assert.That(Sent(), Has.Count.EqualTo(2));
         Buy(product.Id, 1);
 
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(0x16)) }));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(SoldOut)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000 - 3L * product.SalePrice));
             Assert.That(BagCount(product.ItemId), Is.EqualTo(3));
         });
@@ -273,9 +286,9 @@ public class CashTestCatalogTests {
 
     // ---- buy refusals: nothing is taken, given or kept in stock ----
 
-    private void AssertRefusedBuy(int code, long merets = 100_000) {
+    private void AssertRefusedBuy(ByteWriter expected, long merets = 100_000) {
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(code)) }));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(expected) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(merets));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(StoredItemRows(), Is.Zero);
@@ -291,7 +304,7 @@ public class CashTestCatalogTests {
         Buy(1);
         Buy(90000002);
 
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(3)), Hex(CashPacket.BuyError(3)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(LackBalance)), Hex(CashPacket.BuyError(LackBalance)) }));
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meret, Is.EqualTo(999));
             Assert.That(StoredItemRows(), Is.Zero);
@@ -319,7 +332,7 @@ public class CashTestCatalogTests {
 
         Buy(1);
 
-        AssertRefusedBuy(0x1a);
+        AssertRefusedBuy(CashPacket.Error(BuyCommand, NoEmptySlot));
     }
 
     [Test]
@@ -328,18 +341,19 @@ public class CashTestCatalogTests {
 
         Buy(90000003);
 
-        AssertRefusedBuy(0x16);
+        AssertRefusedBuy(CashPacket.BuyError(SoldOut));
     }
 
-    [TestCase(90000005)]
-    [TestCase(90000006)]
-    [TestCase(777)]
-    public void On_Buy_ProductNotOnSaleRefused(int productId) {
+    // Not yet on sale and sale over: general error 0x6a (not_purchase_date); a product the shop does not have: 0x6d (null_cash_product_data).
+    [TestCase(90000005, NotPurchaseDate)]
+    [TestCase(90000006, NotPurchaseDate)]
+    [TestCase(777, NullProduct)]
+    public void On_Buy_ProductNotOnSaleRefused(int productId, int code) {
         Target.CashTestCatalog = true;
 
         Buy(productId);
 
-        AssertRefusedBuy(4);
+        AssertRefusedBuy(CashPacket.Error(BuyCommand, code));
     }
 
     [TestCase(0)]
@@ -353,7 +367,7 @@ public class CashTestCatalogTests {
 
         Buy(1, quantity);
 
-        AssertRefusedBuy(0x1e);
+        AssertRefusedBuy(CashPacket.BuyError(PurchaseUnknown));
     }
 
     // A price times a quantity that would overflow an int is worked out as a long; the cap on the quantity keeps it small.
@@ -405,9 +419,9 @@ public class CashTestCatalogTests {
         Assert.That(db.GetAllMail(friendId).Single().Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (product.ItemId, 2) }));
     }
 
-    private void AssertRefusedGift(int code, string receiver, long friendId = 0) {
+    private void AssertRefusedGift(ByteWriter expected, long friendId = 0) {
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(code, receiver)) }));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(expected) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(friendId == 0 || FriendMail(friendId) == 0);
@@ -421,7 +435,7 @@ public class CashTestCatalogTests {
 
         Gift(1, 1, "nobody");
 
-        AssertRefusedGift(1000, "nobody");
+        AssertRefusedGift(CashPacket.Error(GiftCommand, InvalidGiftName));
     }
 
     [TestCase("")]
@@ -431,7 +445,7 @@ public class CashTestCatalogTests {
 
         Gift(1, 1, name);
 
-        AssertRefusedGift(1000, name);
+        AssertRefusedGift(CashPacket.Error(GiftCommand, InvalidGiftName));
     }
 
     // The buyer's own character, and another character of the buyer's account.
@@ -442,7 +456,7 @@ public class CashTestCatalogTests {
 
         Gift(1, 1, Friend);
 
-        AssertRefusedGift(0x3e9, Friend, friendId);
+        AssertRefusedGift(CashPacket.Error(GiftCommand, SameAccount), friendId);
     }
 
     [Test]
@@ -452,7 +466,7 @@ public class CashTestCatalogTests {
 
         Gift(90000004, 1, Friend);
 
-        AssertRefusedGift(0x3ea, Friend, friendId);
+        AssertRefusedGift(CashPacket.GiftResult(NotGiftable, Friend), friendId);
     }
 
     [Test]
@@ -464,7 +478,7 @@ public class CashTestCatalogTests {
         Gift(1, 1, Friend);
 
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(3, Friend)) }));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(LackBalance, Friend)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(999));
             Assert.That(FriendMail(friendId), Is.Zero);
         });
@@ -477,7 +491,7 @@ public class CashTestCatalogTests {
 
         Gift(90000003, 1, Friend);
 
-        AssertRefusedGift(0x16, Friend, friendId);
+        AssertRefusedGift(CashPacket.GiftResult(SoldOut, Friend), friendId);
     }
 
     [TestCase(0)]
@@ -489,7 +503,7 @@ public class CashTestCatalogTests {
 
         Gift(1, quantity, Friend);
 
-        AssertRefusedGift(0x1e, Friend, friendId);
+        AssertRefusedGift(CashPacket.GiftResult(PurchaseUnknown, Friend), friendId);
     }
 
     [Test]
@@ -499,7 +513,7 @@ public class CashTestCatalogTests {
 
         Gift(90000006, 1, Friend);
 
-        AssertRefusedGift(4, Friend, friendId);
+        AssertRefusedGift(CashPacket.Error(GiftCommand, NotPurchaseDate), friendId);
     }
 
     [Test]
@@ -529,6 +543,6 @@ public class CashTestCatalogTests {
         Send(7, writer => { writer.WriteInt(1); writer.WriteInt(1); writer.WriteInt(1); writer.WriteBool(false); });
         Send(6, writer => { writer.WriteInt(1); writer.WriteInt(1); });
 
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.RefundError(2)), Hex(CashPacket.PickupError(2)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.RefundError(7)), Hex(CashPacket.PickupError(2)) }));
     }
 }

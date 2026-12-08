@@ -35,18 +35,25 @@ public class CashHandler : FieldPacketHandler {
         Pickup = 7,
     }
 
-    // The answer codes the client reads in CCashMarketMan::OnCash (client/ms2/cashinventorybag.cpp:304): a buy's result (2),
-    // a gift's (3), a refund's (4) and a pickup's (7). The message each code shows is the client's own.
-    private const int ErrorLackMeret = 3;
-    private const int ErrorNotSale = 4;
-    private const int ErrorSoldOut = 0x16;
-    private const int ErrorBagFull = 0x1a;
-    private const int ErrorQuantity = 0x1e;
-    private const int ErrorUnknown = 0xff;
-    private const int GiftErrorNoUser = 1000;
-    private const int GiftErrorSameAccount = 0x3e9;
-    private const int GiftErrorNotGiftable = 0x3ea;
-    private const int NoSuchProduct = 2;
+    // The answer codes the client reads in CCashMarketMan::OnCash (client/ms2/cashinventorybag.cpp:304) and the message each
+    // one shows (client/commonfiles/commonstringtable.cpp:4272, strings 0xa68..0xa9c).
+    // Mode 2 (buy) and mode 3 (gift) result codes (cashinventorybag.cpp:681, :751).
+    private const int ErrorUnknown = 0;                   // default: purchase_unknown / gift_unknown
+    private const int ErrorSoldOut = 3;                   // 0xa7d purchase_total_sale_count_over
+    private const int ErrorLackMeret = 0x2f08;            // 0xa88 purchase_lack_balance
+    private const int GiftErrorNotGiftable = 0x1a;        // 0xa80 purchase_invalid_gift_product
+    // Mode 8 general errors, a command byte and a code (cashinventorybag.cpp:466, :954).
+    private const int GeneralErrorInvalidGiftName = 0x67; // 0xa6d invalid_gift_name
+    private const int GeneralErrorSameAccount = 0x68;     // 0xa6e same_account
+    private const int GeneralErrorNoEmptySlot = 0x69;     // 0xa6f no_empty_slot
+    private const int GeneralErrorNotPurchaseDate = 0x6a; // 0xa71 not_purchase_date
+    private const int GeneralErrorNullProduct = 0x6d;     // 0xa74 null_cash_product_data
+    // Mode 4 (refund) and mode 7 (pickup): no such product in the cash inventory (:834, :931).
+    private const int RefundNoInventory = 7;              // 0xa95 refund_no_inventory
+    private const int PickupNoInventory = 2;              // 0xa8f inventory_pickup_no_inventory
+
+    // A refusal: a mode 8 general error when General, else the code of the buy (2) or gift (3) answer.
+    private readonly record struct Refusal(bool General, int Code);
 
     private static int orderId = 0x51000000;
 
@@ -69,10 +76,10 @@ public class CashHandler : FieldPacketHandler {
                 HandleGift(session, packet.ReadInt(), packet.ReadInt(), packet.ReadUnicodeString(), packet.ReadUnicodeString());
                 return;
             case Command.Refund when Target.CashTestCatalog:
-                session.Send(CashPacket.RefundError(NoSuchProduct));
+                session.Send(CashPacket.RefundError(RefundNoInventory));
                 return;
             case Command.Pickup when Target.CashTestCatalog:
-                session.Send(CashPacket.PickupError(NoSuchProduct));
+                session.Send(CashPacket.PickupError(PickupNoInventory));
                 return;
             case Command.AcceptGift when Target.CashTestCatalog:
                 return;
@@ -83,20 +90,25 @@ public class CashHandler : FieldPacketHandler {
     }
 
     // The checks both a buy and a gift make before anything is taken: the quantity, the product, its sale time and its
-    // stock. Null with the error code when one fails.
-    private static CashProduct? Check(int productId, int quantity, out int error) {
-        error = 0;
+    // stock. Null with the refusal when one fails: the client's own checks answer a product it does not know with
+    // general error 0x6d and one outside its sale time with 0x6a (FUN_140b06680, cashinventorybag.cpp:425).
+    private static CashProduct? Check(int productId, int quantity, out Refusal refusal) {
+        refusal = default;
         if (quantity < 1 || quantity > CashTestCatalog.MaxQuantity) {
-            error = ErrorQuantity;
+            refusal = new Refusal(false, ErrorUnknown);
             return null;
         }
         CashProduct? product = CashTestCatalog.Find(productId);
-        if (product == null || !CashTestCatalog.OnSale(product, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
-            error = ErrorNotSale;
+        if (product == null) {
+            refusal = new Refusal(true, GeneralErrorNullProduct);
+            return null;
+        }
+        if (!CashTestCatalog.OnSale(product, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+            refusal = new Refusal(true, GeneralErrorNotPurchaseDate);
             return null;
         }
         if (CashTestCatalog.Remaining(product) < quantity) {
-            error = ErrorSoldOut;
+            refusal = new Refusal(false, ErrorSoldOut);
             return null;
         }
         return product;
@@ -110,18 +122,18 @@ public class CashHandler : FieldPacketHandler {
     }
 
     private void HandleBuy(GameSession session, int productId, int quantity) {
-        CashProduct? product = Check(productId, quantity, out int error);
+        CashProduct? product = Check(productId, quantity, out Refusal refusal);
         if (product == null) {
-            session.Send(CashPacket.BuyError(error));
+            session.Send(refusal.General ? CashPacket.Error((byte) Command.Buy, refusal.Code) : CashPacket.BuyError(refusal.Code));
             return;
         }
         Item? item = CreateItem(session, product, quantity);
         if (item == null) {
-            session.Send(CashPacket.BuyError(ErrorQuantity));
+            session.Send(CashPacket.BuyError(ErrorUnknown));
             return;
         }
         if (!session.Item.Inventory.HasRoomFor(item)) {
-            session.Send(CashPacket.BuyError(ErrorBagFull));
+            session.Send(CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot));
             return;
         }
         // The price is held (taken, not yet shown) and the wallet and the item are stored in one transaction
@@ -148,7 +160,7 @@ public class CashHandler : FieldPacketHandler {
             session.Currency.ReturnMeret(price);
             CashTestCatalog.Release(product, quantity);
             Logger.Error("Cash buy of {ProductId} not stored, nothing given or charged CharacterId={CharacterId}", product.Id, session.CharacterId);
-            session.Send(CashPacket.BuyError(session.Item.Inventory.HasRoomFor(item) ? ErrorUnknown : ErrorBagFull));
+            session.Send(session.Item.Inventory.HasRoomFor(item) ? CashPacket.BuyError(ErrorUnknown) : CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot));
             return;
         }
         session.Currency.NotifyMeretTaken(price);
@@ -164,10 +176,15 @@ public class CashHandler : FieldPacketHandler {
 
     private void HandleGift(GameSession session, int productId, int quantity, string receiverName, string message) {
         void Fail(int code) => session.Send(CashPacket.GiftResult(code, receiverName));
+        void General(int code) => session.Send(CashPacket.Error((byte) Command.Gift, code));
 
-        CashProduct? product = Check(productId, quantity, out int error);
+        CashProduct? product = Check(productId, quantity, out Refusal refusal);
         if (product == null) {
-            Fail(error);
+            if (refusal.General) {
+                General(refusal.Code);
+            } else {
+                Fail(refusal.Code);
+            }
             return;
         }
         if (!product.GiftAllowed) {
@@ -181,18 +198,18 @@ public class CashHandler : FieldPacketHandler {
         }
         Item? item = CreateItem(session, product, quantity);
         if (item == null) {
-            Fail(ErrorQuantity);
+            Fail(ErrorUnknown);
             return;
         }
 
         using GameStorage.Request db = session.GameStorage.Context();
         (long AccountId, long CharacterId, string Name)? receiver = string.IsNullOrWhiteSpace(receiverName) ? null : db.FindCharacterByName(receiverName, skipPendingDelete: true);
         if (receiver == null) {
-            Fail(GiftErrorNoUser);
+            General(GeneralErrorInvalidGiftName);
             return;
         }
         if (receiver.Value.AccountId == session.AccountId) {
-            Fail(GiftErrorSameAccount);
+            General(GeneralErrorSameAccount);
             return;
         }
 

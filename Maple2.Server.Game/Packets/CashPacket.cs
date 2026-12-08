@@ -16,6 +16,7 @@ public static class CashPacket {
         RefundResult = 4,
         Inventory = 5,
         PickupResult = 7,
+        Error = 8,
         Enabled = 9,
     }
 
@@ -92,6 +93,16 @@ public static class CashPacket {
         pWriter.Write<Command>(Command.GiftResult);
         pWriter.WriteInt(code);
         pWriter.WriteUnicodeString(receiver);
+
+        return pWriter;
+    }
+
+    // A general cash shop error, a command byte and a code (CCashMarketMan::OnCash mode 8, cashinventorybag.cpp:954 -> :466).
+    public static ByteWriter Error(byte command, int code) {
+        var pWriter = Packet.Of(SendOp.Cash);
+        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteByte(command);
+        pWriter.WriteInt(code);
 
         return pWriter;
     }
