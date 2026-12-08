@@ -348,12 +348,26 @@ public sealed class MarriageManager {
         using (GameStorage.Request db = session.GameStorage.Context()) {
             halls = db.GetGuestWeddingHalls(session.CharacterId, now - WeddingCeremony.EnterWindowSeconds, now + WeddingCeremony.EnterWindowSeconds);
         }
+        var activeGuestMarriages = new HashSet<long>();
         foreach ((WeddingHall hall, MaritalStatus coupleStatus) in halls) {
             if (WeddingInviteRules.GuestTicket(hall.GuestList, session.CharacterId, hall.MarriageId, Marriage.Id, coupleStatus, hall.CeremonyTime, now, WeddingCeremony.EnterWindowSeconds)) {
+                activeGuestMarriages.Add(hall.MarriageId);
                 SendTicket(hall.MarriageId, hall);
             } else if (!WeddingInviteRules.HallNotHeld(coupleStatus)) {
                 TakeBackTicket(hall.MarriageId);
             }
+        }
+
+        // A hall whose reservation ended (cancelled, expired or broken) is no longer listed: a ticket sent for it
+        // goes too, unless it is this player's own hall.
+        long ownActive = WeddingHall.Id != 0 && Marriage.Id != 0 && WeddingInviteRules.HallNotHeld(Marriage.Status) ? Marriage.Id : 0;
+        List<long> stale;
+        lock (ticketsSent) {
+            stale = ticketsSent.Select(ticket => ticket.MarriageId).Distinct()
+                .Where(id => id != ownActive && !activeGuestMarriages.Contains(id)).ToList();
+        }
+        foreach (long marriageId in stale) {
+            TakeBackTicket(marriageId);
         }
     }
 
@@ -941,6 +955,10 @@ public sealed class MarriageManager {
         ClearReservationAsk();
         if (update) {
             session.Send(WeddingPacket.UpdateHall(WeddingHall));
+        }
+        // The hall is gone, so is the way in: the couple's own ticket for it (Wedding 25).
+        if (Marriage.Id != 0) {
+            TakeBackTicket(Marriage.Id);
         }
     }
 

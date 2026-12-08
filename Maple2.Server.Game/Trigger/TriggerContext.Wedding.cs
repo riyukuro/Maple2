@@ -29,6 +29,13 @@ public partial class TriggerContext {
         logger.Information("[WeddingBroken] marriage:{MarriageId}, couple:{Partner1},{Partner2}, map:{MapId}, room:{RoomId}",
             ceremony.MarriageId, ceremony.Couple[0], ceremony.Couple[1], Field.MapId, Field.RoomId);
 
+        // The hall is over: the couple's and the guests' tickets for it go from the clients in the room (Wedding 25),
+        // whether or not the reservation row is still stored. Guests outside the room drop theirs on their next ticket
+        // check, as do the couple's players who are not in the room.
+        foreach (FieldPlayer player in Field.Players.Values.ToList()) {
+            player.Session.Marriage.TakeBackTicket(ceremony.MarriageId);
+        }
+
         using (GameStorage.Request db = Field.GameStorage.Context()) {
             WeddingHall? hall = db.GetWeddingHall(marriageId: ceremony.MarriageId);
             if (hall == null) {

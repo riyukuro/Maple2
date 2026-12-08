@@ -16,6 +16,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 
@@ -231,6 +232,54 @@ public class TriggerHallGameTests : TriggerTestBase {
 
         Action("""<action name="wedding_broken" />""");
         Assert.That(test.World.MarriageRequests, Has.Count.EqualTo(1));
+    }
+
+    // The wedding modes the client was sent since the last read, as (mode, marriage id of the ticket modes).
+    private List<(byte Mode, long Id)> WeddingModes() {
+        return Sent(SendOp.Wedding).Select(reader => {
+            byte mode = reader.ReadByte();
+            return (mode, mode == 25 ? reader.ReadLong() : 0L);
+        }).ToList();
+    }
+
+    private void HoldTicket(long marriageId) {
+        typeof(MarriageManager).GetMethod("SendTicket", Any)!.Invoke(test.Session.Marriage, [marriageId, new WeddingHall { Id = 1, MarriageId = marriageId, CeremonyTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), ReserverAccountId = 1, ReserverCharacterId = 1, ReserverName = "a", PartnerName = "b" }]);
+    }
+
+    // The broken hall's tickets go from the clients in the room (Wedding 25, the only per-hall removal the client
+    // has), the one the room's player holds as a guest or as the couple, even when the reservation row is already
+    // gone. A ticket of another hall stays.
+    [Test]
+    public void WeddingBroken_TakesBackTheHallTickets() {
+        StartHall();
+        WeddingCeremony ceremony = Field.Wedding = new WeddingCeremony(7001, CharacterId, PartnerId, CharacterId);
+        HoldTicket(7001);
+        HoldTicket(7002);
+        test.TakeSent();
+
+        Action("""<action name="wedding_broken" />""");
+        Assert.That(WeddingModes().Where(m => m.Mode == 25), Is.EqualTo(new[] { ((byte) 25, 7001L) }));
+
+        // A second call does nothing more, and the other hall's ticket is still held (taken back once).
+        Action("""<action name="wedding_broken" />""");
+        Assert.That(WeddingModes(), Is.Empty);
+        test.Session.Marriage.TakeBackTicket(7002);
+        Assert.That(WeddingModes(), Is.EqualTo(new[] { ((byte) 25, 7002L) }));
+        Assert.That(ceremony.Broken, Is.True);
+    }
+
+    // A player outside the room whose hall left the stored list (broken, cancelled, expired) drops the ticket on the
+    // next ticket check; the ticket of a hall that is still listed stays.
+    [Test]
+    public void TicketCheck_DropsTheTicketOfAnEndedHall() {
+        StartHall();
+        HoldTicket(7001);
+        test.TakeSent();
+
+        typeof(MarriageManager).GetMethod("SendGuestTickets", Any)!.Invoke(test.Session.Marriage, []);
+        Assert.That(WeddingModes(), Is.EqualTo(new[] { ((byte) 25, 7001L) }));
+        typeof(MarriageManager).GetMethod("SendGuestTickets", Any)!.Invoke(test.Session.Marriage, []);
+        Assert.That(WeddingModes(), Is.Empty);
     }
 
     // A completed vow is never broken afterwards: the hall state stays weddingComplete.
