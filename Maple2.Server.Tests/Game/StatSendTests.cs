@@ -77,6 +77,26 @@ public class StatSendTests {
         Assert.That(Stats(watcher, player.ObjectId), Is.EqualTo(new[] { BasicAttribute.Health }));
     }
 
+    // Retail broadcasts StateFallDamage (0x0065) to other players in the field right after the faller's Health Stat
+    // update, carrying the faller's object id and damage amount.
+    [Test]
+    public void AFall_SendsHealthThenFallDamageToOtherPlayersInTheField() {
+        player.FallDamage(100);
+
+        List<byte[]> own = test.TakeSent();
+        List<byte[]> watched = watcher.TakeSent();
+        List<SendOp> watchedOps = watched.Select(TestGameSession.Op).Where(op => op is SendOp.Stat or SendOp.StateFallDamage).ToList();
+        byte[] ownFall = own.Single(packet => TestGameSession.Op(packet) == SendOp.StateFallDamage);
+        byte[]? watchedFall = watched.SingleOrDefault(packet => TestGameSession.Op(packet) == SendOp.StateFallDamage);
+
+        Assert.Multiple(() => {
+            Assert.That(watchedOps, Is.EqualTo(new[] { SendOp.Stat, SendOp.StateFallDamage }));
+            Assert.That(watchedFall, Is.EqualTo(ownFall));
+            Assert.That(System.BitConverter.ToInt32(ownFall, 2), Is.EqualTo(player.ObjectId));
+            Assert.That(System.BitConverter.ToInt32(ownFall, 6), Is.GreaterThan(0));
+        });
+    }
+
     [Test]
     public void SpiritAndStaminaUse_GoToThePlayerAlone() {
         player.ConsumeSp(10);

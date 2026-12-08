@@ -1131,7 +1131,7 @@ public class FieldPlayer : Actor<Player> {
         int damage = (int) damageD;
         if (damage > 0) {
             ConsumeHp(damage);
-            Session.Send(FallDamagePacket.FallDamage(ObjectId, damage));
+            Field.Broadcast(FallDamagePacket.FallDamage(ObjectId, damage));
             Session.ConditionUpdate(ConditionType.fall_damage, targetLong: damage);
             if (!IsDead) {
                 Session.ConditionUpdate(ConditionType.fall_survive);
