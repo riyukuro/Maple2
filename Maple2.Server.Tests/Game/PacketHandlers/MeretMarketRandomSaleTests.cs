@@ -1,0 +1,418 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
+
+namespace Maple2.Server.Tests.Game.PacketHandlers;
+
+// MeretMarket random sale (mode 114 -> reply 0x72) and the test catalog random-sale row (Target.CashTestCatalog,
+// off by default). NonParallelizable: switches Target.CashTestCatalog and uses the catalog's static stock and picks.
+[NonParallelizable]
+public class MeretMarketRandomSaleTests {
+    private const int RandomProductId = CashTestCatalog.RandomSaleProductId;
+    private const int RandomItemId = 20300052;
+    private const byte RandomPaybackType = 7;
+    private const byte RandomDiscountType = 8;
+    private const byte HomeTab = 10;
+    private const int Town = 90000100;
+    private static readonly DateTime FixedNow = new(2026, 12, 8, 12, 0, 0, DateTimeKind.Local);
+
+    private TestGameSession test = null!;
+    private GameSession session => test.Session;
+    private DateTime now;
+    private Func<int, int>? picker;
+    private long storedAtStart;
+
+    [SetUp]
+    public void SetUp() {
+        now = FixedNow;
+        picker = _ => 15; // entry id 16, rate 25%, effectLevel 2
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(RandomItemId, slotMax: 10));
+        test.Start();
+        test.EnterMap(TestGameSession.Map(Town));
+        SetMarket();
+        session.Currency.Meret = 50_000;
+        CashTestCatalog.ResetStock();
+        storedAtStart = StoredMeret();
+        test.TakeSent();
+    }
+
+    [TearDown]
+    public void TearDown() {
+        Target.CashTestCatalog = false;
+        CashTestCatalog.ResetStock();
+    }
+
+    private void SetMarket(params MeretMarketItemMetadata[] rows) {
+        object server = typeof(GameSession).GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
+        typeof(Maple2.Server.Game.GameServer).GetField("bannerCache", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(server, ImmutableList<SystemBanner>.Empty);
+        var table = new MeretMarketTable(rows.ToDictionary(row => row.Id));
+        typeof(Maple2.Server.Game.GameServer).GetField("premiumMarketCache", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(server, Maple2.Server.Game.GameServer.PremiumMarket(table, id => session.ItemMetadata.TryGet(id, out ItemMetadata? item) ? item : null));
+    }
+
+    private MeretMarketHandler Handler() => new() {
+        TableMetadata = test.TableMetadata,
+        ServerTableMetadata = test.ServerTableMetadata,
+        BanWordStorage = null!,
+        Clock = () => now,
+        RandomPicker = picker,
+    };
+
+    private List<byte[]> SendMarket(Action<ByteWriter> write) {
+        test.TakeSent();
+        Handler().Handle(session, TestGameSession.Packet(write));
+        return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.MeretMarket).ToList();
+    }
+
+    private List<byte[]> RequestPick(int productId, byte type) => SendMarket(writer => {
+        writer.WriteByte(114);
+        writer.WriteInt(productId);
+        writer.WriteByte(type);
+    });
+
+    private List<byte[]> RequestHome() => SendMarket(writer => {
+        writer.WriteByte(101);
+        writer.WriteByte(0);
+        writer.WriteByte(HomeTab);
+    });
+
+    private (byte Sub, int Code) Buy(int premiumId, long shownPrice = 1) {
+        byte[] answer = SendMarket(writer => {
+            writer.WriteByte(30);
+            writer.WriteByte(0);
+            writer.WriteInt(premiumId);
+            writer.WriteLong(0);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+            writer.WriteLong(0);
+            writer.WriteInt(0);
+            writer.WriteInt(1);
+            writer.WriteInt(0);
+            writer.WriteBool(false);
+            writer.WriteUnicodeString(string.Empty);
+            writer.WriteUnicodeString(string.Empty);
+            writer.WriteLong(shownPrice);
+            writer.WriteBool(false);
+            writer.WriteByte(3);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+        }).Single();
+        return (answer[2], answer[2] == 0x1F ? BitConverter.ToInt32(answer, answer.Length - 4) : 0);
+    }
+
+    private long Owned() => session.Item.Inventory.Find(RandomItemId).Sum(item => item.Amount);
+
+    private long StoredMeret() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Account.AsNoTracking().Single(row => row.Id == test.AccountId).Currency.Meret;
+    }
+
+    private int StoredItemRows() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Item.AsNoTracking().Count(row => row.OwnerId == test.CharacterId);
+    }
+
+    // Mirrors CDBPremiumProduct::Read (meratmarketbasketinfo.cpp:523-596) and CMeratMarketPremiumProduct::Read (:1127)
+    // to prove the wire layout of a type 7 / 8 product inside FeaturedPremium (mode 0x65, section 0) has zero stray bytes.
+    private static (int ProductId, byte ProductType, int RandomSaleId, int RandomRate, int RandomEffect, long RandomDay, int BuyCount)
+        ReadFirstHomeRandomProduct(byte[] packet) {
+        var r = new ByteReader(packet, 2);
+        Assert.That(r.ReadByte(), Is.EqualTo(101)); // FeaturedPremium
+        Assert.That(r.ReadByte(), Is.EqualTo(0));   // section 0 (Home)
+        Assert.That(r.ReadByte(), Is.EqualTo(HomeTab));
+        Assert.That(r.ReadByte(), Is.Zero); // home group 0
+        Assert.That(r.ReadByte(), Is.Zero); // home group 1
+        Assert.That(r.ReadByte(), Is.Zero); // home group 2
+        Assert.That(r.ReadByte(), Is.Zero);
+        byte slots = r.ReadByte();
+        Assert.That(slots, Is.EqualTo(2));
+        Assert.That(r.ReadBool(), Is.True);  // slot 0 exists
+        Assert.That(r.ReadBool(), Is.False); // kind 0 (premium)
+        int keyId = r.ReadInt();
+        Assert.That(r.ReadLong(), Is.Zero);  // ugc id
+        int id = r.ReadInt();
+        Assert.That(id, Is.EqualTo(keyId));
+        r.ReadByte();
+        r.ReadUnicodeString(); // name
+        byte productType = r.ReadByte();
+        r.ReadInt(); // parentId
+        r.ReadInt();
+        r.ReadInt();
+        r.ReadByte();
+        r.ReadByte(); // saleTag
+        r.ReadByte(); // currency
+        r.ReadLong(); // price
+        r.ReadLong(); // salePrice
+        r.ReadBool(); // giftable
+        r.ReadLong(); // saleStart
+        r.ReadLong(); // saleEnd
+        r.ReadInt();
+        r.ReadInt();
+        r.ReadByte(); // buy limit scope
+        r.ReadInt();  // buy limit count
+        r.ReadByte(); // buy limit reset
+        r.ReadShort(); // minLevel
+        r.ReadShort(); // maxLevel
+        r.ReadInt();   // jobRequirement
+        r.ReadInt();   // itemId
+        r.ReadByte();  // rarity
+        r.ReadInt();   // quantity
+        r.ReadInt();   // durationInDays
+        r.ReadInt();   // bonusQuantity
+        r.ReadInt();   // tabId
+        r.ReadInt();
+        r.ReadByte();
+        r.ReadInt();    // bannerTag
+        r.ReadString(); // banner
+        r.ReadString();
+        r.ReadByte();
+        r.ReadByte();
+        r.ReadInt();
+        r.ReadByte();
+        r.ReadInt(); // achievementId
+        r.ReadInt(); // achievementRank
+        r.ReadInt();
+        r.ReadBool(); // pcCafe
+        r.ReadByte();
+        r.ReadInt();
+        if (r.ReadBool()) { // promoData
+            r.ReadString();
+            r.ReadLong();
+            r.ReadLong();
+        }
+        r.ReadByte();
+        r.ReadUnicodeString();
+        r.ReadBool(); // showSaleTime
+        int randomSaleId = r.ReadInt();
+        int randomRate = r.ReadInt();
+        int randomEffect = r.ReadInt();
+        long randomDay = r.ReadLong();
+        int buyCount = r.ReadInt();
+        // Type 7/8 has no sub-product count byte; the next byte is slot 1's exists flag (false).
+        Assert.That(r.ReadBool(), Is.False);
+        Assert.That(r.Available, Is.Zero);
+        return (id, productType, randomSaleId, randomRate, randomEffect, randomDay, buyCount);
+    }
+
+    // ---- off by default ----
+
+    [Test]
+    public void Off_HomeDoesNotListRow_Mode114IsSilent_BuyIsRefused() {
+        byte[] home = RequestHome().Single();
+        Assert.That(home[9], Is.Zero); // 0 slots
+
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Is.Empty);
+        Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorNotSale)));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+    }
+
+    // ---- mode 114 -> 0x72 and home listing wire layout ----
+
+    [Test]
+    public void On_Mode114_Replies0x72AndHomeListsRandomSaleRow() {
+        Target.CashTestCatalog = true;
+
+        byte[] homeBefore = RequestHome().Single();
+        var before = ReadFirstHomeRandomProduct(homeBefore);
+        Assert.That(before, Is.EqualTo((RandomProductId, RandomDiscountType, 0, 0, 0, 0L, 0)));
+
+        byte[] reply = RequestPick(RandomProductId, RandomDiscountType).Single();
+        var reader = new ByteReader(reply, 2);
+        long expectedDay = new DateTimeOffset(now).ToUnixTimeSeconds();
+        Assert.Multiple(() => {
+            Assert.That(reader.ReadByte(), Is.EqualTo(0x72));
+            Assert.That(reader.ReadInt(), Is.EqualTo(RandomProductId));
+            Assert.That(reader.ReadInt(), Is.EqualTo(16));
+            Assert.That(reader.ReadInt(), Is.EqualTo(25));
+            Assert.That(reader.ReadByte(), Is.EqualTo((byte) 2));
+            Assert.That(reader.ReadLong(), Is.EqualTo(expectedDay));
+            Assert.That(reader.Available, Is.Zero);
+        });
+
+        byte[] homeAfter = RequestHome().Single();
+        var after = ReadFirstHomeRandomProduct(homeAfter);
+        Assert.That(after, Is.EqualTo((RandomProductId, RandomDiscountType, 16, 25, 2, expectedDay, 0)));
+    }
+
+    [Test]
+    public void On_Mode114_DuplicateSameDayRefused_NextDayCreatesNewPick() {
+        Target.CashTestCatalog = true;
+
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+        picker = _ => 30; // would be id 31, rate 40%, effectLevel 3 if allowed
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Is.Empty);
+        Assert.That(CashTestCatalog.GetRandomSalePick(session.AccountId, RandomProductId, now)?.SaleId, Is.EqualTo(16));
+
+        now = FixedNow.AddDays(1);
+        byte[] nextDayReply = RequestPick(RandomProductId, RandomDiscountType).Single();
+        var reader = new ByteReader(nextDayReply, 2);
+        Assert.Multiple(() => {
+            Assert.That(reader.ReadByte(), Is.EqualTo(0x72));
+            Assert.That(reader.ReadInt(), Is.EqualTo(RandomProductId));
+            Assert.That(reader.ReadInt(), Is.EqualTo(31));
+            Assert.That(reader.ReadInt(), Is.EqualTo(40));
+            Assert.That(reader.ReadByte(), Is.EqualTo((byte) 3));
+            Assert.That(reader.ReadLong(), Is.EqualTo(new DateTimeOffset(now).ToUnixTimeSeconds()));
+            Assert.That(reader.Available, Is.Zero);
+        });
+    }
+
+    [TestCase(RandomProductId, RandomPaybackType)] // wrong type byte for type 8 row
+    [TestCase(RandomProductId, (byte) 1)]          // non-random type byte
+    [TestCase(99999999, RandomDiscountType)]       // unknown product
+    public void On_Mode114_RefusedRequestSendsNothingAndChangesNothing(int productId, byte type) {
+        Target.CashTestCatalog = true;
+
+        Assert.That(RequestPick(productId, type), Is.Empty);
+        Assert.Multiple(() => {
+            Assert.That(CashTestCatalog.GetRandomSalePick(session.AccountId, RandomProductId, now), Is.Null);
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+    }
+
+    [Test]
+    public void On_Mode114_Type7ProductAlsoReplies0x72() {
+        const int paybackProductId = 90000099;
+        SetMarket(CashTestCatalog.RandomSaleProduct with { Id = paybackProductId, ProductType = RandomPaybackType });
+        picker = _ => 0; // id 1, rate 10%, effectLevel 1
+
+        byte[] reply = RequestPick(paybackProductId, RandomPaybackType).Single();
+        var reader = new ByteReader(reply, 2);
+        Assert.Multiple(() => {
+            Assert.That(reader.ReadByte(), Is.EqualTo(0x72));
+            Assert.That(reader.ReadInt(), Is.EqualTo(paybackProductId));
+            Assert.That(reader.ReadInt(), Is.EqualTo(1));
+            Assert.That(reader.ReadInt(), Is.EqualTo(10));
+            Assert.That(reader.ReadByte(), Is.EqualTo((byte) 1));
+            Assert.That(reader.ReadLong(), Is.EqualTo(new DateTimeOffset(now).ToUnixTimeSeconds()));
+            Assert.That(reader.Available, Is.Zero);
+        });
+    }
+
+    // ---- purchase money and stock safety ----
+
+    [Test]
+    public void On_BuyBeforePick_RefusedWithExpired_NothingTaken() {
+        Target.CashTestCatalog = true;
+
+        Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorNotSaleExpired)));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+    }
+
+    [Test]
+    public void On_BuyAfterPick_ChargesDiscountedPriceAndDeliversItem() {
+        Target.CashTestCatalog = true;
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+        long expectedPrice = 7900L * (100 - 25) / 100; // 5925
+
+        (byte sub, int code) = Buy(RandomProductId);
+
+        Assert.Multiple(() => {
+            Assert.That((sub, code), Is.EqualTo(((byte) 0x1E, 0)));
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000 - expectedPrice));
+            Assert.That(StoredMeret(), Is.EqualTo(50_000 - expectedPrice));
+            Assert.That(Owned(), Is.EqualTo(1));
+            Assert.That(StoredItemRows(), Is.EqualTo(1));
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal - 1));
+        });
+    }
+
+    [Test]
+    public void On_BuyWithTooFewMerets_RefusedAndRestoresStock() {
+        Target.CashTestCatalog = true;
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+        session.Currency.Meret = 100;
+
+        Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, 0x88)));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(100));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+    }
+
+    [Test]
+    public void On_BuyWhenSoldOut_RefusedAndTakesNothing() {
+        Target.CashTestCatalog = true;
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+        Assert.That(CashTestCatalog.TryReserveRandomSale(CashTestCatalog.RandomSaleLimitTotal), Is.True);
+
+        Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorSoldOut)));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.Zero);
+        });
+    }
+
+    // Store failure: both merets and stock are restored inside TrySavePurchase's undo, before the account lock is released.
+    [Test]
+    public void On_BuyStoreFailure_RestoresMeretsAndStockBeforeAccountLockRelease() {
+        Target.CashTestCatalog = true;
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+        (long Meret, int Stock)? atRelease = null;
+        test.World.OnRelease = () => atRelease = (session.Currency.Meret, CashTestCatalog.RandomSaleRemaining());
+        test.FailSave = _ => true;
+
+        (byte sub, int code) = Buy(RandomProductId);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That((sub, code), Is.EqualTo(((byte) 0x1F, 1)));
+            Assert.That(atRelease, Is.EqualTo((50_000L, CashTestCatalog.RandomSaleLimitTotal)));
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(StoredItemRows(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+    }
+
+    // Existing DB rows serialized before ProductType existed still deserialize as type 1.
+    [Test]
+    public void LegacyMetadataJsonWithoutProductType_DefaultsToTypeOne() {
+        string json = """
+        {"Id":10000,"ParentId":0,"TabId":10,"Banner":"","BannerTag":1,"ItemId":20300052,"Rarity":1,"Quantity":1,
+         "BonusQuantity":0,"DurationInDays":0,"SaleTag":0,"CurrencyType":1,"Price":100,"SalePrice":100,
+         "SaleStartTime":0,"SaleEndTime":0,"JobRequirement":-1,"RestockUnavailable":false,"RequireMinLevel":0,
+         "RequireMaxLevel":0,"RequireAchievementId":0,"RequireAchievementRank":0,"PcCafe":false,"Giftable":false,
+         "ShowSaleTime":false,"PromoName":"","PromoStartTime":0,"PromoEndTime":0}
+        """;
+        MeretMarketItemMetadata metadata = JsonSerializer.Deserialize<MeretMarketItemMetadata>(json)!;
+        var item = new PremiumMarketItem(metadata, TestGameSession.Metadata(RandomItemId));
+        Assert.That(item.ProductType, Is.EqualTo((byte) 1));
+    }
+}

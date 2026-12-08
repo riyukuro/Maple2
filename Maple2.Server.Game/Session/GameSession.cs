@@ -1348,10 +1348,12 @@ public sealed partial class GameSession : Core.Network.Session {
     // See ReactorRules.SendsEvent: a Reactor event no reactor row names is kept from the client.
     public bool SendsEvent(GameEvent gameEvent) => ReactorRules.SendsEvent(gameEvent.Metadata.Type, gameEvent.Id, TableMetadata.ReactorTable);
 
-    public IEnumerable<PremiumMarketItem> GetPremiumMarketItems(params int[] tabIds) => server.GetPremiumMarketItems(tabIds);
+    public IEnumerable<PremiumMarketItem> GetPremiumMarketItems(params int[] tabIds) =>
+        server.GetPremiumMarketItems(tabIds, itemId => ItemMetadata.TryGet(itemId, out ItemMetadata? item) ? item : null);
     public IList<SystemBanner> GetSystemBanners() => server.GetSystemBanners();
 
-    public PremiumMarketItem? GetPremiumMarketItem(int id, int subId = 0) => server.GetPremiumMarketItem(id, subId);
+    public PremiumMarketItem? GetPremiumMarketItem(int id, int subId = 0) =>
+        server.GetPremiumMarketItem(id, subId, itemId => ItemMetadata.TryGet(itemId, out ItemMetadata? item) ? item : null);
 
     public RewardRecord GetRewardContent(int id) {
         (RewardRecord record, Action give) = PrepareRewardContent(id);

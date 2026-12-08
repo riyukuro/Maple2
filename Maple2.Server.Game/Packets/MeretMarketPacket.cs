@@ -34,6 +34,7 @@ public static class MeretMarketPacket {
         FeaturedUgc = 102,
         AdProducts = 103,
         SaleSettings = 107,
+        RandomCouponPick = 114,
     }
 
     // Client reader: CMeratMarketMan::OnAdProducts (meratmarketman.cpp:2129), the answer to MeretMarket 103, which the
@@ -245,7 +246,7 @@ public static class MeretMarketPacket {
         return pWriter;
     }
 
-    public static ByteWriter LoadItems(ICollection<MarketItem> marketItems, int totalItems, int page) {
+    public static ByteWriter LoadItems(ICollection<MarketItem> marketItems, int totalItems, int page, Func<int, RandomSalePick?>? randomPick = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.LoadItems);
         pWriter.WriteInt(marketItems.Count);
@@ -253,7 +254,7 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(page);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteBool(true);
-            pWriter.WriteMarketItem(entry);
+            pWriter.WriteMarketItem(entry, randomPick);
         }
 
         return pWriter;
@@ -261,11 +262,12 @@ public static class MeretMarketPacket {
 
     // Client readers: meratmarketman.cpp:2735 (0x20, premium) and 2742 (0x21, UGC), both OnSearchResultPage, so the
     // body is the one of LoadItems: count, total, page, then per product a byte (0 skips it) and the product.
-    public static ByteWriter PremiumById(ICollection<MarketItem> marketItems) => ById(Command.PremiumById, marketItems);
+    public static ByteWriter PremiumById(ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) =>
+        ById(Command.PremiumById, marketItems, randomPick);
 
     public static ByteWriter UgcById(ICollection<MarketItem> marketItems) => ById(Command.UgcById, marketItems);
 
-    private static ByteWriter ById(Command command, ICollection<MarketItem> marketItems) {
+    private static ByteWriter ById(Command command, ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.WriteByte((byte) command);
         pWriter.WriteInt(marketItems.Count);
@@ -273,13 +275,13 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(1);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteByte(1);
-            pWriter.WriteMarketItem(entry);
+            pWriter.WriteMarketItem(entry, randomPick);
         }
 
         return pWriter;
     }
 
-    public static ByteWriter LoadBlueprints(ICollection<MarketItem> marketItems, int totalItems, byte itemsPerPage, int page) {
+    public static ByteWriter LoadBlueprints(ICollection<MarketItem> marketItems, int totalItems, byte itemsPerPage, int page, Func<int, RandomSalePick?>? randomPick = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.LoadBlueprints);
         pWriter.WriteInt(marketItems.Count);
@@ -288,7 +290,7 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(page);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteBool(true);
-            pWriter.WriteMarketItem(entry);
+            pWriter.WriteMarketItem(entry, randomPick);
         }
 
         return pWriter;
@@ -345,7 +347,20 @@ public static class MeretMarketPacket {
         pWriter.WriteInt();
     }
 
-    public static ByteWriter FeaturedPremium(byte section, byte tabId, byte marketSlots, IList<MarketItem> marketItems) {
+    // Client reader: CMeratMarketMan::OnRandomCouponPick (meratmarketman.cpp:2581), mode 0x72: i32 product id,
+    // i32 random sale id, i32 rate, u8 effect level (1..3), i64 sale day (epoch seconds). Opens UIRandomCoupon.
+    public static ByteWriter RandomCouponPick(int productId, RandomSalePick pick) {
+        var pWriter = Packet.Of(SendOp.MeretMarket);
+        pWriter.Write<Command>(Command.RandomCouponPick);
+        pWriter.WriteInt(productId);
+        pWriter.WriteInt(pick.SaleId);
+        pWriter.WriteInt(pick.Rate);
+        pWriter.WriteByte(pick.EffectLevel);
+        pWriter.WriteLong(pick.SaleDay);
+        return pWriter;
+    }
+
+    public static ByteWriter FeaturedPremium(byte section, byte tabId, byte marketSlots, IList<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.FeaturedPremium);
         pWriter.WriteByte(section);
@@ -363,7 +378,7 @@ public static class MeretMarketPacket {
             MarketItem? item = marketItems.ElementAtOrDefault(i);
             pWriter.WriteBool(item != null);
             if (item != null) {
-                pWriter.WriteMarketItem(item);
+                pWriter.WriteMarketItem(item, randomPick);
             }
         }
         return pWriter;
@@ -385,7 +400,7 @@ public static class MeretMarketPacket {
     }
 
     #region Helper
-    internal static void WriteMarketItem(this IByteWriter pWriter, MarketItem item) {
+    internal static void WriteMarketItem(this IByteWriter pWriter, MarketItem item, Func<int, RandomSalePick?>? randomPick = null) {
         pWriter.WriteBool(item is UgcMarketItem);
         switch (item) {
             case PremiumMarketItem premium:
@@ -399,15 +414,27 @@ public static class MeretMarketPacket {
                 pWriter.WriteByte();
                 pWriter.WriteUnicodeString();
                 pWriter.WriteBool(premium.Metadata.ShowSaleTime);
+                if (premium.ProductType is 7 or 8) {
+                    // CDBPremiumProduct::Read (meratmarketbasketinfo.cpp:589-595): random sale id, rate, effect level
+                    // (i32 here vs u8 in mode 0x72), and sale day epoch seconds.
+                    RandomSalePick pick = randomPick?.Invoke(premium.Id) ?? default;
+                    pWriter.WriteInt(pick.SaleId);
+                    pWriter.WriteInt(pick.Rate);
+                    pWriter.WriteInt(pick.EffectLevel);
+                    pWriter.WriteLong(pick.SaleDay);
+                }
                 pWriter.WriteInt(); // buy count
-                pWriter.WriteByte((byte) premium.AdditionalQuantities.Count);
-                foreach (PremiumMarketItem addEntry in premium.AdditionalQuantities) {
-                    pWriter.WriteBool(true);
-                    pWriter.WriteClass<PremiumMarketItem>(addEntry);
-                    pWriter.WriteBool(false); // no event (category string, start and end time when set)
-                    pWriter.WriteByte();
-                    pWriter.WriteUnicodeString();
-                    pWriter.WriteBool(false);
+                // CMeratMarketPremiumProduct::Read (meratmarketbasketinfo.cpp:1127): only type 1 reads sub-products.
+                if (premium.ProductType == 1) {
+                    pWriter.WriteByte((byte) premium.AdditionalQuantities.Count);
+                    foreach (PremiumMarketItem addEntry in premium.AdditionalQuantities) {
+                        pWriter.WriteBool(true);
+                        pWriter.WriteClass<PremiumMarketItem>(addEntry);
+                        pWriter.WriteBool(false); // no event (category string, start and end time when set)
+                        pWriter.WriteByte();
+                        pWriter.WriteUnicodeString();
+                        pWriter.WriteBool(false);
+                    }
                 }
                 break;
             case UgcMarketItem ugc:

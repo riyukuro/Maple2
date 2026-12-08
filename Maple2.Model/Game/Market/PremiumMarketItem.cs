@@ -4,8 +4,13 @@ using Maple2.PacketLib.Tools;
 
 namespace Maple2.Model.Game;
 
+// Active random-sale pick for a type 7 (random payback) or type 8 (random discount) premium product:
+// CDBPremiumProduct::Read (meratmarketbasketinfo.cpp:589-595) and CMeratMarketMan::OnRandomCouponPick (meratmarketman.cpp:2581).
+public readonly record struct RandomSalePick(int SaleId, int Rate, byte EffectLevel, long SaleDay);
+
 public class PremiumMarketItem : MarketItem {
     public int Id => Metadata.Id;
+    public byte ProductType => Metadata.ProductType == 0 ? (byte) 1 : Metadata.ProductType;
     public readonly MeretMarketItemMetadata Metadata;
     public readonly PremiumMarketPromoData? PromoData;
     public IList<PremiumMarketItem> AdditionalQuantities { get; set; }
@@ -26,7 +31,7 @@ public class PremiumMarketItem : MarketItem {
         writer.WriteInt(Id);
         writer.WriteByte();
         writer.WriteUnicodeString(Name);
-        writer.WriteBool(true);
+        writer.WriteByte(ProductType);
         writer.WriteInt(Metadata.ParentId);
         writer.WriteInt();
         writer.WriteInt();

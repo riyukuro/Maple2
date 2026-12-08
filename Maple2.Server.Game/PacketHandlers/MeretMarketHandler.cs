@@ -12,6 +12,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -30,6 +31,14 @@ public class MeretMarketHandler : FieldPacketHandler {
     private ConstantsTable Constants => ServerTableMetadata.ConstantsTable;
     // ReSharper restore All
     #endregion
+
+    internal Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+    internal Func<int, int>? RandomPicker { get; set; }
+
+    private Func<int, RandomSalePick?> RandomPickLookup(GameSession session) {
+        DateTime now = Clock();
+        return productId => CashTestCatalog.GetRandomSalePick(session.AccountId, productId, now);
+    }
 
     private enum Command : byte {
         LoadPersonalListings = 11,
@@ -476,7 +485,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         int totalItems = entries.Count;
         entries = TakeLimit(entries, meretMarketSearch.StartPage, meretMarketSearch.ItemsPerPage);
 
-        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page));
+        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
 
     private void HandlePurchase(GameSession session, IByteReader packet) {
@@ -522,17 +531,21 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         // The price is held (taken, not yet shown) and the wallet, the sale's row, the payback month a payback buy
         // counts in and the item (a bag row, or a mail when the bag does not take it) are stored in one transaction
-        // (TrySavePurchase). Before, the item and the sale were stored at once and the wallet only after them (or at
-        // the next session save), so a crash in between kept the item and gave the price back. A purchase that is
-        // not stored gives nothing and the price back.
+        // (TrySavePurchase). Any stock is reserved before taking currency; on a store failure or refusal, payback,
+        // currency and stock are restored inside undo before the account lock is released.
+        if (buy.ReserveStock != null && !buy.ReserveStock()) {
+            Fail(PurchaseErrorSoldOut);
+            return;
+        }
         long mesoSends = session.Currency.MesoSends;
         StringCode payResult = Pay(session, buy.Price, buy.Currency, notify: false);
         if (payResult != StringCode.s_empty_string) {
+            buy.ReleaseStock?.Invoke();
             Fail(PayError(session, payResult));
             return;
         }
         if (buy.Payback) {
-            PaybackService.Spend(session, buy.Price, DateTime.Now);
+            PaybackService.Spend(session, buy.Price, Clock());
         }
         bool paybackCounted = !Equals(paybackBefore, session.Player.Value.Account.Payback);
         Item? bagRow = null;
@@ -548,12 +561,14 @@ public class MeretMarketHandler : FieldPacketHandler {
             }
             mailed = WriteBoughtMail(db, session.CharacterId, buy.Item);
             return mailed != null;
+        }, undo: () => {
+            session.Player.Value.Account.Payback = paybackBefore;
+            Settle(session, buy.Price, buy.Currency, stored: false, mesoSends);
+            buy.ReleaseStock?.Invoke();
         });
         if (!stored) {
             Logger.Error("Meret market buy of {Product} not stored, nothing given or charged CharacterId={CharacterId}",
                 ugcItemId > 0 ? ugcItemId : premiumMarketId, session.CharacterId);
-            session.Player.Value.Account.Payback = paybackBefore;
-            Settle(session, buy.Price, buy.Currency, stored: false, mesoSends);
             Fail(PurchaseErrorUnknown);
             return;
         }
@@ -608,14 +623,22 @@ public class MeretMarketHandler : FieldPacketHandler {
     private const int PurchaseErrorGiftSameAccount = 0xB3; // s_cashshop_err_same_account
     private const int PurchaseErrorOwnProduct = 0x90; // s_meratmarket_error_result_buy_own_product
     internal const int PurchaseErrorNotSale = 0x6A; // s_meratmarket_error_result_buy_not_sale
+    internal const int PurchaseErrorSoldOut = 0x9F; // s_meratmarket_error_result_buy_sold_out_limitedbundle
     internal const int PurchaseErrorNotSaleExpired = 0xAC; // s_meratmarket_error_not_sale_expired
     // The bill dialog's pay type for merets (its choice 1 is sent as 3). The client offers a gift only on
     // a design (IsUgcProduct sets bGift) and a design's GetCurrency is merets, so no other pay type is a gift.
     private const byte PayTypeMeret = 3;
 
     // A buy checked and its item made, not yet paid or stored: the price in its currency, whether it counts for the
-    // payback, and the write of the sale's row (made in the purchase save).
-    private sealed record PreparedBuy(Item Item, long Price, MeretMarketCurrencyType Currency, bool Payback, Func<GameStorage.Request, bool> RecordSale);
+    // payback, the write of the sale's row (made in the purchase save), and optional stock reserve/release hooks.
+    private sealed record PreparedBuy(
+        Item Item,
+        long Price,
+        MeretMarketCurrencyType Currency,
+        bool Payback,
+        Func<GameStorage.Request, bool> RecordSale,
+        Func<bool>? ReserveStock = null,
+        Action? ReleaseStock = null);
 
     private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, out int error) {
         error = PurchaseErrorUnknown;
@@ -625,11 +648,21 @@ public class MeretMarketHandler : FieldPacketHandler {
             return null;
         }
 
-        error = SaleError(entry.Metadata.SaleStartTime, entry.Metadata.SaleEndTime, DateTime.Now.ToEpochSeconds());
+        DateTime now = Clock();
+        error = SaleError(entry.Metadata.SaleStartTime, entry.Metadata.SaleEndTime, now.ToEpochSeconds());
         if (error != 0) {
             return null;
         }
         error = PurchaseErrorUnknown;
+
+        RandomSalePick? randomPick = null;
+        if (entry.ProductType is 7 or 8) {
+            randomPick = CashTestCatalog.GetRandomSalePick(session.AccountId, entry.Id, now);
+            if (randomPick == null) {
+                error = PurchaseErrorNotSaleExpired;
+                return null;
+            }
+        }
 
         if ((entry.Metadata.RequireMinLevel > 0 && entry.Metadata.RequireMinLevel > session.Player.Value.Character.Level) ||
             (entry.Metadata.RequireMaxLevel > 0 && entry.Metadata.RequireMaxLevel < session.Player.Value.Character.Level)) {
@@ -669,10 +702,14 @@ public class MeretMarketHandler : FieldPacketHandler {
             ? EventSaleRules.PremiumMarketPrice(entry.Metadata.SalePrice, entry.Metadata.CurrencyType, entry.TabId,
                 session.FindEvent(GameEventType.PremiumMarketSale))
             : entry.Price;
+        // Type 8 (random discount coupon): CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-691).
+        if (entry.ProductType == 8 && randomPick is { } activePick) {
+            int rate = Math.Clamp(activePick.Rate, 0, 100);
+            price = price * (100 - rate) / 100;
+        }
         if (price < 0) {
             return null;
         }
-        DateTime now = DateTime.Now;
         bool payback = PaybackService.IsPaybackBuy(session, premiumMarketId, childMarketItemId, entry.Metadata.CurrencyType, now);
         // An earlier period is paid before this buy is: the buy is refused in the reset window and while that period
         // is still unpaid.
@@ -682,8 +719,12 @@ public class MeretMarketHandler : FieldPacketHandler {
         }
 
         if (entry.Metadata.DurationInDays > 0) {
-            item.ExpiryTime = DateTime.Now.AddDays(entry.Metadata.DurationInDays).ToEpochSeconds();
+            item.ExpiryTime = now.AddDays(entry.Metadata.DurationInDays).ToEpochSeconds();
         }
+
+        bool isTestRandomSale = Target.CashTestCatalog && entry.Id == CashTestCatalog.RandomSaleProductId;
+        Func<bool>? reserveStock = isTestRandomSale ? () => CashTestCatalog.TryReserveRandomSale(1) : null;
+        Action? releaseStock = isTestRandomSale ? () => CashTestCatalog.ReleaseRandomSale(1) : null;
 
         error = PurchaseErrorUnknown;
         return new PreparedBuy(item, price, entry.Metadata.CurrencyType, payback, db => {
@@ -692,7 +733,7 @@ public class MeretMarketHandler : FieldPacketHandler {
                 return false;
             }
             return true;
-        });
+        }, reserveStock, releaseStock);
     }
 
     // A listing on sale with its design entry, and the item it sells (made, not yet paid for).
@@ -885,7 +926,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         return written;
     }
 
-    private static void HandleFeatured(GameSession session, IByteReader packet) {
+    private void HandleFeatured(GameSession session, IByteReader packet) {
         byte section = packet.ReadByte();
         byte tabId = packet.ReadByte();
 
@@ -903,7 +944,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         // Featured page needs a multiple of 2 slots. Add to the entries total if odd number.
         byte marketSlots = (byte) (entries.Count % 2 == 0 ? entries.Count : (byte) (entries.Count + 1));
-        session.Send(MeretMarketPacket.FeaturedPremium(section, tabId, marketSlots, entries));
+        session.Send(MeretMarketPacket.FeaturedPremium(section, tabId, marketSlots, entries, RandomPickLookup(session)));
     }
 
     private void HandleOpenUgcShop(GameSession session) {
@@ -942,9 +983,10 @@ public class MeretMarketHandler : FieldPacketHandler {
         // though the dialog's own searches ask for 8: with 1 the one item fills the page
         // (CMeratMarketMan::OnBlueprintPage), so the page is not the end page (isEndPage false,
         // UIBlueprintMarketDialog::ShowSearchResult) and the dialog offers a next page.
+        Func<int, RandomSalePick?> randomPick = RandomPickLookup(session);
         session.Send(blueprintDialog
-            ? MeretMarketPacket.LoadBlueprints([marketItem], 1, BlueprintPageSize, 1)
-            : MeretMarketPacket.LoadItems([marketItem], 1, 1));
+            ? MeretMarketPacket.LoadBlueprints([marketItem], 1, BlueprintPageSize, 1, randomPick)
+            : MeretMarketPacket.LoadItems([marketItem], 1, 1, randomPick));
     }
 
     private void HandleSearch(GameSession session, IByteReader packet) {
@@ -956,7 +998,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         int totalItems = entries.Count;
         entries = TakeLimit(entries, meretMarketSearch.StartPage, meretMarketSearch.ItemsPerPage);
 
-        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page));
+        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
 
     private void HandleBlueprintSearch(GameSession session, IByteReader packet) {
@@ -1225,7 +1267,7 @@ public class MeretMarketHandler : FieldPacketHandler {
                 items.Add(item);
             }
         }
-        session.Send(MeretMarketPacket.PremiumById(items));
+        session.Send(MeretMarketPacket.PremiumById(items, RandomPickLookup(session)));
     }
 
     private void HandleLoadUgcById(GameSession session, IByteReader packet) {
@@ -1294,13 +1336,29 @@ public class MeretMarketHandler : FieldPacketHandler {
         Logger.Debug("MeretMarket {Command}: random-sale notice for product {ProductId}, no reply", command, productId);
     }
 
-    // 114 (uimeratmarketdialog.cpp:3890): a type 7 or 8 product's bill opened with no live pick asks for one. The
-    // answer would be 0x72 (OnRandomCouponPick, meratmarketman.cpp:2581: id, sale id, rate, count, day); with no
-    // such product there is no pick to give, so nothing is sent.
+    // 114 (UIMeratMarketDialog::OnClickRandomSalePick, uimeratmarketdialog.cpp:3867-3895): a type 7 (random payback)
+    // or type 8 (random discount) product with no live pick today asks for one. Answered with 0x72
+    // (CMeratMarketMan::OnRandomCouponPick, meratmarketman.cpp:2581: id, sale id, rate, effect level, day), which
+    // opens UIRandomCoupon. Refused requests (unknown product, wrong type, off sale, or already picked today) send
+    // nothing and mutate no state.
     private void HandleRandomSaleCreate(GameSession session, IByteReader packet) {
         int productId = packet.ReadInt();
         byte type = packet.ReadByte();
-        Logger.Debug("MeretMarket random-sale pick for product {ProductId} type {Type}: no random-sale product, no reply", productId, type);
+        if (type is not (7 or 8)) {
+            Logger.Debug("MeretMarket random-sale pick for product {ProductId} type {Type}: unsupported type, no reply", productId, type);
+            return;
+        }
+        PremiumMarketItem? item = session.GetPremiumMarketItem(productId);
+        DateTime now = Clock();
+        if (item == null || item.ProductType != type || SaleError(item.Metadata.SaleStartTime, item.Metadata.SaleEndTime, now.ToEpochSeconds()) != 0) {
+            Logger.Debug("MeretMarket random-sale pick for product {ProductId} type {Type}: no eligible random-sale product, no reply", productId, type);
+            return;
+        }
+        if (!CashTestCatalog.TryCreateRandomSalePick(session.AccountId, item.Id, now, RandomPicker, out RandomSalePick pick)) {
+            Logger.Debug("MeretMarket random-sale pick for product {ProductId} type {Type}: active pick already exists today, no reply", productId, type);
+            return;
+        }
+        session.Send(MeretMarketPacket.RandomCouponPick(item.Id, pick));
     }
 
     // 115 at the bill open (uimeratmarketdialog.cpp:2825/2834) and 116 at its payment (uimeratmarketcommon.cpp:583),

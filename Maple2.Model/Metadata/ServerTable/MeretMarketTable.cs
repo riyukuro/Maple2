@@ -32,4 +32,5 @@ public record MeretMarketItemMetadata(
     bool ShowSaleTime,
     string PromoName,
     long PromoStartTime,
-    long PromoEndTime);
+    long PromoEndTime,
+    byte ProductType = 1);

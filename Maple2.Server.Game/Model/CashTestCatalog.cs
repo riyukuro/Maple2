@@ -1,4 +1,8 @@
 using System.Collections.Concurrent;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 
 namespace Maple2.Server.Game.Model;
 
@@ -104,6 +108,146 @@ public static class CashTestCatalog {
     public static void ResetStock() {
         lock (stock) {
             sold.Clear();
+            randomSaleSold = 0;
+        }
+        lock (randomPickLock) {
+            randomSalePicks.Clear();
+        }
+    }
+
+    // ---- Meret Market random-sale test row (Target.CashTestCatalog, off by default) ----
+
+    // One entry of table/Server/meratMarketRandomTable.xml (sn 1000200151: 31 equal-weight rows, rates 10..40,
+    // effect levels 1 for 10..24, 2 for 25..34, 3 for 35..40).
+    public readonly record struct RandomCouponEntry(int Id, int Rate, byte EffectLevel);
+
+    public const int RandomSaleProductId = 90000007;
+    public const int RandomSaleLimitTotal = 3;
+
+    // Type 8 (random discount coupon) row shown on the Meret Market home page (tab 10, BlueGift background so no
+    // system banner is needed) using a real KMS item (20300052, 1-slot Character Card). Only exposed when
+    // Target.CashTestCatalog is true.
+    public static MeretMarketItemMetadata RandomSaleProduct { get; } = new(
+        Id: RandomSaleProductId,
+        ParentId: 0,
+        TabId: (int) MeretMarketCategory.Promo,
+        Banner: string.Empty,
+        BannerTag: MeretMarketBannerTag.BlueGift,
+        ItemId: 20300052,
+        Rarity: 1,
+        Quantity: 1,
+        BonusQuantity: 0,
+        DurationInDays: 0,
+        SaleTag: MeretMarketItemSaleTag.None,
+        CurrencyType: MeretMarketCurrencyType.Meret,
+        Price: 7900,
+        SalePrice: 7900,
+        SaleStartTime: Open,
+        SaleEndTime: Forever,
+        JobRequirement: (JobFilterFlag) ~0,
+        RestockUnavailable: false,
+        RequireMinLevel: 0,
+        RequireMaxLevel: 0,
+        RequireAchievementId: 0,
+        RequireAchievementRank: 0,
+        PcCafe: false,
+        Giftable: false,
+        ShowSaleTime: false,
+        PromoName: string.Empty,
+        PromoStartTime: 0,
+        PromoEndTime: 0,
+        ProductType: 8);
+
+    public static IReadOnlyList<RandomCouponEntry> RandomCouponEntries { get; } = Enumerable.Range(0, 31)
+        .Select(index => {
+            int rate = 10 + index;
+            byte effectLevel = rate <= 24 ? (byte) 1 : rate <= 34 ? (byte) 2 : (byte) 3;
+            return new RandomCouponEntry(index + 1, rate, effectLevel);
+        })
+        .ToArray();
+
+    private static readonly object randomPickLock = new();
+    private static readonly Dictionary<(long AccountId, int ProductId), RandomSalePick> randomSalePicks = new();
+    private static int randomSaleSold;
+
+    // The test random-sale product as a PremiumMarketItem, or null when the test catalog is off or the item is missing.
+    public static PremiumMarketItem? RandomSaleItem(Func<int, ItemMetadata?> items) {
+        if (!Target.CashTestCatalog) {
+            return null;
+        }
+        return items(RandomSaleProduct.ItemId) is { } metadata ? new PremiumMarketItem(RandomSaleProduct, metadata) : null;
+    }
+
+    // Matches CDBPremiumProduct::IsRandomSaleExpired (meratmarketbasketinfo.cpp:830-837) and IsNotRecentDayChange
+    // (timeutil.cpp:344-359): expired when no pick id or sale day is set, or when now is past saleDay and either more
+    // than 24 hours later or on a different local calendar day.
+    public static bool IsRandomSaleExpired(RandomSalePick? pick, DateTime now) {
+        if (pick is not { SaleId: > 0, SaleDay: > 0 } current) {
+            return true;
+        }
+        long nowEpoch = new DateTimeOffset(now).ToUnixTimeSeconds();
+        if (nowEpoch <= current.SaleDay) {
+            return false;
+        }
+        if (nowEpoch - current.SaleDay > 86_400) {
+            return true;
+        }
+        return DateTimeOffset.FromUnixTimeSeconds(current.SaleDay).LocalDateTime.Date != now.Date;
+    }
+
+    public static RandomSalePick? GetRandomSalePick(long accountId, int productId, DateTime now) {
+        lock (randomPickLock) {
+            if (randomSalePicks.TryGetValue((accountId, productId), out RandomSalePick pick) && !IsRandomSaleExpired(pick, now)) {
+                return pick;
+            }
+            return null;
+        }
+    }
+
+    // Rolls and stores a daily pick for (accountId, productId). Returns false without mutating state if an unexpired
+    // pick already exists today.
+    public static bool TryCreateRandomSalePick(long accountId, int productId, DateTime now, Func<int, int>? nextIndex, out RandomSalePick pick) {
+        lock (randomPickLock) {
+            if (randomSalePicks.TryGetValue((accountId, productId), out RandomSalePick existing) && !IsRandomSaleExpired(existing, now)) {
+                pick = default;
+                return false;
+            }
+            int index = (nextIndex ?? Random.Shared.Next)(RandomCouponEntries.Count);
+            if ((uint) index >= (uint) RandomCouponEntries.Count) {
+                index = Math.Abs(index) % RandomCouponEntries.Count;
+            }
+            RandomCouponEntry entry = RandomCouponEntries[index];
+            pick = new RandomSalePick(entry.Id, entry.Rate, entry.EffectLevel, new DateTimeOffset(now).ToUnixTimeSeconds());
+            randomSalePicks[(accountId, productId)] = pick;
+            return true;
+        }
+    }
+
+    public static int RandomSaleRemaining() {
+        lock (stock) {
+            return Math.Max(0, RandomSaleLimitTotal - randomSaleSold);
+        }
+    }
+
+    public static bool TryReserveRandomSale(int quantity = 1) {
+        if (quantity <= 0) {
+            return false;
+        }
+        lock (stock) {
+            if (RandomSaleLimitTotal - randomSaleSold < quantity) {
+                return false;
+            }
+            randomSaleSold += quantity;
+            return true;
+        }
+    }
+
+    public static void ReleaseRandomSale(int quantity = 1) {
+        if (quantity <= 0) {
+            return;
+        }
+        lock (stock) {
+            randomSaleSold = Math.Max(0, randomSaleSold - quantity);
         }
     }
 }

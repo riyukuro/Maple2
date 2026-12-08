@@ -13,6 +13,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Core.Helpers;
@@ -337,17 +338,30 @@ public class GameServer : Server<GameSession> {
         return market;
     }
 
-    public ICollection<PremiumMarketItem> GetPremiumMarketItems(params int[] tabIds) {
-        if (tabIds.Length == 0) {
-            return premiumMarketCache.Values;
-        }
+    public ICollection<PremiumMarketItem> GetPremiumMarketItems(params int[] tabIds) =>
+        GetPremiumMarketItems(tabIds, itemId => itemMetadataStorage != null && itemMetadataStorage.TryGet(itemId, out ItemMetadata? item) ? item : null);
 
-        return premiumMarketCache.Values.Where(item => tabIds.Contains(item.TabId)).ToList();
+    public ICollection<PremiumMarketItem> GetPremiumMarketItems(int[] tabIds, Func<int, ItemMetadata?> items) {
+        List<PremiumMarketItem> list = tabIds.Length == 0
+            ? premiumMarketCache.Values.ToList()
+            : premiumMarketCache.Values.Where(item => tabIds.Contains(item.TabId)).ToList();
+        if (CashTestCatalog.RandomSaleItem(items) is { } randomItem
+            && (tabIds.Length == 0 || tabIds.Contains(randomItem.TabId))
+            && !premiumMarketCache.ContainsKey(randomItem.Id)) {
+            list.Add(randomItem);
+        }
+        return list;
     }
 
-    public PremiumMarketItem? GetPremiumMarketItem(int id, int subId) {
+    public PremiumMarketItem? GetPremiumMarketItem(int id, int subId) =>
+        GetPremiumMarketItem(id, subId, itemId => itemMetadataStorage != null && itemMetadataStorage.TryGet(itemId, out ItemMetadata? item) ? item : null);
+
+    public PremiumMarketItem? GetPremiumMarketItem(int id, int subId, Func<int, ItemMetadata?> items) {
         if (subId == 0) {
-            return premiumMarketCache.GetValueOrDefault(id);
+            if (premiumMarketCache.TryGetValue(id, out PremiumMarketItem? found)) {
+                return found;
+            }
+            return id == CashTestCatalog.RandomSaleProductId ? CashTestCatalog.RandomSaleItem(items) : null;
         }
 
         return premiumMarketCache.TryGetValue(id, out PremiumMarketItem? item) ? item.AdditionalQuantities.FirstOrDefault(subItem => subItem.Id == subId) : null;
