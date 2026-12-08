@@ -2399,6 +2399,8 @@ public partial class FieldManager {
             added.Session.Send(RegionSkillPacket.Add(skillSource));
         }
 
+        // The original server resets the time scale at every field entry (off, 1.0 to 1.0 over 3 s), before the triggers load.
+        added.Session.Send(FieldPropertyPacket.TimeScale(false, 1f, 1f, 3f, 0));
         added.Session.Send(TriggerPacket.Load(TriggerObjects));
         var effects = LiveNpcEffects(NpcEffects, objectId => Npcs.ContainsKey(objectId) || Mobs.ContainsKey(objectId));
         if (effects.Count > 0) {

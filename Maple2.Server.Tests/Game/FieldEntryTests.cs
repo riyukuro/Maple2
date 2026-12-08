@@ -96,8 +96,17 @@ public class FieldEntryTests {
         List<SendOp> ops = test.TakeSentOps();
         Assert.That(ops, Is.EqualTo(new[] {
             SendOp.Liftable, SendOp.Breakable, SendOp.InteractObject, SendOp.FunctionCube, SendOp.FieldAddUser,
-            SendOp.ProxyGameObj, SendOp.Trigger, SendOp.FieldProperty,
+            SendOp.ProxyGameObj, SendOp.TimeScale, SendOp.Trigger, SendOp.FieldProperty,
         }));
+    }
+
+    // Every entry resets the time scale a trigger may have left on: off, 1.0 to 1.0 over 3 s, interpolator 0.
+    [Test]
+    public void Enter_ResetsTheTimeScale() {
+        Field.OnAddPlayer(test.Session.Player);
+
+        byte[] timeScale = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.TimeScale);
+        Assert.That(Convert.ToHexString(timeScale, 2, timeScale.Length - 2), Is.EqualTo("000000803F0000803F0000404000"));
     }
     // A player already in the field: the newcomer gets both players and both proxies, the other player gets the
     // newcomer's FieldAddUser and proxy.
