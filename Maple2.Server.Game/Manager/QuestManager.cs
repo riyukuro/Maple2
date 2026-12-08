@@ -66,7 +66,7 @@ public sealed class QuestManager {
         Initialize(db, notify);
     }
 
-    public void Load() {
+    public void Load(bool includeAllianceMissions = true) {
         DropEndedMissions(DateTime.Now);
         DropDailyQuests(DateTime.Now, false);
         // The held items are counted again on login (a counter stored before held counts, or items moved since).
@@ -74,7 +74,9 @@ public sealed class QuestManager {
             CountHeld(quest, AnyHeld);
         }
         session.Send(QuestPacket.LoadExploration(session.Config.ExplorationProgress, MissionAttackCount()));
-        LoadAllianceMissions();
+        if (includeAllianceMissions) {
+            LoadAllianceMissions();
+        }
 
         // A stored quest the played client lacks stays stored but is not sent: the client would read the list wrong
         // from it on (PlayedClientQuests).
@@ -2052,10 +2054,10 @@ public sealed class QuestManager {
             }
         }
 
-        Load();
+        Load(includeAllianceMissions: false);
         // The fame board's lists (Quest 0x1F/0x20, questmanager_2.cpp:1145): a completed quest that opens them (the pick
         // methods' reloadOnComplete, 91000015 and 50101050 in KR, both epic quests a potion completes) makes them again,
-        // as Complete does. After Load, as at login: the lists after the quest states.
+        // as Complete does. Load skips them here so they are sent only when a completed quest opens them.
         if (completed.Count > 0 && session.TableMetadata.FameTable.PickMethods.Any(method => completed.Contains(method.ReloadOnComplete))) {
             LoadAllianceMissions();
         }
