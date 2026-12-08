@@ -287,6 +287,12 @@ public sealed class ExperienceManager {
         gained?.Invoke();
         if (Level > startLevel) {
             session.Player.RaiseFlag(PlayerObjectFlag.Level);
+            session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
+                AccountId = session.AccountId,
+                CharacterId = session.CharacterId,
+                Level = Level,
+                Async = false,
+            });
             session.Dungeon.UpdateDungeonEnterLimit();
             // KMS2 order: the death penalty cleared, the level up, the skill tree (Job 1), the stat block, the hot bars
             // (KeyTable 7), then the trophies.
@@ -300,13 +306,6 @@ public sealed class ExperienceManager {
             session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: Level);
             session.ConditionUpdate(ConditionType.level, targetLong: Level);
             session.GameEvent.BurningLevelupReach(startLevel, Level);
-
-            session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
-                AccountId = session.AccountId,
-                CharacterId = session.CharacterId,
-                Level = Level,
-                Async = false,
-            });
         }
         return startLevel != Level;
     }

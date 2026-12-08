@@ -940,6 +940,12 @@ public class ItemUseHandler : FieldPacketHandler {
         short level = (short) session.GameEvent.BurningLevelupLanding(target);
         session.Player.Value.Character.Level = level;
         session.Player.RaiseFlag(PlayerObjectFlag.Level);
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
+            AccountId = session.AccountId,
+            CharacterId = session.CharacterId,
+            Level = level,
+            Async = false,
+        });
         session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
         session.Stats.Refresh();
         session.Dungeon.UpdateDungeonEnterLimit();
@@ -964,13 +970,6 @@ public class ItemUseHandler : FieldPacketHandler {
             })) {
             Serilog.Log.Error("Level potion {ItemUid} of {CharacterId}: the level and its flags not stored at once", item.Uid, session.CharacterId);
         }
-
-        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
-            AccountId = session.AccountId,
-            CharacterId = session.CharacterId,
-            Level = level,
-            Async = false,
-        });
     }
 
     // The client checks all of this before it sends the use (CanCreateReactor); the server repeats the event,

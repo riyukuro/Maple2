@@ -485,6 +485,7 @@ public class PartyMemberRefreshTests {
         }
         memberTest.SetServerTable(member.ServerTableMetadata.ConstantsTable with { characterMaxLevel = 70 });
         memberTest.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), expTable));
+        leaderTest.World.PlayerUpdates.Clear();
         member.Exp.AddExp(100 * 40);
         FlushSync();
 
@@ -493,14 +494,19 @@ public class PartyMemberRefreshTests {
         Assert.That(worldMember!.Level, Is.EqualTo(50));
         Assert.That(leader.Party.Party!.Members[member.CharacterId].Info.Level, Is.EqualTo(50));
 
-        byte[][] partyPackets = leaderTest.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Party).ToArray();
-        byte[]? levelUpdate = partyPackets.LastOrDefault(p => p[2] is 0x0C or 0x0D);
-        Assert.That(levelUpdate, Is.Not.Null);
-        Assert.That(ReadPartyMemberUpdate(levelUpdate!).Level, Is.EqualTo(50));
+        // Level update must be sent before DungeonEnterLimits update (matching mode 0x0C before mode 0x0E).
+        int levelRpcIndex = leaderTest.World.PlayerUpdates.FindIndex(u => u.CharacterId == member.CharacterId && u.HasLevel && u.Level == 50);
+        int limitRpcIndex = leaderTest.World.PlayerUpdates.FindIndex(u => u.CharacterId == member.CharacterId && u.DungeonEnterLimits.Count > 0);
+        Assert.That(levelRpcIndex, Is.GreaterThanOrEqualTo(0));
+        Assert.That(limitRpcIndex, Is.GreaterThan(levelRpcIndex));
 
-        byte[]? limitUpdate = partyPackets.LastOrDefault(p => p[2] == 0x0E);
-        Assert.That(limitUpdate, Is.Not.Null);
-        Assert.That(ReadPartyDungeonInfo(limitUpdate!).Limits[MinLevelRoom], Is.EqualTo(DungeonEnterLimit.Rookie));
+        byte[][] partyPackets = leaderTest.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Party).ToArray();
+        int levelPacketIndex = Array.FindIndex(partyPackets, p => p[2] is 0x0C or 0x0D);
+        int limitPacketIndex = Array.FindIndex(partyPackets, p => p[2] == 0x0E);
+        Assert.That(levelPacketIndex, Is.GreaterThanOrEqualTo(0));
+        Assert.That(limitPacketIndex, Is.GreaterThan(levelPacketIndex));
+        Assert.That(ReadPartyMemberUpdate(partyPackets[levelPacketIndex]).Level, Is.EqualTo(50));
+        Assert.That(ReadPartyDungeonInfo(partyPackets[limitPacketIndex]).Limits[MinLevelRoom], Is.EqualTo(DungeonEnterLimit.Rookie));
 
         leader.Dungeon.CreateDungeonRoom(MinLevelRoom, withParty: true);
         Assert.That(leaderTest.World.FieldRequests.Any(r => r.CreateDungeon?.DungeonId == MinLevelRoom), Is.True);

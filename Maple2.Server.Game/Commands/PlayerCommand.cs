@@ -145,6 +145,12 @@ public class PlayerCommand : GameCommand {
                 level = (short) session.GameEvent.BurningLevelupLanding(level);
                 session.Player.Value.Character.Level = level;
                 session.Player.RaiseFlag(PlayerObjectFlag.Level);
+                session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
+                    AccountId = session.AccountId,
+                    CharacterId = session.CharacterId,
+                    Level = level,
+                    Async = false,
+                });
                 session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
                 session.Stats.Refresh(levelUp: true);
                 session.Dungeon.UpdateDungeonEnterLimit();
@@ -155,13 +161,6 @@ public class PlayerCommand : GameCommand {
                 session.ConditionUpdate(ConditionType.level, targetLong: level);
                 session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: level);
                 session.GameEvent.BurningLevelupReach(oldLevel, level);
-
-                session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
-                    AccountId = session.AccountId,
-                    CharacterId = session.CharacterId,
-                    Level = level,
-                    Async = false,
-                });
 
                 ctx.Console.Out.WriteLine($"Level set to {level}.");
                 ctx.ExitCode = 0;
