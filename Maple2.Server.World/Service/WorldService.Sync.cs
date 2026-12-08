@@ -187,57 +187,59 @@ public partial class WorldService {
     }
 
     private static PlayerInfoResponse PlayerInfoResponse(PlayerInfo info) {
-        return new PlayerInfoResponse {
-            AccountId = info.AccountId,
-            CharacterId = info.CharacterId,
-            UpdateTime = info.UpdateTime,
-            Name = info.Name,
-            Motto = info.Motto,
-            Picture = info.Picture,
-            Gender = (int) info.Gender,
-            Job = (int) info.Job,
-            Level = info.Level,
-            GearScore = info.GearScore,
-            PremiumTime = info.PremiumTime,
-            LastOnlineTime = info.LastOnlineTime,
-            MapId = info.MapId,
-            RoomId = info.RoomId,
-            DungeonId = info.DungeonId,
-            Channel = info.Channel,
-            Health = new HealthUpdate {
-                CurrentHp = info.CurrentHp,
-                TotalHp = info.TotalHp,
-            },
-            DeathState = (int) info.DeathState,
-            MentorRole = (int) info.MentorRole,
-            AdminPermissions = (int) info.AccountAdminPermissions,
-            GuildName = info.GuildName,
-            GuildId = info.GuildId,
-            Home = new HomeUpdate {
-                Name = info.HomeName,
-                MapId = info.PlotMapId,
-                PlotNumber = info.PlotNumber,
-                ApartmentNumber = info.ApartmentNumber,
-                ExpiryTime = new Timestamp {
-                    Seconds = info.PlotExpiryTime,
+        lock (info) {
+            return new PlayerInfoResponse {
+                AccountId = info.AccountId,
+                CharacterId = info.CharacterId,
+                UpdateTime = info.UpdateTime,
+                Name = info.Name,
+                Motto = info.Motto,
+                Picture = info.Picture,
+                Gender = (int) info.Gender,
+                Job = (int) info.Job,
+                Level = info.Level,
+                GearScore = info.GearScore,
+                PremiumTime = info.PremiumTime,
+                LastOnlineTime = info.LastOnlineTime,
+                MapId = info.MapId,
+                RoomId = info.RoomId,
+                DungeonId = info.DungeonId,
+                Channel = info.Channel,
+                Health = new HealthUpdate {
+                    CurrentHp = info.CurrentHp,
+                    TotalHp = info.TotalHp,
                 },
-            },
-            Trophy = new TrophyUpdate {
-                Combat = info.AchievementInfo.Combat,
-                Adventure = info.AchievementInfo.Adventure,
-                Lifestyle = info.AchievementInfo.Lifestyle,
-            },
-            Clubs = {
-                info.ClubIds.Select(id => new ClubUpdate {
-                    Id = id,
-                }),
-            },
-            DungeonEnterLimits = {
-                info.DungeonEnterLimits.Select(dungeon => new DungeonEnterLimitUpdate {
-                    DungeonId = dungeon.Key,
-                    Limit = (int) dungeon.Value,
-                }),
-            },
-        };
+                DeathState = (int) info.DeathState,
+                MentorRole = (int) info.MentorRole,
+                AdminPermissions = (int) info.AccountAdminPermissions,
+                GuildName = info.GuildName,
+                GuildId = info.GuildId,
+                Home = new HomeUpdate {
+                    Name = info.HomeName,
+                    MapId = info.PlotMapId,
+                    PlotNumber = info.PlotNumber,
+                    ApartmentNumber = info.ApartmentNumber,
+                    ExpiryTime = new Timestamp {
+                        Seconds = info.PlotExpiryTime,
+                    },
+                },
+                Trophy = new TrophyUpdate {
+                    Combat = info.AchievementInfo.Combat,
+                    Adventure = info.AchievementInfo.Adventure,
+                    Lifestyle = info.AchievementInfo.Lifestyle,
+                },
+                Clubs = {
+                    info.ClubIds.Select(id => new ClubUpdate {
+                        Id = id,
+                    }),
+                },
+                DungeonEnterLimits = {
+                    info.DungeonEnterLimits.Select(dungeon => new DungeonEnterLimitUpdate {
+                        DungeonId = dungeon.Key,
+                        Limit = (int) dungeon.Value,
+                    }),
+                },
+            };
+        }
     }
 }

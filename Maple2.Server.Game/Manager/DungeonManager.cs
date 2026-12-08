@@ -383,7 +383,7 @@ public class DungeonManager {
         }
 
         if (updated) {
-            session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+            session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
                 AccountId = session.AccountId,
                 CharacterId = session.CharacterId,
                 DungeonEnterLimits = {

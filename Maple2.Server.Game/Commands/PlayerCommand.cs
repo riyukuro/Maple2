@@ -156,7 +156,7 @@ public class PlayerCommand : GameCommand {
                 session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: level);
                 session.GameEvent.BurningLevelupReach(oldLevel, level);
 
-                session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+                session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
                     AccountId = session.AccountId,
                     CharacterId = session.CharacterId,
                     Level = level,

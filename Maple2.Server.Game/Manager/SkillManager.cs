@@ -179,7 +179,7 @@ public class SkillManager {
         if (session.Field != null) {
             UpdatePassiveBuffs();
         }
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Job = (int) job,

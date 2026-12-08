@@ -64,6 +64,16 @@ public class PartyMemberRefreshTests {
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
             return service.UpdatePlayer(request, null!).GetAwaiter().GetResult();
         }
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            PlayerUpdateResponse res = service.UpdatePlayer(request, null!).GetAwaiter().GetResult();
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                System.Threading.Tasks.Task.FromResult(res),
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
     }
 
     private static void AddActiveChannel(ChannelClientLookup channels, int id, ChannelClient client) {
@@ -236,7 +246,13 @@ public class PartyMemberRefreshTests {
 
     [TearDown]
     public void TearDown() {
+        sharedPlayerInfo?.Dispose();
         worldPlayerLookup?.Dispose();
+    }
+
+    private void FlushSync() {
+        Assert.That(sharedPlayerInfo.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(worldPlayerLookup.Flush(TimeSpan.FromSeconds(2)), Is.True);
     }
 
     private PartyResponse HandlePartyWorld(PartyRequest request) {
@@ -408,6 +424,7 @@ public class PartyMemberRefreshTests {
             w.WriteByte((byte) EquipSlot.RH);
             w.WriteByte(0);
         }));
+        FlushSync();
         leaderTest.TakeSent();
         equipHandler.Handle(member, TestGameSession.Packet(w => {
             w.WriteByte(0);
@@ -415,6 +432,7 @@ public class PartyMemberRefreshTests {
             w.WriteByte((byte) EquipSlot.RH);
             w.WriteByte(0);
         }));
+        FlushSync();
 
         int expectedGearScore = member.Stats.Values.GearScore;
         Assert.That(expectedGearScore, Is.GreaterThanOrEqualTo(500));
@@ -468,6 +486,7 @@ public class PartyMemberRefreshTests {
         memberTest.SetServerTable(member.ServerTableMetadata.ConstantsTable with { characterMaxLevel = 70 });
         memberTest.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), expTable));
         member.Exp.AddExp(100 * 40);
+        FlushSync();
 
         Assert.That(member.Player.Value.Character.Level, Is.EqualTo(50));
         Assert.That(worldPlayerLookup.TryGet(member.CharacterId, out PlayerInfo? worldMember), Is.True);
@@ -504,6 +523,7 @@ public class PartyMemberRefreshTests {
             Does.Contain(Convert.ToHexString(FieldEntrancePacket.Error(WeaponRoom, DungeonEnterLimit.RecommendedWeapon).ToArray())));
 
         member.Config.Skill.AdvanceJob(Job.RuneBlader);
+        FlushSync();
 
         Assert.That(worldPlayerLookup.TryGet(member.CharacterId, out PlayerInfo? worldMember), Is.True);
         Assert.That(worldMember!.Job, Is.EqualTo(Job.RuneBlader));

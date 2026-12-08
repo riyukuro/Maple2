@@ -1,6 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -10,8 +11,17 @@ using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Game.Util.Sync;
 
-public class PlayerInfoStorage {
+public class PlayerInfoStorage : IDisposable {
+    private static readonly TimeSpan RpcDeadline = TimeSpan.FromSeconds(5);
+
+    private readonly record struct OutboundItem(PlayerUpdateRequest? Request, TaskCompletionSource? Barrier);
+
     private readonly WorldClient world;
+    private readonly bool inlineSend;
+    private readonly Channel<OutboundItem> outbound;
+    private readonly CancellationTokenSource disposeCts;
+    private int workerStarted;
+
     // TODO: Just using dictionary for now, might need eviction at some point (LRUCache)
     private readonly ConcurrentDictionary<long, PlayerInfo> cache;
     private readonly ConcurrentDictionary<long, IDictionary<int, PlayerInfoListener>> listeners;
@@ -20,11 +30,22 @@ public class PlayerInfoStorage {
 
     // private readonly ConcurrentDictionary<Key, IDictionary<PlayerInfoUpdateEvent.Type, PlayerSubscriber>> subscribers;
 
-    public PlayerInfoStorage(WorldClient world) {
+    public PlayerInfoStorage(WorldClient world) : this(world, inlineSend: false) { }
+
+    internal PlayerInfoStorage(WorldClient world, bool inlineSend) {
         this.world = world;
+        this.inlineSend = inlineSend;
+        outbound = System.Threading.Channels.Channel.CreateUnbounded<OutboundItem>(new UnboundedChannelOptions { SingleReader = true });
+        disposeCts = new CancellationTokenSource();
 
         cache = new ConcurrentDictionary<long, PlayerInfo>();
         listeners = new ConcurrentDictionary<long, IDictionary<int, PlayerInfoListener>>();
+    }
+
+    public void Dispose() {
+        outbound.Writer.TryComplete();
+        disposeCts.Cancel();
+        disposeCts.Dispose();
     }
 
     public bool GetOrFetch(long characterId, [NotNullWhen(true)] out PlayerInfo? info,
@@ -98,8 +119,76 @@ public class PlayerInfoStorage {
     public void SendUpdate(PlayerUpdateRequest request) {
         try {
             //PlayerInfoCache
-            world.UpdatePlayer(request);
+            world.UpdatePlayer(request, deadline: DateTime.UtcNow + RpcDeadline);
         } catch (RpcException) { /* ignored */ }
+    }
+
+    // Non-blocking FIFO dispatch for gameplay updates: keeps strict send order without stalling the field thread
+    // or holding session locks across gRPC.
+    public void SendUpdateAsync(PlayerUpdateRequest request) {
+        if (inlineSend) {
+            SendUpdateAsyncInline(request);
+            return;
+        }
+        EnsureWorkerStarted();
+        outbound.Writer.TryWrite(new OutboundItem(request, null));
+    }
+
+    internal bool Flush(TimeSpan? timeout = null) {
+        if (inlineSend || disposeCts.IsCancellationRequested) {
+            return true;
+        }
+        EnsureWorkerStarted();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!outbound.Writer.TryWrite(new OutboundItem(null, barrier))) {
+            return false;
+        }
+        return barrier.Task.Wait(timeout ?? TimeSpan.FromSeconds(5));
+    }
+
+    private void EnsureWorkerStarted() {
+        if (Interlocked.CompareExchange(ref workerStarted, 1, 0) == 0) {
+            _ = Task.Run(DrainOutboundAsync);
+        }
+    }
+
+    private void SendUpdateAsyncInline(PlayerUpdateRequest request) {
+        try {
+            using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(request, deadline: DateTime.UtcNow + RpcDeadline);
+            call.ResponseAsync.GetAwaiter().GetResult();
+        } catch (RpcException) { /* ignored */ }
+    }
+
+    private async Task DrainOutboundAsync() {
+        try {
+            await foreach (OutboundItem item in outbound.Reader.ReadAllAsync(disposeCts.Token).ConfigureAwait(false)) {
+                if (item.Barrier != null) {
+                    item.Barrier.TrySetResult();
+                    continue;
+                }
+                if (item.Request == null) {
+                    continue;
+                }
+                try {
+                    using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(item.Request, deadline: DateTime.UtcNow + RpcDeadline);
+                    await call.ResponseAsync.ConfigureAwait(false);
+                } catch (RpcException) {
+                    // Ignored, matching SendUpdate.
+                } catch (OperationCanceledException) when (disposeCts.IsCancellationRequested) {
+                    break;
+                } catch (Exception ex) {
+                    logger.Warning(ex, "Failed to dispatch async PlayerUpdateRequest for {CharacterId}", item.Request.CharacterId);
+                }
+            }
+        } catch (OperationCanceledException) {
+            // Expected during shutdown.
+        } catch (ObjectDisposedException) {
+            // Expected during shutdown.
+        } finally {
+            while (outbound.Reader.TryRead(out OutboundItem remaining)) {
+                remaining.Barrier?.TrySetCanceled();
+            }
+        }
     }
 
     public bool ReceiveUpdate(PlayerUpdateRequest request) {

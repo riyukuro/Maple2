@@ -223,7 +223,7 @@ public class StatsManager {
         player.Session.Send(StatsPacket.Init(player));
         Actor.Field.Broadcast(StatsPacket.Update(player), player.Session);
 
-        player.Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        player.Session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = player.Session.AccountId,
             CharacterId = player.Session.CharacterId,
             Health = new HealthUpdate {
@@ -281,7 +281,7 @@ public class StatsManager {
             return;
         }
         sentGearScore = gearScore;
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             GearScore = gearScore,

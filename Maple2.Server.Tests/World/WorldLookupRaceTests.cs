@@ -143,6 +143,23 @@ public class WorldLookupRaceTests {
             return new PlayerUpdateResponse();
         }
 
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            Task<PlayerUpdateResponse> answer = Down
+                ? Task.FromException<PlayerUpdateResponse>(new RpcException(new Status(StatusCode.Unavailable, "down")))
+                : Task.FromResult(RecordPlayer());
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                answer,
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+
+        private PlayerUpdateResponse RecordPlayer() {
+            Interlocked.Increment(ref Players);
+            return new PlayerUpdateResponse();
+        }
+
         public override ChannelsUpdateResponse UpdateChannels(ChannelsUpdateRequest request, CallOptions options) {
             if (Down) {
                 throw new RpcException(new Status(StatusCode.Unavailable, "down"));

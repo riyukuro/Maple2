@@ -965,7 +965,7 @@ public class ItemUseHandler : FieldPacketHandler {
             Serilog.Log.Error("Level potion {ItemUid} of {CharacterId}: the level and its flags not stored at once", item.Uid, session.CharacterId);
         }
 
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Level = level,

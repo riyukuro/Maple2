@@ -301,7 +301,7 @@ public sealed class ExperienceManager {
             session.ConditionUpdate(ConditionType.level, targetLong: Level);
             session.GameEvent.BurningLevelupReach(startLevel, Level);
 
-            session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+            session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
                 AccountId = session.AccountId,
                 CharacterId = session.CharacterId,
                 Level = Level,

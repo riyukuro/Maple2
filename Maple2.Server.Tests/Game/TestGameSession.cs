@@ -449,7 +449,7 @@ public sealed class TestGameSession {
         // What placing a cube and a design upload read: no function cubes, and no upload fee held.
         Set(session, nameof(GameSession.FunctionCubeMetadata), new FunctionCubeMetadataStorage(new MetadataContext(metadataOptions)));
         typeof(GameSession).GetField(nameof(GameSession.UgcFees), Any)!.SetValue(session, new Maple2.Model.Validators.UgcFeeBook());
-        Set(session, nameof(GameSession.PlayerInfo), new PlayerInfoStorage(World));
+        Set(session, nameof(GameSession.PlayerInfo), new PlayerInfoStorage(World, inlineSend: true));
 
         using GameStorage.Request db = Storage.Context();
         // As EnterServer: the entry claims the account's session before its load (its saves hold it).
@@ -1153,12 +1153,51 @@ public sealed class TestGameSession {
             return new MarriageResponse();
         }
 
-        // What PlayerInfo.SendUpdate sent to the world; PlayerUpdateWorld forwards it to a real WorldService when set.
+        // What PlayerInfo.SendUpdate/SendUpdateAsync sent to the world; PlayerUpdateWorld forwards it to a real WorldService when set.
         public readonly List<PlayerUpdateRequest> PlayerUpdates = [];
+        public readonly List<DateTime?> PlayerUpdateDeadlines = [];
         public Action<PlayerUpdateRequest>? PlayerUpdateWorld;
+        // While set, UpdatePlayer / UpdatePlayerAsync waits on this gate (simulates a stalled World).
+        public System.Threading.ManualResetEventSlim? PlayerUpdateHang;
+        public RpcException? PlayerUpdateError;
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
-            PlayerUpdates.Add(request);
+            PlayerUpdateHang?.Wait();
+            return RecordPlayerUpdate(request, options);
+        }
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            System.Threading.ManualResetEventSlim? hang = PlayerUpdateHang;
+            System.Threading.Tasks.Task<PlayerUpdateResponse> answer = hang == null
+                ? RunPlayerUpdate(request, options)
+                : System.Threading.Tasks.Task.Run(() => {
+                    hang.Wait();
+                    return RecordPlayerUpdate(request, options);
+                });
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                answer,
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+
+        private System.Threading.Tasks.Task<PlayerUpdateResponse> RunPlayerUpdate(PlayerUpdateRequest request, CallOptions options) {
+            try {
+                return System.Threading.Tasks.Task.FromResult(RecordPlayerUpdate(request, options));
+            } catch (Exception ex) {
+                return System.Threading.Tasks.Task.FromException<PlayerUpdateResponse>(ex);
+            }
+        }
+
+        private PlayerUpdateResponse RecordPlayerUpdate(PlayerUpdateRequest request, CallOptions options) {
+            lock (PlayerUpdates) {
+                PlayerUpdates.Add(request);
+                PlayerUpdateDeadlines.Add(options.Deadline);
+            }
+            if (PlayerUpdateError != null) {
+                throw PlayerUpdateError;
+            }
             PlayerUpdateWorld?.Invoke(request);
             return new PlayerUpdateResponse();
         }

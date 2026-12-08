@@ -7,14 +7,20 @@ using Maple2.Model.Game;
 using Maple2.Server.Core.Sync;
 using Serilog;
 
+using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
+
 namespace Maple2.Server.World.Containers;
 
 public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
+    internal static TimeSpan ChannelNotifyDeadline = TimeSpan.FromSeconds(2);
     private readonly TimeSpan syncInterval = TimeSpan.FromSeconds(2);
 
     private readonly GameStorage gameStorage;
     private readonly ChannelClientLookup channels;
     private readonly CancellationTokenSource tokenSource;
+    private readonly AutoResetEvent flushSignal;
+    private readonly ConcurrentQueue<TaskCompletionSource> flushBarriers;
+    private readonly Task syncTask;
 
     // TODO: Just using dictionary for now, might need eviction at some point (LRUCache)
     private readonly ConcurrentDictionary<long, PlayerInfo> cache;
@@ -26,14 +32,20 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         this.gameStorage = gameStorage;
         this.channels = channels;
         tokenSource = new CancellationTokenSource();
+        flushSignal = new AutoResetEvent(false);
+        flushBarriers = new ConcurrentQueue<TaskCompletionSource>();
 
         cache = new ConcurrentDictionary<long, PlayerInfo>();
         events = new ConcurrentQueue<PlayerUpdateRequest>();
 
-        Task.Factory.StartNew(() => {
+        WaitHandle[] handles = [tokenSource.Token.WaitHandle, flushSignal];
+        syncTask = Task.Factory.StartNew(() => {
             try {
                 while (!tokenSource.Token.IsCancellationRequested) {
-                    Thread.Sleep(syncInterval);
+                    int signaled = WaitHandle.WaitAny(handles, syncInterval);
+                    if (signaled == 0 || tokenSource.Token.IsCancellationRequested) {
+                        break;
+                    }
                     try {
                         Sync();
                     } catch (Exception ex) when (ex is not ObjectDisposedException) {
@@ -45,12 +57,33 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
             } catch (ObjectDisposedException) {
                 // Expected during shutdown, safe to ignore
             }
-        }, tokenSource.Token);
+        }, tokenSource.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public void Dispose() {
         tokenSource.Cancel();
+        try {
+            syncTask.Wait(TimeSpan.FromSeconds(1));
+        } catch (AggregateException) { /* ignored */ }
+        while (flushBarriers.TryDequeue(out TaskCompletionSource? barrier)) {
+            barrier.TrySetCanceled();
+        }
+        flushSignal.Dispose();
         tokenSource.Dispose();
+    }
+
+    internal bool Flush(TimeSpan? timeout = null) {
+        if (flushBarriers == null || flushSignal == null || tokenSource.IsCancellationRequested) {
+            return true;
+        }
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        flushBarriers.Enqueue(barrier);
+        try {
+            flushSignal.Set();
+        } catch (ObjectDisposedException) {
+            return false;
+        }
+        return barrier.Task.Wait(timeout ?? TimeSpan.FromSeconds(5));
     }
 
     public bool TryGet(long characterId, [NotNullWhen(true)] out PlayerInfo? info) {
@@ -94,34 +127,51 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
     }
 
     private bool UpdateOne(PlayerUpdateRequest request) {
-        // TODO: This support for both sync and async can cause ordering issues where older updates overwrite newer ones.
-        if (request.Async) {
-            events.Enqueue(request);
-            return true;
+        // Lifecycle channel changes (login/logout) and uninitialized test lookups apply immediately; gameplay updates
+        // preserve strict FIFO order in the queue, with Async = false waking Sync() immediately without blocking RPCs.
+        if (request.HasChannel || events == null) {
+            return Update(request, out PlayerInfo? info, out UpdateField type) && Notify(info, type);
         }
 
-        return Update(request, out PlayerInfo? info, out UpdateField type) && Notify(info, type);
+        events.Enqueue(request);
+        if (!request.Async) {
+            try {
+                flushSignal?.Set();
+            } catch (ObjectDisposedException) { /* shutting down */ }
+        }
+        return true;
     }
 
     private void Sync() {
-        if (events.IsEmpty) {
-            return;
+        List<TaskCompletionSource>? barriers = null;
+        if (flushBarriers != null) {
+            while (flushBarriers.TryDequeue(out TaskCompletionSource? barrier)) {
+                (barriers ??= []).Add(barrier);
+            }
         }
 
-        var updated = new Dictionary<long, Notification>();
-        while (events.TryDequeue(out PlayerUpdateRequest? request)) {
-            if (!Update(request, out PlayerInfo? info, out UpdateField type)) {
-                continue;
+        if (!events.IsEmpty) {
+            var updated = new Dictionary<long, Notification>();
+            while (events.TryDequeue(out PlayerUpdateRequest? request)) {
+                if (!Update(request, out PlayerInfo? info, out UpdateField type)) {
+                    continue;
+                }
+
+                if (!updated.ContainsKey(request.CharacterId)) {
+                    updated[request.CharacterId] = new Notification(info);
+                }
+                updated[request.CharacterId].Type |= type;
             }
 
-            if (!updated.ContainsKey(request.CharacterId)) {
-                updated[request.CharacterId] = new Notification(info);
+            foreach ((long _, Notification notification) in updated) {
+                Notify(notification.Info, notification.Type);
             }
-            updated[request.CharacterId].Type |= type;
         }
 
-        foreach ((long _, Notification notification) in updated) {
-            Notify(notification.Info, notification.Type);
+        if (barriers != null) {
+            foreach (TaskCompletionSource barrier in barriers) {
+                barrier.TrySetResult();
+            }
         }
     }
 
@@ -167,14 +217,31 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         };
         request.SetFields(type, info);
 
-        // Forward all updates to channels for caching.
-        Parallel.ForEach(channels, entry => {
+        // Forward all updates to channels asynchronously with a bounded deadline so one stalled channel never
+        // blocks World or delays healthy channels.
+        DateTime deadline = DateTime.UtcNow + ChannelNotifyDeadline;
+        foreach ((int channelId, ChannelClient client) in channels) {
             try {
-                entry.Item2.UpdatePlayer(request);
+                AsyncUnaryCall<PlayerUpdateResponse> call = client.UpdatePlayerAsync(request, deadline: deadline);
+                call.ResponseAsync.ContinueWith(task => {
+                    if (task.Exception?.InnerException is RpcException ex) {
+                        logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                            ex.StatusCode, channelId, info.CharacterId, type);
+                    } else if (task.IsFaulted && task.Exception != null) {
+                        logger.Warning(task.Exception.InnerException,
+                            "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                            channelId, info.CharacterId, type);
+                    }
+                    call.Dispose();
+                }, TaskScheduler.Default);
             } catch (RpcException ex) {
-                logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}", ex.StatusCode, entry.Item1, info.CharacterId, type);
+                logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                    ex.StatusCode, channelId, info.CharacterId, type);
+            } catch (Exception ex) {
+                logger.Warning(ex, "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                    channelId, info.CharacterId, type);
             }
-        });
+        }
 
         return true;
     }

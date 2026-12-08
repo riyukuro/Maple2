@@ -627,7 +627,7 @@ public class ConfigManager {
 
         session.Send(PremiumCubPacket.Activate(session.Player.ObjectId, session.Player.Value.Account.PremiumTime));
         session.Player.Value.Character.PremiumTime = session.Player.Value.Account.PremiumTime;
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             PremiumTime = session.Player.Value.Account.PremiumTime,

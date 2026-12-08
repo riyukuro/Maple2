@@ -42,6 +42,16 @@ public class CachedMemberSweepTests {
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
             return service.UpdatePlayer(request, null!).GetAwaiter().GetResult();
         }
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            PlayerUpdateResponse res = service.UpdatePlayer(request, null!).GetAwaiter().GetResult();
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                System.Threading.Tasks.Task.FromResult(res),
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
     }
 
     private static void AddActiveChannel(ChannelClientLookup channels, int id, ChannelClient client) {
@@ -190,7 +200,7 @@ public class CachedMemberSweepTests {
         var worldService = new WorldService(null!, null!, channels, worldLookup, null!, null!, null!, null!, null!, null!, null!, null!, null!,
             null!, null!, null!, null!, null!);
 
-        var channelStorage = new PlayerInfoStorage(test.World);
+        using var channelStorage = new PlayerInfoStorage(test.World);
         var channelService = new ChannelService(server, channelStorage, test.Storage, null!, null!, null!);
         AddActiveChannel(channels, 1, new ForwardingChannelClient(channelService));
 
@@ -206,6 +216,8 @@ public class CachedMemberSweepTests {
         Assert.That(channelStorage.GetOrFetch(session.CharacterId, out _), Is.True);
 
         session.Config.UpdatePremiumTime(24);
+        Assert.That(channelStorage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(worldLookup.Flush(TimeSpan.FromSeconds(2)), Is.True);
 
         Assert.That(worldLookup.TryGet(session.CharacterId, out PlayerInfo? worldInfo), Is.True);
         Assert.That(worldInfo!.PremiumTime, Is.GreaterThan(0));

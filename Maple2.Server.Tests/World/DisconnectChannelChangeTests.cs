@@ -43,6 +43,15 @@ public class DisconnectChannelChangeTests {
         }
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) => new();
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                System.Threading.Tasks.Task.FromResult(new PlayerUpdateResponse()),
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
     }
 
     private FakeChannel left = null!;
