@@ -102,12 +102,42 @@ public class ProgressionOrderTests {
         if (all.Contains(SendOp.Achieve)) {
             Assert.That(all.IndexOf(SendOp.Achieve), Is.GreaterThan(all.IndexOf(SendOp.KeyTable)));
         }
+        // The ExpUp's total is the exp left after the level (150 - 100), as KMS2 sends it.
+        Assert.That(BitConverter.ToInt64(sent.First(packet => TestGameSession.Op(packet) == SendOp.ExpUp), 13), Is.EqualTo(50));
         byte[] keys = sent.First(packet => TestGameSession.Op(packet) == SendOp.KeyTable);
         Assert.That(keys[2], Is.EqualTo(7));
         // Job: the player's object id, then mode 1.
         byte[] job = sent.First(packet => TestGameSession.Op(packet) == SendOp.Job);
         Assert.That(BitConverter.ToInt32(job, 2), Is.EqualTo(session.Player.ObjectId));
         Assert.That(job[6], Is.EqualTo(1));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A gain that takes a level (here the field boss bonus, which goes through the kill path) is sent before the level
+    // up, with the exp left after it: KMS2 sends ExpUp, then the death penalty and LevelUp. It came after them.
+    [Test]
+    public void AGainThatTakesALevel_IsSentBeforeTheLevelUp() {
+        var test = new TestGameSession();
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long> {
+            [1] = 100,
+            [2] = 100000,
+        }));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { characterMaxLevel = 70, UserRevivalPaneltyMinLevel = 10 });
+        test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        GameSession session = test.Start();
+        LoadConfig(test, session);
+        test.TakeSent();
+
+        long gained = session.Exp.AddFieldBossBonusExp(1000, 7001);
+
+        Assert.That(session.Player.Value.Character.Level, Is.EqualTo(2));
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(Only(sent.Select(TestGameSession.Op), SendOp.ExpUp, SendOp.RevivalConfirm, SendOp.LevelUp),
+            Is.EqualTo(new[] { SendOp.ExpUp, SendOp.RevivalConfirm, SendOp.LevelUp }));
+        byte[] expUp = sent.First(packet => TestGameSession.Op(packet) == SendOp.ExpUp);
+        Assert.That(BitConverter.ToInt64(expUp, 3), Is.EqualTo(gained));
+        Assert.That(BitConverter.ToInt64(expUp, 13), Is.EqualTo(gained - 100).And.EqualTo(session.Player.Value.Character.Exp));
         Assert.That(test.Errors, Is.Empty);
     }
 

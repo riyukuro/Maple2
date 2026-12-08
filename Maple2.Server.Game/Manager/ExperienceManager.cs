@@ -136,9 +136,8 @@ public sealed class ExperienceManager {
         }
         expGained = SpendRest(expGained, kill);
         int level = Level;
-        LevelUp();
-        // KMS2 sends the exp first, then the prestige exp it brings.
-        session.Send(ExperienceUpPacket.Add(expGained, Exp, RestExp, message, npcObjectId));
+        // KMS2 sends the exp (its total after the levels it takes) before the level up, then the prestige exp it brings.
+        LevelUp(() => session.Send(ExperienceUpPacket.Add(expGained, Exp, RestExp, message, npcObjectId)));
         AddPrestigeExp(prestigeType ?? message.Type(), prestigeRate);
         // The target is the level the exp is gained at, at least (22400002: exp gained from level 50 on, target 50).
         session.ConditionUpdate(ConditionType.exp, counter: expGained, targetLong: level);
@@ -224,9 +223,11 @@ public sealed class ExperienceManager {
             return;
         }
         Exp += amount;
-        session.Send(ExperienceUpPacket.Add(amount, Exp, RestExp, ExpMessageCode.s_msg_take_exp));
-        session.ConditionUpdate(ConditionType.exp, counter: amount, targetLong: Level);
-        LevelUp();
+        int level = Level;
+        LevelUp(() => {
+            session.Send(ExperienceUpPacket.Add(amount, Exp, RestExp, ExpMessageCode.s_msg_take_exp));
+            session.ConditionUpdate(ConditionType.exp, counter: amount, targetLong: level);
+        });
     }
 
     // The exp of a kill: the monster exp table's column for the npc's class (elite, boss, dungeon elite or boss, else
@@ -275,12 +276,15 @@ public sealed class ExperienceManager {
         return (level, exp);
     }
 
-    public bool LevelUp() {
+    // gained: sends the gain once the level and exp are set and before the level up (KMS2 sends ExpUp with the exp left
+    // after the levels, then the death penalty and LevelUp).
+    public bool LevelUp(Action? gained = null) {
         int startLevel = Level;
         // At the last level the exp table is not read (as before the steps took a bonus).
         (int level, long exp) = Level >= Constants.characterMaxLevel ? (Level, Exp) : LevelSteps(Level, Exp, session.TableMetadata.ExpTable.NextExp, Constants.characterMaxLevel, session.GameEvent.BurningLevelupBonus);
         Level = (short) level;
         Exp = exp;
+        gained?.Invoke();
         if (Level > startLevel) {
             session.Player.RaiseFlag(PlayerObjectFlag.Level);
             session.Dungeon.UpdateDungeonEnterLimit();
