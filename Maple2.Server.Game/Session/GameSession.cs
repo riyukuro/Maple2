@@ -680,7 +680,6 @@ public sealed partial class GameSession : Core.Network.Session {
         Quest.StartAutoQuests(notify: false);
         // Load Quests
         Quest.Load();
-        Quest.LoadAllianceMissions();
         // The adventurer protection state, once the quests are known (Chosen here: no KMS2 order is known for it).
         AdventureProtect.Load();
         // The term tags (KMS2 sends them a few packets after the adventurer protection state).
@@ -689,7 +688,6 @@ public sealed partial class GameSession : Core.Network.Session {
         if (ShutdownRules.SendAtEntry(Target.LOCALE, server.ShutdownTime, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
             Send(ShutdownNoticePacket.Time(server.ShutdownTime));
         }
-        // Send(QuestPacket.LoadQuests(Array.Empty<int>()));
         Achievement.Load();
         // MaidCraftItem
         // UserMaid

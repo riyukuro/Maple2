@@ -74,6 +74,7 @@ public sealed class QuestManager {
             CountHeld(quest, AnyHeld);
         }
         session.Send(QuestPacket.LoadExploration(session.Config.ExplorationProgress, MissionAttackCount()));
+        LoadAllianceMissions();
 
         // A stored quest the played client lacks stays stored but is not sent: the client would read the list wrong
         // from it on (PlayedClientQuests).
@@ -83,6 +84,7 @@ public sealed class QuestManager {
         foreach (ImmutableList<Quest> batch in characterValues.Values.Where(quest => PlayedClientQuests.Known(quest.Metadata.Basic)).Batch(BATCH_SIZE)) {
             session.Send(QuestPacket.LoadQuestStates(batch));
         }
+        session.Send(QuestPacket.LoadQuests(Array.Empty<int>()));
         // After the list: the client takes each grant's Start as a new quest.
         GrantDailyQuests(DateTime.Now);
     }
