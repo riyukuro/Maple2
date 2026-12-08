@@ -44,8 +44,9 @@ public class KeyTableHandler : FieldPacketHandler {
                 // SendKeyTableMode6 (0x140930040) writes the mode alone, and nothing in the client calls it.
                 break;
             case Command.LeaveSkillSet:
-                // CKeyTable::SendKeyTableMode7, on leaving the skill set mode. The client sends its keys with
-                // SetKeyBind (2) just before, which is stored there, so nothing is left to do.
+                // CKeyTable::SendKeyTableMode7 (client/ms2/keytable.cpp:2021-2034) clears the skill-set quick slots,
+                // unlocks CKeyTable, uploads keys with mode 2, and sends mode 7 to ask for the saved hotbars back.
+                session.Config.LoadHotBars();
                 break;
             case Command.SetActiveHotBar:
                 SetActiveHotBar(session, packet);

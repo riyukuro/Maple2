@@ -144,7 +144,6 @@ public sealed class RideManager {
         if (RideShare.RebuildsAtEnd(ride.Metadata.Stats.Count, session.Stats.RefreshDeferred)) {
             session.Stats.Refresh();
         }
-        session.Config.LoadKeyTable();
     }
 
     /// <summary>

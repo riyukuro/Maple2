@@ -31,6 +31,7 @@ public class ConfigManager {
     private readonly IDictionary<int, KeyBind> keyBinds;
     private short activeHotBar;
     private readonly List<HotBar> hotBars;
+    private bool pendingHotBarLoad;
     private IList<SkillMacro> skillMacros;
     private IList<Wardrobe> wardrobes;
     private IList<int> favoriteStickers;
@@ -213,12 +214,24 @@ public class ConfigManager {
     }
 
     public void LoadKeyTable() {
-        session.Send(keyBinds.Count == 0
+        pendingHotBarLoad = keyBinds.Count == 0;
+        session.Send(pendingHotBarLoad
             ? KeyTablePacket.LoadDefault()
             : KeyTablePacket.Load(KeyBindRules.ForSend(keyBinds.Values, GmCheck.IsGm(session.Player.Value.Account.AdminPermissions)), activeHotBar, hotBars));
     }
 
+    // When EnterServer sent LoadDefault (mode 0, default=true), the client skipped reading hotbars
+    // (CKeyTable::OnKeyTable, client/ms2/keytable.cpp:292-302), so the first field enter sends LoadHotBars once.
+    public bool TakePendingHotBarLoad() {
+        if (!pendingHotBarLoad) {
+            return false;
+        }
+        pendingHotBarLoad = false;
+        return true;
+    }
+
     public void LoadHotBars() {
+        pendingHotBarLoad = false;
         session.Send(KeyTablePacket.LoadHotBar(activeHotBar, hotBars));
     }
 

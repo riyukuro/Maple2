@@ -1148,7 +1148,9 @@ public sealed partial class GameSession : Core.Network.Session {
     public bool EnterField() {
         if (Field == null) return false;
 
-        Config.LoadHotBars();
+        if (Config.TakePendingHotBarLoad()) {
+            Config.LoadHotBars();
+        }
         // A new field: no dungeon result was shown on it yet (QuestManager.DungeonResultMarked).
         Quest.ClearDungeonResultMark();
         Field.OnAddPlayer(Player);
@@ -1229,14 +1231,6 @@ public sealed partial class GameSession : Core.Network.Session {
             return false;
         }
 
-        // Update the client with the latest channel list.
-        ChannelsResponse response = World.Channels(new ChannelsRequest());
-        Send(ChannelPacket.Load(response.Channels));
-        int characters;
-        using (GameStorage.Request db = GameStorage.Context()) {
-            characters = db.CountCharacters(AccountId);
-        }
-        Send(ServerListPacket.Load(Target.SERVER_NAME, [new IPEndPoint(Target.LoginIp, Target.LoginPort)], response.Channels, characters, response.Online));
         if (PortalArrival) {
             PortalArrival = false;
             Player.PortalInvincible();
