@@ -950,4 +950,26 @@ public class PlaceHeldCubeTests {
             Assert.That(session.Currency.Meso, Is.EqualTo(5000));
         });
     }
+
+    [Test]
+    public void ANotForSaleCube_NotInStorage_WhenStorageIsFull_IsRefusedWithNotForSale() {
+        (GameSession session, Plot plot) = StartInHome();
+        session.ItemMetadata.TryGet(OtherCube, out ItemMetadata? filler);
+        for (int i = 1; i <= Constant.FurnishingStorageMaxSlot; i++) {
+            if (session.Item.Furnishing.AddStorage(new Item(filler!) { ExpiryTime = 1_900_000_000L + i }, keepExpiry: true) == 0) {
+                break;
+            }
+        }
+        test.TakeSent();
+
+        Place(session, NotForSaleCube, NotForSaleCube);
+
+        byte[] refusal = CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_not_for_sale, session.Player.ObjectId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(refusal) }));
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
 }

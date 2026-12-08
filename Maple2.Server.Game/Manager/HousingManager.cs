@@ -947,7 +947,7 @@ public class HousingManager {
 
             // Storage must take back the old cube of a replace (RemoveCube refuses it otherwise) and a cube bought here
             // (it goes to storage once paid). Asked before anything is charged or taken off the plot.
-            bool buying = helper == null && storedItem is not { Amount: > 0 } && shopEntry != null;
+            bool buying = helper == null && storedItem is not { Amount: > 0 } && shopEntry is { Buyable: true };
             PlotCube? replaced = isReplace ? there : null;
             var incoming = new List<UgcMapPackageRules.Stack>();
             if (replaced != null) {
