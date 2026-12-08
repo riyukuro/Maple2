@@ -305,7 +305,7 @@ public sealed class ExperienceManager {
                 AccountId = session.AccountId,
                 CharacterId = session.CharacterId,
                 Level = Level,
-                Async = true,
+                Async = false,
             });
         }
         return startLevel != Level;

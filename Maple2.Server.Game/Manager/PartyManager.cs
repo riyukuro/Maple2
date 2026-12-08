@@ -529,9 +529,14 @@ public class PartyManager : IDisposable {
 
         member.Info.Update(type, info);
 
-        if (type is UpdateField.Health or UpdateField.Death) {
+        // Only the fields the party displays pick the member packet: Health/Death alone send UpdateStats (mode 0x13,
+        // CPartyManager::FUN_14162dfc0), Dungeon alone sends only UpdateDungeonInfo (mode 0x0e, OnPartyMemberCounters)
+        // below without a full member block, and any other party field (GearScore, Level, Job, Map, ...) sends Update.
+        UpdateField partyType = type & UpdateField.Party;
+        bool statsOnly = partyType != UpdateField.None && (partyType & ~(UpdateField.Health | UpdateField.Death)) == UpdateField.None;
+        if (statsOnly) {
             session.Send(PartyPacket.UpdateStats(member));
-        } else {
+        } else if (partyType != UpdateField.None && partyType != UpdateField.Dungeon) {
             session.Send(PartyPacket.Update(member));
         }
 

@@ -995,10 +995,14 @@ public sealed class TestGameSession {
 
         // Runs at each PlayerInfo request, before the answer: a test acts there in the middle of the step that asked.
         public Action<long>? OnPlayerInfo;
+        public Func<PlayerInfoRequest, PlayerInfoResponse>? PlayerInfoWorld;
 
         public override PlayerInfoResponse PlayerInfo(PlayerInfoRequest request, CallOptions options) {
             PlayerInfoAsked.Add(request.CharacterId);
             OnPlayerInfo?.Invoke(request.CharacterId);
+            if (PlayerInfoWorld != null) {
+                return PlayerInfoWorld(request);
+            }
             // As the world server: no character id is a refused request, not a missing character.
             if (request.CharacterId <= 0) {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "AccountId and CharacterId not specified"));
@@ -1149,11 +1153,13 @@ public sealed class TestGameSession {
             return new MarriageResponse();
         }
 
-        // What PlayerInfo.SendUpdate sent to the world.
+        // What PlayerInfo.SendUpdate sent to the world; PlayerUpdateWorld forwards it to a real WorldService when set.
         public readonly List<PlayerUpdateRequest> PlayerUpdates = [];
+        public Action<PlayerUpdateRequest>? PlayerUpdateWorld;
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
             PlayerUpdates.Add(request);
+            PlayerUpdateWorld?.Invoke(request);
             return new PlayerUpdateResponse();
         }
 

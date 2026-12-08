@@ -173,12 +173,20 @@ public class SkillManager {
     /// </summary>
     public void AdvanceJob(Job job) {
         session.Player.Value.Character.Job = job;
+        session.Player.RaiseFlag(PlayerObjectFlag.Job);
         ChangeJob(job);
         session.Field?.Broadcast(JobPacket.Advance(session.Player, SkillInfo));
         if (session.Field != null) {
             UpdatePassiveBuffs();
         }
+        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+            AccountId = session.AccountId,
+            CharacterId = session.CharacterId,
+            Job = (int) job,
+            Async = false,
+        });
         session.Stats.Refresh();
+        session.Dungeon.UpdateDungeonEnterLimit();
     }
 
     public SkillTab? GetSkillTab(long id) {

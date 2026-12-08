@@ -287,6 +287,7 @@ public sealed partial class GameSession : Core.Network.Session {
             LastOnlineTime = Player.Value.Character.LastOnlineTime,
         };
         playerUpdate.SetFields(UpdateField.All, Player.Value);
+        playerUpdate.GearScore = Stats.Values.GearScore;
         playerUpdate.Health = new HealthUpdate {
             CurrentHp = Stats.Values[BasicAttribute.Health].Current,
             TotalHp = Stats.Values[BasicAttribute.Health].Total,

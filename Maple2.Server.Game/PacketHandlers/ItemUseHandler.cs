@@ -939,8 +939,10 @@ public class ItemUseHandler : FieldPacketHandler {
         int currentLevel = session.Player.Value.Character.Level;
         short level = (short) session.GameEvent.BurningLevelupLanding(target);
         session.Player.Value.Character.Level = level;
+        session.Player.RaiseFlag(PlayerObjectFlag.Level);
         session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
         session.Stats.Refresh();
+        session.Dungeon.UpdateDungeonEnterLimit();
 
         session.Quest.LevelPotion(level - 1, lastClearEpicQuestId);
 
@@ -967,7 +969,7 @@ public class ItemUseHandler : FieldPacketHandler {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Level = level,
-            Async = true,
+            Async = false,
         });
     }
 

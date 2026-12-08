@@ -144,8 +144,10 @@ public class PlayerCommand : GameCommand {
                 short oldLevel = session.Player.Value.Character.Level;
                 level = (short) session.GameEvent.BurningLevelupLanding(level);
                 session.Player.Value.Character.Level = level;
+                session.Player.RaiseFlag(PlayerObjectFlag.Level);
                 session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
                 session.Stats.Refresh(levelUp: true);
+                session.Dungeon.UpdateDungeonEnterLimit();
                 // The prestige stat points are held below AdventureLevelStartLevel (uiadventureleveldialog.cpp:483),
                 // so a level set across it counts them again, as a level up does.
                 session.Config.RecountPrestigeStatPoints();
@@ -158,7 +160,7 @@ public class PlayerCommand : GameCommand {
                     AccountId = session.AccountId,
                     CharacterId = session.CharacterId,
                     Level = level,
-                    Async = true,
+                    Async = false,
                 });
 
                 ctx.Console.Out.WriteLine($"Level set to {level}.");

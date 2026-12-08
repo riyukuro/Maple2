@@ -392,7 +392,7 @@ public class DungeonManager {
                         Limit = (int) dungeon.Value,
                     })
                 },
-                Async = true,
+                Async = false,
             });
             session.Send(FieldEntrancePacket.Load(EnterLimits));
         }
@@ -608,7 +608,8 @@ public class DungeonManager {
             size = Party.Members.Count;
             // Each member's enter limit, as the client's room window shows it; the reply names the room and limit.
             DungeonEnterLimit? blocking = DungeonRoomRules.PartyBlockingLimit(
-                Party.Members.Values.OrderBy(member => member.JoinTime).Select(member => (IReadOnlyDictionary<int, DungeonEnterLimit>) member.Info.DungeonEnterLimits), dungeonId);
+                Party.Members.Values.OrderBy(member => member.JoinTime).Select(member =>
+                    (IReadOnlyDictionary<int, DungeonEnterLimit>) (member.CharacterId == session.CharacterId ? EnterLimits : member.Info.DungeonEnterLimits)), dungeonId);
             if (blocking != null) {
                 session.Send(FieldEntrancePacket.Error(dungeonId, blocking.Value));
                 return;

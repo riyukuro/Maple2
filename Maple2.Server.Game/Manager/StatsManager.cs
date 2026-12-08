@@ -285,7 +285,7 @@ public class StatsManager {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             GearScore = gearScore,
-            Async = true,
+            Async = false,
         });
     }
 
@@ -411,9 +411,9 @@ public class StatsManager {
             player.RaiseFlag(PlayerObjectFlag.GearScore);
         }
         Log.Logger.Debug("Final Gearscore for {name} ({id}): {gearscore}", player.Value.Character.Name, player.Value.Character.Id, Values.GearScore);
-        player.Session.Dungeon.UpdateDungeonEnterLimit();
         player.Session.ConditionUpdate(ConditionType.item_gear_score, counter: Values.GearScore);
         SendGearScore(player.Session, Values.GearScore);
+        player.Session.Dungeon.UpdateDungeonEnterLimit();
     }
 
     // The set-bonus parts that hold for the worn gear and the worn outfit (SetItemRules), and their effects:
