@@ -31,26 +31,10 @@ public partial class GameStorage {
                 return 0;
             }
             byte typeByte = (byte) limitType;
-            if (Context.Database.IsRelational() && Context.Database.CurrentTransaction != null) {
-                // Inside a purchase transaction (TrySavePurchase) the count is a locking read: on MySQL InnoDB
-                // REPEATABLE READ a plain SELECT reads the transaction's snapshot, which can be older than another
-                // session's committed buy of the same product (two buys whose World account lock was not taken), and
-                // both would pass the limit. FOR UPDATE reads the latest committed rows and holds them (and the index
-                // gap) until this transaction ends, so the second buy waits and then counts the first. The rows are
-                // filtered after the read so the statement is not composed into a derived table (MySQL refuses
-                // FOR UPDATE there). Lock order is account (SaveCurrency) then these rows, as in every purchase.
-                return Context.CashBuyLimitHistory
-                    .FromSqlRaw(
-                        "SELECT `Id`, `AccountId`, `CharacterId`, `LimitType`, `ProductId`, `Count`, `ItemUid`, `PurchaseTime` " +
-                        "FROM `cash-buy-limit-history` WHERE `AccountId` = {0} AND `ProductId` = {1} FOR UPDATE",
-                        accountId, productId)
-                    .AsNoTracking()
-                    .AsEnumerable()
-                    .Where(row => row.LimitType == typeByte
-                        && row.PurchaseTime >= windowStartEpoch
-                        && (limitType != CashBuyLimitType.Character || row.CharacterId == characterId))
-                    .Sum(row => row.Count);
-            }
+            // A plain read is current here: a purchase transaction (GameSession.PurchaseRows) locks the account row
+            // (HoldsSession, FOR UPDATE) before its first non-locking read, so its REPEATABLE READ snapshot opens after any
+            // earlier purchase of this account committed. A locking read here would gap-lock (AccountId, ProductId) and
+            // deadlock two accounts' first buys.
             IQueryable<Model.CashBuyLimitHistory> query = Context.CashBuyLimitHistory.AsNoTracking()
                 .Where(row => row.AccountId == accountId
                     && row.ProductId == productId

@@ -560,9 +560,6 @@ public class CashBuyLimitHistoryTests {
         });
     }
 
-    private static readonly string[] HistoryColumns =
-        ["Id", "AccountId", "CharacterId", "LimitType", "ProductId", "Count", "ItemUid", "PurchaseTime"];
-
     private static GameStorage RelationalStorage(CashInventoryTests.SqlRecorder recorder, CashInventoryTests.FakeRelationalConnection conn) {
         DbContextOptions options = new DbContextOptionsBuilder()
             .UseMySql(conn, new MySqlServerVersion(new Version(8, 0, 32)))
@@ -581,11 +578,11 @@ public class CashBuyLimitHistoryTests {
         } catch (InvalidOperationException) { }
     }
 
-    // In a purchase transaction on MySQL the count must be a locking read (FOR UPDATE): a plain SELECT reads the
-    // REPEATABLE READ snapshot, which misses another session's buy committed after the snapshot opened.
+    // In a purchase transaction the count stays a plain read: the account row lock (HoldsSession) already orders
+    // purchases of one account, and a FOR UPDATE would gap-lock (AccountId, ProductId) against other accounts' inserts.
     [Test]
-    public void GetCashBuyLimitCount_InTransactionOnRelationalProvider_IssuesSelectForUpdate() {
-        var recorder = new CashInventoryTests.SqlRecorder(HistoryColumns);
+    public void GetCashBuyLimitCount_InTransactionOnRelationalProvider_IsAPlainRead() {
+        var recorder = new CashInventoryTests.SqlRecorder();
         using var conn = new CashInventoryTests.FakeRelationalConnection();
         using GameStorage.Request db = RelationalStorage(recorder, conn).Context();
 
@@ -594,7 +591,7 @@ public class CashBuyLimitHistoryTests {
         SendOnly(() => db.GetCashBuyLimitCount(test.AccountId, test.CharacterId, CashBuyLimitType.Character, 90000002, 0));
 
         Assert.That(recorder.Commands, Has.Count.EqualTo(1));
-        Assert.That(recorder.Commands[0], Does.Contain("FOR UPDATE").And.Contain("`cash-buy-limit-history`"));
+        Assert.That(recorder.Commands[0], Does.Contain("`cash-buy-limit-history`").And.Not.Contain("FOR UPDATE"));
     }
 
     [Test]
