@@ -83,7 +83,7 @@ public class DungeonFieldManager : FieldManager {
     // straight into a field of the room). A lobby that is not one of the fields does not start it.
     public void StartRun() {
         if (DungeonMetadata.FieldIds.Contains(MapId)) {
-            DungeonRoomRecord.Start(Environment.TickCount64);
+            DungeonRoomRecord.Start(Environment.TickCount64, DateTime.Now.ToEpochSeconds());
         }
     }
 
@@ -120,7 +120,8 @@ public class DungeonFieldManager : FieldManager {
     /// clear still counts, so a Colosseum run that ends after some rounds keeps them.
     /// </summary>
     public void ChangeState(DungeonState state, bool showResult = true) {
-        if (!TakeResult(state, out Dictionary<long, List<DungeonMission>> playTime)) {
+        long endTimestamp = DateTime.Now.ToEpochSeconds();
+        if (!TakeResult(state, endTimestamp)) {
             return;
         }
         DungeonRoomRecord.EndTick = FieldTick;
@@ -132,15 +133,16 @@ public class DungeonFieldManager : FieldManager {
         DungeonFieldManager[] otherFields = fields.Values.Where(field => field != this).Distinct().ToArray();
         DungeonState result = DungeonRoomRecord.State;
 
-        // The play-time missions the clear scored, to each player in the field it stands in, before the result.
-        foreach ((long characterId, List<DungeonMission> missions) in playTime) {
-            DungeonMission[] updated = missions.ToArray();
-            OnPlayerField(fields, characterId, player => player.Session.Send(DungeonMissionPacket.Update(updated)));
-        }
-        // The run is over: the client stops offering the give-up vote. KMS2 sends this first on a clear.
+        // The run is over: the client stops offering the give-up vote. The original server sends Stage(1) first, then
+        // mode 2 (OnSyncMissions) with every mission and PlayTime's real start/end epoch seconds.
         Broadcast(DungeonMissionPacket.Stage(1));
         foreach (DungeonFieldManager other in otherFields) {
             other.RunOnField(() => other.Broadcast(DungeonMissionPacket.Stage(1)));
+        }
+        foreach ((long characterId, DungeonUserRecord record) in DungeonRoomRecord.UserResults) {
+            if (record.Missions.Count > 0) {
+                OnPlayerField(fields, characterId, player => player.Session.Send(DungeonMissionPacket.Sync(record.Missions)));
+            }
         }
 
         // The closing photo: the room's players, each with one of its run's records and its rank (DungeonPhotoRules).
@@ -158,7 +160,6 @@ public class DungeonFieldManager : FieldManager {
         }
 
         if (result == DungeonState.Clear) {
-            long clearTimestamp = DateTime.Now.ToEpochSeconds();
             // Each player's veteran state before any reward counts, for the helper reward.
             var veterans = new Dictionary<long, bool>();
             foreach (long characterId in compiledResults.Keys) {
@@ -167,7 +168,7 @@ public class DungeonFieldManager : FieldManager {
                 }
             }
             foreach (long characterId in compiledResults.Keys) {
-                OnPlayerField(fields, characterId, player => CompleteRun(player, clearTimestamp, veterans));
+                OnPlayerField(fields, characterId, player => CompleteRun(player, endTimestamp, veterans));
             }
         } else if (result == DungeonState.Fail) {
             foreach (long characterId in fields.Keys) {
@@ -179,9 +180,8 @@ public class DungeonFieldManager : FieldManager {
 
     // The check that the room takes a result and the result's set are one step for the room's fields, which run on
     // their own threads: of two fields ending the room at once, one takes the result and the other is ignored, as a
-    // later result is (TakesResult). playTime: the play-time missions a clear scored, per player.
-    private bool TakeResult(DungeonState state, out Dictionary<long, List<DungeonMission>> playTime) {
-        playTime = [];
+    // later result is (TakesResult).
+    private bool TakeResult(DungeonState state, long endTimestamp) {
         if (!DungeonRoomRecord.TryBeginResult()) {
             resultLogger.Debug("Dungeon {DungeonId} result taken by another field of the room; {NewState} ignored", DungeonId, state);
             return false;
@@ -192,9 +192,12 @@ public class DungeonFieldManager : FieldManager {
                 return false;
             }
             if (state == DungeonState.Clear) {
-                long seconds = (FieldTick - DungeonRoomRecord.StartTick) / 1000;
+                long seconds = Math.Max(0, (FieldTick - DungeonRoomRecord.StartTick) / 1000);
                 if (DungeonRoomRecord.State == DungeonState.None) {
-                    playTime = ScorePlayTime(DungeonRoomRecord, seconds);
+                    long startEpoch = DungeonRoomRecord.StartEpochSeconds > 0
+                        ? DungeonRoomRecord.StartEpochSeconds
+                        : Math.Max(0, endTimestamp - seconds);
+                    ScorePlayTime(DungeonRoomRecord, seconds, startEpoch, endTimestamp);
                     KeepBossClear(seconds);
                 }
                 // Each end of a Colosseum run is offered to the board (a later run of the room can go further); the
@@ -454,12 +457,12 @@ public class DungeonFieldManager : FieldManager {
     }
 
     /// <summary>PlayTime missions of every player of the room, scored at the clear. Returns the changed missions.</summary>
-    public static Dictionary<long, List<DungeonMission>> ScorePlayTime(DungeonRoomRecord room, long seconds) {
+    public static Dictionary<long, List<DungeonMission>> ScorePlayTime(DungeonRoomRecord room, long seconds, long startEpochSeconds = 0, long endEpochSeconds = 0) {
         var changed = new Dictionary<long, List<DungeonMission>>();
         lock (room.MissionLock) {
             foreach ((long characterId, DungeonUserRecord record) in room.UserResults) {
                 foreach (DungeonMission mission in record.Missions.Values) {
-                    if (mission.ScorePlayTime(seconds)) {
+                    if (mission.ScorePlayTime(seconds, startEpochSeconds, endEpochSeconds)) {
                         if (!changed.TryGetValue(characterId, out List<DungeonMission>? list)) {
                             changed[characterId] = list = [];
                         }

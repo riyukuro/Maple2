@@ -13,6 +13,7 @@ public static class DungeonMissionPacket {
     private enum Command : byte {
         Load = 0,
         Update = 1,
+        Sync = 2,
         Stage = 3,
         SetAbandon = 4,
         GiveUp = 5,
@@ -34,6 +35,19 @@ public static class DungeonMissionPacket {
         pWriter.WriteByte((byte) Command.Update);
         pWriter.WriteInt(missions.Length);
         foreach (DungeonMission mission in missions) {
+            pWriter.WriteClass<DungeonMission>(mission);
+        }
+
+        return pWriter;
+    }
+
+    // RoomStageDungeonCli::OnSyncMissions (mode 2, roomstagedungeoncli.cpp:168-186) reads count then every
+    // mission in the exact Load (mode 0) order; the original server sends it after Stage(1) when a dungeon room ends.
+    public static ByteWriter Sync(IDictionary<int, DungeonMission> missions) {
+        var pWriter = Packet.Of(SendOp.DungeonMission);
+        pWriter.WriteByte((byte) Command.Sync);
+        pWriter.WriteInt(missions.Count);
+        foreach ((int _, DungeonMission mission) in missions) {
             pWriter.WriteClass<DungeonMission>(mission);
         }
 

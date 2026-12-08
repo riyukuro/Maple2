@@ -13,6 +13,12 @@ public class DungeonRoomRecord {
         get => Interlocked.Read(ref startTick);
         set => Interlocked.Exchange(ref startTick, value);
     }
+    // Unix epoch seconds when the run started (PlayTime mission start timestamp); 0 before the run started.
+    private long startEpochSeconds;
+    public long StartEpochSeconds {
+        get => Interlocked.Read(ref startEpochSeconds);
+        set => Interlocked.Exchange(ref startEpochSeconds, value);
+    }
     public long EndTick { get; set; }
     // The room's missions and its result: the missions of every record are counted from the threads of the room's
     // fields and of the packets, and a count is made wholly before the result or not at all.
@@ -36,7 +42,11 @@ public class DungeonRoomRecord {
     public void SetFirstUser(long characterId) => Interlocked.CompareExchange(ref firstCharacterId, characterId, 0);
 
     // The run starts once, at the first entry into one of the room's fields; the room's fields run on their own threads.
-    public void Start(long tick) => Interlocked.CompareExchange(ref startTick, tick, 0);
+    public void Start(long tick, long epochSeconds = 0) {
+        if (Interlocked.CompareExchange(ref startTick, tick, 0) == 0 && epochSeconds > 0) {
+            Interlocked.CompareExchange(ref startEpochSeconds, epochSeconds, 0);
+        }
+    }
 
     // One field at a time takes the room's result (DungeonFieldManager.ChangeState): the result reaches the players
     // of every field of the room, so two fields that both found the room without a result would both pay it.

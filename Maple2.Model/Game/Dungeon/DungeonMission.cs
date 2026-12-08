@@ -25,6 +25,9 @@ public class DungeonMission : IByteSerializable {
     public short ApplyCount => Math.Max((short) 1, Metadata.ApplyCount);
     /// <summary>The damage counted so far for a DamageToNpc mission.</summary>
     public long Damage { get; private set; }
+    /// <summary>Unix epoch start/end timestamps of a PlayTime mission (m_time1/m_time2 in DungeonMissionPlayTime).</summary>
+    public long StartTime { get; private set; }
+    public long EndTime { get; private set; }
 
     /// <summary>
     /// DungeonMissionData::GetScore: maxScore split into applyCount steps; a penalty mission loses a step's
@@ -107,11 +110,18 @@ public class DungeonMission : IByteSerializable {
     }
 
     /// <summary>
-    /// PlayTime: the full score when the room is cleared within value2 seconds (the "within N min" of every
-    /// mission name). value1 is not needed for it.
+    /// PlayTime: records the run's Unix epoch start/end timestamps and awards full score when cleared within value2
+    /// seconds (the "within N min" of every mission name). value1 is not needed for it.
     /// </summary>
-    public bool ScorePlayTime(long seconds) {
-        if (Metadata.Type != DungeonMissionType.PlayTime || seconds < 0 || seconds > Metadata.Value2 || Counter >= ApplyCount) {
+    public bool ScorePlayTime(long seconds, long startTime = 0, long endTime = 0) {
+        if (Metadata.Type != DungeonMissionType.PlayTime) {
+            return false;
+        }
+        if (startTime > 0 || endTime > 0) {
+            StartTime = startTime;
+            EndTime = endTime;
+        }
+        if (seconds < 0 || seconds > Metadata.Value2 || Counter >= ApplyCount) {
             return false;
         }
         Complete();
@@ -130,8 +140,8 @@ public class DungeonMission : IByteSerializable {
         // type then reads two longs, the user count type nothing more, all others the counter.
         switch (Metadata.Type) {
             case DungeonMissionType.PlayTime:
-                writer.WriteLong();
-                writer.WriteLong();
+                writer.WriteLong(StartTime);
+                writer.WriteLong(EndTime);
                 break;
             case DungeonMissionType.LimitUserCount:
                 break;

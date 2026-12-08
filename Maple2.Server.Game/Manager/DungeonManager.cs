@@ -795,7 +795,7 @@ public class DungeonManager {
         }
 
         // The clock every FieldTick reads; Lobby.FieldTick stops while the lobby is empty.
-        firstField.DungeonRoomRecord.Start(Environment.TickCount64);
+        firstField.DungeonRoomRecord.Start(Environment.TickCount64, DateTime.Now.ToEpochSeconds());
         session.SendFieldEnter(session.PrepareField(firstField.MapId, roomId: firstField.RoomId));
     }
 
