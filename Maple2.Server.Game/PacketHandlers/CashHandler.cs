@@ -137,7 +137,8 @@ public class CashHandler : FieldPacketHandler {
             return;
         }
         // The price is held (taken, not yet shown) and the wallet and the item are stored in one transaction
-        // (TrySavePurchase); a buy that is not stored gives nothing and the merets back.
+        // (TrySavePurchase); a buy that is not stored gives nothing, and the merets and the stock are put back before
+        // the account lock is given back (undo), so a session save waiting for the lock writes the old balance.
         long price = (long) product.SalePrice * quantity;
         if (!CashTestCatalog.TryReserve(product, quantity)) {
             session.Send(CashPacket.BuyError(ErrorSoldOut));
@@ -149,18 +150,23 @@ public class CashHandler : FieldPacketHandler {
             return;
         }
         Item? bagRow = null;
+        bool bagFull = false;
         bool stored = session.TrySavePurchase(db => {
             if (!session.Item.Inventory.HasRoomFor(item)) {
+                bagFull = true;
                 return false;
             }
             bagRow = db.CreateItem(session.CharacterId, item);
             return bagRow != null;
-        });
-        if (!stored || bagRow == null) {
+        }, refused: () => bagFull, undo: () => {
             session.Currency.ReturnMeret(price);
             CashTestCatalog.Release(product, quantity);
-            Logger.Error("Cash buy of {ProductId} not stored, nothing given or charged CharacterId={CharacterId}", product.Id, session.CharacterId);
-            session.Send(session.Item.Inventory.HasRoomFor(item) ? CashPacket.BuyError(ErrorUnknown) : CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot));
+        }, out _);
+        if (!stored || bagRow == null) {
+            if (!bagFull) {
+                Logger.Error("Cash buy of {ProductId} not stored, nothing given or charged CharacterId={CharacterId}", product.Id, session.CharacterId);
+            }
+            session.Send(bagFull ? CashPacket.Error((byte) Command.Buy, GeneralErrorNoEmptySlot) : CashPacket.BuyError(ErrorUnknown));
             return;
         }
         session.Currency.NotifyMeretTaken(price);
@@ -228,10 +234,11 @@ public class CashHandler : FieldPacketHandler {
         bool stored = session.TrySavePurchase(save => {
             mail = MeretMarketHandler.WriteGiftMail(save, receiverId, session.PlayerName, message, item);
             return mail != null;
-        });
-        if (!stored || mail == null) {
+        }, undo: () => {
             session.Currency.ReturnMeret(price);
             CashTestCatalog.Release(product, quantity);
+        });
+        if (!stored || mail == null) {
             Logger.Error("Cash gift of {ProductId} to {CharacterId} not stored, nothing given or charged", product.Id, receiverId);
             Fail(ErrorUnknown);
             return;

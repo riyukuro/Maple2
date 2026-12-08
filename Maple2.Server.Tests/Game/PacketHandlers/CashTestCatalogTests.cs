@@ -378,21 +378,51 @@ public class CashTestCatalogTests {
         Assert.That(highest, Is.LessThan(int.MaxValue));
     }
 
+    // The merets and the stock a store that is refused held, as they are the moment the account lock is given back: a session
+    // save waiting for the lock writes these.
+    private (long Meret, int Remaining) atRelease;
+
+    private void WatchRelease(CashProduct product) =>
+        test.World.OnRelease = () => atRelease = (session.Currency.Meret, CashTestCatalog.Remaining(product));
+
     // The wallet and the item are stored together; a store that fails gives nothing and takes nothing, and the stock stays.
+    // Both are back before the account lock is given back, and given back once.
     [Test]
     public void On_Buy_StoreFailureGivesNothingAndChargesNothing() {
         Target.CashTestCatalog = true;
+        WatchRelease(CashTestCatalog.Find(90000002)!);
         test.FailSave = _ => true;
 
         Buy(90000002);
         test.FailSave = null;
 
         Assert.Multiple(() => {
-            Assert.That(Sent(), Has.Count.EqualTo(1));
+            Assert.That(atRelease, Is.EqualTo((100_000L, 3)));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.BuyError(PurchaseUnknown)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(StoredItemRows(), Is.Zero);
             Assert.That(BagCount(CashTestCatalog.Find(90000002)!.ItemId), Is.Zero);
+            Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
+        });
+    }
+
+    // The bag has room when the buy is checked and none by the time the rows are stored: the buy is refused as a full bag
+    // (no error is logged), and the merets and the stock are back before the lock is given back.
+    [Test]
+    public void On_Buy_BagFilledInsideTheStoreRefused() {
+        Target.CashTestCatalog = true;
+        WatchRelease(CashTestCatalog.Find(90000002)!);
+        test.World.OnAcquire = FillBag;
+
+        Buy(90000002);
+
+        Assert.Multiple(() => {
+            Assert.That(atRelease, Is.EqualTo((100_000L, 3)));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.Error(BuyCommand, NoEmptySlot)) }));
+            Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
+            // The wallet row is not checked: the in-memory store of the tests has no transaction to roll back.
+            Assert.That(StoredItemRows(), Is.Zero);
             Assert.That(CashTestCatalog.Remaining(CashTestCatalog.Find(90000002)!), Is.EqualTo(3));
         });
     }
@@ -520,13 +550,15 @@ public class CashTestCatalogTests {
     public void On_Gift_StoreFailureGivesNothingAndChargesNothing() {
         Target.CashTestCatalog = true;
         long friendId = MakeFriend();
+        WatchRelease(CashTestCatalog.Find(90000002)!);
         test.FailSave = _ => true;
 
         Gift(90000002, 1, Friend);
         test.FailSave = null;
 
         Assert.Multiple(() => {
-            Assert.That(Sent(), Has.Count.EqualTo(1));
+            Assert.That(atRelease, Is.EqualTo((100_000L, 3)));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(CashPacket.GiftResult(PurchaseUnknown, Friend)) }));
             Assert.That(session.Currency.Meret, Is.EqualTo(100_000));
             Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
             Assert.That(FriendMail(friendId), Is.Zero);
