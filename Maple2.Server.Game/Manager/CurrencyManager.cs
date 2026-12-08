@@ -269,14 +269,14 @@ public class CurrencyManager {
 
     // Adds delta to the balance (a negative delta takes), as `Meso += delta` did, but in one step. A take of more
     // than is held throws, as the setter does, and changes nothing.
-    public void ChangeMeso(long delta) {
+    public void ChangeMeso(long delta, int code = 0) {
         lock (walletLock) {
             long value = Sum(Currency.Meso, delta);
             if (value < 0) {
                 throw new ArgumentException("Not enough Mesos");
             }
             Currency.Meso = Math.Min(value, Constant.MaxMeso);
-            SendMeso();
+            SendMeso(code);
         }
         session.Quest?.UpdateMeso();
     }

@@ -2116,13 +2116,16 @@ public partial class FieldManager {
         return false;
     }
 
-    public bool PickupItem(FieldPlayer looter, int objectId, [NotNullWhen(true)] out Item? item) {
+    // deliver gives the item to the looter before the field hears of the pickup: the original server sends the
+    // looter's meso or inventory update first, then FieldPickupItem, then FieldRemoveItem.
+    public bool PickupItem(FieldPlayer looter, int objectId, [NotNullWhen(true)] out Item? item, Action<Item>? deliver = null) {
         if (!fieldItems.TryRemove(objectId, out FieldItem? fieldItem)) {
             item = null;
             return false;
         }
 
         item = fieldItem.Value;
+        deliver?.Invoke(item);
         fieldItem.Pickup(looter);
         Broadcast(FieldPacket.RemoveItem(objectId));
         return true;

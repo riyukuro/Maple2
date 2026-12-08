@@ -409,6 +409,14 @@ public class InventoryManager {
         }
     }
 
+    // A meso drop picked up: the balance goes with the pickup code (CurrencyPacket.MesoPickup).
+    public void AddPickedMeso(Item meso) {
+        lock (session.Item) {
+            Discard(meso);
+            session.Currency.ChangeMeso(meso.Amount, CurrencyPacket.MesoPickup);
+        }
+    }
+
     private void AddCurrency(Item add) {
         switch (add.Id) {
             case 90000001 or 90000002 or 90000003:

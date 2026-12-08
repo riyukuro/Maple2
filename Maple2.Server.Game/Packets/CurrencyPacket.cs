@@ -10,6 +10,10 @@ public static class CurrencyPacket {
     // code: the kind of the gain. The client passes it to the gain text (CSceneStateGame::OnMeso,
     // scenestategame.cpp:7006), which tests it for 0x15 and 0xea61 only (the PC cafe bonus text). KMS2 sends a
     // dungeon clear's meso with the code of its exp (1085, and 1146 for the weekly reward).
+    // The code of a meso drop picked up. The client (FUN_1413612c0) adds the bonus text 0x2c5 to the gain message
+    // for this code only.
+    public const int MesoPickup = 21;
+
     public static ByteWriter UpdateMeso(Currency currency, int code = 0) {
         var pWriter = Packet.Of(SendOp.Meso);
         pWriter.WriteLong(currency.Meso);

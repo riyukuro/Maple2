@@ -51,17 +51,18 @@ public class ItemPickupHandler : FieldPacketHandler {
 
         // Currency items are handled differently
         if (fieldItem.Value.IsCurrency()) {
-            // Remove objectId from Field, make sure item still exists (multiple looters)
-            if (!session.Field.PickupItem(session.Player, objectId, out Item? item)) {
-                return;
-            }
-
-            // A score orb is no item: its amount goes to the open score board.
-            if (session.Field.TakeScoreOrb(item)) {
-                return;
-            }
-
-            session.Item.Inventory.Add(item);
+            // Remove objectId from Field, make sure item still exists (multiple looters). A score orb is no item: its
+            // amount goes to the open score board.
+            session.Field.PickupItem(session.Player, objectId, out _, deliver: picked => {
+                if (session.Field.TakeScoreOrb(picked)) {
+                    return;
+                }
+                if (picked.IsMeso()) {
+                    session.Item.Inventory.AddPickedMeso(picked);
+                } else {
+                    session.Item.Inventory.Add(picked);
+                }
+            });
             return;
         }
 
@@ -73,23 +74,30 @@ public class ItemPickupHandler : FieldPacketHandler {
                 return;
             }
 
-            // Remove objectId from Field, make sure item still exists (multiple looters)
-            if (!session.Field.PickupItem(session.Player, objectId, out Item? item)) {
+            // Remove objectId from Field, make sure item still exists (multiple looters). Items with pick up effects
+            // are not added to player inventory; the rest is added before the field hears of the pickup.
+            bool pickUpEffect = fieldItem.Value.Metadata.AdditionalEffects.Any(buff => buff.PickUpEffect);
+            bool added = false;
+            int amount = fieldItem.Value.Amount;
+            if (!session.Field.PickupItem(session.Player, objectId, out Item? item, deliver: picked => {
+                    if (!pickUpEffect) {
+                        picked.Slot = -1;
+                        added = session.Item.Inventory.Add(picked, true);
+                    }
+                })) {
                 return;
             }
 
-            session.ConditionUpdate(ConditionType.item_pickup, counter: item.Amount, codeLong: item.Id);
+            session.ConditionUpdate(ConditionType.item_pickup, counter: amount, codeLong: item.Id);
 
-            // Items with Pick up effects are not added to player inventory.
-            if (item.Metadata.AdditionalEffects.Any(buff => buff.PickUpEffect)) {
+            if (pickUpEffect) {
                 foreach (ItemMetadataAdditionalEffect additionalEffect in item.Metadata.AdditionalEffects.Where(buff => buff.PickUpEffect)) {
                     session.Player.Buffs.AddBuff(session.Player, session.Player, additionalEffect.Id, additionalEffect.Level, session.Field.FieldTick);
                 }
                 return;
             }
 
-            item.Slot = -1;
-            if (!session.Item.Inventory.Add(item, true)) {
+            if (!added) {
                 // Only a failed item write gets here (HasRoomFor checked the bag or furnishing storage): what Add did
                 // not deliver (the item keeps that amount) is put back on the ground at the player, for them.
                 session.Field.DropItem(session.Player.Position, session.Player.Rotation, item, owner: session.Player, characterId: session.CharacterId);

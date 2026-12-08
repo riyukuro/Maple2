@@ -1,0 +1,95 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using Maple2.Model.Game;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
+
+namespace Maple2.Server.Tests.Game.PacketHandlers;
+
+// The original server gives the looter the meso or the item first, then sends FieldPickupItem, then
+// FieldRemoveItem; a meso drop picked up comes with the pickup code (21).
+public class PickupOrderTests {
+    private const int Stackable = 20000002;
+    private const int Meso = 90000001;
+    private TestGameSession test = null!;
+
+    private GameSession Start() {
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(Stackable), TestGameSession.Metadata(Meso));
+        GameSession session = test.Start();
+        test.TakeSent();
+        return session;
+    }
+
+    private FieldItem Drop(GameSession session, int itemId) {
+        Item item = session.Field!.ItemDrop.CreateItem(itemId)!;
+        item.Amount = 50;
+        FieldItem drop = session.Field.SpawnItem(session.Player.Position, session.Player.Rotation, item, null);
+        test.TakeSent();
+        return drop;
+    }
+
+    private List<byte[]> Sent(params SendOp[] ops) =>
+        test.TakeSent().Where(packet => ops.Contains(TestGameSession.Op(packet))).ToList();
+
+    [Test]
+    public void AMesoPickup_IsTheMesoWithThePickupCodeBeforeTheFieldPackets() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Meso);
+
+        new MesoPickupHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(1);
+            writer.WriteInt(drop.ObjectId);
+        }));
+
+        List<byte[]> sent = Sent(SendOp.Meso, SendOp.FieldPickupItem, SendOp.FieldRemoveItem);
+        Assert.Multiple(() => {
+            Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.Meso, SendOp.FieldPickupItem, SendOp.FieldRemoveItem }));
+            Assert.That(BitConverter.ToInt64(sent[0], 2), Is.EqualTo(50));
+            Assert.That(BitConverter.ToInt32(sent[0], 10), Is.EqualTo(CurrencyPacket.MesoPickup).And.EqualTo(21));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // A meso drop a pet picks up comes as RequestItemPickup: the same order and code.
+    [Test]
+    public void AMesoPickedAsAnItem_IsTheMesoWithThePickupCodeBeforeTheFieldPackets() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Meso);
+
+        new ItemPickupHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteInt(drop.ObjectId);
+            writer.WriteBool(false);
+        }));
+
+        List<byte[]> sent = Sent(SendOp.Meso, SendOp.FieldPickupItem, SendOp.FieldRemoveItem);
+        Assert.Multiple(() => {
+            Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.Meso, SendOp.FieldPickupItem, SendOp.FieldRemoveItem }));
+            Assert.That(BitConverter.ToInt32(sent[0], 10), Is.EqualTo(21));
+        });
+    }
+
+    [Test]
+    public void AnItemPickup_IsTheInventoryUpdateBeforeTheFieldPackets() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Stackable);
+
+        new ItemPickupHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteInt(drop.ObjectId);
+            writer.WriteBool(false);
+        }));
+
+        List<SendOp> ops = Sent(SendOp.ItemInventory, SendOp.FieldPickupItem, SendOp.FieldRemoveItem).Select(TestGameSession.Op).ToList();
+        Assert.Multiple(() => {
+            Assert.That(ops, Has.Count.GreaterThanOrEqualTo(3));
+            Assert.That(ops.TakeLast(2), Is.EqualTo(new[] { SendOp.FieldPickupItem, SendOp.FieldRemoveItem }));
+            Assert.That(ops.Take(ops.Count - 2), Is.All.EqualTo(SendOp.ItemInventory));
+            Assert.That(session.Item.Inventory.Find(Stackable).Sum(item => item.Amount), Is.EqualTo(50));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+}
