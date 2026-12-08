@@ -1098,6 +1098,27 @@ public class BuffAttributeTests {
         Assert.That(effective, Is.EqualTo(hurt ? new[] { (false, (int) restored), (true, (int) restored) } : Array.Empty<(bool, int)>()));
     }
 
+    // The heal packet (SkillDamage 4) shows its numbers (the last byte) for a heal with health in it and not for a
+    // spirit heal alone: the original server sends 1 on every health heal and 0 on almost every spirit-only one, and
+    // the client draws the numbers only when it is set (CSceneStateGame::FUN_14171d820, scenestategame.cpp).
+    [TestCase(0.11f, 0.11f, true)]
+    [TestCase(0f, 0.11f, false)]
+    public void Recovery_ShowsTheNumbersForAHealthHeal(float hpRate, float spRate, bool shown) {
+        var recovery = new AdditionalEffectMetadataRecovery(RecoveryRate: 0, HpValue: 0, HpRate: hpRate, HpConsumeRate: 0,
+            SpValue: 0, SpRate: spRate, SpConsumeRate: 0, EpValue: 0, EpRate: 0, DisableCrit: true);
+        Start(MapType.None, Effect(10000051, Plain with { DurationTick = 100, IntervalTick = 100 })
+            with { Recovery = recovery, Dot = new AdditionalEffectMetadataDot(null, null) });
+        (Player.Stats.Values[BasicAttribute.Health].Total, Player.Stats.Values[BasicAttribute.Health].Current) = (10000, 1);
+        (Player.Stats.Values[BasicAttribute.Spirit].Total, Player.Stats.Values[BasicAttribute.Spirit].Current) = (100, 0);
+        Add(10000051);
+        test.TakeSent();
+
+        Buffs.Update(1000);
+
+        byte[] heal = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.SkillDamage && packet[2] == 4);
+        Assert.That(heal[^1], Is.EqualTo(shown ? 1 : 0));
+    }
+
     // A recovery proc that heals a player's health, spirit and stamina sends the player all three and the other
     // players of the field its health alone: the original server sends other players no spirit or stamina.
     [Test]

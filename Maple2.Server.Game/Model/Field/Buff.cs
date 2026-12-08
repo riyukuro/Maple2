@@ -393,7 +393,9 @@ public class Buff : IUpdatable, IByteSerializable {
         }
 
         SendStatUpdates(updated);
-        Field.Broadcast(SkillDamagePacket.Heal(record));
+        // The heal numbers show for a heal with health in it: the original server shows none for a spirit or stamina
+        // heal alone.
+        Field.Broadcast(SkillDamagePacket.Heal(record, animate: record.HpAmount > 0));
     }
 
     // The holder's changed stats. A player's spirit and stamina go to the player alone, as the original server sends
