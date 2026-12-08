@@ -66,26 +66,11 @@ public partial class ChannelService {
             return;
         }
         // The plots and their cubes are the field thread's (its handlers and LoadUgcMap iterate them).
-        fieldManager.RunOnField(() => UpdatePlotOnField(fieldManager, plotNumber, request.Forfeit));
+        fieldManager.RunOnField(() => UpdatePlotOnField(fieldManager, plotNumber, request.Forfeit, request.AccountId));
     }
 
-    internal static void UpdatePlotOnField(FieldManager fieldManager, int plotNumber, bool forfeit) {
-        if (forfeit) {
-            // remove all cubes from the plot
-            if (fieldManager.Plots.TryGetValue(plotNumber, out Plot? plot)) {
-                foreach (KeyValuePair<Vector3B, PlotCube> plotCube in plot.Cubes) {
-                    fieldManager.Broadcast(CubePacket.RemoveCube(fieldManager.FieldActor.ObjectId, plotCube.Key));
-                }
-            }
-        }
-
-        fieldManager.UpdateAllPlots(plotNumber);
-        if (forfeit) {
-            if (fieldManager.Plots.TryGetValue(plotNumber, out Plot? plot)) {
-                fieldManager.Broadcast(CubePacket.ForfeitPlot(plot));
-            }
-        }
-    }
+    internal static void UpdatePlotOnField(FieldManager fieldManager, int plotNumber, bool forfeit, long previousOwnerId = 0) =>
+        fieldManager.ReturnPlotOnField(plotNumber, forfeit, previousOwnerId, broadcastForfeit: forfeit);
 
     // The World's plot expiry job (WorldServer.FieldPlotExpiryCheck) sends every channel the owner's account with
     // Forfeit set when a plot runs out. The owner's own forfeit comes with the owner's channel left out, and the owner

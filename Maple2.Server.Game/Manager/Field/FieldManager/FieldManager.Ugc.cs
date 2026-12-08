@@ -313,4 +313,42 @@ public partial class FieldManager {
         // A forfeited or expired plot comes back without its cubes: its maids go.
         SyncMaids();
     }
+
+    // Shared field-thread path for returning or reloading an outdoor plot (cross-channel forfeit/expiry via
+    // ChannelService.UpdatePlotOnField and GM 'home plot clear'): removes cube portals, function interacts,
+    // FieldToHome portals and broadcasts RemoveCube under EditLock, clears cubes/stray rows/walk space, reloads
+    // fresh plots from DB via UpdateAllPlots (resetting Name, State, Cubes and WalkSpace and calling SyncMaids),
+    // and optionally broadcasts ForfeitPlot.
+    internal void ReturnPlotOnField(int plotNumber, bool forfeit, long previousOwnerId = 0, bool broadcastForfeit = true) {
+        if (forfeit && Plots.TryGetValue(plotNumber, out Plot? plot)) {
+            lock (plot.EditLock) {
+                long ownerId = previousOwnerId > 0 ? previousOwnerId : plot.OwnerId;
+                foreach (PlotCube cube in plot.Cubes.Values) {
+                    if (cube.Interact?.PortalSettings is not null && fieldPortals != null) {
+                        RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
+                    }
+                    if (cube.Interact is not null && fieldFunctionInteracts != null) {
+                        RemoveFieldFunctionInteract(cube.Interact.Id);
+                    }
+                    if (cube.Metadata.Install is { IndoorPortal: true } && ownerId > 0 && fieldPortals != null) {
+                        FieldPortal? homePortal = GetPortals().FirstOrDefault(p => p.HomeId == ownerId);
+                        if (homePortal is not null) {
+                            RemovePortal(homePortal.ObjectId);
+                        }
+                    }
+                    if (FieldActor != null) {
+                        Broadcast(CubePacket.RemoveCube(FieldActor.ObjectId, cube.Position));
+                    }
+                }
+                plot.Cubes.Clear();
+                plot.StrayRows.Clear();
+                plot.MarkCubesChanged();
+            }
+        }
+
+        UpdateAllPlots(plotNumber);
+        if (forfeit && broadcastForfeit && Plots.TryGetValue(plotNumber, out Plot? reloaded)) {
+            Broadcast(CubePacket.ForfeitPlot(reloaded));
+        }
+    }
 }
