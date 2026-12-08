@@ -153,6 +153,19 @@ public static class CashPacket {
         return pWriter;
     }
 
+    // A pickup's success (CCashMarketMan::FUN_140b08ab0, cashinventorybag.cpp:893): code 1, serial, sub id, count, product id.
+    public static ByteWriter PickupResult(int serial, int subId, int count, int productId) {
+        var pWriter = Packet.Of(SendOp.Cash);
+        pWriter.Write<Command>(Command.PickupResult);
+        pWriter.WriteInt(1);
+        pWriter.WriteInt(serial);
+        pWriter.WriteInt(subId);
+        pWriter.WriteInt(count);
+        pWriter.WriteInt(productId);
+
+        return pWriter;
+    }
+
     // A pickup's refusal: the code only (code 1 is followed by four ints).
     public static ByteWriter PickupError(int code) {
         var pWriter = Packet.Of(SendOp.Cash);

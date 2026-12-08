@@ -7,9 +7,11 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -27,6 +29,7 @@ public class CashInventoryTests {
     private const byte ModeBuy = 2;
     private const byte ModeRefund = 4;
     private const byte ModeInventory = 5;
+    private const byte ModePickup = 7;
 
     private TestGameSession test = null!;
     private CashHandler handler = null!;
@@ -80,6 +83,20 @@ public class CashInventoryTests {
         writer.WriteInt(subId);
         writer.WriteInt(count);
     });
+
+    private void Pickup(GameSession target, int serial, int subId, int count = 1, byte flag = 0) => Send(target, ModePickup, writer => {
+        writer.WriteInt(serial);
+        writer.WriteInt(subId);
+        writer.WriteInt(count);
+        writer.WriteByte(flag);
+    });
+
+    private static void FillBag(GameSession target, int itemId) {
+        var tabs = (Dictionary<InventoryType, ItemCollection>) typeof(InventoryManager)
+            .GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target.Item.Inventory)!;
+        InventoryType type = new Item(TestGameSession.Metadata(itemId), 1, 1).Inventory;
+        tabs[type] = new ItemCollection(0);
+    }
 
     private long StoredMeret() {
         using var context = new Maple2.Database.Context.Ms2Context(test.Options);
@@ -430,6 +447,200 @@ public class CashInventoryTests {
             Assert.That(session.Currency.Meret, Is.EqualTo(meretAfterBuy));
             Assert.That(StoredMeret(), Is.EqualTo(meretAfterBuy));
         });
+    }
+
+    [Test]
+    public void Pickup_DeliversItemToBagRemovesRowAndBlocksRefund() {
+        CashProduct product = CashTestCatalog.Find(2)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+
+        List<byte[]> sent = CashPackets(test);
+        Assert.That(sent, Has.Count.EqualTo(2));
+        var r = new ByteReader(sent[0], 0);
+        r.ReadShort();
+        Assert.Multiple(() => {
+            Assert.That(r.ReadByte(), Is.EqualTo(ModePickup));
+            Assert.That(r.ReadInt(), Is.EqualTo(1));
+            Assert.That(r.ReadInt(), Is.EqualTo(row.Serial));
+            Assert.That(r.ReadInt(), Is.EqualTo(row.SubId));
+            Assert.That(r.ReadInt(), Is.EqualTo(1));
+            Assert.That(r.ReadInt(), Is.EqualTo(product.Id));
+            Assert.That(r.Available, Is.Zero);
+            Assert.That(ReadInventoryPacket(sent[1]).Rows, Is.Empty);
+            Assert.That(BagCount(session, product.ItemId), Is.EqualTo(1));
+        });
+
+        Refund(session, row.Serial, row.SubId, 1);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
+    }
+
+    [Test]
+    public void Pickup_FullBagRefusesAndKeepsRow() {
+        CashProduct product = CashTestCatalog.Find(1)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        FillBag(session, product.ItemId);
+
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(CashPacket.Error(ModePickup, 0x69).ToArray()) }));
+
+        Pickup(session, row.Serial, row.SubId, 1, 1);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(CashPacket.Error(ModePickup, 0x76).ToArray()) }));
+
+        RequestInventory(session, 1);
+        Assert.That(ReadInventoryPacket(CashPackets(test).Single()).Rows, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Pickup_BagFilledInsideStoreRefusedAndKeepsRow() {
+        CashProduct product = CashTestCatalog.Find(1)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        test.World.OnAcquire = () => FillBag(session, product.ItemId);
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        test.World.OnAcquire = null;
+
+        Assert.That(CashPackets(test).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(CashPacket.Error(ModePickup, 0x69).ToArray()) }));
+        Assert.That(BagCount(session, product.ItemId), Is.Zero);
+        RequestInventory(session, 1);
+        Assert.That(ReadInventoryPacket(CashPackets(test).Single()).Rows, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Pickup_BagFilledAfterCommitFallsBackToMailOnce() {
+        CashProduct product = CashTestCatalog.Find(1)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        test.World.OnRelease = () => FillBag(session, product.ItemId);
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        test.World.OnRelease = null;
+
+        List<byte[]> sent = CashPackets(test);
+        using GameStorage.Request db = test.Storage.Context();
+        ICollection<Mail> mails = db.GetAllMail(test.CharacterId);
+        Assert.Multiple(() => {
+            Assert.That(sent, Has.Count.EqualTo(2));
+            Assert.That(sent[0], Is.EqualTo(CashPacket.PickupResult(row.Serial, row.SubId, 1, product.Id).ToArray()));
+            Assert.That(ReadInventoryPacket(sent[1]).Rows, Is.Empty);
+            Assert.That(BagCount(session, product.ItemId), Is.Zero);
+            Assert.That(mails, Has.Count.EqualTo(1));
+            Assert.That(mails.Single().Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (product.ItemId, 1) }));
+            Assert.That(db.GetCashInventoryPage(test.AccountId, 1, CashHandler.InventoryPageSize), Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Refund_RacingPickup_OnlyOneSucceeds() {
+        CashProduct product = CashTestCatalog.Find(2)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+        long meretAfterBuy = session.Currency.Meret;
+
+        var other = new TestGameSession(test.Options, accountId: test.AccountId);
+        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
+        other.Start();
+        other.TakeSent();
+
+        // While Refund enters TrySavePurchase, the second session picks up the row first.
+        test.World.OnAcquire = () => Pickup(other.Session, row.Serial, row.SubId, 1, 0);
+        Refund(session, row.Serial, row.SubId, 1);
+        test.World.OnAcquire = null;
+
+        List<byte[]> allRefundSent = test.TakeSent();
+        List<byte[]> refundCash = allRefundSent.Where(p => TestGameSession.Op(p) == SendOp.Cash).ToList();
+        List<byte[]> pickupCash = CashPackets(other);
+        Assert.Multiple(() => {
+            Assert.That(pickupCash, Has.Count.EqualTo(2));
+            Assert.That(pickupCash[0], Is.EqualTo(CashPacket.PickupResult(row.Serial, row.SubId, 1, product.Id).ToArray()));
+            Assert.That(BagCount(other.Session, product.ItemId), Is.EqualTo(1));
+            Assert.That(refundCash.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
+            Assert.That(allRefundSent.Where(p => TestGameSession.Op(p) == SendOp.Meret), Is.Empty);
+            Assert.That(session.Currency.Meret, Is.EqualTo(meretAfterBuy));
+            Assert.That(StoredMeret(), Is.EqualTo(meretAfterBuy));
+        });
+    }
+
+    [Test]
+    public void Pickup_RacingRefund_OnlyOneSucceeds() {
+        CashProduct product = CashTestCatalog.Find(2)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        var other = new TestGameSession(test.Options, accountId: test.AccountId);
+        other.Register(TestGameSession.Metadata(product.ItemId, slotMax: 10));
+        other.Start();
+        other.Session.Currency.Meret = session.Currency.Meret;
+        other.TakeSent();
+
+        // While Pickup enters TrySavePurchase, the second session refunds the row first.
+        test.World.OnAcquire = () => Refund(other.Session, row.Serial, row.SubId, 1);
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        test.World.OnAcquire = null;
+
+        List<byte[]> pickupCash = CashPackets(test);
+        List<byte[]> refundCash = CashPackets(other);
+        Assert.Multiple(() => {
+            Assert.That(refundCash, Has.Count.EqualTo(3));
+            Assert.That(refundCash[0], Is.EqualTo(CashPacket.RefundResult(row.Serial, row.SubId, 1).ToArray()));
+            Assert.That(pickupCash.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.PickupError(2).ToArray()) }));
+            Assert.That(BagCount(session, product.ItemId), Is.Zero);
+            Assert.That(StoredMeret(), Is.EqualTo(500_000));
+        });
+    }
+
+    [Test]
+    public void Pickup_PartialQuantityAndLackCountCode3() {
+        CashProduct product = CashTestCatalog.Find(1)!;
+        Buy(product.Id, 2);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        Pickup(session, row.Serial, row.SubId, 3, 0);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(CashPacket.PickupError(3).ToArray()) }));
+
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        List<byte[]> first = CashPackets(test);
+        Assert.Multiple(() => {
+            Assert.That(first, Has.Count.EqualTo(2));
+            Assert.That(ReadInventoryPacket(first[1]).Rows.Single().Quantity, Is.EqualTo(1));
+            Assert.That(BagCount(session, product.ItemId), Is.EqualTo(1));
+        });
+
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        List<byte[]> second = CashPackets(test);
+        Assert.Multiple(() => {
+            Assert.That(second, Has.Count.EqualTo(2));
+            Assert.That(ReadInventoryPacket(second[1]).Rows, Is.Empty);
+            Assert.That(BagCount(session, product.ItemId), Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public void Pickup_StoreFailureKeepsRowAndGivesNoItem() {
+        CashProduct product = CashTestCatalog.Find(1)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        test.FailSave = _ => true;
+        Pickup(session, row.Serial, row.SubId, 1, 0);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(CashPackets(test).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(CashPacket.PickupError(0).ToArray()) }));
+            Assert.That(BagCount(session, product.ItemId), Is.Zero);
+        });
+        RequestInventory(session, 1);
+        Assert.That(ReadInventoryPacket(CashPackets(test).Single()).Rows, Has.Count.EqualTo(1));
     }
 
     private sealed class SqlRecorder : DbCommandInterceptor {

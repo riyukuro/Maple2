@@ -57,12 +57,14 @@ public class CashHandler : FieldPacketHandler {
     private const int GeneralErrorNoEmptySlot = 0x69;     // 0xa6f no_empty_slot
     private const int GeneralErrorNotPurchaseDate = 0x6a; // 0xa71 not_purchase_date
     private const int GeneralErrorNullProduct = 0x6d;     // 0xa74 null_cash_product_data
+    private const int GeneralErrorNoEmptySlotPickupJp = 0x76; // 0xa70 no_empty_slot_pickup_jp
     // Mode 4 (refund) and mode 7 (pickup) result codes (cashinventorybag.cpp:826, :929).
     private const int RefundDisableRefund = 2;            // 0xa93 refund_disable_refund
     private const int RefundOverDate = 4;                 // 0xa94 refund_over_date
     private const int RefundNoInventory = 7;              // 0xa95 refund_no_inventory
     private const int RefundGift = 8;                     // 0xa96 refund_gift
     private const int PickupNoInventory = 2;              // 0xa8f inventory_pickup_no_inventory
+    private const int PickupLackCount = 3;                // 0xa90 inventory_pickup_lackcount
 
     // A refusal: a mode 8 general error when General, else the code of the buy (2) or gift (3) answer.
     private readonly record struct Refusal(bool General, int Code);
@@ -114,7 +116,7 @@ public class CashHandler : FieldPacketHandler {
                 HandleRefund(session, packet.ReadInt(), packet.ReadInt(), packet.ReadInt());
                 return;
             case Command.Pickup when Target.CashTestCatalog:
-                session.Send(CashPacket.PickupError(PickupNoInventory));
+                HandlePickup(session, packet.ReadInt(), packet.ReadInt(), packet.ReadInt(), packet.ReadByte());
                 return;
             case Command.AcceptGift when Target.CashTestCatalog:
                 return;
@@ -149,11 +151,14 @@ public class CashHandler : FieldPacketHandler {
         return product;
     }
 
-    private static Item? CreateItem(GameSession session, CashProduct product, int quantity) {
-        if (!session.ItemMetadata.TryGet(product.ItemId, out ItemMetadata? metadata) || quantity > Math.Max(1, metadata.Property.SlotMax)) {
+    private static Item? CreateItem(GameSession session, CashProduct product, int quantity) =>
+        CreateItem(session, product.ItemId, rarity: 1, quantity);
+
+    private static Item? CreateItem(GameSession session, int itemId, byte rarity, int quantity) {
+        if (!session.ItemMetadata.TryGet(itemId, out ItemMetadata? metadata) || quantity > Math.Max(1, metadata.Property.SlotMax)) {
             return null;
         }
-        return new Item(metadata, 1, quantity);
+        return new Item(metadata, Math.Max((byte) 1, rarity), quantity);
     }
 
     private void HandleBuy(GameSession session, int productId, int quantity) {
@@ -292,6 +297,79 @@ public class CashHandler : FieldPacketHandler {
         session.Currency.NotifyAdded(added);
         session.Send(CashPacket.RefundResult(serial, subId, count));
         session.Send(CashPacket.Balance(ClampedMeret(session)));
+        SendInventoryPage(session, GetCurrentPage(session));
+    }
+
+    private void HandlePickup(GameSession session, int serial, int subId, int count, byte flag) {
+        int noSlotCode = flag == 1 ? GeneralErrorNoEmptySlotPickupJp : GeneralErrorNoEmptySlot;
+        if (count < 1) {
+            session.Send(CashPacket.PickupError(ErrorUnknown));
+            return;
+        }
+
+        CashInventoryItem? preview;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            preview = db.GetCashInventoryItem(session.AccountId, serial, subId);
+        }
+        if (preview == null) {
+            session.Send(CashPacket.PickupError(PickupNoInventory));
+            return;
+        }
+        if (count > preview.Quantity) {
+            session.Send(CashPacket.PickupError(PickupLackCount));
+            return;
+        }
+
+        Item? item = CreateItem(session, preview.ItemId, preview.Rarity, count);
+        if (item == null) {
+            session.Send(CashPacket.PickupError(ErrorUnknown));
+            return;
+        }
+        if (!session.Item.Inventory.HasRoomFor(item)) {
+            session.Send(CashPacket.Error((byte) Command.Pickup, noSlotCode));
+            return;
+        }
+
+        CashInventoryItem? consumed = null;
+        Item? bagRow = null;
+        bool bagFull = false;
+        bool rowRefused = false;
+        int refusalCode = ErrorUnknown;
+        bool stored = session.TrySavePurchase(db => {
+            if (!session.Item.Inventory.HasRoomFor(item)) {
+                bagFull = true;
+                return false;
+            }
+            if (!db.TryConsumeCashInventoryItem(session.AccountId, serial, subId, count, validate: null, out consumed, out int err)) {
+                if (err != 0) {
+                    rowRefused = true;
+                    refusalCode = err == -1 ? PickupNoInventory : PickupLackCount;
+                }
+                return false;
+            }
+            bagRow = db.CreateItem(session.CharacterId, item);
+            return bagRow != null;
+        }, refused: () => bagFull || rowRefused, out _);
+
+        if (!stored || bagRow == null || consumed == null) {
+            if (bagFull) {
+                session.Send(CashPacket.Error((byte) Command.Pickup, noSlotCode));
+            } else if (rowRefused) {
+                session.Send(CashPacket.PickupError(refusalCode));
+            } else {
+                Logger.Error("Cash pickup of Serial={Serial} SubId={SubId} not stored CharacterId={CharacterId}", serial, subId, session.CharacterId);
+                session.Send(CashPacket.PickupError(ErrorUnknown));
+            }
+            return;
+        }
+
+        // The room was checked in the transaction; a bag filled meanwhile gets the stored row by mail.
+        if (!session.Item.Inventory.Add(bagRow, true)) {
+            bool mailed = session.Item.MailHeldItem(bagRow);
+            Logger.Error("Cash pickup item {ItemId} x{Amount} not added to the bag of {CharacterId}: {Outcome}",
+                bagRow.Id, bagRow.Amount, session.CharacterId, mailed ? "mailed" : "not mailed, the row stays the character's");
+        }
+        session.Send(CashPacket.PickupResult(serial, subId, count, consumed.ProductId));
         SendInventoryPage(session, GetCurrentPage(session));
     }
 
