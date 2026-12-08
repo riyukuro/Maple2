@@ -23,8 +23,10 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
+using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 using ModelItem = Maple2.Model.Game.Item;
+using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -444,5 +446,91 @@ public class PlayerInfoNonBlockingSyncTests {
         Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
         Assert.That(test.World.PlayerUpdates.Any(u => u.Health != null), Is.True);
         Assert.That(test.World.PlayerUpdates.Any(u => u.HasDeathState && u.DeathState == (int) DeathState.FirstDeath), Is.True);
+    }
+
+    private sealed class FlakyWorldClient(Func<PlayerUpdateRequest, CallOptions, PlayerUpdateResponse> handler) : WorldClient {
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            Task<PlayerUpdateResponse> answer;
+            try {
+                answer = Task.FromResult(handler(request, options));
+            } catch (Exception ex) {
+                answer = Task.FromException<PlayerUpdateResponse>(ex);
+            }
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                answer,
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+    }
+
+    private sealed class WarningSink(List<string> warnings) : Serilog.Core.ILogEventSink {
+        public void Emit(Serilog.Events.LogEvent logEvent) {
+            if (logEvent.Level == Serilog.Events.LogEventLevel.Warning) {
+                lock (warnings) {
+                    warnings.Add(logEvent.RenderMessage());
+                }
+            }
+        }
+    }
+
+    // Transient RpcExceptions (Unavailable, DeadlineExceeded, Aborted, Internal) are retried up to 2 times with short
+    // backoff so temporary glitches do not leave World stale; persistent failures log a warning and keep the worker alive.
+    [Test]
+    public void PlayerInfoStorage_RetriesTransientRpcExceptionAndLogsOnDrop() {
+        int transientAttempts = 0;
+        int deliveredGearScore = 0;
+        int persistentAttempts = 0;
+        int invalidAttempts = 0;
+
+        var world = new FlakyWorldClient((req, _) => {
+            if (req.GearScore == 1001) {
+                if (Interlocked.Increment(ref transientAttempts) == 1) {
+                    throw new RpcException(new Status(StatusCode.Unavailable, "blip"));
+                }
+                deliveredGearScore = req.GearScore;
+                return new PlayerUpdateResponse();
+            }
+            if (req.GearScore == 1002) {
+                Interlocked.Increment(ref persistentAttempts);
+                throw new RpcException(new Status(StatusCode.DeadlineExceeded, "still down"));
+            }
+            if (req.GearScore == 1003) {
+                Interlocked.Increment(ref invalidAttempts);
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "bad"));
+            }
+            deliveredGearScore = req.GearScore;
+            return new PlayerUpdateResponse();
+        });
+
+        var warnings = new List<string>();
+        using var storage = new PlayerInfoStorage(world);
+        typeof(PlayerInfoStorage).GetField("logger", Any)!.SetValue(
+            storage,
+            new LoggerConfiguration().WriteTo.Sink(new WarningSink(warnings)).CreateLogger());
+
+        // 1. Fails once with Unavailable -> succeeds on retry.
+        storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 1001, Async = false });
+        Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(transientAttempts, Is.EqualTo(2));
+        Assert.That(deliveredGearScore, Is.EqualTo(1001));
+
+        // 2. Persistently fails -> 1 initial + 2 retries, logs warning, drops cleanly.
+        storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 1002, Async = false });
+        Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(persistentAttempts, Is.EqualTo(3));
+        Assert.That(warnings.Any(w => w.Contains("DeadlineExceeded") && w.Contains("2")), Is.True);
+
+        // 3. Non-transient InvalidArgument -> no retry, logs warning.
+        storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 1003, Async = false });
+        Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(invalidAttempts, Is.EqualTo(1));
+        Assert.That(warnings.Any(w => w.Contains("InvalidArgument")), Is.True);
+
+        // 4. Subsequent update still succeeds (worker survived).
+        storage.SendUpdateAsync(new PlayerUpdateRequest { AccountId = 1, CharacterId = 2, GearScore = 1004, Async = false });
+        Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(deliveredGearScore, Is.EqualTo(1004));
     }
 }

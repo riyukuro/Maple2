@@ -13,6 +13,7 @@ namespace Maple2.Server.Game.Util.Sync;
 
 public class PlayerInfoStorage : IDisposable {
     private static readonly TimeSpan RpcDeadline = TimeSpan.FromSeconds(5);
+    private static readonly int[] RetryDelaysMs = [50, 150];
 
     private readonly record struct OutboundItem(PlayerUpdateRequest? Request, TaskCompletionSource? Barrier);
 
@@ -159,6 +160,9 @@ public class PlayerInfoStorage : IDisposable {
         } catch (RpcException) { /* ignored */ }
     }
 
+    private static bool IsTransient(StatusCode statusCode) => statusCode is
+        StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Aborted or StatusCode.Internal;
+
     private async Task DrainOutboundAsync() {
         try {
             await foreach (OutboundItem item in outbound.Reader.ReadAllAsync(disposeCts.Token).ConfigureAwait(false)) {
@@ -169,15 +173,23 @@ public class PlayerInfoStorage : IDisposable {
                 if (item.Request == null) {
                     continue;
                 }
-                try {
-                    using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(item.Request, deadline: DateTime.UtcNow + RpcDeadline);
-                    await call.ResponseAsync.ConfigureAwait(false);
-                } catch (RpcException) {
-                    // Ignored, matching SendUpdate.
-                } catch (OperationCanceledException) when (disposeCts.IsCancellationRequested) {
-                    break;
-                } catch (Exception ex) {
-                    logger.Warning(ex, "Failed to dispatch async PlayerUpdateRequest for {CharacterId}", item.Request.CharacterId);
+                for (int attempt = 0; ; attempt++) {
+                    try {
+                        using AsyncUnaryCall<PlayerUpdateResponse> call = world.UpdatePlayerAsync(item.Request, deadline: DateTime.UtcNow + RpcDeadline);
+                        await call.ResponseAsync.ConfigureAwait(false);
+                        break;
+                    } catch (RpcException ex) when (attempt < RetryDelaysMs.Length && IsTransient(ex.StatusCode) && !disposeCts.IsCancellationRequested) {
+                        await Task.Delay(RetryDelaysMs[attempt], disposeCts.Token).ConfigureAwait(false);
+                    } catch (RpcException ex) {
+                        logger.Warning("[{Status}] Dropped PlayerUpdateRequest for {CharacterId} after {Attempts} attempt(s)",
+                            ex.StatusCode, item.Request.CharacterId, attempt + 1);
+                        break;
+                    } catch (OperationCanceledException) when (disposeCts.IsCancellationRequested) {
+                        return;
+                    } catch (Exception ex) {
+                        logger.Warning(ex, "Failed to dispatch async PlayerUpdateRequest for {CharacterId}", item.Request.CharacterId);
+                        break;
+                    }
                 }
             }
         } catch (OperationCanceledException) {
