@@ -77,7 +77,7 @@ public class StatSendTests {
         Assert.That(Stats(watcher, player.ObjectId), Is.EqualTo(new[] { BasicAttribute.Health }));
     }
 
-    // Retail broadcasts StateFallDamage (0x0065) to other players in the field right after the faller's Health Stat
+    // The original server broadcasts StateFallDamage (0x0065) to other players in the field right after the faller's Health Stat
     // update, carrying the faller's object id and damage amount.
     [Test]
     public void AFall_SendsHealthThenFallDamageToOtherPlayersInTheField() {
