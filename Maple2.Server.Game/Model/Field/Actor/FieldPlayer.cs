@@ -1012,8 +1012,8 @@ public class FieldPlayer : Actor<Player> {
     }
 
     /// <summary>
-    /// Consumes stamina. The first refill comes one StaminaRegenInterval after the use, with no wait tick on top
-    /// (chosen here: RecoveryEPWaitTick is not applied to a use). See <see cref="RegenClock"/>.
+    /// Consumes stamina. The first refill comes RecoveryEPWaitTick plus one StaminaRegenInterval after the use, as
+    /// the original server sends it (about 1.5 s). See <see cref="RegenClock"/>.
     /// </summary>
     /// <param name="amount">The amount</param>
     /// <param name="noRegen">If regen shouldn't be started</param>
@@ -1028,11 +1028,12 @@ public class FieldPlayer : Actor<Player> {
     }
 
     /// <summary>
-    /// The player used stamina: the next stamina regen tick comes one StaminaRegenInterval later.
+    /// The player used stamina: the next stamina regen tick comes RecoveryEPWaitTick plus one StaminaRegenInterval
+    /// later.
     /// </summary>
     public void DelayStaminaRegen() {
         if (!IsDead) {
-            regenClock.Hit(BasicAttribute.Stamina, Field.FieldTick, 0);
+            regenClock.Hit(BasicAttribute.Stamina, Field.FieldTick, Constants.RecoveryEPWaitTick);
         }
     }
 

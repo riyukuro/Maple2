@@ -125,14 +125,17 @@ public class RegenClockTests {
     }
 
     [Test]
-    public void StaminaUse_FirstRefillOneIntervalLater() {
-        // No wait tick on top: RecoveryEPWaitTick (set to Wait here) is not applied to a use.
+    public void StaminaUse_FirstRefillAfterTheWaitAndOneInterval() {
+        // The original server's first EP refill after a use comes RecoveryEPWaitTick (1000) plus one interval (500)
+        // later: a median of about 1.5 s over 800 uses. Before, the wait was left out and the first refill came after
+        // 500 ms.
         const int staminaInterval = 500; // userStat ep_inv
         (FieldPlayer player, RegenClock clock) = PlayerAt(10_000);
         player.DelayStaminaRegen();
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + staminaInterval - Step, staminaInterval), Is.False);
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + staminaInterval, staminaInterval), Is.True);
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + 2 * staminaInterval, staminaInterval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + staminaInterval, staminaInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + staminaInterval - Step, staminaInterval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + staminaInterval, staminaInterval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + 2 * staminaInterval, staminaInterval), Is.True);
     }
 
     [Test]

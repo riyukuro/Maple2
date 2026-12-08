@@ -285,7 +285,7 @@ public class StateSkillCastTests : TriggerTestBase {
     }
 
     // A tick that finds less than the level's ep ends the state, takes nothing and cancels the cast (the client's check
-    // of the same EP ends it too). No refill comes between the two here; on the field one +10 does (FORK.md).
+    // of the same EP ends it too). No refill comes between the two, here or on the field (FORK.md).
     [Test]
     public void AHeldEpStateTickWithTooLittleEp_EndsTheStateAndTakesNothing() {
         Stat stamina = BeginEpState(ep: 20, current: 39);

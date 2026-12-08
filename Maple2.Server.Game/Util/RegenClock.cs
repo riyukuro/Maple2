@@ -11,7 +11,8 @@ namespace Maple2.Server.Game.Util;
 /// more (the stat was full) the grid starts again at the tick that is taken; spirit keeps its grid (see below).
 /// A hit restarts the wait: the next tick comes a wait tick plus one interval after the hit. For health
 /// (RecoveryHPWaitTick 1000) that is +10 every 3.0 s, the first tick 4.0 s after any hit, and none while the player is
-/// hit at least every 4 s. A stamina use has no wait tick: the first refill comes one interval after the use.
+/// hit at least every 4 s. For stamina (RecoveryEPWaitTick 1000) the first refill comes 1.5 s after a use, then every
+/// 500 ms.
 /// Casting does not restart the health wait, and a spirit cost holds nothing.
 /// Spirit keeps its grid while it is full: KMS2 sends a spirit tick at full spirit too, so a cost made at full
 /// spirit gets its first refill at the next tick of the running grid, from 0 to one interval later, and never at

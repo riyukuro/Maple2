@@ -14,11 +14,12 @@ using Maple2.Server.Game.Util;
 namespace Maple2.Server.Tests.Game;
 
 // The player's stamina (EP) rules: a cast with an EP cost takes it when it is paid, the first refill comes one
-// StaminaRegenInterval (500 ms) after a use with no RecoveryEPWaitTick on top, and full EP stays full. A held state
+// RecoveryEPWaitTick plus one StaminaRegenInterval (500 ms) after a use, and full EP stays full. A held state
 // skill's EP (entry and each second) is pinned through the handler in StateSkillCastTests.
 public class StaminaRulesTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int Interval = 500; // userStat ep_inv
+    private const int Wait = 1000; // constants RecoveryEPWaitTick
     private TestGameSession test = null!;
     private FieldPlayer player => test.Session.Player;
     private Stat stamina => player.Stats.Values[BasicAttribute.Stamina];
@@ -27,6 +28,7 @@ public class StaminaRulesTests {
     [SetUp]
     public void SetUp() {
         test = new TestGameSession();
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { RecoveryEPWaitTick = Wait });
         test.Start();
         test.EnterMap(TestGameSession.Map(2000003));
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(player, test.Session.Field);
@@ -67,13 +69,15 @@ public class StaminaRulesTests {
         Assert.That(StatPackets(), Is.Zero);
     }
 
-    // RecoveryEPWaitTick (1000) is not applied to a use: the client does not read it (FORK.md, Stamina refill).
+    // The original server waits RecoveryEPWaitTick before the refill grid of a use starts (FORK.md, Stamina refill).
     [Test]
-    public void TheFirstRefill_ComesOneIntervalAfterTheCast() {
+    public void TheFirstRefill_ComesTheWaitAndOneIntervalAfterTheCast() {
+        Assert.That(test.Session.ServerTableMetadata.ConstantsTable.RecoveryEPWaitTick, Is.EqualTo(Wait));
         Assert.That(player.SkillCastConsume(Skill(40)), Is.True);
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Interval - 1, Interval), Is.False);
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Interval, Interval), Is.True);
-        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + 2 * Interval, Interval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Interval, Interval), Is.False, "no refill one interval after the cast");
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + Interval - 1, Interval), Is.False);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + Interval, Interval), Is.True);
+        Assert.That(clock.TryTick(BasicAttribute.Stamina, 10_000 + Wait + 2 * Interval, Interval), Is.True);
     }
 
     [Test]
