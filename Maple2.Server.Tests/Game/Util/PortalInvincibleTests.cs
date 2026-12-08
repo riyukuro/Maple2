@@ -1,11 +1,13 @@
+using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game.Util;
 
-// A player who arrives by portal is invincible for UserPortalInvincibleTick (5000 ms in the server constants): the
+// A player back from a pocket realm is invincible for UserPortalInvincibleTick (5000 ms in the server constants): the
 // client reads no body for InvincibleEffect (CSceneStateGame::OnInvincibleEffect) and ends the effect only when the
 // time is over.
 public class PortalInvincibleTests {
@@ -30,5 +32,17 @@ public class PortalInvincibleTests {
     public void ANewWindowDoesNotShortenARunningOne() {
         Assert.That(FieldPlayer.InvincibleUntil(30_000, 10_000, 5000), Is.EqualTo(30_000));
         Assert.That(FieldPlayer.InvincibleUntil(12_000, 10_000, 5000), Is.EqualTo(15_000));
+    }
+
+    // The original server sends InvincibleEffect only on a return from a pocket realm to a field that is not one; a portal, a
+    // login (no field left) or a move between plain fields gives none.
+    [TestCase(MapType.PocketRealm, MapType.None, true)]
+    [TestCase(MapType.PocketRealm, MapType.Life, true)]
+    [TestCase(MapType.PocketRealm, MapType.PocketRealm, false)]
+    [TestCase(MapType.None, MapType.PocketRealm, false)]
+    [TestCase(MapType.Life, MapType.None, false)]
+    [TestCase(null, MapType.None, false)]
+    public void ArrivalFromAPocketRealm(MapType? left, MapType entered, bool invincible) {
+        Assert.That(GameSession.ArrivesInvincible(left, entered), Is.EqualTo(invincible));
     }
 }

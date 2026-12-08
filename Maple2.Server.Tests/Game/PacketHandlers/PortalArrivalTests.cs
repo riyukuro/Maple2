@@ -62,6 +62,16 @@ public class PortalArrivalTests : TriggerTestBase {
         Assert.That(packet[^1], Is.EqualTo(1));
     }
 
+    // The original server sends no InvincibleEffect after a portal on the same map (only on a return from a pocket realm).
+    [Test]
+    public void SameMap_SendsNoInvincibleEffect() {
+        StartSameMap(PortalActionType.Touch, 0, 25, Box);
+
+        Assert.That(Field.UsePortal(test.Session, 1, ""), Is.True);
+
+        Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.InvincibleEffect));
+    }
+
     // The box the client tests: centred on the position moved by the offset.
     private static bool InDestination(Portal portal, Vector3 spot) =>
         PortalRules.InBox(spot, portal.Position + portal.Offset, portal.Rotation, portal.Dimension, Vector3.Zero, 0);

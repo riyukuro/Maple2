@@ -855,10 +855,14 @@ public sealed partial class GameSession : Core.Network.Session {
         return prepared;
     }
 
-    // Set when the field being entered was reached by a portal: EnterField then sends InvincibleEffect. Chosen from
-    // the constant's name (UserPortalInvincibleTick): portals only, not a login, a revival, a GM or a trigger move,
-    // and not a portal that migrates to another server.
-    public bool PortalArrival { get; private set; }
+    // Set when the field being entered was reached from a pocket realm: EnterField then sends InvincibleEffect. The original server
+    // sends it only there (a return from a pocket realm to a plain field, the realm's end included), not after a
+    // portal, a login, a revival or a trigger move. A return that migrates to another server does not carry it.
+    public bool InvincibleArrival { get; private set; }
+
+    // The arrival that gives the invincible window: out of a pocket realm into a field that is not one.
+    public static bool ArrivesInvincible(MapType? left, MapType entered) =>
+        left == MapType.PocketRealm && entered != MapType.PocketRealm;
 
     // The DPS meter window is open (DpsMode 1): only then is DpsStat sent. Chosen here: it lasts for the session, a
     // field change on this server included (the client sends it only when the window opens or closes); a new
@@ -868,19 +872,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public UgcOxRules.Settings? UgcOxPending;
 
     public bool PrepareFieldByPortal(int mapId, int portalId = -1, int roomId = 0) {
-        bool prepared = PrepareFieldInternal(mapId, out _, portalId, 0, roomId, default, default, null);
-        PortalArrival = prepared;
-        return prepared;
-    }
-
-    // A portal that returns the player (target map 0) goes through ReturnField: it counts when a new field was
-    // prepared on this server.
-    public void ReturnFieldByPortal() {
-        FieldManager? before = Field;
-        ReturnField();
-        if (Field != before) {
-            PortalArrival = true;
-        }
+        return PrepareFieldInternal(mapId, out _, portalId, 0, roomId, default, default, null);
     }
 
     public bool PrepareField(int mapId, [NotNullWhen(true)] out FieldManager? newField, int portalId = -1, long ownerId = 0, int roomId = 0, in Vector3 position = default, in Vector3 rotation = default) {
@@ -906,7 +898,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
     private bool PrepareFieldInternal(int mapId, out FieldManager? newField, int portalId, long ownerId, int roomId, in Vector3 position, in Vector3 rotation,
                                       Action? beforeMove, Action? moveUndone = null) {
-        PortalArrival = false;
+        InvincibleArrival = false;
         fieldChangeMigrated = false;
         // If entering home without instanceKey set, default to own home.
         if (mapId == Player.Value.Home.Indoor.MapId && ownerId == 0) {
@@ -960,6 +952,7 @@ public sealed partial class GameSession : Core.Network.Session {
         leftField = (Field?.MapId ?? 0, Field is HomeFieldManager leftHome ? leftHome.OwnerId : 0);
         leftDungeonGroup = StatsManager.DungeonGroupOf(Field);
         bool leftDead = Player.IsDead;
+        MapType? leftType = Field?.Metadata.Property.Type;
         LeaveField();
 
         Field = newField;
@@ -993,6 +986,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Config.Skill.UpdatePassiveBuffs();
         Player.Buffs.LoadFieldBuffs();
         Player.CheckRegen();
+        InvincibleArrival = ArrivesInvincible(leftType, Field.Metadata.Property.Type);
 
         return true;
     }
@@ -1233,8 +1227,8 @@ public sealed partial class GameSession : Core.Network.Session {
             return false;
         }
 
-        if (PortalArrival) {
-            PortalArrival = false;
+        if (InvincibleArrival) {
+            InvincibleArrival = false;
             Player.PortalInvincible();
         }
         return true;

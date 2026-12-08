@@ -1065,7 +1065,6 @@ public partial class FieldManager : IField {
                         }
 
                         session.Send(PortalPacket.MoveByPortal(session.Player, destinationCube.Position, default, flyCamera: true));
-                        session.Player.PortalInvincible();
                         return true;
                     case CubePortalDestination.SelectedMap:
                         session.Migrate(srcPortal.TargetMapId);
@@ -1135,14 +1134,13 @@ public partial class FieldManager : IField {
                     position = PortalRules.OutOfBox(position, dstPortal.Position, dstPortal.Rotation, dstPortal.Value.Dimension, dstPortal.Value.Offset);
                 }
                 session.Send(PortalPacket.MoveByPortal(session.Player, position, rotation, flyCamera: true));
-                session.Player.PortalInvincible();
             }
 
             return true;
         }
 
         if (srcPortal.TargetMapId == 0) {
-            session.ReturnFieldByPortal();
+            session.ReturnField();
             return true;
         }
 

@@ -94,7 +94,7 @@ public class FieldPlayer : Actor<Player> {
     // The pending server revive stays in this field (a survival lobby death): no revival return map.
     private bool reviveInField;
     // The client makes a revived player invincible for UserRevivalInvincibleTick (CSceneStateGame::OnRevival,
-    // scenestategame.cpp:7408) and a player who arrives by portal for UserPortalInvincibleTick (InvincibleEffect,
+    // scenestategame.cpp:7408) and a player back from a pocket realm for UserPortalInvincibleTick (InvincibleEffect,
     // scenestategame.cpp:4280). Monster damage is ours, so the server keeps the same window. The client ends it
     // only when the time is over (PC::FUN_1416615f0, pc.cpp:2612), not on a skill or an attack, so neither does
     // the server.
@@ -634,7 +634,8 @@ public class FieldPlayer : Actor<Player> {
     // A new window never shortens one that is still running.
     public static long InvincibleUntil(long current, long tick, int window) => Math.Max(current, tick + window);
 
-    // A portal arrival: the client shows the invincible effect for UserPortalInvincibleTick from the packet on.
+    // An arrival from a pocket realm (GameSession.InvincibleArrival): the client shows the invincible effect for
+    // UserPortalInvincibleTick from the packet on.
     public void PortalInvincible() {
         invincibleUntil = InvincibleUntil(invincibleUntil, Field.FieldTick, Session.ServerTableMetadata.ConstantsTable.UserPortalInvincibleTick);
         Session.Send(PortalPacket.InvincibleEffect());
