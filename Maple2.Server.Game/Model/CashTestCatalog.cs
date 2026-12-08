@@ -1,0 +1,109 @@
+using System.Collections.Concurrent;
+
+namespace Maple2.Server.Game.Model;
+
+// A cash shop product as the cash shop window reads it (CCashSaleProduct / CCashProductData, client/commonfiles/cashproductdata.cpp).
+// Prices are merets. Stock only matters for LimitType 3.
+public sealed record CashProduct(
+    int Id, int ItemId, string Name, int Price, int SalePrice, byte SaleTag, int Slot, int Page, bool GiftAllowed, bool Refundable,
+    long Start, long End, byte LimitType, int LimitTotal, int LimitSold = 0, long ListTime = 1430406000);
+
+// A test cash shop catalog for test servers, off by default (Target.CashTestCatalog, the CASH_TEST_CATALOG setting).
+// Every item is a real item of the KMS item data; each product has an id the client keys it by.
+//
+// The cases it holds, each with the client code that branches on it (client/ms2/uicashshopdialog.cpp,
+// client/ms2/cashinventorybag.cpp, client/commonfiles/cashproductdata.cpp):
+//  - Tabs: Page 1, 2 and 3 are the window's three tabs (UICashShopDialog::FUN_1410360c0, uicashshopdialog.cpp:825). Page 1 shows
+//    5 products and the others 6, in the order of their Slot; page 1 is full (1-5), page 2 is full (6 shown), page 3 is part full.
+//  - A sale price below the list price: 90000001 (SalePrice < Price shows the list price struck out, uicashshopdialog.cpp:858).
+//  - The sale tag: 19, 20 and 90000001 have SaleTag 1, the others 0 (the saleTag member of the row, uicashshopdialog.cpp:851).
+//  - Limited stock: 90000002 (LimitType 3, 3 in stock, none sold: the row is limited, uicashshopdialog.cpp:862).
+//  - Sold out: 90000003 (LimitType 3 and LimitSold >= LimitTotal sets the soldout member, uicashshopdialog.cpp:862).
+//  - A package: 19, 20 and 30000006 are boxes that open into several items (the item data's OpenItemBox function);
+//    a product carries one item id, so a package is a box item.
+//  - A gift: every product but 90000004 allows a gift (the byte read at +0x4c, SetEnableGift(==1) in the bill).
+//  - A gift refused: 90000004 (GiftAllowed false).
+//  - Refundable: every product but 90000004 (the byte read at +0x50; a refund is allowed when it is not 0).
+//  - Not for sale yet: 90000005 (Start is after now; the product is not listed, FUN_140b06680, cashinventorybag.cpp:425).
+//  - Sale over: 90000006 (End is before now; not listed and not bought, the same check).
+public static class CashTestCatalog {
+    private const long Open = 1430406000;
+    private const long Forever = 4102412399;
+
+    public static IReadOnlyList<CashProduct> Products { get; } = [
+        new(1, 20300013, "5-Rotors-Walkie-talkie Pack", 1000, 1000, 0, 1, 1, true, true, Open, Forever, 0, 0),
+        new(2, 20300014, "25-Rotors-Walkie-talkie Pack", 5000, 5000, 0, 2, 1, true, true, Open, Forever, 0, 0),
+        new(3, 20300015, "50-Rotors-Walkie-talkie Pack", 10000, 10000, 0, 3, 1, true, true, Open, Forever, 0, 0),
+        new(4, 20300016, "100-Rotors-Walkie-talkie Pack", 20000, 20000, 0, 4, 1, true, true, Open, Forever, 0, 0),
+        new(5, 20300017, "150-Rotors-Walkie-talkie Pack", 30000, 30000, 0, 5, 1, true, true, Open, Forever, 0, 0),
+        new(19, 20300320, "Dungeon Souvenir Chest", 50000, 50000, 1, 6, 2, true, true, 1623279600, Forever, 0, 0),
+        new(20, 20300321, "Dungeon Souvenir Chest", 100000, 100000, 1, 7, 2, true, true, 1623279600, Forever, 0, 0),
+        new(30000003, 20300052, "1-slot Character Card", 7900, 7900, 0, 11, 2, true, true, Open, Forever, 0, 0),
+        new(30000005, 20300007, "Gender Change Voucher", 14900, 14900, 0, 13, 2, true, true, Open, Forever, 0, 0),
+        new(30000006, 20300101, "Gender Change Voucher Package", 20800, 20800, 0, 14, 2, true, true, Open, Forever, 0, 0),
+        new(30000015, 20300006, "Name Change Voucher", 9900, 9900, 0, 12, 2, true, true, 1577804399, Forever, 0, 0),
+        new(30000013, 20302746, "Guild Name Change Voucher", 12900, 12900, 0, 18, 3, true, true, 1564012800, Forever, 0, 0, ListTime: 1564012800),
+        new(90000001, 20300052, "1-slot Character Card", 7900, 5900, 1, 19, 3, true, true, Open, Forever, 0, 0),
+        new(90000002, 20300006, "Name Change Voucher", 9900, 9900, 0, 20, 3, true, true, Open, Forever, 3, 3),
+        new(90000003, 20300007, "Gender Change Voucher", 14900, 14900, 0, 21, 3, true, true, Open, Forever, 3, 1, 1),
+        new(90000004, 20300052, "1-slot Character Card", 7900, 7900, 0, 22, 3, false, false, Open, Forever, 0, 0),
+        new(90000005, 20300006, "Name Change Voucher", 9900, 9900, 0, 23, 3, true, true, 4070908800, Forever, 0, 0),
+        new(90000006, 20300007, "Gender Change Voucher", 14900, 14900, 0, 24, 3, true, true, Open, 1577804399, 0, 0),
+    ];
+
+    // The most pieces of a product one buy or gift takes. The window sends 1.
+    public const int MaxQuantity = 99;
+
+    // The pieces of each limited product bought since the server started. Not stored: the catalog is for tests.
+    private static readonly ConcurrentDictionary<int, int> sold = new();
+    private static readonly object stock = new();
+
+    public static CashProduct? Find(int id) => Products.FirstOrDefault(product => product.Id == id);
+
+    // True when the product is on sale at this time (epoch seconds), the check of FUN_140b06680 (cashinventorybag.cpp:425).
+    public static bool OnSale(CashProduct product, long now) => now >= product.Start && now < product.End;
+
+    // The pieces still in stock, or int.MaxValue for a product without a limit.
+    public static int Remaining(CashProduct product) {
+        if (product.LimitType != 3) {
+            return int.MaxValue;
+        }
+        lock (stock) {
+            return Math.Max(0, product.LimitTotal - Sold(product));
+        }
+    }
+
+    // Sold pieces as the window shows them: the start value plus every buy since.
+    public static int Sold(CashProduct product) => product.LimitSold + sold.GetValueOrDefault(product.Id);
+
+    // Takes quantity pieces out of the stock; false (nothing taken) when fewer are left.
+    public static bool TryReserve(CashProduct product, int quantity) {
+        if (product.LimitType != 3) {
+            return true;
+        }
+        lock (stock) {
+            if (product.LimitTotal - Sold(product) < quantity) {
+                return false;
+            }
+            sold[product.Id] = sold.GetValueOrDefault(product.Id) + quantity;
+            return true;
+        }
+    }
+
+    // Puts back what TryReserve took, for a buy that was not stored.
+    public static void Release(CashProduct product, int quantity) {
+        if (product.LimitType != 3) {
+            return;
+        }
+        lock (stock) {
+            sold[product.Id] = Math.Max(0, sold.GetValueOrDefault(product.Id) - quantity);
+        }
+    }
+
+    // The stock back to the start, for tests.
+    public static void ResetStock() {
+        lock (stock) {
+            sold.Clear();
+        }
+    }
+}
