@@ -185,24 +185,31 @@ public static class CashTestCatalog {
         if (pick is not { SaleId: > 0, SaleDay: > 0 } current) {
             return true;
         }
-        long nowEpoch = new DateTimeOffset(now).ToUnixTimeSeconds();
+        DateTime localNow = now.Kind == DateTimeKind.Utc ? now.ToLocalTime() : now;
+        long nowEpoch = new DateTimeOffset(localNow).ToUnixTimeSeconds();
         if (nowEpoch <= current.SaleDay) {
             return false;
         }
         if (nowEpoch - current.SaleDay > 86_400) {
             return true;
         }
-        return DateTimeOffset.FromUnixTimeSeconds(current.SaleDay).LocalDateTime.Date != now.Date;
+        return DateTimeOffset.FromUnixTimeSeconds(current.SaleDay).LocalDateTime.Date != localNow.Date;
     }
 
     public static RandomSalePick? GetRandomSalePick(long accountId, int productId, DateTime now) {
         lock (randomPickLock) {
-            if (randomSalePicks.TryGetValue((accountId, productId), out RandomSalePick pick) && !IsRandomSaleExpired(pick, now)) {
-                return pick;
+            if (!randomSalePicks.TryGetValue((accountId, productId), out RandomSalePick pick)) {
+                return null;
             }
-            return null;
+            if (IsRandomSaleExpired(pick, now)) {
+                randomSalePicks.Remove((accountId, productId));
+                return null;
+            }
+            return pick;
         }
     }
+
+    private const int RandomSalePickPruneThreshold = 1024;
 
     // Rolls and stores a daily pick for (accountId, productId). Returns false without mutating state if an unexpired
     // pick already exists today.
@@ -212,12 +219,26 @@ public static class CashTestCatalog {
                 pick = default;
                 return false;
             }
+            if (randomSalePicks.Count >= RandomSalePickPruneThreshold) {
+                List<(long AccountId, int ProductId)>? expired = null;
+                foreach (KeyValuePair<(long AccountId, int ProductId), RandomSalePick> entry in randomSalePicks) {
+                    if (IsRandomSaleExpired(entry.Value, now)) {
+                        (expired ??= []).Add(entry.Key);
+                    }
+                }
+                if (expired != null) {
+                    foreach ((long AccountId, int ProductId) key in expired) {
+                        randomSalePicks.Remove(key);
+                    }
+                }
+            }
             int index = (nextIndex ?? Random.Shared.Next)(RandomCouponEntries.Count);
             if ((uint) index >= (uint) RandomCouponEntries.Count) {
                 index = Math.Abs(index) % RandomCouponEntries.Count;
             }
-            RandomCouponEntry entry = RandomCouponEntries[index];
-            pick = new RandomSalePick(entry.Id, entry.Rate, entry.EffectLevel, new DateTimeOffset(now).ToUnixTimeSeconds());
+            RandomCouponEntry chosen = RandomCouponEntries[index];
+            DateTime localNow = now.Kind == DateTimeKind.Utc ? now.ToLocalTime() : now;
+            pick = new RandomSalePick(chosen.Id, chosen.Rate, chosen.EffectLevel, new DateTimeOffset(localNow).ToUnixTimeSeconds());
             randomSalePicks[(accountId, productId)] = pick;
             return true;
         }

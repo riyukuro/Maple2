@@ -438,4 +438,37 @@ public class MeretMarketRandomSaleTests {
         var item = new PremiumMarketItem(metadata, TestGameSession.Metadata(RandomItemId));
         Assert.That(item.ProductType, Is.EqualTo((byte) 1));
     }
+
+    private static int HeldPickCount() {
+        var dict = (Dictionary<(long AccountId, int ProductId), RandomSalePick>) typeof(CashTestCatalog)
+            .GetField("randomSalePicks", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        return dict.Count;
+    }
+
+    // Expired picks are removed when read and swept on create once >= 1024 entries exist, and a UTC DateTime passed
+    // to IsRandomSaleExpired is normalized to local time before comparing calendar days.
+    [Test]
+    public void ExpiredPicks_ArePrunedAndUtcNowIsNormalized() {
+        var late = new DateTime(2026, 12, 8, 23, 59, 50, DateTimeKind.Local);
+        var nextMorning = new DateTime(2026, 12, 9, 0, 0, 5, DateTimeKind.Local);
+
+        Assert.That(CashTestCatalog.TryCreateRandomSalePick(100, RandomProductId, late, _ => 0, out RandomSalePick pick), Is.True);
+        Assert.That(HeldPickCount(), Is.EqualTo(1));
+
+        // Same local day passed as UTC must not falsely expire when UTC date differs from local date.
+        DateTime sameDayLocal = late.AddSeconds(5); // 23:59:55 local
+        Assert.That(CashTestCatalog.IsRandomSaleExpired(pick, sameDayLocal.ToUniversalTime()), Is.False);
+
+        // Next local day: GetRandomSalePick returns null and prunes the stale entry.
+        Assert.That(CashTestCatalog.GetRandomSalePick(100, RandomProductId, nextMorning), Is.Null);
+        Assert.That(HeldPickCount(), Is.Zero);
+
+        // Accumulation past 1024 expired entries triggers sweep on next create.
+        for (int i = 0; i < 1024; i++) {
+            Assert.That(CashTestCatalog.TryCreateRandomSalePick(10_000 + i, RandomProductId, late, _ => 0, out _), Is.True);
+        }
+        Assert.That(HeldPickCount(), Is.EqualTo(1024));
+        Assert.That(CashTestCatalog.TryCreateRandomSalePick(99_999, RandomProductId, nextMorning, _ => 0, out _), Is.True);
+        Assert.That(HeldPickCount(), Is.EqualTo(1));
+    }
 }
