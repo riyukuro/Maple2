@@ -28,10 +28,15 @@ public partial class TriggerContext {
     // script sets it.
     public void GiveExp(int boxId, float expRate, bool arg3) {
         DebugLog("[GiveExp] boxId:{BoxId}, expRate:{ExpRate}", boxId, expRate);
-        if (expRate <= 0) {
+        if (!float.IsFinite(expRate) || expRate <= 0) {
             return;
         }
         foreach (FieldPlayer player in PlayersInBox(boxId).ToList()) {
+            // A tombstoned player gets none (the box triggers that act on players skip them, as add_additional_effect
+            // does), nor one who has left this field since the box was read.
+            if (player.IsDead || player.Session.Field != Field) {
+                continue;
+            }
             player.Session.Exp.AddExp(ExpType.miniGame, expRate);
         }
     }

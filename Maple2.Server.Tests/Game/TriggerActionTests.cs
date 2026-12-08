@@ -785,7 +785,7 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(Condition("""<condition name="user_detected" box_ids="1" job_code="10" />"""), Is.False);
         Assert.That(Condition("""<condition name="user_detected" box_ids="1" job_code="0" />"""), Is.True);
 
-        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+        typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
         Assert.That(Condition("""<condition name="user_detected" box_ids="1" />"""), Is.False);
     }
 
@@ -3256,6 +3256,39 @@ public class TriggerRoomRowTests : TriggerTestBase {
         Action("""<action name="give_exp" box_id="1" rate="2" />""");
         Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(1000));
         Assert.That(test.Session.MiniGameRecord, Is.Null);
+        Assert.That(Sent(SendOp.ExpUp), Has.Count.EqualTo(1));
+    }
+
+    // give_exp pays nothing to a tombstoned player in the box, and a rate that is not a positive number (zero, negative,
+    // not a number, infinite) pays nothing and does not throw. The living player in the same box is paid as before.
+    [Test]
+    public void GiveExp_NotTheDeadNorABadRate() {
+        Start(new Ms2TriggerBox(Vector3.Zero, new Vector3(300, 300, 300), 1, true));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.miniGame] = new(1, 1f) }));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, level => level * 10L),
+        }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1_000_000L)));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long> { [ExpType.miniGame] = 1 }));
+        test.Session.Player.Value.Character.Level = 50;
+        test.Session.Player.Position = Vector3.Zero;
+        FieldInfo dead = typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        test.TakeSent();
+
+        dead.SetValue(test.Session.Player, true);
+        Action("""<action name="give_exp" box_id="1" rate="2" />""");
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.Zero);
+        Assert.That(Sent(SendOp.ExpUp), Is.Empty);
+
+        dead.SetValue(test.Session.Player, false);
+        foreach (float rate in new[] { 0f, -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity }) {
+            Assert.DoesNotThrow(() => context.GiveExp(1, rate, false), $"rate {rate}");
+            Assert.That(test.Session.Player.Value.Character.Exp, Is.Zero, $"rate {rate}");
+        }
+        Assert.That(Sent(SendOp.ExpUp), Is.Empty);
+
+        Action("""<action name="give_exp" box_id="1" rate="2" />""");
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(1000));
+        Assert.That(Sent(SendOp.ExpUp), Has.Count.EqualTo(1));
     }
 }
 
