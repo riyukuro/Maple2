@@ -226,7 +226,7 @@ public class GuildManager : IDisposable {
     // The World's copy of the player carries the guild to the party and other players' views; without this a
     // member who left or whose guild was disbanded kept the old guild there until the next login.
     private void SendGuildUpdate() {
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Async = true,
@@ -832,7 +832,7 @@ public class GuildManager : IDisposable {
         session.Player.Value.Character.GuildName = name;
         session.Send(GuildPacket.UpdateName(name));
         session.Field?.Broadcast(GuildPacket.AddTag(session.PlayerName, name), session);
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Async = true,

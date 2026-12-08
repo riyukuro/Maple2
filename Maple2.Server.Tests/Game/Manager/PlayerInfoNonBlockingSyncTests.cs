@@ -286,4 +286,163 @@ public class PlayerInfoNonBlockingSyncTests {
         Task.WaitAll(writer1, writer2, reader1, reader2);
         Assert.That(exceptions, Is.Empty);
     }
+
+    private sealed class SerialCheckChannelClient(
+        ManualResetEventSlim firstStarted,
+        ManualResetEventSlim releaseFirst,
+        ManualResetEventSlim secondFinished) : ChannelClient {
+        private int inFlight;
+        public int MaxInFlight;
+        public readonly List<int> ReceivedGearScores = [];
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            int current = Interlocked.Increment(ref inFlight);
+            UpdateMax(ref MaxInFlight, current);
+            int gs = request.GearScore;
+            Task<PlayerUpdateResponse> answer = Task.Run(() => {
+                try {
+                    if (gs == 2472) {
+                        firstStarted.Set();
+                        releaseFirst.Wait(TimeSpan.FromSeconds(2));
+                    }
+                    lock (ReceivedGearScores) {
+                        ReceivedGearScores.Add(gs);
+                    }
+                    if (gs == 0) {
+                        secondFinished.Set();
+                    }
+                    return new PlayerUpdateResponse();
+                } finally {
+                    Interlocked.Decrement(ref inFlight);
+                }
+            });
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                answer,
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+
+        private static void UpdateMax(ref int target, int value) {
+            int initial;
+            do {
+                initial = Volatile.Read(ref target);
+                if (value <= initial) {
+                    return;
+                }
+            } while (Interlocked.CompareExchange(ref target, value, initial) != initial);
+        }
+    }
+
+    private sealed class FastSignalChannelClient(ManualResetEventSlim gotZero) : ChannelClient {
+        public readonly List<int> ReceivedGearScores = [];
+
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            lock (ReceivedGearScores) {
+                ReceivedGearScores.Add(request.GearScore);
+            }
+            if (request.GearScore == 0) {
+                gotZero.Set();
+            }
+            return new AsyncUnaryCall<PlayerUpdateResponse>(
+                Task.FromResult(new PlayerUpdateResponse()),
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+    }
+
+    // World -> channel notifications must be serialized per channel (so two rapid updates for the same player never
+    // overlap or reorder on one channel) while a paused channel never delays another healthy channel.
+    [Test]
+    public void WorldLookup_PerChannelNotify_SerializesUpdatesWithoutDelayingOtherChannels() {
+        var test = new TestGameSession();
+        test.Start();
+        var channels = new ChannelClientLookup();
+        using var worldLookup = new PlayerInfoLookup(test.Storage, channels);
+        var worldService = new WorldService(null!, null!, channels, worldLookup, null!, null!, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!);
+
+        using var firstStarted = new ManualResetEventSlim(false);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        using var secondFinished = new ManualResetEventSlim(false);
+        using var fastGotZero = new ManualResetEventSlim(false);
+
+        var slowChannel = new SerialCheckChannelClient(firstStarted, releaseFirst, secondFinished);
+        var fastChannel = new FastSignalChannelClient(fastGotZero);
+        AddActiveChannel(channels, 1, slowChannel);
+        AddActiveChannel(channels, 2, fastChannel);
+
+        var worldCache = (ConcurrentDictionary<long, PlayerInfo>) typeof(PlayerInfoLookup).GetField("cache", Any)!.GetValue(worldLookup)!;
+        PlayerInfo initial = ((PlayerInfo) test.Session.Player.Value).Clone();
+        initial.Channel = 1;
+        initial.GearScore = 100;
+        worldCache[test.CharacterId] = initial;
+
+        try {
+            worldService.UpdatePlayer(new PlayerUpdateRequest {
+                AccountId = test.AccountId,
+                CharacterId = test.CharacterId,
+                GearScore = 2472,
+                Async = false,
+            }, null!).GetAwaiter().GetResult();
+
+            Assert.That(firstStarted.Wait(TimeSpan.FromMilliseconds(500)), Is.True, "First update should start on slow channel");
+
+            // Queue second update while first is still in flight on Channel 1.
+            worldService.UpdatePlayer(new PlayerUpdateRequest {
+                AccountId = test.AccountId,
+                CharacterId = test.CharacterId,
+                GearScore = 0,
+                Async = false,
+            }, null!).GetAwaiter().GetResult();
+
+            // Channel 2 (healthy) must receive GearScore = 0 without waiting for Channel 1.
+            Assert.That(fastGotZero.Wait(TimeSpan.FromMilliseconds(500)), Is.True, "Healthy channel must not wait on slow channel");
+            Assert.That(slowChannel.MaxInFlight, Is.EqualTo(1), "Second update must not overlap first on the same channel");
+
+            releaseFirst.Set();
+            Assert.That(secondFinished.Wait(TimeSpan.FromMilliseconds(500)), Is.True, "Second update should finish after first completes");
+            Assert.That(slowChannel.MaxInFlight, Is.EqualTo(1));
+            Assert.That(slowChannel.ReceivedGearScores, Is.EqualTo(new[] { 2472, 0 }));
+            Assert.That(fastChannel.ReceivedGearScores, Is.EqualTo(new[] { 2472, 0 }));
+        } finally {
+            releaseFirst.Set();
+        }
+    }
+
+    // FieldPlayer.SendHealth and DeathState must route through SendUpdateAsync so hits and deaths never block the
+    // field thread or bypass the FIFO queue behind StatsManager.Refresh.
+    [Test]
+    public void FieldPlayer_SendHealthAndDeathState_DoNotBlockWhenWorldIsBlocked() {
+        var test = new TestGameSession();
+        test.Start();
+        test.EnterMap(TestGameSession.Map(2000023));
+        GameSession session = test.Session;
+
+        using var storage = new PlayerInfoStorage(test.World);
+        typeof(GameSession).GetProperty("PlayerInfo")!.SetValue(session, storage);
+
+        using var hang = new ManualResetEventSlim(false);
+        test.World.PlayerUpdateHang = hang;
+        test.World.PlayerUpdates.Clear();
+
+        MethodInfo sendHealth = typeof(Maple2.Server.Game.Model.FieldPlayer).GetMethod("SendHealth", Any)!;
+        try {
+            Task work = Task.Run(() => {
+                sendHealth.Invoke(session.Player, null);
+                session.Player.DeathState = DeathState.FirstDeath;
+            });
+            Assert.That(work.Wait(TimeSpan.FromMilliseconds(200)), Is.True,
+                "FieldPlayer.SendHealth and DeathState must not block the field thread while World is stalled");
+        } finally {
+            hang.Set();
+        }
+
+        Assert.That(storage.Flush(TimeSpan.FromSeconds(2)), Is.True);
+        Assert.That(test.World.PlayerUpdates.Any(u => u.Health != null), Is.True);
+        Assert.That(test.World.PlayerUpdates.Any(u => u.HasDeathState && u.DeathState == (int) DeathState.FirstDeath), Is.True);
+    }
 }

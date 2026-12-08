@@ -151,7 +151,7 @@ public class FieldPlayer : Actor<Player> {
         get => Value.Character.DeathState;
         set {
             if (value != Value.Character.DeathState) {
-                Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+                Session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
                     AccountId = Session.AccountId,
                     CharacterId = Session.CharacterId,
                     DeathState = (int) value,
@@ -717,7 +717,7 @@ public class FieldPlayer : Actor<Player> {
     }
 
     private void SendHealth() {
-        Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        Session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = Session.AccountId,
             CharacterId = Session.CharacterId,
             Health = new HealthUpdate {

@@ -58,7 +58,7 @@ public class ClubManager : IDisposable {
 
         // The login load has already listed this character's clubs; a club joined or established later is new here.
         session.Player.Value.Character.AddClubId(Id);
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Async = true,
@@ -151,7 +151,7 @@ public class ClubManager : IDisposable {
         tokenSource.Cancel();
         session.Clubs.TryRemove(Id, out _);
         session.Player.Value.Character.ClubIds.Remove(Id);
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Async = true,

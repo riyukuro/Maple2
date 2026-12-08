@@ -130,7 +130,7 @@ public class AdminPermissionCommand : GameCommand {
 
     // The GM grade in party, guild and buddy views comes from the player info World keeps: tell it.
     private static void SendGrade(FieldPlayer player) {
-        player.Session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        player.Session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = player.Session.AccountId,
             CharacterId = player.Session.CharacterId,
             AdminPermissions = (int) player.AdminPermissions,

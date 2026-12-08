@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading.Channels;
 using Grpc.Core;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -20,7 +21,9 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
     private readonly CancellationTokenSource tokenSource;
     private readonly AutoResetEvent flushSignal;
     private readonly ConcurrentQueue<TaskCompletionSource> flushBarriers;
+    private readonly ConcurrentDictionary<int, ChannelNotifier> notifiers;
     private readonly Task syncTask;
+    private int disposed;
 
     // TODO: Just using dictionary for now, might need eviction at some point (LRUCache)
     private readonly ConcurrentDictionary<long, PlayerInfo> cache;
@@ -34,6 +37,7 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         tokenSource = new CancellationTokenSource();
         flushSignal = new AutoResetEvent(false);
         flushBarriers = new ConcurrentQueue<TaskCompletionSource>();
+        notifiers = new ConcurrentDictionary<int, ChannelNotifier>();
 
         cache = new ConcurrentDictionary<long, PlayerInfo>();
         events = new ConcurrentQueue<PlayerUpdateRequest>();
@@ -61,10 +65,20 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
     }
 
     public void Dispose() {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) {
+            return;
+        }
         tokenSource.Cancel();
         try {
             syncTask.Wait(TimeSpan.FromSeconds(1));
         } catch (AggregateException) { /* ignored */ }
+        foreach (ChannelNotifier notifier in notifiers.Values) {
+            notifier.Complete();
+        }
+        foreach (ChannelNotifier notifier in notifiers.Values) {
+            notifier.Wait(TimeSpan.FromSeconds(1));
+        }
+        notifiers.Clear();
         while (flushBarriers.TryDequeue(out TaskCompletionSource? barrier)) {
             barrier.TrySetCanceled();
         }
@@ -73,9 +87,10 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
     }
 
     internal bool Flush(TimeSpan? timeout = null) {
-        if (flushBarriers == null || flushSignal == null || tokenSource.IsCancellationRequested) {
+        if (flushBarriers == null || flushSignal == null || Volatile.Read(ref disposed) != 0) {
             return true;
         }
+        TimeSpan wait = timeout ?? TimeSpan.FromSeconds(5);
         var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         flushBarriers.Enqueue(barrier);
         try {
@@ -83,7 +98,17 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         } catch (ObjectDisposedException) {
             return false;
         }
-        return barrier.Task.Wait(timeout ?? TimeSpan.FromSeconds(5));
+        if (!barrier.Task.Wait(wait)) {
+            return false;
+        }
+        if (notifiers != null) {
+            foreach (ChannelNotifier notifier in notifiers.Values) {
+                if (!notifier.Flush(wait)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     public bool TryGet(long characterId, [NotNullWhen(true)] out PlayerInfo? info) {
@@ -134,7 +159,7 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         }
 
         events.Enqueue(request);
-        if (!request.Async) {
+        if (!request.Async && Volatile.Read(ref disposed) == 0) {
             try {
                 flushSignal?.Set();
             } catch (ObjectDisposedException) { /* shutting down */ }
@@ -217,33 +242,130 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
         };
         request.SetFields(type, info);
 
-        // Forward all updates to channels asynchronously with a bounded deadline so one stalled channel never
-        // blocks World or delays healthy channels.
-        DateTime deadline = DateTime.UtcNow + ChannelNotifyDeadline;
+        if (notifiers == null) {
+            // Uninitialized test lookup without background loops: dispatch directly without blocking.
+            DateTime deadline = DateTime.UtcNow + ChannelNotifyDeadline;
+            foreach ((int channelId, ChannelClient client) in channels) {
+                try {
+                    AsyncUnaryCall<PlayerUpdateResponse> call = client.UpdatePlayerAsync(request, deadline: deadline);
+                    call.ResponseAsync.ContinueWith(task => {
+                        if (task.Exception?.InnerException is RpcException ex) {
+                            logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                                ex.StatusCode, channelId, info.CharacterId, type);
+                        } else if (task.IsFaulted && task.Exception != null) {
+                            logger.Warning(task.Exception.InnerException,
+                                "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                                channelId, info.CharacterId, type);
+                        }
+                        call.Dispose();
+                    }, TaskScheduler.Default);
+                } catch (RpcException ex) {
+                    logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                        ex.StatusCode, channelId, info.CharacterId, type);
+                } catch (Exception ex) {
+                    logger.Warning(ex, "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                        channelId, info.CharacterId, type);
+                }
+            }
+            return true;
+        }
+
+        if (Volatile.Read(ref disposed) != 0) {
+            return true;
+        }
+
+        // Serialize notifications per channel so rapid updates for the same player never overlap or reorder on a
+        // channel, while each channel runs independently so one stalled channel never delays healthy channels.
+        int seenCount = 0;
         foreach ((int channelId, ChannelClient client) in channels) {
-            try {
-                AsyncUnaryCall<PlayerUpdateResponse> call = client.UpdatePlayerAsync(request, deadline: deadline);
-                call.ResponseAsync.ContinueWith(task => {
-                    if (task.Exception?.InnerException is RpcException ex) {
-                        logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
-                            ex.StatusCode, channelId, info.CharacterId, type);
-                    } else if (task.IsFaulted && task.Exception != null) {
-                        logger.Warning(task.Exception.InnerException,
-                            "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
-                            channelId, info.CharacterId, type);
-                    }
-                    call.Dispose();
-                }, TaskScheduler.Default);
-            } catch (RpcException ex) {
-                logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
-                    ex.StatusCode, channelId, info.CharacterId, type);
-            } catch (Exception ex) {
-                logger.Warning(ex, "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
-                    channelId, info.CharacterId, type);
+            seenCount++;
+            ChannelNotifier notifier = notifiers.GetOrAdd(channelId, id => new ChannelNotifier(id, logger, tokenSource.Token));
+            notifier.Enqueue(client, request, type);
+        }
+
+        if (notifiers.Count > seenCount) {
+            foreach (int channelId in notifiers.Keys) {
+                if (!channels.ValidChannel(channelId) && notifiers.TryRemove(channelId, out ChannelNotifier? stale)) {
+                    stale.Complete();
+                }
             }
         }
 
         return true;
+    }
+
+    private sealed class ChannelNotifier {
+        private readonly record struct NotifyItem(ChannelClient? Client, PlayerUpdateRequest? Request, UpdateField Type, TaskCompletionSource? Barrier);
+
+        private readonly int channelId;
+        private readonly ILogger logger;
+        private readonly CancellationToken ct;
+        private readonly System.Threading.Channels.Channel<NotifyItem> queue =
+            System.Threading.Channels.Channel.CreateUnbounded<NotifyItem>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly Task worker;
+
+        public ChannelNotifier(int channelId, ILogger logger, CancellationToken ct) {
+            this.channelId = channelId;
+            this.logger = logger;
+            this.ct = ct;
+            worker = Task.Run(DrainAsync);
+        }
+
+        public void Enqueue(ChannelClient client, PlayerUpdateRequest request, UpdateField type) {
+            queue.Writer.TryWrite(new NotifyItem(client, request, type, null));
+        }
+
+        public bool Flush(TimeSpan timeout) {
+            if (ct.IsCancellationRequested) {
+                return true;
+            }
+            var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!queue.Writer.TryWrite(new NotifyItem(null, null, UpdateField.None, barrier))) {
+                return true;
+            }
+            return barrier.Task.Wait(timeout);
+        }
+
+        public void Complete() => queue.Writer.TryComplete();
+
+        public void Wait(TimeSpan timeout) {
+            try {
+                worker.Wait(timeout);
+            } catch (AggregateException) { /* ignored */ }
+        }
+
+        private async Task DrainAsync() {
+            try {
+                await foreach (NotifyItem item in queue.Reader.ReadAllAsync(ct).ConfigureAwait(false)) {
+                    if (item.Barrier != null) {
+                        item.Barrier.TrySetResult();
+                        continue;
+                    }
+                    if (item.Client == null || item.Request == null) {
+                        continue;
+                    }
+                    try {
+                        using AsyncUnaryCall<PlayerUpdateResponse> call = item.Client.UpdatePlayerAsync(
+                            item.Request, deadline: DateTime.UtcNow + ChannelNotifyDeadline, cancellationToken: ct);
+                        await call.ResponseAsync.ConfigureAwait(false);
+                    } catch (RpcException ex) {
+                        logger.Warning("[{Error}] Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                            ex.StatusCode, channelId, item.Request.CharacterId, item.Type);
+                    } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                        break;
+                    } catch (Exception ex) {
+                        logger.Warning(ex, "Failed to notify channel {Channel} with events: {CharacterId}|{Type}",
+                            channelId, item.Request.CharacterId, item.Type);
+                    }
+                }
+            } catch (OperationCanceledException) {
+                // Expected during shutdown.
+            } finally {
+                while (queue.Reader.TryRead(out NotifyItem remaining)) {
+                    remaining.Barrier?.TrySetCanceled();
+                }
+            }
+        }
     }
 
     private record Notification(PlayerInfo Info) {

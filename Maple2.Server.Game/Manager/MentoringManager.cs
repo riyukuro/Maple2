@@ -140,7 +140,7 @@ public class MentoringManager : IDisposable {
             }
         }
 
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             MentorRole = (int) role,
@@ -233,7 +233,7 @@ public class MentoringManager : IDisposable {
             return;
         }
         session.Player.Value.Character.MentorRole = candidate;
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             MentorRole = (int) candidate,

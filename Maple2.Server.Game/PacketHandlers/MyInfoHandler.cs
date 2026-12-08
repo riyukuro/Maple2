@@ -48,7 +48,7 @@ public class MyInfoHandler : FieldPacketHandler {
         session.Player.Value.Character.Motto = motto;
         session.Field?.Broadcast(MyInfoPacket.UpdateMotto(session.Player));
 
-        session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
             AccountId = session.AccountId,
             CharacterId = session.CharacterId,
             Motto = motto,
