@@ -158,6 +158,13 @@ public class AiState {
             if (currentTree == DecisionTreeType.Battle) {
                 ClearStack();
                 LogBattle("end", actor.BattleState.LostReason, AiMetadata.BattleEndAni);
+                // The battle tree's target node has no say once the battle is over: the npc looks for its next target
+                // in its own sight, as before its first battle. It used to keep the node's window, so a monster that
+                // lost its target looked only that far for a new one (KR AI_Default.xml, every AI_DefaultNew monster:
+                // near 10 to 1200, sight up to 6000), and a wave monster of 52000120 (01_henesysdefense) whose
+                // allied archers stood 3400 away stood idle by the gate and held the wave's monster_dead for good.
+                // The client has no AI code; chosen here.
+                actor.BattleState.TargetNode = null;
 
                 if (battleEnd is not null && !AiMetadata.BattleEndOnlyDead) {
                     currentTree = DecisionTreeType.BattleEnd;

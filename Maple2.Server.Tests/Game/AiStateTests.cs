@@ -652,6 +652,29 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // KR AI_Default.xml (every AI_DefaultNew monster): a near node, 10 to 1200, in the battle tree; the npcs have a
+    // sight of up to 6000. Once the battle ends the node's window is gone: the npc's next search is its own sight, so
+    // a player 2000 away (in sight 3000, out of the window 10 to 300) is taken.
+    [Test]
+    public void Target_BattleEnd_SearchesTheSightNotTheNodeWindow() {
+        Spawn([Target(NodeTargetType.Near, 10, 300)], position: Vector3.Zero);
+        Run();
+        Assert.That(npc.BattleState.TargetNode, Is.Not.Null);
+
+        test.Session.Player.Position = new Vector3(5000, 0, 0);
+        SetTick(Field.FieldTick + 1000);
+        npc.BattleState.Update(Field.FieldTick);
+        Assert.That(npc.BattleState.Target, Is.Null, "out of sight");
+        Run();
+        Assert.That(npc.BattleState.InBattle, Is.False);
+
+        FieldPlayer far = AddPlayer(2, 2000);
+        SetTick(Field.FieldTick + 1000);
+        npc.BattleState.Update(Field.FieldTick);
+        Assert.That(npc.BattleState.Target, Is.SameAs(far));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // KR: 55 hasAdditional target nodes; their comments say the boss targets the player its effect marked, and goes on
     // to its next target node when no one is marked. The marked player is the target though others stand nearer;
     // with no one marked the npc keeps its target.
