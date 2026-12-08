@@ -162,14 +162,18 @@ public sealed class WeddingCeremony {
         }
     }
 
-    // WeddingBroken: once per ceremony, and never after the vow. Returns false when nothing changed.
-    public bool TryBreak() {
+    // WeddingBroken: once per ceremony, and never after the vow. Returns false when nothing changed. The questions
+    // still open are dropped with it and returned, so the boxes they opened on the clients can be closed.
+    public bool TryBreak(out WeddingAgreeType[] cancelled) {
         lock (asked) {
             if (complete || broken) {
+                cancelled = [];
                 return false;
             }
 
             broken = true;
+            cancelled = asked.Keys.ToArray();
+            asked.Clear();
             return true;
         }
     }

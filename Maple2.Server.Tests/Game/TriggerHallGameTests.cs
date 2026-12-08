@@ -268,6 +268,30 @@ public class TriggerHallGameTests : TriggerTestBase {
         Assert.That(ceremony.Broken, Is.True);
     }
 
+    // wedding_broken while the start-of-ceremony question is open (the hall scripts' timer runs out between the
+    // question and the answers, with no cancel of their own): the client's box is closed (Wedding 0x1f with the
+    // question's type), the question is dropped so a late answer finds nothing asked, and a room with no open
+    // question sends nothing. The reservation row need not exist for this.
+    [Test]
+    public void WeddingBroken_ClosesTheOpenQuestion() {
+        StartHall();
+        WeddingCeremony ceremony = Field.Wedding = new WeddingCeremony(7001, CharacterId, PartnerId, CharacterId);
+        Action("""<action name="wedding_mutual_agree" agree_type="startActing" />""");
+        Assert.That(ceremony.Answer(CharacterId, WeddingAgreeType.StartActing, true), Is.True);
+        test.TakeSent();
+
+        Action("""<action name="wedding_broken" />""");
+        Assert.That(Sent(SendOp.Wedding).Select(reader => (reader.ReadByte(), reader.ReadByte())),
+            Is.EqualTo(new[] { ((byte) 31, (byte) WeddingAgreeType.StartActing) }));
+        Assert.That(ceremony.Answer(CharacterId, WeddingAgreeType.StartActing, true), Is.False);
+        Assert.That(ceremony.AgreeResult(WeddingAgreeType.StartActing, false), Is.False);
+
+        // Nothing was asked in a second room: nothing to close.
+        Field.Wedding = new WeddingCeremony(7002, CharacterId, PartnerId, CharacterId);
+        Action("""<action name="wedding_broken" />""");
+        Assert.That(Sent(SendOp.Wedding).Where(reader => reader.ReadByte() == 31), Is.Empty);
+    }
+
     // A player outside the room whose hall left the stored list (broken, cancelled, expired) drops the ticket on the
     // next ticket check; the ticket of a hall that is still listed stays.
     [Test]

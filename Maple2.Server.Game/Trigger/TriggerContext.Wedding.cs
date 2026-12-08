@@ -23,11 +23,21 @@ public partial class TriggerContext {
     // ceremony; never after the vow; a room without a ceremony does nothing.
     public void WeddingBroken() {
         WeddingCeremony? ceremony = Field.Wedding;
-        if (ceremony == null || !ceremony.TryBreak()) {
+        if (ceremony == null || !ceremony.TryBreak(out WeddingAgreeType[] cancelled)) {
             return;
         }
         logger.Information("[WeddingBroken] marriage:{MarriageId}, couple:{Partner1},{Partner2}, map:{MapId}, room:{RoomId}",
             ceremony.MarriageId, ceremony.Couple[0], ceremony.Couple[1], Field.MapId, Field.RoomId);
+
+        // A question still open (the start-of-ceremony box) is closed on the couple's clients (Wedding 0x1f), as the
+        // scripts' own WeddingMutualCancel does; an answer sent after it finds nothing asked.
+        foreach (WeddingAgreeType agreeType in cancelled) {
+            foreach (long characterId in ceremony.Couple.Distinct()) {
+                if (Field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
+                    player.Session.Send(WeddingPacket.MutualCancel(agreeType));
+                }
+            }
+        }
 
         // The hall is over: the couple's and the guests' tickets for it go from the clients in the room (Wedding 25),
         // whether or not the reservation row is still stored. Guests outside the room drop theirs on their next ticket
