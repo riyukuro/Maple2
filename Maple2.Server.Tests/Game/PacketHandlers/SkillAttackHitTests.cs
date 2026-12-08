@@ -222,6 +222,23 @@ public class SkillAttackHitTests : TriggerTestBase {
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
     }
 
+    // A player's attack point goes to the other players as SkillDamage 0 with the from-server flag off: the original
+    // server sends 0 for another player's cast (1 for an npc's), and with 1 the client builds the hit's magic models
+    // even with no cast of that uid and starts them on the server clock (CSceneStateGame::FUN_14171c1d0).
+    [Test]
+    public void APlayersAttackPoint_GoesToOthersNotFromTheServer() {
+        Cast(Attack());
+        TestGameSession watcher = SecondPlayer();
+        watcher.TakeSent();
+
+        Point(npc.ObjectId);
+
+        List<byte[]> sent = watcher.TakeSent().FindAll(packet => TestGameSession.Op(packet) == SendOp.SkillDamage && packet[2] == 0);
+        Assert.That(sent, Has.Count.EqualTo(1));
+        Assert.That(System.BitConverter.ToInt32(sent[0], 11), Is.EqualTo(test.Session.Player.ObjectId));
+        Assert.That(sent[0][41], Is.Zero, "from server");
+    }
+
     // Skill 2: the cast's next motion point, which the skill has, is taken; one past its motions is refused with the
     // use-failed packet.
     [TestCase((byte) 1, (byte) 1, false)]

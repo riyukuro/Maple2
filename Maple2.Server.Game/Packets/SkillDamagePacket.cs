@@ -21,7 +21,11 @@ public static class SkillDamagePacket {
         Unknown8 = 8,
     }
 
-    public static ByteWriter Target(SkillRecord record, ICollection<TargetRecord> targets) {
+    // fromServer: false for a player's cast, whose cast its SkillUse already made on the other clients (the original
+    // server sends 0 there, 1 for an npc's or the server's). With 1 the client (CSceneStateGame::FUN_14171c1d0,
+    // scenestategame.cpp) builds the targets' magic models even with no cast of that uid and starts them on the
+    // server clock.
+    public static ByteWriter Target(SkillRecord record, ICollection<TargetRecord> targets, bool fromServer = true) {
         var pWriter = Packet.Of(SendOp.SkillDamage);
         pWriter.Write<Command>(Command.Target);
         pWriter.WriteLong(record.CastUid);
@@ -32,7 +36,7 @@ public static class SkillDamagePacket {
         pWriter.WriteByte(record.AttackPoint);
         pWriter.Write<Vector3S>(record.Position); // Impact
         pWriter.Write<Vector3>(record.Direction); // Impact
-        pWriter.WriteBool(true); // SkillId:10600211 only
+        pWriter.WriteBool(fromServer);
 
         pWriter.WriteByte((byte) targets.Count);
         foreach (TargetRecord target in targets) {

@@ -286,7 +286,7 @@ public class SkillHandler : FieldPacketHandler {
                 }
             }
 
-            session.Field?.Broadcast(SkillDamagePacket.Target(record, targets), session);
+            session.Field?.Broadcast(SkillDamagePacket.Target(record, targets, fromServer: false), session);
 
             // Unsure if this is correct.
             session.Buffs.TriggerEvent(session.Player, session.Player, session.Player, EventConditionType.OnSkillCastEnd, skillId: record.SkillId);
