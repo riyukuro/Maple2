@@ -3286,6 +3286,16 @@ public class TriggerRoomRowTests : TriggerTestBase {
         }
         Assert.That(Sent(SendOp.ExpUp), Is.Empty);
 
+        // A player who left the field since the box was read gets nothing.
+        var other = new TestGameSession();
+        other.Start();
+        FieldManager originalField = test.Session.Field!;
+        test.Session.Field = other.Session.Field;
+        Action("""<action name="give_exp" box_id="1" rate="2" />""");
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.Zero);
+        Assert.That(Sent(SendOp.ExpUp), Is.Empty);
+        test.Session.Field = originalField;
+
         Action("""<action name="give_exp" box_id="1" rate="2" />""");
         Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(1000));
         Assert.That(Sent(SendOp.ExpUp), Has.Count.EqualTo(1));
