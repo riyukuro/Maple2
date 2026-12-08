@@ -178,6 +178,69 @@ public static class CashTestCatalog {
         return items(RandomSaleProduct.ItemId) is { } metadata ? new PremiumMarketItem(RandomSaleProduct, metadata) : null;
     }
 
+    // ---- Meret Market interior-package preview test row (Target.CashTestCatalog, off by default) ----
+
+    public const int InteriorPreviewProductId = 90000008;
+    public const int InteriorPreviewItemId = 59300001;
+
+    // Standard premium (type 1) UGCMapPackage item (59300001) on the Lifestyle tab (40600) so ASMeratMarketProduct
+    // sets showPreview=true (asitemslot.cpp:2027) and UIMeratMarketDialog::OnClickPreview opens
+    // UIInteriorPreviewDialog (uimeratmarketdialog.cpp:4035-4039). Only exposed when Target.CashTestCatalog is true.
+    public static MeretMarketItemMetadata InteriorPreviewProduct { get; } = new(
+        Id: InteriorPreviewProductId,
+        ParentId: 0,
+        TabId: (int) MeretMarketCategory.Lifestyle,
+        Banner: string.Empty,
+        BannerTag: MeretMarketBannerTag.None,
+        ItemId: InteriorPreviewItemId,
+        Rarity: 1,
+        Quantity: 1,
+        BonusQuantity: 0,
+        DurationInDays: 0,
+        SaleTag: MeretMarketItemSaleTag.None,
+        CurrencyType: MeretMarketCurrencyType.Meret,
+        Price: 1000,
+        SalePrice: 1000,
+        SaleStartTime: Open,
+        SaleEndTime: Forever,
+        JobRequirement: (JobFilterFlag) ~0,
+        RestockUnavailable: false,
+        RequireMinLevel: 0,
+        RequireMaxLevel: 0,
+        RequireAchievementId: 0,
+        RequireAchievementRank: 0,
+        PcCafe: false,
+        Giftable: false,
+        ShowSaleTime: false,
+        PromoName: string.Empty,
+        PromoStartTime: 0,
+        PromoEndTime: 0,
+        ProductType: 1);
+
+    // The test UGCMapPackage product as a PremiumMarketItem, or null when the test catalog is off or the item is missing.
+    public static PremiumMarketItem? InteriorPreviewItem(Func<int, ItemMetadata?> items) {
+        if (!Target.CashTestCatalog) {
+            return null;
+        }
+        return items(InteriorPreviewProduct.ItemId) is { } metadata ? new PremiumMarketItem(InteriorPreviewProduct, metadata) : null;
+    }
+
+    // All test Meret Market products currently enabled by Target.CashTestCatalog.
+    public static IEnumerable<PremiumMarketItem> MeretMarketItems(Func<int, ItemMetadata?> items) {
+        if (RandomSaleItem(items) is { } randomItem) {
+            yield return randomItem;
+        }
+        if (InteriorPreviewItem(items) is { } interiorItem) {
+            yield return interiorItem;
+        }
+    }
+
+    public static PremiumMarketItem? FindMeretMarketItem(int id, Func<int, ItemMetadata?> items) => id switch {
+        RandomSaleProductId => RandomSaleItem(items),
+        InteriorPreviewProductId => InteriorPreviewItem(items),
+        _ => null,
+    };
+
     // Matches CDBPremiumProduct::IsRandomSaleExpired (meratmarketbasketinfo.cpp:830-837) and IsNotRecentDayChange
     // (timeutil.cpp:344-359): expired when no pick id or sale day is set, or when now is past saleDay and either more
     // than 24 hours later or on a different local calendar day.

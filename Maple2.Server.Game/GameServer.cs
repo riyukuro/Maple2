@@ -345,10 +345,11 @@ public class GameServer : Server<GameSession> {
         List<PremiumMarketItem> list = tabIds.Length == 0
             ? premiumMarketCache.Values.ToList()
             : premiumMarketCache.Values.Where(item => tabIds.Contains(item.TabId)).ToList();
-        if (CashTestCatalog.RandomSaleItem(items) is { } randomItem
-            && (tabIds.Length == 0 || tabIds.Contains(randomItem.TabId))
-            && !premiumMarketCache.ContainsKey(randomItem.Id)) {
-            list.Add(randomItem);
+        foreach (PremiumMarketItem testItem in CashTestCatalog.MeretMarketItems(items)) {
+            if ((tabIds.Length == 0 || tabIds.Contains(testItem.TabId))
+                && !premiumMarketCache.ContainsKey(testItem.Id)) {
+                list.Add(testItem);
+            }
         }
         return list;
     }
@@ -361,7 +362,7 @@ public class GameServer : Server<GameSession> {
             if (premiumMarketCache.TryGetValue(id, out PremiumMarketItem? found)) {
                 return found;
             }
-            return id == CashTestCatalog.RandomSaleProductId ? CashTestCatalog.RandomSaleItem(items) : null;
+            return CashTestCatalog.FindMeretMarketItem(id, items);
         }
 
         return premiumMarketCache.TryGetValue(id, out PremiumMarketItem? item) ? item.AdditionalQuantities.FirstOrDefault(subItem => subItem.Id == subId) : null;
