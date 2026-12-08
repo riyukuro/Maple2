@@ -26,6 +26,8 @@ public class CashHandler : FieldPacketHandler {
 
     // 0x1e slots per cash inventory page (CashInventoryBag::vfunc_10, cashinventorybag.cpp:217; uicashshopdialog.cpp:815).
     public const int InventoryPageSize = 30;
+    // 7-day refund window (s_cashshop_refund: items kept in cash storage can be refunded within 7 days of purchase).
+    public const long RefundWindowSeconds = 7L * 24 * 60 * 60;
 
     internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
 
@@ -55,8 +57,11 @@ public class CashHandler : FieldPacketHandler {
     private const int GeneralErrorNoEmptySlot = 0x69;     // 0xa6f no_empty_slot
     private const int GeneralErrorNotPurchaseDate = 0x6a; // 0xa71 not_purchase_date
     private const int GeneralErrorNullProduct = 0x6d;     // 0xa74 null_cash_product_data
-    // Mode 4 (refund) and mode 7 (pickup): no such product in the cash inventory (:834, :931).
+    // Mode 4 (refund) and mode 7 (pickup) result codes (cashinventorybag.cpp:826, :929).
+    private const int RefundDisableRefund = 2;            // 0xa93 refund_disable_refund
+    private const int RefundOverDate = 4;                 // 0xa94 refund_over_date
     private const int RefundNoInventory = 7;              // 0xa95 refund_no_inventory
+    private const int RefundGift = 8;                     // 0xa96 refund_gift
     private const int PickupNoInventory = 2;              // 0xa8f inventory_pickup_no_inventory
 
     // A refusal: a mode 8 general error when General, else the code of the buy (2) or gift (3) answer.
@@ -106,7 +111,7 @@ public class CashHandler : FieldPacketHandler {
                 HandleGift(session, packet.ReadInt(), packet.ReadInt(), packet.ReadUnicodeString(), packet.ReadUnicodeString());
                 return;
             case Command.Refund when Target.CashTestCatalog:
-                session.Send(CashPacket.RefundError(RefundNoInventory));
+                HandleRefund(session, packet.ReadInt(), packet.ReadInt(), packet.ReadInt());
                 return;
             case Command.Pickup when Target.CashTestCatalog:
                 session.Send(CashPacket.PickupError(PickupNoInventory));
@@ -205,6 +210,89 @@ public class CashHandler : FieldPacketHandler {
         session.Send(CashPacket.Balance(ClampedMeret(session)));
         SetCurrentPage(session, 1);
         SendInventoryPage(session, 1);
+    }
+
+    private static int ValidateRefund(CashInventoryItem row, int count, long now) {
+        if (!string.IsNullOrEmpty(row.SenderName)) {
+            return RefundGift;
+        }
+        if (!row.Refundable) {
+            return RefundDisableRefund;
+        }
+        if (now - row.PurchaseTime > RefundWindowSeconds) {
+            return RefundOverDate;
+        }
+        if (count > row.Quantity) {
+            return ErrorUnknown;
+        }
+        return 0;
+    }
+
+    private void HandleRefund(GameSession session, int serial, int subId, int count) {
+        if (count < 1) {
+            session.Send(CashPacket.RefundError(ErrorUnknown));
+            return;
+        }
+
+        CashInventoryItem? preview;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            preview = db.GetCashInventoryItem(session.AccountId, serial, subId);
+        }
+        if (preview == null) {
+            session.Send(CashPacket.RefundError(RefundNoInventory));
+            return;
+        }
+
+        long now = UtcNow().ToUnixTimeSeconds();
+        int previewError = ValidateRefund(preview, count, now);
+        if (previewError != 0) {
+            session.Send(CashPacket.RefundError(previewError));
+            return;
+        }
+
+        // The merets go into the wallet only inside TrySavePurchase after the row is consumed under the account lock,
+        // so no timed save or racing spend can observe an unconfirmed refund while the row is still present.
+        (long Meso, long Meret, long GameMeret) added = default;
+        CashInventoryItem? consumed = null;
+        int refusalCode = ErrorUnknown;
+        bool rowRefused = false;
+        bool stored = session.TrySavePurchase(db => {
+            if (!db.TryConsumeCashInventoryItem(session.AccountId, serial, subId, count,
+                    row => ValidateRefund(row, count, now), out consumed, out int err)) {
+                if (err != 0) {
+                    rowRefused = true;
+                    refusalCode = err switch {
+                        -1 => RefundNoInventory,
+                        -2 => ErrorUnknown,
+                        _ => err,
+                    };
+                }
+                return false;
+            }
+            long refundAmount = checked(consumed!.UnitPrice * count);
+            added = session.Currency.AddUnsent(0, refundAmount, 0);
+            return db.SaveCurrency(session.Player);
+        }, refused: () => rowRefused, undo: () => {
+            if (added != default) {
+                session.Currency.TakeBackAdded(added);
+            }
+        }, out _);
+
+        if (!stored || consumed == null) {
+            if (!rowRefused) {
+                Logger.Error("Cash refund of Serial={Serial} SubId={SubId} not stored AccountId={AccountId}", serial, subId, session.AccountId);
+            }
+            session.Send(CashPacket.RefundError(rowRefused ? refusalCode : ErrorUnknown));
+            return;
+        }
+
+        if (CashTestCatalog.Find(consumed.ProductId) is { } product) {
+            CashTestCatalog.Release(product, count);
+        }
+        session.Currency.NotifyAdded(added);
+        session.Send(CashPacket.RefundResult(serial, subId, count));
+        session.Send(CashPacket.Balance(ClampedMeret(session)));
+        SendInventoryPage(session, GetCurrentPage(session));
     }
 
     private void HandleGift(GameSession session, int productId, int quantity, string receiverName, string message) {

@@ -25,6 +25,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 [NonParallelizable]
 public class CashInventoryTests {
     private const byte ModeBuy = 2;
+    private const byte ModeRefund = 4;
     private const byte ModeInventory = 5;
 
     private TestGameSession test = null!;
@@ -73,6 +74,17 @@ public class CashInventoryTests {
     });
 
     private void RequestInventory(GameSession target, int page) => Send(target, ModeInventory, writer => writer.WriteInt(page));
+
+    private void Refund(GameSession target, int serial, int subId, int count = 1) => Send(target, ModeRefund, writer => {
+        writer.WriteInt(serial);
+        writer.WriteInt(subId);
+        writer.WriteInt(count);
+    });
+
+    private long StoredMeret() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Account.AsNoTracking().Single(row => row.Id == test.AccountId).Currency.Meret;
+    }
 
     private static List<byte[]> CashPackets(TestGameSession t) =>
         t.TakeSent().Where(packet => BitConverter.ToUInt16(packet, 0) == (ushort) SendOp.Cash).ToList();
@@ -267,6 +279,157 @@ public class CashInventoryTests {
 
         Assert.That(recorder.Commands, Has.Count.GreaterThanOrEqualTo(2));
         Assert.That(recorder.Commands[0], Does.Contain("FOR UPDATE").And.Contain("`cash-inventory`"));
+    }
+
+    [Test]
+    public void Refund_ReturnsMeretsRemovesRowAndReleasesStock() {
+        CashProduct limited = CashTestCatalog.Find(90000002)!;
+        Buy(limited.Id);
+        List<byte[]> buySent = CashPackets(test);
+        Assert.That(buySent, Has.Count.EqualTo(3));
+        WireInventoryRow row = ReadInventoryPacket(buySent[2]).Rows.Single();
+        Assert.That(CashTestCatalog.Remaining(limited), Is.EqualTo(2));
+
+        Refund(session, row.Serial, row.SubId, 1);
+
+        List<byte[]> sent = CashPackets(test);
+        Assert.That(sent, Has.Count.EqualTo(3));
+        var r = new ByteReader(sent[0], 0);
+        r.ReadShort();
+        Assert.Multiple(() => {
+            Assert.That(r.ReadByte(), Is.EqualTo(ModeRefund));
+            Assert.That(r.ReadInt(), Is.EqualTo(1));
+            Assert.That(r.ReadInt(), Is.EqualTo(row.Serial));
+            Assert.That(r.ReadInt(), Is.EqualTo(row.SubId));
+            Assert.That(r.ReadInt(), Is.EqualTo(1));
+            Assert.That(r.Available, Is.Zero);
+            Assert.That(sent[1], Is.EqualTo(CashPacket.Balance(500_000).ToArray()));
+            (_, int page, List<WireInventoryRow> afterRefund) = ReadInventoryPacket(sent[2]);
+            Assert.That(page, Is.EqualTo(1));
+            Assert.That(afterRefund, Is.Empty);
+            Assert.That(session.Currency.Meret, Is.EqualTo(500_000));
+            Assert.That(StoredMeret(), Is.EqualTo(500_000));
+            Assert.That(CashTestCatalog.Remaining(limited), Is.EqualTo(3));
+        });
+
+        Refund(session, row.Serial, row.SubId, 1);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
+    }
+
+    [Test]
+    public void Refund_NonRefundableRefusedWithCode2() {
+        CashProduct nonRefundable = CashTestCatalog.Find(90000004)!;
+        Buy(nonRefundable.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        Refund(session, row.Serial, row.SubId, 1);
+
+        Assert.Multiple(() => {
+            Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(2).ToArray()) }));
+            Assert.That(session.Currency.Meret, Is.EqualTo(500_000 - nonRefundable.SalePrice));
+        });
+    }
+
+    [Test]
+    public void Refund_ExpiredPast7DaysRefusedWithCode4_ExactBoundaryAllowed() {
+        DateTimeOffset now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+        handler.UtcNow = () => now;
+
+        Buy(1);
+        WireInventoryRow row1 = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+        Buy(1);
+        WireInventoryRow row2 = ReadInventoryPacket(CashPackets(test)[2]).Rows.First();
+
+        handler.UtcNow = () => now.AddSeconds(CashHandler.RefundWindowSeconds);
+        Refund(session, row1.Serial, row1.SubId, 1);
+        Assert.That(CashPackets(test), Has.Count.EqualTo(3));
+
+        handler.UtcNow = () => now.AddSeconds(CashHandler.RefundWindowSeconds + 1);
+        Refund(session, row2.Serial, row2.SubId, 1);
+        Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(4).ToArray()) }));
+    }
+
+    [Test]
+    public void Refund_PartialQuantityDecrementsRowAndRefundsSalePrice() {
+        CashProduct discounted = CashTestCatalog.Find(90000001)!;
+        Buy(discounted.Id, 3);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        Refund(session, row.Serial, row.SubId, 1);
+
+        List<byte[]> sent = CashPackets(test);
+        Assert.That(sent, Has.Count.EqualTo(3));
+        WireInventoryRow remaining = ReadInventoryPacket(sent[2]).Rows.Single();
+        Assert.Multiple(() => {
+            Assert.That(remaining.Quantity, Is.EqualTo(2));
+            Assert.That(session.Currency.Meret, Is.EqualTo(500_000 - 2L * discounted.SalePrice));
+        });
+    }
+
+    [Test]
+    public void Refund_OtherAccountRowRefusedWithCode7() {
+        Buy(1);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        other.TakeSent();
+
+        Refund(other.Session, row.Serial, row.SubId, 1);
+
+        Assert.That(CashPackets(other).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
+    }
+
+    [Test]
+    public void Refund_StoreFailureUndoesMeretBeforeLockReleaseAndKeepsRow() {
+        CashProduct limited = CashTestCatalog.Find(90000002)!;
+        Buy(limited.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+        long meretAfterBuy = session.Currency.Meret;
+
+        long meretAtRelease = -1;
+        test.World.OnRelease = () => meretAtRelease = session.Currency.Meret;
+        test.FailSave = _ => true;
+
+        Refund(session, row.Serial, row.SubId, 1);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(meretAtRelease, Is.EqualTo(meretAfterBuy));
+            Assert.That(session.Currency.Meret, Is.EqualTo(meretAfterBuy));
+            Assert.That(CashPackets(test).Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(0).ToArray()) }));
+            Assert.That(CashTestCatalog.Remaining(limited), Is.EqualTo(2));
+        });
+
+        RequestInventory(session, 1);
+        Assert.That(ReadInventoryPacket(CashPackets(test).Single()).Rows, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Refund_DoesNotCreditMeretsBeforeAccountLockOrEmitMeretPacketOnLostRace() {
+        CashProduct product = CashTestCatalog.Find(2)!;
+        Buy(product.Id);
+        WireInventoryRow row = ReadInventoryPacket(CashPackets(test)[2]).Rows.Single();
+        long meretAfterBuy = session.Currency.Meret;
+        long meretAtAcquire = -1;
+        test.World.OnAcquire = () => {
+            meretAtAcquire = session.Currency.Meret;
+            using GameStorage.Request db = test.Storage.Context();
+            db.TryConsumeCashInventoryItem(test.AccountId, row.Serial, row.SubId, 1, null, out _, out _);
+        };
+
+        Refund(session, row.Serial, row.SubId, 1);
+        test.World.OnAcquire = null;
+
+        List<byte[]> allSent = test.TakeSent();
+        List<byte[]> cashSent = allSent.Where(packet => TestGameSession.Op(packet) == SendOp.Cash).ToList();
+        Assert.Multiple(() => {
+            Assert.That(meretAtAcquire, Is.EqualTo(meretAfterBuy));
+            Assert.That(allSent.Where(packet => TestGameSession.Op(packet) == SendOp.Meret), Is.Empty);
+            Assert.That(cashSent.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CashPacket.RefundError(7).ToArray()) }));
+            Assert.That(session.Currency.Meret, Is.EqualTo(meretAfterBuy));
+            Assert.That(StoredMeret(), Is.EqualTo(meretAfterBuy));
+        });
     }
 
     private sealed class SqlRecorder : DbCommandInterceptor {

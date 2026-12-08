@@ -132,7 +132,19 @@ public static class CashPacket {
         return pWriter;
     }
 
-    // A refund's refusal: the code only (the client reads three more ints after code 1, which is not sent here).
+    // A refund's success (CCashMarketMan::FUN_140b084f0, cashinventorybag.cpp:814): code 1, serial, sub id, count.
+    public static ByteWriter RefundResult(int serial, int subId, int count) {
+        var pWriter = Packet.Of(SendOp.Cash);
+        pWriter.Write<Command>(Command.RefundResult);
+        pWriter.WriteInt(1);
+        pWriter.WriteInt(serial);
+        pWriter.WriteInt(subId);
+        pWriter.WriteInt(count);
+
+        return pWriter;
+    }
+
+    // A refund's refusal: the code only (the client reads three more ints after code 1).
     public static ByteWriter RefundError(int code) {
         var pWriter = Packet.Of(SendOp.Cash);
         pWriter.Write<Command>(Command.RefundResult);
