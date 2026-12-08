@@ -48,6 +48,7 @@ public class ScriptEventPacketLayoutTests {
             Assert.That(Hex(SystemShopPacket.Arena()), Is.EqualTo(Op(SendOp.SystemShop) + "03" + "01"));
             Assert.That(Hex(SystemShopPacket.Mentee()), Is.EqualTo(Op(SendOp.SystemShop) + "06" + "01"));
             Assert.That(Hex(SystemShopPacket.Mentor()), Is.EqualTo(Op(SendOp.SystemShop) + "07" + "01"));
+            Assert.That(Hex(SystemShopPacket.StyleCrate()), Is.EqualTo(Op(SendOp.SystemShop) + "09" + "01"));
         });
     }
 

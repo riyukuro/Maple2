@@ -991,6 +991,180 @@ public class ShopHandlerTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    private void SystemShopKind(GameSession session, byte kind, bool open) {
+        var handler = new SystemShopHandler { ServerTableMetadata = test.ServerTableMetadata };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(kind);
+            writer.WriteBool(open);
+        }));
+    }
+
+    // Style Coin shop (kind 9, ToggleShopTab(9) in uigamemenudialog.cpp:2209 and uiitemlulluboxdialog.cpp:331):
+    // opens the StyleCrate (uiFrameType 3 -> UIShopDialogPSSB, uishopdialog.cpp:860-865, 3755) shop and answers
+    // SystemShop (9, true) (CSceneStateGame::OnSystemShop, scenestategame.cpp:7928).
+    [Test]
+    public void SystemShop_StyleCrateOpensStyleCrateShop() {
+        frameType = ShopFrameType.StyleCrate;
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: true);
+
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
+            (SendOp.Shop, (byte) 0), (SendOp.Shop, (byte) 1), (SendOp.Shop, (byte) 6), (SendOp.SystemShop, (byte) 9),
+        }));
+        Assert.That(BitConverter.ToInt32(sent[0], 3), Is.EqualTo(0));
+        Assert.That(BitConverter.ToInt32(sent[0], 7), Is.EqualTo(ShopId));
+        Assert.That((ShopFrameType) sent[0][33], Is.EqualTo(ShopFrameType.StyleCrate));
+        Assert.That(Convert.ToHexString(sent[2]), Is.EqualTo(Hex(ShopPacket.BuyBackItemCount(0))));
+        Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(SystemShopPacket.StyleCrate())));
+    }
+
+    // Shop 249 is the Style Coin shop title entry (stringshoptitle.xml); prefer it when multiple StyleCrate shops exist.
+    [Test]
+    public void SystemShop_StyleCratePrefersShop249() {
+        const int styleShopId = 249;
+        frameType = ShopFrameType.StyleCrate;
+        beforeStart = () => {
+            test.SetServerTable(new ShopTable(new Dictionary<int, ShopMetadata> {
+                [ShopId] = new(ShopId, 0, "shop", ShopFrameType.StyleCrate, false, false, false, false, false, false, false, 0, false, restockData),
+                [styleShopId] = new(styleShopId, 0, "shop", ShopFrameType.StyleCrate, false, false, false, true, false, false, false, 0, false, restockData),
+            }));
+            test.SetServerTable(new ShopItemTable(new Dictionary<int, Dictionary<int, ShopItemMetadata>> {
+                [ShopId] = new() { [ProductId] = Product(ProductId, price: 30, stock: 0) },
+                [styleShopId] = new() { [ProductId] = Product(ProductId, price: 10, stock: 0) with { ShopId = styleShopId } },
+            }));
+        };
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: true);
+
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
+            (SendOp.Shop, (byte) 0), (SendOp.Shop, (byte) 1), (SendOp.SystemShop, (byte) 9),
+        }));
+        Assert.That(BitConverter.ToInt32(sent[0], 7), Is.EqualTo(styleShopId));
+        Assert.That((ShopFrameType) sent[0][33], Is.EqualTo(ShopFrameType.StyleCrate));
+    }
+
+    // UIShopDialog::vfunc_67 (uishopdialog.cpp:712-713) sends SendSystemShop(9, 0) on close; clears the active shop.
+    [Test]
+    public void SystemShop_StyleCrateCloseClosesTheShop() {
+        frameType = ShopFrameType.StyleCrate;
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: true);
+        Assert.That(test.TakeSent(), Is.Not.Empty);
+
+        SystemShopKind(session, kind: 9, open: false);
+        Assert.That(test.TakeSent(), Is.Empty);
+        Buy(session, ProductId, 1);
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { NoNotice }));
+        Assert.That(session.Currency.Meso, Is.EqualTo(10000));
+    }
+
+    // When ShopTable carries no StyleCrate shop (as in KR data), opening kind 9 sends nothing.
+    [Test]
+    public void SystemShop_StyleCrateWithoutShopOpensNothing() {
+        frameType = ShopFrameType.Default;
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: true);
+
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // Closing kind 9 only clears a StyleCrate shop opened by kind 9, not another active shop.
+    [TestCase(ShopFrameType.Default)]
+    [TestCase(ShopFrameType.StyleCrate)]
+    public void SystemShop_StyleCrateCloseDoesNotClearOtherActiveShop(ShopFrameType activeFrame) {
+        frameType = activeFrame;
+        GameSession session = Login(); // loads ShopId as a non-kind-9 active shop
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: false);
+        Assert.That(test.TakeSent(), Is.Empty);
+
+        Buy(session, ProductId, 1);
+        Assert.That(session.Currency.Meso, Is.EqualTo(9970));
+    }
+
+    // Without shop 249, multiple StyleCrate shops resolve deterministically to the lowest shop id regardless of insertion order.
+    [Test]
+    public void SystemShop_StyleCratePicksLowestIdWhen249Missing() {
+        const int higherShopId = 500;
+        frameType = ShopFrameType.StyleCrate;
+        beforeStart = () => {
+            test.SetServerTable(new ShopTable(new Dictionary<int, ShopMetadata> {
+                [higherShopId] = new(higherShopId, 0, "shop", ShopFrameType.StyleCrate, false, false, false, false, false, false, false, 0, false, restockData),
+                [ShopId] = new(ShopId, 0, "shop", ShopFrameType.StyleCrate, false, false, false, false, false, false, false, 0, false, restockData),
+            }));
+            test.SetServerTable(new ShopItemTable(new Dictionary<int, Dictionary<int, ShopItemMetadata>> {
+                [higherShopId] = new() { [ProductId] = Product(ProductId, price: 30, stock: 0) with { ShopId = higherShopId } },
+                [ShopId] = new() { [ProductId] = Product(ProductId, price: 30, stock: 0) },
+            }));
+        };
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        SystemShopKind(session, kind: 9, open: true);
+
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
+            (SendOp.Shop, (byte) 0), (SendOp.Shop, (byte) 1), (SendOp.Shop, (byte) 6), (SendOp.SystemShop, (byte) 9),
+        }));
+        Assert.That(BitConverter.ToInt32(sent[0], 7), Is.EqualTo(ShopId));
+        Assert.That((ShopFrameType) sent[0][33], Is.EqualTo(ShopFrameType.StyleCrate));
+    }
+
+    // Repeated kind-9 lookups on the same ShopTable (with shop 249 absent) hit the per-table cache with zero heap
+    // allocation, and replacing ShopTable refreshes the cached lookup on the same singleton handler.
+    [Test]
+    public void SystemShop_StyleCrateLookupCachesPerShopTableWithoutAllocating() {
+        frameType = ShopFrameType.Default;
+        GameSession session = Login();
+        session.Shop.ClearActiveShop();
+        test.TakeSent();
+
+        var handler = new SystemShopHandler { ServerTableMetadata = test.ServerTableMetadata };
+        ShopTable initialTable = test.ServerTableMetadata.ShopTable;
+        // Populate the cache for the initial ShopTable (no StyleCrate shop) and warm up JIT.
+        Assert.That(handler.FindStyleCrateShop(initialTable), Is.Null);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        ShopMetadata? found = null;
+        for (int i = 0; i < 1000; i++) {
+            found = handler.FindStyleCrateShop(initialTable);
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(found, Is.Null);
+        Assert.That(allocated, Is.EqualTo(0));
+
+        // Swapping ShopTable on the same singleton handler invalidates the cache and opens the new StyleCrate shop.
+        test.SetServerTable(new ShopTable(new Dictionary<int, ShopMetadata> {
+            [ShopId] = new(ShopId, 0, "shop", ShopFrameType.StyleCrate, false, false, false, false, false, false, false, 0, false, restockData),
+        }));
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(9);
+            writer.WriteBool(true);
+        }));
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
+            (SendOp.Shop, (byte) 0), (SendOp.Shop, (byte) 1), (SendOp.Shop, (byte) 6), (SendOp.SystemShop, (byte) 9),
+        }));
+        Assert.That(BitConverter.ToInt32(sent[0], 7), Is.EqualTo(ShopId));
+    }
+
     // KMS2 Move: no swapped item (uid 0), the old slot, the item and its new slot.
     [Test]
     public void Inventory_MoveToAnEmptySlot() {

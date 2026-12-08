@@ -35,6 +35,7 @@ public sealed class ShopManager {
     private readonly Dictionary<int, BuyBackItem> buyBackItems;
     private Shop? activeShop;
     private int shopNpcId;
+    private byte systemShopKind;
     // The field npc whose talk opened the shop (null for a system shop). The client keeps such a shop only while
     // the talk is on (UIShopDialog::vfunc_72 closes it once MyPC::FUN_141527e60 is 0), and ends the talk once the
     // npc is gone or out of its talk range (UITalkManager::EndTalkIfNpcGone): only a forged client trades on.
@@ -85,7 +86,14 @@ public sealed class ShopManager {
     public void ClearActiveShop() {
         activeShop = null;
         shopNpcId = 0;
+        systemShopKind = 0;
         talkNpc = null;
+    }
+
+    public void ClearSystemShop(byte kind) {
+        if (activeShop != null && systemShopKind == kind) {
+            ClearActiveShop();
+        }
     }
 
     // Whether a shop is open: one opened by a talk is closed once its npc has left the player's field or the
@@ -125,7 +133,7 @@ public sealed class ShopManager {
     /// </summary>
     /// <param name="shopId">Shop ID</param>
     /// <param name="npcId">Npc ID. Optional parameter. This only is used for displaying the NPC's name on the shop window top bar.</param>
-    public void Load(int shopId, int npcId = 0, FieldNpc? fieldNpc = null) {
+    public void Load(int shopId, int npcId = 0, FieldNpc? fieldNpc = null, byte systemShopKind = 0) {
         if (!session.ServerTableMetadata.ShopTable.Entries.TryGetValue(shopId, out ShopMetadata? metadata)) {
             logger.Warning("Shop {Id} not found", shopId);
             return;
@@ -149,6 +157,7 @@ public sealed class ShopManager {
         }
 
         shopNpcId = npcId;
+        this.systemShopKind = systemShopKind;
 
         session.Send(ShopPacket.Open(activeShop, shopNpcId));
         session.Send(ShopPacket.LoadItems(activeShop.Items.Values));

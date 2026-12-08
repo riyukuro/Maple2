@@ -333,7 +333,7 @@ public class ClientSenderLayoutNZTests {
         ReadsAll(shop, w => w.WriteByte(10));
         ReadsAll(shop, w => w.WriteByte(13));
         var system = new SystemShopHandler { ServerTableMetadata = test.ServerTableMetadata };
-        foreach (byte mode in new byte[] { 3, 4, 6, 7 }) {
+        foreach (byte mode in new byte[] { 3, 4, 6, 7, 9 }) {
             byte sent = mode;
             ReadsAll(system, w => { w.WriteByte(sent); w.WriteByte(1); });
         }

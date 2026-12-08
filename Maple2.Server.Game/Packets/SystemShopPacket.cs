@@ -10,6 +10,7 @@ public static class SystemShopPacket {
         Fishing = 4,
         Mentee = 6,
         Mentor = 7,
+        StyleCrate = 9,
         Item = 10,
     }
 
@@ -40,6 +41,14 @@ public static class SystemShopPacket {
     public static ByteWriter Mentor() {
         var pWriter = Packet.Of(SendOp.SystemShop);
         pWriter.Write<Command>(Command.Mentor);
+        pWriter.WriteBool(true);
+
+        return pWriter;
+    }
+
+    public static ByteWriter StyleCrate() {
+        var pWriter = Packet.Of(SendOp.SystemShop);
+        pWriter.Write<Command>(Command.StyleCrate);
         pWriter.WriteBool(true);
 
         return pWriter;
