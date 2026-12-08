@@ -655,8 +655,13 @@ public class MeretMarketHandler : FieldPacketHandler {
         }
         error = PurchaseErrorUnknown;
 
+        if (entry.ProductType == 7) {
+            error = PurchaseErrorNotSale;
+            return null;
+        }
+
         RandomSalePick? randomPick = null;
-        if (entry.ProductType is 7 or 8) {
+        if (entry.ProductType == 8) {
             randomPick = CashTestCatalog.GetRandomSalePick(session.AccountId, entry.Id, now);
             if (randomPick == null) {
                 error = PurchaseErrorNotSaleExpired;
@@ -1336,15 +1341,15 @@ public class MeretMarketHandler : FieldPacketHandler {
         Logger.Debug("MeretMarket {Command}: random-sale notice for product {ProductId}, no reply", command, productId);
     }
 
-    // 114 (UIMeratMarketDialog::OnClickRandomSalePick, uimeratmarketdialog.cpp:3867-3895): a type 7 (random payback)
-    // or type 8 (random discount) product with no live pick today asks for one. Answered with 0x72
-    // (CMeratMarketMan::OnRandomCouponPick, meratmarketman.cpp:2581: id, sale id, rate, effect level, day), which
-    // opens UIRandomCoupon. Refused requests (unknown product, wrong type, off sale, or already picked today) send
-    // nothing and mutate no state.
+    // 114 (UIMeratMarketDialog::OnClickRandomSalePick, uimeratmarketdialog.cpp:3867-3895): a type 8 (random discount)
+    // product with no live pick today asks for one. Answered with 0x72 (CMeratMarketMan::OnRandomCouponPick,
+    // meratmarketman.cpp:2581: id, sale id, rate, effect level, day), which opens UIRandomCoupon. Type 7 (random
+    // payback) payback delivery is not implemented, so type 7 requests are refused cleanly without a pick. Refused
+    // requests (unknown product, unsupported/wrong type, off sale, or already picked today) send nothing and mutate no state.
     private void HandleRandomSaleCreate(GameSession session, IByteReader packet) {
         int productId = packet.ReadInt();
         byte type = packet.ReadByte();
-        if (type is not (7 or 8)) {
+        if (type != 8) {
             Logger.Debug("MeretMarket random-sale pick for product {ProductId} type {Type}: unsupported type, no reply", productId, type);
             return;
         }

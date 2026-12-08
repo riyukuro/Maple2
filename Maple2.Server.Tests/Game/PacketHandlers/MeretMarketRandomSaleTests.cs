@@ -294,22 +294,25 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
+    // Type 7 (random payback) payback delivery is not implemented: mode 114 sends nothing and creates no pick, and
+    // buying a type 7 product refuses with PurchaseErrorNotSale (0x6A) without taking merets or giving an item.
     [Test]
-    public void On_Mode114_Type7ProductAlsoReplies0x72() {
+    public void On_Type7Product_PickIsSilentAndBuyIsRefusedWithNoMeretsTaken() {
         const int paybackProductId = 90000099;
         SetMarket(CashTestCatalog.RandomSaleProduct with { Id = paybackProductId, ProductType = RandomPaybackType });
-        picker = _ => 0; // id 1, rate 10%, effectLevel 1
+        picker = _ => 0;
 
-        byte[] reply = RequestPick(paybackProductId, RandomPaybackType).Single();
-        var reader = new ByteReader(reply, 2);
+        Assert.That(RequestPick(paybackProductId, RandomPaybackType), Is.Empty);
+        Assert.That(CashTestCatalog.GetRandomSalePick(session.AccountId, paybackProductId, now), Is.Null);
+
+        // Even if a pick already exists in memory, a type 7 buy must still refuse cleanly before taking merets.
+        Assert.That(CashTestCatalog.TryCreateRandomSalePick(session.AccountId, paybackProductId, now, picker, out _), Is.True);
+        Assert.That(Buy(paybackProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorNotSale)));
         Assert.Multiple(() => {
-            Assert.That(reader.ReadByte(), Is.EqualTo(0x72));
-            Assert.That(reader.ReadInt(), Is.EqualTo(paybackProductId));
-            Assert.That(reader.ReadInt(), Is.EqualTo(1));
-            Assert.That(reader.ReadInt(), Is.EqualTo(10));
-            Assert.That(reader.ReadByte(), Is.EqualTo((byte) 1));
-            Assert.That(reader.ReadLong(), Is.EqualTo(new DateTimeOffset(now).ToUnixTimeSeconds()));
-            Assert.That(reader.Available, Is.Zero);
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(StoredMeret(), Is.EqualTo(storedAtStart));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(StoredItemRows(), Is.Zero);
         });
     }
 
