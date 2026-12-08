@@ -197,7 +197,7 @@ public class DungeonRoomLayoutTests {
             new Dictionary<long, DungeonUserResult> { [0x0102030405060708] = result })), Is.EqualTo(expected.ToArray()));
     }
 
-    // 0: i32 dungeon, u8, bool; 1: nothing.
+    // 0: i32 dungeon, u8, bool; 1: i32 0 (read by GMS2 client before ClearStage, ignored by KMS2).
     [Test]
     public void RoomStageDungeon() {
         var set = new ByteWriter();
@@ -206,6 +206,6 @@ public class DungeonRoomLayoutTests {
         set.WriteByte(2);
         set.WriteBool(true);
         Assert.That(Body(RoomStageDungeonPacket.Set(0x71, 2, true)), Is.EqualTo(set.ToArray()));
-        Assert.That(Body(RoomStageDungeonPacket.Clear()), Is.EqualTo(new byte[] { 1 }));
+        Assert.That(Body(RoomStageDungeonPacket.Clear()), Is.EqualTo(new byte[] { 1, 0, 0, 0, 0 }));
     }
 }

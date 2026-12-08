@@ -21,10 +21,12 @@ public static class RoomStageDungeonPacket {
         return pWriter;
     }
 
-    // OnRoomStageDungeon case 1 (networkservice.cpp:1092) reads nothing more: it calls ClearStage.
+    // OnRoomStageDungeon case 1 (networkservice.cpp:1092) calls ClearStage; the original server sends a trailing
+    // int32 (0) which the GMS2 client reads before clearing the stage and the KMS2 client ignores.
     public static ByteWriter Clear() {
         var pWriter = Packet.Of(SendOp.RoomStageDungeon);
         pWriter.WriteByte((byte) Command.Clear);
+        pWriter.WriteInt();
 
         return pWriter;
     }
