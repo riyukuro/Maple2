@@ -829,7 +829,9 @@ public class FieldNpc : Actor<Npc> {
         if (arriveAtEnd is not null) {
             MS2WayPoint end = arriveAtEnd;
             arriveAtEnd = null;
-            if (ArriveTask(end) is { } arrive) {
+            bool legFailed = patrolLegTask is MovementState.NpcMoveToTask { PathFailed: true };
+            patrolLegTask = null;
+            if (!legFailed && ArriveTask(end) is { } arrive) {
                 return arrive;
             }
         }
@@ -963,6 +965,14 @@ public class FieldNpc : Actor<Npc> {
         MS2WayPoint currentWaypoint = Patrol!.WayPoints[currentWaypointIndex];
         MS2WayPoint? waypointBefore = WaypointBefore();
 
+        // The last leg's path search found no path (it runs when the leg starts, after it was queued): stand, and the
+        // next update tries the waypoint after it.
+        if (patrolLegTask is MovementState.NpcMoveToTask { PathFailed: true }) {
+            patrolLegTask = null;
+            Logger.Warning("Failed to path to waypoint id({Id}) coord {Coord} for npc {NpcName} - {NpcId} in patrol {PatrolId}", waypointBefore?.Id, waypointBefore?.Position, Value.Metadata.Name, Value.Metadata.Id, Patrol.Uuid);
+            return Stand(tickCount);
+        }
+
         if (waypointBefore is not null && idleTask is not (MovementState.NpcEmoteTask or null) && ArriveTask(waypointBefore) is { } arrive) {
             return arrive;
         }
@@ -978,7 +988,7 @@ public class FieldNpc : Actor<Npc> {
         } else {
             bool offMesh = Navigation!.GoalCutOff(currentWaypoint.Position) || Navigation.GoalOffMesh(currentWaypoint.Position);
             if (!offMesh) {
-                // The leg's walk makes the path itself (and cancels its task when there is none: the warning below).
+                // The leg's walk makes the path itself when it starts; a failed search is seen on the next update (PathFailed).
                 if (PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } sequence) {
                     approachTask = PatrolLeg(currentWaypoint.Position, sequence, fly: false, air: false);
                 } else {
@@ -1014,6 +1024,7 @@ public class FieldNpc : Actor<Npc> {
 
         currentWaypointIndex = (currentWaypointIndex + 1) % Patrol.WayPoints.Count;
 
+        // No leg started (no walk sequence, or the task was refused): the same stand as a failed path.
         if ((approachTask?.Status ?? NpcTaskStatus.Cancelled) == NpcTaskStatus.Cancelled) {
             Logger.Warning("Failed to path to waypoint id({Id}) coord {Coord} for npc {NpcName} - {NpcId} in patrol {PatrolId}", currentWaypoint.Id, currentWaypoint.Position, Value.Metadata.Name, Value.Metadata.Id, Patrol.Uuid);
             return Stand(tickCount);
@@ -1568,6 +1579,7 @@ public class FieldNpc : Actor<Npc> {
         Patrol = newPatrolData;
         currentWaypointIndex = 0;
         arriveAtEnd = null;
+        patrolLegTask = null;
         scriptPatrol = byScript;
         if (byScript) {
             Logger.Debug("Npc {NpcId} ({ObjectId}) on map {MapId} takes patrol {Patrol} from a trigger at {Position}",

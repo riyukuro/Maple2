@@ -299,6 +299,55 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(AgentNavigation.SmoothPathCalls, Is.EqualTo(1), "path searches for one waypoint");
     }
 
+    private object? IdleTask() => typeof(FieldNpc).GetField("idleTask", Any)!.GetValue(npc);
+
+    private object? PatrolLegTask() => typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(npc);
+
+    // The walk makes the path when it starts, after the leg was queued: a leg whose search finds no path (a waypoint
+    // the mesh query rejects) is seen as failed on the next update, which stands, as before the search moved into the
+    // walk. It is not queued again every tick.
+    [Test]
+    public void Patrol_LegWithNoPath_StandsInsteadOfRetryingEveryTick() {
+        StartPatrol("");
+        // A first waypoint the navmesh query rejects: no path, and not off the mesh either (that leg flies).
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_Test", false, 1, true, [
+            new MS2WayPoint("w1", true, new Vector3(float.NaN, 0, 0), Vector3.Zero, "", "", 0, false),
+            new MS2WayPoint("w2", true, new Vector3(1300, 300, 0), Vector3.Zero, "", "", 0, false),
+        ]));
+
+        var legs = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        List<Vector3> velocities = [];
+        for (int i = 0; i < 1000 / Step; i++) {
+            velocities.AddRange(Run(Step));
+            if (PatrolLegTask() is { } leg) {
+                legs.Add(leg);
+            }
+        }
+
+        Assert.That(velocities.All(velocity => velocity.LengthSquared() <= 1), Is.True, "the npc does not walk");
+        Assert.That(legs.Count, Is.LessThanOrEqualTo(2), "legs queued in one second");
+        Assert.That(IdleTask(), Is.InstanceOf<MovementState.NpcStandbyTask>(), "the npc stands");
+    }
+
+    // A one-way path whose last leg finds no path plays no arrive animation at its end.
+    [Test]
+    public void Patrol_LastLegWithNoPath_PlaysNoEndArrive() {
+        CasterMetadata = AiStateTests.Npc(CasterId) with {
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 100, 200, [new NpcAction("Idle_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        EndBattle();
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_Test", false, 1, false, [
+            new MS2WayPoint("w1", true, new Vector3(float.NaN, 0, 0), Vector3.Zero, "", "Idle_A", 2000, false),
+        ]));
+
+        Run(500);
+
+        Assert.That(IdleTask(), Is.Not.InstanceOf<MovementState.NpcEmoteTask>(), "no arrive animation after a leg that never walked");
+        Assert.That(npc.Patrol, Is.Null, "the one-way path ended");
+    }
+
     // A loop of one waypoint (or of waypoints on one spot): once the npc is there each leg ends on the update it starts,
     // so a corner hold renewed by every leg would keep the stop from the client for good, and the client would move the
     // npc on by the last block's velocity. The hold is taken once per stop: the stop block goes out after one period.

@@ -67,6 +67,8 @@ public partial class MovementState {
         // The speed Speed multiplies; 0 takes the npc's walk or run speed for the sequence.
         public float BaseSpeed { get; init; }
         public bool LookAt { get; init; }
+        // The walk's path search found no path when the task started (it starts on the task's first update, not when queued).
+        public bool PathFailed { get; internal set; }
         public override bool CancelOnInterrupt => Priority == NpcTaskPriority.IdleAction;
 
         public NpcMoveToTask(TaskState taskState, NpcTaskPriority priority, MovementState movement) : base(taskState, priority) {
@@ -140,6 +142,9 @@ public partial class MovementState {
             actor.AppendDebugMessage($"> Pathing to position\n");
 
             if (!actor.Navigation.PathTo(position)) {
+                if (task is NpcMoveToTask moveTo) {
+                    moveTo.PathFailed = true;
+                }
                 task.Cancel();
 
                 return;
