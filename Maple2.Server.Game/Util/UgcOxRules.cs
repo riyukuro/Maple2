@@ -31,10 +31,12 @@ public static class UgcOxRules {
     public const int PromoteTotal = 3;
     public const int PromoteCooldownMs = 60000;
 
-    // The create dialog's choices, from the client's create dialog (the defaults its combo boxes are filled with):
-    // fees 1,000 to 9,000 mesos, 10 to 40 entrants, the winners' share 10% to 100% (the host keeps the rest).
+    // The create dialog's choices. The fees are the server's own list (sent with HomeAction 10, the dialog's fee
+    // combo takes it: UIQuizOXCreateDialog::SetFees): 1,000 to 9,000 mesos. The entrant combo is the dialog
+    // movie's own (QuizOXCreateDialog.configUI): 10, 20, 30, 40 and 50, with 50 selected when it opens. The winners'
+    // share 10% to 100% (the host keeps the rest).
     public static readonly IReadOnlyList<int> Fees = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000];
-    public static readonly IReadOnlyList<int> Maxes = [10, 20, 30, 40];
+    public static readonly IReadOnlyList<int> Maxes = [10, 20, 30, 40, 50];
     public static readonly IReadOnlyList<int> Shares = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
     /// <summary>
