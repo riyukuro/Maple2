@@ -88,6 +88,10 @@ public sealed class Navigation : IDisposable {
         lift = null;
         islands = null;
         islandCount = 0;
+        walkParts = null;
+        stepParts = null;
+        walkPartCount = 0;
+        stepPartCount = 0;
     }
 
     private static string MeshPath(string name) {
@@ -176,6 +180,51 @@ public sealed class Navigation : IDisposable {
                 labels[linked] = island;
             }
             return island;
+        }
+    }
+
+    // The way-back part of a poly: polys with a path between them under the walk filter (steps false) or the
+    // step-jump filter (steps true) share one, so "is there a path back" is one lookup per end (AgentNavigation's
+    // LedgeMove). Exact: every link is two-way (poly links, and the 1-block step links are bidirectional), and a poly
+    // the filter refuses is not crossed, as in a path query. Labelled once per part, when one of its polys is first
+    // asked for; the navmesh does not change. One field thread asks.
+    private Dictionary<long, int>? walkParts;
+    private Dictionary<long, int>? stepParts;
+    private int walkPartCount;
+    private int stepPartCount;
+    private IDtQueryFilter? walkPartFilter;
+
+    public int WayBackPart(long polyRef, bool steps) {
+        Dictionary<long, int> labels = steps ? LazyInitializer.EnsureInitialized(ref stepParts) : LazyInitializer.EnsureInitialized(ref walkParts);
+        lock (labels) {
+            if (labels.TryGetValue(polyRef, out int part)) {
+                return part;
+            }
+            part = steps ? ++stepPartCount : ++walkPartCount;
+            labels[polyRef] = part;
+            IDtQueryFilter filter = steps ? StepJumpFilter : walkPartFilter ??= WalkFilter();
+            if (navMesh!.GetTileAndPolyByRef(polyRef, out DtMeshTile startTile, out DtPoly startPoly).Failed()
+                || !filter.PassFilter(polyRef, startTile, startPoly)) {
+                return part;
+            }
+            var open = new Stack<long>();
+            open.Push(polyRef);
+            while (open.Count > 0) {
+                if (navMesh.GetTileAndPolyByRef(open.Pop(), out DtMeshTile tile, out DtPoly poly).Failed()) {
+                    continue;
+                }
+                for (int i = poly.firstLink; i != DtDetour.DT_NULL_LINK; i = tile.links[i].next) {
+                    long next = tile.links[i].refs;
+                    if (next == 0 || labels.ContainsKey(next)
+                        || navMesh.GetTileAndPolyByRef(next, out DtMeshTile nextTile, out DtPoly nextPoly).Failed()
+                        || !filter.PassFilter(next, nextTile, nextPoly)) {
+                        continue;
+                    }
+                    labels[next] = part;
+                    open.Push(next);
+                }
+            }
+            return part;
         }
     }
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -11,23 +12,37 @@ namespace Maple2.Server.Tests.Game;
 // only when it can walk back up. A dash that dropped it into a valley with no way back left it out of reach of every
 // target on the cliff for good (a wave of a defence event whose mobs had to die never ended).
 public class NpcDashLedgeTests : NpcCastFixture {
+    // No walk or run: the npc takes no 1-block step jumps (AgentNavigation.CanStepJump).
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Attack_01_A"];
+    // With them it does.
+    private static readonly string[] WalkerRig = ["Idle_A", "Walk_A", "Run_A", "Attack_Idle_A", "Attack_01_A"];
     private static readonly Dictionary<string, (string Name, float Time)[]> DashKeys = new() {
         ["Attack_01_A"] = [("move0", 0.5f), ("move1", 1.5f), ("end", 2.5f)],
     };
 
     private bool ramp;
+    private bool step;
+
+    // One fixture object runs every test: each starts on the plain cliff.
+    [SetUp]
+    public void ResetMesh() {
+        ramp = false;
+        step = false;
+    }
 
     // Navmesh units: a cliff top at height 0 over x 8..20, its edge at x 8 (map x 800, the npc stands at map x 1000);
     // the valley 7.5 (750) below over x -20..7.4 and on to z 40. With ramp, a slope from the top's far side (z 20)
     // down to the valley's far end (z 30) is the way back up; without it the polys of the top and the valley share no edge.
+    // With step the valley is one block (1.5) below: the field's navigation links it to the top by 1-block step jumps
+    // (NavMeshStepLinks), which the walk filter does not take.
     protected override Navigation BuildNavigation() {
-        // Cells of 0.1 from bmin (-20, -7.5, -20): x -20 0, 7.4 274, 8 280, 20 400; y -7.5 0, 0 75; z -20 0, 20 400,
-        // 30 500, 40 600.
+        // Cells of 0.1 from bmin (-20, -7.5, -20): x -20 0, 7.4 274, 8 280, 20 400; y -7.5 0, -1.5 60, 0 75;
+        // z -20 0, 20 400, 30 500, 40 600.
+        int valley = step ? 60 : 0;
         var verts = new List<int> {
             280, 75, 0, 280, 75, 400, 400, 75, 400, 400, 75, 0, // 0-3 the top
-            0, 0, 0, 0, 0, 500, 274, 0, 500, 274, 0, 0, // 4-7 the valley under the edge
-            0, 0, 600, 274, 0, 600, 400, 0, 600, 400, 0, 500, // 8-11 the valley's far end
+            0, valley, 0, 0, valley, 500, 274, valley, 500, 274, valley, 0, // 4-7 the valley under the edge
+            0, valley, 600, 274, valley, 600, 400, valley, 600, 400, valley, 500, // 8-11 the valley's far end
         };
         // Each poly: its 6 vertex slots, then the poly across each edge (vertex i to i + 1); 0xffff for none.
         const int none = 0xffff;
@@ -40,7 +55,7 @@ public class NpcDashLedgeTests : NpcCastFixture {
         if (ramp) {
             polys.AddRange([1, 6, 11, 2, none, none, none, 3, none, 0, none, none]); // 4 the slope
         }
-        return TriggerHallGameTests.MeshNavigation(new DtNavMeshCreateParams {
+        var option = new DtNavMeshCreateParams {
             verts = verts.ToArray(),
             vertCount = verts.Count / 3,
             polys = polys.ToArray(),
@@ -62,13 +77,23 @@ public class NpcDashLedgeTests : NpcCastFixture {
             offMeshConAreas = [],
             offMeshConFlags = [],
             offMeshConUserID = [],
-        });
+        };
+        if (!step) {
+            return TriggerHallGameTests.MeshNavigation(option);
+        }
+        var mesh = new DtNavMesh();
+        Assert.That(mesh.Init(DtNavMeshBuilder.CreateNavMeshData(option)!, 6, 0).Succeeded(), Is.True);
+        return new Navigation(mesh);
     }
 
     // A 450 dash from map x 1000 toward the edge at 800 (and its target at the origin): the end position.
     private Vector3 Dash(bool withRamp) {
         ramp = withRamp;
-        StartCaster(Rig, DashKeys, Skill(50100020, 450f, ("Attack_01_A", "p0")));
+        return Dash(Rig);
+    }
+
+    private Vector3 Dash(string[] rig) {
+        StartCaster(rig, DashKeys, Skill(50100020, 450f, ("Attack_01_A", "p0")));
         Assert.That(npc.Position.Z, Is.EqualTo(0).Within(2), "spawned on the top");
         npc.Transform.LookTo(-Vector3.UnitX);
         Cast(50100020);
@@ -101,6 +126,34 @@ public class NpcDashLedgeTests : NpcCastFixture {
         Assert.Multiple(() => {
             Assert.That(end.X, Is.InRange(500f, 560f));
             Assert.That(end.Z, Is.EqualTo(-751).Within(2));
+        });
+    }
+
+    // A 1-block step with no slope back: an npc that takes step jumps dashes down it (it can jump back up) and goes on
+    // for the dash's whole length.
+    [Test]
+    public void ADashDownAOneBlockStep_StepsDownForAStepJumper() {
+        step = true;
+        Vector3 end = Dash(WalkerRig);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Navigation!.CanStepJump, Is.True);
+            Assert.That(end.X, Is.InRange(500f, 560f));
+            Assert.That(end.Z, Is.EqualTo(-150).Within(2));
+        });
+    }
+
+    // The same step for an npc that takes no step jumps (a boss, a pet, one with no walk): it could not get back up,
+    // so its dash stops at the edge. It stepped down before.
+    [Test]
+    public void ADashDownAOneBlockStep_StopsAtTheEdgeForANonStepJumper() {
+        step = true;
+        Vector3 end = Dash(Rig);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Navigation!.CanStepJump, Is.False);
+            Assert.That(end.X, Is.InRange(790f, 810f));
+            Assert.That(end.Z, Is.EqualTo(0).Within(2));
         });
     }
 }
