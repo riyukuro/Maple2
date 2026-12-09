@@ -612,12 +612,15 @@ public class NpcDataRulesTests : TriggerTestBase {
         Push = knockback is { } value ? new NpcMetadataPush(Back: 1, Up: 1, Knockback: value) : null,
     };
 
-    // The npc is hit by PushAttack from where it stands at x 1000: how far it moved and the hit's lift.
-    private (float Moved, float Lift) Pushed() {
+    // The npc is hit by PushAttack from where it stands at x 1000: its state at the hit, the hit's lift, and how far it
+    // moved once the push's slide is over.
+    private (ActorState State, float Moved, float Lift) Pushed() {
         npc.Position = new Vector3(1000, 0, 0);
         npc.MovementState.QueueHit(FromTheOrigin, PushAttack());
         npc.MovementState.ApplyHits();
-        return (npc.Position.X - 1000, npc.MovementState.HitEntry?.Lift ?? -1);
+        (ActorState state, float lift) = (npc.MovementState.State, npc.MovementState.HitEntry?.Lift ?? -1);
+        npc.MovementState.Update(Field.FieldTick + 1000);
+        return (state, npc.Position.X - 1000, lift);
     }
 
     // The npc's <push knockback> scales a hit's push: 1 moves it the skill's distance, 0.5 half of it, 0 not at all
@@ -629,9 +632,9 @@ public class NpcDataRulesTests : TriggerTestBase {
         foreach ((float? knockback, float moved, float lift) in cases) {
             Spawn(Pushable(knockback), sequences);
             npc.MovementState.Update(Field.FieldTick); // no Regen_A: out of the spawn state
-            (float actualMoved, float actualLift) = Pushed();
+            (ActorState state, float actualMoved, float actualLift) = Pushed();
             Assert.Multiple(() => {
-                Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.Hit), $"knockback {knockback}");
+                Assert.That(state, Is.EqualTo(ActorState.Hit), $"knockback {knockback}");
                 Assert.That(actualMoved, Is.EqualTo(moved).Within(1), $"knockback {knockback}");
                 Assert.That(actualLift, Is.EqualTo(lift).Within(0.01f), $"knockback {knockback}");
             });
@@ -660,7 +663,7 @@ public class NpcDataRulesTests : TriggerTestBase {
             UseRow(row);
             bool reacts = row.Basic.Friendly == 0 && row.Basic.Class < 3;
             float expected = reacts ? PushDistance * (row.Push?.Knockback ?? 1) : 0;
-            (float moved, _) = Pushed();
+            (_, float moved, _) = Pushed();
             string key = reacts ? $"knockback {row.Push?.Knockback.ToString() ?? "none"}" : "does not react";
             counts[key] = counts.GetValueOrDefault(key) + 1;
             if (Math.Abs(moved - expected) > 1) {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
@@ -10,6 +11,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Util;
 using static Maple2.Model.Metadata.AiMetadata;
 
 namespace Maple2.Server.Tests.Game;
@@ -76,6 +78,43 @@ public class NpcControlWireTests : NpcCastFixture {
     private void EndBattle() {
         npc.BattleState.CanBattle = false;
         typeof(BattleState).GetField("target", Any)!.SetValue(npc.BattleState, null);
+    }
+
+    // A push slides: the hit's block goes out where the npc stood, with the velocity that takes it to the push's end in
+    // the push's time (retail KMS2 sends 40 of 40 push hits so, GMS2 1296 of 1381; the client moves the npc by the
+    // velocity until the next block), the npc gets there over that time, and the block at the end has no velocity.
+    // Before, the hit's block put the npc at the end with no velocity and the client drew it there at once.
+    [Test]
+    public void Push_TheHitBlockStartsASlideToTheEnd() {
+        StartCaster([.. Rig, "Damg_A", "Damg_B"], EndKeys);
+        npc.Position = new Vector3(1000, 0, 0);
+        var push = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            HitImmuneBreak = 100_000,
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 1, HitSpeed: 1, HitDelay: 0, IsConstDamage: false, Value: 0,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false,
+                Push: new SkillMetadataPush(Type: 1, EaseType: 1, ApplyField: 1, Distance: 200, UpDistance: 0, Down: 0,
+                    Fall: false, Duration: 0.4f, Probability: 1, Priority: 0, PriorityHitImmune: 0)),
+        };
+        npc.MovementState.QueueHit(new NpcControlRules.HitSource(Vector3.Zero, Vector3.Zero, Vector3.UnitX), push);
+
+        List<WireBlock> blocks = Tick(195);
+        float midway = npc.Position.X;
+        blocks.AddRange(Tick(800));
+
+        Assert.That(blocks, Is.Not.Empty);
+        WireBlock hit = blocks[0];
+        WireBlock last = blocks[^1];
+        Assert.Multiple(() => {
+            Assert.That(hit.State, Is.EqualTo((byte) ActorState.Hit), "the hit's block");
+            Assert.That(hit.Position.X, Is.EqualTo(1000).Within(2), "where the npc stood");
+            Assert.That(hit.Velocity.X, Is.EqualTo(200 / 0.4f).Within(2), "to the end in the push's time");
+            Assert.That(midway, Is.InRange(1050f, 1150f), "on the way after 180 ms");
+            Assert.That(npc.Position.X, Is.EqualTo(1200).Within(1), "at the end");
+            Assert.That(last.Position.X, Is.EqualTo(1200).Within(2));
+            Assert.That(last.Velocity, Is.EqualTo(Vector3.Zero));
+        });
+        Assert.That(test.Errors, Is.Empty);
     }
 
     [Test]

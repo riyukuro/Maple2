@@ -226,6 +226,12 @@ public partial class MovementState {
     // The fields of the hit entry that has not gone out yet (FieldNpc.Update clears it once sent).
     public NpcControlRules.HitEntry? HitEntry { get; private set; }
     private long hitEndTick;
+    // A push's slide: the server moves the npc from From to To over the push time, as the client draws it.
+    private PushSlide? slide;
+
+    private readonly record struct PushSlide(Vector3 From, Vector3 To, long StartTick, long EndTick) {
+        public Vector3 Velocity => (To - From) / ((EndTick - StartTick) / 1000f);
+    }
     private static readonly string[] HitSequences = ["Damg_A", "Damg_B"];
 
     public void HitSent() => HitEntry = null;
@@ -275,16 +281,31 @@ public partial class MovementState {
         bool moved = false;
         float knockback = NpcControlRules.Knockback(actor.Value.Metadata.Push);
         if (push != null) {
+            // A new push starts where the last one's slide has got to.
+            if (slide != null) {
+                slide = null;
+                actor.Navigation?.UpdatePosition();
+            }
             Vector3 from = actor.Position;
             Vector3 offset = NpcControlRules.PushOffset(push.Type, source, from, push.Distance) * knockback;
             moved = offset != default && actor.Navigation != null && actor.Navigation.MoveStraight(from + offset, NpcControlRules.PushDrop(push))
                     && Vector2.DistanceSquared(new Vector2(from.X, from.Y), new Vector2(actor.Position.X, actor.Position.Y)) > 1;
+            // The push slides: the hit entry goes out where the npc stood, with the slide's velocity, and the next entry
+            // where it ends (PushSlideUpdate). Retail sends the push hit at the start with the velocity: KMS2 40 of 40 push
+            // hits, GMS2 1296 of 1381; the client places the npc at the entry's position and moves it by the velocity
+            // until the next entry (CNpc::ApplySyncBlock), and its hit state only lifts it (StateHitNPC). Before, the
+            // entry put the npc at the end with no velocity and it was drawn there at once. The velocity takes the npc
+            // to the end in the push time; the retail entries' speeds vary (about 700 to 1400), so this one is chosen here.
+            if (moved && push.Duration > 0) {
+                slide = new PushSlide(from, actor.Position, actor.Field.FieldTick, actor.Field.FieldTick + (long) (push.Duration * 1000));
+                actor.Position = from;
+            }
         }
 
         HitEntry = NpcControlRules.Hit(sequence.Id, attack.Damage.HitDelay, push, moved, knockback);
         float getUp = HitEntry.Value.Down && sequences!.TryGetValue("Damg_C", out AnimationSequenceMetadata? down) ? down.Time : 0;
         hitEndTick = actor.Field.FieldTick + NpcControlRules.HitHold(sequence.Time, aniSpeed, HitEntry.Value.PushTime, HitEntry.Value.Delay, getUp);
-        Velocity = new Vector3(0, 0, 0);
+        Velocity = slide?.Velocity ?? Vector3.Zero;
         SetState(ActorState.Hit);
         actor.SendControl = true;
         return true;
@@ -408,6 +429,8 @@ public partial class MovementState {
 
         long tickDelta = Math.Min(lastTick == 0 ? 0 : tickCount - lastTick, 200);
 
+        PushSlideUpdate(tickCount);
+
         RemoveDebugMarker(debugNpc, tickCount);
         RemoveDebugMarker(debugTarget, tickCount);
         RemoveDebugMarker(debugAgent, tickCount);
@@ -447,11 +470,32 @@ public partial class MovementState {
         UpdateControl(tickDelta);
     }
 
+    // A push's slide goes on whatever the state (a stun taken during it), at the slide's velocity; at its end the npc
+    // stands at the push's end on the navmesh and an entry goes out there with no velocity (KMS2 sends it 0.1 to 0.2 s
+    // after the hit, as state 0, sequence -1).
+    private void PushSlideUpdate(long tickCount) {
+        if (slide is not { } push) {
+            return;
+        }
+        if (tickCount < push.EndTick) {
+            actor.Position = Vector3.Lerp(push.From, push.To, Math.Max(0, tickCount - push.StartTick) / (float) (push.EndTick - push.StartTick));
+            Velocity = push.Velocity;
+            return;
+        }
+        slide = null;
+        if (actor.Navigation?.UpdatePosition(push.To) != true) {
+            actor.Position = push.To;
+        }
+        Velocity = Vector3.Zero;
+        actor.SendControl = true;
+    }
+
     private void UpdateControl(long tickDelta) {
         // Require two consecutive low-delta ticks before zeroing velocity when already moving so a single navmesh
         // seam tick during a skill dash or walk does not emit a spurious vel=0 stop blip, without emitting a fake
         // moving block into a wall from a standing start.
-        Vector3 reported = NpcControlCadence.ReportedVelocity(Velocity, actor.Position, lastPosition, tickDelta);
+        // A slide's first entry goes out before the npc moved.
+        Vector3 reported = slide != null ? Velocity : NpcControlCadence.ReportedVelocity(Velocity, actor.Position, lastPosition, tickDelta);
         if (Velocity != Vector3.Zero && reported == Vector3.Zero) {
             if (!controlCadence.SentMoving || ++stuckTicks >= 2) {
                 Velocity = Vector3.Zero;
