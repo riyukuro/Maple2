@@ -3046,10 +3046,18 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private SeasonDataTable ParseSeasonDataTable() {
         return new SeasonDataTable(
-            Arcade: ParseSeasonData(parser.ParseSeasonDataArcade()),
-            Boss: ParseSeasonData(parser.ParseSeasonDataBossColosseum()),
+            // The arcade, Colosseum and guild championship seasons are the ones the played client finds (CSeasonDataTable::Refresh
+            // over its own Table/SeasonData_<type>.xml; its Load reads 7 types: DarkStream, PvP, GuildPvP, UgcmapCommendation,
+            // Arcade, WorldChampion, BossColosseum). The client keys its arcade ranking (uiarcademaindialog.cpp), its ranking
+            // dialog's season tabs (uigamerankingdialog.cpp GetCategoryTabs) and its guild championship (CGuildInfo::UpdateSeason)
+            // by that table, and the data pack's extended table names seasons it has none of.
+            Arcade: PlayedSeasons("arcade") ?? ParseSeasonData(parser.ParseSeasonDataArcade()),
+            Boss: PlayedSeasons("bosscolosseum") ?? ParseSeasonData(parser.ParseSeasonDataBossColosseum()),
             DarkDescent: ParseSeasonData(parser.ParseSeasonDataDarkStream()),
-            GuildPvp: ParseSeasonData(parser.ParseSeasonDataGuildPvp()),
+            GuildPvp: PlayedSeasons("guildpvp") ?? ParseSeasonData(parser.ParseSeasonDataGuildPvp()),
+            // Survival and SurvivalSquad are not in the client's season table (no SeasonData_MapleSurvival*.xml is read by
+            // CSeasonDataTable::Load): the data pack's rows stay. DarkDescent, UgcMapCommendation and WorldChampionship have
+            // a client table but no server reader of them.
             Survival: ParseSeasonData(parser.ParseSeasonDataMapleSurvival()),
             SurvivalSquad: ParseSeasonData(parser.ParseSeasonDataMapleSurvivalSquad()),
             // The rank duel's season is the one the played client finds (CSeasonDataTable::Refresh over its own
