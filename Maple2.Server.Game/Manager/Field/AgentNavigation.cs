@@ -75,6 +75,10 @@ public sealed class AgentNavigation {
     [ThreadStatic]
     internal static int SmoothPathCalls;
 
+    // The snaps of an npc to the mesh made on this thread (UpdatePosition), for the tests that count them.
+    [ThreadStatic]
+    internal static int SnapCalls;
+
     private List<RcVec3f>? FindPath(DtCrowd crowd, RcVec3f startVec, RcVec3f targetVec, bool allowJump = false, HashSet<int>? pathJumps = null) {
         DtNavMesh navMesh = crowd.GetNavMesh();
         DtNavMeshQuery navMeshQuery = crowd.GetNavMeshQuery();
@@ -635,6 +639,7 @@ public sealed class AgentNavigation {
     // Moves the npc to the position's place on the navmesh. A position off the mesh (a walk or a skill's cast move
     // past a ledge, or a NaN one) is refused and the npc stays where it is; the caller decides on any fallback.
     public bool UpdatePosition(Vector3 position) {
+        SnapCalls++;
         if (!SnapToMesh(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(position), out RcVec3f rcPosition)) {
             if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z)) {
                 Logger.Error("Invalid position {Position} for npc {NpcId} (object {ObjectId}) at {Source}",

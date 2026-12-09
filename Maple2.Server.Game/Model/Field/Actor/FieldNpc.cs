@@ -145,9 +145,9 @@ public class FieldNpc : Actor<Npc> {
         }
         if (rodeFrom != vehicle.Position || rodeTo != Position) {
             rodeFrom = vehicle.Position;
-            // On the mesh the npc takes the car's place as the mesh gives it; off it, it stands where the car is.
+            // On the mesh the npc takes the car's place as the mesh gives it; off it, it stands as a spawn under the car would (PlaceAt).
             if (Navigation == null || !Navigation.UpdatePosition(vehicle.Position)) {
-                PlaceAt(vehicle.Position);
+                PlaceAt(vehicle.Position, snapAgent: false);
             }
             rodeTo = Position;
             SendControl = true; // the Position setter does not mark the control dirty
@@ -159,10 +159,13 @@ public class FieldNpc : Actor<Npc> {
     // standing height there (FieldManager.NpcStand), the agent moves to the place too (the next path starts from the new
     // place, not from the old one), and a control block goes out the same tick unless the caller sends its own.
     // sendControl: false is for a caller whose own packet already carries the place (a jump).
-    public void PlaceAt(Vector3 position, bool sendControl = true) {
+    // snapAgent: false is for a caller whose snap of the agent to the place has just failed (the place is off the mesh).
+    public void PlaceAt(Vector3 position, bool sendControl = true, bool snapAgent = true) {
         Vector3 stand = Field.NpcStand(position);
-        // The agent snaps to the mesh; the npc itself stands exactly at the named place (off the mesh the agent stays).
-        Navigation?.UpdatePosition(stand);
+        // The agent snaps to the mesh; the npc itself stands at the standing height there (off the mesh the agent stays).
+        if (snapAgent) {
+            Navigation?.UpdatePosition(stand);
+        }
         Position = stand;
         if (sendControl) {
             SendControl = true; // the Position setter does not mark the control dirty

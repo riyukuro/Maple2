@@ -1828,7 +1828,9 @@ public class AiStateTests : TriggerTestBase {
         FloorUnderTheField();
         npc.SendControl = false;
 
+        AgentNavigation.SnapCalls = 0;
         npc.AiState.Update(Field.FieldTick);
+        int snaps = AgentNavigation.SnapCalls;
         bool sent = npc.SendControl;
         // The arc's landing point (the jump's second member).
         var jump = ((Vector3 From, Vector3 To, float Scale, long Start, long Duration, long Hold, bool IsStep)?) typeof(MovementState).GetField("jump", Any)!.GetValue(npc.MovementState);
@@ -1836,6 +1838,7 @@ public class AiStateTests : TriggerTestBase {
         Assert.Multiple(() => {
             Assert.That(jump?.To, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
             Assert.That(sent, Is.False);
+            Assert.That(snaps, Is.EqualTo(1), "the failed snap is not repeated by the placement");
         });
     }
 
@@ -1851,11 +1854,13 @@ public class AiStateTests : TriggerTestBase {
         npc.RideNpcIds = [NpcId];
         npc.SendControl = false;
 
+        AgentNavigation.SnapCalls = 0;
         typeof(FieldNpc).GetMethod("FollowVehicle", Any)!.Invoke(npc, null);
 
         Assert.Multiple(() => {
             Assert.That(npc.Position, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
             Assert.That(npc.SendControl, Is.True);
+            Assert.That(AgentNavigation.SnapCalls, Is.EqualTo(1), "the failed snap is not repeated by the placement");
         });
     }
 }

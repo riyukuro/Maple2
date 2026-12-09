@@ -734,7 +734,7 @@ public class AiState {
         Vector3 from = actor.Position;
         if (actor.Navigation == null || !actor.Navigation.UpdatePosition(node.Pos)) {
             // Off the mesh: the landing stands as a spawn there would (the jump packet below is the control block).
-            actor.PlaceAt(node.Pos, sendControl: false);
+            actor.PlaceAt(node.Pos, sendControl: false, snapAgent: false);
         }
         Vector3 to = actor.Position;
         float duration = AiJump.Duration(from, to, node.Speed);
