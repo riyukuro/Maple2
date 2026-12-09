@@ -7,6 +7,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Enum;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using static Maple2.Model.Metadata.AiMetadata;
 
@@ -282,6 +283,20 @@ public class NpcWalkChainTests : NpcCastFixture {
         Assert.That(headings, Is.GreaterThanOrEqualTo(3), "the npc walked around several corners");
         Assert.That(Stands(sent.Select(block => block.Velocity).ToList()), Is.Empty, "no stop block at a corner");
         Assert.That(Stands(velocities), Has.All.LessThanOrEqualTo(3 * Step), "the next leg starts within a few updates");
+    }
+
+    // A patrol leg searched its path twice: once to see whether a path exists and once more when the walk started (the
+    // first was thrown away). The walk makes the path alone: one search per waypoint. The first second of the patrol
+    // takes the first leg only (the way to the first waypoint is 300 long, at 100 a second).
+    [Test]
+    public void Patrol_NextWaypoint_SearchesThePathOnce() {
+        StartPatrol("");
+
+        AgentNavigation.SmoothPathCalls = 0;
+        List<Vector3> velocities = Run(1000);
+
+        Assert.That(velocities.Any(velocity => velocity.LengthSquared() > 1), Is.True, "the first leg is walked");
+        Assert.That(AgentNavigation.SmoothPathCalls, Is.EqualTo(1), "path searches for one waypoint");
     }
 
     // A loop of one waypoint (or of waypoints on one spot): once the npc is there each leg ends on the update it starts,

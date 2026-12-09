@@ -20,6 +20,9 @@ public sealed class AgentNavigation {
     public readonly DtCrowdAgent agent;
     private readonly DtCrowd crowd;
     private readonly Navigation navigation;
+    // The random points of the patrol and of FindRandomPointAround draw from this one, made with the navigation (seeded
+    // as a new RcRand is); a new one per call was an allocation per draw. Only the field's thread asks.
+    private readonly RcRand random = new();
     // MoveStraight's way-back tests, made once.
     private Func<long, long, bool>? walkCutOff;
     private Func<long, long, bool>? stepCutOff;
@@ -68,6 +71,10 @@ public sealed class AgentNavigation {
         return FindPath(crowd, startVec, targetVec);
     }
 
+    // The npc path searches made on this thread (the field's), for the tests that count them.
+    [ThreadStatic]
+    internal static int SmoothPathCalls;
+
     private List<RcVec3f>? FindPath(DtCrowd crowd, RcVec3f startVec, RcVec3f targetVec, bool allowJump = false, HashSet<int>? pathJumps = null) {
         DtNavMesh navMesh = crowd.GetNavMesh();
         DtNavMeshQuery navMeshQuery = crowd.GetNavMeshQuery();
@@ -82,6 +89,7 @@ public sealed class AgentNavigation {
             return null;
         }
 
+        SmoothPathCalls++;
         List<RcVec3f>? smoothPath = SmoothPath(navMesh, navMeshQuery, filter, pos1Ref, posRef2, startVec, targetVec, pathJumps);
         if (smoothPath == null) {
             Logger.Error("Failed to find path from {StartVec} to {TargetVec}", startVec, targetVec);
@@ -782,7 +790,7 @@ public sealed class AgentNavigation {
         int maidHomeArea = npc.MaidUid != 0 && field is HomeFieldManager homeField ? homeField.ActiveArea : 0;
         int attempts = maidHomeArea > 0 ? 8 : 1;
         for (int attempt = 0; attempt < attempts; attempt++) {
-            DtStatus end = crowd.GetNavMeshQuery().FindRandomPointWithinCircle(startRef, startVec, moveArea, crowd.GetFilter(0), new RcRand(), out _, out RcVec3f randomPt);
+            DtStatus end = crowd.GetNavMeshQuery().FindRandomPointWithinCircle(startRef, startVec, moveArea, crowd.GetFilter(0), random, out _, out RcVec3f randomPt);
             if (end.Failed()) {
                 break;
             }
@@ -806,7 +814,7 @@ public sealed class AgentNavigation {
         }
 
         float distance = maxDistance * DotRecastHelper.MapRotation.GetRightAxis().Length(); // changing distance to navmesh space
-        var status = crowd.GetNavMeshQuery().FindRandomPointAroundCircle(closest, position, distance, crowd.GetFilter(0), new RcRand(), out _, out RcVec3f randomPt);
+        var status = crowd.GetNavMeshQuery().FindRandomPointAroundCircle(closest, position, distance, crowd.GetFilter(0), random, out _, out RcVec3f randomPt);
 
         if (status.Failed()) {
             return fallback;

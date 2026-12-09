@@ -977,13 +977,14 @@ public class FieldNpc : Actor<Npc> {
             }
         } else {
             bool offMesh = Navigation!.GoalCutOff(currentWaypoint.Position) || Navigation.GoalOffMesh(currentWaypoint.Position);
-            if (!offMesh && Navigation.PathTo(currentWaypoint.Position)) {
+            if (!offMesh) {
+                // The leg's walk makes the path itself (and cancels its task when there is none: the warning below).
                 if (PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } sequence) {
                     approachTask = PatrolLeg(currentWaypoint.Position, sequence, fly: false, air: false);
                 } else {
                     Logger.Warning("No walk sequence found for npc {NpcId} in patrol {PatrolId}", Value.Metadata.Id, Patrol.Uuid);
                 }
-            } else if (offMesh) {
+            } else {
                 // The waypoint stands on ground the navmesh does not cover (e.g. a train track that is not path geometry),
                 // or on a part of the mesh no path reaches (a ledge one block up): go there in a straight line at the
                 // patrol's speed instead of skipping it or stopping at the edge, so boxes waiting for the npc see it.
@@ -992,8 +993,6 @@ public class FieldNpc : Actor<Npc> {
                 } else {
                     Logger.Warning("No walk sequence found for npc {NpcId} in patrol {PatrolId}", Value.Metadata.Id, Patrol.Uuid);
                 }
-            } else {
-                Logger.Warning("Failed to path to waypoint id({Id}) coord {Coord} for npc {NpcName} - {NpcId} in patrol {PatrolId}", currentWaypoint.Id, currentWaypoint.Position, Value.Metadata.Name, Value.Metadata.Id, Patrol.Uuid);
             }
         }
 
@@ -1002,7 +1001,7 @@ public class FieldNpc : Actor<Npc> {
         // if we're at the last waypoint and we're not looping, we're done
         if (currentWaypoint.Id == lastWaypoint.Id && !Patrol.IsLoop) {
             Patrol = null;
-            arriveAtEnd = approachTask is null ? null : currentWaypoint;
+            arriveAtEnd = (approachTask?.Status ?? NpcTaskStatus.Cancelled) == NpcTaskStatus.Cancelled ? null : currentWaypoint;
             // A trigger's one-way path leaves the npc at its end: its idle walks (Walk_ routines within moveArea) and
             // its way back after a fight go around the last waypoint, not the spawn. Chosen here: a trigger moves an
             // npc to keep it there (02000086_bf 03_wave sends 21000086, moveArea 150, along MS2PatrolData_601).
