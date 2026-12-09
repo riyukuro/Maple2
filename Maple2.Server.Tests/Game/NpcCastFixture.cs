@@ -31,6 +31,8 @@ public abstract class NpcCastFixture : TriggerTestBase {
     protected FieldNpc npc = null!;
     // The caster's data when a test needs another (set before StartCaster).
     protected NpcMetadata? CasterMetadata;
+    // Where the caster spawns (a test on another mesh puts it on that mesh).
+    protected Vector3 SpawnAt = new(1000, 0, 0);
 
     [SetUp]
     public void ResetCasterMetadata() => CasterMetadata = null;
@@ -77,7 +79,7 @@ public abstract class NpcCastFixture : TriggerTestBase {
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, 1_000_000L);
 
         Assert.That(Field.NpcMetadata.TryGet(CasterId, out NpcMetadata? metadata), Is.True);
-        npc = Field.SpawnNpc(metadata!, new Vector3(1000, 0, 0), Vector3.Zero)!;
+        npc = Field.SpawnNpc(metadata!, SpawnAt, Vector3.Zero)!;
         test.Session.Player.Position = Vector3.Zero;
         npc.BattleState.ForceTarget(test.Session.Player);
         // The spawn state ends at the first movement update (no Regen_A in the rig): the npc then stands idle.

@@ -342,6 +342,8 @@ public class FieldNpc : Actor<Npc> {
 
     public MS2PatrolData? Patrol { get; private set; }
     private bool scriptPatrol;
+    // When a monster cut off from home is put back at its spawn (ResetsHome); 0 when none is due.
+    private long homeResetTick;
     private int currentWaypointIndex;
     // The last waypoint of a one-way patrol, whose ArriveAnimation still plays once the npc is there.
     private MS2WayPoint? arriveAtEnd;
@@ -617,6 +619,7 @@ public class FieldNpc : Actor<Npc> {
         if (BattleState.InBattle) {
             idleTask?.Cancel();
             idleTask = null;
+            homeResetTick = 0;
 
             return;
         }
@@ -643,15 +646,14 @@ public class FieldNpc : Actor<Npc> {
         }
 
         // A monster whose battle ended where no path leads home (pushed, knocked back or pulled off a ledge onto a part
-        // of the mesh with no link back) is put back at its spawn at once; the walk home would only take it to the
-        // edge nearest home and leave it there for good. Retail sends a far move in an ordinary sync block and the
-        // client draws it as a snap (CNpc::ApplySyncBlock places the npc when it is not a run). HP and the regen
-        // rule are unchanged, the target was already dropped with the battle.
-        if (hasBeenBattling && idleTask is null && MovementState.CastTask is null
-            && Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Navigation?.HomeCutOff() == true) {
-            ResetToSpawn();
-            returnTask = null;
-            hasBeenBattling = false;
+        // of the mesh with no link back) is put back at its spawn; the walk home would only take it to the edge nearest
+        // home and leave it there for good. The walk home starts as before and the reset waits HOME_RESET_DELAY_MS, past
+        // the next target search (BattleState searches every 500 ms): a target lost mid-fight with other players in
+        // reach is replaced there, and the battle goes on where it is. Retail sends a far move in an ordinary sync block
+        // and the client draws it as a snap (CNpc::ApplySyncBlock places the npc when it is not a run). HP and the
+        // regen rule are unchanged, the target was already dropped with the battle.
+        if (hasBeenBattling && idleTask is null && MovementState.CastTask is null && homeResetTick == 0 && ResetsHome()) {
+            homeResetTick = tickCount + HOME_RESET_DELAY_MS;
         }
 
         if (hasBeenBattling && idleTask is null && MovementState.CastTask is null) {
@@ -661,6 +663,17 @@ public class FieldNpc : Actor<Npc> {
             idleTask = MovementState.TryMoveTo(spawnPoint, false, ReturnSequence);
             returnTask = idleTask;
             hasBeenBattling = false;
+        }
+
+        // Still out of battle and still cut off once the delay is over (a jump lands first, a cast ends first): the reset.
+        if (homeResetTick != 0 && tickCount >= homeResetTick && !MovementState.IsJumping && MovementState.CastTask is null) {
+            homeResetTick = 0;
+            if (ResetsHome()) {
+                idleTask?.Cancel();
+                idleTask = null;
+                returnTask = null;
+                ResetToSpawn();
+            }
         }
 
         // If an idle or emoting home maid is stranded outside a shrunk plot or inside a newly placed
@@ -687,6 +700,14 @@ public class FieldNpc : Actor<Npc> {
             idleTask = NextRoutine(tickCount);
         }
     }
+
+    // One target search (500 ms) and a tick with no new target.
+    private const int HOME_RESET_DELAY_MS = 600;
+
+    // A monster (not an escort or ally, not a maid) off its patrol, not in the air, that stands on a part of the mesh
+    // with no path to its spawn. A patrolling monster keeps its route: its legs may fly between parts (PatrolLeg).
+    private bool ResetsHome() => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Patrol is null && !MovementState.IsJumping
+        && Navigation?.HomeCutOff() == true;
 
     private void ResetToSpawn() {
         if (Navigation == null || !Navigation.UpdatePosition(Origin)) {
