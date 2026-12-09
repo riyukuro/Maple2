@@ -32,13 +32,13 @@ public class UgcOxRulesTests {
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(-1000, 10, 10)), Is.False);
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000L + (1L << 32), 10, 10)), Is.False);
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000, 60, 10)), Is.False);
+            Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000, 45, 10)), Is.False);
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000, 5, 10)), Is.False);
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000, 10, 0)), Is.False);
             Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(1000, 10, 110)), Is.False);
         });
     }
 
-    // The stadium script's move_user maps are the stadium itself from the stadium, and nowhere else.
     // The entrant combo of the dialog movie runs 10 to 50 and opens on 50, so a host who changes nothing sends 50.
     [Test]
     public void DialogDefaultMaxIsAccepted() {
@@ -46,6 +46,7 @@ public class UgcOxRulesTests {
         Assert.That(UgcOxRules.Valid(new UgcOxRules.Settings(5000, 50, 90)), Is.True);
     }
 
+    // The stadium script's move_user maps are the stadium itself from the stadium, and nowhere else.
     [Test]
     public void MoveUserStaysInTheStadium() {
         Assert.Multiple(() => {

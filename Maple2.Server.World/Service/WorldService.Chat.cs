@@ -164,9 +164,14 @@ public partial class WorldService {
         return Task.FromResult(new ChatResponse());
     }
 
-    // The home OX quiz promote line goes to the one channel it names; a channel that is down misses it.
+    // The home OX quiz promote line goes to the one channel it names; a channel that is down misses it. No channel of
+    // the list (0, below it, or the instanced-content one, whose sessions are every channel's) is refused.
     private Task<ChatResponse> UgcEventChat(ChatRequest request) {
         int channel = request.UgcEvent.TargetChannel;
+        if (channel <= 0 || channelClients.IsInstanced(channel)) {
+            logger.Warning("Promote line of {CharacterId} refused: channel {Channel}", request.CharacterId, channel);
+            return Task.FromResult(new ChatResponse());
+        }
         if (!channelClients.TryGetClient(channel, out ChannelClient? client)) {
             logger.Information("Promote line of {CharacterId} not delivered: no channel {Channel}", request.CharacterId, channel);
             return Task.FromResult(new ChatResponse());

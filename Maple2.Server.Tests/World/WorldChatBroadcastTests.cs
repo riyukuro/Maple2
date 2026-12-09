@@ -32,10 +32,10 @@ public class WorldChatBroadcastTests {
         }
     }
 
-    private static void AddChannel(ChannelClientLookup lookup, int id, ChannelClient client) {
+    private static void AddChannel(ChannelClientLookup lookup, int id, ChannelClient client, bool instanced = false) {
         Type channelType = typeof(ChannelClientLookup).GetNestedType("Channel", BindingFlags.NonPublic)!;
         object channel = Activator.CreateInstance(channelType, Any, null,
-            [Enum.Parse(typeof(ChannelClientLookup).GetNestedType("ChannelStatus", BindingFlags.NonPublic)!, "Active"), id, false, new IPEndPoint(IPAddress.Loopback, 0), client, null, (ushort) 0, 0], null)!;
+            [Enum.Parse(typeof(ChannelClientLookup).GetNestedType("ChannelStatus", BindingFlags.NonPublic)!, "Active"), id, instanced, new IPEndPoint(IPAddress.Loopback, 0), client, null, (ushort) 0, 0], null)!;
         var channels = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(lookup)!;
         channels[id] = channel;
     }
@@ -67,6 +67,60 @@ public class WorldChatBroadcastTests {
             Assert.That(channels[id].Chats, Has.Count.EqualTo(id == down ? 0 : 1), $"channel {id}");
             // A channel that hangs is cut off by its own deadline, not waited on with the rest behind it.
             Assert.That(channels[id].Deadlines.Single(), Is.Not.Null.And.LessThanOrEqualTo(DateTime.UtcNow + WorldService.ChannelChatDeadline), $"channel {id}");
+        }
+    }
+
+    // The home OX quiz promote line (UgcEvent) from a home on the instanced-content Game server: the World hands it
+    // to the one channel it names, the host's, and no other.
+    private static (WorldService Service, Dictionary<int, FakeChannel> Channels) PromoteWorld() {
+        var lookup = new ChannelClientLookup();
+        var channels = new Dictionary<int, FakeChannel>();
+        foreach (int id in new[] { 0, 1, 3 }) {
+            channels[id] = new FakeChannel();
+            AddChannel(lookup, id, channels[id], instanced: id == 0);
+        }
+        var service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
+        typeof(WorldService).GetField("channelClients", Any)!.SetValue(service, lookup);
+        typeof(WorldService).GetField("logger", Any)!.SetValue(service, new LoggerConfiguration().CreateLogger());
+        return (service, channels);
+    }
+
+    private static ChatRequest Promote(int channel) => new() {
+        AccountId = 11,
+        CharacterId = 11,
+        Name = "host",
+        Message = "host's OX Quiz,0,0,2000,50,90",
+        UgcEvent = new ChatRequest.Types.UgcEvent { TargetChannel = channel },
+    };
+
+    [Test]
+    public void UgcEvent_GoesOnlyToTheNamedChannel() {
+        (WorldService service, Dictionary<int, FakeChannel> channels) = PromoteWorld();
+
+        service.Chat(Promote(3), null!).GetAwaiter().GetResult();
+
+        Assert.Multiple(() => {
+            Assert.That(channels[3].Chats, Has.Count.EqualTo(1));
+            Assert.That(channels[3].Deadlines.Single(), Is.Not.Null.And.LessThanOrEqualTo(DateTime.UtcNow + WorldService.ChannelChatDeadline));
+            Assert.That(channels[1].Chats, Is.Empty);
+            Assert.That(channels[0].Chats, Is.Empty);
+        });
+    }
+
+    // A channel the World does not have, 0 or below, or the instanced-content one: no channel gets the line and the
+    // sender gets an answer, not an error.
+    [TestCase(9)]
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void UgcEvent_NoChannelOfTheList_ReachesNoChannel(int target) {
+        (WorldService service, Dictionary<int, FakeChannel> channels) = PromoteWorld();
+
+        ChatResponse? response = null;
+        Assert.DoesNotThrow(() => response = service.Chat(Promote(target), null!).GetAwaiter().GetResult());
+
+        Assert.That(response, Is.Not.Null);
+        foreach ((int id, FakeChannel channel) in channels) {
+            Assert.That(channel.Deadlines, Is.Empty, $"channel {id}");
         }
     }
 }

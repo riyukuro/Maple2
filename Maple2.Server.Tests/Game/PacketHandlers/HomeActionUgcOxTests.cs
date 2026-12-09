@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
@@ -373,12 +374,19 @@ public class HomeActionUgcOxTests {
     }
 
     // c2s 1 on the instanced-content Game server: a home there is no channel's, so the promote line goes through the
-    // World to the channel the host came from. Before, it went only to the sessions of the instanced server.
+    // World to the channel the host came from, and the players of that channel on the instanced server (the host in
+    // the home) get it from there. Before, it went only to the sessions of the instanced server. It flips a static of
+    // the server, so it runs alone.
     [Test]
+    [NonParallelizable]
     public void Promote_OnTheInstancedGame_GoesToTheHostsChannel() {
         Begin(ticket: false);
         Listed();
         session.Player.Value.Character.ReturnChannel = 3;
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+        object server = typeof(GameSession).GetField("server", any)!.GetValue(session)!;
+        var sessions = (ConcurrentDictionary<long, GameSession>) typeof(GameServer).GetField("sessions", any)!.GetValue(server)!;
+        sessions[session.CharacterId] = session;
         FieldInfo instanced = typeof(GameServer).GetField("_instancedContent", BindingFlags.NonPublic | BindingFlags.Static)!;
         object? before = instanced.GetValue(null);
         instanced.SetValue(null, true);
@@ -397,6 +405,10 @@ public class HomeActionUgcOxTests {
             Assert.That(request.Message, Is.EqualTo($"{session.PlayerName}'s OX Quiz,0,0,2000,20,50"));
             Assert.That(request.UgcEvent.TargetChannel, Is.EqualTo(3));
         });
+        string line = Hex(ChatPacket.Message(session.AccountId, session.CharacterId, session.PlayerName, ChatType.UgcEvent,
+            $"{session.PlayerName}'s OX Quiz,0,0,2000,20,50"));
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.UserChat).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { line }));
     }
 
     // c2s 1 on a channel: the line stays on this server, the World is not asked.
