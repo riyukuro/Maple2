@@ -145,13 +145,28 @@ public class FieldNpc : Actor<Npc> {
         }
         if (rodeFrom != vehicle.Position || rodeTo != Position) {
             rodeFrom = vehicle.Position;
+            // On the mesh the npc takes the car's place as the mesh gives it; off it, it stands where the car is.
             if (Navigation == null || !Navigation.UpdatePosition(vehicle.Position)) {
-                Position = vehicle.Position;
+                PlaceAt(vehicle.Position);
             }
             rodeTo = Position;
             SendControl = true; // the Position setter does not mark the control dirty
         }
         Velocity = vehicle.Velocity;
+    }
+
+    // Puts the npc at a place a script, a teleport or a fallback names, as a spawn there would stand: the height is the
+    // standing height there (FieldManager.NpcStand), the agent moves to the place too (the next path starts from the new
+    // place, not from the old one), and a control block goes out the same tick unless the caller sends its own.
+    // sendControl: false is for a caller whose own packet already carries the place (a jump).
+    public void PlaceAt(Vector3 position, bool sendControl = true) {
+        Vector3 stand = Field.NpcStand(position);
+        // The agent snaps to the mesh; the npc itself stands exactly at the named place (off the mesh the agent stays).
+        Navigation?.UpdatePosition(stand);
+        Position = stand;
+        if (sendControl) {
+            SendControl = true; // the Position setter does not mark the control dirty
+        }
     }
 
     // The first live slave in summon order whose npc id is a ride id (AiRide.Vehicle), found without a list per tick.

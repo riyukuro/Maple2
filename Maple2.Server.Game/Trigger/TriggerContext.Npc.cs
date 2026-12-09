@@ -108,15 +108,13 @@ public partial class TriggerContext {
         DebugLog("[MoveNpcToPos] spawnId:{SpawnId}", spawnId);
         foreach (FieldNpc npc in Field.EnumerateNpcs()) {
             if (npc.SpawnPointId == spawnId) {
-                // The agent moves too: the next path starts from the new place, not from the old one.
-                if (npc.Navigation == null || !npc.Navigation.UpdatePosition(position)) {
-                    npc.Position = position;
-                }
+                // The npc stands there as a spawn at the place would, the agent moves too and the client gets the place
+                // this tick.
+                npc.PlaceAt(position);
                 // A trigger moves an npc to keep it there (as the end of a script patrol does): its walk home and the
                 // reset of a monster cut off from home (FieldNpc.ResetsHome) go to the new place.
                 npc.Origin = npc.Position;
                 npc.Rotation = rotation;
-                npc.SendControl = true;
             }
         }
     }

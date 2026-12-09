@@ -10,6 +10,7 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
@@ -476,6 +477,39 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
 
         Action("""<action name="move_npc_to_pos" pos="-13, 288, 1951" rot="0,0,45" spawn_id="101" />""");
         Assert.That(Field.EnumerateNpcs().Single(npc => npc.SpawnPointId == 101).Position, Is.EqualTo(new Vector3(-13, 288, 1951)));
+    }
+
+    // move_npc_to_pos puts the npc where a spawn at the point would stand (FieldManager.NpcStand), the agent with it, and
+    // the client gets the place this tick: a point over the mesh but high above its floor (a flier's) kept the height
+    // the navmesh snap gave, which dropped the npc to the floor.
+    [Test]
+    public void MoveNpcToPos_StandsAsASpawnThere_AndSendsTheControlThisTick() {
+        StartSpawns(Spawn(101, new Vector3(300, 0, 0), new SpawnPointNPCListEntry(MobId, 1)));
+        Action("""<action name="spawn_monster" spawn_ids="101" />""");
+        FieldNpc npc = Field.EnumerateNpcs().Single();
+        var cells = new List<(int, int, int)>();
+        for (int x = -14; x <= 14; x++) {
+            for (int y = -14; y <= 14; y++) {
+                cells.Add((x, y, -1));
+            }
+        }
+        Field.Navigation.Collision = new FieldCollision(cells, [], []);
+        Vector3 target = new(600, 300, 40);
+        Vector3 stand = Field.NpcStand(target);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        Action("""<action name="move_npc_to_pos" pos="600,300,40" rot="0,0,45" spawn_id="101" />""");
+
+        Vector3 agent = npc.Navigation!.GetAgentPosition();
+        Assert.Multiple(() => {
+            Assert.That(stand.Z, Is.EqualTo(40), "a flier over the floor keeps its height");
+            Assert.That(npc.Position, Is.EqualTo(stand));
+            Assert.That(npc.Origin, Is.EqualTo(stand));
+            Assert.That(agent.X, Is.EqualTo(600).Within(1f));
+            Assert.That(agent.Y, Is.EqualTo(300).Within(1f));
+            Assert.That(npc.SendControl, Is.True);
+        });
     }
 
     // arcade_spring_farm_spawn_monster (11, 51000001): the spawn points spawn and each is worth the score once.

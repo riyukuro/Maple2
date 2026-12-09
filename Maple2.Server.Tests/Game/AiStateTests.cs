@@ -9,6 +9,7 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
@@ -1786,5 +1787,75 @@ public class AiStateTests : TriggerTestBase {
         npc.AiState.Update(Field.FieldTick);
 
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.NpcNotice), Is.EqualTo(1));
+    }
+
+    // A block floor with its top at 0 under the whole test area and past it (the mesh is 2000 wide): a point off the
+    // mesh over it stands one under it, as a spawn there does.
+    private void FloorUnderTheField() {
+        var cells = new List<(int, int, int)>();
+        for (int x = -30; x <= 30; x++) {
+            for (int y = -30; y <= 30; y++) {
+                cells.Add((x, y, -1));
+            }
+        }
+        Field.Navigation.Collision = new FieldCollision(cells, [], []);
+    }
+
+    // A teleport puts the agent there too (the next path starts from the new place) and the client gets the place this
+    // tick: the position alone moved the npc under the agent and sent nothing until the next cadence block.
+    [Test]
+    public void TeleportNode_MovesTheAgent_AndSendsTheControlThisTick() {
+        Spawn([new TeleportNode("teleport", [], new Vector3(300, 600, 0), 100, Vector3.Zero, 0, 0, 0, false)]);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Vector3 agent = npc.Navigation!.GetAgentPosition();
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(300, 600, -NpcGround.Depth)));
+            Assert.That(agent.X, Is.EqualTo(300).Within(1f));
+            Assert.That(agent.Y, Is.EqualTo(600).Within(1f));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // A jump to a point off the mesh lands standing as a spawn there would (the raw point was kept before); the jump
+    // packet carries the place, so no control block is added.
+    [Test]
+    public void JumpNode_OffTheMesh_LandsStandingOnTheFloor() {
+        Spawn([new JumpNode("jump", [], new Vector3(3000, 0, 3), 100, 1f, NodeJumpType.JumpA, 0, false)]);
+        FloorUnderTheField();
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+        bool sent = npc.SendControl;
+        // The arc's landing point (the jump's second member).
+        var jump = ((Vector3 From, Vector3 To, float Scale, long Start, long Duration, long Hold, bool IsStep)?) typeof(MovementState).GetField("jump", Any)!.GetValue(npc.MovementState);
+
+        Assert.Multiple(() => {
+            Assert.That(jump?.To, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
+            Assert.That(sent, Is.False);
+        });
+    }
+
+    // A rider whose car is off the mesh stands on the floor under the car, not at the car's raw height.
+    [Test]
+    public void Ride_CarOffTheMesh_RiderStandsOnTheFloor() {
+        Spawn([]);
+        FloorUnderTheField();
+        Assert.That(Field.NpcMetadata.TryGet(NpcId, out NpcMetadata? metadata), Is.True);
+        FieldNpc car = Field.SpawnNpc(metadata!, new Vector3(300, 0, 0), Vector3.Zero)!;
+        car.Position = new Vector3(3000, 0, 3);
+        ((List<(int Group, FieldNpc Npc, bool LeavesWithSummoner)>) typeof(FieldNpc).GetField("summons", Any)!.GetValue(npc)!).Add((1, car, true));
+        npc.RideNpcIds = [NpcId];
+        npc.SendControl = false;
+
+        typeof(FieldNpc).GetMethod("FollowVehicle", Any)!.Invoke(npc, null);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
+            Assert.That(npc.SendControl, Is.True);
+        });
     }
 }

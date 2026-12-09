@@ -636,8 +636,9 @@ public class AiState {
     }
 
     private void ProcessNode(TeleportNode node) {
-        // A teleport point on a block top stands one under it, as a spawn does (FieldManager.NpcStand).
-        actor.Position = actor.Field.NpcStand(node.Pos);
+        // A teleport point on a block top stands one under it, as a spawn does (FieldManager.NpcStand); the agent moves
+        // there too and the client gets the place the same tick.
+        actor.PlaceAt(node.Pos);
 
         if (node.FacePos == new Vector3(0, 0, 0)) {
             return;
@@ -732,7 +733,8 @@ public class AiState {
         }
         Vector3 from = actor.Position;
         if (actor.Navigation == null || !actor.Navigation.UpdatePosition(node.Pos)) {
-            actor.Position = node.Pos;
+            // Off the mesh: the landing stands as a spawn there would (the jump packet below is the control block).
+            actor.PlaceAt(node.Pos, sendControl: false);
         }
         Vector3 to = actor.Position;
         float duration = AiJump.Duration(from, to, node.Speed);
