@@ -258,11 +258,14 @@ public class PvpHandler : FieldPacketHandler {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_null_guild));
             return;
         }
-        SeasonDataTable.Entry? season = Maple2.Model.Game.GuildPvp.CurrentSeason(session.TableMetadata.SeasonDataTable.GuildPvp, DateTime.Now);
-        if (season == null) {
-            session.Send(GuildPacket.Error(GuildError.s_guild_err_isNotVsGameTime));
+        IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons = session.TableMetadata.SeasonDataTable.GuildPvp;
+        DateTime now = DateTime.Now;
+        GuildError seasonError = Maple2.Model.Game.GuildPvp.SeasonError(seasons, now);
+        if (seasonError != GuildError.none) {
+            session.Send(GuildPacket.Error(seasonError));
             return;
         }
+        SeasonDataTable.Entry season = Maple2.Model.Game.GuildPvp.CurrentSeason(seasons, now)!;
         Maple2.Model.Game.Character character = session.Player.Value.Character;
         character.ChampionSeasonId = season.Id;
         character.ChampionGuildId = guild.Id;

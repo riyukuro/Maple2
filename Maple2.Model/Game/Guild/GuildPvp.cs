@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using Maple2.Model.Error;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 
@@ -42,6 +43,12 @@ public class GuildPvp {
     public static SeasonDataTable.Entry? CurrentSeason(IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons, DateTime now) {
         return seasons.Values.Where(season => season.StartTime <= now && now < season.EndTime)
             .OrderBy(season => season.Id).FirstOrDefault();
+    }
+
+    // The error for a championship request outside every guild season: the client registers and takes its championship
+    // guild only in a current season (OnRegistPVP, CGuildInfo::UpdateSeason), so the server refuses the same way.
+    public static GuildError SeasonError(IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons, DateTime now) {
+        return CurrentSeason(seasons, now) == null ? GuildError.s_guild_err_isNotVsGameTime : GuildError.none;
     }
 
     // The season's name: its start month, the form the season table's seasonName attribute uses ("March 2026").

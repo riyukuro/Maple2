@@ -561,6 +561,11 @@ public partial class WorldService {
         if (!guildPvpLookup.IsOpen) {
             return new GuildResponse { Error = (int) GuildError.s_guild_err_isNotVsGameTime };
         }
+        // The event schedule is open, but the client registers only in a current guild season (OnRegistPVP).
+        GuildError seasonError = Maple2.Model.Game.GuildPvp.SeasonError(manager.TableMetadata.SeasonDataTable.GuildPvp, DateTime.Now);
+        if (seasonError != GuildError.none) {
+            return new GuildResponse { Error = (int) seasonError };
+        }
         if (manager.OnlineCount() < GuildPvpMinOnline) {
             return new GuildResponse { Error = (int) GuildError.s_guild_err_requireOnlineUserCount, ErrorArg = GuildPvpMinOnline };
         }
