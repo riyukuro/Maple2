@@ -234,7 +234,8 @@ public static class NpcControlRules {
 
     // How far below a ledge (map units) the floor may be for a push or a dash to step down onto it: the ground
     // height the client probes ahead each frame (CPushControl, hitcontrol.cpp; the linear and move motion
-    // controllers, motioncontroller.cpp). A push with pushFall goes over any drop.
+    // controllers, motioncontroller.cpp). A push with pushFall goes over any drop. An npc's dash further needs a way
+    // back up from that floor (AgentNavigation.MoveStraight's mustGetBack).
     public const float PUSH_DROP = 150;
     public const float DASH_DROP = 750;
 

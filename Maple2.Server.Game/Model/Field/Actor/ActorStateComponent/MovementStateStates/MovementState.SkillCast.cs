@@ -197,9 +197,11 @@ public partial class MovementState {
         // When the client's probe finds the dash blocked its motion controller ends the whole motion (duration and
         // distance zeroed, motioncontroller.cpp:293-325), so a dash stops at the first block: a straight move over the
         // navmesh ends at the first wall, or at a ledge with no floor within DASH_DROP below, and never hops a gap
-        // to another island.
+        // to another island. The client's probe is the player's, who climbs back by jumping; an npc steps down only to
+        // a floor it can walk back up from, so a dash off a cliff edge never leaves it in a valley out of its targets'
+        // reach (mustGetBack).
         if (offset != Vector3.Zero) {
-            actor.Navigation!.MoveStraight(newPosition, NpcControlRules.DASH_DROP);
+            actor.Navigation!.MoveStraight(newPosition, NpcControlRules.DASH_DROP, mustGetBack: true);
         }
 
         float timeStep = 0;

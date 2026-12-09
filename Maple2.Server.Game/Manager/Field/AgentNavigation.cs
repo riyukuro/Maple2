@@ -355,11 +355,16 @@ public sealed class AgentNavigation {
     // move at the edge. False only as StraightMove is.
     // With the map's collision, a floor past the ledge that has a wall between it and the edge (a railing or a thin
     // wall, WallBetween) is not stepped down to: the move ends at the edge.
+    // With a wayBack filter, a floor past the ledge from which no path under that filter leads back to the move's
+    // start poly (a valley under a cliff, a pit with no ramp or step link up) is not stepped down to either: the move
+    // ends at the edge, so a move of the npc's own never strands it where it cannot get back to its fight.
     public static bool LedgeMove(DtNavMeshQuery query, IDtQueryFilter filter, RcVec3f from, RcVec3f to, float maxDrop, out RcVec3f end,
-            FieldCollision? collision = null) {
+            FieldCollision? collision = null, IDtQueryFilter? wayBack = null) {
         if (!StraightMove(query, filter, from, to, out end)) {
             return false;
         }
+        long startRef = 0;
+        RcVec3f start = end;
         for (int drops = 0; drops < 4 && maxDrop > LEDGE_MIN_DROP; drops++) {
             float restX = to.X - end.X;
             float restZ = to.Z - end.Z;
@@ -367,6 +372,15 @@ public sealed class AgentNavigation {
             if (rest < 0.01f || !FloorPastLedge(query, filter, end, restX / rest, restZ / rest, maxDrop, out long floorRef, out RcVec3f floor)
                 || WallBetween(collision, end, floor)) {
                 return true;
+            }
+            if (wayBack != null) {
+                if (startRef == 0 && (!SnapToMesh(query, filter, from, out start)
+                        || query.FindNearestPoly(start, NearestPolyExtents, filter, out startRef, out _, out _).Failed() || startRef == 0)) {
+                    return true;
+                }
+                if (PathCutOff(query, wayBack, floorRef, startRef, floor, start)) {
+                    return true;
+                }
             }
             float done = MathF.Sqrt((floor.X - end.X) * (floor.X - end.X) + (floor.Z - end.Z) * (floor.Z - end.Z));
             var target = new RcVec3f(to.X, floor.Y, to.Z);
@@ -546,14 +560,18 @@ public sealed class AgentNavigation {
     // Moves the npc in a straight line over the navmesh towards the position and stops it at the first wall or
     // ledge (StraightMove); with a maxDrop (map units) it steps down a ledge whose floor is at most that far below
     // (LedgeMove). False when it could not move at all.
+    // With mustGetBack (the npc's own dash) it steps down only to a floor it can walk back up from to where it
+    // started, taking 1-block step jumps when it can (CanStepJump); else the move ends at the edge (LedgeMove's
+    // wayBack). A push is a hit taken and lands where the ledge rule puts it.
     // With the map's collision the move never ends inside a solid the navmesh runs through: it ends short of where
     // the body first meets that solid, or does not move at all (InSolid).
-    public bool MoveStraight(Vector3 position, float maxDrop = 0) {
+    public bool MoveStraight(Vector3 position, float maxDrop = 0, bool mustGetBack = false) {
         float scale = DotRecastHelper.MapRotation.GetRightAxis().Length();
         DtNavMeshQuery query = crowd.GetNavMeshQuery();
         IDtQueryFilter filter = crowd.GetFilter(0);
         RcVec3f from = navigation.MeshPoint(npc.Position);
-        if (!LedgeMove(query, filter, from, navigation.MeshPoint(position), maxDrop * scale, out RcVec3f end, navigation.Collision)) {
+        IDtQueryFilter? wayBack = mustGetBack ? (CanStepJump ? navigation.StepJumpFilter : filter) : null;
+        if (!LedgeMove(query, filter, from, navigation.MeshPoint(position), maxDrop * scale, out RcVec3f end, navigation.Collision, wayBack)) {
             return false;
         }
 
