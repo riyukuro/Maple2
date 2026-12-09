@@ -411,6 +411,14 @@ public class FieldNpc : Actor<Npc> {
     // Set by the GM NPC control window (SetDebugMode 4, AI off): the NPC stops choosing what to do next.
     // What it already does (a move, a cast) runs to its end.
     public volatile bool AiOff;
+    // The field tick until which the npc makes no choices of its own (no target search, AI or idle routine), set by a
+    // trigger spawn's delay (TriggerContext.SpawnMonster). The original server sends the npc at once and it stays put for
+    // the delay: 52000150's 21000 npcs fight 22-23 s after their add, and 52010026's 5000/6000 monsters go into battle
+    // 6-9 s after theirs where the npcs of 0 take 3 s. Orders it is given (a trigger's move, a cast) still run:
+    // 52000069's npc (4000) walks at 3.1 s on its script's move. Chosen here: a hit ends the hold, so a monster is never
+    // beaten while it stands still. Written by the hitter's thread.
+    private long aiHoldUntilTick;
+    public long AiHoldUntilTick { get => Volatile.Read(ref aiHoldUntilTick); set => Volatile.Write(ref aiHoldUntilTick, value); }
 
     public FieldNpc(FieldManager field, int objectId, DtCrowdAgent? agent, Npc npc, string aiPath, string spawnAnimation = "", string? patrolDataUUID = null) : base(field, objectId, npc, field.NpcMetadata) {
         IdleSequenceMetadata = npc.Animations.GetValueOrDefault("Idle_A") ?? new AnimationSequenceMetadata(string.Empty, -1, 1f, []);
@@ -536,7 +544,10 @@ public class FieldNpc : Actor<Npc> {
                 MinimumHpPercent = 0;
                 BattleState.TargetNode = null;
             }
-            BattleState.Update(tickCount);
+            bool held = tickCount < AiHoldUntilTick;
+            if (!held) {
+                BattleState.Update(tickCount);
+            }
             MovementState.SetStunned(TakesStun());
             if (this is FieldPet { OwnerId: not 0 } pet) {
                 MovementState.SetSummonRevive(pet.OwnerDown);
@@ -544,8 +555,13 @@ public class FieldNpc : Actor<Npc> {
             }
             isStunned = MovementState.State is ActorState.Stun or ActorState.Hit or ActorState.SummonRevive; // held: no AI, no tasks
             if (!AiOff && !isStunned && !MovementState.IsStepJumping) {
-                AiState.Update(tickCount);
-                DoIdleBehavior(tickCount);
+                if (!held) {
+                    AiState.Update(tickCount);
+                    DoIdleBehavior(tickCount);
+                } else if (OnScriptPath) {
+                    // A trigger's move order (move_npc) is walked by the idle routine's waypoints: it runs in the hold.
+                    DoIdleBehavior(tickCount);
+                }
             }
         }
 
@@ -978,6 +994,7 @@ public class FieldNpc : Actor<Npc> {
 
     private void CreditDamage(IActor caster, long amount) {
         LastDamageTick = Environment.TickCount64;
+        AiHoldUntilTick = 0;
         Volatile.Write(ref lastHitTick, Field.FieldTick);
         // A hit taken out of battle (from a player out of the monster's sight or hidden from it) starts no battle: the
         // health it took comes back as after a battle, from the regen start time after the hit.

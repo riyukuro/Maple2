@@ -25,12 +25,11 @@ public partial class TriggerContext {
     // flag, and send the talk state to npcs of both (NpcControlRules.SpawnSequence has the counts). It is read and left.
     public void SpawnMonster(int[] spawnIds, bool autoTarget, int delay) {
         DebugLog("[CreateMonster] spawnIds:{SpawnIds}, autoTarget:{AutoTarget}, delay:{Delay}", string.Join(", ", spawnIds), autoTarget, delay);
+        // The delay (arg3) does not hold the spawn back: the original server adds the npc on the tick the state runs and
+        // holds its own choices for the delay instead (FieldNpc.AiHoldUntilTick). 52010026's Peachy (30000) is added with the second
+        // scene's camera, which shows her; spawned 30 s later she came after the scene had ended.
         foreach (int spawnId in spawnIds) {
-            if (delay > 0) {
-                Events.Schedule(() => SpawnNpc(spawnId), TimeSpan.FromMilliseconds(delay));
-            } else {
-                SpawnNpc(spawnId);
-            }
+            SpawnNpc(spawnId, aiHoldMs: Math.Max(delay, 0));
         }
     }
 
@@ -412,7 +411,7 @@ public partial class TriggerContext {
         return npcSpawns.FirstOrDefault(spawn => spawn.SpawnPointId == spawnId);
     }
 
-    private void SpawnNpc(int spawnId, int score = 0) {
+    private void SpawnNpc(int spawnId, int score = 0, int aiHoldMs = 0) {
         SpawnPointNPC? spawn = FindSpawnPoint(Field.Entities.EventNpcSpawns, Field.Entities.NpcSpawns, spawnId);
         if (spawn == null) {
             logger.Warning("[SpawnNpc] Trigger {Trigger} of field {MapId}: no spawn point {SpawnId}", owner.Value.Name, Field.MapId, spawnId);
@@ -474,6 +473,9 @@ public partial class TriggerContext {
                 fieldNpc.SpawnPointSequence = NpcControlRules.SpawnSequence(eventSpawn.SpawnAnimation);
             }
             fieldNpc.TriggerScore = score;
+            if (aiHoldMs > 0) {
+                fieldNpc.AiHoldUntilTick = Field.FieldTick + aiHoldMs;
+            }
 
             Field.Broadcast(FieldPacket.AddNpc(fieldNpc));
             Field.Broadcast(ProxyObjectPacket.AddNpc(fieldNpc));

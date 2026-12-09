@@ -1506,14 +1506,6 @@ public class TriggerNpcTests : TriggerTestBase {
         Assert.That((boat.Patrol, boat.OnScriptPath, other.Patrol, far.Patrol), Is.EqualTo((patrol, true, (MS2PatrolData?) null, (MS2PatrolData?) null)));
     }
 
-    // spawn_monster (8884): with a delay each spawn point's spawn waits on the script's queue (the spawn itself
-    // needs the field's navmesh, which the test field has none of).
-    [Test]
-    public void SpawnMonster_DelayedSpawnsQueue() {
-        Action("""<action name="spawn_monster" spawn_ids="101,102" delay="1000" />""");
-        Assert.That(context.Events.Count, Is.EqualTo(2));
-    }
-
     // set_dialogue (3571): type 1 is a balloon over the spawn point's npc, type 2 a cinematic talk of the npc id;
     // time is in seconds.
     [Test]

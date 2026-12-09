@@ -15,6 +15,8 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
@@ -205,6 +207,94 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
             Assert.That(wire[spawnTicks + 1].state, Is.EqualTo(ActorState.Idle));
             Assert.That(wire[spawnTicks + 1].serial, Is.EqualTo((short) (spawnEntries[0].serial + 1)));
         });
+    }
+
+    // spawn_monster's delay (arg3) does not hold the spawn back: the original server adds the npc on the tick the state runs (52010026's
+    // Peachy, 30000, with the second scene's camera; its 111-125, 5000 and 6000, on one tick), so she is there for the
+    // scene that shows her. Before, the npc came 30 s later, after that scene had ended.
+    [Test]
+    public void SpawnMonster_DelaySpawnsAtOnce() {
+        StartSpawns();
+        typeof(MapEntityMetadata).GetField("<EventNpcSpawns>k__BackingField", Any)!.SetValue(Field.Entities,
+            new Dictionary<int, EventSpawnPointNPC> {
+                [1000] = new("", 1000, new Vector3(300, 0, 0), default, true, false, 0, 1, [new SpawnPointNPCListEntry(FriendId, 1)], 0, 0, ""),
+                [111] = new("", 111, new Vector3(-300, 0, 0), default, true, false, 0, 1, [new SpawnPointNPCListEntry(MobId, 1)], 0, 0, ""),
+            });
+
+        Action("""<action name="spawn_monster" spawn_ids="1000" auto_target="0" delay="30000" />""");
+        Action("""<action name="spawn_monster" spawn_ids="111" auto_target="0" delay="6000" />""");
+        Assert.That(Field.Npcs.Values.Select(npc => npc.SpawnPointId), Is.EqualTo(new[] { 1000 }));
+        Assert.That(Field.Mobs.Values.Select(npc => npc.SpawnPointId), Is.EqualTo(new[] { 111 }));
+        Assert.That(Sent(SendOp.FieldAddNpc), Has.Count.EqualTo(2));
+        Assert.That(context.Events.Count, Is.EqualTo(0), "nothing waits on the script's queue");
+    }
+
+    // A monster 300 from the player at event point 5, spawned by spawn_monster with the delay; step(n) runs n field
+    // ticks of 100 ms.
+    private FieldNpc DelayedMob(int delay, out Action<int> step) {
+        StartSpawns();
+        typeof(MapEntityMetadata).GetField("<EventNpcSpawns>k__BackingField", Any)!.SetValue(Field.Entities,
+            new Dictionary<int, EventSpawnPointNPC> {
+                [5] = new("", 5, new Vector3(300, 0, 0), default, true, false, 0, 1, [new SpawnPointNPCListEntry(MobId, 1)], 0, 0, ""),
+            });
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field,
+            NpcTable(Npc(MobId, 0) with { Distance = new NpcMetadataDistance(0, 1000, 300, 300, 1000, 300, 300) }));
+        Field.Players[test.Session.Player.ObjectId] = test.Session.Player;
+
+        Action($"""<action name="spawn_monster" spawn_ids="5" auto_target="0" delay="{delay}" />""");
+        FieldNpc npc = Field.Mobs.Values.Single();
+        long tick = Field.FieldTick;
+        step = count => {
+            for (int i = 0; i < count; i++) {
+                tick += 100;
+                typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+                Field.Scheduler.InvokeAll();
+                npc.Update(tick);
+            }
+        };
+        return npc;
+    }
+
+    // The delay holds the npc's own choices instead: the original server keeps 52000150's 400-404 (21000) from battle
+    // until 22-23 s after their add, and 52010026's npcs of 5000 and 6000 go into battle 6-9 s after the add where the
+    // same map's npcs of 0 take 3 s. The monster takes no target until the delay has passed, then takes the player
+    // within 1.5 s; one without a delay takes it at once.
+    [TestCase(0)]
+    [TestCase(5000)]
+    [TestCase(21000)]
+    public void SpawnMonster_DelayHoldsTheNpcUntilItPasses(int delay) {
+        FieldNpc npc = DelayedMob(delay, out Action<int> step);
+        if (delay > 0) {
+            step(delay / 100 - 1);
+            Assert.That(npc.BattleState.Target, Is.Null);
+            step(16);
+        } else {
+            step(15);
+        }
+        Assert.That(npc.BattleState.Target, Is.SameAs(test.Session.Player));
+    }
+
+    // Chosen here: a hit ends the hold, and the hit npc fights at once.
+    [Test]
+    public void SpawnMonster_DelayHitEndsTheHold() {
+        FieldNpc npc = DelayedMob(30000, out Action<int> step);
+        step(5);
+        Assert.That(npc.BattleState.Target, Is.Null);
+
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var skill = new SkillMetadata(1, 1, null, property, null!, null!);
+        var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: true, Value: 1,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
+        };
+        npc.ApplyDamage(test.Session.Player, new DamageRecord(skill, attack), attack);
+        Assert.That(npc.AiHoldUntilTick, Is.EqualTo(0));
+        // The hit's reaction is not under test (the test field has no map property): it leaves the queue first.
+        var hits = (NpcControlRules.PendingHits) typeof(MovementState).GetField("pendingHits", Any)!.GetValue(npc.MovementState)!;
+        hits.Apply((_, _) => true);
+        step(6);
+        Assert.That(npc.BattleState.Target, Is.SameAs(test.Session.Player));
     }
 
     // An event point left at NpcCount 0 (the flat default) spawns its whole list: 02000384_bf's 402 is the barricade
@@ -467,7 +557,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
 
     // An npc of spawn 101 at the origin with the made-up npc's model playing these sequences (each 1 s with its end key), sent along the patrol
     // by move_npc and updated for ten seconds of field ticks.
-    private FieldNpc WalkPatrol(NpcMetadata npc, string[] sequences, MS2PatrolData patrol, Action<FieldNpc>? onStep = null) {
+    private FieldNpc WalkPatrol(NpcMetadata npc, string[] sequences, MS2PatrolData patrol, Action<FieldNpc>? onStep = null, int delay = 0) {
         StartSpawns(Spawn(101, Vector3.Zero, new SpawnPointNPCListEntry(npc.Id, 1)));
         NpcMetadataStorage table = NpcTable(npc);
         var animations = new LRUCache<string, AnimationMetadata>(10, 1);
@@ -477,7 +567,7 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, table);
         typeof(MapEntityMetadata).GetField("<Patrols>k__BackingField", Any)!.SetValue(Field.Entities, new List<MS2PatrolData> { patrol });
 
-        Action("""<action name="spawn_monster" spawn_ids="101" auto_target="0" />""");
+        Action($"""<action name="spawn_monster" spawn_ids="101" auto_target="0" delay="{delay}" />""");
         Action($"""<action name="move_npc" spawn_id="101" patrol_name="{patrol.Name}" />""");
         FieldNpc walker = Field.EnumerateNpcs().Single();
         long tick = Field.FieldTick;
@@ -544,6 +634,19 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
             [new MS2WayPoint("48f49404", true, new Vector3(-450, 0, 0), Vector3.Zero, "", "", 0, false)]);
 
         FieldNpc npc = WalkPatrol(anos, ["Idle_A", "Walk_A", "Run_A"], patrol);
+        Assert.That(Vector3.Distance(npc.Position, new Vector3(-450, 0, 0)), Is.LessThan(30));
+    }
+
+    // A trigger's order runs during a spawn_monster delay: the original server's 52000069 npc (delay 4000) walks at 3.1 s
+    // on its script's move. Here the npc of delay 30000 walks the patrol in its first 10 s, still held.
+    [Test]
+    public void SpawnMonster_DelayLetsOrdersRun() {
+        NpcMetadata mob = Npc(MobId, 0) with { Action = new NpcMetadataAction(0, 100, 200, [], 0, "") };
+        var patrol = new MS2PatrolData("uuid", "MS2PatrolData_2000", false, 2, false,
+            [new MS2WayPoint("w1", true, new Vector3(-450, 0, 0), Vector3.Zero, "", "", 0, false)]);
+
+        FieldNpc npc = WalkPatrol(mob, ["Idle_A", "Walk_A", "Run_A"], patrol, delay: 30000);
+        Assert.That(npc.AiHoldUntilTick, Is.GreaterThan(Field.FieldTick));
         Assert.That(Vector3.Distance(npc.Position, new Vector3(-450, 0, 0)), Is.LessThan(30));
     }
 
