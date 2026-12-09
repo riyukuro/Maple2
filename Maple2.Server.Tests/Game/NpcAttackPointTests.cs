@@ -433,6 +433,30 @@ public class NpcAttackPointTests : TriggerTestBase {
             Is.EqualTo(inRange ? new[] { (regionId, Player.Position) } : Array.Empty<(int, Vector3)>()));
     }
 
+    // A player's hit with an attack that has a cube magic path (the wizard's Ice Spear 10300051, path 103000511, region
+    // 10300052): the client sends the region path packet where the shot ended, on a hit too, and that packet places the
+    // attack's regions (SkillHandler.HandleCubeMagicPath). The hit itself places none at the target, or the target
+    // gets two regions and two damage lines from one shot. Without a cube path the hit places them as before.
+    [TestCase(0L)]
+    [TestCase(103000511L)]
+    public void APlayerHitPlacesNoRegionTheCubePathPlaces(long cubeMagicPathId) {
+        const int regionId = 10300052;
+        SkillEffectMetadata splash = Region(regionId, noTarget: false);
+        mob.Position = new Vector3(200, 50, 0);
+        var motion = new SkillMetadataMotion(new SkillMetadataMotionProperty("Attack_01_A", 1, 0, false),
+            [Attack() with { Skills = [splash], CubeMagicPathId = cubeMagicPathId }], new Dictionary<string, byte>());
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with { Motions = [motion] };
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var cast = new SkillRecord(new SkillMetadata(10300051, 1, null, property, null!, level), 502, Player);
+        Assert.That(cast.TrySetMotionPoint(0), Is.True);
+        cast.Targets.TryAdd(mob.ObjectId, mob);
+
+        Player.TargetAttack(cast);
+
+        Assert.That(Field.DebugFieldSkills.Select(skill => (skill.Value.Id, skill.Position)),
+            Is.EqualTo(cubeMagicPathId == 0 ? new[] { (regionId, mob.Position) } : Array.Empty<(int, Vector3)>()));
+    }
+
     // targetNpcID: 50001412 (KR: its proc's target must be npc 23000116, 23000117 or 23000118) holds only on those
     // npcs; a player target is not asked.
     [Test]

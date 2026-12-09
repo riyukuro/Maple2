@@ -335,6 +335,12 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
         // which handles splash placement independently — this loop must not create a duplicate.
         // A shot that landed its own regions (SplashPlaced) leaves only the splashes that need a target here.
         splashEffects = NpcSplashRules.AtTargets(splashEffects, NpcSplashRules.NoTarget, record.SplashPlaced).ToArray();
+        // A player's attack with a cube magic path gets its regions from the client's region path packet, which the
+        // client sends where the shot ended, on a hit too (SkillHandler.HandleCubeMagicPath, Field.AddSkill(record)).
+        // Placing them at the targets as well gave Ice Spear (10300051) two regions and two damage lines per hit.
+        if (record.Caster is FieldPlayer && record.Attack.CubeMagicPathId != 0) {
+            splashEffects = [];
+        }
         foreach (IActor target in record.Targets.Values) {
             if (target.ObjectId == record.Caster.ObjectId) {
                 if (splashEffects.Length > 0 && record.Attack.CubeMagicPathId == 0) {
