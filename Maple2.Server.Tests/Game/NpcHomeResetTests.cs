@@ -117,6 +117,30 @@ public class NpcHomeResetTests : NpcCastFixture {
         });
     }
 
+    // An AI jump node flies the npc to the other part and its battle ends in the air: the reset is judged where it lands
+    // and puts it back at its spawn once the delay is over.
+    [Test]
+    public void ABattleEndingInAJumpToThePartWithNoWayHome_ResetsOnceLanded() {
+        StartWalker();
+        Vector3 home = npc.Origin;
+        Vector3 from = npc.Position;
+        Vector3 to = new(-1000, 0, 0);
+        Assert.That(npc.Navigation!.UpdatePosition(to), Is.True);
+        npc.MovementState.StartJump(from, to, 1f, 1f);
+        EndBattle();
+
+        RunTo(Field.FieldTick + 300);
+        Assert.That(npc.MovementState.IsJumping, Is.True, "still in the air");
+
+        RunTo(Field.FieldTick + 3000);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.MovementState.IsJumping, Is.False);
+            Assert.That(Ground(npc.Position, home), Is.LessThan(50), $"at its spawn, not stranded at {npc.Position}");
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
     // A trigger's move to a position (MoveNpcToPos, a boss sent to a stage area) keeps the npc there: the agent moves
     // too and the spawn goes with it, so a battle ending there neither resets it nor walks it back.
     [Test]

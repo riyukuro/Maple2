@@ -651,8 +651,10 @@ public class FieldNpc : Actor<Npc> {
         // the next target search (BattleState searches every 500 ms): a target lost mid-fight with other players in
         // reach is replaced there, and the battle goes on where it is. Retail sends a far move in an ordinary sync block
         // and the client draws it as a snap (CNpc::ApplySyncBlock places the npc when it is not a run). HP and the
-        // regen rule are unchanged, the target was already dropped with the battle.
-        if (hasBeenBattling && idleTask is null && MovementState.CastTask is null && homeResetTick == 0 && ResetsHome()) {
+        // regen rule are unchanged, the target was already dropped with the battle. An npc in the air (an AI jump node)
+        // is marked and judged where it lands: the walk home below clears hasBeenBattling on this tick.
+        if (hasBeenBattling && idleTask is null && MovementState.CastTask is null && homeResetTick == 0
+            && (MovementState.IsJumping ? MayResetHome : ResetsHome())) {
             homeResetTick = tickCount + HOME_RESET_DELAY_MS;
         }
 
@@ -704,10 +706,13 @@ public class FieldNpc : Actor<Npc> {
     // One target search (500 ms) and a tick with no new target.
     private const int HOME_RESET_DELAY_MS = 600;
 
-    // A monster (not an escort or ally, not a maid) off its patrol, not in the air, that stands on a part of the mesh
-    // with no path to its spawn. A patrolling monster keeps its route: its legs may fly between parts (PatrolLeg).
-    private bool ResetsHome() => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Patrol is null && !MovementState.IsJumping
-        && Navigation?.HomeCutOff() == true;
+    // A monster (not an escort or ally, not a maid) off its patrol. A patrolling monster keeps its route: its legs may
+    // fly between parts (PatrolLeg).
+    private bool MayResetHome => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Patrol is null;
+
+    // Such a monster on the ground, on a part of the mesh with no path to its spawn (in the air its position is on the
+    // arc, not on the mesh).
+    private bool ResetsHome() => MayResetHome && !MovementState.IsJumping && Navigation?.HomeCutOff() == true;
 
     private void ResetToSpawn() {
         if (Navigation == null || !Navigation.UpdatePosition(Origin)) {
