@@ -29,6 +29,8 @@ public class AiState {
     private long battleStartTick;
 
     private Dictionary<string, long> coolTimes = new();
+    // The coolTimes keys written while the battle tree ran, cleared at the walk home (ResetBattleCooltimes).
+    private readonly HashSet<string> battleCoolKeys = new();
     // The field tick of the npc's last AI skill cast in battle, for its skill coolDown (NpcSkillCooldown).
     private long? lastSkillCastTick;
     // The stack index the running step took its entry from, so a skill node that waits out the coolDown runs again.
@@ -453,6 +455,24 @@ public class AiState {
         Push((dynamic) entry);
     }
 
+    private void SetCoolTime(Entry entry, long tick) {
+        string key = GetNodeKey(entry);
+        coolTimes[key] = tick;
+        if (currentTree == DecisionTreeType.Battle) {
+            battleCoolKeys.Add(key);
+        }
+    }
+
+    // A battle that ended without a death (a wipe, everyone gone) starts over at the walk home: the battle tree's nodes
+    // are new again (a boss's run-once openers run on the next pull), the battleEnd tree's keep their times. Nothing in
+    // the data or the packets tells whether the original server did so; chosen here.
+    public void ResetBattleCooltimes() {
+        foreach (string key in battleCoolKeys) {
+            coolTimes.Remove(key);
+        }
+        battleCoolKeys.Clear();
+    }
+
     private bool CanEvaluateNode(Entry entry) {
         if (entry is not Node node) {
             return true;
@@ -467,15 +487,15 @@ public class AiState {
             if (initialCooltime.Value > 0) {
                 // The node is first ready InitialCooltime after it is first seen; the checks below add Cooltime to the
                 // stored tick, so it is stored that much earlier. Before, the first use came InitialCooltime + Cooltime
-                // after: a run-once opener (InitialCooltime 1, Cooltime 999999, as in 26 AI scripts, KMS 29000067's only
-                // attack) never ran. Chosen here.
-                coolTimes[GetNodeKey(entry)] = actor.Field.FieldTick + initialCooltime.Value - (cooltime ?? 0);
+                // after: a run-once opener (InitialCooltime 1, Cooltime 999999, as in 19 KR AI scripts, KMS 29000067's
+                // only attack) never ran. Chosen here.
+                SetCoolTime(entry, actor.Field.FieldTick + initialCooltime.Value - (cooltime ?? 0));
                 return false;
             }
         }
 
         if (!hasTicked) {
-            coolTimes[GetNodeKey(entry)] = 0;
+            SetCoolTime(entry, 0);
             return true;
         }
 
@@ -551,7 +571,7 @@ public class AiState {
                 Push(node);
             }
 
-            coolTimes[GetNodeKey(entry)] = actor.Field.FieldTick;
+            SetCoolTime(entry, actor.Field.FieldTick);
             return;
         }
 

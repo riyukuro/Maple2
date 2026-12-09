@@ -1198,7 +1198,7 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // A select's node with InitialCooltime 1 and Cooltime 999999 (a run-once opener of 26 AI scripts; KMS
+    // A select's node with InitialCooltime 1 and Cooltime 999999 (a run-once opener of 19 KR AI scripts; KMS
     // AI_RuneBladeMob.xml's only attack) runs once, soon after the battle starts. Before, its first run waited
     // InitialCooltime + Cooltime.
     [Test]
@@ -1210,6 +1210,29 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(1), "ran once");
         RunTo(start + 10000);
         Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(1), "and not again");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A battle that ends without a death starts over at the walk home: the run-once opener runs again on the next pull.
+    // Before, the battle tree's cooltimes stayed until the npc died, and the opener of a boss reset after a wipe never
+    // ran again.
+    [Test]
+    public void InitialCooltime_TheOpenerRunsAgainAfterTheWalkHome() {
+        Spawn([new SelectNode("select", [new SetValueNode("SetValue", [], "Opened", 1, 1, 999999, true, false), Standby(500)], [9999, 100], false)],
+            sequences: Walker);
+        long start = Field.FieldTick;
+        RunTo(start + 2000);
+        Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(1), "ran once");
+
+        test.Session.Player.Position = new Vector3(0, 100000, 0);
+        EndBattle();
+        RunTo(start + 5000);
+        Assert.That(npc.BattleState.InBattle, Is.False, "the battle ended");
+
+        test.Session.Player.Position = Vector3.Zero;
+        npc.BattleState.ForceTarget(test.Session.Player);
+        RunTo(start + 7000);
+        Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(2), "ran again on the next pull");
         Assert.That(test.Errors, Is.Empty);
     }
 

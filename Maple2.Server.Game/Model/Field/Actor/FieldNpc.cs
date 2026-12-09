@@ -684,6 +684,7 @@ public class FieldNpc : Actor<Npc> {
             idleTask = MovementState.TryMoveTo(spawnPoint, false, ReturnSequence);
             returnTask = idleTask;
             hasBeenBattling = false;
+            AiState.ResetBattleCooltimes();
         }
 
         // Still out of battle and still cut off once the delay is over (a jump lands first, a cast ends first): the reset.
