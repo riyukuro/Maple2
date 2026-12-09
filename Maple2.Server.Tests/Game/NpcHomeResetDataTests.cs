@@ -154,10 +154,11 @@ public class NpcHomeResetDataTests : NpcCastFixture {
         });
     }
 
-    // A patrol leg or a target whose way takes a 1-block step jump is not cut off for a monster that takes step jumps:
-    // the reach checks read the step-jump parts for it (they read the walk parts, so a step across was "cut off").
+    // The reach checks take the npc's own filter: a goal whose way takes a 1-block step jump is neither cut off nor out of
+    // reach for a monster that takes step jumps (outside a patrol: a patrolling monster takes none, CanStepJump, and
+    // GoalCutOff's only caller is a patrol leg, so its answers in play read the walk parts as before).
     [Test]
-    public void GoalAcrossAStepJump_IsNeitherCutOffNorOutOfReach_ForAStepJumper() {
+    public void GoalAcrossAStepJump_StepJumperOutsideAPatrol_IsNeitherCutOffNorOutOfReach() {
         List<Poly> polys = Polys();
         IGrouping<int, Poly> part = polys.GroupBy(poly => poly.Step).Where(group => group.Select(poly => poly.Walk).Distinct().Count() > 1)
             .MaxBy(group => group.Count())!;
