@@ -558,8 +558,9 @@ public class FieldNpc : Actor<Npc> {
                 if (!held) {
                     AiState.Update(tickCount);
                     DoIdleBehavior(tickCount);
-                } else if (OnScriptPath) {
-                    // A trigger's move order (move_npc) is walked by the idle routine's waypoints: it runs in the hold.
+                } else if (OnScriptPath || arriveAtEnd is not null) {
+                    // A trigger's move order (move_npc) is walked by the idle routine's waypoints: it runs in the hold,
+                    // up to its end's arrive animation.
                     DoIdleBehavior(tickCount);
                 }
             }

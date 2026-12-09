@@ -650,6 +650,27 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
         Assert.That(Vector3.Distance(npc.Position, new Vector3(-450, 0, 0)), Is.LessThan(30));
     }
 
+    // A script path that ends in the hold plays its end's arrive animation on arrival, as without a delay: the arrive
+    // animation is the routine after the last leg, which the path no longer covers. Here the npc of delay 30000 reaches
+    // the waypoint in 10 s and plays Bore_A there, still held; an npc without a delay plays it too.
+    [TestCase(0)]
+    [TestCase(30000)]
+    public void SpawnMonster_DelayPathEndPlaysItsArrive(int delay) {
+        NpcMetadata mob = Npc(MobId, 0) with { Action = new NpcMetadataAction(0, 100, 200, [], 0, "") };
+        var patrol = new MS2PatrolData("uuid", "MS2PatrolData_2000", false, 2, false,
+            [new MS2WayPoint("w1", true, new Vector3(-450, 0, 0), Vector3.Zero, "", "Bore_A", 2000, false)]);
+
+        bool played = false;
+        FieldNpc npc = WalkPatrol(mob, ["Idle_A", "Walk_A", "Run_A", "Bore_A"], patrol,
+            walker => played |= (typeof(FieldNpc).GetField("idleTask", Any)!.GetValue(walker) as MovementState.NpcEmoteTask)?.Sequence == "Bore_A",
+            delay);
+        Assert.Multiple(() => {
+            Assert.That(played, Is.True, "Bore_A played at the waypoint");
+            Assert.That(typeof(FieldNpc).GetField("arriveAtEnd", Any)!.GetValue(npc), Is.Null);
+            Assert.That(npc.AiHoldUntilTick > Field.FieldTick, Is.EqualTo(delay > 0));
+        });
+    }
+
     // A patrol npc whose model has no Walk_A walks with the next sequence it has (Run_A, then Idle_A); on an air
     // waypoint with no ApproachAnimation one without Fly_A flies with Walk_A or Run_A. Chosen here: the client
     // plays the sequence NpcControl names, so any sequence moves it; before, the npc stayed with a "No walk sequence
