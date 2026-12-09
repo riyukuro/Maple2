@@ -115,14 +115,21 @@ public class AiState {
         // A chase ends with its target: the npc does not walk on to an actor it no longer fights (a dead player).
         bool chaseOver = currentTask is MovementState.NpcMoveTargetDistanceTask chase
             && NpcTargetRules.ChaseEnds(chase.Target.ObjectId, actor.BattleState.TargetId);
-        if (!chaseOver && IsWaitingOnTask(tickCount)) {
+        // A battle node's task ends with the battle (a skill's cast plays out): the battle's endAni and the battleEnd
+        // tree start at once. Before, a standby of the battle tree ran on past the battle's end, the walk home
+        // (FieldNpc.DoIdleBehavior) queued under it, and the endAni queued later at battle priority cancelled the
+        // waiting walk: a monster pushed away from its spawn stood where the battle left it for good (KMS 29000067,
+        // AI_RuneBladeMob.xml, whose battle tree stands by between its traces). Chosen here.
+        bool battleOver = currentTree == DecisionTreeType.Battle && !actor.BattleState.InBattle
+            && currentTask is not MovementState.NpcSkillCastTask;
+        if (!chaseOver && !battleOver && IsWaitingOnTask(tickCount)) {
             return;
         }
 
         // A chase cut at its trace's limit: AI_Default.xml, the default AI of field mobs, traces 4 s, stands by 10 or
         // 100 ms and traces again. KMS2 02000117: the block at a trace's end keeps the run velocity (8 of 130 run
         // stretches last 4 to 6.1 s without a stop). Before, the client got a stop block and then the next run.
-        if (!chaseOver && currentTask is MovementState.NpcMoveTargetDistanceTask { IsDone: false }) {
+        if (!chaseOver && !battleOver && currentTask is MovementState.NpcMoveTargetDistanceTask { IsDone: false }) {
             actor.MovementState.HoldStop();
         }
 

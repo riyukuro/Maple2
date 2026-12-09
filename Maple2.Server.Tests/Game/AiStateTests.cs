@@ -1163,6 +1163,41 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A battle that ends while a standby of the battle tree has time left (KMS AI_RuneBladeMob.xml stands by between
+    // its traces): the endAni starts with the battle's end and the walk home follows it, with or without Down_A in the
+    // rig. Before, the walk home queued under the standby and the endAni, queued when the standby ended, cancelled it:
+    // a monster pushed away from its spawn stood where the battle left it.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void BattleEnd_DuringAStandby_TheWalkHomeFollowsTheEndAnimation(bool rigHasEndAni) {
+        Spawn([Standby(5000)], sequences: rigHasEndAni ? [.. Walker, "Down_A"] : Walker, position: new Vector3(500, 0, 0),
+            endAni: "Down_A", edit: metadata => metadata with {
+                Action = metadata.Action with { WalkSpeed = 60, RunSpeed = 150 },
+            });
+        npc.Origin = new Vector3(1500, 0, 0);
+        long start = Field.FieldTick;
+        RunTo(start + 1000);
+        Assert.That(CurrentTask, Is.InstanceOf<MovementState.NpcStandbyTask>());
+
+        test.Session.Player.Position = new Vector3(0, 100000, 0);
+        EndBattle();
+        bool walked = false;
+        for (long tick = start + 1100; tick <= start + 8000; tick += 100) {
+            RunTo(tick);
+            if (CurrentTask is MovementState.NpcEmoteTask { Sequence: "Down_A" } endAni) {
+                endAni.Cancel(); // the animation's end
+            }
+            // The test model's walk lasts one tick (see Abandon_AFieldMonsterGivesUpAfterEightSecondsAndWalksHome).
+            walked |= npc.MovementState.State == ActorState.Walk && npc.Animation.PlayingSequence?.Name == "Walk_A";
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(npc.BattleState.InBattle, Is.False);
+            Assert.That(walked, Is.True, "the walk home started");
+        });
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // Damage between the monster and its target, either way, counts the 8 s again.
     [TestCase(true)]
     [TestCase(false)]
