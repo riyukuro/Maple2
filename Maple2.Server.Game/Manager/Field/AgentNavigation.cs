@@ -876,6 +876,20 @@ public sealed class AgentNavigation {
         return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end, reachPolys);
     }
 
+    // True when the npc and its spawn (Origin) both stand on the navmesh and no path joins their parts of it under the
+    // filter its walk home uses (CanStepJump, as in SetPathTo). Two nearest-poly queries and two lookups of the
+    // labelled way-back parts; a part is labelled once per field. An npc off the mesh (a flown leg) is never judged.
+    public bool HomeCutOff() {
+        if (!NpcPoly(out long startRef, out _) || startRef == 0) {
+            return false;
+        }
+        if (!field.FindNearestPoly(npc.Origin, out long homeRef, out _) || homeRef == 0) {
+            return false;
+        }
+        bool steps = CanStepJump;
+        return navigation.WayBackPart(startRef, steps) != navigation.WayBackPart(homeRef, steps);
+    }
+
     // True when the npc stands on the navmesh and a target at goal is beyond its walk: no poly near the goal, the goal
     // off the mesh across the ground (OffMeshDistance) or more than ReachHeight above the mesh under it (a player on a
     // box or a ledge the mesh leaves out), or on a part of the mesh no path from the npc reaches. A mob that takes

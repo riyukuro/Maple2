@@ -642,6 +642,18 @@ public class FieldNpc : Actor<Npc> {
             returnTask = null;
         }
 
+        // A monster whose battle ended where no path leads home (pushed, knocked back or pulled off a ledge onto a part
+        // of the mesh with no link back) is put back at its spawn at once; the walk home would only take it to the
+        // edge nearest home and leave it there for good. Retail sends a far move in an ordinary sync block and the
+        // client draws it as a snap (CNpc::ApplySyncBlock places the npc when it is not a run). HP and the regen
+        // rule are unchanged, the target was already dropped with the battle.
+        if (hasBeenBattling && idleTask is null && MovementState.CastTask is null
+            && Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Navigation?.HomeCutOff() == true) {
+            ResetToSpawn();
+            returnTask = null;
+            hasBeenBattling = false;
+        }
+
         if (hasBeenBattling && idleTask is null && MovementState.CastTask is null) {
             Vector3 spawnPoint = Navigation?.GetRandomPatrolPoint() ?? Origin;
 
@@ -674,6 +686,14 @@ public class FieldNpc : Actor<Npc> {
 
             idleTask = NextRoutine(tickCount);
         }
+    }
+
+    private void ResetToSpawn() {
+        if (Navigation == null || !Navigation.UpdatePosition(Origin)) {
+            Position = Field.NpcStand(Origin);
+        }
+        MovementState.ReleaseStopHold();
+        SendControl = true;
     }
 
     // Retail: Walk_A for the walk home; "" (Run_A at the run speed) for a model with no walk or no walk speed.

@@ -19,7 +19,10 @@ public class NpcCastGapTests : NpcCastFixture {
         ["Attack_01_A"] = [("move0", 0.5f), ("move1", 1.5f), ("end", 2.5f)],
     };
 
-    protected override Navigation BuildNavigation() {
+    protected override Navigation BuildNavigation() => TwoIslands();
+
+    // The mesh of the two islands: map x 500 to 2000 is the near one, -2000 to -500 the far one.
+    internal static Navigation TwoIslands() {
         var option = new DtNavMeshCreateParams {
             // Cells of 0.1 from the bounds' minimum (-20): the islands are cells 0-150 and 250-400 in x.
             verts = [0, 0, 0, 0, 0, 400, 150, 0, 400, 150, 0, 0, 250, 0, 0, 250, 0, 400, 400, 0, 400, 400, 0, 0],
