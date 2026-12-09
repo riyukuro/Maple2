@@ -103,6 +103,40 @@ public class TargetCountFactorTests {
         });
     }
 
+    // An attack with no damage (no value, rate, constDamageByTargetHP or damageByTargetMaxHP: KR 10600281 lv1
+    // Sticky Monster, 10900261, 11100101) lands as a Normal hit of 0: its on-damage effects (the target's debuff)
+    // still apply to that target. A blocked, evaded or invincible target is not hit.
+    [Test]
+    public void OnDamage_NoDamageAttackHitCounts() {
+        var first = new TestGameSession();
+        first.Start();
+        var second = new TestGameSession();
+        second.Start();
+        FieldPlayer hit = first.Session.Player;
+        FieldPlayer blocked = second.Session.Player;
+        typeof(Actor<Maple2.Model.Game.Player>).GetField("<ObjectId>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(blocked, hit.ObjectId + 1);
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var skill = new SkillMetadata(10600281, 1, null, property, null!, null!);
+        var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+            CompulsionTypes = [],
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 1, HitDelay: 0, IsConstDamage: false, Value: 0,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
+        };
+        var record = new DamageRecord(skill, attack) { SkillId = 10600281 };
+        var hitRecord = new DamageRecordTarget(hit);
+        hitRecord.AddDamage(DamageType.Normal, 0);
+        var blockedRecord = new DamageRecordTarget(blocked);
+        blockedRecord.AddDamage(DamageType.Block, 0);
+        record.Targets[hit.ObjectId] = hitRecord;
+        record.Targets[blocked.ObjectId] = blockedRecord;
+        Assert.Multiple(() => {
+            Assert.That(SkillCastRules.DealtDamage(record, hit), Is.True);
+            Assert.That(SkillCastRules.DealtDamage(record, blocked), Is.False);
+            Assert.That(SkillCastRules.DamagedCount(record, [hit, blocked]), Is.EqualTo(1));
+        });
+    }
+
     // 10700001 lv1 p0's conditionSkill, as the pack gives it.
     private const string PackRow = "<beginCondition level=\"1\" gender=\"2\" target=\"0\" probability=\"0.07\" invokeEffectFactor=\"1\" "
         + "cooldownTime=\"0\" useTargetCountFactor=\"{0}\" allowBattleRidingState=\"0\" onlyBattleRidingState=\"0\"><stat /></beginCondition>";

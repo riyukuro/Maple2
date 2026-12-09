@@ -507,9 +507,17 @@ public static class SkillCastRules {
     }
 
     // An on-damage effect counts as targets hit only the targets the attack dealt damage to: one that evaded, was
-    // immune or took 0 is not hit (chosen here, as such a target gets no on-damage effect either).
+    // immune or took 0 is not hit (chosen here, as such a target gets no on-damage effect either). An attack with no
+    // damage (SkillDamage::HasDamage false) lands as a Normal hit of 0 (Actor.ApplyDamage): that hit counts, else
+    // the target debuff of such an attack never lands (KR 10600281 Sticky Monster, 10900261, 11100101, 11100241).
     public static bool DealtDamage(DamageRecord record, IActor target) {
-        return record.Targets.TryGetValue(target.ObjectId, out DamageRecordTarget? targetRecord) && targetRecord.Damage.Any(x => x.Amount > 0);
+        if (!record.Targets.TryGetValue(target.ObjectId, out DamageRecordTarget? targetRecord)) {
+            return false;
+        }
+        if (!DamageCalculator.HasDamage(record.AttackMetadata.Damage)) {
+            return targetRecord.Damage.Any(x => x.Type is DamageType.Normal or DamageType.Critical);
+        }
+        return targetRecord.Damage.Any(x => x.Amount > 0);
     }
 
     public static int DamagedCount(DamageRecord record, IActor[] targets) {
