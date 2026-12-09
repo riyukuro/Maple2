@@ -1364,7 +1364,9 @@ public partial class FieldManager : IField {
                 ox.HostCharacterId, session.CharacterId, ox.Settings.Fee);
         }
         logger.Information("OX quiz of {HostCharacterId}: {CharacterId} enters ({Enter})", ox.HostCharacterId, session.CharacterId, enter);
-        if (session.PrepareFieldByPortal(UgcOxRules.StadiumMapId, UgcOxRules.SpectatorPortalId, ox.StadiumRoomId)) {
+        // An entrant comes in on the stage, in the stage box: the script hands out the game records to that box at its
+        // start and ends the game when no one stands there. The host comes back to the spectator spot.
+        if (session.PrepareFieldByPortal(UgcOxRules.StadiumMapId, UgcOxRules.EntryPortalId(enter), ox.StadiumRoomId)) {
             session.Send(FieldEnterPacket.Request(session.Player));
             return true;
         }

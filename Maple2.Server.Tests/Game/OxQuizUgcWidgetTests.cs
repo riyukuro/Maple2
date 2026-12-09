@@ -5,7 +5,6 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
@@ -341,73 +340,5 @@ public class OxQuizUgcWidgetTests {
 
         Assert.That(Sent(), Is.Empty);
         Assert.That(ox.Round, Is.EqualTo(0));
-    }
-
-    // The stadium as the map has it (box 105 the stage, portal 1 its centre, portal 99 the spectator spot), on a flat
-    // floor; the session's player is an entrant of an event another character hosts, at the spectator spot.
-    private static readonly Vector3 Spectator = new(-300, -1050, 0);
-    private static readonly Vector3 StageCentre = new(-300, 150, 0);
-
-    private void BeginOnStadium() {
-        Begin(hostCharacterId: OtherHost);
-        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(field, TriggerHallGameTests.FlatNavigation());
-        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(session.Player, field);
-        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", Any)!;
-        portals.SetValue(field, Activator.CreateInstance(portals.FieldType));
-        field.SpawnPortal(new Portal(OxQuizUgcWidget.StagePortalId, 0, 0, PortalType.Field, PortalActionType.Touch, StageCentre,
-            Vector3.Zero, new Vector3(200, 200, 250), 0, 300, false, false, false));
-        ((Dictionary<int, TriggerBox>) field.TriggerObjects.Boxes)[OxQuizUgcWidget.StageBoxId] =
-            new TriggerBox(new Ms2TriggerBox(StageCentre, new Vector3(2400, 1200, 600), OxQuizUgcWidget.StageBoxId, true));
-        session.Player.Position = Spectator;
-        ox.Enter(session.CharacterId, _ => true);
-        ox.Enter(Entrant, _ => true);
-        Assert.That(ox.Start(), Is.True);
-    }
-
-    // The entrants arrive at the spectator portal, outside the stage box; the script's ready state moves only the
-    // fallen and its next state ends the game when no one is on the stage box. The first round puts the entrants on
-    // the stage, so that check finds them.
-    [Test]
-    public void StartRound_FirstRound_PutsAnEntrantOnTheStageBox() {
-        BeginOnStadium();
-        TriggerBox stage = field.TriggerObjects.Boxes[OxQuizUgcWidget.StageBoxId];
-        Assert.That(stage.Contains(session.Player.Position), Is.False, "the entrant starts at the spectator spot");
-
-        widget.Action("StartRound", 0, "");
-
-        Assert.Multiple(() => {
-            Assert.That(ox.Round, Is.EqualTo(1));
-            Assert.That(stage.Contains(session.Player.Position), Is.True);
-        });
-    }
-
-    // The host and any other visitor are not entrants and stay at the spectator spot.
-    [Test]
-    public void StartRound_FirstRound_LeavesTheHostWhereItIs() {
-        Begin();
-        ((Dictionary<int, TriggerBox>) field.TriggerObjects.Boxes)[OxQuizUgcWidget.StageBoxId] =
-            new TriggerBox(new Ms2TriggerBox(StageCentre, new Vector3(2400, 1200, 600), OxQuizUgcWidget.StageBoxId, true));
-        session.Player.Position = Spectator;
-        Run();
-
-        widget.Action("StartRound", 0, "");
-
-        Assert.That(session.Player.Position, Is.EqualTo(Spectator));
-    }
-
-    // A fallen entrant is moved to the spectator spot by the script before each round; later rounds do not put it
-    // back on the stage.
-    [Test]
-    public void StartRound_LaterRound_DoesNotReturnAFallenEntrant() {
-        BeginOnStadium();
-        widget.Action("StartRound", 0, "");
-        session.Player.Position = Spectator;
-
-        widget.Action("StartRound", 0, "");
-
-        Assert.Multiple(() => {
-            Assert.That(ox.Round, Is.EqualTo(2));
-            Assert.That(field.TriggerObjects.Boxes[OxQuizUgcWidget.StageBoxId].Contains(session.Player.Position), Is.False);
-        });
     }
 }

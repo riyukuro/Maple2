@@ -13,6 +13,14 @@ public static class UgcOxRules {
     public const int StadiumMapId = 61000011;
     // The script's spectator spot (portal 99, the same place as the map's spawn point).
     public const int SpectatorPortalId = 99;
+    // The stage's portal: its centre with a 300 spread, inside the stage box (105) the script hands out the game records
+    // to at its start and checks for players at each round. The map's navmesh does not cover the stage, so a move there
+    // by the server is refused; the field entry places by the portal's own data and needs none.
+    public const int StagePortalId = 1;
+
+    // Where a player entering the stadium arrives: an entrant on the stage, the host (it presents the game) and anyone
+    // else at the spectator spot.
+    public static int EntryPortalId(UgcOxEnter enter) => enter is UgcOxEnter.New or UgcOxEnter.Rejoin ? StagePortalId : SpectatorPortalId;
     // The maps the script's move_user actions name (61000021 the Custom OX map, 61000003 the Maple OX map). From the
     // stadium both are taken as the stadium itself: the fallen and the wrapped-up stay in the room (FORK.md).
     private static readonly int[] ScriptMoveMaps = [61000021, 61000003];

@@ -131,6 +131,19 @@ public partial class FieldManager {
     #endregion
 
     #region Spawn
+    // Where a player arriving at a portal stands: in front of it, spread over its random radius, and out of the box of a
+    // touch portal. No navmesh is asked: a map's arrival spot need not be walkable (the OX quiz stage has no navmesh).
+    public static Vector3 PortalArrival(Portal portal) {
+        Vector3 position = portal.Position.Offset(portal.FrontOffset, portal.Rotation);
+        if (portal.RandomRadius > 0) {
+            position += new Vector3(Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), 0);
+        }
+        if (portal.ActionType is PortalActionType.Touch) {
+            position = PortalRules.OutOfBox(position, portal.Position, portal.Rotation, portal.Dimension, portal.Offset);
+        }
+        return position;
+    }
+
     public FieldPlayer SpawnPlayer(GameSession session, Player player, int portalId = -1, in Vector3 position = default, in Vector3 rotation = default) {
         // TODO: Not sure what the difference is between instance ids.
         player.Character.MapId = MapId;
@@ -148,13 +161,7 @@ public partial class FieldManager {
 
         // Use Portal if needed.
         if (fieldPlayer.Position == default && Entities.Portals.TryGetValue(portalId, out Portal? portal)) {
-            fieldPlayer.Position = portal.Position.Offset(portal.FrontOffset, portal.Rotation);
-            if (portal.RandomRadius > 0) {
-                fieldPlayer.Position += new Vector3(Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), Random.Shared.Next(-portal.RandomRadius, portal.RandomRadius), 0);
-            }
-            if (portal.ActionType is PortalActionType.Touch) {
-                fieldPlayer.Position = PortalRules.OutOfBox(fieldPlayer.Position, portal.Position, portal.Rotation, portal.Dimension, portal.Offset);
-            }
+            fieldPlayer.Position = PortalArrival(portal);
             fieldPlayer.Rotation = portal.Rotation;
         }
 

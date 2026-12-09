@@ -46,9 +46,7 @@ public class OxQuizUgcWidget : Widget {
                 }
                 break;
             case "StartRound":
-                if (ox.NextRound() == 1) {
-                    PlaceEntrants(ox);
-                }
+                ox.NextRound();
                 Field.Broadcast(Stage(ox, HomeActionPacket.UgcOxStageStep.Round));
                 break;
             case "HostUIChange":
@@ -128,30 +126,6 @@ public class OxQuizUgcWidget : Widget {
             ox.HostCharacterId, ox.Round, ox.Canceled, ox.EntrantCount);
         Field.Broadcast(Stage(ox, HomeActionPacket.UgcOxStageStep.Close));
         Field.FieldFactory.CloseUgcOx(ox, Winners(), refundAll: false, stadium: Field);
-    }
-
-    // The map's stage spawn: portal 1 stands at the stage's centre, inside the stage box (portal 99 is the spectator
-    // spot, outside every box but the "All" one).
-    public const int StagePortalId = 1;
-
-    // The script's ready state moves only the fallen (box 104) to the spectator portal and then checks that someone
-    // stands on the stage box. Entrants arrive at the spectator portal (EnterUgcOx), and the stage is not reachable
-    // on foot from there in this server, so the first round puts each entrant that is not on the stage onto the
-    // stage portal. Later rounds leave the fallen where the script moved them. The host and other visitors stay.
-    private void PlaceEntrants(UgcOxEvent ox) {
-        TriggerBox? stage = null;
-        Field.TriggerObjects?.Boxes.TryGetValue(StageBoxId, out stage);
-        FieldPortal? portal = null;
-        foreach (FieldPlayer player in Field.Players.Values) {
-            if (!ox.IsEntrant(player.Value.Character.Id) || (stage != null && stage.Contains(player.Position))) {
-                continue;
-            }
-            if (portal == null && !Field.TryGetPortal(StagePortalId, out portal)) {
-                Logger.Warning("OX quiz stadium has no stage portal {Portal}; entrants stay at the spectator spot", StagePortalId);
-                return;
-            }
-            player.MoveToPortal(portal);
-        }
     }
 
     // The entrants on the stage box; the host is not one (Settle counts entrants only).
