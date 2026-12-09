@@ -1198,6 +1198,21 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A select's node with InitialCooltime 1 and Cooltime 999999 (a run-once opener of 26 AI scripts; KMS
+    // AI_RuneBladeMob.xml's only attack) runs once, soon after the battle starts. Before, its first run waited
+    // InitialCooltime + Cooltime.
+    [Test]
+    public void InitialCooltime_IsTheWaitForTheFirstRun() {
+        Spawn([new SelectNode("select", [new SetValueNode("SetValue", [], "Opened", 1, 1, 999999, true, false), Standby(500)], [9999, 100], false)]);
+        long start = Field.FieldTick;
+
+        RunTo(start + 2000);
+        Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(1), "ran once");
+        RunTo(start + 10000);
+        Assert.That(npc.AiExtraData.GetValueOrDefault("Opened"), Is.EqualTo(1), "and not again");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // Damage between the monster and its target, either way, counts the 8 s again.
     [TestCase(true)]
     [TestCase(false)]

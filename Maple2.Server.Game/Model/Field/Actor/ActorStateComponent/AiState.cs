@@ -462,9 +462,14 @@ public class AiState {
 
         Type parent = entry.GetType();
         long? initialCooltime = parent.GetProperty("InitialCooltime")?.GetValue(entry, null) as long?;
+        long? cooltime = parent.GetProperty("Cooltime")?.GetValue(entry, null) as long?;
         if (initialCooltime.HasValue && !hasTicked) {
             if (initialCooltime.Value > 0) {
-                coolTimes[GetNodeKey(entry)] = actor.Field.FieldTick + initialCooltime.Value;
+                // The node is first ready InitialCooltime after it is first seen; the checks below add Cooltime to the
+                // stored tick, so it is stored that much earlier. Before, the first use came InitialCooltime + Cooltime
+                // after: a run-once opener (InitialCooltime 1, Cooltime 999999, as in 26 AI scripts, KMS 29000067's only
+                // attack) never ran. Chosen here.
+                coolTimes[GetNodeKey(entry)] = actor.Field.FieldTick + initialCooltime.Value - (cooltime ?? 0);
                 return false;
             }
         }
@@ -473,9 +478,6 @@ public class AiState {
             coolTimes[GetNodeKey(entry)] = 0;
             return true;
         }
-
-
-        long? cooltime = parent.GetProperty("Cooltime")?.GetValue(entry, null) as long?;
 
         if (cooltime.HasValue) {
             return lastTick + cooltime.Value < actor.Field.FieldTick;
