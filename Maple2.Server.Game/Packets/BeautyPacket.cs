@@ -123,6 +123,8 @@ public static class BeautyPacket {
             pWriter.WriteLong(hair.Uid);
             pWriter.WriteInt(i);
             pWriter.WriteLong(hair.CreationTime);
+            // CItem::ReadProxyFromPacket (item.cpp:806) reads only the proxy, not the whole item body:
+            // CHairExtraData::vfunc_6 (itemextradata.cpp:659), the colour then 2 x (float, vec3, vec3).
             pWriter.WriteClass<HairAppearance>(appearance);
         }
 

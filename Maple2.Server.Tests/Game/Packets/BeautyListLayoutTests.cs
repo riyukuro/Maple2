@@ -67,7 +67,9 @@ public class BeautyListLayoutTests {
         Assert.That(reader.ReadLong(), Is.EqualTo(1700000000));
         var proxy = new ByteWriter();
         proxy.WriteClass<HairAppearance>((HairAppearance) hair.Appearance);
-        Assert.That(reader.ReadBytes(reader.Available), Is.EqualTo(proxy.ToArray()));
+        Assert.That(reader.ReadBytes(proxy.Length), Is.EqualTo(proxy.ToArray()));
+        // The style ends with its proxy block: a whole item body here would be read as the next style.
+        Assert.That(reader.Available, Is.EqualTo(0));
     }
 
     [Test]
