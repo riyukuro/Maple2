@@ -78,7 +78,7 @@ public class NpcTalkQuestKindDataTests {
     }
 
     // The quest with its requirements and event tag left out, as a quest the player can take.
-    private static QuestMetadata Open(QuestMetadata quest) {
+    internal static QuestMetadata Open(QuestMetadata quest) {
         QuestMetadata neutral = TestGameSession.QuestData(quest.Id);
         return quest with {
             Require = neutral.Require,

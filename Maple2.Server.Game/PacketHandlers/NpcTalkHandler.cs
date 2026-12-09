@@ -229,10 +229,13 @@ public class NpcTalkHandler : FieldPacketHandler {
                 break;
         }
 
-        // An npc whose only page is its select state (no shop, quest, window or talk script) is answered with that
-        // page: the client finds no page for a talk of flags 0 (UITalkManager::FindTalkScript, uitalkcinematic.cpp:1945)
-        // and has no window for the npc (GetTalkUiId 0), so the click opened nothing. Flag 8 shows the select page
-        // (GetNpcPickTalk(npc, 0)) with its close button and no picks (CSelectableTalkCinematicComponent).
+        // An npc whose only page for this player is its select state (no shop, quest, window or talk script it meets:
+        // none in its script, or all of them failing their conditions) is answered with that page. For a talk of flags 0
+        // the client sets its talking state first (UITalkManager, uitalkcinematic.cpp:1456), then finds no page
+        // (FindTalkScript, :1945) and has no window for the npc (GetTalkUiId 0): the click opened nothing and no npc
+        // could be talked to until a close. Flag 8 shows the select page (GetNpcPickTalk(npc, 0)) with its close button
+        // and no picks (CSelectableTalkCinematicComponent). No talk of the original server is known for such an npc, so
+        // flag 8 is taken from the client's handling; the original server never answers a talk with flags 0.
         if (talkType == NpcTalkType.None && selectState != null) {
             talkType = NpcTalkType.Select;
         }
