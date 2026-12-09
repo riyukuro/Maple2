@@ -14,7 +14,8 @@ namespace Maple2.Server.Tests.Game;
 // GoalCutOff and OutOfWalkReach read the labelled way-back parts of the navmesh instead of a path query per call. The
 // two give the same answer: for a fixed random set of poly pairs, "a path query ends short of the goal poly" and "the
 // two polys lie on different parts" agree, under the walk filter and the step-jump filter, on a mesh with a cut-off
-// part and on two real maps' meshes (read from MS2_NAVMESH_FOLDER, else the build output's Navmeshes; skipped without).
+// part and a step-jump link, and on two real maps' meshes (read from MS2_NAVMESH_FOLDER, else the build output's
+// Navmeshes; those two are skipped without).
 public class NpcReachLabelTests {
     private const int Pairs = 3000;
 
@@ -88,6 +89,26 @@ public class NpcReachLabelTests {
     public void TestMeshWithACutOffPart_LabelsAgreeWithThePathQuery() {
         using Navigation navigation = NpcCastGapTests.TwoIslands();
         Assert.That(Compare(navigation, steps: false, seed: 723), Is.GreaterThan(0), "the two islands are cut off from each other");
+    }
+
+    // Two islands joined by a step-jump link only: a walker has no way across (two parts), a monster that takes step
+    // jumps has (one part), and the labels agree with the path query under both filters. Always runs, with no map data.
+    [Test]
+    public void TestMeshWithAStepLink_WalkPartsDiffer_StepPartsAreEqual() {
+        using Navigation navigation = NpcCastGapTests.TwoIslands(stepLink: true);
+        List<Poly> polys = GroundPolys(navigation.NavMesh!);
+        Assert.That(polys, Has.Count.EqualTo(2));
+        var query = new DtNavMeshQuery(navigation.NavMesh!);
+        Poly near = polys[0], far = polys[1];
+
+        Assert.Multiple(() => {
+            Assert.That(navigation.WayBackPart(near.Ref, steps: false), Is.Not.EqualTo(navigation.WayBackPart(far.Ref, steps: false)), "walk parts");
+            Assert.That(navigation.WayBackPart(near.Ref, steps: true), Is.EqualTo(navigation.WayBackPart(far.Ref, steps: true)), "step-jump parts");
+            Assert.That(AgentNavigation.PathCutOff(query, Navigation.WalkFilter(), near.Ref, far.Ref, near.Centre, far.Centre), Is.True, "walk path");
+            Assert.That(AgentNavigation.PathCutOff(query, navigation.StepJumpFilter, near.Ref, far.Ref, near.Centre, far.Centre), Is.False, "step-jump path");
+            Assert.That(Compare(navigation, steps: false, seed: 723), Is.GreaterThan(0), "cut off for a walker");
+            Assert.That(Compare(navigation, steps: true, seed: 724), Is.EqualTo(0), "not cut off for a step jumper");
+        });
     }
 
     [TestCase("02020068_bf")]

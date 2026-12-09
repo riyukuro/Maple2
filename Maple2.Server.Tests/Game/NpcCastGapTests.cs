@@ -21,8 +21,9 @@ public class NpcCastGapTests : NpcCastFixture {
 
     protected override Navigation BuildNavigation() => TwoIslands();
 
-    // The mesh of the two islands: map x 500 to 2000 is the near one, -2000 to -500 the far one.
-    internal static Navigation TwoIslands() {
+    // The mesh of the two islands: map x 500 to 2000 is the near one, -2000 to -500 the far one. With stepLink, a 1-block
+    // step-jump link (the jump area and flag the step-jump filter takes and the walk filter leaves out) joins them.
+    internal static Navigation TwoIslands(bool stepLink = false) {
         var option = new DtNavMeshCreateParams {
             // Cells of 0.1 from the bounds' minimum (-20): the islands are cells 0-150 and 250-400 in x.
             verts = [0, 0, 0, 0, 0, 400, 150, 0, 400, 150, 0, 0, 250, 0, 0, 250, 0, 400, 400, 0, 400, 400, 0, 0],
@@ -41,12 +42,13 @@ public class NpcCastGapTests : NpcCastFixture {
             cs = 0.1f,
             ch = 0.1f,
             buildBvTree = true,
-            offMeshConVerts = [],
-            offMeshConRad = [],
-            offMeshConDir = [],
-            offMeshConAreas = [],
-            offMeshConFlags = [],
-            offMeshConUserID = [],
+            offMeshConCount = stepLink ? 1 : 0,
+            offMeshConVerts = stepLink ? [-6f, 0f, 0f, 6f, 0f, 0f] : [],
+            offMeshConRad = stepLink ? [0.5f] : [],
+            offMeshConDir = stepLink ? [DtDetour.DT_OFFMESH_CON_BIDIR] : [],
+            offMeshConAreas = stepLink ? [SampleAreaModifications.SAMPLE_POLYAREA_TYPE_JUMP] : [],
+            offMeshConFlags = stepLink ? [SampleAreaModifications.SAMPLE_POLYFLAGS_JUMP] : [],
+            offMeshConUserID = stepLink ? [0] : [],
         };
         DtMeshData data = DtNavMeshBuilder.CreateNavMeshData(option)!;
         var navMesh = new DtNavMesh();
