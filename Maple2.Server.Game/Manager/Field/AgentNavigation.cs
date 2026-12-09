@@ -867,13 +867,24 @@ public sealed class AgentNavigation {
     // True when the npc and the goal both stand on the navmesh but no path joins them (a ledge one block up, a gap):
     // PathTo then walks the npc only to the edge of its own part of the mesh.
     public bool GoalCutOff(Vector3 goal) {
-        if (!NpcPoly(out long startRef, out RcVec3f start) || startRef == 0) {
+        if (!NpcPoly(out long startRef, out _) || startRef == 0) {
             return false;
         }
-        if (!field.FindNearestPoly(goal, out long endRef, out RcVec3f end) || endRef == 0) {
+        if (!field.FindNearestPoly(goal, out long endRef, out _) || endRef == 0) {
             return false;
         }
-        return PathCutOff(crowd.GetNavMeshQuery(), crowd.GetFilter(0), startRef, endRef, start, end, reachPolys);
+        return WayBackCutOff(startRef, endRef);
+    }
+
+    // True when no path joins the two polys under the filter this npc walks with (the step-jump filter for a mob that
+    // takes 1-block steps, the walk filter otherwise): two lookups of the labelled way-back parts instead of a path
+    // query. A part is labelled once per field. PathCutOff gives the same answers.
+    private bool WayBackCutOff(long startRef, long endRef) {
+        if (startRef == endRef) {
+            return false;
+        }
+        bool steps = CanStepJump;
+        return navigation.WayBackPart(startRef, steps) != navigation.WayBackPart(endRef, steps);
     }
 
     // True when the npc and its spawn (Origin) both stand on the navmesh and no path joins their parts of it under the
@@ -896,7 +907,7 @@ public sealed class AgentNavigation {
     // 1-block step jumps (CanStepJump) counts those links as reach, so a target one step up is still chased. An npc
     // off the mesh (a flown leg) is never judged here.
     public bool OutOfWalkReach(Vector3 goal) {
-        if (!NpcPoly(out long startRef, out RcVec3f start) || startRef == 0) {
+        if (!NpcPoly(out long startRef, out _) || startRef == 0) {
             return false;
         }
         if (!field.FindNearestPoly(goal, out long endRef, out RcVec3f end) || endRef == 0) {
@@ -906,12 +917,8 @@ public sealed class AgentNavigation {
         if (new Vector2(onMesh.X - goal.X, onMesh.Y - goal.Y).Length() > OffMeshDistance || goal.Z - onMesh.Z > ReachHeight) {
             return true;
         }
-        IDtQueryFilter filter = CanStepJump ? navigation.StepJumpFilter : crowd.GetFilter(0);
-        return PathCutOff(crowd.GetNavMeshQuery(), filter, startRef, endRef, start, end, reachPolys);
+        return WayBackCutOff(startRef, endRef);
     }
-
-    // The path polys of the reach checks (GoalCutOff, OutOfWalkReach); only the field's update uses them.
-    private readonly List<long> reachPolys = [];
 
     // How far above the mesh under it a target may stand and still be reached. Chosen here: two thirds of a block, above
     // the few units between a player's feet and the mesh and below a one-block step; a jump lifts a player past it

@@ -153,4 +153,25 @@ public class NpcHomeResetDataTests : NpcCastFixture {
             Assert.That(test.Errors, Is.Empty);
         });
     }
+
+    // A patrol leg or a target whose way takes a 1-block step jump is not cut off for a monster that takes step jumps:
+    // the reach checks read the step-jump parts for it (they read the walk parts, so a step across was "cut off").
+    [Test]
+    public void GoalAcrossAStepJump_IsNeitherCutOffNorOutOfReach_ForAStepJumper() {
+        List<Poly> polys = Polys();
+        IGrouping<int, Poly> part = polys.GroupBy(poly => poly.Step).Where(group => group.Select(poly => poly.Walk).Distinct().Count() > 1)
+            .MaxBy(group => group.Count())!;
+        int mainWalk = part.GroupBy(poly => poly.Walk).MaxBy(group => group.Count())!.Key;
+        (Poly home, Poly far) = part.Where(poly => poly.Walk == mainWalk)
+            .SelectMany(home => part.Where(poly => poly.Walk != mainWalk).Select(far => (home, far)))
+            .First(pair => Ground(navigation!.NpcPosition(pair.home.Centre), navigation!.NpcPosition(pair.far.Centre)) > 600);
+
+        StartAt(home);
+        Assert.That(npc.Navigation!.CanStepJump, Is.True);
+        Vector3 goal = navigation!.NpcPosition(far.Centre);
+        Assert.Multiple(() => {
+            Assert.That(npc.Navigation.GoalCutOff(goal), Is.False, "a step jump joins them");
+            Assert.That(npc.Navigation.OutOfWalkReach(goal), Is.False, "a step jump joins them");
+        });
+    }
 }
