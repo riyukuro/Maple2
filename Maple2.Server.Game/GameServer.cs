@@ -446,6 +446,16 @@ public class GameServer : Server<GameSession> {
         }
     }
 
+    // A packet to the sessions here that came from one channel (ReturnChannel): on the instanced Game server, that
+    // channel's players standing in a home or a dungeon room.
+    public void BroadcastReturnChannel(short channel, ByteWriter packet) {
+        foreach (GameSession session in sessions.Values) {
+            if (session.Player?.Value.Character.ReturnChannel == channel) {
+                session.Send(packet);
+            }
+        }
+    }
+
     public static short GetChannel() {
         return _channel;
     }

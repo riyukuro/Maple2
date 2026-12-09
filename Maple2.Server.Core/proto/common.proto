@@ -96,6 +96,11 @@ message ChatRequest {
     string bride = 7;
   }
   message SystemNotice {}
+  // The home OX quiz promote line (chat kind 22) for one channel: the host's, while its home is on the
+  // instanced-content Game server, whose own sessions are not that channel's.
+  message UgcEvent {
+    int32 target_channel = 1;
+  }
 
   int64 account_id = 1;
   int64 character_id = 2;
@@ -117,6 +122,7 @@ message ChatRequest {
     Super super = 16;
     Club club = 20;
     Wedding wedding = 25;
+    UgcEvent ugc_event = 22;
   }
 }
 

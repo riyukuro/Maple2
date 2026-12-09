@@ -27,6 +27,8 @@ public partial class WorldService {
                 return SuperChat(request);
             case ChatRequest.ChatOneofCase.SystemNotice:
                 return SystemNotice(request);
+            case ChatRequest.ChatOneofCase.UgcEvent:
+                return UgcEventChat(request);
             default:
                 throw new RpcException(
                     new Status(StatusCode.InvalidArgument, $"Invalid chat type: {request.ChatCase}"));
@@ -159,6 +161,21 @@ public partial class WorldService {
             } catch { /* ignored */ }
         }
 
+        return Task.FromResult(new ChatResponse());
+    }
+
+    // The home OX quiz promote line goes to the one channel it names; a channel that is down misses it.
+    private Task<ChatResponse> UgcEventChat(ChatRequest request) {
+        int channel = request.UgcEvent.TargetChannel;
+        if (!channelClients.TryGetClient(channel, out ChannelClient? client)) {
+            logger.Information("Promote line of {CharacterId} not delivered: no channel {Channel}", request.CharacterId, channel);
+            return Task.FromResult(new ChatResponse());
+        }
+        try {
+            client.Chat(request, deadline: DateTime.UtcNow + ChannelChatDeadline);
+        } catch (RpcException ex) {
+            logger.Error(ex, "Chat {Type} not delivered to channel {Channel}", request.ChatCase, channel);
+        }
         return Task.FromResult(new ChatResponse());
     }
 

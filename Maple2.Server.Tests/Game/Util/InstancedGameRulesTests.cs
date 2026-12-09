@@ -120,4 +120,15 @@ public class InstancedGameRulesTests {
         AddChannel(lookup, 0, true, "Inactive");
         Assert.That(lookup.RoomChannel(), Is.EqualTo(1), "the instanced channel gone again");
     }
+
+    // A line for one channel sent from the instanced Game server goes to the channel the sender came from; from a
+    // channel, or with no channel recorded, it stays on the sending server.
+    [Test]
+    public void AChannelLine_FromTheInstancedGame_GoesToTheReturnChannel() {
+        Assert.Multiple(() => {
+            Assert.That(InstancedGameRules.ChannelLineTarget(true, returnChannel: 3), Is.EqualTo((short) 3));
+            Assert.That(InstancedGameRules.ChannelLineTarget(true, returnChannel: 0), Is.Null);
+            Assert.That(InstancedGameRules.ChannelLineTarget(false, returnChannel: 3), Is.Null);
+        });
+    }
 }

@@ -43,6 +43,10 @@ public partial class ChannelService {
             case ChatRequest.ChatOneofCase.SystemNotice:
                 SystemChat(request, items);
                 return Task.FromResult(new ChatResponse());
+            case ChatRequest.ChatOneofCase.UgcEvent:
+                // The home OX quiz promote line of a host whose home is on the instanced-content Game server.
+                server.Broadcast(ChatPacket.Message(request.AccountId, request.CharacterId, request.Name, ChatType.UgcEvent, request.Message));
+                return Task.FromResult(new ChatResponse());
             default:
                 throw new RpcException(
                     new Status(StatusCode.InvalidArgument, $"Invalid chat type: {request.ChatCase}"));

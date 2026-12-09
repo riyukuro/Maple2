@@ -25,4 +25,11 @@ public static class InstancedGameRules {
     public static short ReturnChannelOnEntry(bool onInstancedGame, short channel, short returnChannel) {
         return onInstancedGame ? returnChannel : channel;
     }
+
+    // The channel a line for one channel (the home OX quiz promote) goes to when sent from here. On the instanced Game
+    // server the sessions here are no channel's: the line goes to the channel the sender came from (ReturnChannel),
+    // through the World. Anywhere else, or with no channel recorded: none, the line goes to this server's sessions.
+    public static short? ChannelLineTarget(bool onInstancedGame, short returnChannel) {
+        return onInstancedGame && returnChannel > 0 ? returnChannel : null;
+    }
 }

@@ -1063,6 +1063,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // A packet to every player of this channel.
     public void BroadcastChannel(ByteWriter packet) => server.Broadcast(packet);
 
+    // A packet to the players of this server that came from a channel (GameServer.BroadcastReturnChannel).
+    public void BroadcastReturnChannel(short channel, ByteWriter packet) => server.BroadcastReturnChannel(channel, packet);
+
     public void SendNoticeBanner() {
         if (NoticeRules.BannerAtEntry(server.NoticeBanner, noticeBannerSent)) {
             noticeBannerSent = true;

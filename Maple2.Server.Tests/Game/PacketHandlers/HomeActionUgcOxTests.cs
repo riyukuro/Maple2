@@ -9,6 +9,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Game;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Field;
 using Maple2.Server.Game.Model;
@@ -16,6 +17,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.World.Service;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -368,6 +370,45 @@ public class HomeActionUgcOxTests {
         Quiz(1);
         Assert.That(ox.PromoteCount, Is.EqualTo(1));
         Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.HomeAction }));
+    }
+
+    // c2s 1 on the instanced-content Game server: a home there is no channel's, so the promote line goes through the
+    // World to the channel the host came from. Before, it went only to the sessions of the instanced server.
+    [Test]
+    public void Promote_OnTheInstancedGame_GoesToTheHostsChannel() {
+        Begin(ticket: false);
+        Listed();
+        session.Player.Value.Character.ReturnChannel = 3;
+        FieldInfo instanced = typeof(GameServer).GetField("_instancedContent", BindingFlags.NonPublic | BindingFlags.Static)!;
+        object? before = instanced.GetValue(null);
+        instanced.SetValue(null, true);
+        try {
+            Quiz(1);
+        } finally {
+            instanced.SetValue(null, before);
+        }
+
+        Assert.That(test.World.Chats, Has.Count.EqualTo(1));
+        ChatRequest request = test.World.Chats[0];
+        Assert.Multiple(() => {
+            Assert.That(request.ChatCase.ToString(), Is.EqualTo("UgcEvent"));
+            Assert.That(request.CharacterId, Is.EqualTo(session.CharacterId));
+            Assert.That(request.Name, Is.EqualTo(session.PlayerName));
+            Assert.That(request.Message, Is.EqualTo($"{session.PlayerName}'s OX Quiz,0,0,2000,20,50"));
+            Assert.That(request.UgcEvent.TargetChannel, Is.EqualTo(3));
+        });
+    }
+
+    // c2s 1 on a channel: the line stays on this server, the World is not asked.
+    [Test]
+    public void Promote_OnAChannel_StaysOnThisServer() {
+        Begin(ticket: false);
+        Listed();
+        session.Player.Value.Character.ReturnChannel = 3;
+
+        Quiz(1);
+
+        Assert.That(test.World.Chats, Is.Empty);
     }
 
     // c2s 18: a player in the fallen box (104) goes back on top of the stage box (105); one outside it stays; the move brings a new sync number.

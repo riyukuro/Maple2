@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
@@ -9,6 +10,7 @@ using Maple2.Server.Game.Model.Widget;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.World.Service;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -195,8 +197,10 @@ public partial class HomeActionHandler {
     }
 
     // c2s 1: the host's promote line, a chat line of kind 22 (UgcEvent) with the join link. TextToHtml splits it on
-    // ",": the shown text, two unused values, then the fee, the most entrants and the share. The line goes to this
-    // channel only: the event lives on the host's channel (FORK.md).
+    // ",": the shown text, two unused values, then the fee, the most entrants and the share. The line goes to the
+    // host's channel only: the event lives there (FORK.md). A home on the instanced Game server is no channel's: the
+    // World hands the line to the channel the host came from, and the players of that channel in a home or a dungeon
+    // room here get it from this server.
     private static void HandleQuizPromote(GameSession session) {
         if (session.FieldFactory.FindUgcOx(session.AccountId) is not { } ox) {
             return;
@@ -205,7 +209,24 @@ public partial class HomeActionHandler {
         if (ox.Promote(now) == UgcOxPromote.Ok) {
             // Chosen here: the shown text names the host's event.
             string text = $"{ox.HostName}'s OX Quiz,0,0,{ox.Settings.Fee},{ox.Settings.Max},{ox.Settings.Share}";
-            session.BroadcastChannel(ChatPacket.Message(session.AccountId, session.CharacterId, session.PlayerName, ChatType.UgcEvent, text));
+            ByteWriter line = ChatPacket.Message(session.AccountId, session.CharacterId, session.PlayerName, ChatType.UgcEvent, text);
+            if (InstancedGameRules.ChannelLineTarget(GameServer.InstancedContent, session.Player.Value.Character.ReturnChannel) is { } channel) {
+                session.BroadcastReturnChannel(channel, line);
+                try {
+                    session.World.Chat(new ChatRequest {
+                        AccountId = session.AccountId,
+                        CharacterId = session.CharacterId,
+                        Name = session.PlayerName,
+                        Message = text,
+                        UgcEvent = new ChatRequest.Types.UgcEvent { TargetChannel = channel },
+                    }, deadline: DateTime.UtcNow + UserChatHandler.ChatDeadline);
+                } catch (RpcException ex) {
+                    Serilog.Log.Logger.Warning("OX promote line of {CharacterId} not handed to channel {Channel}: {Status}",
+                        session.CharacterId, channel, ex.StatusCode);
+                }
+            } else {
+                session.BroadcastChannel(line);
+            }
         }
         session.Send(HomeActionPacket.UgcOxPromote(ox.PromoteCount, ox.PromoteCooldownLeft(now), UgcOxRules.PromoteTotal,
             UgcOxRules.PromoteCooldownMs));
