@@ -166,6 +166,7 @@ public class FieldNpc : Actor<Npc> {
         if (snapAgent) {
             Navigation?.UpdatePosition(stand);
         }
+        MovementState.EndSlide();
         Position = stand;
         if (sendControl) {
             SendControl = true; // the Position setter does not mark the control dirty
@@ -733,6 +734,7 @@ public class FieldNpc : Actor<Npc> {
     private bool ResetsHome() => MayResetHome && !MovementState.IsJumping && Navigation?.HomeCutOff() == true;
 
     private void ResetToSpawn() {
+        MovementState.EndSlide();
         if (Navigation == null || !Navigation.UpdatePosition(Origin)) {
             Position = Field.NpcStand(Origin);
         }

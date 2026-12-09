@@ -490,6 +490,15 @@ public partial class MovementState {
         actor.SendControl = true;
     }
 
+    // A place the npc is put at (a trigger's move, a teleport, a reset) ends a running push slide there.
+    public void EndSlide() {
+        if (slide == null) {
+            return;
+        }
+        slide = null;
+        Velocity = Vector3.Zero;
+    }
+
     private void UpdateControl(long tickDelta) {
         // Require two consecutive low-delta ticks before zeroing velocity when already moving so a single navmesh
         // seam tick during a skill dash or walk does not emit a spurious vel=0 stop blip, without emitting a fake
