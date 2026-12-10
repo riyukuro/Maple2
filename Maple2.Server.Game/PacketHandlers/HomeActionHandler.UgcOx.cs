@@ -2,6 +2,7 @@
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
@@ -9,6 +10,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Widget;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 
@@ -35,9 +37,6 @@ public partial class HomeActionHandler {
         RemoveWall = 17,
         Resurrect = 18,
     }
-
-    // The stadium's boxes: the fallen wait in 104; a resurrect puts them back on the stage (OxQuizUgcWidget.StageBoxId).
-    private const int FallenBoxId = 104;
 
     private void HandleQuiz(GameSession session, IByteReader packet) {
         var command = (QuizCommand) packet.ReadByte();
@@ -96,7 +95,7 @@ public partial class HomeActionHandler {
                 ox.RemoveWall();
                 break;
             case QuizCommand.Resurrect:
-                ResurrectFallen(session.Field);
+                ResurrectFallen(session.Field, ox);
                 break;
             default:
                 Logger.Debug("HomeAction Quiz {Command} from {CharacterId}", command, session.CharacterId);
@@ -232,17 +231,23 @@ public partial class HomeActionHandler {
             UgcOxRules.PromoteCooldownMs));
     }
 
-    // c2s 18: the fallen (box 104) go back onto the stage (box 105), on top of the box.
-    private static void ResurrectFallen(FieldManager field) {
-        if (!field.TriggerObjects.Boxes.TryGetValue(FallenBoxId, out TriggerBox? fallen)
-            || !field.TriggerObjects.Boxes.TryGetValue(OxQuizUgcWidget.StageBoxId, out TriggerBox? stage)) {
+    // c2s 18: while the rounds run, every entrant who is not on the stage (box 105) goes back onto it, wherever they
+    // stand now (the pit, or the spectator spot the script sends the fallen to after each answer), at the stage portal
+    // like an entrant coming in. The stage has no navmesh, so the placement asks none. The host and other visitors stay.
+    // A revived entrant whose game record the round's end took away gets a fresh one, so they count again.
+    internal static void ResurrectFallen(FieldManager field, UgcOxEvent ox) {
+        if (ox.Phase != UgcOxPhase.Running
+            || !field.TriggerObjects.Boxes.TryGetValue(OxQuizUgcWidget.StageBoxId, out TriggerBox? stage)
+            || !field.Entities.Portals.TryGetValue(UgcOxRules.StagePortalId, out Portal? portal)) {
             return;
         }
-        Vector3 spot = stage.Metadata.Position + new Vector3(0, 0, stage.Metadata.Dimensions.Z / 2);
         foreach (FieldPlayer player in field.Players.Values) {
-            if (fallen.Contains(player.Position)) {
-                player.MoveToPosition(spot, player.Rotation);
+            if (!ox.IsEntrant(player.Session.CharacterId) || stage.Contains(player.Position)) {
+                continue;
             }
+            player.PlaceAt(FieldManager.PortalArrival(portal), portal.Rotation);
+            player.Session.MiniGameRecord ??= TriggerContext.NewMiniGameRecord(player.Session.CharacterId, UgcOxRules.MaxRounds,
+                UgcOxRules.MiniGameName, true);
         }
     }
 }

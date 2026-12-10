@@ -5,9 +5,11 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Trigger.Helpers;
@@ -82,16 +84,10 @@ public class UgcOxEntryTests {
     // does not.
     [Test]
     public void StartMiniGame_GivesTheEntrantARecordAndTheHostNone() {
-        var host = new TestGameSession(test.Options);
-        host.Start();
-        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(host.Session.Player, 2);
-        host.Session.Field = Field;
-        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(host.Session.Player, Field);
-        Field.Players[2] = host.Session.Player;
+        TestGameSession host = AddVisitor(2, Arrive(UgcOxEnter.Host));
+        test.Session.Player.Position = Arrive(UgcOxEnter.New);
         Field.Players[test.Session.Player.ObjectId] = test.Session.Player;
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
-        test.Session.Player.Position = Arrive(UgcOxEnter.New);
-        host.Session.Player.Position = Arrive(UgcOxEnter.Host);
 
         var owner = (FieldTrigger) RuntimeHelpers.GetUninitializedObject(typeof(FieldTrigger));
         GC.SuppressFinalize(owner);
@@ -105,5 +101,126 @@ public class UgcOxEntryTests {
             Assert.That(test.Session.MiniGameRecord, Is.Not.Null);
             Assert.That(host.Session.MiniGameRecord, Is.Null);
         });
+    }
+
+    // A second player in the stadium (a host or visitor): its own session, registered in the field at the position.
+    private TestGameSession AddVisitor(int objectId, Vector3 position) {
+        var visitor = new TestGameSession(test.Options);
+        visitor.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(visitor.Session.Player, objectId);
+        visitor.Session.Field = Field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(visitor.Session.Player, Field);
+        visitor.Session.Player.Position = position;
+        Field.Players[objectId] = visitor.Session.Player;
+        return visitor;
+    }
+
+    // The event as the host sees it: the entrant (the test's own player) and a second entrant in, the host id apart.
+    private UgcOxEvent NewEvent(bool start) {
+        var ox = new UgcOxEvent(1, 100, "Host", 0, new UgcOxRules.Settings(0, 20, 50));
+        ox.Enter(test.Session.CharacterId, _ => true);
+        ox.Enter(test.Session.CharacterId + 1000, _ => true);
+        if (start) {
+            Assert.That(ox.Start(), Is.True);
+        }
+        return ox;
+    }
+
+    private void Place(Vector3 position) {
+        Field.Players[test.Session.Player.ObjectId] = test.Session.Player;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
+        test.Session.Player.Position = position;
+    }
+
+    // The host's resurrect (c2s 18): a fallen entrant, in the pit or at the spectator spot, goes back onto the stage.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Resurrect_PutsAnEntrantOffTheStageBackInsideIt(bool inThePit) {
+        Vector3 spectator = Arrive(UgcOxEnter.Host);
+        Place(inThePit ? new Vector3(-300, 150, 450) : spectator);
+        Assert.That(stage.Contains(test.Session.Player.Position), Is.False);
+
+        HomeActionHandler.ResurrectFallen(Field, NewEvent(start: true));
+
+        Assert.That(stage.Contains(test.Session.Player.Position), Is.True, $"the entrant stands at {test.Session.Player.Position}");
+    }
+
+    [Test]
+    public void Resurrect_DoesNothingBeforeTheStartOrAfterTheEnd() {
+        Vector3 away = Arrive(UgcOxEnter.Host);
+        Place(away);
+        UgcOxEvent welcome = NewEvent(start: false);
+        HomeActionHandler.ResurrectFallen(Field, welcome);
+        Assert.That(test.Session.Player.Position, Is.EqualTo(away), "before the start");
+        Assert.That(test.Session.MiniGameRecord, Is.Null);
+
+        UgcOxEvent ended = NewEvent(start: true);
+        ended.Settle([], refundAll: false);
+        Assert.That(ended.Phase, Is.EqualTo(UgcOxPhase.Ended));
+        HomeActionHandler.ResurrectFallen(Field, ended);
+        Assert.That(test.Session.Player.Position, Is.EqualTo(away), "after the end");
+        Assert.That(test.Session.MiniGameRecord, Is.Null);
+    }
+
+    [Test]
+    public void Resurrect_LeavesAnEntrantOnTheStageWhereItStands() {
+        Vector3 onStage = Arrive(UgcOxEnter.New);
+        Place(onStage);
+
+        HomeActionHandler.ResurrectFallen(Field, NewEvent(start: true));
+
+        Assert.That(test.Session.Player.Position, Is.EqualTo(onStage));
+        Assert.That(test.Session.MiniGameRecord, Is.Null, "an entrant who never fell keeps what it has");
+    }
+
+    [Test]
+    public void Resurrect_LeavesTheHostAndOtherVisitorsAlone() {
+        Vector3 spectator = Arrive(UgcOxEnter.Host);
+        Place(Arrive(UgcOxEnter.New));
+        TestGameSession host = AddVisitor(2, spectator);
+        TestGameSession visitor = AddVisitor(3, spectator);
+        var ox = new UgcOxEvent(1, host.Session.CharacterId, "Host", 0, new UgcOxRules.Settings(0, 20, 50));
+        ox.Enter(test.Session.CharacterId, _ => true);
+        ox.Enter(test.Session.CharacterId + 1000, _ => true);
+        Assert.That(ox.Enter(host.Session.CharacterId, _ => true), Is.EqualTo(UgcOxEnter.Host));
+        Assert.That(ox.Start(), Is.True);
+
+        HomeActionHandler.ResurrectFallen(Field, ox);
+
+        Assert.Multiple(() => {
+            Assert.That(host.Session.Player.Position, Is.EqualTo(spectator));
+            Assert.That(visitor.Session.Player.Position, Is.EqualTo(spectator));
+            Assert.That(host.Session.MiniGameRecord, Is.Null);
+            Assert.That(visitor.Session.MiniGameRecord, Is.Null);
+        });
+    }
+
+    // The round's end took the losers' records (EndMiniGameRound): a revived entrant counts again for the next result.
+    [Test]
+    public void Resurrect_GivesTheRevivedEntrantAFreshRecord() {
+        Place(Arrive(UgcOxEnter.Host));
+        test.Session.MiniGameRecord = null;
+
+        HomeActionHandler.ResurrectFallen(Field, NewEvent(start: true));
+
+        MiniGameUserRecord? record = test.Session.MiniGameRecord;
+        Assert.That(record, Is.Not.Null);
+        Assert.Multiple(() => {
+            Assert.That(record!.CharacterId, Is.EqualTo(test.Session.CharacterId));
+            Assert.That(record.TotalRounds, Is.EqualTo(UgcOxRules.MaxRounds));
+            Assert.That(record.ShowResult, Is.True);
+            Assert.That(record.GameName, Is.EqualTo(UgcOxRules.MiniGameName));
+        });
+    }
+
+    [Test]
+    public void Resurrect_KeepsTheRecordAnEntrantStillHas() {
+        Place(Arrive(UgcOxEnter.Host));
+        MiniGameUserRecord own = TriggerContext.NewMiniGameRecord(test.Session.CharacterId, UgcOxRules.MaxRounds, UgcOxRules.MiniGameName, true);
+        test.Session.MiniGameRecord = own;
+
+        HomeActionHandler.ResurrectFallen(Field, NewEvent(start: true));
+
+        Assert.That(test.Session.MiniGameRecord, Is.SameAs(own));
     }
 }

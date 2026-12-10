@@ -190,16 +190,21 @@ public partial class TriggerContext {
 
     public void SetMiniGameAreaForHack(int boxId) { }
 
+    // The record a player of a mini game starts with (StartMiniGame, and the home OX quiz's resurrect).
+    public static MiniGameUserRecord NewMiniGameRecord(long characterId, int round, string type, bool isShowResultUi) {
+        return new MiniGameUserRecord(characterId) {
+            TotalRounds = round,
+            ShowResult = isShowResultUi,
+            MinRound = 1,
+            GameName = type,
+        };
+    }
+
     public void StartMiniGame(int boxId, int round, string type, bool isShowResultUi) {
         IEnumerable<FieldPlayer> players = PlayersInBox(boxId);
 
         foreach (FieldPlayer player in players) {
-            player.Session.MiniGameRecord = new MiniGameUserRecord(player.Session.CharacterId) {
-                TotalRounds = round,
-                ShowResult = isShowResultUi,
-                MinRound = 1,
-                GameName = type,
-            };
+            player.Session.MiniGameRecord = NewMiniGameRecord(player.Session.CharacterId, round, type, isShowResultUi);
             if (MiniGameClearRules.IsUserOpenGame(type)) {
                 NoticeExtraReward(player.Session);
             }

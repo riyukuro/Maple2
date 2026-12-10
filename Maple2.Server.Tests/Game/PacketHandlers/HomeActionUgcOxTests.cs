@@ -423,37 +423,64 @@ public class HomeActionUgcOxTests {
         Assert.That(test.World.Chats, Is.Empty);
     }
 
-    // c2s 18: a player in the fallen box (104) goes back on top of the stage box (105); one outside it stays; the move brings a new sync number.
+    // c2s 18: while the rounds run, an entrant off the stage (box 105) is put back at the stage portal, with a new sync
+    // number; the host who pressed it stays; before the start nothing moves.
     [Test]
-    public void Resurrect_MovesTheFallenOntoTheStage() {
+    public void Resurrect_PutsTheFallenEntrantBackOnTheStage() {
         Begin(ticket: false);
-        Host();
+        UgcOxEvent ox = Host();
         FieldManager field = session.Field!;
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        var boxes = new Dictionary<int, TriggerBox> {
-            [104] = new TriggerBox(new Ms2TriggerBox(new Vector3(-500, -500, 0), new Vector3(300, 300, 300), 104, true)),
-            [105] = new TriggerBox(new Ms2TriggerBox(new Vector3(500, 500, 0), new Vector3(300, 300, 100), 105, true)),
-        };
+        var stage = new TriggerBox(new Ms2TriggerBox(new Vector3(-300, 150, 1200), new Vector3(2400, 1200, 600), 105, true));
         var objects = (TriggerCollection) RuntimeHelpers.GetUninitializedObject(typeof(TriggerCollection));
-        typeof(TriggerCollection).GetField(nameof(TriggerCollection.Boxes), any)!.SetValue(objects, boxes);
+        typeof(TriggerCollection).GetField(nameof(TriggerCollection.Boxes), any)!.SetValue(objects, new Dictionary<int, TriggerBox> { [105] = stage });
         typeof(FieldManager).GetField(nameof(FieldManager.TriggerObjects), any)!.SetValue(field, objects);
-        typeof(FieldManager).GetField("<Navigation>k__BackingField", any)!.SetValue(field, TriggerHallGameTests.FlatNavigation());
+        var portals = new Dictionary<int, Portal> {
+            [1] = new Portal(1, 0, 0, default, default, new Vector3(-300, 150, 1050), new Vector3(0, 0, 180), new Vector3(200, 200, 250), 0, 300,
+                false, false, false, new Vector3(0, 0, 100), "0", "0"),
+        };
+        // The test field has no map data: its entities are an empty record with the stadium's portal.
+        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<Portals>k__BackingField", any)!.SetValue(entities, portals);
+        typeof(FieldManager).GetField("<Entities>k__BackingField", any)!.SetValue(field, entities);
         typeof(Actor<Player>).GetField("<Field>k__BackingField", any)!.SetValue(session.Player, field);
 
-        session.Player.Position = new Vector3(1500, 1500, 0);
-        Quiz(18);
-        Assert.That(test.TakeSent(), Is.Empty);
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", any)!.SetValue(other.Session.Player, 2);
+        other.Session.Field = field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", any)!.SetValue(other.Session.Player, field);
+        var spectator = new Vector3(-300, -1050, 1050);
+        other.Session.Player.Position = spectator;
+        field.Players[2] = other.Session.Player;
+        session.Player.Position = spectator;
+        ox.Enter(other.Session.CharacterId, _ => true);
+        ox.Enter(other.Session.CharacterId + 1000, _ => true);
+        other.TakeSent();
+        test.TakeSent();
 
-        session.Player.Position = new Vector3(-500, -500, 0);
         Quiz(18);
-        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal, SendOp.SyncNumber }));
+        Assert.That(other.Session.Player.Position, Is.EqualTo(spectator), "before the start");
+        Assert.That(other.TakeSent(), Is.Empty);
+
+        Assert.That(ox.Start(), Is.True);
+        Quiz(18);
+        Assert.Multiple(() => {
+            Assert.That(stage.Contains(other.Session.Player.Position), Is.True, $"the entrant stands at {other.Session.Player.Position}");
+            Assert.That(other.TakeSentOps(), Is.EqualTo(new[] { SendOp.UserMoveByPortal, SendOp.SyncNumber }));
+            Assert.That(session.Player.Position, Is.EqualTo(spectator), "the host stays");
+            Assert.That(test.TakeSent(), Is.Empty);
+        });
     }
 
     // Without the stadium's boxes (another map's trigger set) the resurrect does nothing.
     [Test]
     public void Resurrect_WithoutTheBoxes_DoesNothing() {
         Begin(ticket: false);
-        Host();
+        UgcOxEvent ox = Host();
+        ox.Enter(11, _ => true);
+        ox.Enter(12, _ => true);
+        Assert.That(ox.Start(), Is.True);
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var objects = (TriggerCollection) RuntimeHelpers.GetUninitializedObject(typeof(TriggerCollection));
         typeof(TriggerCollection).GetField(nameof(TriggerCollection.Boxes), any)!.SetValue(objects, new Dictionary<int, TriggerBox>());

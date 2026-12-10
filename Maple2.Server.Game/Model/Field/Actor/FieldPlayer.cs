@@ -1096,8 +1096,7 @@ public class FieldPlayer : Actor<Player> {
             return;
         }
 
-        Session.Send(PortalPacket.MoveByPortal(this, position, rotation));
-        PlacedByServer(position, rotation);
+        PlaceAt(position, rotation);
     }
 
     public void MoveToPortal(FieldPortal portal) {
@@ -1105,8 +1104,13 @@ public class FieldPlayer : Actor<Player> {
             return;
         }
 
-        Session.Send(PortalPacket.MoveByPortal(this, portal.Position, portal.Rotation));
-        PlacedByServer(portal.Position, portal.Rotation);
+        PlaceAt(portal.Position, portal.Rotation);
+    }
+
+    // A server placement the map's navmesh does not cover (the home OX quiz stage has no polygon): no ValidPosition check.
+    public void PlaceAt(Vector3 position, Vector3 rotation) {
+        Session.Send(PortalPacket.MoveByPortal(this, position, rotation));
+        PlacedByServer(position, rotation);
     }
 
     // The stored position follows what was sent (25 above the point, as the packet writer adds), so the server does

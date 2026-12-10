@@ -17,6 +17,8 @@ public static class UgcOxRules {
     // to at its start and checks for players at each round. The map's navmesh does not cover the stage, so a move there
     // by the server is refused; the field entry places by the portal's own data and needs none.
     public const int StagePortalId = 1;
+    // The game name of the stadium script's StartMiniGame / EndMiniGame.
+    public const string MiniGameName = "oxquiz_ugc";
 
     // Where a player entering the stadium arrives: an entrant on the stage, the host (it presents the game) and anyone
     // else at the spectator spot.
