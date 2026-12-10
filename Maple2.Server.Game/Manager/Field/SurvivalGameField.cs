@@ -101,6 +101,12 @@ public sealed class SurvivalGameField {
         lock (mutex) return !state.Ended && state.Get(characterId) != null && state.IsAlive(characterId);
     }
 
+    // The client leaves a survival field itself once it no longer plays: the result window's exit of a fallen participant
+    // (survivalgameresultdialog.cpp:157, 201-212) and the observer window's leave timer, 10 s after the game's finish
+    // (survivalobserverdialog.cpp:94-105), both RequestMoveField 1. Served to any character that does not play now: one
+    // that fell, or every character once the game ended. A participant still playing has no leave.
+    public bool LeaveOffered(long characterId) => !Playing(characterId);
+
     public bool Hostile(FieldPlayer caster, FieldPlayer target) {
         lock (mutex) return state.Hostile(caster.Value.Character.Id, target.Value.Character.Id);
     }

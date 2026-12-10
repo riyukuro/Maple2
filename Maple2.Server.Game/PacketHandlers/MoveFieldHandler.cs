@@ -142,12 +142,14 @@ public class MoveFieldHandler : FieldPacketHandler {
     }
 
     // The fields the client sends a leave or return from (FieldLeaveRules): the system menu's map types, a dungeon or
-    // home of any map type, the OX quiz stadium (its host's leave) and a guild's or wedding's own room.
+    // home of any map type, the OX quiz stadium (its host's leave), a guild's or wedding's own room and a Maple Survival
+    // game for a character that no longer plays (SurvivalGameField.LeaveOffered).
     private static bool LeaveOffered(GameSession session) {
         return session.Field is { } field
                && (FieldLeaveRules.LeaveOffered(field.Metadata.Property.Type)
                    || field is DungeonFieldManager or HomeFieldManager
                    || field.UgcOx != null
+                   || field.Survival?.LeaveOffered(session.CharacterId) == true
                    || field.FieldInstance is { Type: InstanceType.GuildEvent or InstanceType.GuildHouse or InstanceType.WeddingHall });
     }
 
