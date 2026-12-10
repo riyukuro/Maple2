@@ -357,6 +357,12 @@ public class OxQuizUgcWidgetTests {
 
         PrepareArrival(arriving);
         field.OnAddPlayer(arriving.Session.Player);
+
+        // Nothing goes out on the arriving session's thread: the prizes are queued on the field.
+        Assert.Multiple(() => {
+            Assert.That(HexAll(test.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Welcome, 0, 2 * Fee, Fee))));
+            Assert.That(HexAll(first.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+        });
         field.Scheduler.InvokeAll();
 
         Assert.Multiple(() => {
