@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Maple2.Database.Storage;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
@@ -341,4 +342,76 @@ public class OxQuizUgcWidgetTests {
         Assert.That(Sent(), Is.Empty);
         Assert.That(ox.Round, Is.EqualTo(0));
     }
+
+    // An entrant comes into the stadium while the host waits at the welcome dialog: the entry fee is in the pot, and
+    // the client sets its prize panel only from a stage packet, so the players already there get the new prizes. The
+    // host's step keeps its welcome dialog open; an entrant's step leaves its dialogs as they are.
+    [Test]
+    public void AnEntrantArrivingAtTheWelcome_SendsThePlayersThereTheNewPrizes() {
+        Begin();
+        TestGameSession first = AddVisitor(2);
+        ox.Enter(first.Session.CharacterId, _ => true);
+        first.TakeSent();
+        TestGameSession arriving = AddVisitor(3, register: false);
+        ox.Enter(arriving.Session.CharacterId, _ => true);
+
+        PrepareArrival(arriving);
+        field.OnAddPlayer(arriving.Session.Player);
+
+        Assert.Multiple(() => {
+            Assert.That(HexAll(test.TakeSent()), Does.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Welcome, 0, 2 * Fee, Fee))));
+            Assert.That(HexAll(first.TakeSent()), Does.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+            // The newcomer gets the welcome stage once (OnAddPlayer), not the refresh too.
+            string[] newcomer = HexAll(arriving.TakeSent());
+            Assert.That(newcomer, Does.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Welcome, 0, 2 * Fee, Fee))));
+            Assert.That(newcomer, Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+        });
+    }
+
+    // Once the game runs, an arriving player (a visitor, or the host back) changes no prize: nothing is resent.
+    [Test]
+    public void APlayerArrivingOnceTheGameRuns_SendsNoRefresh() {
+        Begin();
+        TestGameSession first = AddVisitor(2);
+        ox.Enter(first.Session.CharacterId, _ => true);
+        ox.Enter(Entrant, _ => true);
+        Assert.That(ox.Start(), Is.True);
+        first.TakeSent();
+        TestGameSession visitor = AddVisitor(3, register: false);
+
+        PrepareArrival(visitor);
+        field.OnAddPlayer(visitor.Session.Player);
+
+        Assert.That(HexAll(first.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+    }
+
+    // Another player of the stadium, with its own session; register: false leaves it out of the field's players.
+    private TestGameSession AddVisitor(int objectId, bool register = true) {
+        var visitor = new TestGameSession(test.Options);
+        visitor.Start();
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(visitor.Session.Player, objectId);
+        visitor.Session.Field = field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(visitor.Session.Player, field);
+        if (register) {
+            field.Players[objectId] = visitor.Session.Player;
+        }
+        visitor.SetTable(new InsigniaTable(new Dictionary<int, InsigniaTable.Entry>()));
+        visitor.TakeSent();
+        return visitor;
+    }
+
+    // What the field entry reads besides the stadium: the lists of an ordinary field, a skill info and a ride for the
+    // newcomer, and the insignia table.
+    private void PrepareArrival(TestGameSession arriving) {
+        FieldEntryTests.Complete(field);
+        // The newcomer is sent every player there, so those need the skill info too.
+        foreach (FieldPlayer present in field.Players.Values) {
+            FieldEntryTests.Prepare(present.Session);
+        }
+        FieldEntryTests.Prepare(arriving.Session);
+        test.SetTable(new InsigniaTable(new Dictionary<int, InsigniaTable.Entry>()));
+        arriving.TakeSent();
+    }
+
+    private static string[] HexAll(List<byte[]> sent) => sent.Select(Convert.ToHexString).ToArray();
 }

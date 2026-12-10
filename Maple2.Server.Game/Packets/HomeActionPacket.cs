@@ -46,9 +46,12 @@ public static class HomeActionPacket {
     }
 
     // The steps sub 13 carries: Welcome opens the welcome dialog (with the start button for the host), Round the
-    // round's dialogs; any other step closes them.
+    // round's dialogs; any other step closes them on the host's client (FUN_140e00d90) and on an entrant's client
+    // leaves them as they are (FUN_140e00f00). Refresh is such a step: the client sets the prize panel from every
+    // sub 13 packet (FUN_140e00b40) before it looks at the step, so an entrant gets new prize values and nothing else.
     public enum UgcOxStageStep : byte {
         Close = 0,
+        Refresh = 1,
         Welcome = 10,
         Round = 11,
     }

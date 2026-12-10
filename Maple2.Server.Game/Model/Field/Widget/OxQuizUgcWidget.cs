@@ -94,6 +94,19 @@ public class OxQuizUgcWidget : Widget {
         return HomeActionPacket.UgcOxStage(ox.HostAccountId, step, (byte) ox.Round, pot, winnersPart);
     }
 
+    // The players' prize panels after a fee came into the pot while the event waits for the host. The client sets the
+    // panel from every sub 13 packet before it looks at the step (ugcoxevent.cpp, the s2c 13 handler), so the packet
+    // only needs a step that leaves the dialogs as they are. The host's client closes its dialogs on every step but
+    // Welcome (re-shows the welcome dialog, host start button) and Round (opens the host dialog); an entrant's or a
+    // visitor's client leaves them alone on any other step. So the host gets Welcome and the rest Refresh.
+    public static void RefreshPrizes(UgcOxEvent ox, IEnumerable<FieldPlayer> players) {
+        foreach (FieldPlayer player in players) {
+            player.Session.Send(Stage(ox, player.Session.AccountId == ox.HostAccountId
+                ? HomeActionPacket.UgcOxStageStep.Welcome
+                : HomeActionPacket.UgcOxStageStep.Refresh));
+        }
+    }
+
     private void HostUiChange(UgcOxEvent ox, string stepName) {
         if (!System.Enum.TryParse(stepName, out UgcOxHostStep step) || step == UgcOxHostStep.None) {
             Logger.Warning("Unknown OxQuizUGC host step {Step}", stepName);

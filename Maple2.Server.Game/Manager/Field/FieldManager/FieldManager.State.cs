@@ -2440,6 +2440,10 @@ public partial class FieldManager {
             added.Session.Send(Model.Widget.OxQuizUgcWidget.Stage(ox, ox.Phase == UgcOxPhase.Welcome
                 ? HomeActionPacket.UgcOxStageStep.Welcome
                 : HomeActionPacket.UgcOxStageStep.Round));
+            // An entrant's fee came into the pot at its entry: the players there get the new prizes.
+            if (ox.Phase == UgcOxPhase.Welcome && !ox.Canceled && ox.IsEntrant(added.Value.Character.Id)) {
+                Model.Widget.OxQuizUgcWidget.RefreshPrizes(ox, Players.Values.Where(player => player.ObjectId != added.ObjectId));
+            }
         }
     }
     #endregion Events
