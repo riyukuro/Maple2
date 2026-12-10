@@ -16,11 +16,13 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
     private readonly QuestParser parser;
     private readonly M2dReader? playedReader;
     private readonly string language;
+    private readonly PlayedClientGuard? guard;
 
-    public QuestMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
+    public QuestMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, PlayedClientGuard? guard = null) {
         parser = new QuestParser(xmlReader, language);
         this.playedReader = playedReader;
         this.language = language;
+        this.guard = guard;
     }
 
     // The data pack's quests, then the quests of the played client's table that the pack does not have (PlayedQuests).
@@ -157,7 +159,27 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             }
         }
         int notInPlayed = 0, inPlayed = 0, npcChanged = 0, playedOnly = 0, requireChanged = 0;
-        foreach ((int id, string name, QuestData data) in Quests(known, () => playedOnly++)) {
+        List<(int Id, string Name, QuestData Data)> quests = Quests(known, () => playedOnly++).ToList();
+        // The quests the played client cannot finish (PlayedClientQuestGuard), judged by the npcs and requires the
+        // quest gets below: the played table's where it has the quest, else the quest file's.
+        IReadOnlyDictionary<int, string> leftOut = guard?.LeftOut(quests.Select(quest => {
+            (int Start, int Complete) npcs = playedNpcs != null && playedNpcs.TryGetValue(quest.Id, out (int Start, int Complete) table)
+                ? table : (quest.Data.start?.npc ?? 0, quest.Data.complete?.npc ?? 0);
+            PlayedClientQuests.PlayedRequire? require = playedRequires?.GetValueOrDefault(quest.Id);
+            return (quest.Id, npcs.Start, npcs.Complete,
+                require != null ? require.Quest ?? [] : quest.Data.require.quest ?? [],
+                require != null ? require.SelectableQuest ?? [] : quest.Data.require.selectableQuest ?? []);
+        })) ?? new Dictionary<int, string>();
+        if (guard != null) {
+            foreach ((int id, string reason) in leftOut.OrderBy(pair => pair.Key)) {
+                Console.WriteLine($"quests: {id} left out: {reason}");
+            }
+            Console.WriteLine($"quests: {leftOut.Count} left out as not playable in the played client");
+        }
+        foreach ((int id, string name, QuestData data) in quests) {
+            if (leftOut.ContainsKey(id)) {
+                continue;
+            }
             bool notInPlayedClient = known != null && !known.Contains(id);
             if (known != null) {
                 if (notInPlayedClient) notInPlayed++;
@@ -341,5 +363,83 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             return expType;
         }
         return ExpType.none;
+    }
+
+    // What the quest guard needs from the mappers that ran before (MS2_PLAYED_CLIENT_XML only): the maps each npc is
+    // placed on, the maps each quest's script functions move the player to, and which maps the played client lacks
+    // (marked NotInPlayedClient, or not built at all).
+    public sealed class PlayedClientGuard {
+        private readonly Dictionary<int, HashSet<int>> npcMaps;
+        private readonly Dictionary<int, HashSet<int>> moveMaps;
+        private readonly Func<int, bool> lacks;
+
+        public IReadOnlyDictionary<int, HashSet<int>> NpcMaps => npcMaps;
+        public IReadOnlyDictionary<int, HashSet<int>> MoveMaps => moveMaps;
+        public bool Lacks(int mapId) => lacks(mapId);
+
+        public PlayedClientGuard(Dictionary<int, HashSet<int>> npcMaps, Dictionary<int, HashSet<int>> moveMaps, Func<int, bool> lacks) {
+            this.npcMaps = npcMaps;
+            this.moveMaps = moveMaps;
+            this.lacks = lacks;
+        }
+
+        // maps: every map built, with its xblock and whether it is marked NotInPlayedClient.
+        public static PlayedClientGuard From(IEnumerable<(int Id, string XBlock, bool NotInPlayedClient)> maps, IEnumerable<MapEntity> entities,
+                                             IEnumerable<ServerTableMetadata> serverTables) {
+            var open = new HashSet<int>();
+            var xblockMaps = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            foreach ((int mapId, string xblock, bool notInPlayedClient) in maps) {
+                if (!notInPlayedClient) {
+                    open.Add(mapId);
+                }
+                if (!xblockMaps.TryGetValue(xblock, out List<int>? ids)) {
+                    xblockMaps[xblock] = ids = [];
+                }
+                ids.Add(mapId);
+            }
+
+            var npcMaps = new Dictionary<int, HashSet<int>>();
+            foreach (MapEntity entity in entities) {
+                if (entity.Block is not SpawnPointNPC spawn || !xblockMaps.TryGetValue(entity.XBlock, out List<int>? ids)) {
+                    continue;
+                }
+                foreach (SpawnPointNPCListEntry entry in spawn.NpcList) {
+                    if (!npcMaps.TryGetValue(entry.NpcId, out HashSet<int>? set)) {
+                        npcMaps[entry.NpcId] = set = [];
+                    }
+                    set.UnionWith(ids);
+                }
+            }
+
+            var moveMaps = new Dictionary<int, HashSet<int>>();
+            foreach (ServerTableMetadata table in serverTables) {
+                if (table.Table is not ScriptFunctionTable functions) {
+                    continue;
+                }
+                foreach (Dictionary<int, Dictionary<int, ScriptFunctionMetadata>> scripts in functions.Entries.Values) {
+                    foreach (ScriptFunctionMetadata function in scripts.Values.SelectMany(byFunction => byFunction.Values)) {
+                        if (function.Type != ScriptType.Quest || function.MoveMapId == 0) {
+                            continue;
+                        }
+                        if (!moveMaps.TryGetValue(function.Id, out HashSet<int>? set)) {
+                            moveMaps[function.Id] = set = [];
+                        }
+                        set.Add(function.MoveMapId);
+                    }
+                }
+            }
+            return new PlayedClientGuard(npcMaps, moveMaps, mapId => !open.Contains(mapId));
+        }
+
+        // quests: id, start npc, complete npc, required quests, selectable quests.
+        public Dictionary<int, string> LeftOut(IEnumerable<(int Id, int StartNpc, int CompleteNpc, int[] Require, int[] Selectable)> quests) {
+            return PlayedClientQuestGuard.LeftOut(quests.Select(quest => new PlayedClientQuestGuard.Quest(
+                Id: quest.Id,
+                StartNpc: quest.StartNpc,
+                CompleteNpc: quest.CompleteNpc,
+                RequireQuests: quest.Require,
+                SelectableQuests: quest.Selectable,
+                MoveMapIds: moveMaps.TryGetValue(quest.Id, out HashSet<int>? set) ? set : [])), npcMaps, lacks);
+        }
     }
 }

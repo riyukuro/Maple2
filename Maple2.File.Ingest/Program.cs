@@ -279,16 +279,17 @@ HashSet<int> globalDropBoxes = new Maple2.File.Parser.ServerTableParser(serverRe
 UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playedReader, globalDropBoxes, serverReader));
 UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader));
 
-UpdateDatabase(metadataContext, new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents));
+var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents);
+UpdateDatabase(metadataContext, serverTableMapper);
 UpdateDatabase(metadataContext, new AiMapper(serverReader));
 
 UpdateDatabase(metadataContext, new AdditionalEffectMapper(xmlReader, playedReader));
 UpdateDatabase(metadataContext, new AnimationMapper(xmlReader));
 UpdateDatabase(metadataContext, new PetMapper(xmlReader));
-UpdateDatabase(metadataContext, new MapMapper(xmlReader, language, playedReader));
+var mapMapper = new MapMapper(xmlReader, language, playedReader);
+UpdateDatabase(metadataContext, mapMapper);
 UpdateDatabase(metadataContext, new UgcMapMapper(xmlReader));
 UpdateDatabase(metadataContext, new ExportedUgcMapMapper(xmlReader));
-UpdateDatabase(metadataContext, new QuestMapper(xmlReader, language, playedReader));
 UpdateDatabase(metadataContext, new RideMapper(xmlReader));
 UpdateDatabase(metadataContext, new ScriptMapper(xmlReader, language, playedReader));
 UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader));
@@ -306,7 +307,16 @@ var index = new FlatTypeIndex(exportedReader);
 
 var xBlockParser = new XBlockParser(exportedReader, index);
 
-UpdateDatabase(metadataContext, new MapEntityMapper(metadataContext, xBlockParser, serverReader));
+MapEntityMapper? mapEntityMapper = new MapEntityMapper(metadataContext, xBlockParser, serverReader);
+UpdateDatabase(metadataContext, mapEntityMapper);
+
+// Quests come after the map entities: with MS2_PLAYED_CLIENT_XML set, a quest whose npc stands only on maps the played
+// client lacks, or whose script moves the player to one, is left out (PlayedClientQuestGuard).
+QuestMapper.PlayedClientGuard? questGuard = playedReader == null ? null
+    : QuestMapper.PlayedClientGuard.From(mapMapper.Results.Select(map => (map.Id, map.XBlock, map.Property.NotInPlayedClient)), mapEntityMapper.Results, serverTableMapper.Results);
+// The entities are many; nothing after this reads them from the mapper.
+mapEntityMapper = null;
+UpdateDatabase(metadataContext, new QuestMapper(xmlReader, language, playedReader, questGuard));
 
 var mapDataMapper = new MapDataMapper(metadataContext, xBlockParser);
 
