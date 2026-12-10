@@ -13,14 +13,14 @@ namespace Maple2.Server.Tests.Game;
 // box 9000. 50001569 and 50001573 start at Anos; a player who completed 50001568 or 50001572 and came back before
 // taking the next quest reached "condition check 02" and stayed there, with no Anos.
 public class QuestTriggerDeadEndTests : TriggerTestBase {
-    private const string QuestUserDetected = "\uD018\uC2A4\uD2B8\uC720\uC800\uB97C\uAC10\uC9C0\uD558\uBA74"; // "when a quest user is detected"
-    private const string CheckCond01 = "\uC870\uAC74\uCCB4\uD06C01"; // "condition check 01"
-    private const string CheckCond02 = "\uC870\uAC74\uCCB4\uD06C02"; // "condition check 02"
-    private const string AnosHere01 = "\uC544\uB178\uC2A4\uC788\uC74C01"; // "Anos here 01"
-    private const string DefaultState = "\uAE30\uBCF8\uC0C1\uD0DC"; // "default state"
+    // The client's state names are Hangul; these stand in for them (the fix matches states by their conditions only).
+    private const string CheckCond01 = "check01";
+    private const string CheckCond02 = "check02";
+    private const string AnosHere01 = "anos01";
+    private const string DefaultState = "default";
 
     private static string Exit(string quests, string states, string target, bool negate = false) =>
-        $"""<condition name="{(negate ? "!" : "")}{QuestUserDetected}" arg1="9000" arg2="{quests}" arg3="{states}"><transition state="{target}" /></condition>""";
+        $"""<condition name="{(negate ? "!" : "")}QuestUserDetected" box_ids="9000" quest_ids="{quests}" quest_states="{states}"><transition state="{target}" /></condition>""";
 
     // The client's states on the way to Anos (the 50001567 and 50001568-in-progress branches of "start" left out).
     private static readonly string Script = $"""
@@ -38,7 +38,7 @@ public class QuestTriggerDeadEndTests : TriggerTestBase {
                 {Exit("50001568-50001573", "2-2", AnosHere01)}
             </state>
             <state name="{DefaultState}" />
-            <state name="{AnosHere01}" />
+            <state name="{AnosHere01}"><onEnter><action name="SpawnMonster" spawn_ids="102" auto_target="0" /></onEnter></state>
         </ms2>
         """;
 
@@ -109,8 +109,17 @@ public class QuestTriggerDeadEndTests : TriggerTestBase {
     // The fix needs the state as the client writes it: a script whose "condition check 02" has other exits keeps them.
     [Test]
     public void OtherScript_Untouched() {
-        string other = Script.Replace("arg2=\"50001568-50001573\"", "arg2=\"50001568-50001572\"");
+        string other = Script.Replace("quest_ids=\"50001568-50001573\"", "quest_ids=\"50001568-50001572\"");
         XmlDocument document = Ingested(other);
+        XmlNode state = document.SelectNodes("//state")!.Cast<XmlNode>().First(found => found.Attributes!["name"]!.Value == CheckCond02);
+
+        Assert.That(state.SelectNodes("condition")!.Count, Is.EqualTo(2));
+    }
+
+    // The exit is added only when its target is the state that spawns Anos.
+    [Test]
+    public void TargetNotSpawningAnos_Untouched() {
+        XmlDocument document = Ingested(Script.Replace("spawn_ids=\"102\"", "spawn_ids=\"103\""));
         XmlNode state = document.SelectNodes("//state")!.Cast<XmlNode>().First(found => found.Attributes!["name"]!.Value == CheckCond02);
 
         Assert.That(state.SelectNodes("condition")!.Count, Is.EqualTo(2));
