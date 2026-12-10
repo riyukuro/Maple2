@@ -357,6 +357,7 @@ public class OxQuizUgcWidgetTests {
 
         PrepareArrival(arriving);
         field.OnAddPlayer(arriving.Session.Player);
+        field.Scheduler.InvokeAll();
 
         Assert.Multiple(() => {
             Assert.That(HexAll(test.TakeSent()), Does.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Welcome, 0, 2 * Fee, Fee))));
@@ -368,21 +369,50 @@ public class OxQuizUgcWidgetTests {
         });
     }
 
-    // Once the game runs, an arriving player (a visitor, or the host back) changes no prize: nothing is resent.
+    // An entrant who paid at the welcome lands after the host's start: the pot is the same, and nothing is resent (the
+    // host would get its welcome dialog back over the running game).
     [Test]
-    public void APlayerArrivingOnceTheGameRuns_SendsNoRefresh() {
+    public void AnEntrantArrivingOnceTheGameRuns_SendsNoRefresh() {
         Begin();
         TestGameSession first = AddVisitor(2);
         ox.Enter(first.Session.CharacterId, _ => true);
-        ox.Enter(Entrant, _ => true);
+        TestGameSession late = AddVisitor(3, register: false);
+        ox.Enter(late.Session.CharacterId, _ => true);
         Assert.That(ox.Start(), Is.True);
         first.TakeSent();
-        TestGameSession visitor = AddVisitor(3, register: false);
+        test.TakeSent();
+        PrepareArrival(late);
 
-        PrepareArrival(visitor);
-        field.OnAddPlayer(visitor.Session.Player);
+        field.OnAddPlayer(late.Session.Player);
+        field.Scheduler.InvokeAll();
 
-        Assert.That(HexAll(first.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+        Assert.Multiple(() => {
+            Assert.That(HexAll(first.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Refresh, 0, 2 * Fee, Fee))));
+            Assert.That(HexAll(test.TakeSent()), Does.Not.Contain(Hex(HomeActionPacket.UgcOxStage(session.AccountId, HomeActionPacket.UgcOxStageStep.Welcome, 0, 2 * Fee, Fee))));
+        });
+    }
+
+    // The arrival's check passes at the welcome and the host starts before the field thread sends: the send reads the
+    // phase again and stays out.
+    [Test]
+    public void AnEntrantArriving_ThenTheStartBeforeTheFieldThreadRuns_SendsNoRefresh() {
+        Begin();
+        TestGameSession first = AddVisitor(2);
+        ox.Enter(first.Session.CharacterId, _ => true);
+        TestGameSession late = AddVisitor(3, register: false);
+        ox.Enter(late.Session.CharacterId, _ => true);
+        PrepareArrival(late);
+        field.OnAddPlayer(late.Session.Player);
+        Assert.That(ox.Start(), Is.True);
+        test.TakeSent();
+        first.TakeSent();
+
+        field.Scheduler.InvokeAll();
+
+        Assert.Multiple(() => {
+            Assert.That(HexAll(test.TakeSent()), Is.Empty);
+            Assert.That(HexAll(first.TakeSent()), Is.Empty);
+        });
     }
 
     // Another player of the stadium, with its own session; register: false leaves it out of the field's players.

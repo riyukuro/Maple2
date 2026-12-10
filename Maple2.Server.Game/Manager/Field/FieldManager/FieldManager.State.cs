@@ -2440,9 +2440,16 @@ public partial class FieldManager {
             added.Session.Send(Model.Widget.OxQuizUgcWidget.Stage(ox, ox.Phase == UgcOxPhase.Welcome
                 ? HomeActionPacket.UgcOxStageStep.Welcome
                 : HomeActionPacket.UgcOxStageStep.Round));
-            // An entrant's fee came into the pot at its entry: the players there get the new prizes.
-            if (ox.Phase == UgcOxPhase.Welcome && !ox.Canceled && ox.IsEntrant(added.Value.Character.Id)) {
-                Model.Widget.OxQuizUgcWidget.RefreshPrizes(ox, Players.Values.Where(player => player.ObjectId != added.ObjectId));
+            // An entrant's fee came into the pot at its entry: the players there get the new prizes. This runs on the
+            // arriving session's thread, so the send is queued on the field's thread, in order with the script's stage
+            // packets and the other arrivals, and the phase is read there: a game started meanwhile sends nothing.
+            if (ox.IsEntrant(added.Value.Character.Id)) {
+                int arrived = added.ObjectId;
+                Scheduler.Schedule(() => {
+                    if (ox.Phase == UgcOxPhase.Welcome && !ox.Canceled) {
+                        Model.Widget.OxQuizUgcWidget.RefreshPrizes(ox, Players.Values.Where(player => player.ObjectId != arrived));
+                    }
+                });
             }
         }
     }
