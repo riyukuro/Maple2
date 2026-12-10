@@ -93,10 +93,26 @@ public class BreakableRulesTests {
             Assert.That((uint) BreakableCycle.Clock(tick, 0, added) % 9000, Is.EqualTo(0));
             Assert.That(added, Is.InRange(0, 8999));
             Assert.That(added, Is.EqualTo(retailAdded).Within(100));
-            // The entity's offset is part of the clock.
-            Assert.That((uint) BreakableCycle.Clock(tick, 2500, BreakableCycle.Start(tick, 2500, 0, stop, 9000)) % 9000, Is.EqualTo(0));
-            // Without a cycle the clock is 0.
-            Assert.That(BreakableCycle.Clock(tick, 2500, BreakableCycle.Start(tick, 2500, 0, stop, 0)), Is.EqualTo(0));
+            // Without a cycle the clock is the entity's offset.
+            Assert.That(BreakableCycle.Clock(tick, 2500, BreakableCycle.Start(tick, 2500, 0, stop, 0)), Is.EqualTo(2500));
+        });
+    }
+
+    // The client adds the entity's moveTimeOffset to every clock (breakableobject.cpp:382), so a start keeps the stagger
+    // the map gives its platforms: 52000011_qd's platforms with offsets 0, 500 and 1000 ms on a 2000 ms cycle (stopped
+    // and started again by its trigger) start 500 ms apart, as they ran before the stop. Chosen here: no
+    // retail start of a platform with an offset is known.
+    [TestCase(122110367)]
+    [TestCase(122163664)]
+    public void Cycle_StartKeepsTheOffsetStagger(int tick) {
+        int stop = tick - 5000;
+        Assert.Multiple(() => {
+            foreach (int offset in new[] { 0, 500, 1000 }) {
+                int added = BreakableCycle.Start(tick, offset, 0, stop, 2000);
+                Assert.That((uint) BreakableCycle.Clock(tick, offset, added) % 2000, Is.EqualTo((uint) offset));
+                // The same added time for each: only the offset sets the platform's place in the cycle.
+                Assert.That(added, Is.EqualTo(BreakableCycle.Start(tick, 0, 0, stop, 2000)));
+            }
         });
     }
 
@@ -125,6 +141,7 @@ public class BreakableRulesTests {
         Assert.That(BreakableCycle.Stop(BreakableCycle.Clock(tick, 0, added), 9000, 1000), Is.EqualTo(retailStop));
     }
 
+    // Chosen here: no retail stop inside the start wait is known; it holds at the end of that wait, in this cycle.
     [Test]
     public void Cycle_StopInTheStartWaitHoldsAtTheBase() {
         Assert.Multiple(() => {

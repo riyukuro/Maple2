@@ -17,8 +17,9 @@ public class FieldBreakable : FieldEntity<BreakableActor> {
     public BreakableState State { get; private set; }
 
     // The packet's flag and freeze point (CBreakableObject m_nSyncA / m_nSyncC, breakableobject.cpp:351). A moving
-    // breakable runs its move cycle on the server tick; one stopped holds the place the cycle had at FreezeTick
-    // (breakableobject.cpp:391). The client starts moving (m_nSyncA = 1, breakableobject.cpp:137).
+    // breakable runs its move cycle on the server tick; one stopped runs on until its clock passes FreezeTick, then
+    // holds the place the cycle has there (the end of the start wait, BreakableCycle.Stop; breakableobject.cpp:391).
+    // The client starts moving (m_nSyncA = 1, breakableobject.cpp:137).
     public bool Moving { get; private set; } = true;
     public int FreezeTick { get; private set; }
     // The packet's added time (m_nSyncB): the client adds it to the cycle's clock (nTime, breakableobject.cpp:382).

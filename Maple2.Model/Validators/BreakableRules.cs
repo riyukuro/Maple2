@@ -61,19 +61,21 @@ public static class BreakableCycle {
     }
 
     // A start (set_breakable 1) of a platform that has come back to its base (the clock is past the stop point, as the
-    // client checks it, breakableobject.cpp:391) restarts the cycle at its beginning: the added time puts the clock at a
-    // multiple of the cycle now, so the platform waits its start wait at its base and then makes a full move. A start
-    // before it got there keeps the added time, so the round it is on goes on. Without a cycle (no cycle data) every
-    // start puts the clock at 0.
-    // KMS2 and GMS2 (the platforms the triggers start): 966 starts after the stop point gave a clock within 400 ms (the
-    // packet's travel) of a multiple of the cycle, such as 02000312's lift pulls with added
+    // client checks it, breakableobject.cpp:391) restarts the cycle at its beginning: the added time puts the server
+    // tick plus the added time at a multiple of the cycle now, so the platform waits its start wait at its base and then
+    // makes a full move. The entity's moveTimeOffset stays on top of that, as the client adds it to every clock
+    // (breakableobject.cpp:382; only the entity's data sets it, :597): platforms the map staggers by their offsets
+    // start staggered. A start before it got there keeps the added time, so the round it is on goes on. Without a
+    // cycle (no cycle data) every start puts the clock at the offset.
+    // KMS2 and GMS2 (the platforms the triggers start, all with no offset): 966 starts after the stop point gave a
+    // clock within 400 ms (the packet's travel) of a multiple of the cycle, such as 02000312's lift pulls with added
     // times 1713, 8089 and 2404 on its 9000 ms cycle; the 19 starts before it kept the added time.
     public static int Start(int serverTick, int moveTimeOffset, int addedTime, int stopPoint, uint cycle) {
         uint clock = unchecked((uint) Clock(serverTick, moveTimeOffset, addedTime));
         if (cycle != 0 && clock <= unchecked((uint) stopPoint)) {
             return addedTime;
         }
-        uint bare = unchecked((uint) Clock(serverTick, moveTimeOffset, 0));
+        uint bare = unchecked((uint) Clock(serverTick, 0, 0));
         if (cycle == 0) {
             return unchecked((int) (0 - bare));
         }
@@ -81,9 +83,12 @@ public static class BreakableCycle {
     }
 
     // A stop (set_breakable 0) lets the platform end its round: the stop point is the next clock at which the cycle is
-    // at the end of its start wait, so it comes back to its base and holds there. KMS2 and GMS2: all 1509 stops,
-    // such as 02000312's 122122000, 122167000 and 122176000 (each 1000, the start wait, past a multiple of
-    // 9000). Without a cycle it holds where it is now.
+    // at the end of its start wait, so it comes back to its base and holds there. KMS2 and GMS2: 1,503 of the 1,509
+    // stops, such as 02000312's 122122000, 122167000 and 122176000 (each 1000, the start wait, past a multiple of
+    // 9000). The other 6 (one stop of six platforms on 52000120, 107 ms before the end of the way back on an 8000 ms
+    // cycle) came a cycle later, which fits a look-ahead between 1.1 and 1.8 s or an extra round for a stop on the way
+    // back; neither is followed here. A stop inside the start wait holds at once (no retail stop there is known).
+    // Without a cycle it holds where it is now.
     public static int Stop(int clock, uint cycle, int waitStart) {
         if (cycle == 0) {
             return clock;

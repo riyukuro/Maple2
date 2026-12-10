@@ -34,7 +34,7 @@ public static class BreakablePacket {
 
     // name, state, the move flag, a time added to the move cycle and the cycle point a stopped one holds
     // (CSceneStateGame::OnBreakable, scenestategame.cpp:3667; CBreakableObject::Update, breakableobject.cpp:382-392).
-    // The added time takes the stopped spans out of the cycle (FieldBreakable.AddedTime).
+    // The added time puts the cycle's start at the last start (BreakableCycle.Start).
     private static void WriteBreakable(ByteWriter pWriter, FieldBreakable breakable) {
         pWriter.WriteString(breakable.EntityId);
         pWriter.WriteByte((byte) breakable.State);
