@@ -57,19 +57,82 @@ public class BreakableRulesTests {
         Assert.That(BreakableRules.CanBreak(breakable.State), Is.True);
     }
 
-    // KR 02000011_bf: the lever holds its platform 30 s on a 20 s cycle. Stopped at tick 100000 with offset 2000,
-    // the client holds clock 102000; restarted at 130000 the added time is -30000, so the clock goes on from 102000
-    // instead of jumping to 132000 (10 s further along the path).
+    // 02000312_bf, the four lift platforms (moveDuration 3, moveStopDurationS 1, moveStopDurationE 5, moveRoundType 1):
+    // the cycle ends at the end wait, 9000 ms; one without moveDuration does not move.
     [Test]
-    public void Cycle_ARestartGoesOnFromTheStop() {
-        int frozen = BreakableCycle.Clock(100000, 2000, 0);
-        int added = BreakableCycle.Resume(0, 100000, 130000);
+    public void Cycle_Length() {
         Assert.Multiple(() => {
-            Assert.That(frozen, Is.EqualTo(102000));
-            Assert.That(added, Is.EqualTo(-30000));
-            Assert.That(BreakableCycle.Clock(130000, 2000, added), Is.EqualTo(frozen));
-            // A second stop and start add up.
-            Assert.That(BreakableCycle.Resume(added, 140000, 145000), Is.EqualTo(-35000));
+            Assert.That(BreakableCycle.Length(3, 1, 5, 1), Is.EqualTo(9000));
+            Assert.That(BreakableCycle.Length(3, 1, 5, 0), Is.EqualTo(12000));
+            Assert.That(BreakableCycle.Length(0, 1, 5, 0), Is.EqualTo(0));
+        });
+    }
+
+    // 52100011_qd's platforms wait 6000000 s at their end; the client sums the ms as 32-bit ints (each one truncated),
+    // so the cycle wraps to 1705036704 ms. The stop points GMS2 sent on that field fit this cycle, not the unwrapped one.
+    [Test]
+    public void Cycle_LengthWrapsAsTheClientSumsIt() {
+        Assert.Multiple(() => {
+            Assert.That(BreakableCycle.Length(2, 0, 6000000, 0), Is.EqualTo(1705036704u));
+            Assert.That(BreakableCycle.Ms(0.1f), Is.EqualTo(100));
+            Assert.That(BreakableCycle.Ms(2.9999f), Is.EqualTo(2999));
+        });
+    }
+
+    // GMS2 retail, 02000312: the lever pulls came at TimeSync ticks 122110367, 122148869 and 122163664 (to about 50 ms)
+    // with added times 1713, 8089 and 2404; each puts the clock within the packet's travel time of a multiple of the
+    // 9000 ms cycle, so the platform starts its cycle at the pull. Start gives the exact multiple.
+    [TestCase(122110367, 1713)]
+    [TestCase(122148869, 8089)]
+    [TestCase(122163664, 2404)]
+    public void Cycle_StartBeginsTheCycle(int tick, int retailAdded) {
+        // Stopped earlier: the stop point is behind the clock, so the platform is at its base.
+        int stop = tick - 5000;
+        int added = BreakableCycle.Start(tick, 0, 0, stop, 9000);
+        Assert.Multiple(() => {
+            Assert.That((uint) BreakableCycle.Clock(tick, 0, added) % 9000, Is.EqualTo(0));
+            Assert.That(added, Is.InRange(0, 8999));
+            Assert.That(added, Is.EqualTo(retailAdded).Within(100));
+            // The entity's offset is part of the clock.
+            Assert.That((uint) BreakableCycle.Clock(tick, 2500, BreakableCycle.Start(tick, 2500, 0, stop, 9000)) % 9000, Is.EqualTo(0));
+            // Without a cycle the clock is 0.
+            Assert.That(BreakableCycle.Clock(tick, 2500, BreakableCycle.Start(tick, 2500, 0, stop, 0)), Is.EqualTo(0));
+        });
+    }
+
+    // A start before the platform got back to its base keeps the added time, so the round it is on goes on: GMS2
+    // on 52000068_qd (25000 ms cycle) sent a start 3 ms after a stop with the same added time.
+    [Test]
+    public void Cycle_StartBeforeTheStopPointKeepsTheRound() {
+        int stop = BreakableCycle.Stop(BreakableCycle.Clock(10000, 0, 1234), 25000, 0);
+        Assert.Multiple(() => {
+            Assert.That(stop, Is.EqualTo(25000));
+            Assert.That(BreakableCycle.Start(10003, 0, 1234, stop, 25000), Is.EqualTo(1234));
+            // At the stop point it is still on its way (the client parks it once the clock is past it).
+            Assert.That(BreakableCycle.Start(25000 - 1234, 0, 1234, stop, 25000), Is.EqualTo(1234));
+            // Past it: the cycle begins again.
+            int added = BreakableCycle.Start(30000, 0, 1234, stop, 25000);
+            Assert.That((uint) BreakableCycle.Clock(30000, 0, added) % 25000, Is.EqualTo(0));
+        });
+    }
+
+    // GMS2 retail, 02000312: the stops came at ticks 122117490, 122156122 and 122170894 with the added times above;
+    // the stop points sent were 122122000, 122167000 and 122176000: the next clock at the end of the 1000 ms start wait.
+    [TestCase(122117490, 1713, 122122000)]
+    [TestCase(122156122, 8089, 122167000)]
+    [TestCase(122170894, 2404, 122176000)]
+    public void Cycle_StopEndsTheRound(int tick, int added, int retailStop) {
+        Assert.That(BreakableCycle.Stop(BreakableCycle.Clock(tick, 0, added), 9000, 1000), Is.EqualTo(retailStop));
+    }
+
+    [Test]
+    public void Cycle_StopInTheStartWaitHoldsAtTheBase() {
+        Assert.Multiple(() => {
+            // Still in its start wait: it holds at the end of it, in this cycle.
+            Assert.That(BreakableCycle.Stop(90500, 9000, 1000), Is.EqualTo(91000));
+            Assert.That(BreakableCycle.Stop(90000, 9000, 1000), Is.EqualTo(91000));
+            // Without a cycle it holds where it is.
+            Assert.That(BreakableCycle.Stop(90500, 0, 0), Is.EqualTo(90500));
             // The tick wraps as the client's unsigned clock does.
             Assert.That(BreakableCycle.Clock(int.MaxValue, 1, 0), Is.EqualTo(int.MinValue));
         });

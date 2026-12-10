@@ -38,11 +38,61 @@ public static class BreakableRules {
 
 // The move cycle clock of a moving breakable as the client runs it (CBreakableObject::Update,
 // breakableobject.cpp:382-392): nTime = server tick + the entity's moveTimeOffset + the packet's added time
-// (m_nSyncB), all unsigned 32-bit; a stopped one (m_nSyncA 0) holds m_nSyncC % cycle.
+// (m_nSyncB), all unsigned 32-bit; position = nTime % cycle. A stopped one (m_nSyncA 0) goes on moving until nTime
+// passes the packet's stop point (m_nSyncC) and then holds m_nSyncC % cycle.
 public static class BreakableCycle {
     public static int Clock(int serverTick, int moveTimeOffset, int addedTime) => unchecked(serverTick + moveTimeOffset + addedTime);
 
-    // A restart at now of a cycle stopped at stoppedAt: the stopped span comes off the added time, so the clock
-    // goes on from the value it froze at.
-    public static int Resume(int addedTime, int stoppedAt, int now) => unchecked(addedTime - (now - stoppedAt));
+    // Seconds of the entity's data to the client's ms: FUN_14028d260 (commonutil.cpp:610) truncates the float product,
+    // and the cycle code takes it as a 32-bit int.
+    public static int Ms(float seconds) => unchecked((int) (long) (seconds * 1000f));
+
+    // The cycle length in ms (breakableobject.cpp:383-389): the start wait, the move, the end wait and the move back,
+    // summed unsigned 32-bit as the client does (some waits run past 2^32 ms); moveRoundType 1 ends it at the end wait.
+    // 0: the entity does not move (no moveDuration).
+    public static uint Length(float moveDuration, float waitStart, float waitEnd, int roundType) {
+        if (moveDuration <= 0) {
+            return 0;
+        }
+        unchecked {
+            uint wait1 = (uint) Ms(waitStart) + (uint) Ms(moveDuration) + (uint) Ms(waitEnd);
+            return roundType == 1 ? wait1 : wait1 + (uint) Ms(moveDuration);
+        }
+    }
+
+    // A start (set_breakable 1) of a platform that has come back to its base (the clock is past the stop point, as the
+    // client checks it, breakableobject.cpp:391) restarts the cycle at its beginning: the added time puts the clock at a
+    // multiple of the cycle now, so the platform waits its start wait at its base and then makes a full move. A start
+    // before it got there keeps the added time, so the round it is on goes on. Without a cycle (no cycle data) every
+    // start puts the clock at 0.
+    // KMS2 and GMS2 (the platforms the triggers start): 966 starts after the stop point gave a clock within 400 ms (the
+    // packet's travel) of a multiple of the cycle, such as 02000312's lift pulls with added
+    // times 1713, 8089 and 2404 on its 9000 ms cycle; the 19 starts before it kept the added time.
+    public static int Start(int serverTick, int moveTimeOffset, int addedTime, int stopPoint, uint cycle) {
+        uint clock = unchecked((uint) Clock(serverTick, moveTimeOffset, addedTime));
+        if (cycle != 0 && clock <= unchecked((uint) stopPoint)) {
+            return addedTime;
+        }
+        uint bare = unchecked((uint) Clock(serverTick, moveTimeOffset, 0));
+        if (cycle == 0) {
+            return unchecked((int) (0 - bare));
+        }
+        return unchecked((int) ((cycle - bare % cycle) % cycle));
+    }
+
+    // A stop (set_breakable 0) lets the platform end its round: the stop point is the next clock at which the cycle is
+    // at the end of its start wait, so it comes back to its base and holds there. KMS2 and GMS2: all 1509 stops,
+    // such as 02000312's 122122000, 122167000 and 122176000 (each 1000, the start wait, past a multiple of
+    // 9000). Without a cycle it holds where it is now.
+    public static int Stop(int clock, uint cycle, int waitStart) {
+        if (cycle == 0) {
+            return clock;
+        }
+        unchecked {
+            uint now = (uint) clock;
+            uint pos = now % cycle;
+            uint wait0 = (uint) waitStart;
+            return (int) (now - pos + wait0 + (pos > wait0 ? cycle : 0));
+        }
+    }
 }

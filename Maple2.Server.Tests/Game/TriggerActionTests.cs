@@ -14,6 +14,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
@@ -899,11 +900,12 @@ public class TriggerFieldStateTests : TriggerTestBase {
         ByteReader moving = Sent(SendOp.Breakable).Single();
         Assert.That((moving.ReadByte(), moving.ReadString(), moving.ReadByte(), moving.ReadBool()),
             Is.EqualTo(((byte) 1, "bb", (byte) BreakableState.Hide, true)));
-        // The added time takes the stopped span off (BreakableCycle.Resume): at most 0, and the freeze point is cleared.
+        // The cycle begins at the start (BreakableCycle.Start): with no cycle in its data the clock is put at 0. The stop
+        // point stays as it was sent.
         int added = moving.ReadInt();
         Assert.That(added, Is.EqualTo(breakable.AddedTime));
-        Assert.That(added, Is.InRange(-5000, 0));
-        Assert.That(moving.ReadInt(), Is.EqualTo(0));
+        Assert.That(BreakableCycle.Clock(Environment.TickCount, 0, added), Is.InRange(0, 5000));
+        Assert.That(moving.ReadInt(), Is.EqualTo(breakable.FreezeTick));
     }
 
     // set_visible_breakable_object (1164): the named breakables take the flag, sent in one batch (0) of each with
@@ -963,6 +965,44 @@ public class TriggerFieldStateTests : TriggerTestBase {
         ByteReader moving = Sent(SendOp.Breakable).Single();
         Assert.That((moving.ReadByte(), moving.ReadString(), moving.ReadByte(), moving.ReadBool()),
             Is.EqualTo(((byte) 1, "09abc4dd488b4e4896799dd0c17967d4", (byte) BreakableState.Show, true)));
+    }
+
+    // 02000312_bf (GitHub issue #98): the lever lifts the four platforms 4000-4003 (moveDuration 3, moveStopDurationS 1,
+    // moveStopDurationE 5, moveRoundType 1: 9000 ms cycle, moveDistance 2200 up). The trigger stops them when the map
+    // starts and again 7.2 s after each pull, when the top floor is shown and the platforms hidden; at the pull it starts
+    // them and shows them. The lift needs the cycle at its beginning at the pull: rising from 1 s to 4 s, at the top
+    // from 4 s. Resumed from the point it stopped at, it began mid-way or at its top and fell back to its base (the
+    // cycle ends at the end wait) under the players before the top floor came.
+    [Test]
+    public void SetBreakable_LiftStartsItsCycleAtThePull() {
+        StartWithBoxes();
+        AddMapBreakables(Guid.Parse("1b4849863f1744c68c1253296716ddf7"),
+            new Breakable(true, 4000, 0, 0, 0, 0, new Vector3(0, 0, 1850), Vector3.Zero, MoveDistance: 2200,
+                MoveDuration: 3, MoveStopStart: 1, MoveStopEnd: 5, MoveRoundType: 1));
+        Assert.That(Field.TryGetBreakable(4000, out FieldBreakable? lift), Is.True);
+        test.TakeSent();
+
+        // Stopped 3.5 s into a cycle (mid-way up): it ends its round and holds at its base, at the end of the start wait.
+        lift!.SetMoving(false, 102500);
+        Assert.That(lift.FreezeTick, Is.EqualTo(108000 + 1000));
+        // Pulled 41.3 s later: the cycle begins at the pull.
+        lift.SetMoving(true, 144800);
+        uint clock = (uint) BreakableCycle.Clock(144800, 0, lift.AddedTime);
+        Assert.That(clock % 9000, Is.EqualTo(0));
+        Assert.That(lift.AddedTime, Is.InRange(0, 8999));
+
+        // By the trigger: a stop and a start right after it (before the platform is back at its base) keep the round
+        // it is on, with the stop point in the start packet.
+        int pulled = lift.AddedTime;
+        test.TakeSent();
+        Action("""<action name="set_breakable" trigger_ids="4000" enable="0" />""");
+        Action("""<action name="set_breakable" trigger_ids="4000" enable="1" />""");
+        ByteReader[] sent = Sent(SendOp.Breakable).ToArray();
+        Assert.That(sent, Has.Length.EqualTo(2));
+        ByteReader start = sent[1];
+        Assert.That((start.ReadByte(), start.ReadString(), start.ReadByte(), start.ReadBool()),
+            Is.EqualTo(((byte) 1, "1b4849863f1744c68c1253296716ddf7", (byte) BreakableState.Show, true)));
+        Assert.That((start.ReadInt(), start.ReadInt()), Is.EqualTo((pulled, lift.FreezeTick)));
     }
 
     // 02000295_bf: the trigger hides the 30 MS2BreakableNIF 3100-3129 at once; MS2BreakableNIF_3101 (a lift: moveDirection

@@ -509,12 +509,13 @@ public partial class FieldManager {
     // broken by the triggers and by hits the same way, keyed by their entity id as the client names them.
     public void AddMapBreakables() {
         foreach ((Guid guid, BreakableActor breakable) in Entities.BreakableActors) {
-            AddBreakable(guid.ToString("N"), breakable, (int) MathF.Round(breakable.MoveTimeOffset * 1000));
+            AddBreakable(guid.ToString("N"), breakable, BreakableCycle.Ms(breakable.MoveTimeOffset));
         }
         foreach ((Guid guid, Breakable breakable) in Entities.Breakables) {
             AddBreakable(guid.ToString("N"), new BreakableActor(breakable.Visible, breakable.Id, breakable.HideTime, breakable.ResetTime,
                 breakable.GlobalDropBoxId, breakable.Position, breakable.Rotation, MoveDistance: breakable.MoveDistance,
-                ShapeDimensions: breakable.ShapeDimensions), (int) MathF.Round(breakable.MoveTimeOffset * 1000));
+                ShapeDimensions: breakable.ShapeDimensions, MoveDuration: breakable.MoveDuration, MoveStopStart: breakable.MoveStopStart,
+                MoveStopEnd: breakable.MoveStopEnd, MoveRoundType: breakable.MoveRoundType), BreakableCycle.Ms(breakable.MoveTimeOffset));
         }
     }
 

@@ -22,21 +22,26 @@ public class FieldBreakable : FieldEntity<BreakableActor> {
     public bool Moving { get; private set; } = true;
     public int FreezeTick { get; private set; }
     // The packet's added time (m_nSyncB): the client adds it to the cycle's clock (nTime, breakableobject.cpp:382).
-    // Each restart takes the time it stood stopped off it, so the platform goes on from where it stopped instead of
-    // jumping ahead by the stopped time (mod the cycle).
+    // A start sets it so the cycle begins then (BreakableCycle.Start).
     public int AddedTime { get; private set; }
-    private int stoppedAt;
     // The entity's moveTimeOffset in ms: the client adds it to the server tick of the cycle (breakableobject.cpp:382).
     private readonly int moveTimeOffset;
+    // The cycle length and the start wait in ms (breakableobject.cpp:383-389); 0 when the entity does not move.
+    private readonly uint moveCycle;
+    private readonly int moveWaitStart;
 
     public FieldBreakable(FieldManager field, int objectId, string entityId, BreakableActor breakable, int moveTimeOffset = 0) : base(field, objectId, breakable) {
         EntityId = entityId;
         this.moveTimeOffset = moveTimeOffset;
+        moveCycle = BreakableCycle.Length(breakable.MoveDuration, breakable.MoveStopStart, breakable.MoveStopEnd, breakable.MoveRoundType);
+        moveWaitStart = BreakableCycle.Ms(breakable.MoveStopStart);
         State = breakable.Visible ? BreakableState.Show : BreakableState.Hide;
     }
 
-    // set_breakable: starts or stops the move cycle. A stop freezes the cycle where it is now on the client's clock
-    // (the server tick it got from TimeSync plus the offset and the added time); a start resumes it from there.
+    // set_breakable: starts or stops the move cycle on the client's clock (the server tick it got from TimeSync plus
+    // the offset and the added time). A stop lets the platform end its round at its base; a start begins the cycle
+    // again once it is there. The stop point stays in the start packet as retail sends it (m_nSyncC is read only while
+    // stopped).
     public bool SetMoving(bool moving) => SetMoving(moving, Environment.TickCount);
 
     public bool SetMoving(bool moving, int now) {
@@ -46,11 +51,9 @@ public class FieldBreakable : FieldEntity<BreakableActor> {
 
         Moving = moving;
         if (moving) {
-            AddedTime = BreakableCycle.Resume(AddedTime, stoppedAt, now);
-            FreezeTick = 0;
+            AddedTime = BreakableCycle.Start(now, moveTimeOffset, AddedTime, FreezeTick, moveCycle);
         } else {
-            stoppedAt = now;
-            FreezeTick = BreakableCycle.Clock(now, moveTimeOffset, AddedTime);
+            FreezeTick = BreakableCycle.Stop(BreakableCycle.Clock(now, moveTimeOffset, AddedTime), moveCycle, moveWaitStart);
         }
         Field.Broadcast(BreakablePacket.Update(this));
         return true;
