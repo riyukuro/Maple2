@@ -330,6 +330,7 @@ public class TriggerMapper : TypeMapper<TriggerMetadata> {
             RenameParams(xml, node, nodeParams, overrideValue.Names);
         }
 
+        TriggerScriptFixes.Apply(xml);
         return xml.OuterXml;
     }
 
