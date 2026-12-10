@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Database.Context;
 using Maple2.Model.Enum;
+using Maple2.Model.Game.Dungeon;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -99,5 +100,48 @@ public class UgcOxCloseTests {
         Assert.That(MailsTo(test.Session.CharacterId), Has.Length.EqualTo(1));
         Assert.That(MailsTo(Absent), Has.Length.EqualTo(1));
         Assert.That(test.Session.Currency.Meso, Is.Zero);
+    }
+
+    // The result window reads the game record's mesos: the winner's part paid at the end is in it, so the window
+    // shows what the winner got (the payout runs before the script's end_mini_game sends the record).
+    [Test]
+    public void AGameThatRan_CountsTheWinnersPartInItsGameRecord() {
+        UgcOxEvent ox = Running();
+        test.Session.MiniGameRecord = new MiniGameUserRecord(test.Session.CharacterId) { TotalRounds = 10, ShowResult = true, MinRound = 1 };
+        UgcOxRules.Split split = UgcOxRules.Payout(2000, 50, 1);
+
+        factory.CloseUgcOx(ox, [test.Session.CharacterId], refundAll: false, stadium: test.Session.Field);
+
+        Assert.That(test.Session.MiniGameRecord!.Rewards[DungeonRewardType.Meso], Is.EqualTo((int) split.EachWinner));
+    }
+
+    // The host's rest of the pot counts for a host who has a record too.
+    [Test]
+    public void AGameThatRan_CountsTheHostsPartInTheHostsRecord() {
+        var ox = new UgcOxEvent(5, test.Session.CharacterId, "host", 62000001, new UgcOxRules.Settings(1000, 10, 50));
+        Assert.That(ox.Enter(Absent, _ => true), Is.EqualTo(UgcOxEnter.New));
+        Assert.That(ox.Enter(Absent + 1, _ => true), Is.EqualTo(UgcOxEnter.New));
+        Assert.That(ox.Start(), Is.True);
+        events[ox.HostAccountId] = ox;
+        test.Session.MiniGameRecord = new MiniGameUserRecord(test.Session.CharacterId) { TotalRounds = 10, ShowResult = true, MinRound = 1 };
+        UgcOxRules.Split split = UgcOxRules.Payout(2000, 50, 0);
+
+        factory.CloseUgcOx(ox, [], refundAll: false, stadium: test.Session.Field);
+
+        Assert.That(split.Host, Is.GreaterThan(0));
+        Assert.That(test.Session.Currency.Meso, Is.EqualTo(split.Host));
+        Assert.That(test.Session.MiniGameRecord!.Rewards[DungeonRewardType.Meso], Is.EqualTo((int) split.Host));
+    }
+
+    // A fee given back is not a prize: the record's mesos stay as they were.
+    [Test]
+    public void AFeeRefund_IsNotCountedInTheGameRecord() {
+        UgcOxEvent ox = Running();
+        test.Session.MiniGameRecord = new MiniGameUserRecord(test.Session.CharacterId) { TotalRounds = 10, ShowResult = true, MinRound = 1 };
+
+        factory.CloseUgcOx(ox, [], refundAll: false, stadium: test.Session.Field, gameEnded: false);
+
+        Assert.That(test.Session.Currency.Meso, Is.EqualTo(1000));
+        Assert.That(test.Session.MiniGameRecord!.Rewards[DungeonRewardType.Meso], Is.Zero);
     }
 }

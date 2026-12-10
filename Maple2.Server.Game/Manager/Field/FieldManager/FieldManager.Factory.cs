@@ -401,6 +401,11 @@ public partial class FieldManager {
             }
             if (payee != null) {
                 payee.Currency.ChangeMeso(payment.Amount);
+                // The result window of the stadium's end_mini_game lists the mesos the player earned: a prize or a commission
+                // counts, a refunded fee is the player's own money.
+                if (payment.Kind != UgcOxPaymentKind.Refund && payee.MiniGameRecord is { } record) {
+                    record.Rewards[DungeonRewardType.Meso] = (int) Math.Min(record.Rewards[DungeonRewardType.Meso] + payment.Amount, int.MaxValue);
+                }
                 payee.Send(NoticePacket.Message(new InterfaceText(UgcOxRules.PaymentText(payment.Kind), $"{payment.Amount}")));
                 logger.Information("OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos paid to {CharacterId}",
                     ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
