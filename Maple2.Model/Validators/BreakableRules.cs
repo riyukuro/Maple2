@@ -83,11 +83,13 @@ public static class BreakableCycle {
     }
 
     // A stop (set_breakable 0) lets the platform end its round: the stop point is the next clock at which the cycle is
-    // at the end of its start wait, so it comes back to its base and holds there. KMS2 and GMS2: 1,503 of the 1,509
-    // stops, such as 02000312's 122122000, 122167000 and 122176000 (each 1000, the start wait, past a multiple of
-    // 9000). The other 6 (one stop of six platforms on 52000120, 107 ms before the end of the way back on an 8000 ms
-    // cycle) came a cycle later, which fits a look-ahead between 1.1 and 1.8 s or an extra round for a stop on the way
-    // back; neither is followed here. A stop inside the start wait holds at once (no retail stop there is known).
+    // at the end of its start wait, so it comes back to its base and holds there. KMS2 and GMS2: all 1,509 stop points
+    // are at an end of the start wait, such as 02000312's 122122000, 122167000 and 122176000 (each 1000, the start
+    // wait, past a multiple of 9000). Of the 664 whose round the clock can tell (the 845 on 81000002_item have cycles
+    // of 200 to 300 ms, under the packet's travel time), 658 are at the next one and 6 (one stop of six platforms on
+    // 52000120, 107 ms before the end of the way back on an 8000 ms cycle) came a cycle later, which fits a
+    // look-ahead between 1.1 and 1.8 s or an extra round for a stop on the way back; neither is followed here. A stop
+    // inside the start wait holds at once (no retail stop there is known).
     // Without a cycle it holds where it is now.
     public static int Stop(int clock, uint cycle, int waitStart) {
         if (cycle == 0) {
