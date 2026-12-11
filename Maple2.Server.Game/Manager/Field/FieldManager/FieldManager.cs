@@ -428,7 +428,7 @@ public partial class FieldManager : IField {
             SpawnPortal(portal);
         }
 
-        FieldTrigger.UpdateAll(fieldTriggers.Values, FieldTick);
+        StartTriggers();
 
         foreach (MapMetadataSpawn spawn in Metadata.Spawns) {
             if (!Entities.RegionSpawns.TryGetValue(spawn.Id, out Ms2RegionSpawn? regionSpawn)) {

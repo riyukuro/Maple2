@@ -77,6 +77,15 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
         foreach (FieldTrigger trigger in triggers) trigger.UpdateTick();
     }
 
+    // The field's triggers when the field is made: only their first onEnter. The first condition test comes from the
+    // first field update, which runs only once a player is in the field. Tested at once, with nobody in it, a first
+    // state that asks whether a player is in a box took its "nobody" branch: 52000091_Trigger routes a player of
+    // quest 50100570 to the scene with Orde, but its first state saw nobody in box 9001 and took the negate branch to
+    // states with no way back, so Orde never came. Every first onEnter still runs before any condition (UpdateAll).
+    public static void EnterAll(ICollection<FieldTrigger> triggers, long tickCount) {
+        foreach (FieldTrigger trigger in triggers) trigger.UpdateEnter(tickCount);
+    }
+
     public override void Update(long tickCount) {
         UpdateEnter(tickCount);
         UpdateTick();

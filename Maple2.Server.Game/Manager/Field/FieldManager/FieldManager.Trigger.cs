@@ -155,6 +155,9 @@ public partial class FieldManager {
 
     public ICollection<FieldTrigger> EnumerateTrigger() => fieldTriggers.Values;
 
+    // The triggers' first onEnter when the field is made; their conditions wait for Update, which waits for a player.
+    internal void StartTriggers() => FieldTrigger.EnterAll(fieldTriggers.Values, FieldTick);
+
     private int fieldWarCountdown;
 
     // A field war room (map type FieldWar) takes players for FieldWarInstanceEnterableDurationSeconds from its first
