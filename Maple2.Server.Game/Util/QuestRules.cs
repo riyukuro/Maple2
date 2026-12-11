@@ -492,12 +492,23 @@ public static class QuestRules {
 
     // The kind the dispatch box sends (CQuestManager::SendQuestMode20): 3 for a monologueAccept box, 4 for a
     // monologueComplete one (CStoryQuest m_7c, stringtable.cpp:197 and :241; the client's dispatch type numbers,
-    // FUN_140751330, commonfiles/questdata.cpp:2758). directAccept and directComplete raise no box.
+    // FUN_140751330, commonfiles/questdata.cpp:2758). directAccept and directComplete raise no box: the
+    // server moves the player itself (DirectDispatch).
     public static bool IsDispatchKind(QuestDispatchType type, int kind) => type switch {
         QuestDispatchType.MonologueAccept => kind == 3,
         QuestDispatchType.MonologueComplete => kind == 4,
         _ => false,
     };
+
+    // The dispatch a quest's start (when directAccept) or completion (when directComplete) moves the player to with no
+    // box: the quest's own dispatch when it is of that type and names a map; else none.
+    public static QuestDispatch? DirectDispatch(QuestDispatch? dispatch, QuestDispatchType when) =>
+        when is QuestDispatchType.DirectAccept or QuestDispatchType.DirectComplete && dispatch is { MapId: not 0 } && dispatch.Type == when
+            ? dispatch
+            : null;
+
+    // The portal a dispatch move arrives at: portal 0 names none (-1, the map's spawn point, FieldManager.SpawnPlayer).
+    public static int DispatchPortal(int portalId) => portalId == 0 ? -1 : portalId;
 
     // The round Quest 26 may claim: CQuestManager::GetNextRound (questmanager_2.cpp:1572) sends the round after the
     // claimed one (CFieldMissionTable::GetNextRound, fieldmissiontable.cpp:160, the rounds in their mission count's

@@ -513,7 +513,7 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(dispatch.MapId, portalId: dispatch.PortalId == 0 ? -1 : dispatch.PortalId));
+        session.SendFieldEnter(session.PrepareField(dispatch.MapId, portalId: QuestRules.DispatchPortal(dispatch.PortalId)));
     }
 
     private void HandleRemoteComplete(GameSession session, IByteReader packet, byte mode) {

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Database.Context;
@@ -12,6 +13,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -1764,16 +1766,13 @@ public class QuestHandlerTests {
     }
 
     // KR 50100010 (monologueAccept, field 2000062, portal 10): the box after the start sends kind 3. Before the
-    // start, with kind 4, or for a direct dispatch (the client reads directAccept as 1 and directComplete as 2 and
-    // shows no box for them, FUN_140751330, commonfiles/questdata.cpp:2758) nothing moves.
-    [TestCase(QuestDispatchType.MonologueAccept, (short) 3, true)]
-    [TestCase(QuestDispatchType.MonologueAccept, (short) 4, false)]
-    [TestCase(QuestDispatchType.DirectAccept, (short) 3, false)]
-    [TestCase(QuestDispatchType.DirectAccept, (short) 1, false)]
-    [TestCase(QuestDispatchType.MonologueAccept, (short) 0, false)]
-    public void Dispatch_AfterAMonologueAcceptStart(QuestDispatchType type, short kind, bool moves) {
+    // start, or with another kind, nothing moves.
+    [TestCase((short) 3, true)]
+    [TestCase((short) 4, false)]
+    [TestCase((short) 0, false)]
+    public void Dispatch_AfterAMonologueAcceptStart(short kind, bool moves) {
         GameSession session = Login();
-        test.Register(Dispatching(type, 2000062, 10));
+        test.Register(Dispatching(QuestDispatchType.MonologueAccept, 2000062, 10));
         Dispatch(session, 3);
         Assert.That(test.TakeSent(), Is.Empty);
         Accept(session);
@@ -1783,6 +1782,142 @@ public class QuestHandlerTests {
         Dispatch(session, kind);
 
         Assert.That(Moved(), Is.EqualTo(moves ? MoveError : null));
+    }
+
+    // The ops sent since the last take, in order.
+    private List<SendOp> SentOps() => test.TakeSent().Select(TestGameSession.Op).ToList();
+
+    // KR 50100090 (directAccept, 52010068 portal 6001): the start moves the player itself, right after the start
+    // packet (KMS2: Quest 2, then the map's RequestFieldEnter, for 91000020 to 91000026); the client shows no box
+    // (it reads directAccept as 1, FUN_140751330, commonfiles/questdata.cpp:2758), and a box answer or the
+    // completion moves nothing more.
+    [Test]
+    public void DirectAccept_TheStartMovesThePlayerOnce() {
+        GameSession session = Login();
+        QuestMetadata data = Dispatching(QuestDispatchType.DirectAccept, 52010068, 6001);
+        test.Register(data with { Conditions = [] });
+
+        Accept(session);
+
+        List<byte[]> sent = test.TakeSent();
+        List<string> hex = sent.Select(Convert.ToHexString).ToList();
+        int start = sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.Quest && packet[2] == 2);
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+            Assert.That(start, Is.GreaterThanOrEqualTo(0));
+            Assert.That(hex.LastOrDefault(), Is.EqualTo(MoveError));
+            Assert.That(hex.Count(packet => packet == MoveError), Is.EqualTo(1));
+        });
+
+        Dispatch(session, 3);
+        Dispatch(session, 1);
+        Assert.That(Moved(), Is.Null);
+        Complete(session);
+        Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? done) && done.State == QuestState.Completed, Is.True);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Not.Contain(MoveError));
+    }
+
+    // KR 50100100 (directComplete, 52000185 portal 6001): the start moves nothing; the completion moves the player
+    // once, after its rewards (KMS2 40002790: Quest 4, the reward packets, then GameToGame).
+    [Test]
+    public void DirectComplete_TheCompletionMovesAfterItsRewards() {
+        GameSession session = Login();
+        test.Register(Dispatching(QuestDispatchType.DirectComplete, 52000185, 6001));
+        Accept(session);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Not.Contain(MoveError));
+        session.Quest.TryGetQuest(QuestId, out Quest? quest);
+        quest!.Conditions[0].Counter = 1;
+
+        Complete(session);
+
+        List<byte[]> sent = test.TakeSent();
+        List<string> hex = sent.Select(Convert.ToHexString).ToList();
+        int complete = sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.Quest && packet[2] == 4);
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Completed));
+            Assert.That(complete, Is.GreaterThanOrEqualTo(0));
+            Assert.That(hex.LastOrDefault(), Is.EqualTo(MoveError));
+            Assert.That(hex.Count(packet => packet == MoveError), Is.EqualTo(1));
+            Assert.That(hex.IndexOf(MoveError), Is.GreaterThan(complete));
+        });
+        Dispatch(session, 4);
+        Dispatch(session, 2);
+        Assert.That(Moved(), Is.Null);
+    }
+
+    // From a dungeon the move goes to another server: the World is asked for the dispatch map and its portal; portal 0
+    // names none (-1), and the map's spawn point takes the player, where KMS2 placed them (91000020 to 2000062 portal 0).
+    [TestCase(QuestDispatchType.DirectAccept, 0, -1)]
+    [TestCase(QuestDispatchType.DirectAccept, 6001, 6001)]
+    [TestCase(QuestDispatchType.DirectComplete, 0, -1)]
+    [TestCase(QuestDispatchType.DirectComplete, 1, 1)]
+    public void DirectDispatch_FromADungeon_AsksTheWorldForTheMapAndPortal(QuestDispatchType type, int portalId, int expected) {
+        GameSession session = Login();
+        test.AddMap(TestGameSession.Map(52000188) with { Limit = (MapMetadataLimit) RuntimeHelpers.GetUninitializedObject(typeof(MapMetadataLimit)) });
+        test.Register(Data() with { Dispatch = new QuestDispatch(type, 52000188, portalId, 0) });
+        test.EnterMovingOut(TestGameSession.Map(2020001));
+
+        Accept(session);
+        if (type == QuestDispatchType.DirectComplete) {
+            Assert.That(test.World.Moves, Is.Empty);
+            session.Quest.TryGetQuest(QuestId, out Quest? quest);
+            quest!.Conditions[0].Counter = 1;
+            Complete(session);
+        }
+
+        Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves[0].MapId, Is.EqualTo(52000188));
+            Assert.That(test.World.Moves[0].PortalId, Is.EqualTo(expected));
+        });
+    }
+
+    // In the dispatch map itself the player is not sent into the map again (no field change), as a trigger's
+    // move_user to its own map: placed at the portal when the map has it, else left where they stand.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void DirectAccept_InTheDispatchMap_ChangesNoField(bool portal) {
+        GameSession session = Login();
+        test.Register(Data() with { Dispatch = new QuestDispatch(QuestDispatchType.DirectAccept, 52010068, 6001, 0) });
+        test.EnterMap(TestGameSession.Map(52010068));
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        portals.SetValue(session.Field, Activator.CreateInstance(portals.FieldType));
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Field, TriggerHallGameTests.FlatNavigation());
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Player, session.Field);
+        if (portal) {
+            session.Field!.SpawnPortal(new Portal(6001, 0, 0, PortalType.Field, PortalActionType.Touch, new Vector3(50, 60, 0), Vector3.Zero,
+                new Vector3(100, 100, 100), 0, 0, false, false, false));
+        }
+        test.TakeSent();
+
+        Accept(session);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+            Assert.That(SentOps(), Has.None.EqualTo(SendOp.RequestFieldEnter));
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Field!.MapId, Is.EqualTo(52010068));
+            Assert.That(session.Player.Position, portal ? Is.EqualTo(new Vector3(50, 60, 25)) : Is.Not.EqualTo(new Vector3(50, 60, 25)));
+        });
+    }
+
+    // A monologue dispatch moves nothing at the start or the completion itself: only its box's answer does.
+    [TestCase(QuestDispatchType.MonologueAccept)]
+    [TestCase(QuestDispatchType.MonologueComplete)]
+    public void MonologueDispatch_TheStartAndCompletionMoveNothing(QuestDispatchType type) {
+        GameSession session = Login();
+        test.Register(Dispatching(type, 52000185, 6001));
+        Accept(session);
+        session.Quest.TryGetQuest(QuestId, out Quest? quest);
+        quest!.Conditions[0].Counter = 1;
+        Complete(session);
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Completed));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Not.Contain(MoveError));
+        });
     }
 
     // Quest 8 (the self-starting quests of the field, client/ms2/questmanager_2.cpp:2206): KR 70000001 (daily

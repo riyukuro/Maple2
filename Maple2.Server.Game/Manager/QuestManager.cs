@@ -251,7 +251,8 @@ public sealed class QuestManager {
     // for one whose dispatch is monologueComplete when its completion arrives (CStoryQuest::Complete, :241, kind 4): the
     // client reads monologueAccept as 3 and monologueComplete as 4 (FUN_140751330, commonfiles/questdata.cpp:2758), and
     // its yes button sends the quest id and that kind (CQuestManager::SendQuestMode20, questmanager_2.cpp:1795). The
-    // server keeps the offers it sent until they are answered; a quest of another dispatch type gets no box.
+    // server keeps the offers it sent until they are answered; a quest of another dispatch type gets no box (a direct
+    // one moves the player at once, DirectDispatch).
     private readonly Dictionary<int, QuestDispatchType> dispatchOffers = new();
 
     private void OfferDispatch(Quest quest, QuestDispatchType when) {
@@ -270,6 +271,32 @@ public sealed class QuestManager {
         }
         dispatchOffers.Remove(questId);
         return dispatch;
+    }
+
+    // A quest whose dispatch is directAccept or directComplete moves the player itself, with no box: the client arms
+    // its box only for the monologue types (CStoryQuest::DecodeStart, stringtable.cpp:197; CStoryQuest::Complete, :241)
+    // and does nothing for the direct ones (directAccept 1, directComplete 2, FUN_140751330, questdata.cpp:2758), so the
+    // move is the server's. KMS2 moves at once after the start packet (91000020 to 91000026, started in 2000422: Quest 2,
+    // then the dispatch map's RequestFieldEnter in the same moment) and after the completion's rewards (40002790: Quest
+    // 4, the reward packets, then GameToGame to the instanced 52000188), and on the other phase not at all; here it is
+    // the last step of the start and of the completion. Portal 0, or a portal the map lacks, gives the map's spawn
+    // point, where KMS2 placed the player (91000020 to 2000062 portal 0; 91000026 to 2000269 portal 1, which that map
+    // does not have): the field change does that (FieldManager.SpawnPlayer). In the map the player stands in, the
+    // player is placed at the portal with no field change, as a trigger's move_user to its own map does
+    // (TriggerContext.MoveUser); with no such portal nothing moves. A move to another server ends the session here at
+    // once (Migrate's Disconnect leaves the field), so a trigger of the field that warps on the quest's state (52100013
+    // on 50100090) no longer finds the player: one move.
+    private void DirectDispatch(Quest quest, QuestDispatchType when) {
+        if (QuestRules.DirectDispatch(quest.Metadata.Dispatch, when) is not { } dispatch) {
+            return;
+        }
+        if (session.Field is { } field && field.MapId == dispatch.MapId) {
+            if (field.TryGetPortal(dispatch.PortalId, out FieldPortal? portal)) {
+                session.Player.MoveToPortal(portal);
+            }
+            return;
+        }
+        session.SendFieldEnter(session.PrepareField(dispatch.MapId, portalId: QuestRules.DispatchPortal(dispatch.PortalId)));
     }
 
     /// <summary>
@@ -397,6 +424,7 @@ public sealed class QuestManager {
         if (session.TableMetadata.FameTable.PickMethods.Any(method => method.ReloadOnAccept == quest.Id)) {
             LoadAllianceMissions();
         }
+        DirectDispatch(quest, QuestDispatchType.DirectAccept);
         return QuestError.none;
     }
 
@@ -1198,6 +1226,7 @@ public sealed class QuestManager {
         // The field quests' required quest (91000015, the end of the level 50 field chain) completed: the day's field
         // quest is granted now, not at the next login.
         GrantFieldQuest(DateTime.Now);
+        DirectDispatch(quest, QuestDispatchType.DirectComplete);
         return true;
     }
 
