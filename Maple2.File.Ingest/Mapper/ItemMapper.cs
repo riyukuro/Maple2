@@ -258,6 +258,15 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 }
             }
 
+            // The client keeps the decal block of the last FD slot (ItemModelData::Load, itemdatastruct.cpp:2000-2016)
+            // and takes a new decal's scale from the first slot's first <scale> (ModelGroup::GetRandomScale(0)).
+            ItemMetadataDecal? decal = null;
+            if (data.slots.slot.LastOrDefault(dataSlot => dataSlot.name == "FD") is { } decalSlot) {
+                decal = new ItemMetadataDecal(
+                    Customs: decalSlot.decal.custom.Select(custom => new DecalCustomMetadata(custom.position.X, custom.position.Y, custom.rotation.Z)).ToArray(),
+                    Scales: data.slots.slot[0].scale.FirstOrDefault()?.value ?? []);
+            }
+
             ItemMetadataSkill? skill = data.skill.skillID == 0 && data.objectWeaponSkill.skillID == 0 ? null : new ItemMetadataSkill(
                 Id: data.skill.skillID,
                 Level: data.skill.skillID != 0 ? data.skill.skillLevel : (short) 0,
@@ -422,7 +431,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 Option: option,
                 Music: music,
                 Housing: housing,
-                Install: install
+                Install: install,
+                Decal: decal
             );
 
             if (playedTypes != null && playedTypes.TryGetValue(id, out (int Type, int SubType) playedType)) {

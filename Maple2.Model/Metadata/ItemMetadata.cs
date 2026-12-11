@@ -19,7 +19,8 @@ public record ItemMetadata(
     ItemMetadataOption? Option,
     ItemMetadataMusic? Music,
     ItemMetadataHousing? Housing,
-    ItemMetadataInstall? Install) : ISearchResult;
+    ItemMetadataInstall? Install,
+    ItemMetadataDecal? Decal = null) : ISearchResult;
 
 public record ItemMetadataLife(
     long ExpirationDuration,
@@ -163,6 +164,16 @@ public record ItemMetadataInstall(
     int ObjectCubeId,
     bool IndoorPortal,
     MapAttribute MapAttribute);
+
+// The decal block of an item model with an FD slot (CharacterDecalData::Read @0x1401e4090, characterdecaldata.cpp:28-43:
+// its <custom> rows) and the values of its first slot's first <scale> (ModelFloatList::Load @0x140544b70, itemdatastruct.cpp).
+// A new makeup item starts from them (Item.DecalDefault). Null for an item without an FD slot.
+public record ItemMetadataDecal(
+    DecalCustomMetadata[] Customs,
+    float[] Scales);
+
+// A <custom> of a decal: its position's x and y and its rotation's z, the decal's angle (CDecalExtraData::vfunc_4).
+public record DecalCustomMetadata(float X, float Y, float Angle);
 
 public record DefaultHairMetadata(
     Vector3 BackPosition = default,

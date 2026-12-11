@@ -63,7 +63,7 @@ public class Item : IByteSerializable, IByteDeserializable {
         }
 
         GlamorForges = (short) Metadata.Limit.GlamorForgeCount;
-        Appearance = NewAppearance(Metadata, EquipColor.None);
+        Appearance = CreatedAppearance(Metadata, Random.Shared);
 
         Transfer = new ItemTransfer(TransferFlagOf(Metadata, Rarity), Metadata.Property.TradableCount);
         Enchant = new ItemEnchant();
@@ -306,13 +306,47 @@ public class Item : IByteSerializable, IByteDeserializable {
             _ => new ItemAppearance(color),
         };
 
+    // The appearance of a new item. The client makes an item's extra data when it makes the item (CItem::FUN_140523c40,
+    // commonfiles/item.cpp:2772, through CItemData::CreateExtraData), and a makeup decal starts at its model's values
+    // (DecalDefault); the other classes start with their floats at 0 here.
+    public static ItemAppearance CreatedAppearance(ItemMetadata metadata, Random random) {
+        ItemAppearance appearance = NewAppearance(metadata, EquipColor.None);
+        return appearance is DecalAppearance ? DecalDefault(metadata, EquipColor.None, random) : appearance;
+    }
+
+    // A new makeup decal (CDecalExtraData::vfunc_4 @0x14059a480, commonfiles/itemextradata.cpp:471-494): x, y and angle 0
+    // and scale 1 (the decal block's defaults, CharacterDecalData::CharacterDecalData @0x1401e4000), then a random <custom>
+    // of the decal gives x, y and angle (its rotation's z), and a random value of the first slot's first <scale> the scale
+    // (ModelFloatList::GetRandomValue @0x140544c20: 1 when the list has none). The four floats are written x, y, scale,
+    // angle (vfunc_5 @0x14059a6b0). An item without an FD slot gets them all at 0, as the client without a decal block.
+    public static DecalAppearance DecalDefault(ItemMetadata metadata, EquipColor color, Random random) {
+        if (metadata.Decal is not { } decal) {
+            return new DecalAppearance(color);
+        }
+        float x = 0f, y = 0f, angle = 0f;
+        if (decal.Customs.Length > 0) {
+            DecalCustomMetadata custom = decal.Customs[random.Next(decal.Customs.Length)];
+            (x, y, angle) = (custom.X, custom.Y, custom.Angle);
+        }
+        float scale = decal.Scales.Length > 0 ? decal.Scales[random.Next(decal.Scales.Length)] : 1f;
+        return new DecalAppearance(color, x, y, scale, angle);
+    }
+
     // The appearance a stored item is loaded with. A row whose appearance is not its item's class (a cap stored with
     // the plain color appearance, as a row written outside the server can be) would be written short or long, and the
     // client, reading the cap's floats, misreads the rest of the bag list: every item of that tab is lost. Such a row
-    // loads with its item's class and its color, the extra floats at 0; its next save stores it.
+    // loads with its item's class and its color, the extra floats at 0; its next save stores it. A makeup row with all
+    // four floats at 0 was made by the server before it gave a new decal its model's values (the beauty shop sends the
+    // values the player set, never all 0): the client draws no decal of scale 0 (equipment.cpp:1745), so the row loads
+    // with a new decal's values and its color.
     public static ItemAppearance LoadedAppearance(ItemAppearance stored, ItemMetadata metadata) {
         ItemAppearance wanted = NewAppearance(metadata, stored.Color);
-        return wanted.GetType() == stored.GetType() ? stored : wanted;
+        if (wanted.GetType() != stored.GetType()) {
+            return wanted;
+        }
+        return stored is DecalAppearance { Position1: 0f, Position2: 0f, Position3: 0f, Position4: 0f }
+            ? DecalDefault(metadata, stored.Color, Random.Shared)
+            : stored;
     }
 
     // The transfer flag a stored item is loaded with: a row whose rarity LoadedRarity raised takes its rule's flag at
