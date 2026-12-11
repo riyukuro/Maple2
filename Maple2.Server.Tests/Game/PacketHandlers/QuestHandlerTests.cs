@@ -1891,6 +1891,7 @@ public class QuestHandlerTests {
                 new Vector3(100, 100, 100), 0, 0, false, false, false));
         }
         test.TakeSent();
+        Vector3 before = session.Player.Position;
 
         Accept(session);
 
@@ -1899,7 +1900,7 @@ public class QuestHandlerTests {
             Assert.That(SentOps(), Has.None.EqualTo(SendOp.RequestFieldEnter));
             Assert.That(test.World.Moves, Is.Empty);
             Assert.That(session.Field!.MapId, Is.EqualTo(52010068));
-            Assert.That(session.Player.Position, portal ? Is.EqualTo(new Vector3(50, 60, 25)) : Is.Not.EqualTo(new Vector3(50, 60, 25)));
+            Assert.That(session.Player.Position, Is.EqualTo(portal ? new Vector3(50, 60, 25) : before));
         });
     }
 
