@@ -107,6 +107,17 @@ public static class FieldEntryRules {
     public static bool KeepsDispatchOrigin(int fromMapId, int toMapId, bool openField) =>
         openField && fromMapId != 0 && fromMapId != toMapId;
 
+    // The way back after a dispatch or guide move from fromMapId to toMapId. A move that starts in the field the kept
+    // way back was made for (the guide window's next row into the same field, or into another guide field) carries
+    // that way back on to the new field, so its portal still leads to the open field the player first came from; a
+    // move back into that open field needs none. Else the field left is kept when KeepsDispatchOrigin allows it.
+    public static DispatchOrigin? DispatchAfterMove(DispatchOrigin? before, int fromMapId, int toMapId, bool openField, Vector3 position) {
+        if (before != null && fromMapId != 0 && before.ToMapId == fromMapId) {
+            return before.FromMapId == toMapId ? null : before with { ToMapId = toMapId };
+        }
+        return KeepsDispatchOrigin(fromMapId, toMapId, openField) ? new DispatchOrigin(toMapId, fromMapId, position) : null;
+    }
+
     // The way back lasts while the player is in the field the dispatch led to (a logout and login there included);
     // an arrival in any other field ends it.
     public static bool KeepsDispatch(DispatchOrigin? origin, int arrivalMapId) => origin != null && origin.ToMapId == arrivalMapId;

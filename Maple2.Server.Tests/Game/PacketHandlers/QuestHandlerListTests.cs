@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -156,6 +158,47 @@ public class QuestHandlerListTests {
         Send(session, 19, 12345);
 
         Assert.That(test.World.Moves, Is.Empty);
+    }
+
+    // KR 10003467 (useReEntryHiddenMap, progress map 52100404, a guide field): the re-entry button moves as the quest's
+    // own dispatch does, so the guide field's contents guide portal leads back to the field and spot the player left,
+    // not to the default return field (52100404 names itself as its return field).
+    [Test]
+    public void ReEnterHiddenMap_IntoAGuideField_KeepsTheWayBack() {
+        GameSession session = Login();
+        var limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true);
+        MapMetadata guideMap = TestGameSession.Map(52100404) with {
+            Property = TestGameSession.Map(52100404).Property with { EnterReturnId = 52100404 }, Limit = limit,
+        };
+        MapMetadata originMap = TestGameSession.Map(2000487) with {
+            Property = TestGameSession.Map(2000487).Property with { EnterReturnId = 2000487 }, Limit = limit,
+        };
+        test.AddMap(guideMap, originMap);
+        test.EnterMap(guideMap);
+        FieldManager guide = session.Field!;
+        test.EnterMap(originMap);
+        FieldManager origin = session.Field!;
+        Game.QuestConditionWiringTests.SetSkills(test);
+        Game.QuestConditionWiringTests.ReadyFieldChange(test, guide);
+        session.Player.Value.Character.ReturnMaps.Push(2000487);
+        var spot = new Vector3(1234, -567, 1800);
+        session.Player.Position = spot;
+        Hold(Hidden, basic => basic with { UseReEntryHiddenMap = true, ProgressMaps = [52100404] });
+
+        Send(session, 19, Hidden);
+        Assert.That(session.Field, Is.SameAs(guide));
+        Assert.That(session.Player.Value.Character.Dispatch, Is.EqualTo(new DispatchOrigin(52100404, 2000487, spot)));
+
+        Game.QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        guide.SpawnPortal(new Portal(1, 0, 0, PortalType.ContentsGuide, PortalActionType.Interact, Vector3.Zero, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, true, true, true));
+        session.Player.Position = Vector3.Zero;
+        Assert.That(guide.UsePortal(session, 1, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(spot));
+        });
     }
 
     // The window's accept all and complete all outside an alliance npc's talk are answered with the client's refusal.

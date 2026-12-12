@@ -146,6 +146,86 @@ public class ContentsGuidePortalTests {
         Assert.That(session.Field, Is.SameAs(target));
     }
 
+    // The guide window's next row into the guide field the player stands in (KR rows 12 and 13 both lead to 52000057
+    // portal 1): the way back to the open field is kept, and the portal still leads there.
+    [Test]
+    public void AGuideMoveIntoTheSameGuideField_KeepsTheWayBack() {
+        var test = new TestGameSession();
+        FieldManager guide = InTheOrigin(test, 52000057, 0, out FieldManager origin);
+        GameSession session = test.Session;
+        Character character = session.Player.Value.Character;
+        Assert.That(session.SendDispatchMove(52000057), Is.True);
+
+        session.Player.Position = Vector3.Zero;
+        QuestConditionWiringTests.ReadyFieldChange(test, guide);
+        session.SendDispatchMove(52000057);
+        Assert.That(character.Dispatch, Is.EqualTo(new DispatchOrigin(52000057, Origin, Spot)));
+
+        QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        SpawnGuidePortal(guide, 1);
+        Assert.That(guide.UsePortal(session, 1, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(Spot));
+        });
+    }
+
+    // A guide move from one guide field into another (63000044, then the window's row into 63000046): the way back is
+    // carried on, so the second field's portal leads to the open field the player first came from, not into the first
+    // guide field, whose own portal would then have nothing kept and send the player to the default return field.
+    [Test]
+    public void AGuideMoveOnToAnotherGuideField_CarriesTheWayBack() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        Character character = session.Player.Value.Character;
+        MapMetadata firstMap = Map(63000044, 63000044), secondMap = Map(63000046, 63000046), originMap = Map(Origin, Origin);
+        test.AddMap(firstMap, secondMap, originMap);
+        test.EnterMap(secondMap);
+        FieldManager second = session.Field!;
+        test.EnterMap(firstMap);
+        FieldManager first = session.Field!;
+        test.EnterMap(originMap);
+        FieldManager origin = session.Field!;
+        QuestConditionWiringTests.SetSkills(test);
+        QuestConditionWiringTests.ReadyFieldChange(test, first);
+        character.ReturnMaps.Push(Origin);
+        session.Player.Position = Spot;
+        Assert.That(session.SendDispatchMove(63000044), Is.True);
+        Assert.That(session.Field, Is.SameAs(first));
+
+        session.Player.Position = Vector3.Zero;
+        QuestConditionWiringTests.ReadyFieldChange(test, second);
+        Assert.That(session.SendDispatchMove(63000046), Is.True);
+        Assert.That(character.Dispatch, Is.EqualTo(new DispatchOrigin(63000046, Origin, Spot)));
+
+        QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        SpawnGuidePortal(second, 1);
+        Assert.That(second.UsePortal(session, 1, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(Spot));
+            Assert.That(character.Dispatch, Is.Null);
+        });
+    }
+
+    // The rule alone: a move from the field the way back was made for carries it on (a move back into the open field
+    // needs none); any other move keeps the field it leaves when KeepsDispatchOrigin allows it.
+    [Test]
+    public void DispatchAfterMove_CarriesAWayBackFromItsGuideField() {
+        var kept = new DispatchOrigin(63000044, Origin, Spot);
+        var here = new Vector3(1, 2, 3);
+        Assert.Multiple(() => {
+            Assert.That(FieldEntryRules.DispatchAfterMove(kept, 63000044, 63000046, true, here), Is.EqualTo(new DispatchOrigin(63000046, Origin, Spot)));
+            Assert.That(FieldEntryRules.DispatchAfterMove(kept, 63000044, 63000044, true, here), Is.EqualTo(kept));
+            Assert.That(FieldEntryRules.DispatchAfterMove(kept, 63000044, Origin, true, here), Is.Null);
+            Assert.That(FieldEntryRules.DispatchAfterMove(null, Origin, 63000044, true, here), Is.EqualTo(new DispatchOrigin(63000044, Origin, here)));
+            Assert.That(FieldEntryRules.DispatchAfterMove(null, Origin, 63000044, false, here), Is.Null);
+            Assert.That(FieldEntryRules.DispatchAfterMove(kept, 2000062, 63000052, true, here), Is.EqualTo(new DispatchOrigin(63000052, 2000062, here)));
+        });
+    }
+
     // A dispatch from a dungeon field keeps no way back (a move by map id would not enter that dungeon again).
     [Test]
     public void ADispatchFromAnInstance_KeepsNoWayBack() {

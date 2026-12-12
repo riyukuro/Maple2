@@ -420,7 +420,9 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(basic.ProgressMaps![0]));
+        // The hidden map can be a guide field (KR 10003467: 52100404), whose contents guide portal leads back to where
+        // the move came from: the same move as the quest's own dispatch.
+        session.SendDispatchMove(basic.ProgressMaps![0]);
     }
 
     // QuestUserFindAction::vfunc_2 (actionkeyobject.cpp:3035): the quest id, then the character id of the
