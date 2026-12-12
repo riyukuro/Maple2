@@ -1544,12 +1544,17 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                               + $"({seasons[0].StartTime:yyyy-MM-dd HH:mm} to {seasons[^1].EndTime:yyyy-MM-dd HH:mm})");
         }
         // The Mapleopoly board out of the box: the board the GM start would pick, when no board row runs or is to come.
+        int defaultBoardId = 0;
         foreach (GameEventMetadata board in DefaultMapleopolyBoard.Rows(results.Values.Concat(ended), now, results.Keys.ToHashSet())) {
             results.Add(board.Id, board);
+            defaultBoardId = board.Id;
             Console.WriteLine($"Mapleopoly: no board row runs; board {board.Id} runs from {board.StartTime:yyyy-MM-dd HH:mm}");
         }
         // The ended Mapleopoly boards stay apart for the GM start.
-        return new GameEventTable(results) { EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey) };
+        return new GameEventTable(results) {
+            EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey),
+            DefaultBoardId = defaultBoardId,
+        };
     }
 
     // A DailyLoginReward row: value1 the mail content id (empty on a few rows: a mail without a text), value2 the

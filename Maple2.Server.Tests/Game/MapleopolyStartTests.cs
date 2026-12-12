@@ -123,4 +123,43 @@ public class MapleopolyStartTests {
         Assert.That(MapleopolyCommand.Start(test.Session, RoundsBoard, DateTime.Now, out string second), Is.True, second);
         Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
     }
+
+    // The ingest's default board (RoundsBoard, running for years) lets a named GM start take its place on the channel.
+    private static TestGameSession TestWithDefaultBoard(int defaultBoardId) {
+        var test = new TestGameSession();
+        test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata>()) {
+            EndedBoards = MapleopolyStartRules.Kept(EndedRows(), id => id == RoundsBoard),
+            DefaultBoardId = defaultBoardId,
+        });
+        test.Start();
+        GameEventMetadata board = EndedRows()[1];
+        test.Session.AddEvent(new GameEvent(board with { StartTime = DateTime.Now.AddDays(-1), EndTime = DateTime.Now.AddYears(20) }));
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
+        return test;
+    }
+
+    [Test]
+    public void Command_NamedBoardReplacesTheDefaultBoard() {
+        TestGameSession test = TestWithDefaultBoard(RoundsBoard);
+        Assert.That(MapleopolyCommand.Start(test.Session, OldBoard, DateTime.Now, out string message), Is.True, message);
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(OldBoard));
+    }
+
+    // No id would pick the board the default already is: the default stays.
+    [Test]
+    public void Command_NoIdKeepsTheDefaultBoard() {
+        TestGameSession test = TestWithDefaultBoard(RoundsBoard);
+        Assert.That(MapleopolyCommand.Start(test.Session, 0, DateTime.Now, out string message), Is.False);
+        Assert.That(message, Does.Contain($"{RoundsBoard}"));
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
+    }
+
+    // A board the data itself runs (no default id in the table) is never replaced.
+    [Test]
+    public void Command_ABoardOfTheDataIsNotReplaced() {
+        TestGameSession test = TestWithDefaultBoard(0);
+        Assert.That(MapleopolyCommand.Start(test.Session, OldBoard, DateTime.Now, out string message), Is.False);
+        Assert.That(message, Does.Contain($"{RoundsBoard}"));
+        Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
+    }
 }

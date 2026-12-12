@@ -136,6 +136,7 @@ public class DefaultMapleopolyBoardTests {
             Assert.That(board.EndTime, Is.GreaterThan(DateTime.Now.AddYears(10)));
             Assert.That(data.Slots, Is.Not.Empty);
             Assert.That(table.EndedBoards?.ContainsKey(board.Id) ?? false, Is.False);
+            Assert.That(table.DefaultBoardId, Is.EqualTo(board.Id));
             if (locale == "KR") {
                 Assert.That(board.Id, Is.EqualTo(270005));
                 Assert.That(data.Rounds.Select(round => (round.RoundCount, round.Item.ItemId, round.Item.Amount)), Is.EqualTo(Retail));

@@ -43,6 +43,11 @@ public class GameEventTableJsonTests {
     }
 
     [Test]
+    public void DefaultBoardIdSurvives() {
+        Assert.That(RoundTrip(new GameEventTable(new Dictionary<int, GameEventMetadata>()) { DefaultBoardId = 270005 }).DefaultBoardId, Is.EqualTo(270005));
+    }
+
+    [Test]
     public void OlderTableHasNoBoards() {
         Assert.That(RoundTrip(new GameEventTable(new Dictionary<int, GameEventMetadata>())).EndedBoards, Is.Null);
     }

@@ -47,11 +47,11 @@ public class CharacterSelectHomeTests {
         context.SaveChanges();
     }
 
-    private void Select() {
+    private void Select(short channel = 0) {
         handler.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
             writer.WriteLong(test.CharacterId);
-            writer.WriteShort(0);
+            writer.WriteShort(channel);
         }));
     }
 
@@ -81,10 +81,40 @@ public class CharacterSelectHomeTests {
         });
     }
 
+    // Every indoor home is the same map, so a character that logged out in another's home has the own home's map saved
+    // as well: it logs in to its own home (OwnerId is its account, not the visited owner).
     [Test]
-    public void ALoginInAnotherHomesMap_IsNotSentToTheOwnHome() {
-        // The own home is on another map than the saved one.
+    public void ALoginSavedInAnyHome_EntersTheOwnHome() {
+        SavedOn(Constant.DefaultHomeMapId);
+
+        Select();
+
+        Assert.That(test.World.Moves.Single().OwnerId, Is.EqualTo(test.AccountId));
         Assert.That(HomeLoginRules.EntersOwnHome(62000001, Constant.DefaultHomeMapId, InstanceFields()), Is.False);
+    }
+
+    // The channel picked in the server list is the one the home leads back to.
+    [Test]
+    public void ALoginInTheOwnHome_StoresThePickedChannelAsTheReturnChannel() {
+        SavedOn(Constant.DefaultHomeMapId);
+
+        Select(3);
+
+        using var context = new Ms2Context(test.Rows.Options);
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves.Single().InstancedContent, Is.True);
+            Assert.That(context.Character.Single(character => character.Id == test.CharacterId).ReturnChannel, Is.EqualTo(3));
+        });
+    }
+
+    [Test]
+    public void ALoginInTheOwnHome_WithNoPickedChannel_KeepsTheReturnChannel() {
+        SavedOn(Constant.DefaultHomeMapId);
+
+        Select();
+
+        using var context = new Ms2Context(test.Rows.Options);
+        Assert.That(context.Character.Single(character => character.Id == test.CharacterId).ReturnChannel, Is.Zero);
     }
 
     [Test]

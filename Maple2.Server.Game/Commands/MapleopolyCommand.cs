@@ -41,13 +41,19 @@ public class MapleopolyCommand : GameCommand {
     }
 
     public static bool Start(GameSession session, int id, DateTime now, out string message) {
-        if (session.FindEvent(GameEventType.BlueMarble).FirstOrDefault() is { } live) {
-            message = $"Mapleopoly board {live.Id} is live until {live.Metadata.EndTime:yyyy-MM-dd HH:mm}.";
-            return false;
-        }
-        GameEventMetadata? board = MapleopolyStartRules.Pick(session.ServerTableMetadata.GameEventTable.EndedBoards, id, out message);
+        GameEventTable table = session.ServerTableMetadata.GameEventTable;
+        GameEventMetadata? board = MapleopolyStartRules.Pick(table.EndedBoards, id, out message);
         if (board == null) {
             return false;
+        }
+        if (session.FindEvent(GameEventType.BlueMarble).FirstOrDefault() is { } live) {
+            // Without an id the start would pick the board the default already is (the last with rounds).
+            if (live.Id != table.DefaultBoardId || id == 0) {
+                message = $"Mapleopoly board {live.Id} is live until {live.Metadata.EndTime:yyyy-MM-dd HH:mm}.";
+                return false;
+            }
+            // The ingest's default board gives way to the board a GM names, on this channel.
+            session.RemoveEvent(live.Id);
         }
 
         GameEventMetadata moved = MapleopolyStartRules.Moved(board, now);

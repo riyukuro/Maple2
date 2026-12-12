@@ -1040,6 +1040,18 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
+        // Writes only the return channel of a character of the account: the channel a move out of an instance field
+        // (a home entered at login) leads back to. For a character no game session holds (the login ended it first).
+        public bool SetReturnChannel(long characterId, long accountId, short channel) {
+            Model.Character? row = Context.Character.AsTracking()
+                .FirstOrDefault(character => character.Id == characterId && character.AccountId == accountId);
+            if (row == null) {
+                return false;
+            }
+            row.ReturnChannel = channel;
+            return Context.TrySaveChanges();
+        }
+
         // Writes only the profile's picture of a character of the account, from the row as stored. A session's own
         // character is passed as well: its row version moves with the write, and the next full save must not find it
         // stale (as RenameCharacter).

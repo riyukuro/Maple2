@@ -169,6 +169,11 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                     request.MapId = character.MapId;
                     request.OwnerId = home.Indoor.OwnerId;
                     request.InstancedContent = true;
+                    // The World gives the instanced server no channel, so the channel picked in the server list is the
+                    // one the home leads back to.
+                    if (channel > 0 && !db.SetReturnChannel(characterId, session.AccountId, channel)) {
+                        Logger.Warning("Return channel {Channel} of character {CharacterId} not stored", channel, characterId);
+                    }
                 }
             }
 

@@ -10,7 +10,8 @@ namespace Maple2.Server.Login;
 // reached by its portal.
 public static class HomeLoginRules {
     // Whether the character logs in to its own home on the instanced Game server: its saved map is its own indoor home
-    // map and an instance field of the home kind. Homes of others are entered through their own portal or invitation.
+    // map and an instance field of the home kind. All indoor homes share one map, so a character saved in any home
+    // logs in to its own (as the channel login did before); the home it visited is not kept.
     public static bool EntersOwnHome(int savedMapId, int ownHomeMapId, IReadOnlyDictionary<int, InstanceFieldMetadata> instanceFields) {
         return savedMapId != 0 && savedMapId == ownHomeMapId
             && instanceFields.TryGetValue(savedMapId, out InstanceFieldMetadata? field) && field.Type == InstanceType.ugcMap;

@@ -9,6 +9,10 @@ public record GameEventTable(IReadOnlyDictionary<int, GameEventMetadata> Entries
     // The ended Mapleopoly boards (BlueMarble), kept apart from Entries for the GM start (MapleopolyStartRules);
     // never active. Null in a table ingested before.
     public IReadOnlyDictionary<int, GameEventMetadata>? EndedBoards { get; init; }
+
+    // The id of the board row the ingest added as the default (DefaultMapleopolyBoard), 0 when it added none. The GM
+    // start replaces that row on its channel; a board the data itself runs is never replaced.
+    public int DefaultBoardId { get; init; }
 }
 
 public record GameEventMetadata(
