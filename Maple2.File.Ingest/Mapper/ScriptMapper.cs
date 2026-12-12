@@ -49,38 +49,8 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
     }
 
     private IEnumerable<ScriptMetadata> MapAll() {
-        foreach ((int id, NpcScript script) in parser.ParseNpc()) {
-            var states = new Dictionary<int, ScriptState>();
-            if (script.job != null) {
-                states.Add(script.job.id, new ScriptState(
-                    Id: script.job.id,
-                    Type: ScriptStateType.Job,
-                    Pick: script.job.randomPick,
-                    JobCondition: null,
-                    Contents: ParseCinematicContents(script.job.content)));
-            }
-            foreach (TalkScript select in script.select) {
-                states.Add(select.id, new ScriptState(
-                    Id: select.id,
-                    Type: ScriptStateType.Select,
-                    Pick: select.randomPick,
-                    JobCondition: null,
-                    Contents: ParseCinematicContents(select.content)));
-            }
-            foreach (ConditionTalkScript select in script.script) {
-                states.Add(select.id, new ScriptState(
-                    Id: select.id,
-                    Type: ScriptStateType.Script,
-                    Pick: select.randomPick,
-                    JobCondition: null,
-                    Contents: ParseCinematicContents(select.content),
-                    GotoConditionTalkIds: select.gotoConditionTalkID ?? []));
-            }
-            if (states.Count == 0) {
-                continue;
-            }
-
-            yield return new ScriptMetadata(Id: id, Type: ScriptType.Npc, States: states);
+        foreach ((int _, ScriptMetadata metadata) in NpcScripts()) {
+            yield return metadata;
         }
 
         foreach ((int id, QuestScript script) in QuestScripts()) {
@@ -101,6 +71,70 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
         }
     }
 
+    // An npc's script states as the client keeps them; null when it keeps none. played: a played client script, whose
+    // <script> with randomPick 1 and no content the client does not keep (DroppedByClient).
+    private static ScriptMetadata? NpcScriptOf(int id, NpcScript script, bool played) {
+        var states = new Dictionary<int, ScriptState>();
+        if (script.job != null) {
+            states.Add(script.job.id, new ScriptState(
+                Id: script.job.id,
+                Type: ScriptStateType.Job,
+                Pick: script.job.randomPick,
+                JobCondition: null,
+                Contents: ParseCinematicContents(script.job.content)));
+        }
+        foreach (TalkScript select in script.select) {
+            states.Add(select.id, new ScriptState(
+                Id: select.id,
+                Type: ScriptStateType.Select,
+                Pick: select.randomPick,
+                JobCondition: null,
+                Contents: ParseCinematicContents(select.content)));
+        }
+        foreach (ConditionTalkScript select in script.script) {
+            if (played && DroppedByClient(select)) {
+                continue;
+            }
+            states.Add(select.id, new ScriptState(
+                Id: select.id,
+                Type: ScriptStateType.Script,
+                Pick: select.randomPick,
+                JobCondition: null,
+                Contents: ParseCinematicContents(select.content),
+                GotoConditionTalkIds: select.gotoConditionTalkID ?? []));
+        }
+        return states.Count == 0 ? null : new ScriptMetadata(Id: id, Type: ScriptType.Npc, States: states);
+    }
+
+    // The data pack's npc scripts, then the played client's (script/npc/npcscript_final.xml) for the npcs the pack gives
+    // no script states for: an npc only the played client scripts (KR 11004865, the talk of main quest 10003456) answers its
+    // talk with Close without one. NpcScriptNew is an NpcScript, so its states map as the pack's do, through the same
+    // feature and locale test. The client drops a <script> with randomPick 1 and no content (LoadNpcTalks,
+    // commonfiles/talkscript.cpp:708; PlayedClientScripts): such a state is left out of a played script here.
+    private IEnumerable<(int Id, ScriptMetadata Script)> NpcScripts() {
+        M2dReader? played = playedReader;
+        bool hasPlayed = played != null && played.Files.Any(file => PlayedClientScripts.IsNpcFile(file.Name)
+                                                                    && file.Name.EndsWith(PlayedNpcScriptFile, StringComparison.OrdinalIgnoreCase));
+        int added = 0;
+        IEnumerable<(int Id, ScriptMetadata? Script)>? playedScripts = hasPlayed
+            ? new ScriptParser(played!, language).ParseNpcNew().Select(entry => (entry.Item1, NpcScriptOf(entry.Item1, entry.Item2, true)))
+            : null;
+        // An npc the pack lists with no state that passes the filter gets no row from the pack, so the played script fills it.
+        foreach ((int Id, ScriptMetadata? Script) script in PackThenPlayedScripts(
+                     parser.ParseNpc().Select(entry => (entry.Item1, NpcScriptOf(entry.Item1, entry.Item2, false))).Where(entry => entry.Item2 != null),
+                     playedScripts?.Where(entry => entry.Item2 != null), () => added++)) {
+            yield return (script.Id, script.Script!);
+        }
+        if (hasPlayed) {
+            Console.WriteLine($"scripts: {added} npc scripts only in the played client's scripts, read from them");
+        }
+    }
+
+    public const string PlayedNpcScriptFile = "npcscript_final.xml";
+
+    // A <script> the client does not keep (randomPick 1 and no content).
+    public static bool DroppedByClient(ConditionTalkScript talk) => talk.randomPick && (talk.content == null || talk.content.Count == 0);
+
     // The data pack's quest scripts, then the played client's (script/quest/questscript_final.xml) for the quests
     // the pack has no script for: the quests only the played client has (QuestMapper.PlayedQuests) talk through them.
     private IEnumerable<(int Id, QuestScript Script)> QuestScripts() {
@@ -119,18 +153,18 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
 
     public const string PlayedQuestScriptFile = "questscript_final.xml";
 
-    // The pack's quest scripts, then the played ones whose quest the pack has none for (each quest once).
-    public static IEnumerable<(int Id, QuestScript Script)> PackThenPlayedScripts(IEnumerable<(int Id, QuestScript Script)> pack,
-            IEnumerable<(int Id, QuestScript Script)>? played, Action? playedOnly = null) {
+    // The pack's scripts, then the played ones whose npc or quest the pack has none for (each id once).
+    public static IEnumerable<(int Id, T Script)> PackThenPlayedScripts<T>(IEnumerable<(int Id, T Script)> pack,
+            IEnumerable<(int Id, T Script)>? played, Action? playedOnly = null) {
         var ids = new HashSet<int>();
-        foreach ((int Id, QuestScript Script) script in pack) {
+        foreach ((int Id, T Script) script in pack) {
             ids.Add(script.Id);
             yield return script;
         }
         if (played == null) {
             yield break;
         }
-        foreach ((int Id, QuestScript Script) script in played) {
+        foreach ((int Id, T Script) script in played) {
             if (ids.Add(script.Id)) {
                 playedOnly?.Invoke();
                 yield return script;

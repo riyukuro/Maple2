@@ -178,4 +178,39 @@ public class PlayedClientScriptsTests {
             Assert.That(Maple2.File.Ingest.Mapper.ScriptMapper.PackThenPlayedScripts(pack, null).Count(), Is.EqualTo(1));
         });
     }
+
+    // The npcs only the played client scripts (npcscript_final.xml) talk through its scripts the same way: the ingest
+    // adds a played npc script when the pack has none for that npc; a pack script stays the pack's.
+    [Test]
+    public void Ingest_AddsThePlayedNpcScriptsThePackLacks() {
+        static (int, Maple2.File.Parser.Xml.Script.NpcScript) Script() => (0, new Maple2.File.Parser.Xml.Script.NpcScript());
+        var pack = new[] { Script() with { Item1 = 11001612 } };
+        var played = new[] { Script() with { Item1 = 11001612 }, Script() with { Item1 = 11004865 } };
+        int added = 0;
+
+        var scripts = Maple2.File.Ingest.Mapper.ScriptMapper.PackThenPlayedScripts(pack, played, () => added++).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(scripts.Select(script => script.Item1), Is.EqualTo(new[] { 11001612, 11004865 }));
+            Assert.That(scripts[0].Item2, Is.SameAs(pack[0].Item2), "the pack's script");
+            Assert.That(added, Is.EqualTo(1));
+        });
+    }
+
+    // A played <script> with randomPick 1 and no content is not kept (LoadNpcTalks, talkscript.cpp:708).
+    [Test]
+    public void APlayedRandomPickScriptWithNoContent_IsDropped() {
+        static Maple2.File.Parser.Xml.Script.ConditionTalkScript Talk(bool pick, int contents) {
+            var talk = new Maple2.File.Parser.Xml.Script.ConditionTalkScript { randomPick = pick, content = [] };
+            for (int i = 0; i < contents; i++) {
+                talk.content.Add(new Maple2.File.Parser.Xml.Script.CinematicContent());
+            }
+            return talk;
+        }
+        Assert.Multiple(() => {
+            Assert.That(Maple2.File.Ingest.Mapper.ScriptMapper.DroppedByClient(Talk(true, 0)), Is.True);
+            Assert.That(Maple2.File.Ingest.Mapper.ScriptMapper.DroppedByClient(Talk(true, 1)), Is.False);
+            Assert.That(Maple2.File.Ingest.Mapper.ScriptMapper.DroppedByClient(Talk(false, 0)), Is.False);
+        });
+    }
 }
