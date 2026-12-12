@@ -593,11 +593,24 @@ public class SpringFarmSessionTests {
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // Without a current season the lobby gets season 0 and no scores.
+    // Once the table's last season is over the seasons roll on: the lobby gets the next season, which holds no scores yet.
+    [Test]
+    public void Scores_AfterTheLastRowTheSeasonRollsOn() {
+        SaveBest(1, Season, 900);
+        SetSeason(DateTime.Now.AddDays(-8), DateTime.Now.AddDays(-1));
+
+        Send(PlayArcadeHandler.Scores);
+
+        ByteReader reader = Arcade(test.TakeSent().Single(), 9);
+        Assert.That(reader.ReadInt(), Is.EqualTo(Season + 1));
+        Assert.That(reader.ReadInt(), Is.EqualTo(0));
+    }
+
+    // Before the table's first season the lobby gets season 0 and no scores.
     [Test]
     public void Scores_NoSeason() {
         SaveBest(1, Season, 900);
-        SetSeason(DateTime.Now.AddDays(-8), DateTime.Now.AddDays(-1));
+        SetSeason(DateTime.Now.AddDays(1), DateTime.Now.AddDays(8));
 
         Send(PlayArcadeHandler.Scores);
 
@@ -752,10 +765,10 @@ public class SpringFarmSessionTests {
         Assert.That(Best(), Is.Null);
     }
 
-    // Without an arcade season the end pays and shows the result, and keeps no best (season 0).
+    // Without an arcade season (before the table's first one) the end pays and shows the result, and keeps no best (season 0).
     [Test]
     public void End_NoSeasonKeepsNoBest() {
-        SetSeason(DateTime.Now.AddDays(-9), DateTime.Now.AddDays(-2));
+        SetSeason(DateTime.Now.AddDays(2), DateTime.Now.AddDays(9));
         SpringFarmGame game = StartGame();
         game.SetInteractScore(10001, 500);
         game.Interacted(10001);
