@@ -186,7 +186,39 @@ public class SpringFarmGameTests {
             [40001] = new(40001, new DateTime(2026, 1, 1), new DateTime(2026, 1, 8), []),
         };
         Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 1, 1)), Is.EqualTo(40001));
-        Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 1, 8)), Is.EqualTo(0));
+        Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2025, 12, 31)), Is.EqualTo(0));
+    }
+
+    // After the table's last row the seasons roll on, each as long as that row, one id higher; a gap inside the table
+    // and an empty table have no season.
+    [Test]
+    public void Season_RollsOnAfterTheTable() {
+        var seasons = new Dictionary<int, SeasonDataTable.Entry> {
+            [40001] = new(40001, new DateTime(2026, 1, 1), new DateTime(2026, 1, 8), []),
+            [40002] = new(40002, new DateTime(2026, 1, 8), new DateTime(2026, 1, 15), []),
+            [40004] = new(40004, new DateTime(2026, 1, 22), new DateTime(2026, 1, 29), []),
+        };
+        Assert.Multiple(() => {
+            Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 1, 15)), Is.EqualTo(0), "gap in the table");
+            Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 1, 29)), Is.EqualTo(40005));
+            Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 2, 4, 23, 59, 59)), Is.EqualTo(40005));
+            Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2026, 2, 5)), Is.EqualTo(40006));
+            Assert.That(ArcadeBest.SeasonAt(seasons, new DateTime(2030, 1, 1)), Is.EqualTo(40004 + 1 + (int) ((new DateTime(2030, 1, 1) - new DateTime(2026, 1, 29)).TotalDays / 7)));
+            Assert.That(ArcadeBest.SeasonAt(new Dictionary<int, SeasonDataTable.Entry>(), new DateTime(2026, 2, 5)), Is.EqualTo(0));
+        });
+    }
+
+    // A ranking request that names no season (the client's own table has no current arcade season) takes the season
+    // now; a named season stays as asked.
+    [Test]
+    public void CurrentSeason_ZeroMeansNow() {
+        var seasons = new Dictionary<int, SeasonDataTable.Entry> {
+            [40001] = new(40001, new DateTime(2026, 1, 1), new DateTime(2026, 1, 8), []),
+        };
+        Assert.Multiple(() => {
+            Assert.That(ArcadeBest.CurrentSeason(seasons, 0, new DateTime(2026, 1, 9)), Is.EqualTo(40002));
+            Assert.That(ArcadeBest.CurrentSeason(seasons, 40001, new DateTime(2026, 1, 9)), Is.EqualTo(40001));
+        });
     }
     // The score dialog and life bar are open for a player of a game not yet ended.
     [Test]

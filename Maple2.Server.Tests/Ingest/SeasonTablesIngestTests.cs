@@ -65,7 +65,7 @@ public class SeasonTablesIngestTests {
     }
 
     // The arcade, Colosseum and guild championship tables are the played client's: a pack season the client does not
-    // list (900) is not in them. The client has no current arcade season today, so the server names none either.
+    // list (900) is not in them. The client has no current arcade season today; the server's seasons roll on weekly from the last row.
     [Test, NonParallelizable]
     public void Arcade_Boss_GuildPvp_TakeThePlayedClientsRows() {
         SeasonDataTable table = Ingest(
@@ -78,7 +78,7 @@ public class SeasonTablesIngestTests {
             Assert.That(table.GuildPvp.Keys, Is.EqualTo(new[] { 7 }));
             Assert.That(table.Boss[202649].Grades, Is.EqualTo(new[] { 1, 2, 3, 4, 5, 6, 7 }));
             Assert.That(table.Boss[202649].StartTime, Is.EqualTo(new DateTime(2026, 12, 4)));
-            Assert.That(ArcadeSeasonNow(table), Is.EqualTo(0));
+            Assert.That(ArcadeSeasonNow(table), Is.EqualTo(1 + 1 + (int) ((new DateTime(2026, 12, 9, 15, 0, 0) - new DateTime(2016, 4, 1)).TotalDays / 7)));
         });
     }
 

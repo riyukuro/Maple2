@@ -9,6 +9,7 @@ using Maple2.Database.Model.Ranking;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
@@ -677,6 +678,7 @@ public class WebController : ControllerBase {
     }
 
     private ByteWriter ArcadeBoard(GameRankingType type, int arcadeId, int seasonId, string userName) {
+        seasonId = ArcadeBest.CurrentSeason(tableMetadata.SeasonDataTable.Arcade, seasonId, DateTime.Now);
         string cacheKey = $"Arcade_{type}_{arcadeId}_{seasonId}_{SearchKey(userName)}";
 
         if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
@@ -692,6 +694,7 @@ public class WebController : ControllerBase {
     }
 
     private ByteWriter PersonalArcade(GameRankingType type, int arcadeId, int seasonId, long characterId) {
+        seasonId = ArcadeBest.CurrentSeason(tableMetadata.SeasonDataTable.Arcade, seasonId, DateTime.Now);
         string cacheKey = $"PersonalArcade_{type}_{arcadeId}_{seasonId}_{characterId}";
 
         if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
