@@ -1543,7 +1543,12 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             Console.WriteLine($"Mentoring: no season row runs; seasons {seasons[0].Value3} to {seasons[^1].Value3} added after the last one "
                               + $"({seasons[0].StartTime:yyyy-MM-dd HH:mm} to {seasons[^1].EndTime:yyyy-MM-dd HH:mm})");
         }
-        // The ended Mapleopoly boards stay apart for the GM start: no KR board runs.
+        // The Mapleopoly board out of the box: the board the GM start would pick, when no board row runs or is to come.
+        foreach (GameEventMetadata board in DefaultMapleopolyBoard.Rows(results.Values.Concat(ended), now, results.Keys.ToHashSet())) {
+            results.Add(board.Id, board);
+            Console.WriteLine($"Mapleopoly: no board row runs; board {board.Id} runs from {board.StartTime:yyyy-MM-dd HH:mm}");
+        }
+        // The ended Mapleopoly boards stay apart for the GM start.
         return new GameEventTable(results) { EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey) };
     }
 
