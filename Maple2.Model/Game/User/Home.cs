@@ -185,8 +185,11 @@ public class Home : IByteSerializable {
         writer.WriteByte();
         writer.WriteInt(CurrentArchitectScore);
         writer.WriteInt(ArchitectScore);
-        writer.WriteInt(PlotMapId);
+        // The client keeps the third int as the plot (group) and the fourth as the plot's map
+        // (CSceneStateGame::OnLoadUgcMap, scenestategame.cpp:2249-2250, read back as FUN_1408a06a0(map, group)
+        // at cubemapinformationservice_3.cpp:1180); retail sends the plot number first.
         writer.WriteInt(PlotNumber);
+        writer.WriteInt(PlotMapId);
         writer.Write<PlotMode>(Indoor.PlotMode);
         writer.WriteByte(Area);
         writer.WriteByte(Height);
