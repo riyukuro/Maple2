@@ -144,6 +144,11 @@ public partial class FieldManager {
     // The reward of the rounds cleared (table/Server/arcadeReward.xml): the arcade exp curve at the player's level
     // times the row's rate, and the row's meso. Then the game's score is kept as the player's best of the arcade
     // season when it is higher (ArcadeBest.Replaces), and the result shows the best before the game.
+    // The player's bests of the season go before the result (mode 9, as the lobby's request gets them). The lobby
+    // asks only when the client's own arcade season differs from the one it holds (uiarcademaindialog.cpp:307); a
+    // client whose season table has ended has season 0 there, as a lobby that holds none, so it never asks and shows
+    // no best. A lobby dialog that is there (scenestategame.cpp:8305) keeps the season when it is not 0 and the
+    // scores (FUN_140ef7d30) until the game scene ends (uiscenegame.cpp:226), and its next open asks again.
     // The life bar closes with HideAndSeek 3 for the player's own object, which also shows the hud again.
     private void EndArcade(ArcadeGame game) {
         if (!game.End()) {
@@ -162,12 +167,19 @@ public partial class FieldManager {
                 player.Session.Currency.ChangeMeso(reward.Meso);
             }
             ArcadeBest? best;
+            IList<ArcadeBest> bests = [];
             // Without an arcade season there is no best to keep (the lobby lists none).
             using (GameStorage.Request db = GameStorage.Context()) {
                 best = seasonId == 0 ? null : db.GetArcadeBest(player.Value.Character.Id, game.Id, seasonId);
                 if (seasonId != 0 && ArcadeBest.Replaces(best, game.Score)) {
                     db.SaveArcadeScore(player.Value.Character.Id, game.Id, seasonId, game.Score, now);
                 }
+                if (seasonId != 0) {
+                    bests = db.GetArcadeBests(player.Value.Character.Id, seasonId);
+                }
+            }
+            if (seasonId != 0) {
+                player.Session.Send(ArcadePacket.Scores(seasonId, bests));
             }
             player.Session.Send(ArcadePacket.Result(game.Score, best?.Score ?? 0, (int) Math.Min(exp, int.MaxValue), reward.Meso, 0, GiveEventRewards(player, game.Id, game.RoundsCleared)));
             player.Session.Send(HideAndSeekPacket.End(player.ObjectId));

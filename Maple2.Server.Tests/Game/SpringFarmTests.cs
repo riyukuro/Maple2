@@ -698,8 +698,8 @@ public class SpringFarmSessionTests {
         Assert.That(Sent(), Is.Empty);
     }
 
-    // The end: the exp curve times the row's rate, the row's meso, the best kept, then the result with the best
-    // before the game.
+    // The end: the exp curve times the row's rate, the row's meso, the best kept, the season's bests, then the
+    // result with the best before the game.
     [Test]
     public void End_GivesTheRowAndKeepsTheBest() {
         SaveBest(1, Season, 400);
@@ -717,7 +717,7 @@ public class SpringFarmSessionTests {
         Assert.That(session.Player.Value.Character.Exp - exp, Is.EqualTo(250));
         Assert.That(session.Currency.Meso - meso, Is.EqualTo(300));
         List<byte[]> sent = test.TakeSent();
-        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ExpUp, SendOp.Meso, SendOp.PlayArcade, SendOp.HideAndSeek }));
+        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ExpUp, SendOp.Meso, SendOp.PlayArcade, SendOp.PlayArcade, SendOp.HideAndSeek }));
         ByteReader reader = Arcade(ResultOf(sent), 2);
         Assert.That(Enumerable.Range(0, 5).Select(_ => reader.ReadInt()), Is.EqualTo(new[] { 500, 400, 250, 300, 0 }));
         Assert.That(reader.ReadByte(), Is.EqualTo(0));
@@ -727,6 +727,49 @@ public class SpringFarmSessionTests {
         // Once.
         session.Field.EndSpringFarm();
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // The season's bests go before the result (mode 9, as the lobby's request gets them), with the new best: a
+    // lobby whose client has no season of its own never asks for them.
+    [Test]
+    public void End_SendsTheSeasonsBestsBeforeTheResult() {
+        SaveBest(3, Season, 40);
+        SaveBest(1, Season, 400);
+        SaveBest(1, Season + 1, 5000);
+        SpringFarmGame game = StartGame();
+        game.SetInteractScore(10001, 500);
+        game.Interacted(10001);
+        test.TakeSent();
+
+        session.Field!.EndSpringFarm();
+
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent, Has.Count.EqualTo(5));
+        ByteReader reader = Arcade(sent[^3], 9);
+        Assert.That(reader.ReadInt(), Is.EqualTo(Season));
+        Assert.That(reader.ReadInt(), Is.EqualTo(2));
+        Assert.That(Enumerable.Range(0, 4).Select(_ => reader.ReadInt()), Is.EqualTo(new[] { 1, 500, 3, 40 }));
+        Assert.That(reader.Available, Is.EqualTo(0));
+        Arcade(ResultOf(sent), 2);
+    }
+
+    // Once the table's last season is over the bests go with the season that rolled on.
+    [Test]
+    public void End_SendsTheRolledOnSeasonsBests() {
+        SetSeason(DateTime.Now.AddDays(-8), DateTime.Now.AddDays(-1));
+        SpringFarmGame game = StartGame();
+        game.SetInteractScore(10001, 500);
+        game.Interacted(10001);
+        test.TakeSent();
+
+        session.Field!.EndSpringFarm();
+
+        List<byte[]> sent = test.TakeSent();
+        ByteReader reader = Arcade(sent[^3], 9);
+        Assert.That(reader.ReadInt(), Is.EqualTo(Season + 1));
+        Assert.That(reader.ReadInt(), Is.EqualTo(1));
+        Assert.That(new[] { reader.ReadInt(), reader.ReadInt() }, Is.EqualTo(new[] { 1, 500 }));
+        Assert.That(Best(Season + 1)!.Score, Is.EqualTo(500));
     }
 
     // A lower score keeps the old best and shows it.
@@ -765,7 +808,7 @@ public class SpringFarmSessionTests {
         Assert.That(Best(), Is.Null);
     }
 
-    // Without an arcade season (before the table's first one) the end pays and shows the result, and keeps no best (season 0).
+    // Without an arcade season (before the table's first one) the end pays and shows the result, and keeps no best (season 0) and sends no bests.
     [Test]
     public void End_NoSeasonKeepsNoBest() {
         SetSeason(DateTime.Now.AddDays(2), DateTime.Now.AddDays(9));
@@ -776,7 +819,9 @@ public class SpringFarmSessionTests {
 
         session.Field!.EndSpringFarm();
 
-        ByteReader reader = Arcade(ResultOf(test.TakeSent()), 2);
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(TestGameSession.Op).Count(op => op == SendOp.PlayArcade), Is.EqualTo(1), "no season: no bests");
+        ByteReader reader = Arcade(ResultOf(sent), 2);
         Assert.That(new[] { reader.ReadInt(), reader.ReadInt() }, Is.EqualTo(new[] { 500, 0 }));
         Assert.That(Best(0), Is.Null);
         Assert.That(Best(), Is.Null);
@@ -1061,7 +1106,8 @@ public class SpringFarmSessionTests {
         long meso = session.Currency.Meso;
         Run(context, """<action name="arcade_boom_boom_ocean_end_game" />""");
         sent = test.TakeSent();
-        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ExpUp, SendOp.Meso, SendOp.PlayArcade, SendOp.HideAndSeek }));
+        // the season's bests (mode 9), then the result
+        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ExpUp, SendOp.Meso, SendOp.PlayArcade, SendOp.PlayArcade, SendOp.HideAndSeek }));
         ByteReader result = Arcade(ResultOf(sent), 2);
         Assert.That(Enumerable.Range(0, 4).Select(_ => result.ReadInt()), Is.EqualTo(new[] { 620, 0, 100, 70 }));
         Assert.That(session.Currency.Meso - meso, Is.EqualTo(70));
