@@ -159,6 +159,18 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 request.Channel = channel;
                 request.ExactChannel = true;
             }
+            // A character that logged out in its own home enters it on the instanced Game server, the one its portal
+            // leads to, not on a channel that would open a second copy of the home. Only its map is looked up when the
+            // saved map is a home map at all; with no instanced server the World picks a channel as before.
+            if (ServerTableMetadata.InstanceFieldTable.Entries.TryGetValue(character.MapId, out InstanceFieldMetadata? savedField)
+                && savedField.Type == InstanceType.ugcMap) {
+                Home? home = db.GetHome(session.AccountId);
+                if (home != null && HomeLoginRules.EntersOwnHome(character.MapId, home.Indoor.MapId, ServerTableMetadata.InstanceFieldTable.Entries)) {
+                    request.MapId = character.MapId;
+                    request.OwnerId = home.Indoor.OwnerId;
+                    request.InstancedContent = true;
+                }
+            }
 
             Logger.Information("Logging in to game as {Request}", request);
 
