@@ -312,6 +312,28 @@ public static class QuestRules {
         return changed;
     }
 
+    // A "map" condition moves only on a field entry (GameSession.EntryConditions), so a quest started inside the map
+    // it names (the client's own auto start of 10003456 at a login inside 52100305, an npc's quest naming the npc's
+    // map) stayed 0 until the player left and came back. The client shows the server's counts only (CQuest::DecodeStart,
+    // questmanager_1.cpp:389, sets each sent count; nothing in the client counts a map condition), and no recording has
+    // such a start, so the order is chosen: the start counts the current field's entry once, as the entry would have.
+    // inMap says whether a condition matches the map the entry counted (ConditionUtil.Check with that map as the
+    // code), so the code and party rules are the entry's. True when a counter moved.
+    public static bool CountMapAtStart(IEnumerable<Quest.Condition> conditions, Func<ConditionMetadata, bool> inMap) {
+        bool changed = false;
+        foreach (Quest.Condition condition in conditions) {
+            ConditionMetadata metadata = condition.Metadata;
+            if (metadata.Type != ConditionType.map || condition.Counter >= metadata.Value || !inMap(metadata)) {
+                continue;
+            }
+
+            condition.Counter = (int) Math.Min(metadata.Value, condition.Counter + 1L);
+            changed = true;
+        }
+
+        return changed;
+    }
+
     // Quest 0x18 (remote complete): the claim button of the daily mission page and the level guide
     // (uidailymissiondialog.cpp:321, uilevelupguidedialog.cpp:380). The client sends it only for a quest it holds as
     // started with every counter at its goal, so a refusal means the two disagree; the server says why in its log.

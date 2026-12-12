@@ -230,6 +230,7 @@ public sealed class QuestManager {
                 quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
             }
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
+            CountMapAtStart(quest);
 
             long ownerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
             quest = db.CreateQuest(ownerId, quest);
@@ -244,6 +245,17 @@ public sealed class QuestManager {
             session.Send(QuestPacket.Start(quest));
             OfferDispatch(quest, QuestDispatchType.MonologueAccept);
         }
+    }
+
+    // The current field's "map" count for a quest started there (QuestRules.CountMapAtStart). Only once the field's
+    // entry was counted: a start before it (the login's auto start quests) is counted by the entry, so none counts twice.
+    // A field mission counts where the entry's count would (FieldMissionCounts). True when a counter moved.
+    private bool CountMapAtStart(Quest quest) {
+        int mapId = session.EntryCountedMapId;
+        if (mapId == 0 || !FieldMissionCounts(quest, mapId, 0)) {
+            return false;
+        }
+        return QuestRules.CountMapAtStart(quest.Conditions.Values, metadata => metadata.Check(session, codeLong: mapId));
     }
 
     // The dispatch box of a quest (Quest sub-type 20): the client raises it once for a quest whose dispatch is
@@ -355,6 +367,7 @@ public sealed class QuestManager {
         }
 
         Quest? quest;
+        bool mapCounted;
         if (held != null) {
             // The stored row is reused: started again with fresh conditions, its completion count kept. The client
             // takes the Start packet as a new quest in place of the completed one. The times of the last completion
@@ -374,6 +387,7 @@ public sealed class QuestManager {
                 quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
             }
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
+            mapCounted = CountMapAtStart(quest);
             // The started row is stored before the accept items, which get their rows at once (AddOrMail): left to
             // the next session save, a crash or a failed save kept the stored row completed, so the quest could be
             // started again and its accept items given again. Not stored: the quest stays completed, nothing given.
@@ -396,6 +410,7 @@ public sealed class QuestManager {
                 quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
             }
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
+            mapCounted = CountMapAtStart(quest);
 
             using GameStorage.Request db = session.GameStorage.Context();
             long ownerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
@@ -425,6 +440,11 @@ public sealed class QuestManager {
             LoadAllianceMissions();
         }
         DirectDispatch(quest, QuestDispatchType.DirectAccept);
+        // A field mission (or stamp quest) the start's map count filled completes as the update filling it would:
+        // no later update of that condition comes.
+        if (mapCounted && (quest.Metadata.Basic.Type == QuestType.FieldMission || StampQuests().Contains(quest.Id)) && CanComplete(quest)) {
+            CompleteAutomatic(quest);
+        }
         return QuestError.none;
     }
 
@@ -442,22 +462,8 @@ public sealed class QuestManager {
         IEnumerable<Quest> quests = QuestRules.UpdateCandidates(characterValues.Values.Concat(accountValues.Values), type);
         int mapId = fieldMapId != 0 ? fieldMapId : session.Player.Value.Character.MapId;
         foreach (Quest quest in quests) {
-            // A field mission counts only where the client tracks it (CFieldQuest::GetTrackingState, FUN_140744b90): the
-            // first progress map or a field whose outdoor parent it is; the client reads no exploreType there. Without the
-            // parent table (an older ingest) the return maps stand in for the indoor parents.
-            IReadOnlyDictionary<int, int>? indoorParents = session.TableMetadata.FieldMetaTable.IndoorParents;
-            if (quest.Metadata.Basic is { Type: QuestType.FieldMission, ProgressMaps: not null } && session.Field is not null
-                && !QuestRules.FieldMissionTracked(quest.Metadata.Basic.ProgressMaps, mapId, indoorParents)) {
-                // A count for a field the character has left (fieldMapId) is that field's only: the exploreType and the
-                // return maps below are the current field's.
-                if (indoorParents != null || fieldMapId != 0) {
-                    continue;
-                }
-                switch (session.Field.Metadata.Property.ExploreType) {
-                    case 1 or 0 when !quest.Metadata.Basic.ProgressMaps.Contains(mapId):
-                    case 2 when !quest.Metadata.Basic.ProgressMaps.Any(x => session.Player.Value.Character.ReturnMaps.Contains(x)):
-                        continue;
-                }
+            if (!FieldMissionCounts(quest, mapId, fieldMapId)) {
+                continue;
             }
 
             if (quest.Metadata.Basic.Type == QuestType.MentoringMission && quest.Metadata.Mentoring != null) {
@@ -505,6 +511,27 @@ public sealed class QuestManager {
                 }
             }
         }
+    }
+
+    // A field mission counts only where the client tracks it (CFieldQuest::GetTrackingState, FUN_140744b90): the first
+    // progress map or a field whose outdoor parent it is; the client reads no exploreType there. Without the parent
+    // table (an older ingest) the return maps stand in for the indoor parents. Any other quest counts.
+    private bool FieldMissionCounts(Quest quest, int mapId, int fieldMapId) {
+        IReadOnlyDictionary<int, int>? indoorParents = session.TableMetadata.FieldMetaTable.IndoorParents;
+        if (quest.Metadata.Basic is not { Type: QuestType.FieldMission, ProgressMaps: not null } || session.Field is null
+            || QuestRules.FieldMissionTracked(quest.Metadata.Basic.ProgressMaps, mapId, indoorParents)) {
+            return true;
+        }
+        // A count for a field the character has left (fieldMapId) is that field's only: the exploreType and the return
+        // maps below are the current field's.
+        if (indoorParents != null || fieldMapId != 0) {
+            return false;
+        }
+        return session.Field.Metadata.Property.ExploreType switch {
+            1 or 0 when !quest.Metadata.Basic.ProgressMaps.Contains(mapId) => false,
+            2 when !quest.Metadata.Basic.ProgressMaps.Any(x => session.Player.Value.Character.ReturnMaps.Contains(x)) => false,
+            _ => true,
+        };
     }
 
     // The counter of each condition of a type in the player's quests, with the quest's state and completions, for

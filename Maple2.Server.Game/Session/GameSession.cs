@@ -770,6 +770,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public long SummonedPetUid => Pet?.Pet.Uid ?? resummonPetUid;
 
     private void LeaveField() {
+        entryCounted = default;
         InteractStarted.Clear();
         InteractStartTick = null;
         LastReactTick = null;
@@ -1135,8 +1136,17 @@ public sealed partial class GameSession : Core.Network.Session {
         ConditionUpdate(ConditionType.explore, codeLong: Field.MapId);
     }
 
+    // The field whose entry counted the quest "map" condition (EntryConditions), and the map it counted; cleared when
+    // the field is left. A quest started in that field after the count counts the map itself (QuestManager
+    // CountMapAtStart); one started before it (the login's auto start quests) is counted by the entry.
+    private (FieldManager? Field, int MapId) entryCounted;
+
+    // The map the current field's entry counted for the quest "map" condition, 0 while that entry is not counted yet.
+    internal int EntryCountedMapId => Field != null && ReferenceEquals(entryCounted.Field, Field) ? entryCounted.MapId : 0;
+
     // The conditions of every field entry: the map, the job held (job_change), and another account's home.
     internal void EntryConditions() {
+        entryCounted = (Field, Player.Value.Character.MapId);
         ConditionUpdate(ConditionType.map, codeLong: Player.Value.Character.MapId);
         ConditionUpdate(ConditionType.job_change, codeLong: (int) Player.Value.Character.Job.Code());
         if (Field is HomeFieldManager home
