@@ -1296,6 +1296,45 @@ public sealed partial class GameSession : Core.Network.Session {
         SendFieldEnter(PaidFieldChange(mapId, UseSpot, position));
     }
 
+    // A quest's dispatch move (directAccept/directComplete, the dispatch box) or a guide window move: the field left
+    // and the spot in it are kept (Character.Dispatch) as the way back by the target field's contents guide portal
+    // (LeaveGuideField). A refused move that did not go to another server keeps the way back it had.
+    public bool SendDispatchMove(int mapId, int portalId = -1, long ownerId = 0) {
+        Character character = Player.Value.Character;
+        DispatchOrigin? before = character.Dispatch;
+        FieldManager? from = Field;
+        bool openField = from is not (null or DungeonFieldManager or HomeFieldManager) && from.FieldInstance.Type == InstanceType.none;
+        character.Dispatch = from != null && FieldEntryRules.KeepsDispatchOrigin(from.MapId, mapId, openField)
+            ? new DispatchOrigin(mapId, from.MapId, Player.Position)
+            : null;
+        bool prepared = PrepareField(mapId, portalId: portalId, ownerId: ownerId);
+        if (!prepared && !fieldChangeMigrated) {
+            character.Dispatch = before;
+        }
+        SendFieldEnter(prepared);
+        return prepared;
+    }
+
+    // A contents guide portal with no target map (FieldManager.UsePortal): back to the field and spot the dispatch came
+    // from, else the return field, else the default return field (FieldEntryRules.GuidePortalExit). The way back is
+    // used up only by a move that went.
+    public void LeaveGuideField() {
+        Character character = Player.Value.Character;
+        int here = Field?.MapId ?? character.MapId;
+        switch (FieldEntryRules.GuidePortalExit(here, character.Dispatch, ReturnMapId(), Constant.DefaultReturnMapId)) {
+            case FieldEntryRules.GuideExit.Origin:
+                DispatchOrigin origin = character.Dispatch!;
+                SendFieldEnter(PaidFieldChange(origin.FromMapId, () => character.Dispatch = null, origin.Position));
+                return;
+            case FieldEntryRules.GuideExit.ReturnField:
+                ReturnField();
+                return;
+            case FieldEntryRules.GuideExit.Default:
+                SendFieldEnter(PrepareField(Constant.DefaultReturnMapId));
+                return;
+        }
+    }
+
     // Environment.TickCount64 of the last minute counted for play time (ConditionType.playtime); the session's start
     // at first.
     public long PlayTimeTick = Environment.TickCount64;

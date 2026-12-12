@@ -86,6 +86,11 @@ internal class Character {
                 ReturnX = other.ReturnPosition.X,
                 ReturnY = other.ReturnPosition.Y,
                 ReturnZ = other.ReturnPosition.Z,
+                DispatchToMapId = other.Dispatch?.ToMapId ?? 0,
+                DispatchFromMapId = other.Dispatch?.FromMapId ?? 0,
+                DispatchX = other.Dispatch?.Position.X ?? 0,
+                DispatchY = other.Dispatch?.Position.Y ?? 0,
+                DispatchZ = other.Dispatch?.Position.Z ?? 0,
             },
             Cooldown = CooldownOf(other),
             Currency = new CharacterCurrency(),
@@ -138,6 +143,8 @@ internal class Character {
             ChampionGuildId = other.Profile.ChampionGuildId,
             ChampionGuildName = other.Profile.ChampionGuildName ?? string.Empty,
             ReturnPosition = new System.Numerics.Vector3(other.Profile.ReturnX, other.Profile.ReturnY, other.Profile.ReturnZ),
+            Dispatch = other.Profile.DispatchToMapId == 0 ? null : new Maple2.Model.Game.DispatchOrigin(other.Profile.DispatchToMapId,
+                other.Profile.DispatchFromMapId, new System.Numerics.Vector3(other.Profile.DispatchX, other.Profile.DispatchY, other.Profile.DispatchZ)),
             DoctorCooldown = other.Cooldown.Doctor,
             StorageCooldown = other.Cooldown.Storage,
             AbilityResetTime = other.Cooldown.AbilityReset,
@@ -216,6 +223,13 @@ internal class Profile {
     public float ReturnX { get; set; }
     public float ReturnY { get; set; }
     public float ReturnZ { get; set; }
+    // Where a quest or guide move sent the character from (Character.Dispatch); also in this JSON column, so that a
+    // relog in the dispatch field still leads back by its contents guide portal. 0 = none.
+    public int DispatchToMapId { get; set; }
+    public int DispatchFromMapId { get; set; }
+    public float DispatchX { get; set; }
+    public float DispatchY { get; set; }
+    public float DispatchZ { get; set; }
 }
 
 internal class Cooldown {

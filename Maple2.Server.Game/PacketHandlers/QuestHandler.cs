@@ -499,7 +499,7 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(metadata.GoToMapId, metadata.GoToPortalId, session.CharacterId));
+        session.SendDispatchMove(metadata.GoToMapId, metadata.GoToPortalId, session.CharacterId);
     }
 
     // CQuestManager::SendQuestMode20 (questmanager_2.cpp:1795): the quest id and the box's kind, 3 after the
@@ -513,7 +513,7 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(dispatch.MapId, portalId: QuestRules.DispatchPortal(dispatch.PortalId)));
+        session.SendDispatchMove(dispatch.MapId, QuestRules.DispatchPortal(dispatch.PortalId));
     }
 
     private void HandleRemoteComplete(GameSession session, IByteReader packet, byte mode) {

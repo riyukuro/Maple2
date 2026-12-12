@@ -1817,6 +1817,52 @@ public class QuestHandlerTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Not.Contain(MoveError));
     }
 
+    // KR 10003467 (directAccept to 52100404, from 02000487): the start's move keeps the field and spot it left, and
+    // 52100404's contents guide portal 1 (no target map) leads back there. 52100404 names itself as its return field,
+    // so the return field alone led into 52100404 again.
+    [TestCase(QuestDispatchType.DirectAccept)]
+    [TestCase(QuestDispatchType.DirectComplete)]
+    public void ADispatch_IsLeftByTheGuidePortalToWhereItCameFrom(QuestDispatchType type) {
+        GameSession session = Login();
+        var limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true);
+        MapMetadata guideMap = TestGameSession.Map(52100404) with {
+            Property = TestGameSession.Map(52100404).Property with { EnterReturnId = 52100404 }, Limit = limit,
+        };
+        MapMetadata originMap = TestGameSession.Map(2000487) with {
+            Property = TestGameSession.Map(2000487).Property with { EnterReturnId = 2000487 }, Limit = limit,
+        };
+        test.AddMap(guideMap, originMap);
+        test.Register(Data() with { Dispatch = new QuestDispatch(type, 52100404, 0, 0) });
+        test.EnterMap(guideMap);
+        FieldManager guide = session.Field!;
+        test.EnterMap(originMap);
+        FieldManager origin = session.Field!;
+        Game.QuestConditionWiringTests.SetSkills(test);
+        Game.QuestConditionWiringTests.ReadyFieldChange(test, guide);
+        session.Player.Value.Character.ReturnMaps.Push(2000487);
+        var spot = new Vector3(1234, -567, 1800);
+        session.Player.Position = spot;
+
+        Accept(session);
+        if (type == QuestDispatchType.DirectComplete) {
+            session.Quest.TryGetQuest(QuestId, out Quest? quest);
+            quest!.Conditions[0].Counter = 1;
+            Complete(session);
+        }
+        Assert.That(session.Field, Is.SameAs(guide));
+        Assert.That(session.Player.Value.Character.ReturnMaps.Peek(), Is.EqualTo(52100404));
+
+        Game.QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        guide.SpawnPortal(new Portal(1, 0, 0, PortalType.ContentsGuide, PortalActionType.Interact, Vector3.Zero, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, true, true, true));
+        Assert.That(guide.UsePortal(session, 1, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(spot));
+        });
+    }
+
     // KR 50100100 (directComplete, 52000185 portal 6001): the start moves nothing; the completion moves the player
     // once, after its rewards (KMS2 40002790: Quest 4, the reward packets, then GameToGame).
     [Test]

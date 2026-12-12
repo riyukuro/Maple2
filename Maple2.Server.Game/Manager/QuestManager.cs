@@ -296,7 +296,7 @@ public sealed class QuestManager {
             }
             return;
         }
-        session.SendFieldEnter(session.PrepareField(dispatch.MapId, portalId: QuestRules.DispatchPortal(dispatch.PortalId)));
+        session.SendDispatchMove(dispatch.MapId, QuestRules.DispatchPortal(dispatch.PortalId));
     }
 
     /// <summary>

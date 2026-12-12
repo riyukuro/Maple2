@@ -1142,7 +1142,12 @@ public partial class FieldManager : IField {
         }
 
         if (srcPortal.TargetMapId == 0) {
-            session.ReturnField();
+            // A contents guide portal leads back to where the dispatch into this field came from (LeaveGuideField).
+            if (srcPortal.Type == PortalType.ContentsGuide) {
+                session.LeaveGuideField();
+            } else {
+                session.ReturnField();
+            }
             return true;
         }
 

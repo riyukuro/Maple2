@@ -85,6 +85,9 @@ public class Character {
 
     public LimitedStack<int> ReturnMaps = new LimitedStack<int>(3);
     public Vector3 ReturnPosition;
+    // The field and spot a quest or guide move sent the player from (DispatchOrigin); a contents guide portal with
+    // no target map leads back there.
+    public DispatchOrigin? Dispatch;
     public string Picture = string.Empty;
     public string Motto = string.Empty;
     public string GuildName = string.Empty;

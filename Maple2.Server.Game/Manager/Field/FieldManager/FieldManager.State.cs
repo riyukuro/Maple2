@@ -185,6 +185,10 @@ public partial class FieldManager {
                 this is DungeonFieldManager)) {
             player.Character.ReturnPosition = default;
         }
+        // The way back of a dispatch lasts only in the field it led to (FieldEntryRules.KeepsDispatch).
+        if (!FieldEntryRules.KeepsDispatch(player.Character.Dispatch, MapId)) {
+            player.Character.Dispatch = null;
+        }
 
         lock (entryLock) {
             if (!Retired) {

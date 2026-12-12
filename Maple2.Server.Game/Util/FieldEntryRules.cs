@@ -84,6 +84,33 @@ public static class FieldEntryRules {
         return !dungeonField && enterReturnId != 0 && (type == InstanceType.none || saveField);
     }
 
+    // Where a contents guide portal (PortalType.ContentsGuide) with no target map leads. The client sends its use like
+    // any other portal's, target 0 (PortalAction::UsePortal has no case for the type). Such portals stand in the fields
+    // a quest's directAccept/directComplete or the guide window sends the player to; several of those fields name
+    // themselves as their return field (52100404, 02000394, 63000044), so the return field alone led back into the
+    // same field. Back to where the dispatch came from when it led into this field; else the return field when it is
+    // another field; else the default return field; never into the field the player stands in.
+    public enum GuideExit { None, Origin, ReturnField, Default }
+
+    public static GuideExit GuidePortalExit(int fieldMapId, DispatchOrigin? origin, int returnMapId, int defaultMapId) {
+        if (origin != null && origin.ToMapId == fieldMapId && origin.FromMapId != 0 && origin.FromMapId != fieldMapId) {
+            return GuideExit.Origin;
+        }
+        if (returnMapId != 0 && returnMapId != fieldMapId) {
+            return GuideExit.ReturnField;
+        }
+        return defaultMapId != 0 && defaultMapId != fieldMapId ? GuideExit.Default : GuideExit.None;
+    }
+
+    // A dispatch move keeps the field it left as the way back only when that is an open field (not a dungeon, a home or
+    // an instance, which a move by map id would not enter again as it was) and another field than the one it goes to.
+    public static bool KeepsDispatchOrigin(int fromMapId, int toMapId, bool openField) =>
+        openField && fromMapId != 0 && fromMapId != toMapId;
+
+    // The way back lasts while the player is in the field the dispatch led to (a logout and login there included);
+    // an arrival in any other field ends it.
+    public static bool KeepsDispatch(DispatchOrigin? origin, int arrivalMapId) => origin != null && origin.ToMapId == arrivalMapId;
+
     // The saved return spot (Character.ReturnPosition) is a spot on the return field: a field entry that saves another
     // return field ends it, so it is never used on that other field. It is stored with the character now, so it
     // outlives the session it was taken in.
