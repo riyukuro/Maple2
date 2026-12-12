@@ -1014,8 +1014,10 @@ public partial class FieldManager : IField {
 
         // The client never uses a disabled portal (the action key and the mouse pick skip it, actionkeyobject.cpp:887,
         // mouseinteract.cpp:406) and waits for no answer to a portal use, so the use is refused without one. A portal
-        // with its own quest mask is enabled by the player's quests instead (QuestMaskRules.PortalOpen).
-        if (!QuestMaskRules.PortalOpen(fieldPortal.Value, fieldPortal.Enabled, session.Quest.MaskState)) {
+        // with its own quest mask, or a row in the portal quest mask table, is enabled by the player's quests instead
+        // (QuestMaskRules.PortalOpen).
+        QuestMaskNpcTable.Mask? tableMask = session.TableMetadata.QuestMaskPortalTable.Find(MapId, portalId);
+        if (!QuestMaskRules.PortalOpen(fieldPortal.Value, fieldPortal.Enabled, session.Quest.MaskState, tableMask)) {
             logger.Debug("Refused use of disabled portal {PortalId} by {CharacterId}", portalId, session.CharacterId);
             return false;
         }

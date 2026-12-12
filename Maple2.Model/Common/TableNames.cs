@@ -102,6 +102,7 @@ public static class TableNames {
     public const string FIELD_METADATA = "fieldmetadata.xml";
     public const string WEAPON_ACTION = "weaponaction.xml";
     public const string QUEST_MASK_NPC = "questmasknpc.xml";
+    public const string QUEST_MASK_PORTAL = "questmaskportal.xml";
 
     // Game events
     public const string USER_CONDITION_EVENT = "userconditionevent.xml";

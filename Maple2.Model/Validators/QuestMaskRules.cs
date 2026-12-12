@@ -118,16 +118,25 @@ public static class QuestMaskRules {
             .ToArray();
     }
 
-    // Whether the player's client lets the player use this portal. A portal with a valid own quest mask
+    // Whether the player's client lets the player use this portal. A portal with a quest mask
     // (CQuestMaskTable::HasPortalMask, commonfiles/questmasktable.cpp:254) is shown and usable exactly while the mask
     // passes: CPortal::FUN_14169d0e0 (client/ms2/portal.cpp:477) sets its shown and enable flags from CheckPortal
     // (questmasktable.cpp:294) when the portal is added (worldservice_1.cpp:9111) and again for every portal of the
     // field (:7106), whatever the portal's own Visible and Enable, and the action key and the mouse pick take only an
     // enabled portal (actionkeyobject.cpp:887, mouseinteract.cpp:406). Any other portal: its enable flag.
-    // Chosen here: table/questmaskportal.xml, CheckPortal's second mask, is not ingested; no portal with its own mask
-    // has a row there in the KR or NA data.
-    public static bool PortalOpen(Portal portal, bool enabled, Func<int, (QuestState? State, bool ConditionsMet)> quest) {
-        QuestMaskNpcTable.Mask mask = ParsePortalMask(portal.MaskQuestId, portal.MaskQuestState);
-        return Valid(mask) ? Visible(mask, quest) : enabled;
+    // tableMask: the portal's row of table/questmaskportal.xml for its field (QuestMaskPortalTable.Find), null for
+    // none. CheckPortal (questmasktable.cpp:294) has a mask to apply when the own mask is valid or the table has a
+    // row (HasPortalMask, :254), and else passes (here: the enable flag). With one it passes when the own mask is
+    // valid and passes, else when the table mask (valid, since LoadFile keeps only those) passes: the two are
+    // alternatives, so a portal whose own mask never passes (portal 10 of field 02000487) is still open while the
+    // table's row is.
+    public static bool PortalOpen(Portal portal, bool enabled, Func<int, (QuestState? State, bool ConditionsMet)> quest,
+                                  QuestMaskNpcTable.Mask? tableMask = null) {
+        QuestMaskNpcTable.Mask own = ParsePortalMask(portal.MaskQuestId, portal.MaskQuestState);
+        bool hasTable = tableMask != null && Valid(tableMask);
+        if (!Valid(own) && !hasTable) {
+            return enabled;
+        }
+        return (Valid(own) && Visible(own, quest)) || (hasTable && Visible(tableMask!, quest));
     }
 }

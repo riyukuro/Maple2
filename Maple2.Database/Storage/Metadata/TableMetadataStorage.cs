@@ -70,6 +70,7 @@ public class TableMetadataStorage {
     private readonly Lazy<FieldMetaTable> fieldMetaTable;
     private readonly Lazy<WeaponActionTable> weaponActionTable;
     private readonly Lazy<QuestMaskNpcTable> questMaskNpcTable;
+    private readonly Lazy<QuestMaskPortalTable> questMaskPortalTable;
     private readonly Lazy<InventoryTabNameTable> inventoryTabNameTable;
     private readonly Lazy<GuildRankNameTable> guildRankNameTable;
     private readonly Lazy<UserConditionEventTable> userConditionEventTable;
@@ -164,6 +165,7 @@ public class TableMetadataStorage {
     public FieldMetaTable FieldMetaTable => fieldMetaTable.Value;
     public WeaponActionTable WeaponActionTable => weaponActionTable.Value;
     public QuestMaskNpcTable QuestMaskNpcTable => questMaskNpcTable.Value;
+    public QuestMaskPortalTable QuestMaskPortalTable => questMaskPortalTable.Value;
     public InventoryTabNameTable InventoryTabNameTable => inventoryTabNameTable.Value;
     public GuildRankNameTable GuildRankNameTable => guildRankNameTable.Value;
     public UserConditionEventTable UserConditionEventTable => userConditionEventTable.Value;
@@ -278,6 +280,8 @@ public class TableMetadataStorage {
         fieldMetaTable = Retrieve<FieldMetaTable>(context, TableNames.FIELD_METADATA);
         weaponActionTable = Retrieve<WeaponActionTable>(context, TableNames.WEAPON_ACTION);
         questMaskNpcTable = Retrieve<QuestMaskNpcTable>(context, TableNames.QUEST_MASK_NPC);
+        // A metadata db ingested before this table has no row: no portal has a table mask, so a portal follows its own mask and enable flag.
+        questMaskPortalTable = Retrieve(context, TableNames.QUEST_MASK_PORTAL, QuestMaskPortalTable.Empty);
         // A metadata db ingested before this table has no row: its notices name a tab by the server's type name.
         inventoryTabNameTable = Retrieve(context, TableNames.STRING_COMMON, InventoryTabNameTable.Empty);
         // A metadata db ingested before this table has no row: rank names are shown as stored.

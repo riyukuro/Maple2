@@ -126,6 +126,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.FIELD_METADATA, Table = ParseFieldMetaTable() };
         yield return new TableMetadata { Name = TableNames.WEAPON_ACTION, Table = ParseWeaponAction() };
         yield return new TableMetadata { Name = TableNames.QUEST_MASK_NPC, Table = ParseQuestMaskNpcTable() };
+        yield return new TableMetadata { Name = TableNames.QUEST_MASK_PORTAL, Table = ParseQuestMaskPortalTable() };
         yield return new TableMetadata { Name = TableNames.STRING_COMMON, Table = ParseInventoryTabNames() };
         yield return new TableMetadata { Name = TableNames.GUILD_RANK_NAMES, Table = ParseGuildRankNames() };
         yield return new TableMetadata { Name = TableNames.USER_CONDITION_EVENT, Table = ParseUserConditionEventTable() };
@@ -3409,14 +3410,32 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
     }
 
-    // The played client's table/questmasknpc.xml (else the data pack's): the npc masks the client applies.
-    private QuestMaskNpcTable ParseQuestMaskNpcTable() {
-        XmlDocument? document = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, TableNames.QUEST_MASK_NPC);
+    // The played client's table/<name> (else the data pack's), or null when neither has it.
+    private XmlDocument? QuestMaskDocument(string name) {
+        XmlDocument? document = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, name);
         if (document == null) {
             Maple2.File.IO.Crypto.Common.PackFileEntry? entry = xmlReader.Files.FirstOrDefault(file =>
-                file.Name.Equals($"table/{TableNames.QUEST_MASK_NPC}", StringComparison.OrdinalIgnoreCase));
+                file.Name.Equals($"table/{name}", StringComparison.OrdinalIgnoreCase));
             document = entry == null ? null : xmlReader.GetXmlDocument(entry);
         }
+        return document;
+    }
+
+    // The played client's table/questmaskportal.xml (else the data pack's): the table masks CheckPortal tries after a
+    // portal's own mask. A data set without the file (the GMS2 and NA packs) gets no rows.
+    private QuestMaskPortalTable ParseQuestMaskPortalTable() {
+        XmlDocument? document = QuestMaskDocument(TableNames.QUEST_MASK_PORTAL);
+        QuestMaskPortalTable table = document == null ? QuestMaskPortalTable.Empty : QuestMaskPortals(document);
+        Console.WriteLine($"{TableNames.QUEST_MASK_PORTAL}: {table.Fields.Values.Sum(field => field.Count)} portal masks in {table.Fields.Count} fields");
+        return table;
+    }
+
+    // table/questmaskportal.xml is read by the loader the npc table uses (CQuestMaskTable::LoadFile, Load @0x1407649d0).
+    public static QuestMaskPortalTable QuestMaskPortals(XmlDocument document) => new(QuestMaskRows(document));
+
+    // The played client's table/questmasknpc.xml (else the data pack's): the npc masks the client applies.
+    private QuestMaskNpcTable ParseQuestMaskNpcTable() {
+        XmlDocument? document = QuestMaskDocument(TableNames.QUEST_MASK_NPC);
         QuestMaskNpcTable table = document == null ? new QuestMaskNpcTable(new Dictionary<int, IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>>()) : QuestMaskNpcs(document);
         Console.WriteLine($"{TableNames.QUEST_MASK_NPC}: {table.Fields.Values.Sum(field => field.Count)} npc masks in {table.Fields.Count} fields");
         return table;
@@ -3426,7 +3445,9 @@ public class TableMapper : TypeMapper<TableMetadata> {
     // (questmasktable.cpp:317): fieldID and key id 0 are skipped, a field listed again adds to the same field, a key
     // listed again replaces its mask, a <mask> of a disabled feature or locale is left out (IsElementAvailable), and a
     // mask is kept only with at least one range and a start quest on each (QuestMask::IsSatisfied).
-    public static QuestMaskNpcTable QuestMaskNpcs(XmlDocument document) {
+    public static QuestMaskNpcTable QuestMaskNpcs(XmlDocument document) => new(QuestMaskRows(document));
+
+    private static IReadOnlyDictionary<int, IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>> QuestMaskRows(XmlDocument document) {
         var fields = new Dictionary<int, Dictionary<int, QuestMaskNpcTable.Mask>>();
         foreach (XmlElement field in document.SelectNodes("ms2/field")?.OfType<XmlElement>() ?? []) {
             int fieldId = Int(field, "fieldID");
@@ -3456,7 +3477,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 }
             }
         }
-        return new QuestMaskNpcTable(fields.ToDictionary(entry => entry.Key, entry => (IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>) entry.Value));
+        return fields.ToDictionary(entry => entry.Key, entry => (IReadOnlyDictionary<int, QuestMaskNpcTable.Mask>) entry.Value);
 
         static int Int(XmlElement node, string name) {
             return int.TryParse(node.GetAttribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;
