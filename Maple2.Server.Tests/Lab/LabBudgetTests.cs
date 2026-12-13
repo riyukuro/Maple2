@@ -104,7 +104,9 @@ public class LabBudgetTests {
 
     [Test]
     public void OwnTimeOfAnEarlierCallUsesTheTick() {
-        // A handler that worked 80 ms of a 200 ms tick leaves 120 ms: the next handler's 160 ms of work runs past it.
+        // A handler that worked 120 ms of a 200 ms tick leaves 80 ms: the next handler's 160 ms of work runs past it.
+        // The two handlers' own time is the whole tick, so the stop is a hit, though the second ran under half the
+        // tick on its own.
         var budget = LabBudget.Default with { TickWallMs = 200, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
         var api = new LabApi();
         var clock = Stopwatch.StartNew();
@@ -112,10 +114,62 @@ public class LabBudgetTests {
         LabHarness.Isolated(budget, lab => {
             lab.PlayOk("function spin(ms) local t0 = now() while now() - t0 < ms do for i = 1, 1000 do end end end");
             lab.Script.BeginTick();
-            Assert.That(lab.Script.CallHandler("spin", 80).Status, Is.EqualTo(LabStatus.Ok));
+            Assert.That(lab.Script.CallHandler("spin", 120).Status, Is.EqualTo(LabStatus.Ok));
             LabResult result = lab.Script.CallHandler("spin", 160);
             Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
+            Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.True);
         }, api: api);
+    }
+
+    [Test]
+    public void HostFilledTickThenOwnWorkIsNoHit() {
+        // An earlier handler's host call used 80 ms of a 120 ms tick; the next handler's work runs past the 40 ms left
+        // and is stopped, but the script's own time in the tick is a third of it: no hit, no pause. The 50 ms the
+        // script worked in the tick before is not this tick's.
+        var budget = LabBudget.Default with { TickWallMs = 120, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
+        var api = new LabApi();
+        api.Register("refuse", _ => {
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 80) {
+                Thread.SpinWait(100);
+            }
+            throw new LabScriptException("refused");
+        });
+        var clock = Stopwatch.StartNew();
+        api.Register("now", _ => clock.Elapsed.TotalMilliseconds);
+        using var lab = new LabHarness(budget, api);
+        lab.PlayOk("function spin(ms) local t0 = now() while now() - t0 < ms do for i = 1, 1000 do end end end\n"
+            + "function a() assert(not pcall(refuse)) end function b() while true do end end");
+        lab.Script.BeginTick();
+        Assert.That(lab.Script.CallHandler("spin", 50).Status, Is.EqualTo(LabStatus.Ok));
+        lab.Script.BeginTick();
+        Assert.That(lab.Script.CallHandler("a").Status, Is.EqualTo(LabStatus.Ok));
+        LabResult result = lab.Script.CallHandler("b");
+        Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
+        Assert.That(lab.Script.IsRunning, Is.False);
+        Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.False);
+    }
+
+    [Test]
+    public void HostTimeThenOwnWorkPastHalfTheTickIsAHit() {
+        // A host call used 40 ms of a 200 ms tick; the next handler works the 160 ms left: the script's own time is
+        // past half the tick, so the stop is a hit, though own time and host time only just fill the tick together.
+        var budget = LabBudget.Default with { TickWallMs = 200, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
+        var api = new LabApi();
+        api.Register("refuse", _ => {
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 40) {
+                Thread.SpinWait(100);
+            }
+            throw new LabScriptException("refused");
+        });
+        using var lab = new LabHarness(budget, api);
+        lab.PlayOk("function a() assert(not pcall(refuse)) end function b() while true do end end");
+        lab.Script.BeginTick();
+        Assert.That(lab.Script.CallHandler("a").Status, Is.EqualTo(LabStatus.Ok));
+        LabResult result = lab.Script.CallHandler("b");
+        Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
+        Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.True);
     }
 
     [Test]

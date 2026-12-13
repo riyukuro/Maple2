@@ -74,6 +74,8 @@ public sealed class LabScript : IDisposable {
     private int logLines;
     private int handlerErrors;
     private long tickUsed;
+    // The script's own time in this tick (host call time left out): a time stop is a limit hit only past half the tick.
+    private long tickOwnUsed;
     private readonly long tickBudget;
 
     public LabScript(LabApi api, LabBudget budget, LabCooldowns cooldowns, long ownerId, long seed, Action<string> log) {
@@ -169,6 +171,7 @@ public sealed class LabScript : IDisposable {
     public void BeginTick() {
         CheckThread();
         tickUsed = 0;
+        tickOwnUsed = 0;
         logLines = 0;
     }
 
@@ -221,9 +224,9 @@ public sealed class LabScript : IDisposable {
 
             long remaining = tickBudget - tickUsed;
             if (remaining <= 0) {
-                // Only host work can use up the tick and return: the script's own time past what was left stops
-                // the call that ran it (below, and the hook), and a stall is not counted. So this is no stop and
-                // no hit.
+                // Only host call time can use up the tick and return: the script's own time past what was left
+                // stops the call that ran it (below, and the hook), and a stall is not counted. So this is no stop
+                // and no hit.
                 lua_settop(L, 0);
                 return new LabResult(LabStatus.TickFull);
             }
@@ -237,18 +240,26 @@ public sealed class LabScript : IDisposable {
             // (LabState.PastDeadline): a shorter call that ran long was stalled (a GC pause, the thread
             // preempted, first-call JIT), and that stall uses none of the tick.
             bool worked = state.Used >= 2L * state.Period;
-            tickUsed += (worked ? end - start - state.HostTicks : 0) + state.HostTicks;
+            long own = end - start - state.HostTicks;
+            tickUsed += (worked ? own : 0) + state.HostTicks;
+            long ownBefore = tickOwnUsed;
+            if (worked) {
+                tickOwnUsed += own;
+            }
             // The hook only looks at the clock every HookPeriod instructions: a call that ran past its
             // deadline between two looks is a time stop too, once it ran two hook periods (as the hit rule
             // in CheckStopped). Host function time is left out here; it still counts against the tick.
-            bool ownTimeOver = end - start - state.HostTicks > remaining;
+            bool ownTimeOver = own > remaining;
             if (!state.Tripped && worked && ownTimeOver) {
                 state.Trip(LabStop.WallTime);
             }
 
-            // A time stop is a limit hit only when the script's own time passed what was left of the tick; room
-            // work that ran the call past its deadline stops it without a hit.
-            LabResult? stopped = CheckStopped(status, wallTimeHit: worked && ownTimeOver);
+            // A time stop is a limit hit only when the script's own time in this tick (this call's and the earlier
+            // handlers') was more than half the tick, so most of it. Not the whole tick: the deadline stops a call at
+            // what the tick has left, so own time reaches the whole tick only when no host call took any of it. Host
+            // call time that ran the call past its deadline, or that used most of the tick before this call's
+            // ordinary work, stops it without a hit.
+            LabResult? stopped = CheckStopped(status, wallTimeHit: worked && 2 * (ownBefore + own) > tickBudget);
             if (stopped != null) {
                 return stopped.Value;
             }
