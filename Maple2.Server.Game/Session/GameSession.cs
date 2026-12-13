@@ -1298,14 +1298,15 @@ public sealed partial class GameSession : Core.Network.Session {
 
     // A quest's dispatch move (directAccept/directComplete, the dispatch box) or a guide window move: the field left
     // and the spot in it are kept (Character.Dispatch) as the way back by the target field's contents guide portal
-    // (LeaveGuideField); a move that starts in the guide field carries the way back it had on (DispatchAfterMove). A
+    // (LeaveGuideField); a move that starts in a guide field carries the way back it had on (DispatchAfterMove). A
     // refused move that did not go to another server keeps the way back it had.
     public bool SendDispatchMove(int mapId, int portalId = -1, long ownerId = 0) {
         Character character = Player.Value.Character;
         DispatchOrigin? before = character.Dispatch;
         FieldManager? from = Field;
         bool openField = from is not (null or DungeonFieldManager or HomeFieldManager) && from.FieldInstance.Type == InstanceType.none;
-        character.Dispatch = FieldEntryRules.DispatchAfterMove(before, from?.MapId ?? 0, mapId, openField, Player.Position);
+        bool fromGuideField = from != null && from.GetPortals().Any(portal => portal.Value.Type == PortalType.ContentsGuide);
+        character.Dispatch = FieldEntryRules.DispatchAfterMove(before, from?.MapId ?? 0, fromGuideField, mapId, openField, Player.Position);
         bool prepared = PrepareField(mapId, portalId: portalId, ownerId: ownerId);
         if (!prepared && !fieldChangeMigrated) {
             character.Dispatch = before;

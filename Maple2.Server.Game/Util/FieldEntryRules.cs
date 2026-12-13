@@ -108,11 +108,14 @@ public static class FieldEntryRules {
         openField && fromMapId != 0 && fromMapId != toMapId;
 
     // The way back after a dispatch or guide move from fromMapId to toMapId. A move that starts in the field the kept
-    // way back was made for (the guide window's next row into the same field, or into another guide field) carries
-    // that way back on to the new field, so its portal still leads to the open field the player first came from; a
-    // move back into that open field needs none. Else the field left is kept when KeepsDispatchOrigin allows it.
-    public static DispatchOrigin? DispatchAfterMove(DispatchOrigin? before, int fromMapId, int toMapId, bool openField, Vector3 position) {
-        if (before != null && fromMapId != 0 && before.ToMapId == fromMapId) {
+    // way back was made for carries that way back on to the new field when that field is no way back itself: a guide
+    // field (it has a contents guide portal; the guide window's next row into the same field, or into another guide
+    // field) or a field that is not open (a home). Its portal then still leads to the open field the player first came
+    // from; a move back into that open field needs none. Any other field left (an open field a guide or dispatch move
+    // reached) is kept itself when KeepsDispatchOrigin allows it, as the field the player actually came from.
+    public static DispatchOrigin? DispatchAfterMove(DispatchOrigin? before, int fromMapId, bool fromGuideField, int toMapId, bool openField,
+                                                    Vector3 position) {
+        if (before != null && fromMapId != 0 && before.ToMapId == fromMapId && (fromGuideField || !openField)) {
             return before.FromMapId == toMapId ? null : before with { ToMapId = toMapId };
         }
         return KeepsDispatchOrigin(fromMapId, toMapId, openField) ? new DispatchOrigin(toMapId, fromMapId, position) : null;

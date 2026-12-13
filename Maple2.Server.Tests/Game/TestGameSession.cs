@@ -1259,6 +1259,8 @@ public sealed class TestGameSession {
         typeof(FieldManager).GetField("<ItemDrop>k__BackingField", Any)!.SetValue(field, new ItemDropManager(field));
         // The field's own lists that an interaction reads: its objects, its cubes and the items on the ground.
         typeof(FieldManager).GetField("fieldInteracts", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        // The field's portals: a move out of the field asks whether it has a contents guide portal (SendDispatchMove).
+        typeof(FieldManager).GetField("fieldPortals", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPortal>());
         typeof(FieldManager).GetField("fieldFunctionInteracts", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldFunctionInteract>());
         typeof(FieldManager).GetField("fieldItems", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldItem>());
         typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
