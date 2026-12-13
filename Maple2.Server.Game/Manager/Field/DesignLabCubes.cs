@@ -49,6 +49,8 @@ public sealed class DesignLabCubes {
         Closed,
         // A rotation that is not a quarter turn (45, NaN, infinity).
         BadRotation,
+        // A script's remove (scriptOnly) of a cube the owner placed by hand: scripts never delete those.
+        HandCube,
     }
 
     private readonly object sync = new();
@@ -92,6 +94,7 @@ public sealed class DesignLabCubes {
         Result.NotCube => "That item is not a cube for the lab.",
         Result.Closed => "The room has closed.",
         Result.BadRotation => "Rotation is 0, 90, 180 or 270.",
+        Result.HandCube => "A script cannot remove a cube placed by hand.",
         _ => string.Empty,
     };
 
@@ -220,22 +223,24 @@ public sealed class DesignLabCubes {
         return Result.Rotated;
     }
 
-    // uncube(h): false for a dead or unknown handle.
-    public bool Remove(long handle, int by) {
+    // uncube(h): false for a dead or unknown handle, and with scriptOnly (a script's call) for a cube placed by hand.
+    public bool Remove(long handle, int by, bool scriptOnly = false) {
         lock (sync) {
             if (!handles.TryGetValue(handle, out PlotCube? cube)) return false;
+            if (scriptOnly && !scripted.Contains(cube.Id)) return false;
             Forget(cube);
             broadcast(CubePacket.RemoveCube(by, cube.Position));
         }
         return true;
     }
 
-    // uncube_at(x, y, z) and the build tool's remove.
-    public Result RemoveAt(int x, int y, int z, int by) {
+    // uncube_at(x, y, z) (scriptOnly: a cube placed by hand stays, HandCube) and the build tool's remove.
+    public Result RemoveAt(int x, int y, int z, int by, bool scriptOnly = false) {
         if (!InBounds(x, y, z)) return Result.OutOfBounds;
         if (IsStartFloor(x, y, z)) return Result.StartFloor;
         lock (sync) {
             if (!cells.TryGetValue(new Vector3B(x, y, z), out PlotCube? cube)) return Result.Empty;
+            if (scriptOnly && !scripted.Contains(cube.Id)) return Result.HandCube;
             Forget(cube);
             broadcast(CubePacket.RemoveCube(by, cube.Position));
         }

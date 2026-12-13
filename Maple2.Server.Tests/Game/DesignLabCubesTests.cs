@@ -361,6 +361,43 @@ public class DesignLabCubesTests {
         });
     }
 
+    // A script's remove (scriptOnly) by handle or by cell leaves a cube placed by hand (a hand replace over a script cube
+    // included) and sends nothing; it takes a script cube. Without scriptOnly (the owner's console) the hand cube goes.
+    [Test]
+    public void Remove_ScriptOnly_LeavesHandBuiltCubes() {
+        DesignLabCubes layer = Layer();
+        layer.Place(Cube, 1, 1, 1, 0, 0, out PlotCube? hand);
+        layer.Place(Cube, 2, 1, 1, 0, 0, out _, origin: DesignLabCubes.Origin.Script);
+        layer.Place(OtherCube, 2, 1, 1, 0, 0, out PlotCube? handOverScript, replace: true);
+        layer.Place(Cube, 3, 1, 1, 0, 0, out PlotCube? script1, origin: DesignLabCubes.Origin.Script);
+        layer.Place(Cube, 4, 1, 1, 0, 0, out _, origin: DesignLabCubes.Origin.Script);
+        sent.Clear();
+
+        bool byHandle = layer.Remove(hand!.Id, 0, scriptOnly: true);
+        DesignLabCubes.Result byCell = layer.RemoveAt(1, 1, 1, 0, scriptOnly: true);
+        DesignLabCubes.Result overScript = layer.RemoveAt(2, 1, 1, 0, scriptOnly: true);
+        int refusedSent = sent.Count;
+        List<long?> left = [layer.HandleAt(1, 1, 1), layer.HandleAt(2, 1, 1)];
+        bool scriptByHandle = layer.Remove(script1!.Id, 0, scriptOnly: true);
+        DesignLabCubes.Result scriptByCell = layer.RemoveAt(4, 1, 1, 0, scriptOnly: true);
+        int scriptSent = sent.Count - refusedSent;
+        bool owner = layer.Remove(hand.Id, 0);
+
+        Assert.Multiple(() => {
+            Assert.That(byHandle, Is.False);
+            Assert.That(byCell, Is.EqualTo(DesignLabCubes.Result.HandCube));
+            Assert.That(overScript, Is.EqualTo(DesignLabCubes.Result.HandCube));
+            Assert.That(refusedSent, Is.Zero);
+            Assert.That(left, Is.EqualTo(new long?[] { hand.Id, handOverScript!.Id }));
+            Assert.That(scriptByHandle, Is.True);
+            Assert.That(scriptByCell, Is.EqualTo(DesignLabCubes.Result.Removed));
+            Assert.That(scriptSent, Is.EqualTo(2));
+            Assert.That(owner, Is.True);
+            Assert.That(layer.Count, Is.EqualTo(1));
+            Assert.That(DesignLabCubes.Message(DesignLabCubes.Result.HandCube), Is.Not.Empty);
+        });
+    }
+
     // The start floor cannot be removed or turned (it is not the layer's) and says so.
     [Test]
     public void StartFloor_RemoveAndRotate_AreRefused() {
