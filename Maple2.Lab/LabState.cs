@@ -33,10 +33,6 @@ internal sealed unsafe class LabState : IDisposable {
     public readonly int Period;
     // Time spent in host functions during this run; the end-of-run deadline check leaves it out.
     public long HostTicks;
-    // The part of HostTicks spent in host calls that did room work (MarkWork); only that counts against a tick.
-    public long HostWorkTicks;
-    // Set by MarkWork during the current host call.
-    public bool HostCallWork;
     // Handler calls: the hook and __charge check the deadline only after two hook periods (PastDeadline).
     public bool StallGate;
 
@@ -177,7 +173,6 @@ internal sealed unsafe class LabState : IDisposable {
         Limit = instructions;
         Deadline = deadline;
         HostTicks = 0;
-        HostWorkTicks = 0;
         ErrorLine = 0;
         refused = false;
     }
@@ -344,15 +339,10 @@ internal sealed unsafe class LabState : IDisposable {
                 }
                 long start = Stopwatch.GetTimestamp();
                 LabCallResult result;
-                state.HostCallWork = false;
                 try {
                     result = state.Owner.Invoke(id, L);
                 } finally {
-                    long spent = Stopwatch.GetTimestamp() - start;
-                    state.HostTicks += spent;
-                    if (state.HostCallWork) {
-                        state.HostWorkTicks += spent;
-                    }
+                    state.HostTicks += Stopwatch.GetTimestamp() - start;
                 }
                 // The hook looks only every Period instructions and a host call is one instruction: without this
                 // look a loop of heavy host calls ran a hundred of them between two looks.

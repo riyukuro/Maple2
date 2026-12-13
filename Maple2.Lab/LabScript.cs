@@ -173,16 +173,6 @@ public sealed class LabScript : IDisposable {
     }
 
     /// <summary>
-    /// Called by a host function that does room work: the time of the host call now running counts against
-    /// the handler tick (a used-up tick holds the next handler calls, TickFull). Other host calls do not.
-    /// </summary>
-    public void MarkWork() {
-        if (state != null) {
-            state.HostCallWork = true;
-        }
-    }
-
-    /// <summary>
     /// Calls the script's global function name with the given arguments (null, bool, int, long, float,
     /// double or string). A runtime error is reported and the script keeps running until
     /// HandlerErrorLimit errors.
@@ -241,12 +231,13 @@ public sealed class LabScript : IDisposable {
             state.BeginRun(budget.CallbackInstructions, start + remaining, stallGate: true);
             int status = state.Call(args.Length, 2);
             long end = Stopwatch.GetTimestamp();
-            // Room work (host calls that called MarkWork) always counts against the tick; other host calls (a log
-            // line) do not, a stall in them is not the script's work. The script's own time counts once the call
-            // ran two hook periods (LabState.PastDeadline): a shorter call that ran long was stalled (a GC pause,
-            // the thread preempted, first-call JIT), and a stall uses none of the tick.
+            // Host call time (room work, a refused call, a log line) always counts against the tick: the room
+            // thread spent it, so a tick it used up holds the next handler calls (TickFull) even when no call
+            // was the script's fault. The script's own time counts once the call ran two hook periods
+            // (LabState.PastDeadline): a shorter call that ran long was stalled (a GC pause, the thread
+            // preempted, first-call JIT), and that stall uses none of the tick.
             bool worked = state.Used >= 2L * state.Period;
-            tickUsed += (worked ? end - start - state.HostTicks : 0) + state.HostWorkTicks;
+            tickUsed += (worked ? end - start - state.HostTicks : 0) + state.HostTicks;
             // The hook only looks at the clock every HookPeriod instructions: a call that ran past its
             // deadline between two looks is a time stop too, once it ran two hook periods (as the hit rule
             // in CheckStopped). Host function time is left out here; it still counts against the tick.

@@ -806,7 +806,5 @@ public sealed class DesignLabRoom : IDisposable {
         }
         hostEvent += (int) units;
         hostSecond += (int) units;
-        // Room work: this host call's time counts against the handler tick.
-        script.MarkWork();
     }
 }

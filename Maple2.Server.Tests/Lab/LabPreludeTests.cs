@@ -46,10 +46,22 @@ public class LabPreludeTests {
         var seen = new List<string>();
         using var lab = new LabHarness(api: Api(Prelude, seen));
         lab.PlayOk("got = {} function on_event(ev, a) got[#got + 1] = ev .. a end");
-        Assert.That(lab.Script.CallEvent("timer", "t1").Status, Is.EqualTo(LabStatus.Ok));
-        Assert.That(lab.Script.CallEvent("npc_dead", 7).Status, Is.EqualTo(LabStatus.Ok));
+        lab.Script.BeginTick();
+        Assert.That(Event(lab, "timer", "t1").Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(Event(lab, "npc_dead", 7).Status, Is.EqualTo(LabStatus.Ok));
         Assert.That(seen, Is.EqualTo(new[] { "timer:t1", "npc_dead:7" }));
         Assert.That(lab.Script.Execute("assert(got[1] == 'timert1' and got[2] == 'npc_dead7')").Status, Is.EqualTo(LabStatus.Ok));
+    }
+
+    // A host call that stalled (a GC pause in the log) may fill the tick: the event then waits for the next tick,
+    // as in the room, and runs there.
+    private static LabResult Event(LabHarness lab, string ev, object? a) {
+        LabResult result = lab.Script.CallEvent(ev, a);
+        if (result.Status == LabStatus.TickFull) {
+            lab.Script.BeginTick();
+            result = lab.Script.CallEvent(ev, a);
+        }
+        return result;
     }
 
     [Test]

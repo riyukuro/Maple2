@@ -50,13 +50,11 @@ public class LabBudgetTests {
 
     [Test]
     public void SecondHandlerInAnUsedUpTickWaits() {
-        // No hook check inside these short calls: room work used up the tick, so the second call does not run, and
-        // the script keeps running with no hit; it runs in the next tick.
+        // No hook check inside these short calls: host call time used up the tick, so the second call does not
+        // run, and the script keeps running with no hit; it runs in the next tick.
         var budget = LabBudget.Default with { TickWallMs = 5, HookPeriod = 1_000_000, CooldownHits = 1 };
         var api = new LabApi();
-        LabScript? script = null;
         api.Register("busy", _ => {
-            script!.MarkWork();
             var watch = Stopwatch.StartNew();
             while (watch.ElapsedMilliseconds < 6) {
                 Thread.SpinWait(100);
@@ -64,7 +62,6 @@ public class LabBudgetTests {
             return null;
         });
         using var lab = new LabHarness(budget, api);
-        script = lab.Script;
         lab.PlayOk("n = 0 function slow() n = n + 1 busy() end");
         lab.Script.BeginTick();
         Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
@@ -79,28 +76,27 @@ public class LabBudgetTests {
     }
 
     [Test]
-    public void HostCallThatIsNotRoomWorkUsesNoTick() {
-        // The same slow host call without MarkWork (a log line that stalled), after a quick call that was room
-        // work: only the room work counts, so the second call of the tick still runs.
+    public void RefusedHostCallsUseTheTick() {
+        // Refused host calls (a script error caught by pcall) draw no units, but their time is the room thread's
+        // too: the tick they used up holds the next call (TickFull, no hit) until the next tick.
         var budget = LabBudget.Default with { TickWallMs = 5, HookPeriod = 1_000_000, CooldownHits = 1 };
         var api = new LabApi();
-        LabScript? script = null;
-        api.Register("work", _ => {
-            script!.MarkWork();
-            return null;
-        });
-        api.Register("busy", _ => {
+        api.Register("refuse", _ => {
             var watch = Stopwatch.StartNew();
-            while (watch.ElapsedMilliseconds < 6) {
+            while (watch.ElapsedMilliseconds < 2) {
                 Thread.SpinWait(100);
             }
-            return null;
+            throw new LabScriptException("refused");
         });
         using var lab = new LabHarness(budget, api);
-        script = lab.Script;
-        lab.PlayOk("n = 0 function slow() work() n = n + 1 busy() end");
+        lab.PlayOk("n = 0 function slow() n = n + 1 for i = 1, 3 do assert(not pcall(refuse)) end end");
         lab.Script.BeginTick();
         Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
+        LabResult result = lab.Script.CallHandler("slow");
+        Assert.That((result.Status, result.Stop, result.Message), Is.EqualTo((LabStatus.TickFull, LabStop.None, (string?) null)));
+        Assert.That(lab.Script.IsRunning, Is.True);
+        Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.False);
+        lab.Script.BeginTick();
         Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
         Assert.That(lab.Script.Execute("n").Status, Is.EqualTo(LabStatus.Ok));
         Assert.That(lab.Log, Is.EqualTo(new[] { "2" }));
@@ -108,16 +104,16 @@ public class LabBudgetTests {
 
     [Test]
     public void OwnTimeOfAnEarlierCallUsesTheTick() {
-        // A handler that worked 30 ms of a 100 ms tick leaves 70 ms: the next handler's 90 ms of work runs past it.
-        var budget = LabBudget.Default with { TickWallMs = 100, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
+        // A handler that worked 80 ms of a 200 ms tick leaves 120 ms: the next handler's 160 ms of work runs past it.
+        var budget = LabBudget.Default with { TickWallMs = 200, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
         var api = new LabApi();
         var clock = Stopwatch.StartNew();
         api.Register("now", _ => clock.Elapsed.TotalMilliseconds);
         LabHarness.Isolated(budget, lab => {
             lab.PlayOk("function spin(ms) local t0 = now() while now() - t0 < ms do for i = 1, 1000 do end end end");
             lab.Script.BeginTick();
-            Assert.That(lab.Script.CallHandler("spin", 30).Status, Is.EqualTo(LabStatus.Ok));
-            LabResult result = lab.Script.CallHandler("spin", 90);
+            Assert.That(lab.Script.CallHandler("spin", 80).Status, Is.EqualTo(LabStatus.Ok));
+            LabResult result = lab.Script.CallHandler("spin", 160);
             Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
         }, api: api);
     }

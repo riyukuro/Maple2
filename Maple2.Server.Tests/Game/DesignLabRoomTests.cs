@@ -942,16 +942,51 @@ public class DesignLabRoomTests : NpcCastFixture {
 
     [Test]
     public void FillLoop_EndsWithinTheTickTime() {
+        // The handler's refused fills run until the time check after a host call stops it (no hit). The least of
+        // three rooms: one preempted tick on a loaded machine is not the room's time, a slow refuse path makes all
+        // three slow.
         Lab();
         var watch = new Stopwatch();
-        Play($"fill({FullBox}) every(0.1, function() for i = 1, 1000000 do pcall(fill, {FullBox}) end end)");
-        long worst = 0;
-        for (int i = 0; i < 4; i++) {
+        long least = long.MaxValue;
+        for (int i = 0; i < 3; i++) {
+            Tick(1000);
+            Play($"fill({FullBox}) every(0.1, function() for i = 1, 1000000 do pcall(fill, {FullBox}) end end)");
             watch.Restart();
             Tick(100);
-            worst = Math.Max(worst, watch.ElapsedMilliseconds);
+            least = Math.Min(least, watch.ElapsedMilliseconds);
+            Assert.That(room.IsRunning, Is.False, "the handler was stopped");
         }
-        Assert.That(worst, Is.LessThan(20));
+        Assert.That(least, Is.LessThan(20));
+    }
+
+    // Twenty handlers of twenty refused fills each (a box past the cube cap, refused before any work): a refused
+    // call draws no units, but its time is the room's, so the later handlers of a tick wait for the next tick, and
+    // the room tick stays near the tick budget plus one call. With the time of refused calls left out, all twenty
+    // ran every tick whatever they cost. The tick budget is a quarter of the default here, so the refused calls of
+    // one tick pass it on any machine; each handler stays under two hook periods of work, so none is stopped.
+    [Test]
+    public void RefusedFills_WaitForTheNextTick() {
+        LabBudget budget = LabBudget.Default with { TickWallMs = 0.5 };
+        Lab(budget: budget);
+        Play("runs = 0 for h = 1, 20 do every(0.1, function() runs = runs + 1 for i = 1, 20 do pcall(fill, 50100032, 1, 1, 1, 10, 20, 21) end end) end");
+        True("not pcall(fill, 50100032, 1, 1, 1, 10, 20, 21)");
+        test.TakeSent();
+        Tick(100);
+        var watch = new Stopwatch();
+        var times = new List<double>();
+        const int ticks = 30;
+        for (int i = 0; i < ticks; i++) {
+            watch.Restart();
+            Tick(100);
+            times.Add(watch.Elapsed.TotalMilliseconds);
+        }
+        times.Sort();
+        double median = times[times.Count / 2];
+        TestContext.Out.WriteLine($"room tick median {median:0.00} ms, worst {times[^1]:0.00} ms");
+        Assert.That(Notices(), Is.Empty, "no stop, no error");
+        Assert.That(room.IsRunning, Is.True);
+        True($"runs >= {ticks + 1} and runs < {(ticks + 1) * 20}");
+        Assert.That(median, Is.LessThan(budget.TickWallMs + 2), "one tick plus one call");
     }
 
     [Test]
