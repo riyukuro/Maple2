@@ -34,12 +34,9 @@ public class FeatureOffInstanceMapDataTests {
         Assert.That(xBlocks, Does.Contain(lab.XBlock), "the entity and navmesh mappers take its xblock");
 
         var parser = ExportedXBlocks.Parser(Path.Combine(root!, "Resource/Exported.m2d"));
+        // Only the lab's xblock: Parallel() would parse every map of the pack (about 11 GB resident for one test).
         List<IMapEntity>? entities = null;
-        foreach ((string xblock, IEnumerable<IMapEntity> parsed) in parser.Parallel()) {
-            if (string.Equals(xblock, lab.XBlock, StringComparison.OrdinalIgnoreCase)) {
-                entities = parsed.ToList();
-            }
-        }
+        parser.ParseMap(lab.XBlock, parsed => entities = parsed.ToList());
         Assert.That(entities, Is.Not.Null, $"Exported.m2d has the xblock {lab.XBlock}");
 
         List<MapEntity> mapped = new MapEntityMapper(parser).ParseMap(lab.XBlock, entities!).ToList();

@@ -621,10 +621,10 @@ public class DesignLabRoomTests : NpcCastFixture {
 
     [Test]
     public void Request_ReadsTheText() {
-        IByteReader packet = Request("spawn(1, 2, 3)\n-- 스크립트");
+        IByteReader packet = Request("spawn(1, 2, 3)\n-- café ★");
         Assert.That(packet.ReadShort(), Is.EqualTo(UgdHandler.ScriptCommand));
         Assert.That(UgdHandler.TryReadText(packet, out string text), Is.True);
-        Assert.That(text, Is.EqualTo("spawn(1, 2, 3)\n-- 스크립트"));
+        Assert.That(text, Is.EqualTo("spawn(1, 2, 3)\n-- café ★"));
 
         var shortWriter = new ByteWriter();
         shortWriter.Write<ushort>(10);
