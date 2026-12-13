@@ -38,13 +38,10 @@ public class LoadUgcMapHandler : FieldPacketHandler {
                 plotCubes.Add(cube);
             }
         }
-        // A design lab room's cubes (plot 0): a player who enters sees what the script and the owner built.
-        if (session.Field.DesignLabCubes is { } labCubes) {
-            plotCubes.AddRange(labCubes.Snapshot());
-        }
 
         if (session.Field is not HomeFieldManager homeFieldManager) {
-            session.Send(LoadUgcMapPacket.Load(plotCubes.Count));
+            // A design lab room's cubes count too; LoadPlots sends them after the plots' cubes.
+            session.Send(LoadUgcMapPacket.Load(plotCubes.Count + (session.Field.DesignLabCubes?.Count ?? 0)));
 
             LoadPlots(session, plotCubes);
             return;
@@ -89,6 +86,9 @@ public class LoadUgcMapHandler : FieldPacketHandler {
             List<Plot> allPlots = session.Field.Plots.Values.ToList();
             session.Send(LoadCubesPacket.PlotOwners(allPlots.Where(x => x.State is PlotState.Taken).ToList()));
             session.Send(LoadCubesPacket.Load(plotCubes));
+            // A design lab room's cubes (plot 0): a player who enters sees what the script and the owner built. Their own
+            // LoadCubes (a load adds) under the layer's lock, so a cube removed while this player loads is not sent.
+            session.Field.DesignLabCubes?.SendTo(session.Send);
             session.Send(LoadCubesPacket.PlotState(allPlots));
             session.Send(LoadCubesPacket.PlotExpiry(allPlots.Where(x => x.State is not PlotState.Open).ToList()));
         }

@@ -347,10 +347,14 @@ public class RequestCubeHandler : FieldPacketHandler {
                 _ => UgcMapError.s_ugcmap_no_cube_to_remove,
             },
             DesignLabCubes.Result.OutOfBounds => UgcMapError.s_ugcmap_area_limit,
-            DesignLabCubes.Result.StartFloor => edit == CubePacket.Edit.Remove ? UgcMapError.s_ugcmap_cant_remove_default_cube : UgcMapError.s_ugcmap_cant_create_on_place,
+            DesignLabCubes.Result.StartFloor => edit switch {
+                CubePacket.Edit.Remove => UgcMapError.s_ugcmap_cant_remove_default_cube,
+                CubePacket.Edit.Rotate => UgcMapError.s_ugcmap_cant_rotate_default_cube,
+                _ => UgcMapError.s_ugcmap_cant_create_on_place,
+            },
             DesignLabCubes.Result.Cap => UgcMapError.s_ugcmap_building_count,
             DesignLabCubes.Result.NotCube => UgcMapError.s_ugcmap_null_cube_item_info,
-            DesignLabCubes.Result.Closed => UgcMapError.s_ugcmap_cant_be_created,
+            DesignLabCubes.Result.Closed or DesignLabCubes.Result.BadRotation => UgcMapError.s_ugcmap_cant_be_created,
             _ => null,
         };
         if (error is { } code) {

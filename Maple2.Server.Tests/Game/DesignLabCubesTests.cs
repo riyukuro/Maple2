@@ -241,26 +241,134 @@ public class DesignLabCubesTests {
         return reader.ReadInt();
     }
 
-    // 4000 cubes at most: a fill stops at the cap, a place past it is refused, a removed cube frees a place.
+    // 4000 cubes at most: a fill that would pass the cap places nothing, a place past it is refused, a removed cube
+    // frees a place.
     [Test]
     public void Cap_FourThousand() {
         DesignLabCubes layer = Layer();
 
-        // 74 x 74 x 1 = 5476 cells at z 1: the fill stops at 4000.
-        DesignLabCubes.Result fill = layer.Fill(Cube, -49, -48, 1, 24, 25, 1, 0, out int placed);
+        // 74 x 74 x 1 = 5476 cells at z 1: more than the cap, so nothing.
+        DesignLabCubes.Result over = layer.Fill(Cube, -49, -48, 1, 24, 25, 1, 0, out int overPlaced);
+        int overSent = sent.Count;
+        // 20 x 20 x 10 = 4000 exactly.
+        DesignLabCubes.Result fill = layer.Fill(Cube, 5, 5, 0, 24, 24, 9, 0, out int placed);
         DesignLabCubes.Result place = layer.Place(Cube, 0, 0, 5, 0, 0, out _);
         DesignLabCubes.Result more = layer.Fill(Cube, 0, 0, 5, 1, 1, 5, 0, out int morePlaced);
-        layer.RemoveAt(-49, -48, 1, 0);
+        layer.RemoveAt(5, 5, 0, 0);
         DesignLabCubes.Result afterRemove = layer.Place(Cube, 0, 0, 5, 0, 0, out _);
 
         Assert.Multiple(() => {
-            Assert.That(fill, Is.EqualTo(DesignLabCubes.Result.Cap));
+            Assert.That(over, Is.EqualTo(DesignLabCubes.Result.Cap));
+            Assert.That(overPlaced, Is.Zero);
+            Assert.That(overSent, Is.Zero);
+            Assert.That(fill, Is.EqualTo(DesignLabCubes.Result.Placed));
             Assert.That(placed, Is.EqualTo(DesignLabCubes.Cap));
             Assert.That(place, Is.EqualTo(DesignLabCubes.Result.Cap));
             Assert.That(more, Is.EqualTo(DesignLabCubes.Result.Cap));
             Assert.That(morePlaced, Is.Zero);
             Assert.That(afterRemove, Is.EqualTo(DesignLabCubes.Result.Placed));
             Assert.That(layer.Count, Is.EqualTo(DesignLabCubes.Cap));
+        });
+    }
+
+    // Near the cap a fill whose free cells would pass it places none of them; one that fits (taken cells and the start
+    // floor not counted) places them all.
+    [Test]
+    public void Fill_AtTheCap_AllOrNothing() {
+        DesignLabCubes layer = Layer();
+        layer.Fill(Cube, 5, 5, 0, 24, 24, 8, 0, out _); // 3600
+        layer.Fill(Cube, 5, 5, 9, 24, 23, 9, 0, out _); // 380: 3980 in the room
+        sent.Clear();
+
+        DesignLabCubes.Result over = layer.Fill(Cube, 1, 1, 1, 7, 3, 1, 0, out int overPlaced); // 21 free cells
+        int overSent = sent.Count;
+        DesignLabCubes.Result fits = layer.Fill(Cube, -4, -4, 0, 0, 3, 0, 0, out int fitPlaced); // 40 cells, 25 of them floor: 15
+        DesignLabCubes.Result taken = layer.Fill(Cube, 20, 23, 9, 24, 24, 9, 0, out int takenPlaced); // 10 cells, 5 taken: to 4000
+
+        Assert.Multiple(() => {
+            Assert.That(over, Is.EqualTo(DesignLabCubes.Result.Cap));
+            Assert.That(overPlaced, Is.Zero);
+            Assert.That(overSent, Is.Zero);
+            Assert.That(fits, Is.EqualTo(DesignLabCubes.Result.Placed));
+            Assert.That(fitPlaced, Is.EqualTo(15));
+            Assert.That(taken, Is.EqualTo(DesignLabCubes.Result.Placed));
+            Assert.That(takenPlaced, Is.EqualTo(5));
+            Assert.That(layer.Count, Is.EqualTo(DesignLabCubes.Cap));
+        });
+    }
+
+    // A rotation is 0, 90, 180 or 270: others are refused, a whole turn either way wraps.
+    [TestCase(45f, null)]
+    [TestCase(float.NaN, null)]
+    [TestCase(float.PositiveInfinity, null)]
+    [TestCase(90.5f, null)]
+    [TestCase(-90f, 270f)]
+    [TestCase(360f, 0f)]
+    [TestCase(-720f, 0f)]
+    [TestCase(450f, 90f)]
+    [TestCase(180f, 180f)]
+    public void Rotation_QuarterTurnsOnly(float rotation, float? stored) {
+        DesignLabCubes layer = Layer();
+
+        DesignLabCubes.Result place = layer.Place(Cube, 1, 1, 1, rotation, 0, out PlotCube? cube);
+        DesignLabCubes.Result fill = layer.Fill(Cube, 3, 3, 1, 4, 4, 1, rotation, out int placed);
+
+        Assert.Multiple(() => {
+            Assert.That(DesignLabCubes.CubeRotation(rotation), Is.EqualTo(stored));
+            if (stored is null) {
+                Assert.That(place, Is.EqualTo(DesignLabCubes.Result.BadRotation));
+                Assert.That(fill, Is.EqualTo(DesignLabCubes.Result.BadRotation));
+                Assert.That(placed, Is.Zero);
+                Assert.That(layer.Count, Is.Zero);
+                Assert.That(sent, Is.Empty);
+            } else {
+                Assert.That(place, Is.EqualTo(DesignLabCubes.Result.Placed));
+                Assert.That(cube!.Rotation, Is.EqualTo(stored));
+                Assert.That(fill, Is.EqualTo(DesignLabCubes.Result.Placed));
+                Assert.That(layer.Snapshot().Select(c => c.Rotation), Is.All.EqualTo(stored));
+            }
+        });
+    }
+
+    // Who placed a cube: Clear(scriptOnly) takes the script's cubes and leaves the hand-built ones; a replace takes the
+    // new cube's origin; Clear() takes all.
+    [Test]
+    public void Clear_ScriptOnly_KeepsHandBuiltCubes() {
+        DesignLabCubes layer = Layer();
+        layer.Place(Cube, 1, 1, 1, 0, 0, out PlotCube? hand);
+        layer.Fill(Cube, 3, 3, 1, 4, 4, 1, 0, out _, DesignLabCubes.Origin.Script);
+        layer.Place(Cube, 6, 6, 1, 0, 0, out _, origin: DesignLabCubes.Origin.Script);
+        layer.Place(OtherCube, 6, 6, 1, 0, 0, out PlotCube? handOverScript, replace: true);
+        layer.Place(OtherCube, 1, 1, 2, 0, 0, out _);
+        layer.Place(Cube, 1, 1, 2, 0, 0, out _, replace: true, origin: DesignLabCubes.Origin.Script);
+        sent.Clear();
+
+        int scriptCleared = layer.Clear(0, scriptOnly: true);
+        int scriptSent = sent.Count;
+        List<long?> left = [layer.HandleAt(1, 1, 1), layer.HandleAt(6, 6, 1)];
+        int again = layer.Clear(0, scriptOnly: true);
+        int all = layer.Clear(0);
+
+        Assert.Multiple(() => {
+            Assert.That(scriptCleared, Is.EqualTo(5), "the fill's 4 and the script's replace");
+            Assert.That(scriptSent, Is.EqualTo(5));
+            Assert.That(left, Is.EqualTo(new long?[] { hand!.Id, handOverScript!.Id }));
+            Assert.That(again, Is.Zero);
+            Assert.That(all, Is.EqualTo(2));
+            Assert.That(layer.Count, Is.Zero);
+        });
+    }
+
+    // The start floor cannot be removed or turned (it is not the layer's) and says so.
+    [Test]
+    public void StartFloor_RemoveAndRotate_AreRefused() {
+        DesignLabCubes layer = Layer();
+
+        Assert.Multiple(() => {
+            Assert.That(layer.RemoveAt(-2, -2, 0, 0), Is.EqualTo(DesignLabCubes.Result.StartFloor));
+            Assert.That(layer.Rotate(-2, -2, 0, true, 0, out _), Is.EqualTo(DesignLabCubes.Result.StartFloor));
+            Assert.That(layer.RemoveAt(-2, -2, 1, 0), Is.EqualTo(DesignLabCubes.Result.Empty), "above the floor is the layer's");
+            Assert.That(sent, Is.Empty);
         });
     }
 
@@ -273,7 +381,7 @@ public class DesignLabCubesTests {
         sent.Clear();
 
         long start = Stopwatch.GetTimestamp();
-        layer.Fill(Cube, -49, -48, 1, 24, 25, 23, 0, out int placed);
+        layer.Fill(Cube, 5, 5, 0, 24, 24, 9, 0, out int placed);
         double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         int fillPackets = sent.Count;
         int fillBytes = sent.Sum(packet => packet.Length);
@@ -393,13 +501,40 @@ public class DesignLabCubesTests {
         });
     }
 
-    private static void Build(GameSession session, byte command, Vector3B cell, int itemId = 0, bool clockwise = true) {
+    // The commands' refusals: a rotation that is not a quarter turn, the start floor, a fill past the cap (nothing placed).
+    [Test]
+    public void Commands_Refusals() {
+        TestGameSession test = InField(lab: true);
+        CommandRouter router = Router(test.Session);
+        DesignLabCubes layer = test.Session.Field!.DesignLabCubes!;
+        test.TakeSent();
+
+        router.Invoke($"designlab cube {Cube} 1 1 1 45");
+        List<string> rotation = Sent(test);
+        router.Invoke($"designlab fill {Cube} 1 1 1 2 2 2 45");
+        List<string> fillRotation = Sent(test);
+        router.Invoke("designlab uncube -2 -2 0");
+        List<string> floor = Sent(test);
+        router.Invoke($"designlab fill {Cube} -49 -48 1 24 25 1");
+        List<string> cap = Sent(test);
+
+        Assert.Multiple(() => {
+            Assert.That(DesignLabCubes.Message(DesignLabCubes.Result.BadRotation), Is.EqualTo("Rotation is 0, 90, 180 or 270."));
+            Assert.That(rotation, Is.EqualTo(new[] { Hex(NoticePacket.Message(DesignLabCubes.Message(DesignLabCubes.Result.BadRotation))) }));
+            Assert.That(fillRotation, Is.EqualTo(rotation));
+            Assert.That(floor, Is.EqualTo(new[] { Hex(NoticePacket.Message(DesignLabCubes.Message(DesignLabCubes.Result.StartFloor))) }));
+            Assert.That(cap, Is.EqualTo(new[] { Hex(NoticePacket.Message(DesignLabCubes.Message(DesignLabCubes.Result.Cap))) }));
+            Assert.That(layer.Count, Is.Zero);
+        });
+    }
+
+    private static void Build(GameSession session, byte command, Vector3B cell, int itemId = 0, bool clockwise = true, float rotation = 0) {
         new RequestCubeHandler { TableMetadata = null! }.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(command);
             writer.Write<Vector3B>(cell);
             if (command is 10 or 15) {
                 writer.WriteClass<HeldCube>(new PlotCube(Items[itemId]) { Type = PlotCube.CubeType.Default });
-                writer.WriteFloat(0);
+                writer.WriteFloat(rotation);
             } else if (command == 14) {
                 writer.WriteBool(clockwise);
             }
@@ -446,7 +581,8 @@ public class DesignLabCubesTests {
     }
 
     // The build tool's refusals in the client's own error texts: no held cube, another item than the one held, the
-    // start floor, out of the volume, and a lab that is not the builder's.
+    // start floor (a cube on it, its removal, its turn), out of the volume, a rotation that is not a quarter turn, and a
+    // lab that is not the builder's.
     [Test]
     public void BuildTool_Refusals() {
         TestGameSession test = InField(lab: true);
@@ -464,6 +600,12 @@ public class DesignLabCubesTests {
         List<string> startFloor = Sent(test);
         Build(session, 10, new Vector3B(30, 0, 1), Cube);
         List<string> outside = Sent(test);
+        Build(session, 10, new Vector3B(1, 1, 1), Cube, rotation: 45);
+        List<string> badRotation = Sent(test);
+        Build(session, 12, new Vector3B(-2, -2, 0));
+        List<string> removeFloor = Sent(test);
+        Build(session, 14, new Vector3B(-2, -2, 0));
+        List<string> rotateFloor = Sent(test);
         session.Field.SetDesignLabOwner(session.CharacterId + 1);
         Build(session, 10, new Vector3B(1, 1, 1), Cube);
         List<string> notOwner = Sent(test);
@@ -473,6 +615,9 @@ public class DesignLabCubesTests {
             Assert.That(otherHeld, Is.EqualTo(noHeld));
             Assert.That(startFloor, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_cant_create_on_place, by)) }));
             Assert.That(outside, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_area_limit, by)) }));
+            Assert.That(badRotation, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_cant_be_created, by)) }));
+            Assert.That(removeFloor, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_cant_remove_default_cube, by)) }));
+            Assert.That(rotateFloor, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Rotate, UgcMapError.s_ugcmap_cant_rotate_default_cube, by)) }));
             Assert.That(notOwner, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_dont_have_ownership, by)) }));
             Assert.That(layer.Count, Is.Zero);
         });
@@ -505,7 +650,8 @@ public class DesignLabCubesTests {
         });
     }
 
-    // A player who enters the room (its LoadUgcMap) gets the whole layer in its LoadCubes.
+    // A player who enters the room (its LoadUgcMap) gets the whole layer as a second LoadCubes (a load adds) after the
+    // field's plot cubes, and the count of both in LoadUgcMap.
     [Test]
     public void Entering_GetsTheLayer() {
         TestGameSession test = InField(lab: true);
@@ -516,11 +662,17 @@ public class DesignLabCubesTests {
 
         new LoadUgcMapHandler { GameStorage = test.Session.GameStorage }.Handle(test.Session,
             TestGameSession.Packet(writer => writer.WriteInt(GameSession.FIELD_KEY)));
-        byte[] load = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.LoadCubes && packet[2] == 0);
+        List<byte[]> all = test.TakeSent();
+        List<byte[]> loads = all.Where(packet => TestGameSession.Op(packet) == SendOp.LoadCubes && packet[2] == 0).ToList();
 
-        Assert.That(load, Is.EqualTo(LoadCubesPacket.Load(layer.Snapshot()).ToArray()));
-        Assert.That(LoadCubesCount(load), Is.EqualTo(10));
-        Assert.That(single, Is.Not.Null);
+        Assert.Multiple(() => {
+            Assert.That(loads, Has.Count.EqualTo(2));
+            Assert.That(LoadCubesCount(loads[0]), Is.Zero, "the field's plots have no cubes");
+            Assert.That(loads[1], Is.EqualTo(LoadCubesPacket.Load(layer.Snapshot()).ToArray()));
+            Assert.That(LoadCubesCount(loads[1]), Is.EqualTo(10));
+            Assert.That(all.Select(Convert.ToHexString), Does.Contain(Hex(LoadUgcMapPacket.Load(10))));
+            Assert.That(single, Is.Not.Null);
+        });
     }
 
     // The room closing (its field disposed) empties the layer and takes no cube after.

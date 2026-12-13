@@ -7,21 +7,30 @@ using Maple2.Server.Game.Packets;
 namespace Maple2.Server.Game.Manager.Field;
 
 // The cubes of a design lab room: housing cubes placed by the room's script or its owner's build tool, outside any
-// plot. A cube is an item id at a cell with a rotation and nothing else: no inventory row, no item given back, no
-// decoration score, exp or trophy. Every change goes to the players in the room (ResponseCube place/replace/remove/
+// plot. A cube is an item id at a cell with a rotation of 0, 90, 180 or 270 (other angles are refused; -90 and 360
+// wrap) and nothing else: no inventory row, no item given back, no decoration score, exp or trophy. Every change goes to the players in the room (ResponseCube place/replace/remove/
 // rotate, one LoadCubes for a fill), and a player who enters later gets the whole layer with the field's other cubes
-// (LoadUgcMapHandler). Cleared by Play (Clear) and when the room closes (Close).
+// (LoadUgcMapHandler, SendTo). Each cube remembers who put it: the owner's hand (the build tool, /designlab) or the
+// room's script. The script's reset and uncube_all take only the script's cubes (Clear(scriptOnly: true)); the
+// owner's stay until /designlab uncube (Clear) or the room closes (Close).
 //
 // Cells are cube units of the room (150 world units): x -49..24, y -48..25, z 0..23, the volume between the map's two
 // bounding boxes. The room's own floor (x, y -4..0 at z 0) is not a cell to build on. Npcs walk the room's ingested
 // navmesh and pass through these cubes until the navmesh is built from them.
 //
-// Script calls (fill/cube/uncube/uncube_at/uncube_all/cube_at): Place, Fill, Remove, RemoveAt, Clear and HandleAt. A
-// handle is the cube's id, a plain integer; a removed cube's handle finds nothing, and a cube placed again at the same
-// cell gets a new one. All calls are safe from any thread.
+// Script calls (fill/cube/uncube/uncube_at/uncube_all/cube_at): Place and Fill with Origin.Script, Remove, RemoveAt,
+// Clear(scriptOnly: true) and HandleAt. A handle is the cube's id, a plain integer; a removed cube's handle finds
+// nothing, and a cube placed again at the same cell gets a new one. A fill is all or nothing: when the free cells of
+// its box do not fit under the cap, no cube is put. All calls are safe from any thread.
 public sealed class DesignLabCubes {
     public const int Cap = 4000;
     public const int MinX = -49, MaxX = 24, MinY = -48, MaxY = 25, MinZ = 0, MaxZ = 23;
+
+    // Who put a cube: the owner's build tool or /designlab (Hand), or the room's script (Script).
+    public enum Origin {
+        Hand,
+        Script,
+    }
 
     public enum Result {
         Placed,
@@ -38,11 +47,14 @@ public sealed class DesignLabCubes {
         NotCube,
         // The room closed.
         Closed,
+        // A rotation that is not a quarter turn (45, NaN, infinity).
+        BadRotation,
     }
 
     private readonly object sync = new();
     private readonly Dictionary<Vector3B, PlotCube> cells = new();
     private readonly Dictionary<long, PlotCube> handles = new();
+    private readonly HashSet<long> scripted = new();
     private readonly Func<int, ItemMetadata?> items;
     private readonly Action<ByteWriter> broadcast;
     private bool closed;
@@ -65,6 +77,12 @@ public sealed class DesignLabCubes {
     // The 5x5 floor tiles the player starts on: they stay.
     public static bool IsStartFloor(int x, int y, int z) => z == 0 && x is >= -4 and <= 0 && y is >= -4 and <= 0;
 
+    // 0, 90, 180 or 270 after wrapping (-90 is 270, 360 is 0); null for any other value (45, NaN, infinity).
+    public static float? CubeRotation(float rotation) {
+        if (!float.IsFinite(rotation) || rotation % 90 != 0) return null;
+        return (rotation % 360 + 360) % 360;
+    }
+
     public static string Message(Result result) => result switch {
         Result.Taken => "That cell already holds a cube.",
         Result.Empty => "There is no cube in that cell.",
@@ -73,6 +91,7 @@ public sealed class DesignLabCubes {
         Result.Cap => $"A room holds at most {Cap} cubes.",
         Result.NotCube => "That item is not a cube for the lab.",
         Result.Closed => "The room has closed.",
+        Result.BadRotation => "Rotation is 0, 90, 180 or 270.",
         _ => string.Empty,
     };
 
@@ -89,7 +108,7 @@ public sealed class DesignLabCubes {
         return IsStartFloor(x, y, z) ? Result.StartFloor : Result.Placed;
     }
 
-    private PlotCube Make(ItemMetadata metadata, in Vector3B cell, float rotation) {
+    private PlotCube Make(ItemMetadata metadata, in Vector3B cell, float rotation, Origin origin) {
         var cube = new PlotCube(metadata, Items.FurnishingManager.NextCubeId()) {
             Type = PlotCube.CubeType.Default,
             Position = cell,
@@ -97,21 +116,26 @@ public sealed class DesignLabCubes {
         };
         cells[cell] = cube;
         handles[cube.Id] = cube;
+        if (origin == Origin.Script) {
+            scripted.Add(cube.Id);
+        }
         return cube;
     }
 
     private void Forget(PlotCube cube) {
         cells.Remove(cube.Position);
         handles.Remove(cube.Id);
+        scripted.Remove(cube.Id);
     }
 
     // One cube at a cell (script cube, build place/replace). by: the object id the packet names, the placing player's
     // for its own build tool (its place sound and guide), the room's for a script. replace: a taken cell gets the new
-    // cube; otherwise a taken cell is refused.
-    public Result Place(int itemId, int x, int y, int z, float rotation, int by, out PlotCube? cube, bool replace = false) {
+    // cube; otherwise a taken cell is refused. origin: who puts it (the new cube's, on a replace).
+    public Result Place(int itemId, int x, int y, int z, float rotation, int by, out PlotCube? cube, bool replace = false, Origin origin = Origin.Hand) {
         cube = null;
         Result check = Check(x, y, z);
         if (check != Result.Placed) return check;
+        if (CubeRotation(rotation) is not float turn) return Result.BadRotation;
         ItemMetadata? metadata = Cube(itemId);
         if (metadata == null) return Result.NotCube;
 
@@ -123,13 +147,13 @@ public sealed class DesignLabCubes {
             if (cells.TryGetValue(cell, out PlotCube? old)) {
                 if (!replace) return Result.Taken;
                 Forget(old);
-                cube = Make(metadata, cell, rotation);
+                cube = Make(metadata, cell, turn, origin);
                 packet = CubePacket.ReplaceCube(by, cube);
                 result = Result.Replaced;
             } else {
                 if (replace) return Result.Empty;
                 if (cells.Count >= Cap) return Result.Cap;
-                cube = Make(metadata, cell, rotation);
+                cube = Make(metadata, cell, turn, origin);
                 packet = CubePacket.PlaceCube(by, cube);
                 result = Result.Placed;
             }
@@ -138,44 +162,55 @@ public sealed class DesignLabCubes {
         return result;
     }
 
-    // A box of cubes between two corners (either order), skipping taken cells and the start floor, until the cap. Both
-    // corners must be in bounds. Sent as one LoadCubes, which adds cubes without clearing the field's others. placed:
-    // the cubes put; the result is Cap when the cap stopped the fill, Placed otherwise (also when every cell was taken).
-    public Result Fill(int itemId, int x1, int y1, int z1, int x2, int y2, int z2, float rotation, out int placed) {
+    // A box of cubes between two corners (either order), skipping taken cells and the start floor. Both corners must be
+    // in bounds. All or nothing: when the box's free cells do not fit under the cap, the result is Cap and no cube is put.
+    // Sent as one LoadCubes, which adds cubes without clearing the field's others. placed: the cubes put (0 when every
+    // cell was taken).
+    public Result Fill(int itemId, int x1, int y1, int z1, int x2, int y2, int z2, float rotation, out int placed, Origin origin = Origin.Hand) {
         placed = 0;
         if (!InBounds(x1, y1, z1) || !InBounds(x2, y2, z2)) return Result.OutOfBounds;
+        if (CubeRotation(rotation) is not float turn) return Result.BadRotation;
         ItemMetadata? metadata = Cube(itemId);
         if (metadata == null) return Result.NotCube;
 
-        List<PlotCube> added = [];
-        Result result = Result.Placed;
         lock (sync) {
             if (closed) return Result.Closed;
-            for (int z = Math.Min(z1, z2); z <= Math.Max(z1, z2) && result == Result.Placed; z++) {
-                for (int y = Math.Min(y1, y2); y <= Math.Max(y1, y2) && result == Result.Placed; y++) {
-                    for (int x = Math.Min(x1, x2); x <= Math.Max(x1, x2); x++) {
-                        var cell = new Vector3B(x, y, z);
-                        if (IsStartFloor(x, y, z) || cells.ContainsKey(cell)) continue;
-                        if (cells.Count >= Cap) {
-                            result = Result.Cap;
-                            break;
-                        }
-                        added.Add(Make(metadata, cell, rotation));
+            int room = Cap - cells.Count;
+            int free = 0;
+            foreach (Vector3B _ in FreeCells(x1, y1, z1, x2, y2, z2)) {
+                if (++free > room) return Result.Cap;
+            }
+            if (free == 0) return Result.Placed;
+
+            List<PlotCube> added = new(free);
+            foreach (Vector3B cell in FreeCells(x1, y1, z1, x2, y2, z2).ToList()) {
+                added.Add(Make(metadata, cell, turn, origin));
+            }
+            broadcast(LoadCubesPacket.Load(added));
+            placed = added.Count;
+        }
+        return Result.Placed;
+    }
+
+    // The empty cells of a box, without the start floor; under the lock.
+    private IEnumerable<Vector3B> FreeCells(int x1, int y1, int z1, int x2, int y2, int z2) {
+        for (int z = Math.Min(z1, z2); z <= Math.Max(z1, z2); z++) {
+            for (int y = Math.Min(y1, y2); y <= Math.Max(y1, y2); y++) {
+                for (int x = Math.Min(x1, x2); x <= Math.Max(x1, x2); x++) {
+                    var cell = new Vector3B(x, y, z);
+                    if (!IsStartFloor(x, y, z) && !cells.ContainsKey(cell)) {
+                        yield return cell;
                     }
                 }
             }
-            if (added.Count > 0) {
-                broadcast(LoadCubesPacket.Load(added));
-            }
         }
-        placed = added.Count;
-        return result;
     }
 
     // Turns a cube a quarter (the build tool's rotate).
     public Result Rotate(int x, int y, int z, bool clockwise, int by, out PlotCube? cube) {
         cube = null;
         if (!InBounds(x, y, z)) return Result.OutOfBounds;
+        if (IsStartFloor(x, y, z)) return Result.StartFloor;
         lock (sync) {
             if (closed) return Result.Closed;
             if (!cells.TryGetValue(new Vector3B(x, y, z), out cube)) return Result.Empty;
@@ -198,6 +233,7 @@ public sealed class DesignLabCubes {
     // uncube_at(x, y, z) and the build tool's remove.
     public Result RemoveAt(int x, int y, int z, int by) {
         if (!InBounds(x, y, z)) return Result.OutOfBounds;
+        if (IsStartFloor(x, y, z)) return Result.StartFloor;
         lock (sync) {
             if (!cells.TryGetValue(new Vector3B(x, y, z), out PlotCube? cube)) return Result.Empty;
             Forget(cube);
@@ -214,16 +250,16 @@ public sealed class DesignLabCubes {
         }
     }
 
-    // uncube_all() and Play: every cube goes, one remove each (the client has no remove of many). The count removed.
-    public int Clear(int by) {
+    // /designlab uncube: every cube goes; scriptOnly (uncube_all() and the script's reset): only the script's cubes, the
+    // owner's stay. One remove each (the client has no remove of many). The count removed.
+    public int Clear(int by, bool scriptOnly = false) {
         lock (sync) {
-            int count = cells.Count;
-            foreach (PlotCube cube in cells.Values) {
+            List<PlotCube> gone = scriptOnly ? cells.Values.Where(cube => scripted.Contains(cube.Id)).ToList() : cells.Values.ToList();
+            foreach (PlotCube cube in gone) {
+                Forget(cube);
                 broadcast(CubePacket.RemoveCube(by, cube.Position));
             }
-            cells.Clear();
-            handles.Clear();
-            return count;
+            return gone.Count;
         }
     }
 
@@ -233,10 +269,21 @@ public sealed class DesignLabCubes {
             closed = true;
             cells.Clear();
             handles.Clear();
+            scripted.Clear();
         }
     }
 
-    // The cubes for a player who enters (LoadCubes with the field's plot cubes), plot 0.
+    // A player who enters gets the layer as its own LoadCubes (plot 0, after the plots' one: a load adds), sent under the
+    // layer's lock so no change can fall between the cubes read and the cubes sent.
+    public void SendTo(Action<ByteWriter> send) {
+        lock (sync) {
+            if (cells.Count > 0) {
+                send(LoadCubesPacket.Load(cells.Values.ToList()));
+            }
+        }
+    }
+
+    // The cubes now, plot 0.
     public List<PlotCube> Snapshot() {
         lock (sync) {
             return cells.Values.ToList();

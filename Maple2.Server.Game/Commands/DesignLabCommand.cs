@@ -20,8 +20,8 @@ public class DesignLabCommand : GameCommand {
     public DesignLabCommand(GameSession session) : base(AdminPermissions.None, "designlab", "Open your design lab room.") {
         this.session = session;
         AddCommand(new LeaveCommand(session));
-        AddCommand(new CubeCommand(session, "cube", "Place a cube: item x y z [rotation]."));
-        AddCommand(new CubeCommand(session, "fill", "Fill a box with cubes: item x1 y1 z1 x2 y2 z2 [rotation]."));
+        AddCommand(new CubeCommand(session, "cube", "Place a cube: item x y z [rotation 0, 90, 180 or 270]."));
+        AddCommand(new CubeCommand(session, "fill", "Fill a box with cubes: item x1 y1 z1 x2 y2 z2 [rotation 0, 90, 180 or 270]."));
         AddCommand(new CubeCommand(session, "uncube", "Remove the cube at x y z, or every cube."));
         this.SetHandler<InvocationContext>(Handle);
     }
@@ -82,9 +82,8 @@ public class DesignLabCommand : GameCommand {
                     result = cubes.Fill(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers.Length == 8 ? numbers[7] : 0,
                         out int placed);
                     double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                    if (result is DesignLabCubes.Result.Placed or DesignLabCubes.Result.Cap) {
-                        string capped = result == DesignLabCubes.Result.Cap ? " (cap reached)" : string.Empty;
-                        session.Send(NoticePacket.Message($"{placed} cubes placed in {ms:0.0} ms{capped} ({cubes.Count} in the room)."));
+                    if (result == DesignLabCubes.Result.Placed) {
+                        session.Send(NoticePacket.Message($"{placed} cubes placed in {ms:0.0} ms ({cubes.Count} in the room)."));
                         return;
                     }
                     break;
