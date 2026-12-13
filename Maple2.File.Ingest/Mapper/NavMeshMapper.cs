@@ -273,6 +273,8 @@ public class NavMeshMapper {
                 edgeJumpUpMaxHeight = 2f,
             };
 
+            // Off: the jump link builder samples results.SolidHeightfiled, which BuildRecast does not keep (it is null here),
+            // so turning this on also needs BuildRecast to return the solid heightfield.
             // jumpLinkBuilder.Build(geomProvider, settings, [results], jumpLinkBuilderConfig);
 
             step = "mesh data";
