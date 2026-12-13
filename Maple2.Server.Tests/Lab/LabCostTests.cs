@@ -160,10 +160,13 @@ public class LabCostTests {
 
     [Test]
     public void HandlerPastItsDeadlineIsStopped() {
-        // No hook check runs during the call, so only the check after it can see the overrun.
-        var budget = LabBudget.Default with { HookPeriod = int.MaxValue, CallbackInstructions = long.MaxValue, TickWallMs = 0.2 };
+        // No hook check runs during the call (fewer instructions than a period), so only the check after it can see
+        // the overrun; string.rep charges over two periods first, so this is the script's own work, not a stall.
+        var budget = LabBudget.Default with {
+            HookPeriod = 100_000, CallbackInstructions = long.MaxValue, TickWallMs = 0.05, MemoryBytes = 16 * 1024 * 1024,
+        };
         LabHarness.Isolated(budget, lab => {
-            lab.PlayOk("function slow() for i = 1, 900000 do end end");
+            lab.PlayOk("function slow() local s = string.rep('x', 3300000) for i = 1, 90000 do end end");
             lab.Script.BeginTick();
             LabResult result = lab.Script.CallHandler("slow");
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);

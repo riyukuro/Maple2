@@ -33,6 +33,12 @@ internal sealed unsafe class LabState : IDisposable {
     public readonly int Period;
     // Time spent in host functions during this run; the end-of-run deadline check leaves it out.
     public long HostTicks;
+    // The part of HostTicks spent in host calls that did room work (MarkWork); only that counts against a tick.
+    public long HostWorkTicks;
+    // Set by MarkWork during the current host call.
+    public bool HostCallWork;
+    // Handler calls: the hook and __charge check the deadline only after two hook periods (PastDeadline).
+    public bool StallGate;
 
     public bool Tripped;
     public LabStop Stop;
@@ -165,11 +171,13 @@ internal sealed unsafe class LabState : IDisposable {
         }
     }
 
-    public void BeginRun(long instructions, long deadline) {
+    public void BeginRun(long instructions, long deadline, bool stallGate) {
+        StallGate = stallGate;
         Used = 0;
         Limit = instructions;
         Deadline = deadline;
         HostTicks = 0;
+        HostWorkTicks = 0;
         ErrorLine = 0;
         refused = false;
     }
@@ -280,7 +288,7 @@ internal sealed unsafe class LabState : IDisposable {
                 state.Used += state.Period;
                 if (state.Used > state.Limit) {
                     state.Trip(LabStop.Instructions);
-                } else if (Stopwatch.GetTimestamp() > state.Deadline) {
+                } else if (state.PastDeadline()) {
                     state.Trip(LabStop.WallTime);
                 } else {
                     return;
@@ -336,10 +344,15 @@ internal sealed unsafe class LabState : IDisposable {
                 }
                 long start = Stopwatch.GetTimestamp();
                 LabCallResult result;
+                state.HostCallWork = false;
                 try {
                     result = state.Owner.Invoke(id, L);
                 } finally {
-                    state.HostTicks += Stopwatch.GetTimestamp() - start;
+                    long spent = Stopwatch.GetTimestamp() - start;
+                    state.HostTicks += spent;
+                    if (state.HostCallWork) {
+                        state.HostWorkTicks += spent;
+                    }
                 }
                 // The hook looks only every Period instructions and a host call is one instruction: without this
                 // look a loop of heavy host calls ran a hundred of them between two looks.
@@ -370,7 +383,7 @@ internal sealed unsafe class LabState : IDisposable {
             Used = Used > long.MaxValue - units ? long.MaxValue : Used + units;
             if (Used > Limit) {
                 Trip(LabStop.Instructions);
-            } else if (Stopwatch.GetTimestamp() > Deadline) {
+            } else if (PastDeadline()) {
                 Trip(LabStop.WallTime);
             }
         }
@@ -381,9 +394,17 @@ internal sealed unsafe class LabState : IDisposable {
 
     private const long MaxCharge = 1L << 48;
 
-    // After a host function: the deadline, once the script has run two hook periods. Before that, time past the
-    // deadline is a stall (one slow host call, a GC pause), left to the end-of-run check as before (CheckStopped:
-    // such a stop is no hit). A stop raises at the script's next instruction, as from the hook.
+    /// <summary>
+    /// The run is past its deadline (the hook's and __charge's check). Time past the deadline before two hook
+    /// periods of work is a stall (a slow host call, a GC pause, the thread preempted), not the script's work: a
+    /// handler call (StallGate) is not stopped for it; a Play or console line is, without a hit (CheckStopped).
+    /// </summary>
+    public bool PastDeadline() => (!StallGate || Used >= 2L * Period) && Stopwatch.GetTimestamp() > Deadline;
+
+    // After a host function: the deadline, once the script has run two hook periods, in every run. Before that,
+    // time past the deadline is a stall (one slow host call, a GC pause): a handler call is not stopped for it, a
+    // Play or console line is stopped by the hook or the end-of-run check without a hit (CheckStopped). A stop
+    // raises at the script's next instruction, as from the hook.
     private void CheckAfterHost(IntPtr L) {
         if (Tripped || Used < 2L * Period || Stopwatch.GetTimestamp() <= Deadline) {
             return;

@@ -17,6 +17,11 @@ public enum LabStatus {
     NoHandler,
     /// <summary>No script is running.</summary>
     NotRunning,
+    /// <summary>
+    /// The tick's time is used up by host work (room work); nothing ran and the script keeps running. The caller
+    /// keeps the call for the next tick.
+    /// </summary>
+    TickFull,
 }
 
 public enum LabStop {
@@ -168,6 +173,16 @@ public sealed class LabScript : IDisposable {
     }
 
     /// <summary>
+    /// Called by a host function that does room work: the time of the host call now running counts against
+    /// the handler tick (a used-up tick holds the next handler calls, TickFull). Other host calls do not.
+    /// </summary>
+    public void MarkWork() {
+        if (state != null) {
+            state.HostCallWork = true;
+        }
+    }
+
+    /// <summary>
     /// Calls the script's global function name with the given arguments (null, bool, int, long, float,
     /// double or string). A runtime error is reported and the script keeps running until
     /// HandlerErrorLimit errors.
@@ -216,22 +231,33 @@ public sealed class LabScript : IDisposable {
 
             long remaining = tickBudget - tickUsed;
             if (remaining <= 0) {
+                // Only host work can use up the tick and return: the script's own time past what was left stops
+                // the call that ran it (below, and the hook), and a stall is not counted. So this is no stop and
+                // no hit.
                 lua_settop(L, 0);
-                return StopState(LabStop.WallTime, 0, true);
+                return new LabResult(LabStatus.TickFull);
             }
             long start = Stopwatch.GetTimestamp();
-            state.BeginRun(budget.CallbackInstructions, start + remaining);
+            state.BeginRun(budget.CallbackInstructions, start + remaining, stallGate: true);
             int status = state.Call(args.Length, 2);
             long end = Stopwatch.GetTimestamp();
-            tickUsed += end - start;
+            // Room work (host calls that called MarkWork) always counts against the tick; other host calls (a log
+            // line) do not, a stall in them is not the script's work. The script's own time counts once the call
+            // ran two hook periods (LabState.PastDeadline): a shorter call that ran long was stalled (a GC pause,
+            // the thread preempted, first-call JIT), and a stall uses none of the tick.
+            bool worked = state.Used >= 2L * state.Period;
+            tickUsed += (worked ? end - start - state.HostTicks : 0) + state.HostWorkTicks;
             // The hook only looks at the clock every HookPeriod instructions: a call that ran past its
-            // deadline between two looks is a time stop too. Host function time is left out here; it
-            // still counts against the tick.
-            if (!state.Tripped && end - start - state.HostTicks > remaining) {
+            // deadline between two looks is a time stop too, once it ran two hook periods (as the hit rule
+            // in CheckStopped). Host function time is left out here; it still counts against the tick.
+            bool ownTimeOver = end - start - state.HostTicks > remaining;
+            if (!state.Tripped && worked && ownTimeOver) {
                 state.Trip(LabStop.WallTime);
             }
 
-            LabResult? stopped = CheckStopped(status);
+            // A time stop is a limit hit only when the script's own time passed what was left of the tick; room
+            // work that ran the call past its deadline stops it without a hit.
+            LabResult? stopped = CheckStopped(status, wallTimeHit: worked && ownTimeOver);
             if (stopped != null) {
                 return stopped.Value;
             }
@@ -317,7 +343,7 @@ public sealed class LabScript : IDisposable {
         }
 
         long deadline = Stopwatch.GetTimestamp() + MsToTicks(budget.PlayWallMs);
-        s.BeginRun(budget.PlayInstructions, deadline);
+        s.BeginRun(budget.PlayInstructions, deadline, stallGate: false);
         status = s.Call(nargs, 1);
         if (!s.Tripped && Stopwatch.GetTimestamp() - s.HostTicks > deadline) {
             s.Trip(LabStop.WallTime);
@@ -335,7 +361,7 @@ public sealed class LabScript : IDisposable {
         return new LabResult(LabStatus.Ok);
     }
 
-    private LabResult? CheckStopped(int status) {
+    private LabResult? CheckStopped(int status, bool? wallTimeHit = null) {
         LabState s = state!;
         if (status == LUA_ERRMEM) {
             s.Trip(LabStop.Memory);
@@ -346,7 +372,7 @@ public sealed class LabScript : IDisposable {
         int line = s.StopLine > 0 ? s.StopLine : s.ErrorLine;
         // A time stop after less than two hook periods of script work is a host stall (a GC pause, a
         // slow host function or the thread being preempted): the script stops but records no hit.
-        bool hit = s.Stop != LabStop.WallTime || s.Used >= 2L * s.Period;
+        bool hit = s.Stop != LabStop.WallTime || (wallTimeHit ?? s.Used >= 2L * s.Period);
         return StopState(s.Stop, line, hit);
     }
 

@@ -54,7 +54,7 @@ public sealed class DesignLabRoom : IDisposable {
     public const int HostUnitsPerEvent = 10_000, HostUnitsPerSecond = 20_000;
     // Units per call: a full 4000-cube fill (2 a cell of its box) fits one event, two fit a second.
     public const int CubeUnits = 10, FillCellUnits = 2, ClearCubeUnits = 2, SpawnUnits = 200, PortalUnits = 50,
-        BoxUnits = 50, MoveUnits = 20;
+        BoxUnits = 50, MoveUnits = 20, ToggleUnits = 20, TimerUnits = 20;
     // The map's own floor (DesignLabCells.MapFloor): 5 x 5 cells no cube takes.
     private const int MapFloorCells = 25;
     private const string TimerPrefix = "lab.";
@@ -208,9 +208,18 @@ public sealed class DesignLabRoom : IDisposable {
             if (finished || !script.IsRunning) {
                 break;
             }
-            (string ev, object? a, object? b) = events.Dequeue();
+            (string ev, object? a, object? b) = events.Peek();
             hostEvent = 0;
-            Report(script.CallEvent(ev, a, b));
+            LabResult result = script.CallEvent(ev, a, b);
+            if (result.Status == LabStatus.TickFull) {
+                // The tick's time went on room work or a stall: the rest wait for the next tick.
+                break;
+            }
+            if (!finished) {
+                // finish clears the queue from inside the call.
+                events.TryDequeue(out _);
+            }
+            Report(result);
         }
     }
 
@@ -583,6 +592,7 @@ public sealed class DesignLabRoom : IDisposable {
             if (Arg(args, 1) is not bool on) {
                 throw new LabScriptException("portal_on: on must be true or false");
             }
+            Spend(ToggleUnits, "portal_on");
             portal.Portal.Visible = on;
             portal.Portal.Enabled = on;
             field.Broadcast(PortalPacket.Update(portal.Portal));
@@ -667,6 +677,9 @@ public sealed class DesignLabRoom : IDisposable {
             };
             if (!timers.ContainsKey(name) && TimerCount >= MaxTimers) {
                 throw new LabScriptException($"timer: at most {MaxTimers} timers");
+            }
+            if (show) {
+                Spend(TimerUnits, "timer");
             }
             timers[name] = new NamedTimer(clock() + duration, show);
             if (show) {
@@ -793,5 +806,7 @@ public sealed class DesignLabRoom : IDisposable {
         }
         hostEvent += (int) units;
         hostSecond += (int) units;
+        // Room work: this host call's time counts against the handler tick.
+        script.MarkWork();
     }
 }

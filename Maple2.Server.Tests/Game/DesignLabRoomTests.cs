@@ -880,11 +880,33 @@ public class DesignLabRoomTests : NpcCastFixture {
     [TestCase("box(1, 1, 1, 2, 2, 2)", DesignLabRoom.BoxUnits)]
     [TestCase("move(owner(), 1, 1, 1)", DesignLabRoom.MoveUnits)]
     [TestCase("spawn(21000029, 1, 1, 1)", DesignLabRoom.SpawnUnits)]
+    [TestCase("portal_on(portal(1, 1, 1, 'exit'), false)", DesignLabRoom.PortalUnits + DesignLabRoom.ToggleUnits)]
+    [TestCase("timer('t', 5, true)", DesignLabRoom.TimerUnits)]
+    [TestCase("timer('t', 5) timer('t', 5, true) timer('t', 6, true)", 2 * DesignLabRoom.TimerUnits)]
+    [TestCase("timer('t', 5) timer('t', 6)", 0)]
     public void RoomWork_EachCallIsCharged(string call, int units) {
         Lab();
         Play("cube(50100032, 1, 1, 1)");
         Assert.That(room.Execute(call).Status, Is.EqualTo(LabStatus.Ok));
         Assert.That(room.RunUnits, Is.EqualTo(units));
+    }
+
+    // A tick used up by room work (not the script's own time) keeps the rest of its events for the next tick: no
+    // stop, no error, nothing lost.
+    [Test]
+    public void TickUsedUp_KeepsTheEventsForTheNextTick() {
+        // A tick of one microsecond: the fill's room work uses it up, the script's few instructions do not.
+        Lab(budget: LabBudget.Default with { TickWallMs = 0.001 });
+        Play("ran = '' on('timer', function(name) ran = ran .. name if name == 'a' then fill(50100042, 1, 1, 1, 4, 4, 4) end end) timer('a', 1) timer('b', 1)");
+        test.TakeSent();
+        Tick(1000);
+        Assert.That(Notices(), Is.Empty, "no stop, no error");
+        True("ran == 'a'");
+        test.TakeSent();
+        Tick(1000);
+        Assert.That(Notices(), Is.Empty, "no stop, no error");
+        True("ran == 'ab'");
+        Assert.That(room.IsRunning, Is.True);
     }
 
     // The script's reset, its stop and uncube_all remove only the cubes scripts placed; the owner's own stay, and a
