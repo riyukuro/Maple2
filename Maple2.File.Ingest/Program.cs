@@ -325,7 +325,7 @@ UpdateDatabase(metadataContext, mapDataMapper);
 mapDataMapper.ReportStats();
 
 if (runNavmesh) {
-    _ = new NavMeshMapper(metadataContext, exportedReader);
+    _ = new NavMeshMapper(metadataContext, exportedReader, xBlockParser);
 }
 
 Console.WriteLine("Done!".ColorGreen());

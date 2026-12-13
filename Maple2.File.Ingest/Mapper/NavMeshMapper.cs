@@ -19,7 +19,6 @@ using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.IO.Nif;
-using Maple2.File.Parser.Flat;
 using Maple2.File.Parser.MapXBlock;
 using Maple2.Tools;
 using Maple2.Tools.DotRecast;
@@ -29,7 +28,6 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class NavMeshMapper {
     private readonly HashSet<string> xBlocks;
-    private readonly XBlockParser mapParser;
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
     private readonly List<string> fileLines = []; // used for debugging
@@ -97,37 +95,54 @@ public class NavMeshMapper {
         11,
     ];
 
-    public NavMeshMapper(MetadataContext db, M2dReader exportedReader) {
+    // xBlockParser: the parser the ingest's map passes already use (building another type index took 10-30 s).
+    public NavMeshMapper(MetadataContext db, M2dReader exportedReader, XBlockParser xBlockParser) {
         xBlocks = db.MapMetadata.Select(metadata => metadata.XBlock).ToHashSet();
-        mapParser = new XBlockParser(exportedReader, new FlatTypeIndex(exportedReader));
 
         Directory.CreateDirectory(Paths.NAVMESH_DIR);
         Directory.CreateDirectory(Paths.NAVMESH_HASH_DIR);
 
-        Map();
+        Map(exportedReader, xBlockParser);
     }
 
-    private void Map() {
-        // string xblock = "63000016_cs";
-        // string xblock = "02000001_tw_tria";
-        // string xblock = "82000012_survival";
-        // mapParser.ParseMap(xblock, (entities) => GenerateNavMesh(xblock, entities));
-        // return;
-
-        mapParser.Parse((xblock, entities) => {
-            if (!xBlocks.Contains(xblock)) {
-                return;
+    private void Map(M2dReader exportedReader, XBlockParser xBlockParser) {
+        // Check the stored navmeshes before parsing: on a repeat ingest nearly every map already has its
+        // navmesh, and parsing every xblock only to skip them took ~25-50 s. The hash checks run in parallel, the
+        // messages stay in map order. Only the maps without a valid navmesh are parsed, one by one.
+        List<string> pending = [];
+        foreach ((string xblock, bool current) in XBlockNames(exportedReader)
+                     .Where(xBlocks.Contains)
+                     .AsParallel().AsOrdered()
+                     .Select(xblock => (xblock, NavmeshHash.HasValidHash(xblock)))) {
+            if (current) {
+                Console.WriteLine($"Navmesh already exists for {xblock}");
+                continue;
             }
 
-            GenerateNavMesh(xblock, entities);
-        });
+            pending.Add(xblock);
+        }
+
+        if (pending.Count == 0) {
+            return;
+        }
+
+        foreach (string xblock in pending) {
+            xBlockParser.ParseMap(xblock, entities => GenerateNavMesh(xblock, entities));
+        }
+    }
+
+    // The xblock names the full parse visits: every "xblock/<name>.xblock" entry of the exported archive.
+    private static IEnumerable<string> XBlockNames(M2dReader reader) {
+        return reader.Files
+            .Where(file => file.Name.StartsWith("xblock/", StringComparison.OrdinalIgnoreCase)
+                           && file.Name.EndsWith(".xblock", StringComparison.OrdinalIgnoreCase))
+            .Select(file => Path.GetFileNameWithoutExtension(file.Name))
+            .Distinct()
+            .Order(StringComparer.Ordinal);
     }
 
     private void GenerateNavMesh(string xblock, IEnumerable<IMapEntity> entities) {
-        if (NavmeshHash.HasValidHash(xblock)) {
-            Console.WriteLine($"Navmesh already exists for {xblock}");
-            return;
-        }
+        fileLines.Clear(); // debug lines of one map only (they grew over every map of a full rebuild)
 
         Stopwatch stopwatch = Stopwatch.StartNew();
         Console.WriteLine($"Parsing {xblock}...");
