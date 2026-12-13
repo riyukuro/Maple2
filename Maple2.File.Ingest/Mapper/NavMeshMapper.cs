@@ -32,8 +32,8 @@ public class NavMeshMapper {
     private bool built; // GenerateNavMesh wrote a navmesh for the map being parsed
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
-    // Debug .obj dump (CreateObjFile). The strings cost about a gigabyte on the largest maps, so they are only collected on request.
     private const long BigMapCells = 20_000_000; // cells of the heightfield from which the build collects the solid heightfield at once
+    // Debug .obj dump (CreateObjFile). The strings cost about a gigabyte on the largest maps, so they are only collected on request.
     private static readonly bool DumpObj = false;
     private readonly List<string> fileLines = []; // used for debugging
     private readonly HashSet<uint> mapLlids = []; // the nifs the current map's build looked up (NavmeshInput)
