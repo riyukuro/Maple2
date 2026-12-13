@@ -22,6 +22,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.DebugGraphics;
+using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Widget;
@@ -125,6 +126,11 @@ public partial class FieldManager : IField {
 
     // The object id a script's cube packets name: the room's own actor (no player's place sound or guide).
     public int DesignLabActorId => FieldActor?.ObjectId ?? 0;
+
+    // The script host of a design lab room, made by the owner's first script (UgdHandler); null in every other field.
+    public DesignLabRoom? DesignLab { get; private set; }
+
+    public DesignLabRoom OpenDesignLab(Func<string, bool> banned) => DesignLab ??= new DesignLabRoom(this, DesignLabOwner, banned);
 
     // A room where nothing rewards (DesignLabRules.NoRewards): the gates of exp, drops, pickups, conditions, mastery,
     // pet captures, reward contents, nests and the death penalty ask this.
@@ -767,6 +773,7 @@ public partial class FieldManager : IField {
         PvpZone?.Update(FieldTick);
         Survival?.Update(FieldTick);
         HideAndSeek?.Update(FieldTick);
+        DesignLab?.Update();
         (Widgets.GetValueOrDefault("RainbowMonster") as RainbowMonsterWidget)?.Update(FieldTick);
     }
 
@@ -1046,6 +1053,10 @@ public partial class FieldManager : IField {
         if (!string.IsNullOrEmpty(fieldPortal.Password) && password != fieldPortal.Password) {
             session.Send(NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert));
             return false;
+        }
+        // A design lab script's portal: out of the lab or to a cell of the room (DesignLabRoom.UsePortal).
+        if (DesignLab?.UsePortal(session, fieldPortal) == true) {
+            return true;
         }
 
         // The client sends no move through a portal into a map whose requireQuest is not rewarded, and waits for no answer.
@@ -1494,6 +1505,8 @@ public partial class FieldManager : IField {
         // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
         cancel.Dispose();
+        // The lab's script state and all it made go with the room.
+        DesignLab?.Close();
         Navigation.Dispose();
 
         Disposed = true;

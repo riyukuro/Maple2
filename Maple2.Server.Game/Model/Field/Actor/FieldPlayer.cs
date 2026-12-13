@@ -741,6 +741,7 @@ public class FieldPlayer : Actor<Player> {
 
     protected override void OnDeath() {
         if (Session.Field is null) return;
+        Session.Field.DesignLab?.PlayerDied(this);
         Field.Broadcast(SetCraftModePacket.Stop(ObjectId));
 
         Session.HeldCube = null;

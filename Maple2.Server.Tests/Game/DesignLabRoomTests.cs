@@ -1,0 +1,776 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Text;
+using Maple2.Lab;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Field.DesignLab;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Util;
+
+namespace Maple2.Server.Tests.Game;
+
+// The design lab script host (API v1 of the design's script reference) on a lab room: each call with good and bad
+// arguments, the caps and bounds, the events, Play's reset, the owner-only request and the Slime Hall example.
+public class DesignLabRoomTests : NpcCastFixture {
+    private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
+    private const int Slime = 21000029, Boss = 22000321, Friendly = 11000001, Hidden = 21000002;
+
+    private DesignLabRoom room = null!;
+    private LabCubeStub cubes = null!;
+    private long now;
+
+    [TearDown]
+    public void CloseRoom() => room?.Close();
+
+    // A lab room the test player owns with the room set on the field; spawnable: the caster, Slime and Boss.
+    private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null) {
+        StartCaster(Rig);
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(Rig,
+            AiStateTests.Npc(CasterId), AiStateTests.Npc(Slime), AiStateTests.Npc(Boss),
+            WithBasic(AiStateTests.Npc(Friendly), basic => basic with { Friendly = 1 }),
+            WithBasic(AiStateTests.Npc(Hidden), basic => basic with { NotInPlayedClient = true })));
+        if (gameMaker) {
+            typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(Field,
+                new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
+        }
+        Field.SetDesignLabOwner(test.Session.CharacterId);
+        now = Field.FieldTick;
+        cubes = new LabCubeStub();
+        room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, cubes,
+            cooldowns: new LabCooldowns(LabBudget.Default));
+        typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, room);
+        test.Session.Player.Position = new Vector3(0, 0, 150);
+        test.TakeSent();
+        return room;
+    }
+
+    private static NpcMetadata WithBasic(NpcMetadata npc, Func<NpcMetadataBasic, NpcMetadataBasic> change) => npc with { Basic = change(npc.Basic) };
+
+    private void Play(string lua) {
+        LabResult result = room.Play(lua);
+        Assert.That(result.Status, Is.EqualTo(LabStatus.Ok), result.Message);
+    }
+
+    // Asserts a line holds; a failed assert fails the test with the script's message.
+    private void True(string line) {
+        LabResult result = room.Execute($"assert({line})");
+        Assert.That(result.Status, Is.EqualTo(LabStatus.Ok), $"{line}: {result.Message}");
+    }
+
+    private string Error(string line) {
+        LabResult result = room.Execute(line);
+        Assert.That(result.Status, Is.EqualTo(LabStatus.Error), $"{line} ran");
+        return result.Message!;
+    }
+
+    private void Tick(long ms) {
+        now += ms;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, now);
+        room.Update();
+    }
+
+    private int SentOf(SendOp op) => test.TakeSent().Count(packet => TestGameSession.Op(packet) == op);
+
+    // The text of the owner's chat lines (notices) sent since the last take.
+    // The owner's chat lines (plain notices) sent since the last take, one per line: op, command, flags, a localized
+    // flag, an int, then the text as a u16 length + UTF-16.
+    private string Notices() => string.Join("\n", test.TakeSent()
+        .Where(packet => TestGameSession.Op(packet) == SendOp.Notice && packet[5] == 0)
+        .Select(packet => Encoding.Unicode.GetString(packet, 12, BitConverter.ToUInt16(packet, 10) * 2)));
+
+    private void Kill(FieldNpc target) {
+        var property = (SkillMetadataProperty) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var skill = new SkillMetadata(1, 1, null, property, null!, null!);
+        SkillMetadataAttack attack = Attack("p0") with {
+            Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: true, Value: 1_000_000,
+                DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
+        };
+        target.ApplyDamage(test.Session.Player, new DamageRecord(skill, attack), attack);
+        target.Update(now + 1);
+    }
+
+    // The script's npcs in spawn order.
+    private List<FieldNpc> ScriptNpcs() => Field.Mobs.Values.Where(mob => mob != npc).OrderBy(mob => mob.ObjectId).ToList();
+
+    #region build
+    [Test]
+    public void Cube_PlacesInFreeCells() {
+        Lab();
+        Play("c = cube(50100032, 1, 1, 1, 90)");
+        True("type(c) == 'number' and cube_at(1, 1, 1) == c");
+        True("cube_at(2, 1, 1) == nil");
+        Assert.That(cubes.Count, Is.EqualTo(1));
+        Assert.That(Error("cube(50100032, 1, 1, 1)"), Does.Contain("is taken"));
+        Assert.That(Error("cube(50100032, 0, 0, 0)"), Does.Contain("is taken"), "the map's floor");
+        Assert.That(Error("cube(50100032, 25, 0, 1)"), Does.Contain("outside the room"));
+        Assert.That(Error("cube(50100032, 0, 0, 24)"), Does.Contain("outside the room"));
+        Assert.That(Error("cube(50100032, 2, 2, 1, 45)"), Does.Contain("rotation"));
+        Assert.That(Error("cube(0, 2, 2, 1)"), Does.Contain("cube item id"));
+        Assert.That(Error("cube('a', 2, 2, 1)"), Does.Contain("whole number"));
+        Assert.That(Error("cube(50100032, 2.5, 2, 1)"), Does.Contain("whole number"));
+        Assert.That(cubes.Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void Fill_SkipsTakenCellsAndTheMapFloor() {
+        Lab();
+        Play("cube(50100042, -5, 0, 0) n = fill(50100042, -5, -1, 0, -3, 0, 0)");
+        // 3 x 2 cells: (-5, 0) was taken, (-4..-3, -1..0) are the map's floor: only (-5, -1) is new.
+        True("n == 1");
+        Assert.That(cubes.Count, Is.EqualTo(2));
+        True("fill(50100042, 1, 1, 1, 2, 2, 2) == 8");
+        Assert.That(Error("fill(50100042, 1, 1, 1, 30, 2, 2)"), Does.Contain("outside the room"));
+        Assert.That(Error("fill(50100042, 1, 1, 1, 2, 2)"), Does.Contain("whole number"));
+        Assert.That(Error("fill(50100042, 3, 3, 3, 4, 4, 4, 10)"), Does.Contain("rotation"));
+        Assert.That(cubes.Count, Is.EqualTo(10));
+    }
+
+    [Test]
+    public void Uncube_RemovesAndDeadHandlesAreNil() {
+        Lab();
+        Play("a = cube(50100032, 1, 1, 1) b = cube(50100032, 2, 1, 1) cube(50100032, 3, 1, 1)");
+        True("uncube(a) == true and uncube(a) == nil and cube_at(1, 1, 1) == nil");
+        True("uncube_at(2, 1, 1) == true and uncube_at(2, 1, 1) == nil");
+        True("uncube(nil) == nil");
+        Assert.That(Error("uncube('x')"), Does.Contain("handle"));
+        Assert.That(Error("uncube_at(1, 1, 99)"), Does.Contain("outside the room"));
+        True("uncube_all() == 1 and uncube_all() == 0");
+        Assert.That(cubes.Count, Is.EqualTo(0));
+        Assert.That(Error("cube_at(1, 1)"), Does.Contain("whole number"));
+    }
+
+    [Test]
+    public void Cubes_CapAt4000() {
+        Lab();
+        // 40 x 10 x 10 cells.
+        Play("n = fill(50100032, -49, -48, 1, -10, -39, 10)");
+        True("n == 4000");
+        Assert.That(Error("cube(50100032, 5, 5, 5)"), Does.Contain("at most 4000"));
+        True("uncube_at(-49, -48, 1)");
+        True("type(cube(50100032, 5, 5, 5)) == 'number'");
+        // A fill that would pass the cap places nothing.
+        True("uncube_at(5, 5, 5) and uncube_at(-48, -48, 1)");
+        Assert.That(Error("fill(50100032, 1, 1, 1, 1, 1, 3)"), Does.Contain("pass the cap"));
+        Assert.That(cubes.Count, Is.EqualTo(3998));
+    }
+
+    [TestCase(-49, -48, 0, true)]
+    [TestCase(24, 25, 23, true)]
+    [TestCase(-50, 0, 1, false)]
+    [TestCase(25, 0, 1, false)]
+    [TestCase(0, -49, 1, false)]
+    [TestCase(0, 26, 1, false)]
+    [TestCase(1, 1, -1, false)]
+    [TestCase(1, 1, 24, false)]
+    public void Bounds_AreTheRoomsCells(int x, int y, int z, bool inside) {
+        Lab();
+        Play("");
+        LabResult result = room.Execute($"cube(50100032, {x}, {y}, {z})");
+        Assert.That(result.Ok, Is.EqualTo(inside), result.Message);
+        Assert.That(DesignLabCells.Inside(new LabCell(x, y, z)), Is.EqualTo(inside));
+    }
+
+    [Test]
+    public void Cells_AreWorldUnits() {
+        Assert.That(DesignLabCells.World(new LabCell(2, -3, 1)), Is.EqualTo(new Vector3(300, -450, 150)));
+        Assert.That(DesignLabCells.Of(new Vector3(310, -440, 150)), Is.EqualTo(new LabCell(2, -3, 1)));
+        Assert.That(DesignLabCells.Of(new Vector3(0, 0, 140)), Is.EqualTo(new LabCell(0, 0, 0)));
+        Assert.That(DesignLabCells.Of(new Vector3(0, 0, 175)), Is.EqualTo(new LabCell(0, 0, 1)), "a player stands a little above the cube");
+    }
+    #endregion
+
+    #region npcs
+    [Test]
+    public void Spawn_MakesAMonsterOfTheList() {
+        Lab();
+        Play($"n = spawn({Slime}, 2, 2, 1, 270)");
+        Assert.That(SentOf(SendOp.FieldAddNpc), Is.EqualTo(1));
+        FieldNpc slime = ScriptNpcs().Single();
+        Assert.That(slime.Value.Id, Is.EqualTo(Slime));
+        Assert.That(slime.Rotation.Z, Is.EqualTo(-90).Within(0.01), "270 degrees");
+        True("alive(n) == true");
+        True("select('#', hp(n)) == 2");
+        True($"hp(n) == {slime.Stats.Values[BasicAttribute.Health].Current} and select(2, hp(n)) == {slime.Stats.Values[BasicAttribute.Health].Total}");
+        // The test's npc table has no store behind it, so an unknown id fails inside the lookup; still an error, no spawn.
+        Error("spawn(99, 2, 2, 1)");
+        Assert.That(Error($"spawn({Friendly}, 2, 2, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({Hidden}, 2, 2, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({Slime}, 2, 2, 30)"), Does.Contain("outside the room"));
+        Assert.That(Error($"spawn({Slime}, 2, 2, 1, 'east')"), Does.Contain("number"));
+        Assert.That(ScriptNpcs(), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Despawn_KillsTheHandle() {
+        Lab();
+        Play($"n = spawn({Slime}, 2, 2, 1)");
+        True("despawn(n) == true and despawn(n) == nil");
+        True("alive(n) == false and hp(n) == nil and talk(n, 'hi') == nil");
+        True("alive(12345) == false and alive(nil) == false");
+        Assert.That(Error("despawn({})"), Does.Contain("handle"));
+        Field.Scheduler.InvokeAll();
+        Assert.That(ScriptNpcs(), Is.Empty);
+    }
+
+    [Test]
+    public void Npcs_ListsTheLiveOnes() {
+        Lab();
+        Play($"a = spawn({Slime}, 2, 2, 1) b = spawn({Slime}, 3, 2, 1) c = spawn({Slime}, 4, 2, 1) despawn(b)");
+        True("#npcs() == 2 and npcs()[1] == a and npcs()[2] == c");
+        Kill(ScriptNpcs().First());
+        True("#npcs() == 1 and npcs()[1] == c and alive(a) == false and hp(a) == nil");
+    }
+
+    [Test]
+    public void Spawn_CapsAt10ASecond() {
+        Lab();
+        Play($"for i = 1, 10 do spawn({Slime}, i, 2, 1) end");
+        Assert.That(Error($"spawn({Slime}, 1, 3, 1)"), Does.Contain("10 spawns a second"));
+        now += 999;
+        Assert.That(Error($"spawn({Slime}, 1, 3, 1)"), Does.Contain("10 spawns a second"));
+        now += 1;
+        True($"spawn({Slime}, 1, 3, 1)");
+    }
+
+    [Test]
+    public void Npcs_CapAt50Alive() {
+        Lab();
+        Play("");
+        for (int second = 0; second < 5; second++) {
+            True($"(function() for i = 1, 10 do spawn({Slime}, i, {second}, 1) end return true end)()");
+            now += 1000;
+        }
+        Assert.That(room.NpcCount, Is.EqualTo(50));
+        Assert.That(Error($"spawn({Slime}, 1, 9, 1)"), Does.Contain("at most 50 npcs"));
+        Kill(ScriptNpcs().First());
+        True($"spawn({Slime}, 1, 9, 1)");
+        Assert.That(room.NpcCount, Is.EqualTo(50));
+    }
+
+    [Test]
+    public void Talk_ShowsABalloon() {
+        Lab();
+        Play($"n = spawn({Slime}, 2, 2, 1)");
+        test.TakeSent();
+        True("talk(n, 'hello', 2) == true");
+        Assert.That(SentOf(SendOp.Cinematic), Is.EqualTo(1));
+        Assert.That(Error("talk(n, 'darn it')"), Does.Contain("banned word"));
+        Assert.That(Error("talk(n, 5)"), Does.Contain("must be a string"));
+        Assert.That(Error("talk(n, 'x', 0)"), Does.Contain("seconds"));
+        Assert.That(Error($"talk(n, '{new string('a', 301)}')"), Does.Contain("longer than"));
+    }
+    #endregion
+
+    #region portals and areas
+    [Test]
+    public void Portal_ExitAndMoveTargets() {
+        Lab();
+        Play("e = portal(1, 1, 1, 'exit') m = portal(2, 2, 1, {5, 6, 1})");
+        Assert.That(SentOf(SendOp.FieldPortal), Is.EqualTo(2));
+        FieldPortal[] made = Field.GetPortals().Where(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase).OrderBy(portal => portal.Value.Id).ToArray();
+        Assert.That(made, Has.Length.EqualTo(2));
+        Assert.That(made[0].Position, Is.EqualTo(new Vector3(150, 150, 150)));
+
+        // The move portal takes the player to its cell.
+        Assert.That(room.UsePortal(test.Session, made[1]), Is.True);
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(5, 6, 1)));
+        Assert.That(Error("portal(1, 1, 1, 'home')"), Does.Contain("target"));
+        Assert.That(Error("portal(1, 1, 1, {1, 1, 99})"), Does.Contain("outside the room"));
+        Assert.That(Error("portal(1, 1, 1, 'exit', -1)"), Does.Contain("seconds"));
+        True("portal(3, 3, 1, {x = 1, y = 2, z = 3})");
+    }
+
+    [Test]
+    public void Portal_OpensForItsSeconds() {
+        Lab();
+        Play("p = portal(1, 1, 1, 'exit', 2)");
+        Tick(1999);
+        Assert.That(room.PortalCount, Is.EqualTo(1));
+        Tick(1);
+        Assert.That(room.PortalCount, Is.EqualTo(0));
+        Assert.That(Field.GetPortals().Any(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase), Is.False);
+        True("portal_on(p, true) == nil");
+    }
+
+    [Test]
+    public void PortalOn_HidesAndShows() {
+        Lab();
+        Play("p = portal(1, 1, 1, 'exit')");
+        test.TakeSent();
+        FieldPortal made = Field.GetPortals().Single(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase);
+        True("portal_on(p, false) == true");
+        Assert.That(made.Enabled || made.Visible, Is.False);
+        Assert.That(SentOf(SendOp.FieldPortal), Is.EqualTo(1));
+        True("portal_on(p, true) == true");
+        Assert.That(made.Enabled && made.Visible, Is.True);
+        Assert.That(Error("portal_on(p, 1)"), Does.Contain("true or false"));
+    }
+
+    [Test]
+    public void Portals_CapAt20() {
+        Lab();
+        Play("for i = 1, 20 do portal(i, 1, 1, 'exit') end");
+        Assert.That(Error("portal(1, 2, 1, 'exit')"), Does.Contain("at most 20 portals"));
+    }
+
+    [Test]
+    public void Box_FiresEnterAndLeave() {
+        Lab();
+        Play("""
+            b = box(3, 1, 1, 1, 3, 2)
+            seen = {}
+            on('enter', function(box, p) seen[#seen + 1] = 'enter' .. (box == b and p == owner() and '' or '?') end)
+            on('leave', function(box, p) seen[#seen + 1] = 'leave' .. (box == b and p == owner() and '' or '?') end)
+            """);
+        Tick(100);
+        True("#seen == 0 and players_in(b) == 0");
+        test.Session.Player.Position = new Vector3(300, 300, 150);
+        Tick(100);
+        True("#seen == 1 and seen[1] == 'enter' and players_in(b) == 1");
+        Tick(100);
+        True("#seen == 1");
+        test.Session.Player.Position = new Vector3(600, 300, 150);
+        Tick(100);
+        True("#seen == 2 and seen[2] == 'leave' and players_in(b) == 0");
+        True("players_in(9999) == nil");
+        Assert.That(Error("box(1, 1, 1, 2, 2)"), Does.Contain("whole number"));
+        Assert.That(Error("box(1, 1, 1, 2, 2, 40)"), Does.Contain("outside the room"));
+    }
+
+    [Test]
+    public void Boxes_CapAt30() {
+        Lab();
+        Play("for i = 1, 30 do box(i - 30, 1, 1, i - 30, 1, 1) end");
+        Assert.That(Error("box(1, 1, 1, 1, 1, 1)"), Does.Contain("at most 30 boxes"));
+    }
+    #endregion
+
+    #region players
+    [Test]
+    public void Players_OwnerAndMove() {
+        Lab();
+        TestGameSession other = SecondPlayer();
+        Play("");
+        True("#players() == 2 and type(owner()) == 'number'");
+        True("players()[1] == owner() or players()[2] == owner()");
+        True("move(owner(), 4, -2, 1) == true");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(4, -2, 1)));
+        True("move(99999, 1, 1, 1) == nil and move(nil, 1, 1, 1) == nil");
+        Assert.That(Error("move(owner(), 1, 1, 50)"), Does.Contain("outside the room"));
+        Assert.That(DesignLabCells.Of(other.Session.Player.Position), Is.Not.EqualTo(new LabCell(4, -2, 1)));
+    }
+    #endregion
+
+    #region text
+    [Test]
+    public void Say_OneLineASecondFiltered() {
+        Lab();
+        Play("");
+        True("say('hello') == true");
+        Assert.That(Notices(), Does.Contain("hello"));
+        True("say('again') == false");
+        Assert.That(Notices(), Does.Contain("one line a second"));
+        now += 1000;
+        True("say('later') == true");
+        Assert.That(Error("say('darn')"), Does.Contain("banned word"));
+        Assert.That(Error("say(nil)"), Does.Contain("must be a string"));
+    }
+
+    [Test]
+    public void Banner_OneLineASecondFiltered() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        True("banner('Go!', 3) == true");
+        Assert.That(SentOf(SendOp.MassiveEvent), Is.EqualTo(1));
+        True("banner('Again') == false");
+        now += 1000;
+        True("banner('Later') == true");
+        Assert.That(Error("banner('darn')"), Does.Contain("banned word"));
+        Assert.That(Error("banner('x', 31)"), Does.Contain("seconds"));
+    }
+
+    [Test]
+    public void Caption_ShowsTitleAndText() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        True("caption('Hall', 'Clear it', 2) == true");
+        Assert.That(SentOf(SendOp.Cinematic), Is.EqualTo(1));
+        Assert.That(Error("caption('Hall')"), Does.Contain("must be a string"));
+        Assert.That(Error("caption('darn', 'x')"), Does.Contain("banned word"));
+    }
+
+    [Test]
+    public void Log_GoesToTheOwner() {
+        Lab();
+        Play("log('ready', 3)");
+        Assert.That(Notices(), Does.Contain("ready"));
+    }
+
+    [Test]
+    public void Errors_ComeBackAsChatLines() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        room.Execute("cube(1, 99, 0, 0)");
+        Assert.That(Notices(), Does.Contain("[lab] line 1: cube: cell (99, 0, 0) is outside the room"));
+        // A console line after the room closed starts a new state (a REPL with no state makes one).
+        room.Close();
+        Assert.That(room.Run("x = 1").Status, Is.EqualTo(LabStatus.Ok));
+    }
+    #endregion
+
+    #region time and events
+    [Test]
+    public void Timer_FiresAndShows() {
+        Lab();
+        Play("fired = {} on('timer', function(name) fired[#fired + 1] = name end) timer('t', 1.5, true) timer('quiet', 1)");
+        Assert.That(SentOf(SendOp.Trigger), Is.EqualTo(1), "only the shown one");
+        Assert.That(Field.Timers.ContainsKey("lab.t"), Is.True);
+        Tick(1000);
+        True("#fired == 1 and fired[1] == 'quiet'");
+        Tick(500);
+        True("#fired == 2 and fired[2] == 't'");
+        Assert.That(Field.Timers.ContainsKey("lab.t"), Is.False);
+        Assert.That(Error("timer('', 1)"), Does.Contain("name"));
+        Assert.That(Error("timer('x', 0)"), Does.Contain("seconds"));
+        Assert.That(Error("timer('x', 1, 'yes')"), Does.Contain("true or false"));
+    }
+
+    [Test]
+    public void AfterEveryAndCancel() {
+        Lab();
+        Play("a, e = 0, 0 after(0.5, function() a = a + 1 end) id = every(1, function() e = e + 1 end) gone = after(0.5, function() a = 100 end) cancel(gone)");
+        Tick(500);
+        True("a == 1 and e == 0");
+        Tick(500);
+        True("a == 1 and e == 1");
+        Tick(1000);
+        True("e == 2");
+        True("cancel(id) == true and cancel(id) == nil");
+        Tick(3000);
+        True("e == 2 and a == 1");
+        Assert.That(Error("after(0.05, function() end)"), Does.Contain("from 0.1"));
+        Assert.That(Error("after(1, 5)"), Does.Contain("a function is needed"));
+        Assert.That(Error("every('x', function() end)"), Does.Contain("number"));
+    }
+
+    [Test]
+    public void Timers_CapAt20Shared() {
+        Lab();
+        Play("for i = 1, 10 do timer('t' .. i, 60) end for i = 1, 10 do after(60, function() end) end");
+        Assert.That(room.TimerCount, Is.EqualTo(20));
+        Assert.That(Error("timer('x', 60)"), Does.Contain("at most 20 timers"));
+        Assert.That(Error("every(60, function() end)"), Does.Contain("at most 20 timers"));
+        // A named timer started again replaces itself.
+        True("timer('t1', 30)");
+    }
+
+    [Test]
+    public void Now_CountsFromPlay() {
+        Lab();
+        now += 5000;
+        Play("");
+        now += 2500;
+        True("now() == 2.5");
+    }
+
+    [Test]
+    public void On_KnowsTheEvents() {
+        Lab();
+        Play("");
+        Assert.That(Error("on('click', function() end)"), Does.Contain("unknown event click"));
+        Assert.That(Error("on('timer', 5)"), Does.Contain("a function is needed"));
+        True("on('timer', nil) == nil");
+    }
+
+    [Test]
+    public void PlayerDead_FiresWithTheHandle() {
+        Lab();
+        test.Session.Ride = new RideManager(test.Session);
+        Play("dead = nil on('player_dead', function(p) dead = p end)");
+        // The room hears of the death first; the rest of a player's death needs managers the test session leaves out.
+        try {
+            typeof(FieldPlayer).GetMethod("OnDeath", Any)!.Invoke(test.Session.Player, null);
+        } catch (TargetInvocationException e) when (e.InnerException is NullReferenceException) { }
+        Tick(100);
+        True("dead == owner()");
+    }
+
+    [Test]
+    public void Finish_ShowsTheResultAndStopsHandlers() {
+        Lab();
+        Play("hits = 0 on('timer', function() hits = hits + 1 end) timer('a', 1, true) timer('b', 2) after(1, function() hits = 50 end)");
+        test.TakeSent();
+        True("finish('clear', 'Done!') == nil");
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon), Is.EqualTo(1));
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.MassiveEvent), Is.EqualTo(1));
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.Trigger), Is.EqualTo(1), "the shown timer ends");
+        Tick(3000);
+        True("hits == 0");
+        Assert.That(room.Finished, Is.True);
+        Assert.That(Error("finish('fail')"), Does.Contain("already finished"));
+        Play("");
+        Assert.That(Error("finish('win')"), Does.Contain("\"clear\" or \"fail\""));
+        Assert.That(Error("finish('fail', 'darn')"), Does.Contain("banned word"));
+    }
+
+    // A kill of a script's npc runs npc_dead and gives nothing in a lab room: no exp, no drop, no quest progress. In a
+    // plain field (the mutant: the room without the GameMaker instance) the same kill counts.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Kill_RunsNpcDeadAndRewardsNothing(bool lab) {
+        Lab(gameMaker: lab);
+        QuestMetadata data = TestGameSession.QuestData(91000002);
+        Quest quest = test.StartQuest(data with {
+            Conditions = [new ConditionMetadata(ConditionType.npc, 5, new ConditionMetadata.Parameters(Integers: [Slime]), null)],
+        });
+        long expBefore = test.Session.Player.Value.Character.Exp;
+        Play($"n = spawn({Slime}, 2, 2, 1) dead = nil on('npc_dead', function(h) dead = h end)");
+        Kill(ScriptNpcs().Single());
+        Tick(100);
+        True("dead == n and alive(n) == false");
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(lab ? 0 : 1));
+        if (lab) {
+            Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(expBefore));
+            Assert.That(((System.Collections.ICollection) typeof(FieldManager).GetField("fieldItems", Any)!.GetValue(Field)!).Count, Is.Zero);
+        }
+    }
+
+    [Test]
+    public void ThreeHandlerErrors_StopTheScriptAndClearTheRoom() {
+        Lab();
+        Play($"spawn({Slime}, 2, 2, 1) on('timer', function() error('broken') end) timer('a', 1) timer('b', 2) timer('c', 3)");
+        test.TakeSent();
+        Tick(1000);
+        Tick(1000);
+        Assert.That(room.IsRunning, Is.True);
+        Assert.That(Notices(), Does.Contain("[lab] line 1: broken"));
+        Tick(1000);
+        Assert.That(room.IsRunning, Is.False);
+        Assert.That(Notices(), Does.Contain("script stopped after 3 handler errors"));
+        Assert.That(room.NpcCount, Is.Zero);
+        Field.Scheduler.InvokeAll();
+        Assert.That(ScriptNpcs(), Is.Empty);
+    }
+
+    [Test]
+    public void Play_StartsFromACleanRoom() {
+        Lab();
+        Play($"""
+            x = 1
+            spawn({Slime}, 2, 2, 1)
+            portal(1, 1, 1, 'exit')
+            cube(50100032, 3, 3, 3)
+            box(1, 1, 1, 2, 2, 2)
+            timer('t', 10, true)
+            after(5, function() end)
+            """);
+        Assert.That((room.NpcCount, room.PortalCount, room.BoxCount, room.TimerCount, cubes.Count), Is.EqualTo((1, 1, 1, 2, 1)));
+        Play("assert(x == nil)");
+        Assert.That((room.NpcCount, room.PortalCount, room.BoxCount, room.TimerCount, cubes.Count), Is.EqualTo((0, 0, 0, 0, 0)));
+        Field.Scheduler.InvokeAll();
+        Assert.That(ScriptNpcs(), Is.Empty);
+        Assert.That(Field.GetPortals().Any(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase), Is.False);
+        Assert.That(Field.Timers.Keys.Any(key => key.StartsWith("lab.")), Is.False);
+    }
+
+    [Test]
+    public void Close_FreesEverything() {
+        Lab();
+        Play($"spawn({Slime}, 2, 2, 1) portal(1, 1, 1, 'exit') cube(50100032, 3, 3, 3)");
+        room.Close();
+        Assert.That(room.IsRunning, Is.False);
+        Assert.That((room.NpcCount, room.PortalCount, cubes.Count), Is.EqualTo((0, 0, 0)));
+    }
+
+    [Test]
+    public void ConsoleLine_RunsInTheCurrentState() {
+        Lab();
+        Assert.That(room.Run("left = 3\nlog('ready')").Status, Is.EqualTo(LabStatus.Ok));
+        test.TakeSent();
+        Assert.That(room.Run("left - 1").Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(Notices(), Is.EqualTo("2"));
+        Assert.That(room.Run("x = 1\n").Status, Is.EqualTo(LabStatus.Ok), "a file");
+        True("left == nil");
+    }
+    #endregion
+
+    #region request
+    private static IByteReader Request(string text, short command = UgdHandler.ScriptCommand) {
+        var writer = new ByteWriter();
+        writer.Write<short>(command);
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        writer.Write<ushort>((ushort) bytes.Length);
+        writer.WriteBytes(bytes);
+        return new ByteReader(writer.Buffer[..writer.Length], 0);
+    }
+
+    [Test]
+    public void Request_ReadsTheText() {
+        IByteReader packet = Request("spawn(1, 2, 3)\n-- 스크립트");
+        Assert.That(packet.ReadShort(), Is.EqualTo(UgdHandler.ScriptCommand));
+        Assert.That(UgdHandler.TryReadText(packet, out string text), Is.True);
+        Assert.That(text, Is.EqualTo("spawn(1, 2, 3)\n-- 스크립트"));
+
+        var shortWriter = new ByteWriter();
+        shortWriter.Write<ushort>(10);
+        shortWriter.WriteBytes([1, 2, 3]);
+        Assert.That(UgdHandler.TryReadText(new ByteReader(shortWriter.Buffer[..shortWriter.Length], 0), out _), Is.False);
+    }
+
+    [Test]
+    public void Request_OwnerOnlyInTheLab() {
+        Lab();
+        typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, null);
+        TestGameSession other = SecondPlayer();
+        other.TakeSent();
+        UgdHandler.Run(other.Session, "x = 1\n", _ => false);
+        Assert.That(Field.DesignLab, Is.Null);
+        Assert.That(other.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.Notice), Is.EqualTo(1));
+
+        UgdHandler.Run(test.Session, $"spawn({Slime}, 2, 2, 1)\nx = 1", _ => false);
+        Assert.That(Field.DesignLab, Is.Not.Null);
+        Assert.That(Field.DesignLab!.NpcCount, Is.EqualTo(1));
+        Field.DesignLab.Close();
+    }
+
+    [Test]
+    public void Request_RefusedOutsideTheLab() {
+        Lab(gameMaker: false);
+        typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, null);
+        test.TakeSent();
+        UgdHandler.Run(test.Session, "x = 1\n", _ => false);
+        Assert.That(Field.DesignLab, Is.Null);
+        Assert.That(Notices(), Does.Contain(UgdHandler.Refused));
+    }
+    #endregion
+
+    #region slime hall
+    private const string SlimeHall = """
+        -- Slime Hall: a small example dungeon for the Design Lab (our format, not retail)
+        local BRICK, GRASS = 50100032, 50100042
+        local SLIME, BOSS  = 21000029, 22000321
+
+        -- the hall: a grass floor east of the start floor, brick walls 3 high
+        fill(GRASS, 1, -4, 0, 12, 0, 0)
+        fill(BRICK, 1, -5, 1, 12, -5, 3)
+        fill(BRICK, 1,  1, 1, 12,  1, 3)
+        fill(BRICK, 13, -4, 1, 13, 0, 3)          -- back wall
+
+        -- a gate wall at x = 6, removed once the slimes are dead
+        local gate = {}
+        for y = -4, 0 do
+          for z = 1, 3 do gate[#gate + 1] = cube(BRICK, 6, y, z) end
+        end
+
+        -- four slimes in front of the gate
+        local slimes, left = {}, 0
+        for i = 0, 3 do
+          slimes[spawn(SLIME, 4, -4 + i, 1, 270)] = true
+          left = left + 1
+        end
+
+        local boss
+        local entry = box(1, -4, 1, 2, 0, 3)      -- stepping into the hall starts the clock
+        local started = false
+
+        on("enter", function(b, p)
+          if b ~= entry or started then return end
+          started = true
+          banner("Clear the hall in 3 minutes!", 3)
+          timer("hall", 180, true)
+        end)
+
+        on("npc_dead", function(n)
+          if slimes[n] then
+            slimes[n] = nil
+            left = left - 1
+            if left == 0 then
+              for _, c in ipairs(gate) do uncube(c) end
+              say("The gate opens...")
+              boss = spawn(BOSS, 10, -2, 1, 270)
+              talk(boss, "Who dares enter my hall?", 3)
+            end
+          elseif n == boss then
+            portal(12, -2, 1, "exit")
+            finish("clear", "Slime Hall cleared!")
+          end
+        end)
+
+        on("timer", function(name)
+          if name == "hall" then finish("fail", "Time is up.") end
+        end)
+
+        on("player_dead", function(p)
+          say("Down! Revive and try again.")
+        end)
+
+        log("Slime Hall ready: " .. left .. " slimes, walk east to start.")
+        """;
+
+    // The design's example dungeon, cubes on the stub: the hall builds, walking in starts the clock, the four slimes
+    // open the gate and bring the boss, whose death opens the exit and shows the clear result.
+    [Test]
+    public void SlimeHall_Clear() {
+        Lab();
+        Play(SlimeHall);
+        Assert.That(Notices(), Does.Contain("Slime Hall ready: 4 slimes"));
+        // 12 x 5 grass + 2 x 12 x 3 side walls + 5 x 3 back wall + 5 x 3 gate.
+        Assert.That(cubes.Count, Is.EqualTo(60 + 72 + 15 + 15));
+        Assert.That(ScriptNpcs().Select(mob => mob.Value.Id), Is.EqualTo(Enumerable.Repeat(Slime, 4)));
+
+        test.Session.Player.Position = new Vector3(150, -300, 150);
+        Tick(100);
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.MassiveEvent), Is.EqualTo(1), "the banner");
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.Trigger), Is.EqualTo(1), "the shown timer");
+        Assert.That(Field.Timers.ContainsKey("lab.hall"), Is.True);
+
+        foreach (FieldNpc slime in ScriptNpcs()) {
+            Kill(slime);
+            now += 1000;
+        }
+        Tick(100);
+        Assert.That(cubes.Count, Is.EqualTo(60 + 72 + 15), "the gate is gone");
+        Assert.That(Notices(), Does.Contain("The gate opens"));
+        FieldNpc boss = Field.Mobs.Values.Single(mob => mob.Value.Id == Boss && !mob.IsDead);
+        Assert.That(room.NpcCount, Is.EqualTo(1));
+
+        test.TakeSent();
+        Kill(boss);
+        Tick(100);
+        sent = test.TakeSent();
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon), Is.EqualTo(1), "the clear result");
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.FieldPortal), Is.EqualTo(1), "the exit portal");
+        Assert.That(room.Finished, Is.True);
+        Assert.That(Field.Timers.ContainsKey("lab.hall"), Is.False);
+        Assert.That(test.Session.Player.Value.Character.Exp, Is.Zero);
+    }
+
+    [Test]
+    public void SlimeHall_TimeRunsOut() {
+        Lab();
+        Play(SlimeHall);
+        test.Session.Player.Position = new Vector3(150, -300, 150);
+        Tick(100);
+        test.TakeSent();
+        Tick(180_000);
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon), Is.EqualTo(1), "the fail result");
+        Assert.That(room.Finished, Is.True);
+    }
+    #endregion
+}

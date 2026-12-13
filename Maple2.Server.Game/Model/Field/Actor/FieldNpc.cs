@@ -1103,6 +1103,8 @@ public class FieldNpc : Actor<Npc> {
 
     protected override void OnDeath() {
         WorldBossDeathCallback?.Invoke(this);
+        // A design lab script's npc: its npc_dead handler (the room rewards nothing, NoRewards).
+        Field.DesignLab?.NpcDied(this);
         Owner?.Despawn(ObjectId, Value.Metadata.Dead.Time);
         RemoveSummons();
         SendControl = false;
