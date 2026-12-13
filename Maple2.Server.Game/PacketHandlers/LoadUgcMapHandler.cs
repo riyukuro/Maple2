@@ -5,10 +5,12 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -42,6 +44,11 @@ public class LoadUgcMapHandler : FieldPacketHandler {
         if (session.Field is not HomeFieldManager homeFieldManager) {
             // A design lab room's cubes count too; LoadPlots sends them after the plots' cubes.
             session.Send(LoadUgcMapPacket.Load(plotCubes.Count + (session.Field.DesignLabCubes?.Count ?? 0)));
+            if (session.Field.DesignLabCubes != null && session.Field.DesignLabOwner == session.CharacterId) {
+                // The owner's build tool: the lab map as a massive construction field for this channel and account.
+                // An update (not an add, which skips an id the client holds) so an entry on another channel replaces it.
+                session.Send(GameEventPacket.Reload(DesignLabRules.ConstructionEvent(GameServer.GetChannel(), session.AccountId)));
+            }
 
             LoadPlots(session, plotCubes);
             return;

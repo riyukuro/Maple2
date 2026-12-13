@@ -1,4 +1,5 @@
 ﻿using Maple2.Model.Enum;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
@@ -15,6 +16,14 @@ public static class DesignLabRules {
     // An empty lab closes this long after its owner left (the dispose loop checks once a minute); an entry before that
     // finds the same room.
     public static readonly TimeSpan CloseTime = TimeSpan.FromMinutes(5);
+    // The owner's build tool: off a plot the client asks for the build mode only on a field of a massive construction
+    // event for its channel and its account, so the owner's client gets one for the lab map (LoadUgcMapHandler). A fixed
+    // id: a later entry's update replaces it.
+    public const int ConstructionEventId = 2_062_900_000;
+
+    public static GameEvent ConstructionEvent(int channel, long accountId) => new(new GameEventMetadata(ConstructionEventId,
+        GameEventType.MassiveConstructionEvent, DateTime.UnixEpoch, new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        TimeSpan.Zero, TimeSpan.Zero, [], new MassiveConstructionEvent([MapId], channel, [accountId]), "", "", "", ""));
 
     public enum Refusal {
         None,

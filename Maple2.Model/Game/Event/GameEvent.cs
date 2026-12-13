@@ -371,11 +371,14 @@ public class GameEvent : IByteSerializable {
                 foreach (int mapId in massiveConstructionEvent.MapIds) {
                     writer.WriteInt(mapId);
                 }
-                writer.WriteInt(); // this is a certain state. 1 = active, 0 = inactive ?
-                writer.WriteInt(); // account ids enabled to build in the specified maps
-                /* foreach (int accountId in accountIds) {
+                // The channel the maps build on, then the accounts it is limited to (none: every account). The client
+                // keys the maps by (map, channel) and checks the account list before them.
+                writer.WriteInt(massiveConstructionEvent.Channel);
+                long[] accountIds = massiveConstructionEvent.AccountIds ?? [];
+                writer.WriteInt(accountIds.Length);
+                foreach (long accountId in accountIds) {
                     writer.WriteLong(accountId);
-                } */
+                }
                 break;
             case UGCMapContractSale ugcMapContractSale:
                 writer.WriteInt(Id);

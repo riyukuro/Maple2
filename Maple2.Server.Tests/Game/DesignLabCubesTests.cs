@@ -10,10 +10,12 @@ using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Game;
 using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -673,6 +675,62 @@ public class DesignLabCubesTests {
             Assert.That(all.Select(Convert.ToHexString), Does.Contain(Hex(LoadUgcMapPacket.Load(10))));
             Assert.That(single, Is.Not.Null);
         });
+    }
+
+    // The owner's client gets the lab map as a massive construction field for its channel and account, as an update
+    // (a later entry replaces it); a visitor gets none. A table event still writes channel 0 and no account.
+    [Test]
+    public void Entering_OwnRoom_SendsTheConstructionEvent() {
+        TestGameSession test = InField(lab: true);
+        GameSession session = test.Session;
+        List<byte[]> owner = Load(test).Where(packet => TestGameSession.Op(packet) == SendOp.GameEvent).ToList();
+        session.Field!.SetDesignLabOwner(session.CharacterId + 1);
+        List<byte[]> visitor = Load(test).Where(packet => TestGameSession.Op(packet) == SendOp.GameEvent).ToList();
+        string tableEvent = Convert.ToHexString(GameEventPacket.Add(new GameEvent(DesignLabRules.ConstructionEvent(0, 0).Metadata with {
+            Data = new MassiveConstructionEvent([2000001]),
+        })).ToArray());
+
+        Assert.Multiple(() => {
+            Assert.That(owner, Has.Count.EqualTo(1));
+            Assert.That(owner[0][2], Is.EqualTo(3), "an update");
+            Assert.That(Convert.ToHexString(owner[0]), Does.EndWith(Convert.ToHexString(BitConverter.GetBytes(DesignLabRules.ConstructionEventId))
+                + "01000000" + Convert.ToHexString(BitConverter.GetBytes(DesignLabRules.MapId))
+                + Convert.ToHexString(BitConverter.GetBytes((int) GameServer.GetChannel()))
+                + "01000000" + Convert.ToHexString(BitConverter.GetBytes(session.AccountId))));
+            Assert.That(visitor, Is.Empty);
+            Assert.That(tableEvent, Does.EndWith("01000000" + Convert.ToHexString(BitConverter.GetBytes(2000001)) + "00000000" + "00000000"));
+        });
+    }
+
+    // The owner's build tool starts in its room (the guide, the mode, the cube held); a visitor's does not.
+    [Test]
+    public void BuildMode_StartsInTheOwnersRoomOnly() {
+        TestGameSession test = InField(lab: true);
+        GameSession session = test.Session;
+        string start = "01" + "01" + Convert.ToHexString(BitConverter.GetBytes(Cube)) + "0000000000000000" + "0000000000000000" + "00";
+        var handler = new SetCraftModeHandler();
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteBytes(Convert.FromHexString(start))));
+        List<SendOp> ownerSent = test.TakeSent().Select(TestGameSession.Op).ToList();
+        int? held = session.HeldCube?.ItemId;
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteBytes(Convert.FromHexString("0000"))));
+        test.TakeSent();
+
+        session.Field!.SetDesignLabOwner(session.CharacterId + 1);
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteBytes(Convert.FromHexString(start))));
+
+        Assert.Multiple(() => {
+            Assert.That(ownerSent, Is.EqualTo(new[] { SendOp.GuideObject, SendOp.SetCraftMode }));
+            Assert.That(held, Is.EqualTo(Cube));
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(session.HeldCube, Is.Null);
+            Assert.That(session.GuideObject, Is.Null);
+        });
+    }
+
+    private static List<byte[]> Load(TestGameSession test) {
+        new LoadUgcMapHandler { GameStorage = test.Session.GameStorage }.Handle(test.Session,
+            TestGameSession.Packet(writer => writer.WriteInt(GameSession.FIELD_KEY)));
+        return test.TakeSent();
     }
 
     // The room closing (its field disposed) empties the layer and takes no cube after.

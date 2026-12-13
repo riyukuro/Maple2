@@ -254,11 +254,13 @@ public record ConstructShowItem(
     int[] ItemIds) : GameEventData;
 
 /// <summary>
-/// Enables building on the specified maps.
-/// TODO: Still need to add player account ID to the list of participants. Check packet.
+/// Enables building on the specified maps, on a channel (0 for the table's events) and, with account ids, only for
+/// those accounts.
 /// </summary>
 public record MassiveConstructionEvent(
-    int[] MapIds) : GameEventData;
+    int[] MapIds,
+    int Channel = 0,
+    long[]? AccountIds = null) : GameEventData;
 
 /// <summary>
 /// Discount amount for buying new UGC plots.

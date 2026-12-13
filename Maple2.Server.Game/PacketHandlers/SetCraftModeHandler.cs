@@ -54,8 +54,11 @@ public class SetCraftModeHandler : FieldPacketHandler {
         }
         // The client asks for the build mode only where it may build (MyPC::FUN_14152feb0): not while dead, and on
         // the cells of a plot of its own, of the home it owns or of a home whose owner lets it build
-        // (CubeMapInformationService::FUN_1410cd440). Anywhere else nothing is held and nothing is shown.
-        if (session.Player.IsDead || session.Housing.GetBuildFieldPlot(out _) == null) {
+        // (CubeMapInformationService::FUN_1410cd440), or on a massive construction field: the owner's design lab room
+        // (DesignLabRules.ConstructionEvent), where the tool builds on the room's cube layer. Anywhere else nothing is
+        // held and nothing is shown.
+        bool ownLab = session.Field.DesignLabCubes != null && session.Field.DesignLabOwner == session.CharacterId;
+        if (session.Player.IsDead || (!ownLab && session.Housing.GetBuildFieldPlot(out _) == null)) {
             return;
         }
 
