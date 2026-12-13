@@ -442,6 +442,11 @@ public static class QuestRules {
                && progressMaps is { Length: > 0 } && progressMaps[0] != 0 && progressMaps[0] != mapId;
     }
 
+    // A quest's hidden field can be entered only when the data has the field and the played client has it too: a field
+    // with no map row cannot be loaded (`Loading invalid Map`), and one the played client lacks is closed on every
+    // way in. Either move would end in the client's field error box, so the re-entry button does nothing instead.
+    public static bool HiddenMapEnterable(bool inMetadata, bool notInPlayedClient) => inMetadata && !notInPlayedClient;
+
     // What a user_find condition (type 286) tests about the player that was found. The client fills the same
     // values in CQuest::CheckUserFind (questmanager_1.cpp:169): job group, level, gender of both players,
     // title, ride and the ids of the shown equipment.

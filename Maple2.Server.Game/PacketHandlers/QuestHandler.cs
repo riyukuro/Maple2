@@ -408,7 +408,7 @@ public class QuestHandler : FieldPacketHandler {
 
     // CQuestManager::SendQuestMode19 (questmanager_2.cpp:1459): the quest id. The quest window's re-entry
     // button sends it; the client reads no Quest answer, it waits for the field move.
-    private static void HandleReEnterHiddenMap(GameSession session, IByteReader packet) {
+    private void HandleReEnterHiddenMap(GameSession session, IByteReader packet) {
         int questId = packet.ReadInt();
 
         if (session.Field is null || !session.Quest.TryGetQuest(questId, out Quest? quest)) {
@@ -420,9 +420,19 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
+        // A hidden map the data lacks (KR 50001763 and 50001797) or the played client lacks (50001751) cannot be entered:
+        // the move would end in the client's field error box. The client reads no answer to this button, so nothing is
+        // sent; the refusal is logged once, as the quest dispatch's is.
+        int mapId = basic.ProgressMaps![0];
+        bool inMetadata = session.MapMetadata.TryGet(mapId, out MapMetadata? map);
+        if (!QuestRules.HiddenMapEnterable(inMetadata, map?.Property.NotInPlayedClient ?? false)) {
+            Logger.Warning("Quest {QuestId}: the hidden map {MapId} cannot be entered, the re-entry is refused", questId, mapId);
+            return;
+        }
+
         // The hidden map can be a guide field (KR 10003467: 52100404), whose contents guide portal leads back to where
         // the move came from: the same move as the quest's own dispatch.
-        session.SendDispatchMove(basic.ProgressMaps![0]);
+        session.SendDispatchMove(mapId);
     }
 
     // QuestUserFindAction::vfunc_2 (actionkeyobject.cpp:3035): the quest id, then the character id of the

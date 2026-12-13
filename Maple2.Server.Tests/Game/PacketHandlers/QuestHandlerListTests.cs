@@ -160,6 +160,31 @@ public class QuestHandlerListTests {
         Assert.That(test.World.Moves, Is.Empty);
     }
 
+    // KR 50001763 (hidden map 52020004, no map row), 50001797 (52020008, none) and 50001751 (52020001, a row the played
+    // client does not have): the button's move could only end in the client's field error box, so nothing moves, nothing
+    // is sent, and the quest is left as it is.
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public void ReEnterHiddenMap_IntoAMapTheDataOrTheClientLacks_DoesNothing(bool inMetadata, bool notInPlayedClient) {
+        GameSession session = Login();
+        test.EnterMap(TestGameSession.Map(2000001));
+        if (inMetadata) {
+            test.AddMap(TestGameSession.Map(52020001, notInPlayedClient: notInPlayedClient));
+        }
+        Quest quest = Hold(Hidden, basic => basic with { UseReEntryHiddenMap = true, ProgressMaps = [52020001] });
+        test.TakeSent();
+
+        Send(session, 19, Hidden);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Field!.MapId, Is.EqualTo(2000001));
+            Assert.That(session.Player.Value.Character.Dispatch, Is.Null);
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+        });
+    }
+
     // KR 10003467 (useReEntryHiddenMap, progress map 52100404, a guide field): the re-entry button moves as the quest's
     // own dispatch does, so the guide field's contents guide portal leads back to the field and spot the player left,
     // not to the default return field (52100404 names itself as its return field).

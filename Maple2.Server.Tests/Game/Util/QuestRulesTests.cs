@@ -71,6 +71,14 @@ public class QuestRulesTests {
         Assert.That(QuestRules.CanReEnterHiddenMap(state, flag, [firstMap, 2000009], mapId, isDead), Is.EqualTo(expected));
     }
 
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(true, true, false)]
+    [TestCase(false, true, false)]
+    public void HiddenMapEnterable(bool inMetadata, bool notInPlayedClient, bool expected) {
+        Assert.That(QuestRules.HiddenMapEnterable(inMetadata, notInPlayedClient), Is.EqualTo(expected));
+    }
+
     [Test]
     public void CanReEnterHiddenMap_NoProgressMaps() {
         Assert.That(QuestRules.CanReEnterHiddenMap(QuestState.Started, true, null, 2000001, false), Is.False);
