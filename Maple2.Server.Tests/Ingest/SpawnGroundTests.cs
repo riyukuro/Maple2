@@ -10,7 +10,6 @@ using Maple2.File.Flat.standardmodellibrary;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.IO;
 using Maple2.File.IO.Nif;
-using Maple2.File.Parser.Flat;
 using Maple2.File.Parser.MapXBlock;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -52,8 +51,7 @@ public class SpawnGroundTests {
             NifParserHelper.ParseNif(modelReaders);
         }
 
-        using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
-        var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
+        var parser = ExportedXBlocks.Parser(Path.Combine(root, "Resource/Exported.m2d"));
         parser.ParseMap(TRIA, map => entities = map.ToArray());
         Assert.That(entities, Is.Not.Null.And.Not.Empty);
         ground = new SpawnGround(entities!);
@@ -128,9 +126,8 @@ public class SpawnGroundTests {
     [Test]
     public void SpawnStandsOnDisabledCollisionGrating() {
         string root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER")!;
-        using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
         IMapEntity[]? map = null;
-        new XBlockParser(exported, new FlatTypeIndex(exported)).ParseMap("02000348_bf", parsed => map = parsed.ToArray());
+        ExportedXBlocks.Parser(Path.Combine(root, "Resource/Exported.m2d")).ParseMap("02000348_bf", parsed => map = parsed.ToArray());
         Assert.That(map, Is.Not.Null.And.Not.Empty);
         var lavaGround = new SpawnGround(map!);
 

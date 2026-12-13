@@ -7,8 +7,6 @@ using Maple2.File.Flat.maplestory2library;
 using Maple2.File.Flat.physxmodellibrary;
 using Maple2.File.Flat.standardmodellibrary;
 using Maple2.File.Ingest.Mapper;
-using Maple2.File.IO;
-using Maple2.File.Parser.Flat;
 using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
@@ -35,8 +33,7 @@ public class FeatureOffInstanceMapDataTests {
         HashSet<string> xBlocks = maps.Values.Select(map => map.XBlock).ToHashSet();
         Assert.That(xBlocks, Does.Contain(lab.XBlock), "the entity and navmesh mappers take its xblock");
 
-        using var exported = new M2dReader(Path.Combine(root!, "Resource/Exported.m2d"));
-        var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
+        var parser = ExportedXBlocks.Parser(Path.Combine(root!, "Resource/Exported.m2d"));
         List<IMapEntity>? entities = null;
         foreach ((string xblock, IEnumerable<IMapEntity> parsed) in parser.Parallel()) {
             if (string.Equals(xblock, lab.XBlock, StringComparison.OrdinalIgnoreCase)) {

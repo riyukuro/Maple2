@@ -7,8 +7,6 @@ using System.Numerics;
 using Maple2.File.Flat;
 using Maple2.File.Flat.maplestory2library;
 using Maple2.File.Ingest.Mapper;
-using Maple2.File.IO;
-using Maple2.File.Parser.Flat;
 using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Metadata;
 
@@ -45,8 +43,7 @@ internal static class MapXBlockCensus {
             if (maps != null && loadedRoot == root) {
                 return maps;
             }
-            using var exported = new M2dReader(Path.Combine(root, "Resource/Exported.m2d"));
-            var parser = new XBlockParser(exported, new FlatTypeIndex(exported));
+            var parser = ExportedXBlocks.Parser(Path.Combine(root, "Resource/Exported.m2d"));
             var mapper = new MapEntityMapper(parser);
             var found = new ConcurrentDictionary<string, Map>();
             foreach ((string xblock, var entities) in parser.Parallel()) {

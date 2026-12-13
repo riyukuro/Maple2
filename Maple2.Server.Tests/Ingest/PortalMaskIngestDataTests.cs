@@ -7,7 +7,6 @@ using Maple2.File.Flat.maplestory2library;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
-using Maple2.File.Parser.Flat;
 using Maple2.File.Parser.MapXBlock;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
@@ -44,7 +43,7 @@ public class PortalMaskIngestDataTests {
             raw[key] = value;
         }
 
-        List<(string XBlock, string EntityId, Portal Mapped)> portals = new XBlockParser(exported, new FlatTypeIndex(exported)).Parallel()
+        List<(string XBlock, string EntityId, Portal Mapped)> portals = ExportedXBlocks.Parser(Path.Combine(root!, "Resource/Exported.m2d")).Parallel()
             .SelectMany(map => map.entities.OfType<IPortal>()
                 .Select(portal => (map.xblock.ToLowerInvariant(), portal.EntityId.ToLowerInvariant(), MapEntityMapper.MapPortal(portal)))
                 .ToList())
