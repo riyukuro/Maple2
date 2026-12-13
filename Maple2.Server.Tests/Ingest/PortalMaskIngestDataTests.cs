@@ -36,6 +36,7 @@ public class PortalMaskIngestDataTests {
         IEnumerable<((string, string) Key, Raw Value)> found = exported.Files
             .Where(file => file.Name.StartsWith("xblock/", StringComparison.OrdinalIgnoreCase))
             .AsParallel().AsOrdered()
+            .WithDegreeOfParallelism(Math.Min(4, Environment.ProcessorCount))
             .Select(file => RawMasks(exported, file))
             .AsSequential()
             .SelectMany(list => list);
@@ -43,11 +44,14 @@ public class PortalMaskIngestDataTests {
             raw[key] = value;
         }
 
+        // A few maps at a time (a parsed map is large until its portals are taken), and the heap given back after.
         List<(string XBlock, string EntityId, Portal Mapped)> portals = ExportedXBlocks.Parser(Path.Combine(root!, "Resource/Exported.m2d")).Parallel()
+            .WithDegreeOfParallelism(Math.Min(4, Environment.ProcessorCount))
             .SelectMany(map => map.entities.OfType<IPortal>()
                 .Select(portal => (map.xblock.ToLowerInvariant(), portal.EntityId.ToLowerInvariant(), MapEntityMapper.MapPortal(portal)))
                 .ToList())
             .ToList();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 
         var wrong = new List<string>();
         int masked = 0, valid = 0;

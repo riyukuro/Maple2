@@ -57,6 +57,19 @@ public class SpawnGroundTests {
         ground = new SpawnGround(entities!);
     }
 
+    // The NIF tables hold every model of the pack (about 4 GB) and nothing else in a test run reads them: they are
+    // emptied when these tests are done, so the rest of the run does not carry them.
+    [OneTimeTearDown]
+    public void Unload() {
+        entities = null;
+        ground = null;
+        NifParserHelper.nifDocuments.Clear();
+        NifParserHelper.nifBounds.Clear();
+        NifParserHelper.nxsMeshIndexMap.Clear();
+        NifParserHelper.nxsMeshes.Clear();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }
+
     private static ISpawnPointNPC Spawn(string name) => entities!.OfType<ISpawnPointNPC>().Single(spawn => spawn.EntityName == name);
 
     private static IMS2CubeProp Cube(float x, float y, float z) => entities!.OfType<IMS2CubeProp>()

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,8 +12,8 @@ using Maple2.Model.Metadata;
 namespace Maple2.Server.Tests.Ingest;
 
 // One pass over every xblock of the data pack (MS2_DATA_FOLDER) for the map data tests that read only a few entity
-// kinds. A whole-pack parse holds about 10 GB while it runs, and one test run takes several of these tests, so they
-// share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
+// kinds. A whole-pack parse is large (about 10 GB with every core parsing at once), and one test run takes several of
+// these tests, so they share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
 // safe zones as the mapper makes them, the first two bounding markers, the weapon cubes' values, the weapon cubes the
 // ingest and the server's map storage keep, and the ids of the trigger cameras, actors, meshes and breakables.
 internal static class MapXBlockCensus {
@@ -45,61 +44,72 @@ internal static class MapXBlockCensus {
             }
             var parser = ExportedXBlocks.Parser(Path.Combine(root, "Resource/Exported.m2d"));
             var mapper = new MapEntityMapper(parser);
-            var found = new ConcurrentDictionary<string, Map>();
-            foreach ((string xblock, var entities) in parser.Parallel()) {
-                var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), []);
-                var weaponEntities = new List<IMapEntity>();
-                foreach (var entity in entities) {
-                    // Each kind on its own, as the tests' own OfType walks did (an entity may be of more than one).
-                    if (entity is IMS2TriggerBox box) {
-                        map.Boxes.Add((int) box.TriggerObjectID);
-                    }
-                    if (entity is ISpawnPointNPC spawn) {
-                        map.Spawns.Add((int) spawn.SpawnPointID);
-                    }
-                    if (entity is IMS2RegionSpawnBase region) {
-                        map.Regions.Add(MapEntityMapper.RegionSpawnOf(region));
-                    }
-                    if (entity is IMS2SafeZone zone) {
-                        map.SafeZones.Add(MapEntityMapper.SafeZoneOf(zone));
-                    }
-                    if (entity is IMS2Bounding bounding && map.Corners.Count < 2) {
-                        map.Corners.Add(bounding.Position);
-                    }
-                    if (entity is IMS2TriggerCamera camera) {
-                        map.Triggers.Cameras.Add((int) camera.TriggerObjectID);
-                    }
-                    if (entity is IMS2TriggerActor triggerActor) {
-                        map.Triggers.Actors.Add((int) triggerActor.TriggerObjectID);
-                    }
-                    if (entity is IMS2TriggerMesh mesh) {
-                        map.Triggers.Meshes.Add((int) mesh.TriggerObjectID);
-                    }
-                    if (entity is IMS2BreakableNIF nif) {
-                        map.Triggers.Breakables.Add((int) nif.TriggerBreakableID);
-                    }
-                    if (entity is IMS2BreakableActor breakableActor) {
-                        map.Triggers.Breakables.Add((int) breakableActor.TriggerBreakableID);
-                    }
-                    if (entity is IMS2PhysXProp prop and IMS2MapProperties { IsObjectWeapon: true }) {
-                        map.Weapons.Add(new WeaponCube(prop.ObjectWeaponActiveDistance, (int) prop.ObjectWeaponRespawnTick, prop.ObjectWeaponSpawnNpcCode,
-                            prop.ObjectWeaponSpawnNpcCount, prop.ObjectWeaponSpawnNpcRate, (int) prop.ObjectWeaponSpawnNpcLifeTick, entity.GetType().Name,
-                            prop.Position));
-                        weaponEntities.Add(entity);
-                    }
-                }
-                // The weapon cubes through the ingest's own mapping (MapEntityMapper.ParseMap) and the server's map
-                // storage (MapEntityStorage.ObjectWeaponOf), the cubes HandleLiftupObject can find.
-                foreach (MapEntity mapped in mapper.ParseMap(xblock, weaponEntities)) {
-                    if (Maple2.Database.Storage.MapEntityStorage.ObjectWeaponOf(mapped.Block) is { } kept) {
-                        map.KeptWeapons.Add(kept.Position);
-                    }
-                }
+            var found = new Dictionary<string, Map>();
+            // A few maps at a time, each cut down to its Map on the thread that parsed it: with every core parsing and
+            // one thread cutting, the parsed maps wait in the merge buffer and the pass held about 10 GB.
+            foreach ((string xblock, Map map) in parser.Parallel()
+                         .WithDegreeOfParallelism(Math.Min(4, Environment.ProcessorCount))
+                         .Select(pass => (pass.xblock, Census(mapper, pass.xblock, pass.entities)))) {
                 found[xblock.ToLower()] = map;
             }
-            maps = new Dictionary<string, Map>(found);
+            maps = found;
             loadedRoot = root;
+            // Give the pass's heap back: the collector keeps a heap it grew committed after the objects are gone, and
+            // the tests after this one would grow the process on top of it.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             return maps;
         }
+    }
+
+    private static Map Census(MapEntityMapper mapper, string xblock, IEnumerable<IMapEntity> entities) {
+        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), []);
+        var weaponEntities = new List<IMapEntity>();
+        foreach (var entity in entities) {
+            // Each kind on its own, as the tests' own OfType walks did (an entity may be of more than one).
+            if (entity is IMS2TriggerBox box) {
+                map.Boxes.Add((int) box.TriggerObjectID);
+            }
+            if (entity is ISpawnPointNPC spawn) {
+                map.Spawns.Add((int) spawn.SpawnPointID);
+            }
+            if (entity is IMS2RegionSpawnBase region) {
+                map.Regions.Add(MapEntityMapper.RegionSpawnOf(region));
+            }
+            if (entity is IMS2SafeZone zone) {
+                map.SafeZones.Add(MapEntityMapper.SafeZoneOf(zone));
+            }
+            if (entity is IMS2Bounding bounding && map.Corners.Count < 2) {
+                map.Corners.Add(bounding.Position);
+            }
+            if (entity is IMS2TriggerCamera camera) {
+                map.Triggers.Cameras.Add((int) camera.TriggerObjectID);
+            }
+            if (entity is IMS2TriggerActor triggerActor) {
+                map.Triggers.Actors.Add((int) triggerActor.TriggerObjectID);
+            }
+            if (entity is IMS2TriggerMesh mesh) {
+                map.Triggers.Meshes.Add((int) mesh.TriggerObjectID);
+            }
+            if (entity is IMS2BreakableNIF nif) {
+                map.Triggers.Breakables.Add((int) nif.TriggerBreakableID);
+            }
+            if (entity is IMS2BreakableActor breakableActor) {
+                map.Triggers.Breakables.Add((int) breakableActor.TriggerBreakableID);
+            }
+            if (entity is IMS2PhysXProp prop and IMS2MapProperties { IsObjectWeapon: true }) {
+                map.Weapons.Add(new WeaponCube(prop.ObjectWeaponActiveDistance, (int) prop.ObjectWeaponRespawnTick, prop.ObjectWeaponSpawnNpcCode,
+                    prop.ObjectWeaponSpawnNpcCount, prop.ObjectWeaponSpawnNpcRate, (int) prop.ObjectWeaponSpawnNpcLifeTick, entity.GetType().Name,
+                    prop.Position));
+                weaponEntities.Add(entity);
+            }
+        }
+        // The weapon cubes through the ingest's own mapping (MapEntityMapper.ParseMap) and the server's map
+        // storage (MapEntityStorage.ObjectWeaponOf), the cubes HandleLiftupObject can find.
+        foreach (MapEntity mapped in mapper.ParseMap(xblock, weaponEntities)) {
+            if (Maple2.Database.Storage.MapEntityStorage.ObjectWeaponOf(mapped.Block) is { } kept) {
+                map.KeptWeapons.Add(kept.Position);
+            }
+        }
+        return map;
     }
 }
