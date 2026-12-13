@@ -45,6 +45,7 @@ public sealed class LabScript : IDisposable {
     internal const int ChargeId = 2;
     internal const int FirstApiId = 16;
     internal const string ShowKey = "lab.show";
+    internal const string EventKey = "lab.event";
     private const string ChunkName = "=lab";
     private const int MaxArgs = 16;
     private const int MaxErrorChars = 500;
@@ -57,10 +58,14 @@ public sealed class LabScript : IDisposable {
     private readonly Action<string> log;
     private readonly (string Name, LabFunction Function)[] functions;
     private readonly string[] functionNames;
+    private readonly string? prelude;
 
     private LabState? state;
     private int threadId;
     private bool busy;
+    // The line of an error that carries none, for a one-line console entry: its value is returned, so a failing call
+    // in it is a tail call and Lua keeps no position for it.
+    private int consoleLine;
     private int logLines;
     private int handlerErrors;
     private long tickUsed;
@@ -75,6 +80,7 @@ public sealed class LabScript : IDisposable {
         this.seed = seed;
         functions = api.Functions.ToArray();
         functionNames = functions.Select(f => f.Name).ToArray();
+        prelude = api.Prelude;
         tickBudget = MsToTicks(budget.TickWallMs);
     }
 
@@ -144,8 +150,10 @@ public sealed class LabScript : IDisposable {
                     return failed;
                 }
             }
+            consoleLine = line.Contains('\n') ? 0 : 1;
             return RunChunk(expression, Encoding.UTF8.GetBytes(line));
         } finally {
+            consoleLine = 0;
             busy = false;
         }
     }
@@ -165,6 +173,18 @@ public sealed class LabScript : IDisposable {
     /// HandlerErrorLimit errors.
     /// </summary>
     public LabResult CallHandler(string name, params object?[] args) {
+        ArgumentNullException.ThrowIfNull(name);
+        return Call(name, args);
+    }
+
+    /// <summary>
+    /// Calls the event function the prelude returned (see <see cref="LabApi.Prelude"/>) with the given
+    /// arguments, under the same rules as <see cref="CallHandler"/>. NoHandler when the prelude returned none.
+    /// </summary>
+    public LabResult CallEvent(params object?[] args) => Call(null, args);
+
+    // name null: the prelude's event function from the registry; else the global function name.
+    private LabResult Call(string? name, object?[] args) {
         Enter();
         try {
             if (args.Length > MaxArgs) {
@@ -185,8 +205,8 @@ public sealed class LabScript : IDisposable {
             }
             lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
             state.PushMessageHandler();
-            PushString(L, name);
-            if (lua_rawget(L, 1) != LUA_TFUNCTION) {
+            PushString(L, name ?? EventKey);
+            if (lua_rawget(L, name == null ? LUA_REGISTRYINDEX : 1) != LUA_TFUNCTION) {
                 lua_settop(L, 0);
                 return new LabResult(LabStatus.NoHandler);
             }
@@ -246,7 +266,7 @@ public sealed class LabScript : IDisposable {
     public void Dispose() => Close();
 
     private bool Open(out LabResult failed) {
-        state = LabState.Create(this, budget, functionNames, seed);
+        state = LabState.Create(this, budget, functionNames, seed, prelude);
         if (state == null) {
             failed = new LabResult(LabStatus.Error, "[lab] error: the script could not start");
             return false;
@@ -377,6 +397,9 @@ public sealed class LabScript : IDisposable {
         if (line == 0 && state != null) {
             line = state.ErrorLine;
         }
+        if (line == 0) {
+            line = consoleLine;
+        }
         if (text.Length > MaxErrorChars) {
             text = text[..MaxErrorChars] + "...";
         }
@@ -425,6 +448,9 @@ public sealed class LabScript : IDisposable {
             return new LabCallResult(false, "unknown function");
         }
         (string name, LabFunction function) = functions[index];
+        if (name.StartsWith(LabApi.HiddenPrefix, StringComparison.Ordinal)) {
+            name = name[LabApi.HiddenPrefix.Length..];
+        }
         if (top > MaxArgs) {
             return new LabCallResult(false, $"{name}: at most {MaxArgs} arguments");
         }

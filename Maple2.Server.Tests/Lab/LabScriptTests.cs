@@ -53,6 +53,15 @@ public class LabScriptTests {
         Assert.That(lab.Log, Is.EqualTo(new[] { "1" }));
     }
 
+    // A console line's value is returned, so a failing call in it is a tail call with no position: the error still names
+    // line 1.
+    [Test]
+    public void ConsoleTailCallErrorNamesLineOne() {
+        using var lab = new LabHarness();
+        lab.PlayOk("function f() error('nope', 2) end");
+        Assert.That(lab.Script.Execute("f()").Message, Is.EqualTo("[lab] line 1: nope"));
+    }
+
     [Test]
     public void ConsoleSyntaxErrorReportsThePlainForm() {
         using var lab = new LabHarness();

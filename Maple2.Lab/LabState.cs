@@ -53,7 +53,7 @@ internal sealed unsafe class LabState : IDisposable {
     }
 
     /// <summary>A sandboxed state with the given functions table, or null when setup fails.</summary>
-    public static LabState? Create(LabScript owner, LabBudget budget, IReadOnlyList<string> functionNames, long seed) {
+    public static LabState? Create(LabScript owner, LabBudget budget, IReadOnlyList<string> functionNames, long seed, string? prelude = null) {
         var state = new LabState(owner, budget);
         IntPtr L = lua_newstate(&Alloc, GCHandle.ToIntPtr(state.handle));
         if (L == IntPtr.Zero) {
@@ -61,14 +61,14 @@ internal sealed unsafe class LabState : IDisposable {
             return null;
         }
         state.L = L;
-        if (!state.Setup(budget, functionNames, seed)) {
+        if (!state.Setup(budget, functionNames, seed, prelude)) {
             state.Dispose();
             return null;
         }
         return state;
     }
 
-    private bool Setup(LabBudget budget, IReadOnlyList<string> functionNames, long seed) {
+    private bool Setup(LabBudget budget, IReadOnlyList<string> functionNames, long seed, string? prelude) {
         if (!Open(OpenBase, null) || !Open(OpenString, "string") || !Open(OpenTable, "table")
             || !Open(OpenMath, "math") || !Open(OpenCoroutine, "coroutine") || !Open(OpenUtf8, "utf8")) {
             return false;
@@ -100,13 +100,28 @@ internal sealed unsafe class LabState : IDisposable {
         lua_pushinteger(L, seed);
         lua_pushnumber(L, budget.PatternCostLimit);
         lua_pushinteger(L, budget.MemoryBytes);
-        if (lua_pcallk(L, 4, 1, 0, IntPtr.Zero, IntPtr.Zero) != LUA_OK) {
+        if (lua_pcallk(L, 4, 2, 0, IntPtr.Zero, IntPtr.Zero) != LUA_OK) {
             return false;
         }
         // The console helper goes to the registry, out of the script's reach.
         PushString(L, LabScript.ShowKey);
-        lua_pushvalue(L, -2);
+        lua_pushvalue(L, 1);
         lua_rawset(L, LUA_REGISTRYINDEX);
+
+        // The prelude gets the hidden functions; the event function it returns goes to the registry too.
+        if (prelude != null) {
+            byte[] source = System.Text.Encoding.UTF8.GetBytes(prelude);
+            if (Load(source, LabSandbox.ChunkName) != LUA_OK) {
+                return false;
+            }
+            lua_pushvalue(L, 2);
+            if (lua_pcallk(L, 1, 1, 0, IntPtr.Zero, IntPtr.Zero) != LUA_OK) {
+                return false;
+            }
+            PushString(L, LabScript.EventKey);
+            lua_pushvalue(L, -2);
+            lua_rawset(L, LUA_REGISTRYINDEX);
+        }
         lua_settop(L, 0);
 
         lua_sethook(L, (IntPtr) (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void>) &Hook, LUA_MASKCOUNT, Period);

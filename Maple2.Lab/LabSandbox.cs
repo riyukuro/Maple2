@@ -490,7 +490,16 @@ local function wrap(raw)
     error(r, 2)
   end
 end
-for name, raw in next, fns do G[name] = wrap(raw) end
+-- Names starting with "__" are hidden host functions: they go, raw and without the prefix, to the prelude
+-- (LabApi.Prelude), never to _G.
+local hidden = {}
+for name, raw in next, fns do
+  if sbyte(name, 1) == 95 and sbyte(name, 2) == 95 then
+    hidden[smatch(name, "^__(.*)$")] = raw
+  else
+    G[name] = wrap(raw)
+  end
+end
 
 -- Console helper (kept in the registry, not reachable from scripts): logs what an expression returns.
 local function out(...)
@@ -498,6 +507,6 @@ local function out(...)
 end
 return function(f)
   out(f())
-end
+end, hidden
 """;
 }
