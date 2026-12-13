@@ -8,10 +8,12 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Trigger.Helpers;
+using Maple2.Server.Game.Util;
 using Serilog;
 
 namespace Maple2.Server.Tests.Game.Manager;
@@ -63,6 +65,24 @@ public class RewardContentPrestigeTests {
         Assert.That(record.PrestigeExp, Is.EqualTo(Amount));
         Assert.That(PrestigeSent(), Is.EqualTo(Amount));
         Assert.That(session.Exp.PrestigeCurrentExp - before, Is.EqualTo(Amount));
+    }
+
+    // A trigger's reward contents in a design lab (a room that rewards nothing) give nothing; the record still names them.
+    [Test]
+    public void Reward_InADesignLab_GivesNothing() {
+        GameSession session = Start(IdExp, 60, expTableId: StaticExp);
+        typeof(FieldManager).GetField("<FieldInstance>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Field,
+            new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
+        long before = session.Exp.PrestigeCurrentExp;
+
+        RewardRecord record = session.GetRewardContent(Row);
+
+        Assert.Multiple(() => {
+            Assert.That(record.PrestigeExp, Is.EqualTo(Amount));
+            Assert.That(PrestigeSent(), Is.Zero);
+            Assert.That(session.Exp.PrestigeCurrentExp, Is.EqualTo(before));
+            Assert.That(session.Player.Value.Character.Exp, Is.Zero);
+        });
     }
 
     [TestCase(IdExp, (short) 40, Amount, TestName = "Reward_BelowTheStartLevel_NoPrestige")]

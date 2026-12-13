@@ -207,6 +207,12 @@ public static class FieldEntryRules {
         return mapId == UgcOxRules.StadiumMapId;
     }
 
+    // A login (or a channel change) on the design lab's map: a lab room is entered only by its owner's /designlab
+    // (GameSession.EnterDesignLab), so the character goes to its return field, the field it opened the lab from.
+    public static bool DesignLabLogin(int mapId) {
+        return mapId == DesignLabRules.MapId;
+    }
+
     // A rank duel map entered without a match room (a login on the map saved when the character logged out in
     // its match): the character goes to its return field.
     public static bool RankDuelMapWithoutMatch(int mapId, IReadOnlyCollection<int> rankDuelMaps) {

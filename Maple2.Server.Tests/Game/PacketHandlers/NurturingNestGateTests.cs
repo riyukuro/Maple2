@@ -2,15 +2,18 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -75,5 +78,17 @@ public class NurturingNestGateTests {
         List<byte[]> sent = Use(session, nest);
 
         Assert.That(sent.Select(packet => packet[2]), Is.EqualTo(taken ? new byte[] { 13 } : Array.Empty<byte>()));
+    }
+
+    // A nest in a design lab (a room that rewards nothing) is not taken: no growth, gift or drop.
+    [Test]
+    public void Nest_InADesignLab_NotTaken() {
+        (GameSession session, FieldFunctionInteract nest) = Start(Tag, true, 0f);
+        typeof(FieldManager).GetField("<FieldInstance>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Field,
+            new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
+
+        List<byte[]> sent = Use(session, nest);
+
+        Assert.That(sent, Is.Empty);
     }
 }

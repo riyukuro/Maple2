@@ -460,11 +460,15 @@ public sealed partial class GameSession : Core.Network.Session {
         bool roomRuns = migrationType == MigrationType.PvpMatch ? server.HasPvpMatch(roomId) : server.HasDungeon(roomId);
         bool roomGone = FieldEntryRules.ArrivesInReturnField(migrationType, roomRuns);
         bool stadiumLogin = roomId == 0 && FieldEntryRules.UgcOxStadiumWithoutEvent(fieldId);
-        if (roomGone || stadiumLogin || (roomId == 0 && FieldEntryRules.RankDuelMapWithoutMatch(fieldId, PvpMatchMaps.All(TableMetadata)))) {
+        // With or without a played client: the lab's map is never a login's arrival.
+        bool labLogin = FieldEntryRules.DesignLabLogin(fieldId);
+        if (roomGone || stadiumLogin || labLogin || (roomId == 0 && FieldEntryRules.RankDuelMapWithoutMatch(fieldId, PvpMatchMaps.All(TableMetadata)))) {
             if (roomGone) {
                 Logger.Warning("Character:{CharacterId} arrives for dungeon or match Room:{RoomId} which is gone, enters the return field", characterId, roomId);
             } else if (stadiumLogin) {
                 Logger.Information("Character:{CharacterId} logs in on the OX quiz stadium without its event, enters the return field", characterId);
+            } else if (labLogin) {
+                Logger.Information("Character:{CharacterId} logs in on the design lab map, enters the return field", characterId);
             } else {
                 Logger.Information("Character:{CharacterId} logs in on rank duel map {MapId} without its match, enters the return field", characterId, fieldId);
             }
@@ -926,6 +930,14 @@ public sealed partial class GameSession : Core.Network.Session {
         // character's own lab room is entered (EnterDesignLab), by a client that has the map.
         if (target is { Property.NotInPlayedClient: true } && !OwnDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(FieldEntryRules.NotInPlayedClientNotice(target.Id, target.Name)));
+            newField = null;
+            return false;
+        }
+        // The design lab's map takes only its owner's own room, whether the played client lacks the map or not (an
+        // ingest without a played client leaves it unmarked): a map id, a room 0 or another owner's room would
+        // otherwise open a lab room with no owner.
+        if (mapId == DesignLabRules.MapId && !OwnDesignLab(mapId, roomId)) {
+            Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
             newField = null;
             return false;
         }
@@ -1557,6 +1569,10 @@ public sealed partial class GameSession : Core.Network.Session {
         return (new RewardRecord(items, exp, prestigeExp, meso), Give);
 
         void Give() {
+            // A trigger's reward in a design lab is earned in the room: no mesos, exp, prestige or items.
+            if (Field?.NoRewards == true) {
+                return;
+            }
             if (meso > 0) {
                 if (message == ExpMessageCode.s_msg_take_exp) {
                     Currency.ChangeMeso(meso);

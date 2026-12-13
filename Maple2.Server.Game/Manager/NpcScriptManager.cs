@@ -584,7 +584,8 @@ public sealed class NpcScriptManager {
         }
 
         if (scriptFunction.PresentExp > 0) {
-            session.Exp.AddStaticExp(scriptFunction.PresentExp);
+            // A script's present pays like its items, in a design lab too (the price was taken).
+            session.Exp.AddStaticExp(scriptFunction.PresentExp, paysInLab: true);
             session.Send(NpcTalkPacket.RewardExp(scriptFunction.PresentExp));
         }
 

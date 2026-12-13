@@ -221,6 +221,9 @@ public class FunctionCubeHandler : FieldPacketHandler {
 
     private void HandleNurturing(GameSession session, FieldFunctionInteract fieldCube) {
         if (session.Field is null) return;
+        // A nest in a design lab does nothing: its growth, stage gifts and feed/play drops are rewards. Nothing is
+        // stored or taken, so nothing is lost.
+        if (session.Field.NoRewards) return;
 
         if (fieldCube.Value.Nurturing is null) {
             return;

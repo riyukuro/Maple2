@@ -10,6 +10,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
@@ -89,6 +90,13 @@ public class DesignLabTests {
             Assert.That(DesignLabRules.MayEnter(Owner, OtherOwner), Is.False);
             Assert.That(DesignLabRules.MayEnter(0, OtherOwner), Is.True);
         });
+    }
+
+    // A login or a channel change on the lab's map goes to the return field: a lab room is entered by /designlab only.
+    [TestCase(DesignLabRules.MapId, true)]
+    [TestCase(Origin, false)]
+    public void Login_OnTheLabMap_GoesToTheReturnField(int mapId, bool returns) {
+        Assert.That(FieldEntryRules.DesignLabLogin(mapId), Is.EqualTo(returns));
     }
     #endregion
 
@@ -193,6 +201,27 @@ public class DesignLabTests {
             Assert.That(afterClose, Is.Not.Null);
             Assert.That(fullAfter, Is.False);
             Assert.That(made, Is.EqualTo(2));
+        });
+    }
+
+    private static readonly FieldInfo EmptySince = typeof(FieldManager).GetField("fieldEmptySince", Any)!;
+
+    // The owner comes back to a lab whose empty time runs: the time starts over, so the dispose loop does not close the
+    // room the owner is entering.
+    [Test]
+    public void OwnersReturn_StartsTheEmptyTimeOver() {
+        FieldManager.Factory factory = Factory();
+        int made = 0;
+        FieldManager first = factory.GetDesignLab(Owner, 50, () => Room(++made), out _)!;
+        DateTime since = DateTime.UtcNow - TimeSpan.FromMinutes(4);
+        EmptySince.SetValue(first, since);
+
+        FieldManager? back = factory.GetDesignLab(Owner, 50, () => Room(++made), out _);
+
+        Assert.Multiple(() => {
+            Assert.That(back, Is.SameAs(first));
+            Assert.That(EmptySince.GetValue(first), Is.Null);
+            Assert.That(DesignLabRules.EmptyTimeOver((DateTime?) EmptySince.GetValue(first), since + TimeSpan.FromMinutes(6), true), Is.False);
         });
     }
     #endregion
@@ -322,6 +351,44 @@ public class DesignLabTests {
         });
     }
 
+    // The lab's map as a played client has it (an ingest without a played client leaves it unmarked): a way in by the
+    // map id alone (room 0, a login's or a channel change's) opens no room without an owner, for its owner neither.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void PlayedMap_RoomZero_IsRefused(bool owner) {
+        (TestGameSession test, FieldManager origin, FieldManager lab) = InOrigin(gm: true, new Vector3(1, 2, 3));
+        if (!owner) {
+            lab.SetDesignLabOwner(OtherOwner);
+        }
+        test.AddMap(Limited(TestGameSession.Map(DesignLabRules.MapId)));
+        var fields = (ConcurrentDictionary<int, ConcurrentDictionary<int, FieldManager>>) typeof(FieldManager.Factory).GetField("fields", Any)!
+            .GetValue(test.Session.FieldFactory)!;
+
+        bool prepared = test.Session.PrepareField(DesignLabRules.MapId, roomId: 0);
+
+        Assert.Multiple(() => {
+            Assert.That(prepared, Is.False);
+            Assert.That(test.Session.Field, Is.SameAs(origin));
+            Assert.That(fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? rooms) ? rooms.Values : [],
+                Is.EquivalentTo(new[] { lab }));
+            Assert.That(lab.Players, Is.Empty);
+        });
+    }
+
+    // With the played client's map the owner's /designlab still enters the own room.
+    [Test]
+    public void PlayedMap_OwnerStillEnters() {
+        (TestGameSession test, FieldManager _, FieldManager lab) = InOrigin(gm: true, new Vector3(1, 2, 3));
+        test.AddMap(Limited(TestGameSession.Map(DesignLabRules.MapId)));
+
+        DesignLabRules.Refusal refusal = test.Session.EnterDesignLab(DesignLabAccess.Gm, 50);
+
+        Assert.Multiple(() => {
+            Assert.That(refusal, Is.EqualTo(DesignLabRules.Refusal.None));
+            Assert.That(test.Session.Field, Is.SameAs(lab));
+        });
+    }
+
     [Test]
     public void Leave_OutsideALab_DoesNothing() {
         (TestGameSession test, FieldManager origin, FieldManager _) = InOrigin(gm: true, new Vector3(1, 2, 3));
@@ -338,7 +405,13 @@ public class DesignLabTests {
     private static TestGameSession InField(bool lab) {
         var test = new TestGameSession();
         test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.npc, [10]));
-        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.expDrop] = new(1, 0.4f) }));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> {
+            [ExpType.expDrop] = new(1, 0.4f),
+            [ExpType.guildUserExp] = new(1, 0.4f),
+        }));
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType>()));
+        test.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata>()));
+        test.SetTable(new ChapterBookTable(new Dictionary<int, ChapterBookTable.Entry>()));
         test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
             [1] = Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1000L),
         }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 50_000_000L)));
@@ -380,6 +453,63 @@ public class DesignLabTests {
             Assert.That(test.TrophyCounter(Trophy), Is.EqualTo(lab ? null : 1L));
             Assert.That(GroundItems(field), Is.EqualTo(lab ? 0 : 1));
             Assert.That(field.NoRewards, Is.EqualTo(lab));
+        });
+    }
+
+    private const int KillNpc = 21000001;
+
+    // A kill in the lab (a mob a script or an editor spawned) counts for no quest: a hunt condition stays at 0.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Kill_CountsNoQuestInALab(bool lab) {
+        TestGameSession test = InField(lab);
+        QuestMetadata data = TestGameSession.QuestData(91000002);
+        Quest quest = test.StartQuest(data with {
+            Conditions = [new ConditionMetadata(ConditionType.npc, 5, new ConditionMetadata.Parameters(Integers: [KillNpc]), null)],
+        });
+
+        test.Session.ConditionUpdate(ConditionType.npc, codeLong: KillNpc, targetLong: test.Session.Field!.MapId);
+
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(lab ? 0 : 1));
+    }
+
+    // A quest completed in the lab pays its exp as anywhere: it was done outside.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void QuestComplete_PaysItsExpInALab(bool lab) {
+        TestGameSession test = InField(lab);
+        QuestMetadata data = TestGameSession.QuestData(91000003);
+        Quest quest = test.StartQuest(data with { CompleteReward = data.CompleteReward with { Exp = 500 } });
+
+        bool completed = test.Session.Quest.Complete(quest);
+
+        Assert.Multiple(() => {
+            Assert.That(completed, Is.True);
+            Assert.That(test.Session.Player.Value.Character.Exp, Is.EqualTo(500));
+        });
+    }
+
+    // Exp earned outside the lab pays in it: an item's effect, an npc's trade (paysInLab) and a guild check-in. The
+    // lab's own static exp and a common exp row of the room (expDrop) pay none.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void OutsideExp_PaysInALab_LabExpDoesNot(bool lab) {
+        TestGameSession test = InField(lab);
+        ExperienceManager exp = test.Session.Exp;
+        Character character = test.Session.Player.Value.Character;
+
+        exp.AddStaticExp(300, paysInLab: true);
+        long itemEffect = character.Exp;
+        exp.AddStaticExp(200);
+        long labStatic = character.Exp - itemEffect;
+        long guild = exp.AddExp(ExpType.guildUserExp);
+        long drop = exp.AddExp(ExpType.expDrop);
+
+        Assert.Multiple(() => {
+            Assert.That(itemEffect, Is.EqualTo(300));
+            Assert.That(labStatic, Is.EqualTo(lab ? 0 : 200));
+            Assert.That(guild, Is.GreaterThan(0));
+            Assert.That(drop, lab ? Is.EqualTo(0) : Is.GreaterThan(0));
         });
     }
 

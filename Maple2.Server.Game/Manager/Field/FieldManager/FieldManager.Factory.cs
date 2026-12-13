@@ -91,7 +91,13 @@ public partial class FieldManager {
             try {
                 FieldManager? own = FindDesignLab(characterId);
                 full = DesignLabRules.Full(OpenDesignLabs(), cap, own != null);
-                if (own != null || full) {
+                if (own != null) {
+                    // The owner comes back: the empty time starts over, so the dispose loop (which does not take this
+                    // lock) cannot close the room between this return and the owner's entry.
+                    own.fieldEmptySince = null;
+                    return own;
+                }
+                if (full) {
                     return own;
                 }
 

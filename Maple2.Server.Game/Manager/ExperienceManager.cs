@@ -116,9 +116,10 @@ public sealed class ExperienceManager {
     public long AddExp(long expGained, ExpMessageCode message, ExpType prestigeType) =>
         AddExp(expGained, message, kill: false, prestigeType: prestigeType);
 
-    // A quest's complete reward: its reason (1010 or 1053) and the prestige type of its quest type.
+    // A quest's complete reward: its reason (1010 or 1053) and the prestige type of its quest type. It pays in a design
+    // lab too: the quest was done outside (DesignLabRules.PaysInLab).
     public long AddQuestExp(long expGained, ExpMessageCode message, ExpType prestigeType) =>
-        AddExp(expGained, message, kill: false, prestigeType: prestigeType);
+        AddExp(expGained, message, kill: false, prestigeType: prestigeType, paysInLab: true);
 
     // A kill whose exp is the npc's own (customExp): the kill reason and the npc's object id, no rest exp bonus.
     public long AddCustomKillExp(long expGained, int npcObjectId, int npcClass = 1) =>
@@ -128,10 +129,11 @@ public sealed class ExperienceManager {
         PrestigeRules.KillFactor(npcClass, Constants.AdventureExpFactorElite, Constants.AdventureExpFactorBoss);
 
     // A kill's ExpUp carries the npc's object id, as KMS2 sends it. The prestige exp is the type's row (the reason's
-    // type unless one is given) times prestigeRate.
+    // type unless one is given) times prestigeRate. In a room without rewards (a design lab) only exp earned outside it
+    // is paid (paysInLab); every other source, the lab's kills, objects, triggers and first visit, gives none.
     private long AddExp(long expGained, ExpMessageCode message, bool kill, int npcObjectId = 0, ExpType? prestigeType = null,
-                        decimal prestigeRate = 1m) {
-        if (expGained <= 0 || session.Field?.NoRewards == true) {
+                        decimal prestigeRate = 1m, bool paysInLab = false) {
+        if (expGained <= 0 || (!paysInLab && session.Field?.NoRewards == true)) {
             return 0;
         }
         expGained = SpendRest(expGained, kill);
@@ -181,7 +183,7 @@ public sealed class ExperienceManager {
             modifier = CommonExpRules.WithRate(modifier, session.Player.Stats.Values[massive].Multiplier());
         }
         return AddExp(CommonExpRules.Amount(expValue, modifier, entry.Factor, additionalExp), message ?? expType.Message(), kill: false,
-            prestigeType: PrestigeRules.OwnRow(expType), prestigeRate: prestigeRate);
+            prestigeType: PrestigeRules.OwnRow(expType), prestigeRate: prestigeRate, paysInLab: DesignLabRules.PaysInLab(expType));
     }
 
     // Decorating exp for a cube the player placed in a home (ConstructExpRules); the count is stored before the exp. It is
@@ -218,8 +220,9 @@ public sealed class ExperienceManager {
         return QuestExpRules.CurveValue(expValue, entry.Factor);
     }
 
-    public void AddStaticExp(long amount) {
-        if (amount <= 0 || session.Field?.NoRewards == true) {
+    // paysInLab: the exp was earned outside a design lab (an item's effect, an npc's trade), so it is paid there too.
+    public void AddStaticExp(long amount, bool paysInLab = false) {
+        if (amount <= 0 || (!paysInLab && session.Field?.NoRewards == true)) {
             return;
         }
         Exp += amount;

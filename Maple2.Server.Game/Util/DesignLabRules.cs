@@ -67,9 +67,14 @@ public static class DesignLabRules {
     public static bool EmptyTimeOver(DateTime? emptySince, DateTime now, bool designLab) =>
         emptySince is { } since && now - since > EmptyTime(designLab);
 
-    // The rooms that reward nothing: no exp, drops, mesos, pickups, quest/trophy progress or mastery, no death penalty.
-    // Every GameMaker room, so also one a GM entered by map id. (The seam for a fixed clear reward the room may give.)
+    // The rooms that reward nothing earned in them: no exp, drops, mesos, pickups, quest/trophy progress, mastery,
+    // reward contents or nest gifts, no death penalty. Every GameMaker room. (The seam for a fixed clear reward the room
+    // may give.)
     public static bool NoRewards(InstanceType type) => type == InstanceType.GameMaker;
+
+    // The exp types earned outside the room, paid in it as anywhere: a guild check-in or donation. (Quest completion,
+    // an item's effect and an npc's trade pay in it as well: ExperienceManager's paysInLab.)
+    public static bool PaysInLab(ExpType type) => type == ExpType.guildUserExp;
 
     public const string NotOwnerMessage = "This design lab room is its owner's only.";
 

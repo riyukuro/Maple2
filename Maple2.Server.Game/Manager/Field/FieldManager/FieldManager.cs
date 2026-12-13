@@ -117,7 +117,7 @@ public partial class FieldManager : IField {
     }
 
     // A room where nothing rewards (DesignLabRules.NoRewards): the gates of exp, drops, pickups, conditions, mastery,
-    // pet captures and the death penalty ask this.
+    // pet captures, reward contents, nests and the death penalty ask this.
     public bool NoRewards => DesignLabRules.NoRewards(FieldInstance?.Type ?? InstanceType.none);
 
     // The individual arena match this field was made for (Factory.CreateArena); null in every other field.

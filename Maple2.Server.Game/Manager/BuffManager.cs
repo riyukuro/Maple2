@@ -260,7 +260,8 @@ public class BuffManager : IUpdatable {
         logger.Verbose("{Id} AddBuff to {ObjectId}: {SkillId},{Level} for {Tick}ms", buff.ObjectId, owner.ObjectId, id, level, buff.EndTick - buff.StartTick);
         if (owner is FieldPlayer player) {
             if (additionalEffect.Property.Exp > 0) { // Assuming this doesnt proc s
-                player.Session.Exp.AddStaticExp(additionalEffect.Property.Exp);
+                // An item's effect: earned outside a design lab, so it pays in one too.
+                player.Session.Exp.AddStaticExp(additionalEffect.Property.Exp, paysInLab: true);
             }
 
             player.Session.ConditionUpdate(ConditionType.buff, codeLong: buff.Id);
