@@ -1891,6 +1891,39 @@ public class QuestHandlerTests {
         Assert.That(Moved(), Is.Null);
     }
 
+    // KR 10003474 (directComplete to 52100403): the data has no field for that map (its field row is empty), so the
+    // move cannot be made. The quest still starts and completes with its rewards, nothing moves and no error box is
+    // sent; a dispatch map the data has moves the player as before.
+    [TestCase(QuestDispatchType.DirectAccept, false)]
+    [TestCase(QuestDispatchType.DirectAccept, true)]
+    [TestCase(QuestDispatchType.DirectComplete, false)]
+    [TestCase(QuestDispatchType.DirectComplete, true)]
+    public void DirectDispatch_ToAMapTheDataLacks_SkipsTheMoveAndKeepsTheQuest(QuestDispatchType type, bool mapKnown) {
+        GameSession session = Login();
+        QuestMetadata data = mapKnown
+            ? Dispatching(type, 52100403, 0)
+            : Data() with { Dispatch = new QuestDispatch(type, 52100403, 0, 0) };
+        test.Register(data);
+
+        Accept(session);
+        Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+        if (type == QuestDispatchType.DirectComplete) {
+            quest!.Conditions[0].Counter = 1;
+            test.TakeSent();
+            Complete(session);
+        }
+
+        List<byte[]> sent = test.TakeSent();
+        List<string> hex = sent.Select(Convert.ToHexString).ToList();
+        int moves = hex.Count(packet => packet == MoveError);
+        Assert.Multiple(() => {
+            Assert.That(quest!.State, Is.EqualTo(type == QuestDispatchType.DirectComplete ? QuestState.Completed : QuestState.Started));
+            Assert.That(moves, Is.EqualTo(mapKnown ? 1 : 0));
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Field, Is.Null.Or.Property("MapId").Not.EqualTo(52100403));
+        });
+    }
+
     // From a dungeon the move goes to another server: the World is asked for the dispatch map and its portal; portal 0
     // names none (-1), and the map's spawn point takes the player, where KMS2 placed them (91000020 to 2000062 portal 0).
     [TestCase(QuestDispatchType.DirectAccept, 0, -1)]

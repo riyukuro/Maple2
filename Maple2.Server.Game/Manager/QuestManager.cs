@@ -308,6 +308,13 @@ public sealed class QuestManager {
             }
             return;
         }
+        // A map the data has no field for (KR 10003474 names 52100403, whose field row is empty) cannot be loaded: the
+        // move would end in the client's error box. The quest's state and rewards stay as they are; only the move is
+        // left out, with no box, as the client shows none for a direct dispatch.
+        if (!session.MapMetadata.TryGet(dispatch.MapId, out _)) {
+            logger.Warning("Quest {QuestId}: the {Type} dispatch map {MapId} cannot be loaded, the move is skipped", quest.Id, when, dispatch.MapId);
+            return;
+        }
         session.SendDispatchMove(dispatch.MapId, QuestRules.DispatchPortal(dispatch.PortalId));
     }
 
