@@ -41,11 +41,11 @@ internal sealed class LabHarness : IDisposable {
     /// Runs body with a new harness on its own thread (a field-thread sized stack) and fails when it does not
     /// finish in time, so a hang fails the test instead of the run.
     /// </summary>
-    public static void Isolated(LabBudget? budget, Action<LabHarness> body, int timeoutMs = 30_000) {
+    public static void Isolated(LabBudget? budget, Action<LabHarness> body, int timeoutMs = 30_000, LabApi? api = null) {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() => {
             try {
-                using var lab = new LabHarness(budget);
+                using var lab = new LabHarness(budget, api);
                 body(lab);
             } catch (Exception ex) {
                 failure = ExceptionDispatchInfo.Capture(ex);

@@ -1,0 +1,247 @@
+﻿using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Maple2.Lab;
+
+namespace Maple2.Server.Tests.Lab;
+
+// Work the count hook cannot see: a stop inside a coroutine, long patterns, big single C calls, a call
+// that runs past its deadline between two hook checks, host stalls, and what a script can learn or print.
+public class LabCostTests {
+    // A generic for's fourth value is closed when the loop is left. After a stop inside a coroutine,
+    // closing that coroutine would run __close with the count hook off.
+    private const string WrapForClose = """
+        local f = coroutine.wrap(function()
+          for _ in function() while true do end end, nil, nil, setmetatable({}, {__close = function() local n = 0 while true do n = n + 1 end end}) do end
+        end)
+        f()
+        """;
+
+    private const string CloseForClose = """
+        local co = coroutine.create(function()
+          for _ in function() while true do end end, nil, nil, setmetatable({}, {__close = function() while true do end end}) do end
+        end)
+        coroutine.resume(co)
+        coroutine.close(co)
+        """;
+
+    private const string WrapForCloseMemory = """
+        local f = coroutine.wrap(function()
+          for _ in function() local t = {} local i = 0 while true do i = i + 1 t[i] = i end end, nil, nil, setmetatable({}, {__close = function() while true do end end}) do end
+        end)
+        f()
+        """;
+
+    [TestCase(WrapForClose)]
+    [TestCase(CloseForClose)]
+    public void StopInsideACoroutineNeverRunsItsCloseHandler(string source) {
+        LabHarness.Isolated(null, lab => {
+            LabResult result = lab.Play(source);
+            Assert.That(result.Status, Is.EqualTo(LabStatus.Stopped), result.Message);
+            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions));
+            Assert.That(lab.Script.IsRunning, Is.False);
+            lab.PlayOk("log('after')");
+        }, 10_000);
+    }
+
+    [TestCase(WrapForClose)]
+    [TestCase(CloseForClose)]
+    public void TimeStopInsideACoroutineNeverRunsItsCloseHandler(string source) {
+        var budget = LabBudget.Default with { PlayInstructions = long.MaxValue, PlayWallMs = 50 };
+        LabHarness.Isolated(budget, lab => {
+            LabResult result = lab.Play(source);
+            Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+        }, 10_000);
+    }
+
+    [Test]
+    public void MemoryStopInsideACoroutineNeverRunsItsCloseHandler() {
+        LabHarness.Isolated(null, lab => {
+            LabResult result = lab.Play(WrapForCloseMemory);
+            Assert.That(result.Status, Is.EqualTo(LabStatus.Stopped), result.Message);
+            Assert.That(lab.Script.MemoryBytes, Is.Zero);
+        }, 10_000);
+    }
+
+    [Test]
+    public void CoroutinesStillWorkTheWayLuaDefinesThem() {
+        using var lab = new LabHarness();
+        lab.PlayOk("""
+            local gen = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) coroutine.yield(b * 2) return 'done' end)
+            assert(gen(1) == 2) assert(gen(5) == 10) assert(gen() == 'done')
+            local ok, e = pcall(gen)
+            assert(not ok and e:find('cannot resume dead coroutine'))
+            local bad = coroutine.wrap(function() error({code = 7}) end)
+            local ok2, e2 = pcall(bad)
+            assert(not ok2 and e2.code == 7)
+            local co = coroutine.create(function() coroutine.yield(1) end)
+            coroutine.resume(co)
+            assert(coroutine.close(co) == true and coroutine.status(co) == 'dead')
+            assert(not pcall(coroutine.wrap, 1))
+            """);
+    }
+
+    [TestCase("\"a*[\" .. (\"b\"):rep(60000) .. \"]\"", 999)]
+    [TestCase("\"a*[\" .. (\"b\"):rep(2000) .. \"]\"", 999)]
+    [TestCase("\"a*\" .. (\"a\"):rep(1000) .. \"b\"", 999)]
+    [TestCase("'(a*)%1b'", 100)]
+    public void LongPatternsAreRefused(string pattern, int length) {
+        LabHarness.Isolated(null, lab => {
+            LabResult result = lab.Play($"local s, p = ('a'):rep({length}), {pattern}\nlocal at = s:find(p)");
+            Assert.That(result.Status, Is.EqualTo(LabStatus.Error), result.Message);
+            Assert.That(result.Message, Does.StartWith("[lab] line 2: pattern too complex for this string"));
+        }, 10_000);
+    }
+
+    [Test]
+    public void LongPatternInAHandlerIsRefused() {
+        LabHarness.Isolated(null, lab => {
+            lab.PlayOk("s = ('a'):rep(999) p = 'a*' .. ('a'):rep(1000) .. 'b' function onTick() return s:find(p) end");
+            lab.Script.BeginTick();
+            LabResult result = lab.Script.CallHandler("onTick");
+            Assert.That(result.Status, Is.EqualTo(LabStatus.Error), result.Message);
+            Assert.That(result.Message, Does.Contain("pattern too complex"));
+        }, 10_000);
+    }
+
+    // Each of these loops spends almost all its time inside one C call per step.
+    [TestCase("local t = {} for i = 1, 50000 do t[i] = (i * 7919) % 50001 end\nwhile true do table.sort(t) local a = t[1] t[1] = t[#t] t[#t] = a end")]
+    [TestCase("local s = ('a'):rep(256 * 1024)\nwhile true do local u = s:upper() local r = s:reverse() end")]
+    [TestCase("local s = ('a'):rep(256 * 1024)\nwhile true do local u = s:lower() end")]
+    [TestCase("local t = {} for i = 1, 25000 do t[i] = 'abcdefghij' end\nwhile true do local s = table.concat(t) end")]
+    [TestCase("local t = {} for i = 1, 25000 do t[i] = i end\nwhile true do local n = select('#', table.unpack(t)) end")]
+    [TestCase("while true do local s = ('ab'):rep(100000, ',') end")]
+    [TestCase("local s = ('a'):rep(200000)\nwhile true do local n = #string.format('%s%s', s, s) end")]
+    public void BigLibraryCallsAreCharged(string source) {
+        LabHarness.Isolated(null, lab => {
+            var watch = Stopwatch.StartNew();
+            LabResult result = lab.Play(source);
+            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
+            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
+        }, 10_000);
+    }
+
+    [Test]
+    public void BigLibraryCallsInAHandlerAreCharged() {
+        var budget = LabBudget.Default with { TickWallMs = 1_000 };
+        LabHarness.Isolated(budget, lab => {
+            lab.PlayOk("s = ('a'):rep(256 * 1024) function onTick() while true do local u = s:upper() end end");
+            lab.Script.BeginTick();
+            LabResult result = lab.Script.CallHandler("onTick");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
+        }, 10_000);
+    }
+
+    [Test]
+    public void HandlerPastItsDeadlineIsStopped() {
+        // No hook check runs during the call, so only the check after it can see the overrun.
+        var budget = LabBudget.Default with { HookPeriod = int.MaxValue, CallbackInstructions = long.MaxValue, TickWallMs = 0.2 };
+        LabHarness.Isolated(budget, lab => {
+            lab.PlayOk("function slow() for i = 1, 900000 do end end");
+            lab.Script.BeginTick();
+            LabResult result = lab.Script.CallHandler("slow");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+            Assert.That(lab.Script.IsRunning, Is.False);
+        });
+    }
+
+    [Test]
+    public void PlayPastItsDeadlineIsStopped() {
+        var budget = LabBudget.Default with { HookPeriod = int.MaxValue, PlayInstructions = long.MaxValue, PlayWallMs = 0.5 };
+        LabHarness.Isolated(budget, lab => {
+            LabResult result = lab.Play("for i = 1, 900000 do end");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+        });
+    }
+
+    [Test]
+    public void HostFunctionTimeDoesNotCountAgainstTheDeadlineCheck() {
+        var budget = LabBudget.Default with { HookPeriod = int.MaxValue, TickWallMs = 1 };
+        var api = new LabApi();
+        api.Register("busy", _ => {
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 3) {
+                Thread.SpinWait(100);
+            }
+            return null;
+        });
+        LabHarness.Isolated(budget, lab => {
+            lab.PlayOk("function slow() busy() end");
+            lab.Script.BeginTick();
+            Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
+        }, api: api);
+    }
+
+    [Test]
+    public void HostStallIsNotALimitHit() {
+        // A stall outside the script (here a slow host function) ends the call but does not count
+        // towards the cooldown.
+        var api = new LabApi();
+        api.Register("stall", _ => {
+            Thread.Sleep(120);
+            return null;
+        });
+        LabHarness.Isolated(null, lab => {
+            for (int i = 0; i < 3; i++) {
+                LabResult result = lab.Play("stall() for i = 1, 3000 do end");
+                Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+                Assert.That(result.Message, Does.Not.Contain("paused"));
+            }
+            lab.PlayOk("log('hi')");
+        }, api: api);
+    }
+
+    [Test]
+    public void LogIsCappedPerTick() {
+        using var lab = new LabHarness(LabBudget.Default with { TickWallMs = 1_000 });
+        lab.PlayOk("function chatty() for i = 1, 150 do log(i) end end");
+        lab.Script.BeginTick();
+        for (int i = 0; i < 3; i++) {
+            Assert.That(lab.Script.CallHandler("chatty").Status, Is.EqualTo(LabStatus.Ok));
+        }
+        Assert.That(lab.Log, Has.Count.EqualTo(201));
+        Assert.That(lab.Log[^1], Is.EqualTo("[lab] log limit reached"));
+        lab.Log.Clear();
+        lab.Script.BeginTick();
+        Assert.That(lab.Script.CallHandler("chatty").Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(lab.Log, Has.Count.EqualTo(150));
+    }
+
+    [Test]
+    public void ErrorsCarryNoHostPositions() {
+        using var lab = new LabHarness();
+        lab.PlayOk("""
+            log(select(2, pcall(setmetatable, '', {})))
+            log(select(2, pcall(string.rep)))
+            log(select(2, pcall(string.format, '%d', 'x')))
+            log(select(2, pcall(table.concat, {{}})))
+            log(select(2, pcall(coroutine.wrap(function() error('inner') end))))
+            """);
+        Assert.That(lab.Log, Has.Count.EqualTo(5));
+        foreach (string line in lab.Log) {
+            Assert.That(line, Does.Not.Contain("labhost").And.Not.Match(@"^\?:\d+:"), line);
+        }
+        Assert.That(lab.Log[0], Does.Contain("bad argument #1 to 'setmetatable'"));
+    }
+
+    [Test]
+    public void TostringShowsNoAddresses() {
+        using var lab = new LabHarness();
+        lab.PlayOk("""
+            local t = {}
+            log(tostring(t), tostring(t), tostring(print), tostring(coroutine.create(print)))
+            log(string.format('%s|%s|%10s', t, print, t))
+            print(t, {})
+            log(tostring(setmetatable({}, {__tostring = function() return 'own' end})), tostring(1.5), tostring(nil))
+            assert(tostring(t) ~= tostring({}))
+            assert(not pcall(string.format, '%p', t))
+            """);
+        string all = string.Join("\n", lab.Log);
+        Assert.That(all, Does.Not.Contain("0x"));
+        Assert.That(lab.Log[0], Does.Match(@"^table: (\d+)\ttable: \1\tfunction: \d+\tthread: \d+$"));
+        Assert.That(lab.Log[3], Is.EqualTo("own\t1.5\tnil"));
+        Assert.That(Regex.IsMatch(lab.Log[1], @"^table: \d+\|function: \d+\| *table: \d+$"), lab.Log[1]);
+    }
+}

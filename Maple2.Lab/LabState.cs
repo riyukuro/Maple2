@@ -20,7 +20,7 @@ internal sealed unsafe class LabState : IDisposable {
     public IntPtr L { get; private set; }
     public readonly LabScript Owner;
     private GCHandle handle;
-    private readonly IntPtr debug;
+    private IntPtr debug;
 
     public long Bytes;
     public long PeakBytes;
@@ -31,6 +31,8 @@ internal sealed unsafe class LabState : IDisposable {
     public long Limit;
     public long Deadline;
     public readonly int Period;
+    // Time spent in host functions during this run; the end-of-run deadline check leaves it out.
+    public long HostTicks;
 
     public bool Tripped;
     public LabStop Stop;
@@ -97,7 +99,8 @@ internal sealed unsafe class LabState : IDisposable {
         }
         lua_pushinteger(L, seed);
         lua_pushnumber(L, budget.PatternCostLimit);
-        if (lua_pcallk(L, 3, 1, 0, IntPtr.Zero, IntPtr.Zero) != LUA_OK) {
+        lua_pushinteger(L, budget.MemoryBytes);
+        if (lua_pcallk(L, 4, 1, 0, IntPtr.Zero, IntPtr.Zero) != LUA_OK) {
             return false;
         }
         // The console helper goes to the registry, out of the script's reach.
@@ -151,6 +154,7 @@ internal sealed unsafe class LabState : IDisposable {
         Used = 0;
         Limit = instructions;
         Deadline = deadline;
+        HostTicks = 0;
         ErrorLine = 0;
         refused = false;
     }
@@ -306,8 +310,8 @@ internal sealed unsafe class LabState : IDisposable {
             state.Limited = false;
             try {
                 if (id == LabScript.ChargeId) {
-                    state.Used += state.Period;
-                    lua_pushboolean(L, 1);
+                    state.Charge(L);
+                    lua_pushboolean(L, state.Tripped ? 0 : 1);
                     return 1;
                 }
                 if (state.Tripped) {
@@ -315,7 +319,13 @@ internal sealed unsafe class LabState : IDisposable {
                     PushString(L, "script stopped");
                     return 2;
                 }
-                LabCallResult result = state.Owner.Invoke(id, L);
+                long start = Stopwatch.GetTimestamp();
+                LabCallResult result;
+                try {
+                    result = state.Owner.Invoke(id, L);
+                } finally {
+                    state.HostTicks += Stopwatch.GetTimestamp() - start;
+                }
                 lua_pushboolean(L, result.Ok ? 1 : 0);
                 PushValue(L, result.Value);
                 return 2;
@@ -328,6 +338,30 @@ internal sealed unsafe class LabState : IDisposable {
             return 2;
         }
     }
+
+    // __charge(units): adds units (one hook period when absent) to the instruction count, then checks the
+    // budget and the deadline like the hook does. Library wrappers call it before or after C work that
+    // grows with its input or output, so that work cannot run unchecked between two hook calls.
+    private void Charge(IntPtr L) {
+        if (!Tripped) {
+            long units = Period;
+            if (lua_type(L, 1) == LUA_TNUMBER) {
+                double d = lua_tonumberx(L, 1, null);
+                units = d >= MaxCharge ? MaxCharge : d > 0 ? (long) d : 0;
+            }
+            Used = Used > long.MaxValue - units ? long.MaxValue : Used + units;
+            if (Used > Limit) {
+                Trip(LabStop.Instructions);
+            } else if (Stopwatch.GetTimestamp() > Deadline) {
+                Trip(LabStop.WallTime);
+            }
+        }
+        if (Tripped && StopLine == 0) {
+            StopLine = FindLine(L);
+        }
+    }
+
+    private const long MaxCharge = 1L << 48;
 
     public static void PushValue(IntPtr L, object? value) {
         switch (value) {
@@ -366,7 +400,10 @@ internal sealed unsafe class LabState : IDisposable {
         if (handle.IsAllocated) {
             handle.Free();
         }
-        NativeMemory.Free((void*) debug);
+        if (debug != IntPtr.Zero) {
+            NativeMemory.Free((void*) debug);
+            debug = IntPtr.Zero;
+        }
     }
 }
 

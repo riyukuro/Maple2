@@ -6,24 +6,35 @@
 // never fires:
 //  - string.rep("", n) with an empty separator loops n times without allocating;
 //  - table.insert/remove/move loop in C up to a length that __len may set to 2^63;
-//  - pattern matching (find, match, gmatch, gsub) backtracks; each call's work is estimated first and
-//    refused above PatternCostLimit;
+//  - pattern matching (find, match, gmatch, gsub) backtracks; each call's work is estimated from the
+//    string length, the pattern length, its quantifiers and back-references, refused above
+//    PatternCostLimit and charged below it;
+//  - library calls whose C work grows with their input or output (rep, upper, lower, reverse, sub, byte,
+//    char, format, pack, unpack, concat, sort, the utf8 functions, tonumber) are charged by size, about
+//    one hook unit per 16 bytes or per element; the charge also checks the run's deadline;
 //  - xpcall's handler and __gc finalizers run with hooks off, so xpcall is rebuilt on pcall and
 //    metatables holding __gc are refused (__close is refused by the source scan in LabSource);
-//  - a new coroutine starts its own hook count, so creating one is charged one hook period.
-// Wrappers raise at level 2 or 3 so error positions point at the script line.
+//  - a new coroutine starts its own hook count, so creating one is charged one hook period;
+//  - the C coroutine.wrap and coroutine.close run pending __close values, and after a budget stop inside
+//    a coroutine they would run them with that coroutine's hook off. wrap is rebuilt on resume and never
+//    closes; close is refused once the run has stopped;
+//  - tostring and format("%s") show tables, functions and threads by a per-state number, not by heap
+//    address, and format("%p") is refused.
+// Wrappers raise at level 2 or 3 so error positions point at the script line. This chunk is named "?",
+// and pcall, xpcall, coroutine.resume, close and wrap drop a leading "?:<line>: ", so an error raised
+// inside a wrapper reaches the script without a host position.
 internal static class LabSandbox {
-    public const string ChunkName = "=labhost";
+    public const string ChunkName = "=?";
 
     public const string Source = """
-local fns, seed, patlimit = ...
+local fns, seed, patlimit, memcap = ...
 local G = _G
 local type, select, error, tostring, tonumber, rawget, next = type, select, error, tostring, tonumber, rawget, next
 local setmetatable, pcall, collect = setmetatable, pcall, collectgarbage
-local sfind, smatch, sgmatch, sgsub, srep, sformat, sbyte = string.find, string.match, string.gmatch, string.gsub, string.rep, string.format, string.byte
+local sfind, smatch, sgmatch, sformat, sbyte = string.find, string.match, string.gmatch, string.format, string.byte
 local tconcat, tpack, tunpack = table.concat, table.pack, table.unpack
-local mtointeger, mtype, mult, MAXINT = math.tointeger, math.type, math.ult, math.maxinteger
-local cocreate, cowrap = coroutine.create, coroutine.wrap
+local mtointeger, mtype, mult, mlog, MAXINT = math.tointeger, math.type, math.ult, math.log, math.maxinteger
+local cocreate, coresume, coclose = coroutine.create, coroutine.resume, coroutine.close
 local charge, rawlog = fns.__charge, fns.__log
 fns.__charge, fns.__log = nil, nil
 
@@ -55,23 +66,166 @@ G.collectgarbage = function(opt)
   error("collectgarbage: only \"count\" is allowed", 2)
 end
 
+-- An error raised by this chunk's wrappers carries the position "?:<line>: " of host code. Every way a
+-- script receives an error value (pcall, xpcall, resume, close, wrap) drops it; FormatError does the
+-- same for the final message.
+local function unhost(e)
+  if type(e) == "string" then
+    local rest = smatch(e, "^%?:%d+: (.*)$")
+    if rest then return rest end
+  end
+  return e
+end
+local function cleaned(ok, ...)
+  if ok then return ok, ... end
+  return false, unhost((...))
+end
+
+G.pcall = function(...)
+  return cleaned(pcall(...))
+end
+
 G.xpcall = function(f, handler, ...)
   local r = tpack(pcall(f, ...))
   if r[1] then return tunpack(r, 1, r.n) end
-  return false, handler(r[2])
+  return false, handler(unhost(r[2]))
 end
 
--- string.rep: an empty result for any count when the string and the separator are both empty.
-string.rep = function(s, n, sep)
-  if s == "" and (sep == nil or sep == "") then
-    local k = tonumber(n)
-    if k then return srep(s, k < 1 and k or 1, sep) end
+-- Charges: units are hook units (one instruction each). charge returns false once the run has stopped
+-- (by this charge or earlier), and the wrapper then raises.
+local function charged(k)
+  if not charge(k) then error("script stopped", 0) end
+end
+local function bytes(n)
+  if n > 1024 then charged((n < memcap and n or memcap) // 16) end
+end
+local function count(k)
+  if k > 64 then
+    local c = memcap // 16
+    charged(k < c and k or c)
   end
-  return srep(s, n, sep)
+end
+-- Pass-throughs that charge what a C call returned. Calls made through them are not tail calls, so a C
+-- error names the library function.
+local function counted(...)
+  count(select("#", ...))
+  return ...
+end
+local function sized(r)
+  if type(r) == "string" then bytes(#r) end
+  return r
+end
+local function size(v)
+  local tv = type(v)
+  if tv == "string" then return #v end
+  if tv == "number" then return #tostring(v) end
+  return 0
+end
+local function num(v)
+  if type(v) == "number" then return v end
+  if type(v) == "string" and #v < 64 then return tonumber(v) end
 end
 
--- Pattern cost: plain search is (n - m + 1) * m; a pattern with q quantifiers (*, +, -, ?, %b, %1-%9)
--- can backtrack C(n + q, q) ways from each of its starting points.
+-- tostring: tables, functions, threads and userdata without __tostring show a per-state number in place
+-- of their heap address.
+local ids, lastid = setmetatable({}, {__mode = "k"}), 0
+local function labtostring(...)
+  local r = tostring(...)
+  local v = ...
+  local tv = type(v)
+  if (tv == "table" or tv == "function" or tv == "thread" or tv == "userdata") and type(r) == "string" and #r < 256 then
+    local prefix = smatch(r, "^(.-): 0x%x+$") or smatch(r, "^(.-): %(nil%)$")
+    if prefix then
+      local id = ids[v]
+      if not id then
+        lastid = lastid + 1
+        id = lastid
+        ids[v] = id
+      end
+      return prefix .. ": " .. id
+    end
+  end
+  return r
+end
+G.tostring = labtostring
+
+do
+  local tonumber = tonumber
+  G.tonumber = function(...)
+    local e = ...
+    if type(e) == "string" then bytes(#e) end
+    return (tonumber(...))
+  end
+end
+
+do
+  local rep, upper, lower, reverse, sub, byte, char, format, pack, unpack, packsize =
+    string.rep, string.upper, string.lower, string.reverse, string.sub, string.byte, string.char,
+    string.format, string.pack, string.unpack, string.packsize
+
+  -- string.rep: an empty result for any count when the string and the separator are both empty;
+  -- otherwise charged by the result length before it is built.
+  string.rep = function(s, n, sep)
+    local k = num(n)
+    if s == "" and (sep == nil or sep == "") then
+      if k then return (rep(s, k < 1 and k or 1, sep)) end
+    end
+    if k and k > 1 then bytes((size(s) + size(sep)) * k) end
+    return (rep(s, n, sep))
+  end
+  string.upper = function(...) bytes(size((...))) return (upper(...)) end
+  string.lower = function(...) bytes(size((...))) return (lower(...)) end
+  string.reverse = function(...) bytes(size((...))) return (reverse(...)) end
+  string.sub = function(...) return sized(sub(...)) end
+  string.byte = function(...) return counted(byte(...)) end
+  string.char = function(...) count(select("#", ...)) return (char(...)) end
+  string.pack = function(...) bytes(size((...))) return sized(pack(...)) end
+  string.packsize = function(...) bytes(size((...))) return (packsize(...)) end
+  string.unpack = function(...)
+    local f, s = ...
+    bytes(size(f) + size(s))
+    return counted(unpack(...))
+  end
+
+  -- string.format: "%p" is refused and "%s" of a table, function, thread or userdata goes through
+  -- tostring above.
+  string.format = function(...)
+    local fmt = ...
+    local args = tpack(...)
+    if type(fmt) == "string" then
+      local i, a = 1, 1
+      while true do
+        local b, e, c = sfind(fmt, "%%[-+ #0-9.]*(.)", i)
+        if not b then break end
+        i = e + 1
+        if c ~= "%" then
+          a = a + 1
+          if c == "p" then error("bad argument #" .. a .. " to 'format' ('%p' is not allowed)", 2) end
+          if c == "s" then
+            local tv = type(args[a])
+            if tv == "table" or tv == "function" or tv == "thread" or tv == "userdata" then
+              args[a] = labtostring(args[a])
+            end
+          end
+        end
+      end
+    end
+    return sized(format(tunpack(args, 1, args.n)))
+  end
+end
+
+do
+  local char, codepoint, len, offset = utf8.char, utf8.codepoint, utf8.len, utf8.offset
+  utf8.char = function(...) count(select("#", ...)) return (char(...)) end
+  utf8.codepoint = function(...) return counted(codepoint(...)) end
+  utf8.len = function(...) bytes(size((...))) return counted(len(...)) end
+  utf8.offset = function(...) bytes(size((...))) return counted(offset(...)) end
+end
+
+-- Pattern cost: plain search is (n - m + 1) * m. A pattern of length m is tried from each of its
+-- n + 1 starting points (one when anchored); each try steps through up to m pattern items, q
+-- quantifiers (*, +, -, ?, %b) can split the subject C(n + q, q) ways, and each back-reference
+-- (%1-%9) compares up to n more characters.
 local function skipset(p, i, m)
   i = i + 1
   if sbyte(p, i) == 94 then i = i + 1 end
@@ -92,7 +246,7 @@ local function patcost(n, p, plain, anchorok)
     if starts < 1 then return 1 end
     return starts * m
   end
-  local i, q, anchored = 1, 0, false
+  local i, q, br, anchored = 1, 0, 0, false
   if anchorok and sbyte(p, 1) == 94 then anchored = true; i = 2 end
   while i <= m do
     local c = sbyte(p, i)
@@ -101,7 +255,7 @@ local function patcost(n, p, plain, anchorok)
       local d = sbyte(p, i + 1)
       if d == 98 then q = q + 1; i = i + 4; single = false
       elseif d == 102 then i = skipset(p, i + 2, m); single = false
-      elseif d and d >= 49 and d <= 57 then q = q + 1; i = i + 2; single = false
+      elseif d and d >= 49 and d <= 57 then br = br + 1; i = i + 2; single = false
       else i = i + 2 end
     elseif c == 91 then
       i = skipset(p, i, m)
@@ -115,22 +269,26 @@ local function patcost(n, p, plain, anchorok)
       if e == 42 or e == 43 or e == 45 or e == 63 then q = q + 1; i = i + 1 end
     end
   end
-  local starts = anchored and 1 or (n + 1)
-  if q == 0 then return starts * m end
-  local c = 1
+  local cost = (anchored and 1 or (n + 1)) * m
   for k = 1, q do
-    c = c * (n + k) / k
-    if c > patlimit then return c end
+    cost = cost * (n + k) / k
+    if cost > patlimit then return cost end
   end
-  return starts * c
+  for _ = 1, br do
+    cost = cost * (n + 1)
+    if cost > patlimit then return cost end
+  end
+  return cost
 end
 
 local function checkpat(name, s, p, plain, anchorok)
   local ts, tp = type(s), type(p)
   if (ts == "string" or ts == "number") and (tp == "string" or tp == "number") then
-    if patcost(#tostring(s), tostring(p), plain, anchorok) > patlimit then
+    local cost = patcost(#tostring(s), tostring(p), plain, anchorok)
+    if cost > patlimit then
       error("pattern too complex for this string in '" .. name .. "'", 3)
     end
+    if cost >= 1024 then charged(cost // 16) end
   end
 end
 
@@ -146,9 +304,14 @@ string.gmatch = function(s, p, init)
   checkpat("gmatch", s, p, false, false)
   return sgmatch(s, p, init)
 end
-string.gsub = function(s, p, repl, n)
-  checkpat("gsub", s, p, false, true)
-  return sgsub(s, p, repl, n)
+do
+  local gsub = string.gsub
+  string.gsub = function(s, p, repl, n)
+    checkpat("gsub", s, p, false, true)
+    local r, k = gsub(s, p, repl, n)
+    bytes(#r)
+    return r, k
+  end
 end
 
 -- table.insert, table.remove and table.move with Lua 5.4 semantics, as Lua code so the hook counts them.
@@ -234,19 +397,66 @@ table.move = function(a1, f, e, t, a2)
   return dest
 end
 
-coroutine.create = function(f)
-  charge()
-  return cocreate(f)
+-- table.concat, unpack, pack and sort: charged by element count (sort by n log n comparisons; a Lua
+-- comparator is counted by the hook as well).
+do
+  local concat, unpack, pack, sort = table.concat, table.unpack, table.pack, table.sort
+  table.concat = function(...)
+    local t, _, i, j = ...
+    if type(t) == "table" then
+      local first, last = num(i) or 1, num(j)
+      if j == nil then last = #t end
+      if type(first) == "number" and type(last) == "number" then count(last - first + 1) end
+    end
+    return sized(concat(...))
+  end
+  table.unpack = function(...) return counted(unpack(...)) end
+  table.pack = function(...) count(select("#", ...)) return (pack(...)) end
+  table.sort = function(...)
+    local t = ...
+    if type(t) == "table" then
+      local n = #t
+      if type(n) == "number" and n > 64 then count(n * mlog(n, 2)) end
+    end
+    sort(...)
+  end
+end
+
+-- coroutine.wrap on resume: an error comes back with the caller's position (as the C wrap does) and
+-- the coroutine is left as it is, never closed.
+do
+  local create, resume, close = cocreate, coresume, coclose
+  coroutine.create = function(f)
+    charged()
+    return (create(f))
+  end
+  coroutine.resume = function(...)
+    return cleaned(resume(...))
+  end
+  coroutine.close = function(co)
+    charged()
+    return cleaned(counted(close(co)))
+  end
 end
 coroutine.wrap = function(f)
-  charge()
-  return cowrap(f)
+  if type(f) ~= "function" then
+    error("bad argument #1 to 'wrap' (function expected, got " .. type(f) .. ")", 2)
+  end
+  charged()
+  local co = cocreate(f)
+  return function(...)
+    local r = tpack(coresume(co, ...))
+    if r[1] then return tunpack(r, 2, r.n) end
+    local e = unhost(r[2])
+    if type(e) == "string" then error(e, 2) end
+    error(e, 0)
+  end
 end
 
 local function log(...)
   local args = tpack(...)
   local parts = {}
-  for i = 1, args.n do parts[i] = tostring(args[i]) end
+  for i = 1, args.n do parts[i] = labtostring(args[i]) end
   local ok, r = rawlog(tconcat(parts, "\t"))
   if not ok then error(r, 2) end
 end

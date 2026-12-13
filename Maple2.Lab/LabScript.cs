@@ -36,7 +36,9 @@ public readonly record struct LabResult(LabStatus Status, string? Message = null
 /// in the current state, CallHandler calls a global function of the script. Every budget hit stops the
 /// script and frees its state; the host never sees a Lua error as an exception.
 /// All calls must come from one thread (the room's field thread); another thread gets an
-/// InvalidOperationException.
+/// InvalidOperationException. That includes Close and Dispose: the owner closes the script on its field
+/// thread when the room ends. A script that is never closed keeps its native state (up to MemoryBytes)
+/// until the process ends.
 /// </summary>
 public sealed class LabScript : IDisposable {
     internal const int LogId = 1;
@@ -99,6 +101,7 @@ public sealed class LabScript : IDisposable {
             }
             CloseState();
             handlerErrors = 0;
+            logLines = 0;
             byte[] bytes = Encoding.UTF8.GetBytes(source);
             if (bytes.Length > budget.ChunkBytes) {
                 return new LabResult(LabStatus.Error, $"[lab] error: script is too large ({bytes.Length} bytes, limit {budget.ChunkBytes})");
@@ -126,6 +129,7 @@ public sealed class LabScript : IDisposable {
             if (CoolingDown(out LabResult cooling)) {
                 return cooling;
             }
+            logLines = 0;
             byte[] expression = Encoding.UTF8.GetBytes("return " + line);
             if (expression.Length > budget.ChunkBytes) {
                 return new LabResult(LabStatus.Error, $"[lab] error: line is too large ({expression.Length - 7} bytes, limit {budget.ChunkBytes})");
@@ -146,10 +150,13 @@ public sealed class LabScript : IDisposable {
         }
     }
 
-    /// <summary>Starts a room tick: handler calls until the next BeginTick share TickWallMs.</summary>
+    /// <summary>
+    /// Starts a room tick: handler calls until the next BeginTick share TickWallMs and LogLinesPerRun.
+    /// </summary>
     public void BeginTick() {
         CheckThread();
         tickUsed = 0;
+        logLines = 0;
     }
 
     /// <summary>
@@ -192,11 +199,17 @@ public sealed class LabScript : IDisposable {
                 lua_settop(L, 0);
                 return StopState(LabStop.WallTime, 0, true);
             }
-            logLines = 0;
             long start = Stopwatch.GetTimestamp();
             state.BeginRun(budget.CallbackInstructions, start + remaining);
             int status = state.Call(args.Length, 2);
-            tickUsed += Stopwatch.GetTimestamp() - start;
+            long end = Stopwatch.GetTimestamp();
+            tickUsed += end - start;
+            // The hook only looks at the clock every HookPeriod instructions: a call that ran past its
+            // deadline between two looks is a time stop too. Host function time is left out here; it
+            // still counts against the tick.
+            if (!state.Tripped && end - start - state.HostTicks > remaining) {
+                state.Trip(LabStop.WallTime);
+            }
 
             LabResult? stopped = CheckStopped(status);
             if (stopped != null) {
@@ -274,9 +287,12 @@ public sealed class LabScript : IDisposable {
             return new LabResult(LabStatus.Error, message);
         }
 
-        logLines = 0;
-        s.BeginRun(budget.PlayInstructions, Stopwatch.GetTimestamp() + MsToTicks(budget.PlayWallMs));
+        long deadline = Stopwatch.GetTimestamp() + MsToTicks(budget.PlayWallMs);
+        s.BeginRun(budget.PlayInstructions, deadline);
         status = s.Call(nargs, 1);
+        if (!s.Tripped && Stopwatch.GetTimestamp() - s.HostTicks > deadline) {
+            s.Trip(LabStop.WallTime);
+        }
         stopped = CheckStopped(status);
         if (stopped != null) {
             return stopped.Value;
@@ -299,7 +315,10 @@ public sealed class LabScript : IDisposable {
             return null;
         }
         int line = s.StopLine > 0 ? s.StopLine : s.ErrorLine;
-        return StopState(s.Stop, line, true);
+        // A time stop after less than two hook periods of script work is a host stall (a GC pause, a
+        // slow host function or the thread being preempted): the script stops but records no hit.
+        bool hit = s.Stop != LabStop.WallTime || s.Used >= 2L * s.Period;
+        return StopState(s.Stop, line, hit);
     }
 
     private LabResult StopState(LabStop stop, int line, bool hit) {
@@ -343,7 +362,7 @@ public sealed class LabScript : IDisposable {
         string text = ErrorText(L, -1);
         int line = 0;
         int colon = text.IndexOf(':');
-        if (colon > 0 && (text.AsSpan(0, colon) is "lab" or "labhost")) {
+        if (colon > 0 && (text.AsSpan(0, colon) is "lab" or "?")) {
             int end = colon + 1;
             while (end < text.Length && char.IsAsciiDigit(text[end])) {
                 end++;
@@ -473,9 +492,8 @@ public sealed class LabScript : IDisposable {
 
     private void CheckThread() {
         int current = Environment.CurrentManagedThreadId;
-        if (threadId == 0) {
-            threadId = current;
-        } else if (threadId != current) {
+        int owner = Interlocked.CompareExchange(ref threadId, current, 0);
+        if (owner != 0 && owner != current) {
             throw new InvalidOperationException("a lab script is used from one thread only");
         }
     }

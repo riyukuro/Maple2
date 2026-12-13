@@ -14,8 +14,15 @@
         <!-- Only the native Lua 5.4 library of this package is used (runtimes/*/native, MIT).
              The host calls it through its own P/Invoke layer (LuaNative), not through KeraLua's managed wrapper.
              Pinned: 1.4.11 carries Lua 5.4.9; the sandbox and budget tests (Maple2.Server.Tests/Lab) are written
-             against that runtime, so a new version is taken only together with a green run of them. -->
+             against that runtime, so a new version is taken only together with a green run of them.
+             keralua.1.4.11.nupkg sha512 (NuGet): J2TtWzhzy/EewF7NH2oD64RDEp9eWRA+qzXoB8UBz0HxzG3e74URxHG+MDCcf6+/WeGUFWzoRMIobJYqA0tDUg==
+             sha256: 6348f08b9e72198ce00f969f32b4a5f1284a2faae37965f08c7c1324c2ebc1dc
+             The MIT notices of KeraLua and Lua are in THIRD-PARTY-NOTICES.md, copied next to the native library. -->
         <PackageReference Include="KeraLua" Version="1.4.11" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" Link="Maple2.Lab-THIRD-PARTY-NOTICES.md" />
     </ItemGroup>
 
     <ItemGroup>

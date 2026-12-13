@@ -27,7 +27,7 @@ public sealed record LabBudget {
     /// stop a running match, so the bound keeps the worst allowed call near the tick wall time.
     /// </summary>
     public double PatternCostLimit { get; init; } = 1e6;
-    /// <summary>Log lines per Play, console line or handler call; one notice follows the last.</summary>
+    /// <summary>Log lines per Play, console line or room tick (all handler calls between two BeginTick calls); one notice follows the last.</summary>
     public int LogLinesPerRun { get; init; } = 200;
     /// <summary>Longest log line in characters.</summary>
     public int LogLineChars { get; init; } = 1000;
