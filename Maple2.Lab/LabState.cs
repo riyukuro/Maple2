@@ -341,6 +341,9 @@ internal sealed unsafe class LabState : IDisposable {
                 } finally {
                     state.HostTicks += Stopwatch.GetTimestamp() - start;
                 }
+                // The hook looks only every Period instructions and a host call is one instruction: without this
+                // look a loop of heavy host calls ran a hundred of them between two looks.
+                state.CheckAfterHost(L);
                 lua_pushboolean(L, result.Ok ? 1 : 0);
                 PushValue(L, result.Value);
                 return 2;
@@ -377,6 +380,20 @@ internal sealed unsafe class LabState : IDisposable {
     }
 
     private const long MaxCharge = 1L << 48;
+
+    // After a host function: the deadline, once the script has run two hook periods. Before that, time past the
+    // deadline is a stall (one slow host call, a GC pause), left to the end-of-run check as before (CheckStopped:
+    // such a stop is no hit). A stop raises at the script's next instruction, as from the hook.
+    private void CheckAfterHost(IntPtr L) {
+        if (Tripped || Used < 2L * Period || Stopwatch.GetTimestamp() <= Deadline) {
+            return;
+        }
+        Trip(LabStop.WallTime);
+        if (StopLine == 0) {
+            StopLine = FindLine(L);
+        }
+        lua_sethook(L, LuaError, LUA_MASKCOUNT, 1);
+    }
 
     public static void PushValue(IntPtr L, object? value) {
         switch (value) {

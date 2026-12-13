@@ -575,10 +575,20 @@ public partial class FieldManager {
             return field.Outdated(db);
         }
 
+        // One field's failing dispose is logged; the loop keeps disposing the others (an exception here would end
+        // the loop's thread and the channel with it).
+        private void DisposeLogged(FieldManager field) {
+            try {
+                field.Dispose();
+            } catch (Exception e) {
+                logger.Error(e, "Failed to dispose field {MapId} {RoomId}", field.MapId, field.RoomId);
+            }
+        }
+
         private void DisposeLoop() {
             while (!cancel.IsCancellationRequested) {
                 while (retired.TryDequeue(out FieldManager? old)) {
-                    old.Dispose();
+                    DisposeLogged(old);
                 }
                 foreach ((int mapId, ConcurrentDictionary<int, FieldManager> fieldList) in fields) {
                     foreach ((int roomId, FieldManager field) in fieldList) {
@@ -605,14 +615,14 @@ public partial class FieldManager {
                             } else if (DesignLabRules.EmptyTimeOver(field.fieldEmptySince, DateTime.UtcNow, field.DesignLabOwner != 0)) {
                                 // A design lab closes sooner than other fields (DesignLabRules.CloseTime).
                                 logger.Debug("Field {MapId} {RoomId} has been empty for more than {Time}, disposing", field.MapId, field.RoomId, DesignLabRules.EmptyTime(field.DesignLabOwner != 0));
-                                field.Dispose();
+                                DisposeLogged(field);
                             }
                             continue;
                         }
 
                         if (roomTimer.Expired(field.FieldTick)) {
                             logger.Debug("Field {MapId} {RoomId} room timer expired, disposing", field.MapId, field.RoomId);
-                            field.Dispose();
+                            DisposeLogged(field);
                         } else {
                             logger.Verbose("Field {MapId} {RoomId} room timer has not expired", field.MapId, field.RoomId);
                         }

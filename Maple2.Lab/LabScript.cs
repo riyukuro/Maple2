@@ -36,9 +36,9 @@ public readonly record struct LabResult(LabStatus Status, string? Message = null
 /// in the current state, CallHandler calls a global function of the script. Every budget hit stops the
 /// script and frees its state; the host never sees a Lua error as an exception.
 /// All calls must come from one thread (the room's field thread); another thread gets an
-/// InvalidOperationException. That includes Close and Dispose: the owner closes the script on its field
-/// thread when the room ends. A script that is never closed keeps its native state (up to MemoryBytes)
-/// until the process ends.
+/// InvalidOperationException. That includes Close and Dispose; once that thread has ended (a field
+/// closed after its thread was joined), CloseAfterOwnerEnded frees the state from the closing thread.
+/// A script that is never closed keeps its native state (up to MemoryBytes) until the process ends.
 /// </summary>
 public sealed class LabScript : IDisposable {
     internal const int LogId = 1;
@@ -261,6 +261,15 @@ public sealed class LabScript : IDisposable {
         } finally {
             busy = false;
         }
+    }
+
+    /// <summary>
+    /// Stops the script and frees its state from another thread, once the thread that used it has ended
+    /// (it must not run the script again). The closing thread becomes the script's thread.
+    /// </summary>
+    public void CloseAfterOwnerEnded() {
+        Interlocked.Exchange(ref threadId, Environment.CurrentManagedThreadId);
+        Close();
     }
 
     public void Dispose() => Close();

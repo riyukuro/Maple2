@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Numerics;
+using System.Web;
 using Maple2.Lab;
 using Maple2.Model.Enum;
 using Maple2.Model.Game.Dungeon;
@@ -34,7 +36,7 @@ public static class DesignLabCells {
 // The script host of one design lab room (our design, not retail): API v1 of the design's script reference. Play builds
 // a new state on a clean room, a console line runs in the current one. Everything a script makes is the room's: the
 // caps below hold, nothing it spawns rewards (the room is NoRewards), and Play, a stopped script and the room's close
-// free all of it. All calls come from the room's field thread.
+// free all of it. All calls come from the room's field thread, except Close once that thread has ended.
 public sealed class DesignLabRoom : IDisposable {
     public const int MaxNpcs = 50, MaxPortals = 20, MaxTimers = 20, MaxBoxes = 30, MaxCubes = 4000;
     public const int SpawnsPerSecond = 10;
@@ -43,6 +45,18 @@ public sealed class DesignLabRoom : IDisposable {
     // Portal ids of the script's portals: far above any map's own portal id.
     public const int PortalIdBase = 1_900_000_000;
     private const long TextGapMs = 1000;
+    // Requests (Run): a Play at most every PlayGapMs, a console line at most every LineGapMs, and after a request that
+    // ran t ms the next waits RequestShare * t, so requests take at most a fifth of the field thread.
+    public const long PlayGapMs = 2000, LineGapMs = 200;
+    private const int RequestShare = 4;
+    // Room work the script's calls may ask for (Spend), beside its instruction budget: per event (a Play, a console
+    // line, one handler call) and per second (not reset by Play, so a Play loop gets no fresh second).
+    public const int HostUnitsPerEvent = 10_000, HostUnitsPerSecond = 20_000;
+    // Units per call: a full 4000-cube fill (2 a cell of its box) fits one event, two fit a second.
+    public const int CubeUnits = 10, FillCellUnits = 2, ClearCubeUnits = 2, SpawnUnits = 200, PortalUnits = 50,
+        BoxUnits = 50, MoveUnits = 20;
+    // The map's own floor (DesignLabCells.MapFloor): 5 x 5 cells no cube takes.
+    private const int MapFloorCells = 25;
     private const string TimerPrefix = "lab.";
 
     // The budget cool-down is the owner's across rooms and restarts.
@@ -71,6 +85,10 @@ public sealed class DesignLabRoom : IDisposable {
     private readonly Queue<(string Event, object? A, object? B)> events = new();
     private readonly Dictionary<string, long> textNext = new();
     private long dropNoteNext;
+    private long requestNext;
+    private long requestNoteNext;
+    private long hostWindow = long.MinValue / 2;
+    private int hostSecond, hostEvent;
     private List<long> listed = [];
 
     private sealed record LabPortal(FieldPortal Portal, LabCell? Target, long CloseAt);
@@ -103,19 +121,43 @@ public sealed class DesignLabRoom : IDisposable {
     public int PortalCount => portals.Count;
     public int BoxCount => boxes.Count;
     public int TimerCount => timers.Count + calls.Count;
+    // The room work the current or last run took (tests).
+    internal int RunUnits => hostEvent;
 
     // The text of a Ugd 0x1e request. The client sends the file (Play) and a console line (Execute) with the same bytes
     // (OnPlay/OnExecute both write sub 0x1e + the string), so the text tells them apart: a file has more than one
     // line, a console line has one.
-    public LabResult Run(string text) => text.Contains('\n') ? Play(text) : Execute(text);
+    // Requests come from the client, so they are paced (PlayGapMs, LineGapMs, RequestShare); one too soon is refused
+    // with a line to the owner (at most one a second).
+    public LabResult Run(string text) {
+        long now = clock();
+        if (now < requestNext) {
+            const string tooFast = "[lab] too fast: wait a moment and send it again";
+            if (now >= requestNoteNext) {
+                requestNoteNext = now + TextGapMs;
+                SendOwner(tooFast);
+            }
+            return new LabResult(LabStatus.Error, tooFast);
+        }
+        bool play = text.Contains('\n');
+        long start = Stopwatch.GetTimestamp();
+        LabResult result = play ? Play(text) : Execute(text);
+        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        requestNext = now + Math.Max(play ? PlayGapMs : LineGapMs, RequestShare * ranMs);
+        return result;
+    }
 
     public LabResult Play(string source) {
         ResetRoom();
         playStart = clock();
+        hostEvent = 0;
         return Report(script.Play(source));
     }
 
-    public LabResult Execute(string line) => Report(script.Execute(line));
+    public LabResult Execute(string line) {
+        hostEvent = 0;
+        return Report(script.Execute(line));
+    }
 
     // One room tick: portals that close, then the due timers, the boxes' enter/leave and the queued deaths go to the
     // script's handlers, which share one tick budget.
@@ -167,6 +209,7 @@ public sealed class DesignLabRoom : IDisposable {
                 break;
             }
             (string ev, object? a, object? b) = events.Dequeue();
+            hostEvent = 0;
             Report(script.CallEvent(ev, a, b));
         }
     }
@@ -200,10 +243,12 @@ public sealed class DesignLabRoom : IDisposable {
         return true;
     }
 
-    // The room closes: the script stops and everything it made goes.
+    // The room closes: the script stops and everything it made goes, but its cubes: the field's cube layer closes
+    // with the field. From the field thread, or from the disposing thread after the field's thread was joined
+    // (FieldManager.Dispose): the script is then closed from that thread.
     public void Close() {
-        ResetRoom();
-        script.Close();
+        ResetRoom(clearCubes: false);
+        script.CloseAfterOwnerEnded();
     }
 
     public void Dispose() => Close();
@@ -229,6 +274,7 @@ public sealed class DesignLabRoom : IDisposable {
         return result;
     }
 
+    // Script text (log, error): a notice's text is HTML-encoded by its packet (InterfaceText).
     private void SendOwner(string text) {
         FieldPlayer? owner = Owner();
         owner?.Session.Send(NoticePacket.Message(text));
@@ -271,7 +317,9 @@ public sealed class DesignLabRoom : IDisposable {
         }
     }
 
-    private void ResetRoom() {
+    // Play, a stop and the close: the script's npcs, portals, timers, boxes and (but on the close) its cubes go; the
+    // owner's own cubes stay. The spawn and room-work seconds go on, so a Play does not start a fresh second.
+    private void ResetRoom(bool clearCubes = true) {
         foreach (FieldNpc npc in npcs.Values) {
             field.RemoveNpc(npc.ObjectId);
         }
@@ -285,10 +333,11 @@ public sealed class DesignLabRoom : IDisposable {
         calls.Clear();
         boxes.Clear();
         events.Clear();
-        spawnTimes.Clear();
         textNext.Clear();
         listed = [];
-        Cubes.Clear();
+        if (clearCubes) {
+            Cubes.Clear(scriptOnly: true);
+        }
         finished = false;
     }
 
@@ -374,7 +423,9 @@ public sealed class DesignLabRoom : IDisposable {
         if (banned(text)) {
             throw new LabScriptException($"{fn}: {what} holds a banned word");
         }
-        return text;
+        // The client shows balloon, banner, caption and notice text as markup; those packets (but the notice) write
+        // it as given, so a script's text is encoded here and shown as typed, never as tags.
+        return HttpUtility.HtmlEncode(text);
     }
 
     private static int Seconds(IReadOnlyList<object?> args, int index, string fn, double fallback, double max) {
@@ -418,8 +469,9 @@ public sealed class DesignLabRoom : IDisposable {
             if (Cubes.Count >= MaxCubes) {
                 throw new LabScriptException($"cube: at most {MaxCubes} cubes");
             }
+            Spend(CubeUnits, "cube");
             long handle = ++nextHandle;
-            if (!Cubes.TryPlace(handle, item, cell, rotation)) {
+            if (!Cubes.TryPlace(handle, item, cell, rotation, LabCubeOrigin.Script)) {
                 throw new LabScriptException($"cube: cell ({cell.X}, {cell.Y}, {cell.Z}) is taken");
             }
             return handle;
@@ -431,6 +483,12 @@ public sealed class DesignLabRoom : IDisposable {
             if (item <= 0) {
                 throw new LabScriptException("fill: item must be a cube item id");
             }
+            // Past the cap whatever is placed: refused before the scan, so a scan is at most MaxCubes + 25 cells.
+            long volume = (long) (max.X - min.X + 1) * (max.Y - min.Y + 1) * (max.Z - min.Z + 1);
+            if (volume > MaxCubes + MapFloorCells) {
+                throw new LabScriptException($"fill: {volume} cells would pass the cap of {MaxCubes} ({Cubes.Count} placed)");
+            }
+            Spend(FillCellUnits * volume, "fill");
             var free = new List<LabCell>();
             for (int z = min.Z; z <= max.Z; z++) {
                 for (int y = min.Y; y <= max.Y; y++) {
@@ -446,13 +504,25 @@ public sealed class DesignLabRoom : IDisposable {
                 throw new LabScriptException($"fill: {free.Count} cubes would pass the cap of {MaxCubes} ({Cubes.Count} placed)");
             }
             foreach (LabCell cell in free) {
-                Cubes.TryPlace(++nextHandle, item, cell, rotation);
+                Cubes.TryPlace(++nextHandle, item, cell, rotation, LabCubeOrigin.Script);
             }
             return (long) free.Count;
         });
-        Add("uncube", args => Handle(args, 0, "uncube") is long handle && Cubes.Remove(handle) ? true : null);
-        Add("uncube_at", args => Cubes.HandleAt(Cell(args, 0, "uncube_at")) is long handle && Cubes.Remove(handle) ? true : null);
-        Add("uncube_all", _ => (long) Cubes.Clear());
+        // A script removes only the cubes scripts placed: a hand-built cube answers nil, as an empty cell does.
+        Add("uncube", args => {
+            long? handle = Handle(args, 0, "uncube");
+            Spend(CubeUnits, "uncube");
+            return handle is long known && Cubes.Remove(known, scriptOnly: true) ? true : null;
+        });
+        Add("uncube_at", args => {
+            LabCell cell = Cell(args, 0, "uncube_at");
+            Spend(CubeUnits, "uncube_at");
+            return Cubes.HandleAt(cell) is long handle && Cubes.Remove(handle, scriptOnly: true) ? true : null;
+        });
+        Add("uncube_all", _ => {
+            Spend(ClearCubeUnits * (long) Cubes.ScriptCount, "uncube_all");
+            return (long) Cubes.Clear(scriptOnly: true);
+        });
         Add("cube_at", args => Cubes.HandleAt(Cell(args, 0, "cube_at")));
 
         // Npcs
@@ -496,9 +566,10 @@ public sealed class DesignLabRoom : IDisposable {
             if (portals.Count >= MaxPortals) {
                 throw new LabScriptException($"portal: at most {MaxPortals} portals");
             }
+            Spend(PortalUnits, "portal");
             long handle = ++nextHandle;
             Vector3 position = DesignLabCells.World(cell);
-            var metadata = new Portal(PortalIdBase + (int) handle, 0, 0, PortalType.Field, PortalActionType.Interact, position, Vector3.Zero,
+            var metadata = new Portal(PortalIdBase + FreePortalSlot(), 0, 0, PortalType.Field, PortalActionType.Interact, position, Vector3.Zero,
                 new Vector3(DesignLabCells.Size, DesignLabCells.Size, DesignLabCells.Size), 0, 0, true, false, true);
             FieldPortal fieldPortal = field.SpawnPortal(metadata, position, Vector3.Zero);
             field.Broadcast(PortalPacket.Add(fieldPortal));
@@ -524,6 +595,7 @@ public sealed class DesignLabRoom : IDisposable {
             if (boxes.Count >= MaxBoxes) {
                 throw new LabScriptException($"box: at most {MaxBoxes} boxes");
             }
+            Spend(BoxUnits, "box");
             long handle = ++nextHandle;
             boxes[handle] = new LabBox(min, max);
             return handle;
@@ -548,6 +620,7 @@ public sealed class DesignLabRoom : IDisposable {
             if (handle is not long known || PlayerOf(known) is not { } player) {
                 return null;
             }
+            Spend(MoveUnits, "move");
             player.MoveToPosition(DesignLabCells.World(cell), player.Rotation);
             return true;
         });
@@ -558,7 +631,7 @@ public sealed class DesignLabRoom : IDisposable {
             if (!TextAllowed("say")) {
                 return false;
             }
-            field.Broadcast(NoticePacket.Message(text));
+            field.Broadcast(NoticePacket.Message(text, htmlEncoded: true));
             return true;
         });
         Add("banner", args => {
@@ -648,6 +721,15 @@ public sealed class DesignLabRoom : IDisposable {
         return api;
     }
 
+    // The lowest portal id slot (1..MaxPortals) no live script portal has: ids stay in PortalIdBase + 1..20.
+    private int FreePortalSlot() {
+        for (int slot = 1; ; slot++) {
+            if (portals.Values.All(portal => portal.Portal.Value.Id != PortalIdBase + slot)) {
+                return slot;
+            }
+        }
+    }
+
     private object? Listed(IReadOnlyList<object?> args) {
         int index = Int(args, 0, "list", "index");
         return index >= 1 && index <= listed.Count ? listed[index - 1] : null;
@@ -680,6 +762,7 @@ public sealed class DesignLabRoom : IDisposable {
         if (spawnTimes.Count >= SpawnsPerSecond) {
             throw new LabScriptException($"spawn: at most {SpawnsPerSecond} spawns a second");
         }
+        Spend(SpawnUnits, "spawn");
         FieldNpc? npc = field.SpawnNpc(metadata, DesignLabCells.World(cell), new Vector3(0, 0, (float) rotation));
         if (npc == null) {
             throw new LabScriptException($"spawn: npc {id} could not be placed at ({cell.X}, {cell.Y}, {cell.Z})");
@@ -692,5 +775,23 @@ public sealed class DesignLabRoom : IDisposable {
         npcs[handle] = npc;
         npcHandles[npc.ObjectId] = handle;
         return handle;
+    }
+
+    // Room work a call asks for, taken before the work: over the event's or the second's allowance the call is a
+    // script error (a pcall may catch it; the check is O(1), so a pcall loop is held by the instruction budget).
+    private void Spend(long units, string function) {
+        long now = clock();
+        if (now - hostWindow >= 1000) {
+            hostWindow = now;
+            hostSecond = 0;
+        }
+        if (hostEvent + units > HostUnitsPerEvent) {
+            throw new LabScriptException($"{function}: too much room work in one run ({units} asked, {HostUnitsPerEvent - hostEvent} of {HostUnitsPerEvent} left)");
+        }
+        if (hostSecond + units > HostUnitsPerSecond) {
+            throw new LabScriptException($"{function}: too much room work this second ({units} asked, {HostUnitsPerSecond - hostSecond} of {HostUnitsPerSecond} left)");
+        }
+        hostEvent += (int) units;
+        hostSecond += (int) units;
     }
 }

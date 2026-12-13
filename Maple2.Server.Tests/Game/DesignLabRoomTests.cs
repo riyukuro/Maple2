@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using Maple2.Lab;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -34,7 +36,7 @@ public class DesignLabRoomTests : NpcCastFixture {
     public void CloseRoom() => room?.Close();
 
     // A lab room the test player owns with the room set on the field; spawnable: the caster, Slime and Boss.
-    private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null) {
+    private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null, LabBudget? budget = null) {
         StartCaster(Rig);
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(Rig,
             AiStateTests.Npc(CasterId), AiStateTests.Npc(Slime), AiStateTests.Npc(Boss),
@@ -48,7 +50,7 @@ public class DesignLabRoomTests : NpcCastFixture {
         now = Field.FieldTick;
         cubes = new LabCubeStub();
         room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, cubes,
-            cooldowns: new LabCooldowns(LabBudget.Default));
+            budget, new LabCooldowns(LabBudget.Default));
         typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, room);
         test.Session.Player.Position = new Vector3(0, 0, 150);
         test.TakeSent();
@@ -588,13 +590,15 @@ public class DesignLabRoomTests : NpcCastFixture {
         Assert.That(Field.Timers.Keys.Any(key => key.StartsWith("lab.")), Is.False);
     }
 
+    // The close frees the script's npcs and portals; its cubes stay for the field's cube layer, which closes with the
+    // field (no packets to a closing room).
     [Test]
-    public void Close_FreesEverything() {
+    public void Close_FreesEverythingButTheCubes() {
         Lab();
         Play($"spawn({Slime}, 2, 2, 1) portal(1, 1, 1, 'exit') cube(50100032, 3, 3, 3)");
         room.Close();
         Assert.That(room.IsRunning, Is.False);
-        Assert.That((room.NpcCount, room.PortalCount, cubes.Count), Is.EqualTo((0, 0, 0)));
+        Assert.That((room.NpcCount, room.PortalCount, cubes.Count), Is.EqualTo((0, 0, 1)));
     }
 
     [Test]
@@ -602,8 +606,10 @@ public class DesignLabRoomTests : NpcCastFixture {
         Lab();
         Assert.That(room.Run("left = 3\nlog('ready')").Status, Is.EqualTo(LabStatus.Ok));
         test.TakeSent();
+        now += DesignLabRoom.PlayGapMs;
         Assert.That(room.Run("left - 1").Status, Is.EqualTo(LabStatus.Ok));
         Assert.That(Notices(), Is.EqualTo("2"));
+        now += DesignLabRoom.LineGapMs;
         Assert.That(room.Run("x = 1\n").Status, Is.EqualTo(LabStatus.Ok), "a file");
         True("left == nil");
     }
@@ -771,6 +777,213 @@ public class DesignLabRoomTests : NpcCastFixture {
         Tick(180_000);
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon), Is.EqualTo(1), "the fail result");
         Assert.That(room.Finished, Is.True);
+    }
+    #endregion
+
+    #region limits
+    // FieldManager.Dispose closes the room on the disposing thread after the field's thread was joined.
+    [Test]
+    public void Close_FromTheDisposingThreadAfterAPlay() {
+        Lab();
+        Play($"spawn({Slime}, 2, 2, 1) cube(50100032, 1, 1, 1)");
+        Exception? thrown = null;
+        var closer = new Thread(() => {
+            try {
+                room.Close();
+            } catch (Exception e) {
+                thrown = e;
+            }
+        });
+        closer.Start();
+        closer.Join();
+        Assert.That(thrown, Is.Null);
+        Assert.That(room.IsRunning, Is.False);
+        Assert.That(room.NpcCount, Is.Zero);
+        Assert.That(cubes.Count, Is.EqualTo(1), "the cube layer closes with the field");
+    }
+
+    [Test]
+    public void Fill_BoxPastTheCapIsRefusedBeforeItsScan() {
+        Lab();
+        Play("");
+        Assert.That(Error("fill(50100032, -49, -48, 0, 24, 25, 23)"), Does.Contain("fill: 131424 cells would pass the cap of 4000 (0 placed)"));
+        Assert.That(cubes.Count, Is.Zero);
+    }
+
+    // The 4000 cells from (1, 1, 1) to (10, 20, 20), and 1000 of them up to z 5.
+    private const string FullBox = "50100032, 1, 1, 1, 10, 20, 20", Box1000 = "50100032, 1, 1, 1, 10, 20, 5";
+
+    // A run has 10,000 units: a full fill (8000) and a fill of 1000 cells (2000) fit it exactly, nothing more does.
+    [Test]
+    public void RoomWork_OneRunHasItsAllowance() {
+        Lab();
+        // 8000 + 2000 (a fill over placed cells places nothing but pays its box) is the whole 10,000; 2 more is not.
+        Play($"fill({FullBox}) a = fill({Box1000}) ok, e = pcall(fill, 50100032, 11, 1, 1, 11, 1, 1)");
+        True("a == 0 and not ok and e:find('fill: too much room work in one run', 1, true)");
+        Assert.That(cubes.Count, Is.EqualTo(4000));
+        // A console line is a new run: uncube_all's 8000 units fit it.
+        True("uncube_all() == 4000");
+    }
+
+    // The second's allowance (20,000) is not reset by Play: a third full fill in one second is refused.
+    [Test]
+    public void RoomWork_PlayDoesNotResetTheSecond() {
+        Lab();
+        Play($"fill({FullBox})");
+        Play($"fill({FullBox})");
+        // 16,000 + 4000 is the whole 20,000 of the second; 2 more is not.
+        Play($"fill({Box1000}) fill({Box1000}) ok, e = pcall(fill, 50100032, 11, 1, 1, 11, 1, 1)");
+        True("not ok and e:find('fill: too much room work this second', 1, true)");
+        Assert.That(room.Play($"fill({FullBox})").Message, Does.Contain("fill: too much room work this second"));
+        now += 1000;
+        Play($"fill({FullBox})");
+        Assert.That(cubes.Count, Is.EqualTo(4000));
+    }
+
+    // Nor the spawn second: a Play right after 10 spawns cannot spawn.
+    [Test]
+    public void Spawns_PlayDoesNotResetTheSecond() {
+        Lab();
+        Play($"for i = 1, 10 do spawn({Slime}, i, 2, 1) end");
+        Assert.That(room.Play($"spawn({Slime}, 1, 3, 1)").Message, Does.Contain("10 spawns a second"));
+    }
+
+    // The reviewer's loop: fill and uncube_all a full box as often as a run lets them: the first fill takes 8000 units
+    // and nothing after it fits, so 4000 cubes are placed in all.
+    [Test]
+    public void RoomWork_HoldsAFillLoop() {
+        Lab();
+        Play($"placed = 0 for i = 1, 1000 do local ok, n = pcall(fill, {FullBox}) if ok then placed = placed + n end pcall(uncube_all) end");
+        True("placed == 4000");
+    }
+
+    // Each handler call is a run of its own; the second is shared: 1000 cells filled and cleared (4000 units) a tick
+    // fit 5 ticks of a second.
+    [Test]
+    public void RoomWork_HandlersShareTheSecond() {
+        Lab();
+        Play($"n = 0 every(0.1, function() if pcall(fill, {Box1000}) then n = n + 1 end pcall(uncube_all) end)");
+        for (int i = 0; i < 10; i++) {
+            Tick(100);
+        }
+        True("n == 5");
+        Tick(100);
+        True("n == 6");
+    }
+
+    // Each call is charged its units (a console line is one run).
+    [TestCase("cube(50100032, 2, 1, 1)", DesignLabRoom.CubeUnits)]
+    [TestCase("uncube(1)", DesignLabRoom.CubeUnits)]
+    [TestCase("uncube_at(1, 1, 1)", DesignLabRoom.CubeUnits)]
+    [TestCase("fill(50100032, 1, 1, 1, 2, 2, 2)", 8 * DesignLabRoom.FillCellUnits)]
+    [TestCase("portal(1, 1, 1, 'exit')", DesignLabRoom.PortalUnits)]
+    [TestCase("box(1, 1, 1, 2, 2, 2)", DesignLabRoom.BoxUnits)]
+    [TestCase("move(owner(), 1, 1, 1)", DesignLabRoom.MoveUnits)]
+    [TestCase("spawn(21000029, 1, 1, 1)", DesignLabRoom.SpawnUnits)]
+    public void RoomWork_EachCallIsCharged(string call, int units) {
+        Lab();
+        Play("cube(50100032, 1, 1, 1)");
+        Assert.That(room.Execute(call).Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(room.RunUnits, Is.EqualTo(units));
+    }
+
+    // The script's reset, its stop and uncube_all remove only the cubes scripts placed; the owner's own stay, and a
+    // script cannot take one away.
+    [Test]
+    public void HandCubes_StayThroughPlayStopAndUncubeAll() {
+        Lab();
+        Assert.That(cubes.TryPlace(1_000_000, 50100032, new LabCell(5, 5, 5), 0, LabCubeOrigin.Hand), Is.True);
+        Play("cube(50100032, 1, 1, 1) on('timer', function() error('broken') end) timer('a', 1) timer('b', 2) timer('c', 3)");
+        True("cube_at(5, 5, 5) == 1000000");
+        True("uncube(1000000) == nil and uncube_at(5, 5, 5) == nil");
+        Assert.That(Error("cube(50100032, 5, 5, 5)"), Does.Contain("is taken"));
+        True("uncube_all() == 1 and cube_at(5, 5, 5) == 1000000");
+        True("type(cube(50100032, 1, 1, 1)) == 'number'");
+        Play("cube(50100032, 2, 1, 1)");
+        Assert.That((cubes.Count, cubes.HandleAt(new LabCell(1, 1, 1))), Is.EqualTo((2, (long?) null)), "Play cleared the script's cube");
+        Play("cube(50100032, 3, 1, 1) on('timer', function() error('broken') end) timer('a', 1) timer('b', 2) timer('c', 3)");
+        for (int i = 0; i < 3; i++) {
+            Tick(1000);
+        }
+        Assert.That(room.IsRunning, Is.False);
+        Assert.That((cubes.Count, cubes.HandleAt(new LabCell(5, 5, 5))), Is.EqualTo((1, (long?) 1_000_000)), "the stop cleared only the script's");
+    }
+
+    // The reviewer's loops: a million box fills in a Play and in a handler end near their time budgets.
+    [Test]
+    public void FillLoop_EndsWithinThePlayTime() {
+        Lab();
+        var watch = Stopwatch.StartNew();
+        LabResult result = room.Play("for i = 1, 1000000 do pcall(fill, 50100032, -49, -48, 0, 24, 25, 23) end\n");
+        Assert.That(watch.ElapsedMilliseconds, Is.LessThan(150), result.Message);
+    }
+
+    [Test]
+    public void FillLoop_EndsWithinTheTickTime() {
+        Lab();
+        var watch = new Stopwatch();
+        Play($"fill({FullBox}) every(0.1, function() for i = 1, 1000000 do pcall(fill, {FullBox}) end end)");
+        long worst = 0;
+        for (int i = 0; i < 4; i++) {
+            watch.Restart();
+            Tick(100);
+            worst = Math.Max(worst, watch.ElapsedMilliseconds);
+        }
+        Assert.That(worst, Is.LessThan(20));
+    }
+
+    [Test]
+    public void Requests_ArePaced() {
+        Lab();
+        Assert.That(room.Run("x = 1\n").Status, Is.EqualTo(LabStatus.Ok));
+        test.TakeSent();
+        int ran = Enumerable.Range(0, 20).Count(i => room.Run($"x = {i + 2}").Status == LabStatus.Ok);
+        Assert.That(ran, Is.Zero, "a Play holds requests for PlayGapMs");
+        Assert.That(Notices(), Is.EqualTo("[lab] too fast: wait a moment and send it again"), "one note a second");
+        // The numbers themselves (2 s after a Play, 200 ms after a line), not the constants, so a changed gap fails.
+        now += 1999;
+        Assert.That(room.Run("x = 30").Status, Is.EqualTo(LabStatus.Error));
+        now += 1;
+        Assert.That(room.Run("x = 31").Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(room.Run("x = 32").Status, Is.EqualTo(LabStatus.Error), "a line holds requests for LineGapMs");
+        now += 199;
+        Assert.That(room.Run("x = 33").Status, Is.EqualTo(LabStatus.Error));
+        now += 1;
+        Assert.That(room.Run("x = 34").Status, Is.EqualTo(LabStatus.Ok));
+        True("x == 34");
+    }
+
+    // Every shown text (notice, banner, caption, balloon, log, error) reaches the client encoded once.
+    [Test]
+    public void ShownText_IsEncodedOnce() {
+        Lab();
+        Play($"n = spawn({Slime}, 2, 2, 1) say('<b>1 &') banner('<b>2 &', 3) caption('<b>3 &', '<b>4 &', 3) " +
+            "talk(n, '<b>5 &', 3) log('<b>6 &')");
+        room.Execute("error('<b>7 &', 0)");
+        List<byte[]> sent = test.TakeSent().ToList();
+        bool Has(string text) {
+            byte[] utf16 = Encoding.Unicode.GetBytes(text);
+            return sent.Any(packet => packet.AsSpan().IndexOf(utf16) >= 0);
+        }
+        Assert.Multiple(() => {
+            for (int i = 1; i <= 7; i++) {
+                Assert.That(Has($"&lt;b&gt;{i} &amp;"), Is.True, $"text {i} encoded");
+            }
+            Assert.That(Has("<b>"), Is.False, "no raw tag");
+            Assert.That(Has("&amp;lt;"), Is.False, "nothing encoded twice");
+        });
+    }
+
+    // Portal ids take the lowest free slot of 20, so they stay in PortalIdBase + 1..20 however many were made.
+    [Test]
+    public void PortalIds_TakeFreeSlots() {
+        Lab();
+        for (int round = 0; round < 3; round++) {
+            Play("for i = 1, 20 do portal(i, 1, 1, 'exit') end");
+        }
+        int[] ids = Field.GetPortals().Where(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase)
+            .Select(portal => portal.Value.Id - DesignLabRoom.PortalIdBase).OrderBy(id => id).ToArray();
+        Assert.That(ids, Is.EqualTo(Enumerable.Range(1, 20).ToArray()));
     }
     #endregion
 }

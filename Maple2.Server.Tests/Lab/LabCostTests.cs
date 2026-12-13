@@ -212,6 +212,29 @@ public class LabCostTests {
     }
 
     [Test]
+    public void DeadlineIsCheckedAfterEachHostCall() {
+        // A host call is one instruction, so a loop of them makes ~250 calls between two hook looks (every 1000
+        // instructions). Past the first two hook periods the deadline is checked after each call: a loop of 1 ms
+        // calls under a 20 ms limit stops near its 20th call, not at the next hook look.
+        var budget = LabBudget.Default with { PlayWallMs = 20 };
+        int calls = 0;
+        var api = new LabApi();
+        api.Register("busy", _ => {
+            calls++;
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalMilliseconds < 1) {
+                Thread.SpinWait(100);
+            }
+            return null;
+        });
+        LabHarness.Isolated(budget, lab => {
+            LabResult result = lab.Play("for i = 1, 3000 do end while true do busy() end");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+            Assert.That(calls, Is.LessThan(100));
+        }, api: api);
+    }
+
+    [Test]
     public void WallTimeStopsCountAsHits() {
         var budget = LabBudget.Default with { PlayInstructions = long.MaxValue };
         LabHarness.Isolated(budget, lab => {

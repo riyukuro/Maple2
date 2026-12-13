@@ -1505,8 +1505,13 @@ public partial class FieldManager : IField {
         // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
         cancel.Dispose();
-        // The lab's script state and all it made go with the room.
-        DesignLab?.Close();
+        // The lab's script state and all it made go with the room. A failure there must not stop the rest of the
+        // dispose (or the thread that disposes fields).
+        try {
+            DesignLab?.Close();
+        } catch (Exception e) {
+            logger.Error(e, "Failed to close the design lab of {MapId}", MapId);
+        }
         Navigation.Dispose();
 
         Disposed = true;
