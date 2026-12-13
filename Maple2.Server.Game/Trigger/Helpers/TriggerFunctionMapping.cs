@@ -2,6 +2,7 @@
 using System.Numerics;
 using System.Xml;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 
 namespace Maple2.Server.Game.Trigger.Helpers;
 
@@ -155,7 +156,7 @@ public static class TriggerFunctionMapping {
         { "set_interact_object", attrs => new Trigger.SetInteractObject(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseInt(attrs?["state"]?.Value), ParseBool(attrs?["arg4"]?.Value), ParseBool(attrs?["arg3"]?.Value)) },
         { "set_ladder", attrs => new Trigger.SetLadder(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseBool(attrs?["enable"]?.Value), ParseInt(attrs?["fade"]?.Value)) },
         { "set_local_camera", attrs => new Trigger.SetLocalCamera(ParseInt(attrs?["camera_id"]?.Value), ParseBool(attrs?["enable"]?.Value)) },
-        { "set_mesh", attrs => new Trigger.SetMesh(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseInt(attrs?["start_delay"]?.Value), ParseInt(attrs?["interval"]?.Value), ParseFloat(attrs?["fade"]?.Value), attrs?["desc"]?.Value ?? string.Empty) },
+        { "set_mesh", attrs => new Trigger.SetMesh(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseInt(attrs?["start_delay"]?.Value), ParseInt(attrs?["interval"]?.Value), ParseFloatOr(attrs?["fade"]?.Value, TriggerObjectMesh.DefaultFade), attrs?["desc"]?.Value ?? string.Empty) },
         { "set_mesh_animation", attrs => new Trigger.SetMeshAnimation(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseInt(attrs?["start_delay"]?.Value), ParseInt(attrs?["interval"]?.Value)) },
         { "set_mini_game_area_for_hack", attrs => new Trigger.SetMiniGameAreaForHack(ParseInt(attrs?["box_id"]?.Value)) },
         { "set_npc_duel_hp_bar", attrs => new Trigger.SetNpcDuelHpBar(ParseBool(attrs?["is_open"]?.Value), ParseInt(attrs?["spawn_id"]?.Value), ParseInt(attrs?["duration_tick"]?.Value), ParseInt(attrs?["npc_hp_step"]?.Value)) },
@@ -171,7 +172,7 @@ public static class TriggerFunctionMapping {
         { "set_pvp_zone", attrs => new Trigger.SetPvpZone(ParseInt(attrs?["box_id"]?.Value), ParseInt(attrs?["prepare_time"]?.Value), ParseInt(attrs?["match_time"]?.Value), ParseInt(attrs?["additional_effect_id"]?.Value), ParseInt(attrs?["type"]?.Value), ParseIntArray(attrs?["box_ids"]?.Value)) },
         { "set_quest_accept", attrs => new Trigger.SetQuestAccept(ParseInt(attrs?["quest_id"]?.Value)) },
         { "set_quest_complete", attrs => new Trigger.SetQuestComplete(ParseInt(attrs?["quest_id"]?.Value)) },
-        { "set_random_mesh", attrs => new Trigger.SetRandomMesh(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseInt(attrs?["start_delay"]?.Value), ParseInt(attrs?["interval"]?.Value), ParseInt(attrs?["fade"]?.Value)) },
+        { "set_random_mesh", attrs => RandomMesh(attrs) },
         { "set_rope", attrs => new Trigger.SetRope(ParseInt(attrs?["trigger_id"]?.Value), ParseBool(attrs?["visible"]?.Value), ParseBool(attrs?["enable"]?.Value), ParseInt(attrs?["fade"]?.Value)) },
         { "set_scene_skip", attrs => new Trigger.SetSceneSkip(attrs?["state"]?.Value ?? string.Empty, attrs?["action"]?.Value ?? string.Empty) },
         { "set_skill", attrs => new Trigger.SetSkill(ParseIntArray(attrs?["trigger_ids"]?.Value), ParseBool(attrs?["enable"]?.Value)) },
@@ -427,6 +428,17 @@ public static class TriggerFunctionMapping {
     // (GameObjectEffectNifCtx(), gameobjecteffectnifctx.cpp:34-37, m_fScale 1.0f).
     public static float ParseFloatOr(string? value, float absent) {
         return string.IsNullOrEmpty(value) ? absent : ParseFloat(value);
+    }
+
+    // set_random_mesh: arg3 mesh_count, arg4 start_delay, arg5 interval. A script ingested before these names wrote
+    // the same three arguments as start_delay, interval and fade (no mesh_count): they are read in that order.
+    private static Trigger.SetRandomMesh RandomMesh(XmlAttributeCollection? attrs) {
+        int[] ids = ParseIntArray(attrs?["trigger_ids"]?.Value);
+        bool visible = ParseBool(attrs?["visible"]?.Value);
+        if (attrs?["mesh_count"] == null) {
+            return new Trigger.SetRandomMesh(ids, visible, ParseInt(attrs?["start_delay"]?.Value), ParseInt(attrs?["interval"]?.Value), ParseInt(attrs?["fade"]?.Value));
+        }
+        return new Trigger.SetRandomMesh(ids, visible, ParseInt(attrs["mesh_count"]!.Value), ParseInt(attrs["start_delay"]?.Value), ParseInt(attrs["interval"]?.Value));
     }
 
     // A flag: "1" or "true"; any other number than 0 reads as set too. The NA 52000135_qd main script writes

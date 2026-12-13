@@ -707,9 +707,11 @@ internal class TriggerDefinitionOverride {
             Names = BuildNameOverride(("questID", "questId")),
             Types = BuildTypeOverride(("questId", Required)),
         };
+        // arg3 is how many of the meshes change, arg5 the time between them; the retail server sends each with fade 3
+        // whatever arg5 is (no fade argument).
         ActionOverride["set_random_mesh"] = new TriggerDefinitionOverride("set_random_mesh") {
-            Names = BuildNameOverride(("arg1", "triggerIds"), ("arg2", "visible"), ("arg3", "startDelay"), ("arg4", "interval"), ("arg5", "fade")),
-            Types = BuildTypeOverride(("triggerIds", Required), ("visible", null), ("startDelay", null), ("interval", null), ("fade", null)),
+            Names = BuildNameOverride(("arg1", "triggerIds"), ("arg2", "visible"), ("arg3", "meshCount"), ("arg4", "startDelay"), ("arg5", "interval")),
+            Types = BuildTypeOverride(("triggerIds", Required), ("visible", null), ("meshCount", null), ("startDelay", null), ("interval", null)),
         };
         ActionOverride["set_rope"] = new TriggerDefinitionOverride("set_rope") {
             Names = BuildNameOverride(("arg1", "triggerId"), ("arg2", "visible"), ("arg3", "enable"), ("arg4", "fade")),

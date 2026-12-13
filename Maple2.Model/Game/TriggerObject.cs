@@ -30,6 +30,9 @@ public abstract class TriggerObject<T> : ITriggerObject where T : Ms2Trigger {
 public class TriggerObjectSound(Ms2TriggerSound metadata) : TriggerObject<Ms2TriggerSound>(metadata);
 
 public class TriggerObjectMesh : TriggerObject<Ms2TriggerMesh> {
+    // The fade the retail server sends for set_mesh without a fade argument and for every set_random_mesh mesh.
+    public const int DefaultFade = 3;
+
     public bool MinimapVisible { get; init; }
     public int Fade { get; set; }
     public float Scale { get; set; }
@@ -43,7 +46,7 @@ public class TriggerObjectMesh : TriggerObject<Ms2TriggerMesh> {
     public override void WriteTo(IByteWriter writer) {
         base.WriteTo(writer);
         writer.WriteBool(MinimapVisible);
-        writer.WriteInt(Fade); // Fade 10 = 1s?
+        writer.WriteInt(Fade); // tenths of a second: the client fades over Fade * 0.1 s
         writer.WriteUnicodeString();
         writer.WriteFloat(Scale);
     }

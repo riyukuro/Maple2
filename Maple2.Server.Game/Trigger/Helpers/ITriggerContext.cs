@@ -161,7 +161,7 @@ public interface ITriggerContext {
     public void SetPvpZone(int boxId, int prepareTime, int matchTime, int additionalEffectId, int type, int[] boxIds);
     public void SetQuestAccept(int questId);
     public void SetQuestComplete(int questId);
-    public void SetRandomMesh(int[] triggerIds, bool visible, int startDelay, int interval, int fade);
+    public void SetRandomMesh(int[] triggerIds, bool visible, int meshCount, int startDelay, int interval);
     public void SetRope(int triggerId, bool visible, bool enable, int fade);
     public void SetSceneSkip(string state, string nextState);
     public void SetSkill(int[] triggerIds, bool enable);

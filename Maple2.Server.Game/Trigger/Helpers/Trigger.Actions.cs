@@ -634,8 +634,8 @@ public partial class Trigger {
         public void Execute(TriggerContext context) => context.SetQuestComplete(questId);
     }
 
-    public class SetRandomMesh(int[] triggerIds, bool visible, int startDelay, int interval, int fade) : IAction {
-        public void Execute(TriggerContext context) => context.SetRandomMesh(triggerIds, visible, startDelay, interval, fade);
+    public class SetRandomMesh(int[] triggerIds, bool visible, int meshCount, int startDelay, int interval) : IAction {
+        public void Execute(TriggerContext context) => context.SetRandomMesh(triggerIds, visible, meshCount, startDelay, interval);
     }
 
     public class SetRope(int triggerId, bool visible, bool enable, int fade) : IAction {

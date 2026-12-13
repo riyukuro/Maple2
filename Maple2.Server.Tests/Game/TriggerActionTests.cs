@@ -183,6 +183,24 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(context.Events.Count, Is.Zero);
     }
 
+    // Without a fade argument (2222 KR uses, the mesh puzzle of 61000002 among them) the retail server sends fade 3, which
+    // the client plays over 0.3 s; an explicit 0 stays 0.
+    [Test]
+    public void SetMesh_WithoutFadeSendsThree() {
+        Start(Mesh(1101), Mesh(1102));
+
+        Action("""<action name="set_mesh" trigger_ids="1101" visible="1" />""");
+        Action("""<action name="set_mesh" trigger_ids="1102" visible="1" fade="0" />""");
+
+        Assert.That(Updates().Select(update => (update.Id, Fade(update.Body))), Is.EqualTo(new[] { (1101, 3), (1102, 0) }));
+    }
+
+    // The mesh's minimap flag, then its fade.
+    private static int Fade(ByteReader body) {
+        body.ReadBool();
+        return body.ReadInt();
+    }
+
     // With an interval the meshes change one by one through the script's queue: nothing is sent yet.
     [Test]
     public void SetMesh_IntervalQueuesEachMesh() {
@@ -380,6 +398,45 @@ public class TriggerFieldObjectTests : TriggerTestBase {
 
         Assert.That(Updates().Select(update => update.Id).Order(), Is.EqualTo(new[] { 1101, 1102 }));
         Assert.That(Field.TriggerObjects.Meshes.Values.Select(mesh => mesh.Visible), Is.All.True);
+    }
+
+    // GitHub issue #133: arg3 is the count, arg5 the time between meshes, and each mesh fades over 0.3 s. The bridge
+    // of 02000331 (arg3 16, arg4 100, arg5 100) took 100 as the fade, 10 s, where the retail server sends 3 for all of
+    // its 16 meshes.
+    [Test]
+    public void SetRandomMesh_CountOfTheMeshesWithTheFixedFade() {
+        Start(Mesh(1101), Mesh(1102), Mesh(1103), Mesh(1104));
+
+        Action("""<action name="set_random_mesh" trigger_ids="1101-1104" visible="1" mesh_count="2" start_delay="0" interval="0" />""");
+
+        List<(int Id, bool Visible, ByteReader Body)> updates = Updates();
+        Assert.That(updates, Has.Count.EqualTo(2));
+        Assert.That(updates.Select(update => Fade(update.Body)), Is.All.EqualTo(3));
+        Assert.That(Field.TriggerObjects.Meshes.Values.Count(mesh => mesh.Visible), Is.EqualTo(2));
+    }
+
+    // The interval queues one mesh per step.
+    [Test]
+    public void SetRandomMesh_IntervalQueuesTheCount() {
+        Start(Mesh(1101), Mesh(1102), Mesh(1103));
+
+        Action("""<action name="set_random_mesh" trigger_ids="1101-1103" visible="1" mesh_count="2" start_delay="100" interval="100" />""");
+
+        Assert.That(context.Events.Count, Is.EqualTo(2));
+        Assert.That(Updates(), Is.Empty);
+    }
+
+    // A script ingested before the names wrote the arguments as start_delay (the count), interval (the start delay) and
+    // fade (the interval).
+    [Test]
+    public void SetRandomMesh_EarlierIngestNamesReadInOrder() {
+        Start(Mesh(1101), Mesh(1102), Mesh(1103), Mesh(1104), Mesh(1201, visible: true), Mesh(1202, visible: true));
+
+        Action("""<action name="set_random_mesh" trigger_ids="1101-1104" visible="1" start_delay="3" interval="0" fade="0" />""");
+        Assert.That(Updates().Select(update => Fade(update.Body)), Is.EqualTo(new[] { 3, 3, 3 }));
+
+        Action("""<action name="set_random_mesh" trigger_ids="1201,1202" visible="0" start_delay="2" interval="100" fade="100" />""");
+        Assert.That(context.Events.Count, Is.EqualTo(2));
     }
 }
 

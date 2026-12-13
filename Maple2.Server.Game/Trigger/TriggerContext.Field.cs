@@ -312,13 +312,17 @@ public partial class TriggerContext {
         Broadcast(PortalPacket.Update(portal));
     }
 
-    public void SetRandomMesh(int[] triggerIds, bool visible, int startDelay, int interval, int fade) {
-        DebugLog("[SetRandomMesh] triggerIds:{Ids}, visible:{Visible}, startDelay:{StartDelay}, interval:{Interval}, fade:{Fade}",
-            string.Join(", ", triggerIds), visible, startDelay, interval, fade);
+    // meshCount of the meshes, picked at random, change one per interval, each with the fixed fade: the retail server
+    // sends exactly meshCount (16 of 10001-10016 on 02000331, 20 of 1-100 on 61000002) and fade 3 for all 361 KR uses,
+    // whatever their arg5 (the interval: 100 ms apart for 100, 1 s for 1000); 0 or more than the list changes them all.
+    public void SetRandomMesh(int[] triggerIds, bool visible, int meshCount, int startDelay, int interval) {
+        DebugLog("[SetRandomMesh] triggerIds:{Ids}, visible:{Visible}, meshCount:{Count}, startDelay:{StartDelay}, interval:{Interval}",
+            string.Join(", ", triggerIds), visible, meshCount, startDelay, interval);
         // A copy, not the cached action's list (see SetCube).
         triggerIds = triggerIds.ToArray();
         Random.Shared.Shuffle(triggerIds);
-        UpdateMesh(triggerIds, visible, startDelay, interval, fade);
+        int count = meshCount > 0 ? Math.Min(meshCount, triggerIds.Length) : triggerIds.Length;
+        UpdateMesh(new ArraySegment<int>(triggerIds, 0, count), visible, startDelay, interval, TriggerObjectMesh.DefaultFade);
     }
 
     private void UpdateMesh(ArraySegment<int> triggerIds, bool visible, int delay, int interval, int fade = 0) {
