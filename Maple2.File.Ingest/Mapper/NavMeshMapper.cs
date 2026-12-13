@@ -28,9 +28,12 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class NavMeshMapper {
     private readonly HashSet<string> xBlocks;
+    private readonly NavmeshInput input;
+    private bool built; // GenerateNavMesh wrote a navmesh for the map being parsed
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
     private readonly List<string> fileLines = []; // used for debugging
+    private readonly HashSet<uint> mapLlids = []; // the nifs the current map's build looked up (NavmeshInput)
 
     private readonly List<Vector3> vertexBuffer = [
         new Vector3(-0.75f, 0.75f, 0.0f),
@@ -102,18 +105,20 @@ public class NavMeshMapper {
         Directory.CreateDirectory(Paths.NAVMESH_DIR);
         Directory.CreateDirectory(Paths.NAVMESH_HASH_DIR);
 
+        input = new NavmeshInput(exportedReader);
         Map(exportedReader, xBlockParser);
     }
 
     private void Map(M2dReader exportedReader, XBlockParser xBlockParser) {
         // Check the stored navmeshes before parsing: on a repeat ingest nearly every map already has its
-        // navmesh, and parsing every xblock only to skip them took ~25-50 s. The hash checks run in parallel, the
-        // messages stay in map order. Only the maps without a valid navmesh are parsed, one by one.
+        // navmesh, and parsing every xblock only to skip them took ~25-50 s. A navmesh is kept when its file
+        // matches its hash and it was built from the map's current input (NavmeshInput); the checks run in
+        // parallel, the messages stay in map order. Only the other maps are parsed, one by one.
         List<string> pending = [];
         foreach ((string xblock, bool current) in XBlockNames(exportedReader)
                      .Where(xBlocks.Contains)
                      .AsParallel().AsOrdered()
-                     .Select(xblock => (xblock, NavmeshHash.HasValidHash(xblock)))) {
+                     .Select(xblock => (xblock, NavmeshHash.HasValidHash(xblock) && input.IsCurrent(xblock)))) {
             if (current) {
                 Console.WriteLine($"Navmesh already exists for {xblock}");
                 continue;
@@ -126,8 +131,16 @@ public class NavMeshMapper {
             return;
         }
 
+        List<string> notBuilt = [];
         foreach (string xblock in pending) {
+            built = false;
             xBlockParser.ParseMap(xblock, entities => GenerateNavMesh(xblock, entities));
+            if (!built) {
+                notBuilt.Add(xblock);
+            }
+        }
+        if (notBuilt.Count > 0) {
+            Console.WriteLine($"Navmesh not built for {notBuilt.Count} of {pending.Count} maps (an existing navmesh of these is from older input): {string.Join(' ', notBuilt)}");
         }
     }
 
@@ -142,6 +155,7 @@ public class NavMeshMapper {
     }
 
     private void GenerateNavMesh(string xblock, IEnumerable<IMapEntity> entities) {
+        mapLlids.Clear();
         fileLines.Clear(); // debug lines of one map only (they grew over every map of a full rebuild)
 
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -264,6 +278,8 @@ public class NavMeshMapper {
             fs.Close();
 
             NavmeshHash.WriteHash(xblock);
+            input.Write(xblock, mapLlids);
+            built = true;
 
             stopwatch.Stop();
             Console.WriteLine($"Generated navmesh for {xblock} in {stopwatch.ElapsedMilliseconds}ms");
@@ -285,6 +301,7 @@ public class NavMeshMapper {
         }
 
         uint llid = Convert.ToUInt32(mesh.NifAsset.Substring(mesh.NifAsset.LastIndexOf(':') + 1, 8), 16);
+        mapLlids.Add(llid);
         if (!NifParserHelper.nifDocuments.TryGetValue(llid, out NifDocument? document)) {
             Console.WriteLine($"Failed to find asset: {mesh.NifAsset} for {mesh.ModelName}");
         }

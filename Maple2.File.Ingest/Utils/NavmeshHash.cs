@@ -25,6 +25,12 @@ public static class NavmeshHash {
         System.IO.File.WriteAllText(hashPath, newHash);
     }
 
+    // The hash stored for the navmesh ("" when there is none), as WriteHash wrote it.
+    public static string StoredHash(string filename) {
+        string hashPath = Path.Combine(Paths.NAVMESH_HASH_DIR, $"{filename}-hash");
+        return System.IO.File.Exists(hashPath) ? System.IO.File.ReadAllText(hashPath) : "";
+    }
+
     private static string GetHash(string filename) {
         string filepath = Path.Combine(Paths.NAVMESH_DIR, $"{filename}.navmesh");
 

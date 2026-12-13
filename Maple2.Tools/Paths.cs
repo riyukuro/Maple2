@@ -13,5 +13,7 @@ public static class Paths {
 
     public static readonly string NAVMESH_DIR = Path.Combine(SOLUTION_DIR, "Maple2.Server.Game", "Navmeshes");
     public static readonly string NAVMESH_HASH_DIR = Path.Combine(SOLUTION_DIR, "Maple2.Server.Game", "Navmeshes", "Hashes");
+    // Keys of the input each navmesh was built from (the ingest writes them; not in the Navmeshes data).
+    public static readonly string NAVMESH_INPUT_DIR = Path.Combine(SOLUTION_DIR, "Maple2.Server.Game", "NavmeshInputs");
 
 }
