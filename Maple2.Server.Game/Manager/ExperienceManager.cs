@@ -147,7 +147,9 @@ public sealed class ExperienceManager {
     }
 
     // message: the reason to name instead of the exp type's own (a gather or a craft names its mastery type).
-    public long AddExp(ExpType expType, float modifier = 1f, long additionalExp = 0, ExpMessageCode? message = null) {
+    // paysInLab: the exp was earned outside a design lab (an experience orb from a box, mail or quest), so it is paid there too.
+    public long AddExp(ExpType expType, float modifier = 1f, long additionalExp = 0, ExpMessageCode? message = null,
+                       bool paysInLab = false) {
         if (session.Field is null) return 0;
         if (!session.TableMetadata.CommonExpTable.Entries.TryGetValue(expType, out CommonExpTable.Entry? entry)
             || !session.TableMetadata.ExpTable.ExpBase.TryGetValue(entry.ExpTableId, out IReadOnlyDictionary<int, long>? expBase)) {
@@ -183,7 +185,7 @@ public sealed class ExperienceManager {
             modifier = CommonExpRules.WithRate(modifier, session.Player.Stats.Values[massive].Multiplier());
         }
         return AddExp(CommonExpRules.Amount(expValue, modifier, entry.Factor, additionalExp), message ?? expType.Message(), kill: false,
-            prestigeType: PrestigeRules.OwnRow(expType), prestigeRate: prestigeRate, paysInLab: DesignLabRules.PaysInLab(expType));
+            prestigeType: PrestigeRules.OwnRow(expType), prestigeRate: prestigeRate, paysInLab: paysInLab || DesignLabRules.PaysInLab(expType));
     }
 
     // Decorating exp for a cube the player placed in a home (ConstructExpRules); the count is stored before the exp. It is

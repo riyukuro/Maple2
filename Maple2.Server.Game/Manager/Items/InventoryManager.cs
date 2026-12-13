@@ -433,7 +433,8 @@ public class InventoryManager {
                 session.Currency.Change(CurrencyType.ValorToken, add.Amount);
                 break;
             case 90000008: // ExperienceOrb
-                session.Exp.AddExp(ExpType.expDrop, additionalExp: add.Amount);
+                // No orb reaches here from a design lab's own room (its drops and pickups are closed), so it pays there too.
+                session.Exp.AddExp(ExpType.expDrop, additionalExp: add.Amount, paysInLab: true);
                 break;
             case 90000009: // SpiritOrb
                 session.Stats.Values[BasicAttribute.Spirit].Add(add.Amount);

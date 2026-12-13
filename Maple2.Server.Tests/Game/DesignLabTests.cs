@@ -489,8 +489,8 @@ public class DesignLabTests {
         });
     }
 
-    // Exp earned outside the lab pays in it: an item's effect, an npc's trade (paysInLab) and a guild check-in. The
-    // lab's own static exp and a common exp row of the room (expDrop) pay none.
+    // Exp earned outside the lab pays in it: an item's effect, an npc's trade (paysInLab), a guild check-in and an
+    // experience orb from a box, mail or quest. The lab's own static exp and a common exp row of the room (expDrop) pay none.
     [TestCase(true)]
     [TestCase(false)]
     public void OutsideExp_PaysInALab_LabExpDoesNot(bool lab) {
@@ -504,8 +504,13 @@ public class DesignLabTests {
         long labStatic = character.Exp - itemEffect;
         long guild = exp.AddExp(ExpType.guildUserExp);
         long drop = exp.AddExp(ExpType.expDrop);
+        long beforeOrb = character.Exp;
+        bool orbAdded = test.Session.Item.Inventory.Add(new Item(TestGameSession.Metadata(90000008), 1, 100));
+        long orb = character.Exp - beforeOrb;
 
         Assert.Multiple(() => {
+            Assert.That(orbAdded, Is.True);
+            Assert.That(orb, Is.GreaterThan(0));
             Assert.That(itemEffect, Is.EqualTo(300));
             Assert.That(labStatic, Is.EqualTo(lab ? 0 : 200));
             Assert.That(guild, Is.GreaterThan(0));
