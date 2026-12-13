@@ -1,4 +1,4 @@
-﻿﻿using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Numerics;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
