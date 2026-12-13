@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+﻿﻿using System.Diagnostics;
 using System.Numerics;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
@@ -99,8 +99,12 @@ public class NavMeshMapper {
     ];
 
     // xBlockParser: the parser the ingest's map passes already use (building another type index took 10-30 s).
-    public NavMeshMapper(MetadataContext db, M2dReader exportedReader, XBlockParser xBlockParser) {
-        xBlocks = db.MapMetadata.Select(metadata => metadata.XBlock).ToHashSet();
+    public NavMeshMapper(MetadataContext db, M2dReader exportedReader, XBlockParser xBlockParser)
+        : this(db.MapMetadata.Select(metadata => metadata.XBlock).ToHashSet(), exportedReader, xBlockParser) { }
+
+    // xBlocks: the maps to build (the ones with a MapMetadata row).
+    internal NavMeshMapper(HashSet<string> xBlocks, M2dReader exportedReader, XBlockParser xBlockParser) {
+        this.xBlocks = xBlocks;
 
         Directory.CreateDirectory(Paths.NAVMESH_DIR);
         Directory.CreateDirectory(Paths.NAVMESH_HASH_DIR);
@@ -232,12 +236,14 @@ public class NavMeshMapper {
 
         RcBuilderConfig bcfg = new RcBuilderConfig(config, geomProvider.GetMeshBoundsMin(), geomProvider.GetMeshBoundsMax());
 
+        string step = "heightfield";
         try {
             RcBuilder rcBuilder = new RcBuilder();
             RcContext ctx = new RcContext();
 
             RcHeightfield solid = BuildSolidHeightfield(tris, areas, geomProvider, bcfg, ctx);
 
+            step = "recast";
             RcBuilderResult results = rcBuilder.Build(ctx, bcfg.tileX, bcfg.tileZ, geomProvider, bcfg.cfg, solid, keepInterResults: true);
 
             if (results.SolidHeightfiled == null) {
@@ -257,16 +263,19 @@ public class NavMeshMapper {
 
             // jumpLinkBuilder.Build(geomProvider, settings, [results], jumpLinkBuilderConfig);
 
+            step = "mesh data";
             DtMeshData? meshData = BuildMeshData(geomProvider, config.Cs, config.Ch, config.WalkableHeightWorld, config.WalkableRadiusWorld, config.WalkableClimbWorld, results);
             if (meshData == null) {
                 return;
             }
 
+            step = "navmesh";
             DtNavMesh? navMesh = BuildNavMesh(meshData, DotRecastHelper.VERTS_PER_POLY);
             if (navMesh == null) {
                 return;
             }
 
+            step = "write";
             string navmeshFilePath = Path.Combine(Paths.NAVMESH_DIR, $"{xblock}.navmesh");
 
             using FileStream fs = new FileStream(navmeshFilePath, FileMode.Create, FileAccess.Write);
@@ -286,7 +295,9 @@ public class NavMeshMapper {
             return;
         } catch (Exception ex) {
             stopwatch.Stop();
-            Console.WriteLine($"Failed to generate navmesh for {xblock} due to {ex.Message}");
+            // One line: the step that failed, the map's size, the exception and its frames.
+            string frames = string.Join(" <- ", (ex.StackTrace ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(8));
+            Console.WriteLine($"Failed to generate navmesh for {xblock} in step '{step}' ({verts.Count / 3} verts, {tris.Count / 3} tris) due to {ex.GetType().Name}: {ex.Message} [{frames}]");
             return;
         }
     }
