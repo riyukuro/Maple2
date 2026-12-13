@@ -30,18 +30,18 @@ public class PortalMaskIngestDataTests {
         }
         using var exported = new M2dReader(Path.Combine(root!, "Resource/Exported.m2d"));
 
-        // The raw values: the entity's own MaskQuestID and MaskQuestState properties, by xblock and entity id.
+        // The raw values: the entity's own MaskQuestID and MaskQuestState properties, by xblock and entity id. The files
+        // are read and searched in parallel (the reader decrypts each entry on its own, as XBlockParser.Parallel does);
+        // the dictionary is then filled in file order, so a repeated key keeps the last file's value as before.
         var raw = new Dictionary<(string, string), Raw>();
-        foreach (PackFileEntry file in exported.Files.Where(file => file.Name.StartsWith("xblock/", StringComparison.OrdinalIgnoreCase))) {
-            string xblock = Path.GetFileNameWithoutExtension(file.Name).ToLowerInvariant();
-            foreach (XmlElement entity in exported.GetXmlDocument(file).SelectNodes("//entity")?.OfType<XmlElement>() ?? []) {
-                string? Value(string name) => (entity.SelectSingleNode($"property[@name='{name}']/set") as XmlElement)?.GetAttribute("value");
-                string? ids = Value("MaskQuestID");
-                string? states = Value("MaskQuestState");
-                if (ids != null || states != null) {
-                    raw[(xblock, entity.GetAttribute("id").ToLowerInvariant())] = new Raw(ids, states);
-                }
-            }
+        IEnumerable<((string, string) Key, Raw Value)> found = exported.Files
+            .Where(file => file.Name.StartsWith("xblock/", StringComparison.OrdinalIgnoreCase))
+            .AsParallel().AsOrdered()
+            .Select(file => RawMasks(exported, file))
+            .AsSequential()
+            .SelectMany(list => list);
+        foreach (((string, string) key, Raw value) in found) {
+            raw[key] = value;
         }
 
         List<(string XBlock, string EntityId, Portal Mapped)> portals = new XBlockParser(exported, new FlatTypeIndex(exported)).Parallel()
@@ -68,5 +68,20 @@ public class PortalMaskIngestDataTests {
             Assert.That(masked, Is.GreaterThan(0), "no portal of the data has a quest mask");
             Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(20)));
         });
+    }
+
+    // One xblock file's entities with a MaskQuestID or MaskQuestState property, in document order.
+    private static List<((string, string) Key, Raw Value)> RawMasks(M2dReader exported, PackFileEntry file) {
+        string xblock = Path.GetFileNameWithoutExtension(file.Name).ToLowerInvariant();
+        var list = new List<((string, string), Raw)>();
+        foreach (XmlElement entity in exported.GetXmlDocument(file).SelectNodes("//entity")?.OfType<XmlElement>() ?? []) {
+            string? Value(string name) => (entity.SelectSingleNode($"property[@name='{name}']/set") as XmlElement)?.GetAttribute("value");
+            string? ids = Value("MaskQuestID");
+            string? states = Value("MaskQuestState");
+            if (ids != null || states != null) {
+                list.Add(((xblock, entity.GetAttribute("id").ToLowerInvariant()), new Raw(ids, states)));
+            }
+        }
+        return list;
     }
 }
