@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <AssemblyName>Maple2.Lab</AssemblyName>
+        <RootNamespace>Maple2.Lab</RootNamespace>
+        <LangVersion>12</LangVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Only the native Lua 5.4 library of this package is used (runtimes/*/native, MIT).
+             The host calls it through its own P/Invoke layer (LuaNative), not through KeraLua's managed wrapper.
+             Pinned: 1.4.11 carries Lua 5.4.9; the sandbox and budget tests (Maple2.Server.Tests/Lab) are written
+             against that runtime, so a new version is taken only together with a green run of them. -->
+        <PackageReference Include="KeraLua" Version="1.4.11" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Maple2.Server.Tests" />
+    </ItemGroup>
+
+</Project>

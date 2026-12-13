@@ -24,6 +24,7 @@
       <ProjectReference Include="..\Maple2.Server.World\Maple2.Server.World.csproj" />
       <ProjectReference Include="..\Maple2.Server.Web\Maple2.Server.Web.csproj" />
       <ProjectReference Include="..\Maple2.File.Ingest\Maple2.File.Ingest.csproj" />
+      <ProjectReference Include="..\Maple2.Lab\Maple2.Lab.csproj" />
     </ItemGroup>
 
 </Project>

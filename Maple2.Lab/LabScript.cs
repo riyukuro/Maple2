@@ -1,0 +1,486 @@
+﻿using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using static Maple2.Lab.LuaNative;
+
+namespace Maple2.Lab;
+
+public enum LabStatus {
+    Ok,
+    /// <summary>A compile or runtime error; Message holds "[lab] line N: message".</summary>
+    Error,
+    /// <summary>A budget ran out or handlers failed too often; the state was closed.</summary>
+    Stopped,
+    /// <summary>The owner hit budgets too often; nothing ran.</summary>
+    CoolingDown,
+    /// <summary>The script defines no function by that name.</summary>
+    NoHandler,
+    /// <summary>No script is running.</summary>
+    NotRunning,
+}
+
+public enum LabStop {
+    None,
+    Instructions,
+    WallTime,
+    Memory,
+    HandlerErrors,
+}
+
+public readonly record struct LabResult(LabStatus Status, string? Message = null, LabStop Stop = LabStop.None) {
+    public bool Ok => Status == LabStatus.Ok;
+}
+
+/// <summary>
+/// One sandboxed Lua 5.4 script of a room. Play runs a chunk in a fresh state, Execute runs a console line
+/// in the current state, CallHandler calls a global function of the script. Every budget hit stops the
+/// script and frees its state; the host never sees a Lua error as an exception.
+/// All calls must come from one thread (the room's field thread); another thread gets an
+/// InvalidOperationException.
+/// </summary>
+public sealed class LabScript : IDisposable {
+    internal const int LogId = 1;
+    internal const int ChargeId = 2;
+    internal const int FirstApiId = 16;
+    internal const string ShowKey = "lab.show";
+    private const string ChunkName = "=lab";
+    private const int MaxArgs = 16;
+    private const int MaxErrorChars = 500;
+    private const int MaxStringBytes = 64 * 1024;
+
+    private readonly LabBudget budget;
+    private readonly LabCooldowns cooldowns;
+    private readonly long ownerId;
+    private readonly long seed;
+    private readonly Action<string> log;
+    private readonly (string Name, LabFunction Function)[] functions;
+    private readonly string[] functionNames;
+
+    private LabState? state;
+    private int threadId;
+    private bool busy;
+    private int logLines;
+    private int handlerErrors;
+    private long tickUsed;
+    private readonly long tickBudget;
+
+    public LabScript(LabApi api, LabBudget budget, LabCooldowns cooldowns, long ownerId, long seed, Action<string> log) {
+        ArgumentNullException.ThrowIfNull(api);
+        this.budget = budget ?? throw new ArgumentNullException(nameof(budget));
+        this.cooldowns = cooldowns ?? throw new ArgumentNullException(nameof(cooldowns));
+        this.log = log ?? throw new ArgumentNullException(nameof(log));
+        this.ownerId = ownerId;
+        this.seed = seed;
+        functions = api.Functions.ToArray();
+        functionNames = functions.Select(f => f.Name).ToArray();
+        tickBudget = MsToTicks(budget.TickWallMs);
+    }
+
+    /// <summary>True while a state is open (after Play, until a stop or Close).</summary>
+    public bool IsRunning => state != null;
+
+    /// <summary>Bytes held by the current state, as counted by its allocator.</summary>
+    public long MemoryBytes => state?.Bytes ?? 0;
+
+    /// <summary>Most bytes any of this script's states has held.</summary>
+    public long PeakMemoryBytes => Math.Max(closedPeak, state?.PeakBytes ?? 0);
+
+    /// <summary>Native states not yet freed (0 or 1).</summary>
+    internal int OpenStates { get; private set; }
+
+    private long closedPeak;
+
+    /// <summary>Runs a script in a fresh state. The state stays open for handlers and the console.</summary>
+    public LabResult Play(string source) {
+        Enter();
+        try {
+            if (CoolingDown(out LabResult cooling)) {
+                return cooling;
+            }
+            CloseState();
+            handlerErrors = 0;
+            byte[] bytes = Encoding.UTF8.GetBytes(source);
+            if (bytes.Length > budget.ChunkBytes) {
+                return new LabResult(LabStatus.Error, $"[lab] error: script is too large ({bytes.Length} bytes, limit {budget.ChunkBytes})");
+            }
+            int closeLine = LabSource.FindCloseAttribute(source);
+            if (closeLine > 0) {
+                return new LabResult(LabStatus.Error, $"[lab] line {closeLine}: to-be-closed variables are not allowed");
+            }
+            if (!Open(out LabResult failed)) {
+                return failed;
+            }
+            return RunChunk(bytes, null);
+        } finally {
+            busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Runs one console line in the current state (a fresh one when none is open). An expression logs
+    /// its values.
+    /// </summary>
+    public LabResult Execute(string line) {
+        Enter();
+        try {
+            if (CoolingDown(out LabResult cooling)) {
+                return cooling;
+            }
+            byte[] expression = Encoding.UTF8.GetBytes("return " + line);
+            if (expression.Length > budget.ChunkBytes) {
+                return new LabResult(LabStatus.Error, $"[lab] error: line is too large ({expression.Length - 7} bytes, limit {budget.ChunkBytes})");
+            }
+            int closeLine = LabSource.FindCloseAttribute(line);
+            if (closeLine > 0) {
+                return new LabResult(LabStatus.Error, $"[lab] line {closeLine}: to-be-closed variables are not allowed");
+            }
+            if (state == null) {
+                handlerErrors = 0;
+                if (!Open(out LabResult failed)) {
+                    return failed;
+                }
+            }
+            return RunChunk(expression, Encoding.UTF8.GetBytes(line));
+        } finally {
+            busy = false;
+        }
+    }
+
+    /// <summary>Starts a room tick: handler calls until the next BeginTick share TickWallMs.</summary>
+    public void BeginTick() {
+        CheckThread();
+        tickUsed = 0;
+    }
+
+    /// <summary>
+    /// Calls the script's global function name with the given arguments (null, bool, int, long, float,
+    /// double or string). A runtime error is reported and the script keeps running until
+    /// HandlerErrorLimit errors.
+    /// </summary>
+    public LabResult CallHandler(string name, params object?[] args) {
+        Enter();
+        try {
+            if (args.Length > MaxArgs) {
+                throw new ArgumentException($"at most {MaxArgs} arguments", nameof(args));
+            }
+            foreach (object? arg in args) {
+                if (!IsHostValue(arg)) {
+                    throw new ArgumentException($"a {arg!.GetType().Name} cannot be passed to a lab script", nameof(args));
+                }
+            }
+            if (state == null) {
+                return new LabResult(LabStatus.NotRunning);
+            }
+            IntPtr L = state.L;
+            lua_settop(L, 0);
+            if (lua_checkstack(L, args.Length + 8) == 0) {
+                return new LabResult(LabStatus.NotRunning);
+            }
+            lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+            state.PushMessageHandler();
+            PushString(L, name);
+            if (lua_rawget(L, 1) != LUA_TFUNCTION) {
+                lua_settop(L, 0);
+                return new LabResult(LabStatus.NoHandler);
+            }
+            foreach (object? arg in args) {
+                LabState.PushValue(L, arg);
+            }
+
+            long remaining = tickBudget - tickUsed;
+            if (remaining <= 0) {
+                lua_settop(L, 0);
+                return StopState(LabStop.WallTime, 0, true);
+            }
+            logLines = 0;
+            long start = Stopwatch.GetTimestamp();
+            state.BeginRun(budget.CallbackInstructions, start + remaining);
+            int status = state.Call(args.Length, 2);
+            tickUsed += Stopwatch.GetTimestamp() - start;
+
+            LabResult? stopped = CheckStopped(status);
+            if (stopped != null) {
+                return stopped.Value;
+            }
+            if (status != LUA_OK) {
+                string message = FormatError(L);
+                lua_settop(L, 0);
+                handlerErrors++;
+                if (handlerErrors >= budget.HandlerErrorLimit) {
+                    CloseState();
+                    return new LabResult(LabStatus.Stopped,
+                        $"{message}\n[lab] script stopped after {handlerErrors} handler errors", LabStop.HandlerErrors);
+                }
+                return new LabResult(LabStatus.Error, message);
+            }
+            lua_settop(L, 0);
+            return new LabResult(LabStatus.Ok);
+        } finally {
+            busy = false;
+        }
+    }
+
+    /// <summary>Stops the script and frees its state.</summary>
+    public void Close() {
+        Enter();
+        try {
+            CloseState();
+        } finally {
+            busy = false;
+        }
+    }
+
+    public void Dispose() => Close();
+
+    private bool Open(out LabResult failed) {
+        state = LabState.Create(this, budget, functionNames, seed);
+        if (state == null) {
+            failed = new LabResult(LabStatus.Error, "[lab] error: the script could not start");
+            return false;
+        }
+        OpenStates++;
+        failed = default;
+        return true;
+    }
+
+    // Compiles and runs a chunk with the Play budget. With a plain form, the chunk is an expression whose
+    // values are logged when it compiles, else the plain form runs.
+    private LabResult RunChunk(byte[] chunk, byte[]? plain) {
+        LabState s = state!;
+        IntPtr L = s.L;
+        lua_settop(L, 0);
+        s.PushMessageHandler();
+        int nargs = 0;
+        if (plain != null) {
+            PushString(L, ShowKey);
+            lua_rawget(L, LUA_REGISTRYINDEX);
+            nargs = 1;
+        }
+        s.Limited = true;
+        int status = s.Load(chunk, ChunkName);
+        if (status != LUA_OK && plain != null) {
+            lua_settop(L, 1);
+            nargs = 0;
+            status = s.Load(plain, ChunkName);
+        }
+        s.Limited = false;
+        LabResult? stopped = CheckStopped(status);
+        if (stopped != null) {
+            return stopped.Value;
+        }
+        if (status != LUA_OK) {
+            string message = FormatError(L);
+            lua_settop(L, 0);
+            return new LabResult(LabStatus.Error, message);
+        }
+
+        logLines = 0;
+        s.BeginRun(budget.PlayInstructions, Stopwatch.GetTimestamp() + MsToTicks(budget.PlayWallMs));
+        status = s.Call(nargs, 1);
+        stopped = CheckStopped(status);
+        if (stopped != null) {
+            return stopped.Value;
+        }
+        if (status != LUA_OK) {
+            string message = FormatError(L);
+            lua_settop(L, 0);
+            return new LabResult(LabStatus.Error, message);
+        }
+        lua_settop(L, 0);
+        return new LabResult(LabStatus.Ok);
+    }
+
+    private LabResult? CheckStopped(int status) {
+        LabState s = state!;
+        if (status == LUA_ERRMEM) {
+            s.Trip(LabStop.Memory);
+        }
+        if (!s.Tripped) {
+            return null;
+        }
+        int line = s.StopLine > 0 ? s.StopLine : s.ErrorLine;
+        return StopState(s.Stop, line, true);
+    }
+
+    private LabResult StopState(LabStop stop, int line, bool hit) {
+        string what = stop switch {
+            LabStop.Instructions => $"used its instruction budget ({state!.Limit})",
+            LabStop.WallTime => "used its time budget",
+            LabStop.Memory => $"used its memory budget ({budget.MemoryBytes / 1024} KB)",
+            _ => "stopped",
+        };
+        CloseState();
+        string message = line > 0 ? $"[lab] line {line}: script stopped: {what}" : $"[lab] script stopped: {what}";
+        if (hit && cooldowns.RecordHit(ownerId)) {
+            message += $"\n[lab] scripts are paused for {Minutes(budget.CooldownLength)} min after {budget.CooldownHits} limit hits";
+        }
+        return new LabResult(LabStatus.Stopped, message, stop);
+    }
+
+    private bool CoolingDown(out LabResult result) {
+        if (!cooldowns.IsCoolingDown(ownerId, out TimeSpan left)) {
+            result = default;
+            return false;
+        }
+        CloseState();
+        result = new LabResult(LabStatus.CoolingDown,
+            $"[lab] scripts are paused for {Minutes(left)} min after {budget.CooldownHits} limit hits");
+        return true;
+    }
+
+    private void CloseState() {
+        if (state == null) {
+            return;
+        }
+        closedPeak = Math.Max(closedPeak, state.PeakBytes);
+        state.Dispose();
+        state = null;
+        OpenStates--;
+    }
+
+    // "[lab] line N: message" from the error value on top of the stack.
+    private string FormatError(IntPtr L) {
+        string text = ErrorText(L, -1);
+        int line = 0;
+        int colon = text.IndexOf(':');
+        if (colon > 0 && (text.AsSpan(0, colon) is "lab" or "labhost")) {
+            int end = colon + 1;
+            while (end < text.Length && char.IsAsciiDigit(text[end])) {
+                end++;
+            }
+            if (end > colon + 1 && end + 1 < text.Length && text[end] == ':' && text[end + 1] == ' ') {
+                if (text.AsSpan(0, colon) is "lab") {
+                    int.TryParse(text.AsSpan(colon + 1, end - colon - 1), NumberStyles.None, CultureInfo.InvariantCulture, out line);
+                }
+                text = text[(end + 2)..];
+            }
+        }
+        if (line == 0 && state != null) {
+            line = state.ErrorLine;
+        }
+        if (text.Length > MaxErrorChars) {
+            text = text[..MaxErrorChars] + "...";
+        }
+        return line > 0 ? $"[lab] line {line}: {text}" : $"[lab] error: {text}";
+    }
+
+    private static unsafe string ErrorText(IntPtr L, int idx) {
+        switch (lua_type(L, idx)) {
+            case LUA_TSTRING:
+                return ReadString(L, idx, MaxErrorChars * 4) ?? "";
+            case LUA_TNUMBER:
+                if (lua_isinteger(L, idx) != 0) {
+                    return lua_tointegerx(L, idx, null).ToString(CultureInfo.InvariantCulture);
+                }
+                return lua_tonumberx(L, idx, null).ToString("R", CultureInfo.InvariantCulture);
+            case LUA_TNIL:
+                return "nil";
+            default:
+                return $"(error object is a {TypeName(lua_type(L, idx))} value)";
+        }
+    }
+
+    private static string TypeName(int type) => type switch {
+        LUA_TNIL => "nil",
+        LUA_TBOOLEAN => "boolean",
+        2 => "userdata",
+        LUA_TNUMBER => "number",
+        LUA_TSTRING => "string",
+        5 => "table",
+        LUA_TFUNCTION => "function",
+        7 => "userdata",
+        8 => "thread",
+        _ => "no value",
+    };
+
+    // Called from the state's trampoline, on the script's thread, with the arguments on L's stack.
+    internal unsafe LabCallResult Invoke(int id, IntPtr L) {
+        int top = lua_gettop(L);
+        if (id == LogId) {
+            string line = ReadString(L, 1, budget.LogLineChars * 4) ?? "";
+            Log(line);
+            return new LabCallResult(true, null);
+        }
+        int index = id - FirstApiId;
+        if (index < 0 || index >= functions.Length) {
+            return new LabCallResult(false, "unknown function");
+        }
+        (string name, LabFunction function) = functions[index];
+        if (top > MaxArgs) {
+            return new LabCallResult(false, $"{name}: at most {MaxArgs} arguments");
+        }
+        var args = new object?[top];
+        for (int i = 0; i < top; i++) {
+            int idx = i + 1;
+            int type = lua_type(L, idx);
+            args[i] = type switch {
+                LUA_TNIL => null,
+                LUA_TBOOLEAN => lua_toboolean(L, idx) != 0,
+                LUA_TNUMBER => lua_isinteger(L, idx) != 0 ? (object) lua_tointegerx(L, idx, null) : lua_tonumberx(L, idx, null),
+                LUA_TSTRING => ReadString(L, idx, MaxStringBytes),
+                _ => new LabOpaque(TypeName(type)),
+            };
+        }
+        object? result;
+        try {
+            result = function(args);
+        } catch (LabScriptException ex) {
+            return new LabCallResult(false, ex.Message);
+        } catch (Exception) {
+            return new LabCallResult(false, $"{name}: internal error");
+        }
+        if (!IsHostValue(result)) {
+            return new LabCallResult(false, $"{name}: internal error");
+        }
+        if (result is string s && Encoding.UTF8.GetByteCount(s) > MaxStringBytes) {
+            return new LabCallResult(false, $"{name}: result is too large");
+        }
+        return new LabCallResult(true, result);
+    }
+
+    private void Log(string line) {
+        logLines++;
+        if (logLines > budget.LogLinesPerRun) {
+            if (logLines == budget.LogLinesPerRun + 1) {
+                Sink("[lab] log limit reached");
+            }
+            return;
+        }
+        if (line.Length > budget.LogLineChars) {
+            line = line[..budget.LogLineChars];
+        }
+        Sink(line);
+    }
+
+    private void Sink(string line) {
+        try {
+            log(line);
+        } catch (Exception) {
+            // A failing log sink does not stop the script.
+        }
+    }
+
+    private static bool IsHostValue(object? value) =>
+        value is null or bool or int or long or float or double or string;
+
+    private void Enter() {
+        CheckThread();
+        if (busy) {
+            throw new InvalidOperationException("a lab script cannot be entered from its own host function");
+        }
+        busy = true;
+    }
+
+    private void CheckThread() {
+        int current = Environment.CurrentManagedThreadId;
+        if (threadId == 0) {
+            threadId = current;
+        } else if (threadId != current) {
+            throw new InvalidOperationException("a lab script is used from one thread only");
+        }
+    }
+
+    private static long MsToTicks(double ms) => (long) (ms * Stopwatch.Frequency / 1000.0);
+
+    private static int Minutes(TimeSpan span) => Math.Max(1, (int) Math.Ceiling(span.TotalMinutes));
+}
