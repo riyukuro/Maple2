@@ -979,6 +979,12 @@ public sealed partial class GameSession : Core.Network.Session {
         leftDungeonGroup = StatsManager.DungeonGroupOf(Field);
         bool leftDead = Player.IsDead;
         MapType? leftType = Field?.Metadata.Property.Type;
+        // The owner's client drops the lab's construction entry with the room (LoadUgcMapHandler sends it on entry),
+        // so the build mode it allows ends there. A move to another server needs none: the client clears every game
+        // event when it leaves the game scene (CSceneStateGame::OnLeave).
+        if (Field is { DesignLabCubes: not null, DesignLabOwner: var labOwner } && labOwner == CharacterId) {
+            Send(GameEventPacket.Remove(DesignLabRules.ConstructionEventId));
+        }
         LeaveField();
 
         Field = newField;

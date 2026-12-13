@@ -296,6 +296,35 @@ public class DesignLabTests {
         });
     }
 
+    // The owner leaving its room is sent the construction event's removal, so its client's build mode ends with the
+    // room; a player leaving a room it does not own is sent none.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Leaving_TheLab_RemovesTheConstructionEvent(bool owner) {
+        (TestGameSession test, FieldManager origin, FieldManager lab) = InOrigin(gm: true, new Vector3(1, 2, 3));
+        GameSession session = test.Session;
+        Assert.That(session.EnterDesignLab(DesignLabAccess.Gm, 50), Is.EqualTo(DesignLabRules.Refusal.None));
+        if (!owner) {
+            lab.SetDesignLabOwner(OtherOwner);
+        }
+        test.TakeSent();
+
+        bool left = session.LeaveDesignLab();
+        List<byte[]> events = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.GameEvent).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(left, Is.True);
+            Assert.That(session.Field, Is.SameAs(origin));
+            if (owner) {
+                Assert.That(events, Has.Count.EqualTo(1));
+                Assert.That(Convert.ToHexString(events[0][2..]),
+                    Is.EqualTo("02" + "01000000" + Convert.ToHexString(BitConverter.GetBytes(DesignLabRules.ConstructionEventId))), "a removal of the lab's event");
+            } else {
+                Assert.That(events, Is.Empty);
+            }
+        });
+    }
+
     [Test]
     public void NonGm_IsRefusedUnderGm() {
         (TestGameSession test, FieldManager origin, FieldManager _) = InOrigin(gm: false, new Vector3(1, 2, 3));
