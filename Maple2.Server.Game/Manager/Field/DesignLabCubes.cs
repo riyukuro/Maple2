@@ -73,6 +73,13 @@ public sealed class DesignLabCubes {
         }
     }
 
+    // The cubes the room's script put (uncube_all draws its units by them).
+    public int ScriptCount {
+        get {
+            lock (sync) return scripted.Count;
+        }
+    }
+
     public static bool InBounds(int x, int y, int z) =>
         x is >= MinX and <= MaxX && y is >= MinY and <= MaxY && z is >= MinZ and <= MaxZ;
 

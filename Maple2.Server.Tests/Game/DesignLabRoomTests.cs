@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using Maple2.Lab;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -18,6 +19,7 @@ using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
@@ -27,9 +29,22 @@ namespace Maple2.Server.Tests.Game;
 public class DesignLabRoomTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
     private const int Slime = 21000029, Boss = 22000321, Friendly = 11000001, Hidden = 21000002;
+    private const int Cube = 50100032, OtherCube = 50100042, CubePortal = 50100003, Plain = 20000001;
+
+    private static ItemMetadata Furnishing(int id, bool portal = false) => TestGameSession.Metadata(id) with {
+        Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false, MaidId: 0),
+        Install = new ItemMetadataInstall(true, 0, 0, portal, MapAttribute.none),
+    };
+
+    // The cube items the scripts use: two housing cubes, a portal cube (home only) and an item that is no cube.
+    private static readonly Dictionary<int, ItemMetadata> CubeItems = new[] {
+        Furnishing(Cube), Furnishing(OtherCube), Furnishing(CubePortal, portal: true), TestGameSession.Metadata(Plain),
+    }.ToDictionary(item => item.Id);
 
     private DesignLabRoom room = null!;
-    private LabCubeStub cubes = null!;
+    // The room's cube layer (the field's, set by Lab) and the packets it sent.
+    private DesignLabCubes cubes = null!;
+    private readonly List<byte[]> cubePackets = [];
     private long now;
 
     [TearDown]
@@ -47,9 +62,12 @@ public class DesignLabRoomTests : NpcCastFixture {
                 new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
         }
         Field.SetDesignLabOwner(test.Session.CharacterId);
+        // The field's own cube layer with the test's items; its packets are kept here, not sent.
+        cubePackets.Clear();
+        cubes = new DesignLabCubes(id => CubeItems.GetValueOrDefault(id), packet => cubePackets.Add(packet.ToArray()));
+        typeof(FieldManager).GetField("<DesignLabCubes>k__BackingField", Any)!.SetValue(Field, cubes);
         now = Field.FieldTick;
-        cubes = new LabCubeStub();
-        room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, cubes,
+        room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, null,
             budget, new LabCooldowns(LabBudget.Default));
         typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, room);
         test.Session.Player.Position = new Vector3(0, 0, 150);
@@ -113,12 +131,14 @@ public class DesignLabRoomTests : NpcCastFixture {
         True("type(c) == 'number' and cube_at(1, 1, 1) == c");
         True("cube_at(2, 1, 1) == nil");
         Assert.That(cubes.Count, Is.EqualTo(1));
-        Assert.That(Error("cube(50100032, 1, 1, 1)"), Does.Contain("is taken"));
-        Assert.That(Error("cube(50100032, 0, 0, 0)"), Does.Contain("is taken"), "the map's floor");
+        Assert.That(Error("cube(50100032, 1, 1, 1)"), Does.Contain("cube: That cell already holds a cube."));
+        Assert.That(Error("cube(50100032, 0, 0, 0)"), Does.Contain("cube: The start floor stays."), "the map's floor");
         Assert.That(Error("cube(50100032, 25, 0, 1)"), Does.Contain("outside the room"));
         Assert.That(Error("cube(50100032, 0, 0, 24)"), Does.Contain("outside the room"));
-        Assert.That(Error("cube(50100032, 2, 2, 1, 45)"), Does.Contain("rotation"));
-        Assert.That(Error("cube(0, 2, 2, 1)"), Does.Contain("cube item id"));
+        Assert.That(Error("cube(50100032, 2, 2, 1, 45)"), Does.Contain("cube: Rotation is 0, 90, 180 or 270."));
+        Assert.That(Error("cube(0, 2, 2, 1)"), Does.Contain("cube: That item is not a cube for the lab."));
+        Assert.That(Error($"cube({CubePortal}, 2, 2, 1)"), Does.Contain("not a cube for the lab"), "a portal cube is for homes");
+        Assert.That(Error($"cube({Plain}, 2, 2, 1)"), Does.Contain("not a cube for the lab"));
         Assert.That(Error("cube('a', 2, 2, 1)"), Does.Contain("whole number"));
         Assert.That(Error("cube(50100032, 2.5, 2, 1)"), Does.Contain("whole number"));
         Assert.That(cubes.Count, Is.EqualTo(1));
@@ -134,7 +154,13 @@ public class DesignLabRoomTests : NpcCastFixture {
         True("fill(50100042, 1, 1, 1, 2, 2, 2) == 8");
         Assert.That(Error("fill(50100042, 1, 1, 1, 30, 2, 2)"), Does.Contain("outside the room"));
         Assert.That(Error("fill(50100042, 1, 1, 1, 2, 2)"), Does.Contain("whole number"));
-        Assert.That(Error("fill(50100042, 3, 3, 3, 4, 4, 4, 10)"), Does.Contain("rotation"));
+        Assert.That(Error("fill(50100042, 3, 3, 3, 4, 4, 4, 10)"), Does.Contain("fill: Rotation is 0, 90, 180 or 270."));
+        // A bad rotation is refused before the call draws its units: two refused 4000-cell fills (8000 units each, if
+        // charged) fit one run.
+        LabResult refused = room.Execute("for i = 1, 2 do local ok, e = pcall(fill, 50100042, -40, -40, 1, -31, -21, 20, 45) "
+            + "assert(not ok and e:find('fill: Rotation is', 1, true), e) end");
+        Assert.That(refused.Status, Is.EqualTo(LabStatus.Ok), refused.Message);
+        Assert.That(Error($"fill({Plain}, 3, 3, 3, 4, 4, 4)"), Does.Contain("fill: That item is not a cube for the lab."));
         Assert.That(cubes.Count, Is.EqualTo(10));
     }
 
@@ -147,6 +173,7 @@ public class DesignLabRoomTests : NpcCastFixture {
         True("uncube(nil) == nil");
         Assert.That(Error("uncube('x')"), Does.Contain("handle"));
         Assert.That(Error("uncube_at(1, 1, 99)"), Does.Contain("outside the room"));
+        True("uncube_at(0, 0, 0) == nil and uncube_at(5, 5, 5) == nil");
         True("uncube_all() == 1 and uncube_all() == 0");
         Assert.That(cubes.Count, Is.EqualTo(0));
         Assert.That(Error("cube_at(1, 1)"), Does.Contain("whole number"));
@@ -163,8 +190,63 @@ public class DesignLabRoomTests : NpcCastFixture {
         True("type(cube(50100032, 5, 5, 5)) == 'number'");
         // A fill that would pass the cap places nothing.
         True("uncube_at(5, 5, 5) and uncube_at(-48, -48, 1)");
-        Assert.That(Error("fill(50100032, 1, 1, 1, 1, 1, 3)"), Does.Contain("pass the cap"));
+        Assert.That(Error("fill(50100032, 1, 1, 1, 1, 1, 3)"), Does.Contain("fill: A room holds at most 4000 cubes."));
         Assert.That(cubes.Count, Is.EqualTo(3998));
+    }
+
+    // The script's cubes are the field's own layer's, placed as the script's, and every change goes to the room naming
+    // the room's actor: one place, one LoadCubes for a fill, one remove each, and Play's reset removes them the same way.
+    [Test]
+    public void ScriptCubes_GoToTheFieldsLayerAsTheRoomsActor() {
+        Lab();
+        // The test field has no actor of its own: one as a field gets at its start.
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), Any)!.SetValue(Field, new FieldActor(Field, 99, Field.Metadata, null!));
+        int actor = Field.DesignLabActorId;
+        Assert.That(actor, Is.EqualTo(99));
+        Assert.That(room.Cubes, Is.SameAs(Field.DesignLabCubes));
+
+        Play("c = cube(50100032, 1, 1, 1, -90)");
+        PlotCube cube = cubes.Snapshot().Single();
+        Assert.That((cube.ItemId, cube.Position, cube.Rotation), Is.EqualTo((Cube, new Vector3B(1, 1, 1), 270f)));
+        True($"c == {cube.Id} and cube_at(1, 1, 1) == c");
+        Assert.That(cubePackets.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CubePacket.PlaceCube(actor, cube).ToArray()) }));
+
+        cubePackets.Clear();
+        True("fill(50100042, 2, 1, 1, 3, 1, 1, 360) == 2");
+        List<PlotCube> filled = cubes.Snapshot().Where(other => other.ItemId == OtherCube).OrderBy(other => other.Position.X).ToList();
+        Assert.That(filled.Select(other => (other.Position, other.Rotation)), Is.EqualTo(new[] { (new Vector3B(2, 1, 1), 0f), (new Vector3B(3, 1, 1), 0f) }));
+        Assert.That(cubePackets.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(LoadCubesPacket.Load(filled).ToArray()) }));
+
+        cubePackets.Clear();
+        True("uncube(c) == true and uncube_at(2, 1, 1) == true");
+        Play("");
+        Assert.That(cubePackets.Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Convert.ToHexString(CubePacket.RemoveCube(actor, new Vector3B(1, 1, 1)).ToArray()),
+            Convert.ToHexString(CubePacket.RemoveCube(actor, new Vector3B(2, 1, 1)).ToArray()),
+            Convert.ToHexString(CubePacket.RemoveCube(actor, new Vector3B(3, 1, 1)).ToArray()),
+        }));
+        Assert.That(cubes.Count, Is.Zero);
+
+        // uncube_all too: Play's reset above and this clear are two callers of the layer's Clear.
+        Play("cube(50100032, 4, 1, 1)");
+        cubePackets.Clear();
+        True("uncube_all() == 1");
+        Assert.That(cubePackets.Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Convert.ToHexString(CubePacket.RemoveCube(actor, new Vector3B(4, 1, 1)).ToArray()),
+        }));
+    }
+
+    // uncube_all draws its units by the script's cubes, not the owner's hand-built ones it leaves.
+    [Test]
+    public void UncubeAll_PaysForTheScriptsCubesOnly() {
+        Lab();
+        Assert.That(cubes.Fill(Cube, 1, 1, 1, 10, 20, 15, 0, out int hand), Is.EqualTo(DesignLabCubes.Result.Placed));
+        Assert.That(hand, Is.EqualTo(3000));
+        Play("cube(50100032, -10, -10, 1)");
+        // A full box refused at the cap still takes 8000 of the run's 10,000: clearing the one script cube (2) fits,
+        // a charge for the owner's 3000 too (6002) would not.
+        True("not pcall(fill, 50100032, 1, 1, 1, 10, 20, 20) and uncube_all() == 1");
+        Assert.That(cubes.Count, Is.EqualTo(3000));
     }
 
     [TestCase(-49, -48, 0, true)]
@@ -728,7 +810,7 @@ public class DesignLabRoomTests : NpcCastFixture {
         log("Slime Hall ready: " .. left .. " slimes, walk east to start.")
         """;
 
-    // The design's example dungeon, cubes on the stub: the hall builds, walking in starts the clock, the four slimes
+    // The design's example dungeon on the room's cube layer: the hall builds, walking in starts the clock, the four slimes
     // open the gate and bring the boss, whose death opens the exit and shows the clear result.
     [Test]
     public void SlimeHall_Clear() {
@@ -806,7 +888,7 @@ public class DesignLabRoomTests : NpcCastFixture {
     public void Fill_BoxPastTheCapIsRefusedBeforeItsScan() {
         Lab();
         Play("");
-        Assert.That(Error("fill(50100032, -49, -48, 0, 24, 25, 23)"), Does.Contain("fill: 131424 cells would pass the cap of 4000 (0 placed)"));
+        Assert.That(Error("fill(50100032, -49, -48, 0, 24, 25, 23)"), Does.Contain("fill: A room holds at most 4000 cubes."));
         Assert.That(cubes.Count, Is.Zero);
     }
 
@@ -914,21 +996,22 @@ public class DesignLabRoomTests : NpcCastFixture {
     [Test]
     public void HandCubes_StayThroughPlayStopAndUncubeAll() {
         Lab();
-        Assert.That(cubes.TryPlace(1_000_000, 50100032, new LabCell(5, 5, 5), 0, LabCubeOrigin.Hand), Is.True);
+        Assert.That(cubes.Place(Cube, 5, 5, 5, 0, 0, out PlotCube? hand), Is.EqualTo(DesignLabCubes.Result.Placed));
+        long handId = hand!.Id;
         Play("cube(50100032, 1, 1, 1) on('timer', function() error('broken') end) timer('a', 1) timer('b', 2) timer('c', 3)");
-        True("cube_at(5, 5, 5) == 1000000");
-        True("uncube(1000000) == nil and uncube_at(5, 5, 5) == nil");
-        Assert.That(Error("cube(50100032, 5, 5, 5)"), Does.Contain("is taken"));
-        True("uncube_all() == 1 and cube_at(5, 5, 5) == 1000000");
+        True($"cube_at(5, 5, 5) == {handId}");
+        True($"uncube({handId}) == nil and uncube_at(5, 5, 5) == nil");
+        Assert.That(Error("cube(50100032, 5, 5, 5)"), Does.Contain("That cell already holds a cube."));
+        True($"uncube_all() == 1 and cube_at(5, 5, 5) == {handId}");
         True("type(cube(50100032, 1, 1, 1)) == 'number'");
         Play("cube(50100032, 2, 1, 1)");
-        Assert.That((cubes.Count, cubes.HandleAt(new LabCell(1, 1, 1))), Is.EqualTo((2, (long?) null)), "Play cleared the script's cube");
+        Assert.That((cubes.Count, cubes.HandleAt(1, 1, 1)), Is.EqualTo((2, (long?) null)), "Play cleared the script's cube");
         Play("cube(50100032, 3, 1, 1) on('timer', function() error('broken') end) timer('a', 1) timer('b', 2) timer('c', 3)");
         for (int i = 0; i < 3; i++) {
             Tick(1000);
         }
         Assert.That(room.IsRunning, Is.False);
-        Assert.That((cubes.Count, cubes.HandleAt(new LabCell(5, 5, 5))), Is.EqualTo((1, (long?) 1_000_000)), "the stop cleared only the script's");
+        Assert.That((cubes.Count, cubes.HandleAt(5, 5, 5)), Is.EqualTo((1, (long?) handId)), "the stop cleared only the script's");
     }
 
     // The reviewer's loops: a million box fills in a Play and in a handler end near their time budgets.

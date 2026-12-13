@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Web;
 using Maple2.Lab;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
@@ -14,17 +15,21 @@ using Maple2.Server.Game.Trigger.Helpers;
 
 namespace Maple2.Server.Game.Manager.Field.DesignLab;
 
-// The cells of the lab map (62900000): 1 cell = 150 world units, x/y on the ground, z up. The allowed box is the
-// xblock's MS2Bounding0/1; the map's own floor is layer z = 0 at x, y -4..0 and the player starts at (0, 0, 1).
+// One cube cell of the room: x/y on the ground, z up (DesignLabCells).
+public readonly record struct LabCell(int X, int Y, int Z);
+
+// The cells of the lab map (62900000): 1 cell = 150 world units, x/y on the ground, z up. The bounds and the map's own
+// floor are the room's cube layer's (DesignLabCubes): the box between the xblock's MS2Bounding0/1, the floor layer
+// z = 0 at x, y -4..0; the player starts at (0, 0, 1).
 public static class DesignLabCells {
     public const float Size = 150f;
-    public const int MinX = -49, MaxX = 24, MinY = -48, MaxY = 25, MinZ = 0, MaxZ = 23;
+    public const int MinX = DesignLabCubes.MinX, MaxX = DesignLabCubes.MaxX, MinY = DesignLabCubes.MinY,
+        MaxY = DesignLabCubes.MaxY, MinZ = DesignLabCubes.MinZ, MaxZ = DesignLabCubes.MaxZ;
 
-    public static bool Inside(LabCell cell) =>
-        cell.X is >= MinX and <= MaxX && cell.Y is >= MinY and <= MaxY && cell.Z is >= MinZ and <= MaxZ;
+    public static bool Inside(LabCell cell) => DesignLabCubes.InBounds(cell.X, cell.Y, cell.Z);
 
     // The map's own floor: no cube goes there and none of it is removed.
-    public static bool MapFloor(LabCell cell) => cell.Z == 0 && cell.X is >= -4 and <= 0 && cell.Y is >= -4 and <= 0;
+    public static bool MapFloor(LabCell cell) => DesignLabCubes.IsStartFloor(cell.X, cell.Y, cell.Z);
 
     public static Vector3 World(LabCell cell) => new(cell.X * Size, cell.Y * Size, cell.Z * Size);
 
@@ -38,7 +43,7 @@ public static class DesignLabCells {
 // caps below hold, nothing it spawns rewards (the room is NoRewards), and Play, a stopped script and the room's close
 // free all of it. All calls come from the room's field thread, except Close once that thread has ended.
 public sealed class DesignLabRoom : IDisposable {
-    public const int MaxNpcs = 50, MaxPortals = 20, MaxTimers = 20, MaxBoxes = 30, MaxCubes = 4000;
+    public const int MaxNpcs = 50, MaxPortals = 20, MaxTimers = 20, MaxBoxes = 30, MaxCubes = DesignLabCubes.Cap;
     public const int SpawnsPerSecond = 10;
     public const int MaxTextChars = 300;
     public const int MaxEvents = 1000;
@@ -68,7 +73,9 @@ public sealed class DesignLabRoom : IDisposable {
     private readonly Func<long> clock;
     private readonly LabScript script;
 
-    public ILabCubes Cubes { get; }
+    // The room's cube layer (FieldManager.DesignLabCubes): the script's cubes are placed there as Origin.Script and
+    // its packets name the room's own actor.
+    public DesignLabCubes Cubes { get; }
 
     private long nextHandle;
     private long playStart;
@@ -105,12 +112,12 @@ public sealed class DesignLabRoom : IDisposable {
     }
 
     public DesignLabRoom(FieldManager field, long ownerId, Func<string, bool> banned, Func<long>? clock = null,
-                         ILabCubes? cubes = null, LabBudget? budget = null, LabCooldowns? cooldowns = null) {
+                         DesignLabCubes? cubes = null, LabBudget? budget = null, LabCooldowns? cooldowns = null) {
         this.field = field;
         this.ownerId = ownerId;
         this.banned = banned;
         this.clock = clock ?? (() => Environment.TickCount64);
-        Cubes = cubes ?? new LabCubeStub();
+        Cubes = cubes ?? field.DesignLabCubes ?? throw new InvalidOperationException("a design lab room needs its cube layer");
         script = new LabScript(BuildApi(), budget ?? LabBudget.Default, cooldowns ?? SharedCooldowns, ownerId,
             Random.Shared.NextInt64(), SendOwner);
     }
@@ -345,7 +352,7 @@ public sealed class DesignLabRoom : IDisposable {
         textNext.Clear();
         listed = [];
         if (clearCubes) {
-            Cubes.Clear(scriptOnly: true);
+            Cubes.Clear(field.DesignLabActorId, scriptOnly: true);
         }
         finished = false;
     }
@@ -413,13 +420,17 @@ public sealed class DesignLabRoom : IDisposable {
             new LabCell(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), Math.Max(a.Z, b.Z)));
     }
 
-    private static int CubeRotation(IReadOnlyList<object?> args, int index, string fn) {
-        int rotation = OptInt(args, index, fn, "rotation") ?? 0;
-        if (rotation % 90 != 0) {
-            throw new LabScriptException($"{fn}: rotation must be 0, 90, 180 or 270");
+    // The layer's rotation: a quarter turn (-90 and 360 wrap), refused before any work.
+    private static float CubeRotation(IReadOnlyList<object?> args, int index, string fn) {
+        double rotation = OptNum(args, index, fn, "rotation") ?? 0;
+        if (DesignLabCubes.CubeRotation((float) rotation) is not float turn) {
+            throw CubeError(fn, DesignLabCubes.Result.BadRotation);
         }
-        return ((rotation % 360) + 360) % 360;
+        return turn;
     }
+
+    // A refused cube call: the layer's own message.
+    private static LabScriptException CubeError(string fn, DesignLabCubes.Result result) => new($"{fn}: {DesignLabCubes.Message(result)}");
 
     // Shown text: a string of at most MaxTextChars without a banned word.
     private string Text(IReadOnlyList<object?> args, int index, string fn, string what) {
@@ -465,74 +476,61 @@ public sealed class DesignLabRoom : IDisposable {
         void Add(string name, Func<IReadOnlyList<object?>, object?> function) => api.RegisterHidden(name, args => function(args));
 
         // Build
+        // The room's cube layer checks the item, the cell, the floor and the cap; a refusal is a script error with
+        // its message. The units are drawn first (a refused call is still room work).
         Add("cube", args => {
             int item = Int(args, 0, "cube", "item");
             LabCell cell = Cell(args, 1, "cube");
-            int rotation = CubeRotation(args, 4, "cube");
-            if (item <= 0) {
-                throw new LabScriptException("cube: item must be a cube item id");
-            }
-            if (DesignLabCells.MapFloor(cell) || Cubes.HandleAt(cell) != null) {
-                throw new LabScriptException($"cube: cell ({cell.X}, {cell.Y}, {cell.Z}) is taken");
-            }
-            if (Cubes.Count >= MaxCubes) {
-                throw new LabScriptException($"cube: at most {MaxCubes} cubes");
-            }
+            float rotation = CubeRotation(args, 4, "cube");
             Spend(CubeUnits, "cube");
-            long handle = ++nextHandle;
-            if (!Cubes.TryPlace(handle, item, cell, rotation, LabCubeOrigin.Script)) {
-                throw new LabScriptException($"cube: cell ({cell.X}, {cell.Y}, {cell.Z}) is taken");
+            DesignLabCubes.Result result = Cubes.Place(item, cell.X, cell.Y, cell.Z, rotation, field.DesignLabActorId,
+                out PlotCube? cube, origin: DesignLabCubes.Origin.Script);
+            if (result != DesignLabCubes.Result.Placed || cube == null) {
+                throw CubeError("cube", result);
             }
-            return handle;
+            return cube.Id;
         });
         Add("fill", args => {
             int item = Int(args, 0, "fill", "item");
             (LabCell min, LabCell max) = Box(args, 1, "fill");
-            int rotation = CubeRotation(args, 7, "fill");
-            if (item <= 0) {
-                throw new LabScriptException("fill: item must be a cube item id");
-            }
-            // Past the cap whatever is placed: refused before the scan, so a scan is at most MaxCubes + 25 cells.
+            float rotation = CubeRotation(args, 7, "fill");
+            // Past the cap whatever is placed: refused before any work, so the layer scans at most Cap + 25 cells.
             long volume = (long) (max.X - min.X + 1) * (max.Y - min.Y + 1) * (max.Z - min.Z + 1);
             if (volume > MaxCubes + MapFloorCells) {
-                throw new LabScriptException($"fill: {volume} cells would pass the cap of {MaxCubes} ({Cubes.Count} placed)");
+                throw CubeError("fill", DesignLabCubes.Result.Cap);
             }
             Spend(FillCellUnits * volume, "fill");
-            var free = new List<LabCell>();
-            for (int z = min.Z; z <= max.Z; z++) {
-                for (int y = min.Y; y <= max.Y; y++) {
-                    for (int x = min.X; x <= max.X; x++) {
-                        var cell = new LabCell(x, y, z);
-                        if (!DesignLabCells.MapFloor(cell) && Cubes.HandleAt(cell) == null) {
-                            free.Add(cell);
-                        }
-                    }
-                }
+            DesignLabCubes.Result result = Cubes.Fill(item, min.X, min.Y, min.Z, max.X, max.Y, max.Z, rotation, out int placed,
+                DesignLabCubes.Origin.Script);
+            if (result != DesignLabCubes.Result.Placed) {
+                throw CubeError("fill", result);
             }
-            if (Cubes.Count + free.Count > MaxCubes) {
-                throw new LabScriptException($"fill: {free.Count} cubes would pass the cap of {MaxCubes} ({Cubes.Count} placed)");
-            }
-            foreach (LabCell cell in free) {
-                Cubes.TryPlace(++nextHandle, item, cell, rotation, LabCubeOrigin.Script);
-            }
-            return (long) free.Count;
+            return (long) placed;
         });
         // A script removes only the cubes scripts placed: a hand-built cube answers nil, as an empty cell does.
         Add("uncube", args => {
             long? handle = Handle(args, 0, "uncube");
             Spend(CubeUnits, "uncube");
-            return handle is long known && Cubes.Remove(known, scriptOnly: true) ? true : null;
+            return handle is long known && Cubes.Remove(known, field.DesignLabActorId, scriptOnly: true) ? true : null;
         });
         Add("uncube_at", args => {
             LabCell cell = Cell(args, 0, "uncube_at");
             Spend(CubeUnits, "uncube_at");
-            return Cubes.HandleAt(cell) is long handle && Cubes.Remove(handle, scriptOnly: true) ? true : null;
+            DesignLabCubes.Result result = Cubes.RemoveAt(cell.X, cell.Y, cell.Z, field.DesignLabActorId, scriptOnly: true);
+            return result switch {
+                DesignLabCubes.Result.Removed => true,
+                DesignLabCubes.Result.Empty or DesignLabCubes.Result.HandCube or DesignLabCubes.Result.StartFloor => null,
+                _ => throw CubeError("uncube_at", result),
+            };
         });
         Add("uncube_all", _ => {
             Spend(ClearCubeUnits * (long) Cubes.ScriptCount, "uncube_all");
-            return (long) Cubes.Clear(scriptOnly: true);
+            return (long) Cubes.Clear(field.DesignLabActorId, scriptOnly: true);
         });
-        Add("cube_at", args => Cubes.HandleAt(Cell(args, 0, "cube_at")));
+        Add("cube_at", args => {
+            LabCell cell = Cell(args, 0, "cube_at");
+            return Cubes.HandleAt(cell.X, cell.Y, cell.Z);
+        });
 
         // Npcs
         Add("spawn", args => (object?) Spawn(args));
