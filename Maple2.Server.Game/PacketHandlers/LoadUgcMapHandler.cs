@@ -38,6 +38,10 @@ public class LoadUgcMapHandler : FieldPacketHandler {
                 plotCubes.Add(cube);
             }
         }
+        // A design lab room's cubes (plot 0): a player who enters sees what the script and the owner built.
+        if (session.Field.DesignLabCubes is { } labCubes) {
+            plotCubes.AddRange(labCubes.Snapshot());
+        }
 
         if (session.Field is not HomeFieldManager homeFieldManager) {
             session.Send(LoadUgcMapPacket.Load(plotCubes.Count));

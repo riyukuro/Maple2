@@ -112,9 +112,19 @@ public partial class FieldManager : IField {
     // The character whose design lab this room is (Factory.GetDesignLab); 0 in every other field.
     public long DesignLabOwner { get; private set; }
 
+    // The cubes of a design lab room (script and build placed, no items); null in every other field, so no cube goes
+    // anywhere else.
+    public DesignLabCubes? DesignLabCubes { get; private set; }
+
     public void SetDesignLabOwner(long characterId) {
         DesignLabOwner = characterId;
+        if (characterId != 0 && DesignLabCubes == null) {
+            DesignLabCubes = new DesignLabCubes(id => ItemMetadata.TryGet(id, out ItemMetadata? metadata) ? metadata : null, packet => Broadcast(packet));
+        }
     }
+
+    // The object id a script's cube packets name: the room's own actor (no player's place sound or guide).
+    public int DesignLabActorId => FieldActor?.ObjectId ?? 0;
 
     // A room where nothing rewards (DesignLabRules.NoRewards): the gates of exp, drops, pickups, conditions, mastery,
     // pet captures, reward contents, nests and the death penalty ask this.
@@ -1465,6 +1475,8 @@ public partial class FieldManager : IField {
         if (Disposed || Interlocked.Exchange(ref disposing, 1) != 0) {
             return;
         }
+        // A design lab room's cubes go with it; the owner's next room starts empty.
+        DesignLabCubes?.Close();
         // An arena match whose field goes before its zone ended: the World lets its characters go.
         Arena?.Close();
         // A guild vs game match whose field goes before its game ended (no one came, or all left): the World frees

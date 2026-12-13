@@ -306,12 +306,69 @@ public class RequestCubeHandler : FieldPacketHandler {
             packet.ReadByte(); // the side the cube is attached to; the rotation above is the angle of that side
         }
 
+        if (session.Field?.DesignLabCubes is { } lab) {
+            LabPlace(session, lab, CubePacket.Edit.Place, cubeItem, position, rotation);
+            return;
+        }
         session.Field?.PlaceCube(session, cubeItem, position, rotation);
     }
+
+    #region design lab
+    // A design lab room builds on its cube layer (FieldManager.DesignLabCubes), not on a plot: its owner's build tool
+    // places, replaces, turns and removes cubes there for free. Nothing comes from or goes to the inventory, and no
+    // decoration score, exp or trophy counts.
+    private static bool LabBuilder(GameSession session, CubePacket.Edit edit) {
+        if (session.Field?.DesignLabOwner == session.CharacterId) {
+            return true;
+        }
+        session.Send(CubePacket.EditError(edit, UgcMapError.s_ugcmap_dont_have_ownership, session.Player.ObjectId));
+        return false;
+    }
+
+    private static void LabPlace(GameSession session, DesignLabCubes lab, CubePacket.Edit edit, HeldCube cubeItem, in Vector3B position, float rotation) {
+        if (!LabBuilder(session, edit)) return;
+        // Only the cube the build tool holds, as on a plot (PlaceCube).
+        if (session.HeldCube is not PlotCube held || held.ItemId != cubeItem.ItemId) {
+            session.Send(CubePacket.EditError(edit, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId));
+            return;
+        }
+        DesignLabCubes.Result result = lab.Place(cubeItem.ItemId, position.X, position.Y, position.Z, rotation, session.Player.ObjectId, out _,
+            replace: edit == CubePacket.Edit.Replace);
+        LabRefused(session, edit, result);
+    }
+
+    // The answer to a refused lab edit, in the client's own build error texts.
+    private static void LabRefused(GameSession session, CubePacket.Edit edit, DesignLabCubes.Result result) {
+        UgcMapError? error = result switch {
+            DesignLabCubes.Result.Taken => UgcMapError.s_ugcmap_create_on_non_empty_area,
+            DesignLabCubes.Result.Empty => edit switch {
+                CubePacket.Edit.Rotate => UgcMapError.s_ugcmap_no_cube_to_rotate,
+                CubePacket.Edit.Replace => UgcMapError.s_ugcmap_no_cube_to_replace,
+                _ => UgcMapError.s_ugcmap_no_cube_to_remove,
+            },
+            DesignLabCubes.Result.OutOfBounds => UgcMapError.s_ugcmap_area_limit,
+            DesignLabCubes.Result.StartFloor => edit == CubePacket.Edit.Remove ? UgcMapError.s_ugcmap_cant_remove_default_cube : UgcMapError.s_ugcmap_cant_create_on_place,
+            DesignLabCubes.Result.Cap => UgcMapError.s_ugcmap_building_count,
+            DesignLabCubes.Result.NotCube => UgcMapError.s_ugcmap_null_cube_item_info,
+            DesignLabCubes.Result.Closed => UgcMapError.s_ugcmap_cant_be_created,
+            _ => null,
+        };
+        if (error is { } code) {
+            session.Send(CubePacket.EditError(edit, code, session.Player.ObjectId));
+        }
+    }
+    #endregion
 
     private void HandleRemoveCube(GameSession session, IByteReader packet) {
         if (session.Field == null) return;
         var position = packet.Read<Vector3B>();
+
+        if (session.Field.DesignLabCubes is { } lab) {
+            if (LabBuilder(session, CubePacket.Edit.Remove)) {
+                LabRefused(session, CubePacket.Edit.Remove, lab.RemoveAt(position.X, position.Y, position.Z, session.Player.ObjectId));
+            }
+            return;
+        }
 
         // No plot to build on here: the client's own answer for a cube not the player's (FUN_1410c6980 mode 4 failing,
         // cubecraft_2.cpp:1146), 40 s_ugcmap_cant_remove_default_cube.
@@ -350,6 +407,13 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (session.Field == null) return;
         var position = packet.Read<Vector3B>();
         bool clockwise = packet.ReadBool();
+
+        if (session.Field.DesignLabCubes is { } lab) {
+            if (LabBuilder(session, CubePacket.Edit.Rotate)) {
+                LabRefused(session, CubePacket.Edit.Rotate, lab.Rotate(position.X, position.Y, position.Z, clockwise, session.Player.ObjectId, out _));
+            }
+            return;
+        }
 
         // No plot to build on here: the client's own answer for a cube not the player's (FUN_1410c6980 mode 3 failing,
         // cubecraft_2.cpp:1091), 27 s_ugcmap_cant_rotate_default_cube.
@@ -396,6 +460,11 @@ public class RequestCubeHandler : FieldPacketHandler {
         float rotation = packet.ReadFloat();
         if (attached) {
             packet.ReadByte(); // the side the cube is attached to; the rotation above is the angle of that side
+        }
+
+        if (session.Field.DesignLabCubes is { } lab) {
+            LabPlace(session, lab, CubePacket.Edit.Replace, cubeItem, position, rotation);
+            return;
         }
 
         Plot? plot = session.Housing.GetBuildFieldPlot(out GameSession owner);

@@ -225,14 +225,20 @@ public static class CubePacket {
         return pWriter;
     }
 
-    public static ByteWriter PlaceCube(int objectId, PlotInfo plot, PlotCube cube) {
+    public static ByteWriter PlaceCube(int objectId, PlotInfo plot, PlotCube cube) =>
+        PlaceCube(objectId, plot.Number, plot.ApartmentNumber, cube);
+
+    // A cube outside any plot (a design lab room's): plot 0, as the field's liftable cubes load.
+    public static ByteWriter PlaceCube(int objectId, PlotCube cube) => PlaceCube(objectId, 0, 0, cube);
+
+    private static ByteWriter PlaceCube(int objectId, int plotNumber, int apartmentNumber, PlotCube cube) {
         var pWriter = Packet.Of(SendOp.ResponseCube);
         pWriter.Write<Command>(Command.PlaceCube);
         pWriter.Write<UgcMapError>(UgcMapError.s_ugcmap_ok);
         pWriter.WriteInt(objectId); // Owner
         pWriter.WriteInt(objectId); // Player
-        pWriter.WriteInt(plot.Number);
-        pWriter.WriteInt(plot.ApartmentNumber);
+        pWriter.WriteInt(plotNumber);
+        pWriter.WriteInt(apartmentNumber);
         pWriter.Write<Vector3B>(cube.Position);
         pWriter.WriteLong(cube.Id);
         pWriter.WriteClass<HeldCube>(cube);
