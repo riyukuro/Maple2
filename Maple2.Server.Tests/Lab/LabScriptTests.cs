@@ -155,6 +155,19 @@ public class LabScriptTests {
         Assert.That(lab.Play("reenter()").Message, Is.EqualTo("[lab] line 1: reenter: internal error"));
     }
 
+    [Test]
+    public void HostFunctionCannotReenterWithAConsoleLine() {
+        // A console line nests a plain call, so the refusal is seen without freeing the running state.
+        var api = new LabApi();
+        LabScript? script = null;
+        string? inner = null;
+        api.Register("reenter", _ => inner = script!.Execute("1").Status.ToString());
+        using var lab = new LabHarness(api: api);
+        script = lab.Script;
+        Assert.That(lab.Play("reenter()").Message, Is.EqualTo("[lab] line 1: reenter: internal error"));
+        Assert.That(inner, Is.Null);
+    }
+
     [TestCase("print")]
     [TestCase("string")]
     [TestCase("__index")]

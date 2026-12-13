@@ -124,6 +124,30 @@ public class LabCostTests {
     }
 
     [Test]
+    public void SortOfLongStringsIsCharged() {
+        // The default order compares two strings in one C call, so long strings cost length per compare.
+        LabHarness.Isolated(null, lab => {
+            var watch = Stopwatch.StartNew();
+            LabResult result = lab.Play("local s = ('a'):rep(1000000) local t = {} for i = 1, 50000 do t[i] = s end\nwhile true do table.sort(t) end");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
+            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
+        }, 10_000);
+    }
+
+    [Test]
+    public void SortOfLongStringsInAHandlerIsCharged() {
+        var budget = LabBudget.Default with { TickWallMs = 1_000 };
+        LabHarness.Isolated(budget, lab => {
+            lab.PlayOk("s = ('a'):rep(1000000) t = {} for i = 1, 3000 do t[i] = s end function onTick() while true do table.sort(t) end end");
+            lab.Script.BeginTick();
+            var watch = Stopwatch.StartNew();
+            LabResult result = lab.Script.CallHandler("onTick");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
+            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(200));
+        }, 10_000);
+    }
+
+    [Test]
     public void BigLibraryCallsInAHandlerAreCharged() {
         var budget = LabBudget.Default with { TickWallMs = 1_000 };
         LabHarness.Isolated(budget, lab => {
@@ -157,6 +181,19 @@ public class LabCostTests {
     }
 
     [Test]
+    public void ChargedWorkPastTheDeadlineStopsWithoutAHookCheck() {
+        // No hook check runs and the instruction limit is out of reach: only the charge's deadline check
+        // can stop this.
+        var budget = LabBudget.Default with { HookPeriod = int.MaxValue, PlayInstructions = long.MaxValue, PlayWallMs = 20 };
+        LabHarness.Isolated(budget, lab => {
+            var watch = Stopwatch.StartNew();
+            LabResult result = lab.Play("local s = ('a'):rep(256 * 1024) for i = 1, 400000 do local u = s:upper() end");
+            Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
+            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
+        }, 10_000);
+    }
+
+    [Test]
     public void HostFunctionTimeDoesNotCountAgainstTheDeadlineCheck() {
         var budget = LabBudget.Default with { HookPeriod = int.MaxValue, TickWallMs = 1 };
         var api = new LabApi();
@@ -172,6 +209,19 @@ public class LabCostTests {
             lab.Script.BeginTick();
             Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
         }, api: api);
+    }
+
+    [Test]
+    public void WallTimeStopsCountAsHits() {
+        var budget = LabBudget.Default with { PlayInstructions = long.MaxValue };
+        LabHarness.Isolated(budget, lab => {
+            Assert.That(lab.Play("while true do end").Stop, Is.EqualTo(LabStop.WallTime));
+            Assert.That(lab.Play("while true do end").Stop, Is.EqualTo(LabStop.WallTime));
+            LabResult third = lab.Play("while true do end");
+            Assert.That(third.Stop, Is.EqualTo(LabStop.WallTime));
+            Assert.That(third.Message, Does.EndWith("[lab] scripts are paused for 10 min after 3 limit hits"));
+            Assert.That(lab.Play("log('hi')").Status, Is.EqualTo(LabStatus.CoolingDown));
+        });
     }
 
     [Test]

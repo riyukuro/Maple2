@@ -398,7 +398,7 @@ table.move = function(a1, f, e, t, a2)
 end
 
 -- table.concat, unpack, pack and sort: charged by element count (sort by n log n comparisons; a Lua
--- comparator is counted by the hook as well).
+-- comparator is counted by the hook as well, and long strings are compared through a charged one).
 do
   local concat, unpack, pack, sort = table.concat, table.unpack, table.pack, table.sort
   table.concat = function(...)
@@ -417,6 +417,26 @@ do
     if type(t) == "table" then
       local n = #t
       if type(n) == "number" and n > 64 then count(n * mlog(n, 2)) end
+    end
+    -- The default order compares two strings in one C call each: when the table starts with a string
+    -- and holds a long one, sort through a comparator that charges long compares by length. (A number
+    -- first cannot meet a string without an error in the first partition.)
+    if type(t) == "table" and (select("#", ...) < 2 or (select(2, ...)) == nil) and type(t[1]) == "string" then
+      local n, long = #t, false
+      for i = 1, n do
+        local v = t[i]
+        if type(v) == "string" and #v > 1024 then long = true break end
+      end
+      if long then
+        sort(t, function(a, b)
+          if type(a) == "string" and type(b) == "string" then
+            local m = #a < #b and #a or #b
+            if m > 1024 then charged(m // 16) end
+          end
+          return a < b
+        end)
+        return
+      end
     end
     sort(...)
   end
