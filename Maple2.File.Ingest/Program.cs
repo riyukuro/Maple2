@@ -325,6 +325,8 @@ UpdateDatabase(metadataContext, mapDataMapper);
 mapDataMapper.ReportStats();
 
 if (runNavmesh) {
+    // Only the PhysX props of the nifs are read from here on.
+    NifParserHelper.KeepPhysXPropsOnly();
     _ = new NavMeshMapper(metadataContext, exportedReader, xBlockParser);
 }
 

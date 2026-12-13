@@ -32,6 +32,9 @@ public class NavMeshMapper {
     private bool built; // GenerateNavMesh wrote a navmesh for the map being parsed
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
+    // Debug .obj dump (CreateObjFile). The strings cost about a gigabyte on the largest maps, so they are only collected on request.
+    private const long BigMapCells = 20_000_000; // cells of the heightfield from which the build collects the solid heightfield at once
+    private static readonly bool DumpObj = false;
     private readonly List<string> fileLines = []; // used for debugging
     private readonly HashSet<uint> mapLlids = []; // the nifs the current map's build looked up (NavmeshInput)
 
@@ -165,9 +168,11 @@ public class NavMeshMapper {
         Stopwatch stopwatch = Stopwatch.StartNew();
         Console.WriteLine($"Parsing {xblock}...");
 
-        List<float> verts = [];
-        List<int> tris = [];
-        List<int> areas = [];
+        List<float>? verts = [];
+        List<int>? tris = [];
+        List<int>? areas = [];
+        int vertCount = 0;
+        int triCount = 0;
         foreach (IMapEntity entity in entities) {
             // Only consider entities with 'doesMakeTOK: true'
             if (entity is not IMS2PathEngineTOK { doesMakeTOK: true }) {
@@ -228,6 +233,8 @@ public class NavMeshMapper {
         // Used for debugging
         // CreateObjFile(xblock);
 
+        vertCount = verts.Count / 3;
+        triCount = tris.Count / 3;
         InputGeomProvider geomProvider = new InputGeomProvider(verts, tris);
 
         RcNavMeshBuildSettings settings = DotRecastHelper.NavMeshBuildSettings;
@@ -238,15 +245,20 @@ public class NavMeshMapper {
 
         string step = "heightfield";
         try {
-            RcBuilder rcBuilder = new RcBuilder();
             RcContext ctx = new RcContext();
 
-            RcHeightfield solid = BuildSolidHeightfield(tris, areas, geomProvider, bcfg, ctx);
+            RcHeightfield? solid = BuildSolidHeightfield(tris, areas, geomProvider, bcfg, ctx);
+
+            // The triangle lists are only read by the rasterizer (and by the failure line below, which keeps the counts).
+            verts = null;
+            tris = null;
+            areas = null;
 
             step = "recast";
-            RcBuilderResult results = rcBuilder.Build(ctx, bcfg.tileX, bcfg.tileZ, geomProvider, bcfg.cfg, solid, keepInterResults: true);
+            // Only the poly meshes are read afterwards: the solid and compact heightfields and the contours are not kept.
+            RcBuilderResult results = BuildRecast(ctx, bcfg.tileX, bcfg.tileZ, geomProvider, bcfg.cfg, ref solid);
 
-            if (results.SolidHeightfiled == null) {
+            if (results.Mesh == null) {
                 return;
             }
 
@@ -297,7 +309,7 @@ public class NavMeshMapper {
             stopwatch.Stop();
             // One line: the step that failed, the map's size, the exception and its frames.
             string frames = string.Join(" <- ", (ex.StackTrace ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(8));
-            Console.WriteLine($"Failed to generate navmesh for {xblock} in step '{step}' ({verts.Count / 3} verts, {tris.Count / 3} tris) due to {ex.GetType().Name}: {ex.Message} [{frames}]");
+            Console.WriteLine($"Failed to generate navmesh for {xblock} in step '{step}' ({vertCount} verts, {triCount} tris) due to {ex.GetType().Name}: {ex.Message} [{frames}]");
             return;
         }
     }
@@ -342,6 +354,60 @@ public class NavMeshMapper {
             walkableAreaMod: walkableAreaMod,
             buildMeshDetail: true
         );
+    }
+
+    // The stages of RcBuilder.Build(keepInterResults: false), in the same order with the same inputs (the poly mesh is the same).
+    // RcBuilder.Build keeps the solid heightfield alive until it returns, so on the largest maps it sat next to the compact
+    // heightfield, the regions and the contours; here the solid heightfield is released as soon as the compact one exists,
+    // the contours as soon as the poly mesh exists.
+    private static RcBuilderResult BuildRecast(RcContext ctx, int tileX, int tileZ, IInputGeomProvider geom, RcConfig cfg, ref RcHeightfield? solid) {
+        RcHeightfield hf = solid ?? throw new ArgumentNullException(nameof(solid));
+        if (cfg.FilterLowHangingObstacles) {
+            RcFilters.FilterLowHangingWalkableObstacles(ctx, cfg.WalkableClimb, hf);
+        }
+        if (cfg.FilterLedgeSpans) {
+            RcFilters.FilterLedgeSpans(ctx, cfg.WalkableHeight, cfg.WalkableClimb, hf);
+        }
+        if (cfg.FilterWalkableLowHeightSpans) {
+            RcFilters.FilterWalkableLowHeightSpans(ctx, cfg.WalkableHeight, hf);
+        }
+
+        long cells = (long) hf.width * hf.height;
+        if (cells >= BigMapCells) {
+            // What the rasterization left behind (triangle and span temporaries) goes before the compact
+            // heightfield is built next to the solid one.
+            GC.Collect(2, GCCollectionMode.Forced, true, true);
+        }
+        RcCompactHeightfield chf = RcCompacts.BuildCompactHeightfield(ctx, cfg.WalkableHeight, cfg.WalkableClimb, hf);
+        hf = null!;
+        solid = null;
+        if (cells >= BigMapCells) {
+            // The solid heightfield (about 4 GB on the largest maps) is garbage now; the collector would
+            // otherwise leave it until the heap is much larger than the build needs.
+            GC.Collect(2, GCCollectionMode.Forced, true, true);
+        }
+
+        RcAreas.ErodeWalkableArea(ctx, cfg.WalkableRadius, chf);
+        foreach (RcConvexVolume volume in geom.ConvexVolumes()) {
+            RcAreas.MarkConvexPolyArea(ctx, volume.verts, volume.hmin, volume.hmax, volume.areaMod, chf);
+        }
+
+        if (cfg.Partition == RcPartitionType.WATERSHED.Value) {
+            RcRegions.BuildDistanceField(ctx, chf);
+            RcRegions.BuildRegions(ctx, chf, cfg.MinRegionArea, cfg.MergeRegionArea);
+        } else if (cfg.Partition == RcPartitionType.MONOTONE.Value) {
+            RcRegions.BuildRegionsMonotone(ctx, chf, cfg.MinRegionArea, cfg.MergeRegionArea);
+        } else {
+            RcRegions.BuildLayerRegions(ctx, chf, cfg.MinRegionArea);
+        }
+
+        RcContourSet? contours = RcContours.BuildContours(ctx, chf, cfg.MaxSimplificationError, cfg.MaxEdgeLen, 1);
+        RcPolyMesh mesh = RcMeshs.BuildPolyMesh(ctx, contours, cfg.MaxVertsPerPoly);
+        contours = null;
+        RcPolyMeshDetail? meshDetail = cfg.BuildMeshDetail
+            ? RcMeshDetails.BuildPolyMeshDetail(ctx, mesh, chf, cfg.DetailSampleDist, cfg.DetailSampleMaxError)
+            : null;
+        return new RcBuilderResult(tileX, tileZ, null, null, null, mesh, meshDetail, ctx);
     }
 
     private static RcHeightfield BuildSolidHeightfield(List<int> tris, List<int> areas, InputGeomProvider geomProvider, RcBuilderConfig bcfg, RcContext ctx) {
@@ -507,12 +573,16 @@ public class NavMeshMapper {
         foreach (Vector3 vertex in vertexBuffer) {
             Vector3 transformed = Vector3.Transform(vertex, matrix);
             verts.AddRange([transformed.X, transformed.Y, transformed.Z]);
-            fileLines.Add($"v {transformed.X} {transformed.Y} {transformed.Z}");
+            if (DumpObj) {
+                fileLines.Add($"v {transformed.X} {transformed.Y} {transformed.Z}");
+            }
         }
 
         for (int i = 0; i < indexBuffer.Count; i += 3) {
             tris.AddRange([indexBuffer[i] + currentVerticeCount, indexBuffer[i + 1] + currentVerticeCount, indexBuffer[i + 2] + currentVerticeCount]);
-            fileLines.Add($"f {indexBuffer[i] + 1 + currentVerticeCount} {indexBuffer[i + 1] + 1 + currentVerticeCount} {indexBuffer[i + 2] + 1 + currentVerticeCount}");
+            if (DumpObj) {
+                fileLines.Add($"f {indexBuffer[i] + 1 + currentVerticeCount} {indexBuffer[i + 1] + 1 + currentVerticeCount} {indexBuffer[i + 2] + 1 + currentVerticeCount}");
+            }
             areas.Add(0);
         }
     }
@@ -529,12 +599,16 @@ public class NavMeshMapper {
         foreach (Vector3 vertex in physXMesh.Vertices) {
             Vector3 transformed = Vector3.Transform(vertex, matrix);
             verts.AddRange([transformed.X, transformed.Y, transformed.Z]);
-            fileLines.Add($"v {transformed.X} {transformed.Y} {transformed.Z}");
+            if (DumpObj) {
+                fileLines.Add($"v {transformed.X} {transformed.Y} {transformed.Z}");
+            }
         }
 
         foreach (PhysXMeshFace face in physXMesh.Faces) {
             tris.AddRange([(int) face.Vert0 + currentVerticeCount, (int) face.Vert1 + currentVerticeCount, (int) face.Vert2 + currentVerticeCount]);
-            fileLines.Add($"f {face.Vert0 + 1 + currentVerticeCount} {face.Vert1 + 1 + currentVerticeCount} {face.Vert2 + 1 + currentVerticeCount}");
+            if (DumpObj) {
+                fileLines.Add($"f {face.Vert0 + 1 + currentVerticeCount} {face.Vert1 + 1 + currentVerticeCount} {face.Vert2 + 1 + currentVerticeCount}");
+            }
 
             if (isFluid) {
                 areas.Add(SampleAreaModifications.SAMPLE_POLYAREA_TYPE_WATER);
@@ -562,12 +636,16 @@ public class NavMeshMapper {
 
         foreach (Vector3 vertex in vertexBuffer2) {
             verts.AddRange([vertex.X, vertex.Y, vertex.Z]);
-            fileLines.Add($"v {vertex.X} {vertex.Y} {vertex.Z}");
+            if (DumpObj) {
+                fileLines.Add($"v {vertex.X} {vertex.Y} {vertex.Z}");
+            }
         }
 
         for (int i = 0; i < indexBuffer2.Count; i += 3) {
             tris.AddRange([indexBuffer2[i], indexBuffer2[i + 1], indexBuffer2[i + 2]]);
-            fileLines.Add($"f {indexBuffer2[i] + 1} {indexBuffer2[i + 1] + 1} {indexBuffer2[i + 2] + 1}");
+            if (DumpObj) {
+                fileLines.Add($"f {indexBuffer2[i] + 1} {indexBuffer2[i + 1] + 1} {indexBuffer2[i + 2] + 1}");
+            }
             if (isFluid) {
                 areas.Add(SampleAreaModifications.SAMPLE_POLYAREA_TYPE_WATER);
             } else {

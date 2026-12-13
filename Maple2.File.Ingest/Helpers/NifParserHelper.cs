@@ -28,6 +28,17 @@ public static class NifParserHelper {
         }
     }
 
+    /// <summary>
+    /// Drops everything of the parsed nifs except their PhysX props (the file bytes and the block list took
+    /// about 3 GB). The navmesh build reads nothing else, so Program calls this once the passes that read
+    /// the other blocks (NifMapper, NxsMeshMapper) are done.
+    /// </summary>
+    public static void KeepPhysXPropsOnly() {
+        foreach ((uint llid, NifDocument document) in nifDocuments.ToArray()) {
+            nifDocuments[llid] = new NifDocument(document.RelPath, []) { PhysXProps = document.PhysXProps };
+        }
+    }
+
     private static void ParseNifDocument(uint llid, NifDocument document) {
         try {
             document.Parse();
