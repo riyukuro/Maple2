@@ -9,6 +9,13 @@ using Maple2.Model.Metadata;
 namespace Maple2.File.Ingest.Mapper;
 
 public class MapMapper : TypeMapper<MapMetadata> {
+    // The maps a server instance row opens whose map file names a feature that is off in every locale, so the parser
+    // leaves them out: 62900000, the room of InstanceField 4100000 (GameMaker), whose environment names
+    // UserGeneratedDungeon_01 (99 in every locale of table/feature.xml). They are read from the pack's own map file with
+    // the feature ignored; the played client's field table still decides NotInPlayedClient.
+    internal static readonly int[] FeatureOffInstanceMaps = [62900000];
+
+    private readonly M2dReader xmlReader;
     private readonly TableParser spawnParser;
     private readonly MapParser parser;
     // The played client's own field table, spawn tags and names (MS2_PLAYED_CLIENT_XML); null without one.
@@ -34,6 +41,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
         Utils.PlayedNpcStats.SelectFeatureElement(a, b, feature => M2dXmlGenerator.FeatureLocaleFilter.Features.GetValueOrDefault(feature), M2dXmlGenerator.FeatureLocaleFilter.Locale);
 
     public MapMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
+        this.xmlReader = xmlReader;
         spawnParser = PackTables.NewParser(xmlReader, language);
         parser = new MapParser(xmlReader, language);
 
@@ -83,6 +91,16 @@ public class MapMapper : TypeMapper<MapMetadata> {
             packIds.Add(id);
             yield return Build(id, name, data, spawns);
         }
+        Dictionary<int, string>? packNames = null;
+        foreach (int id in FeatureOffInstanceMaps) {
+            Maple2.File.IO.Crypto.Common.PackFileEntry? mapFile = xmlReader.Files.FirstOrDefault(file => file.Name == $"map/{id:D8}.xml");
+            System.Xml.XmlElement? environment = mapFile == null ? null : LocaleEnvironment(xmlReader.GetXmlDocument(mapFile));
+            if (environment == null || !packIds.Add(id)) {
+                continue;
+            }
+            packNames ??= parser.ParseMapNames();
+            yield return Build(id, packNames.GetValueOrDefault(id, string.Empty), ReadEnvironment(environment), spawns);
+        }
         // The maps only the played client has (e.g. 2000526 to 2000529, 2200001 and 2200002): the data folder's pack (a
         // development pack) lacks them. They are read from the played client's field table (table/fielddata.xml);
         // what only the server's map files hold (useTimeEvent, the drop box, the survival element) keeps the parser's
@@ -95,11 +113,8 @@ public class MapMapper : TypeMapper<MapMetadata> {
                 if (!packIds.Add(id)) {
                     continue;
                 }
-                string xml = Sanitizer.SanitizeBool(Sanitizer.RemoveEmpty(environment.OuterXml));
-                using var reader = System.Xml.XmlReader.Create(new StringReader(xml));
-                var data = (MapData) MapDataSerializer.Deserialize(reader)!;
                 playedOnly++;
-                yield return Build(id, names.GetValueOrDefault(id, string.Empty), data, spawns);
+                yield return Build(id, names.GetValueOrDefault(id, string.Empty), ReadEnvironment(environment), spawns);
             }
         }
         Console.WriteLine($"maps with a survival element: {survivalMaps}");
@@ -112,6 +127,24 @@ public class MapMapper : TypeMapper<MapMetadata> {
         if (playedSpawnParser != null) {
             Console.WriteLine($"map spawn tags from the played client's table: {spawns.Values.Sum(list => list.Count)} in {spawns.Count} maps");
         }
+    }
+
+    private static MapData ReadEnvironment(System.Xml.XmlElement environment) {
+        string xml = Sanitizer.SanitizeBool(Sanitizer.RemoveEmpty(environment.OuterXml));
+        using var reader = System.Xml.XmlReader.Create(new StringReader(xml));
+        return (MapData) MapDataSerializer.Deserialize(reader)!;
+    }
+
+    // The first environment of a map file whose locale is on, its feature ignored (FeatureOffInstanceMaps); null when
+    // the file has none with an xblock name.
+    internal static System.Xml.XmlElement? LocaleEnvironment(System.Xml.XmlDocument mapFile) {
+        foreach (System.Xml.XmlNode node in mapFile.SelectNodes("ms2/environment")!) {
+            if (node is System.Xml.XmlElement environment && M2dXmlGenerator.FeatureLocaleFilter.HasLocale(environment.GetAttribute("locale"))
+                && environment.SelectSingleNode("xblock") is System.Xml.XmlElement { } xblock && xblock.GetAttribute("name").Length > 0) {
+                return environment;
+            }
+        }
+        return null;
     }
 
     private MapMetadata Build(int id, string name, MapData data, Dictionary<int, IReadOnlyList<MapMetadataSpawn>> spawns) {

@@ -109,6 +109,17 @@ public partial class FieldManager : IField {
         UgcOx = ox;
     }
 
+    // The character whose design lab this room is (Factory.GetDesignLab); 0 in every other field.
+    public long DesignLabOwner { get; private set; }
+
+    public void SetDesignLabOwner(long characterId) {
+        DesignLabOwner = characterId;
+    }
+
+    // A room where nothing rewards (DesignLabRules.NoRewards): the gates of exp, drops, pickups, conditions, mastery,
+    // pet captures and the death penalty ask this.
+    public bool NoRewards => DesignLabRules.NoRewards(FieldInstance?.Type ?? InstanceType.none);
+
     // The individual arena match this field was made for (Factory.CreateArena); null in every other field.
     public ArenaMatchField? Arena { get; private set; }
 

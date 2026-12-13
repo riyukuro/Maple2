@@ -131,7 +131,7 @@ public sealed class ExperienceManager {
     // type unless one is given) times prestigeRate.
     private long AddExp(long expGained, ExpMessageCode message, bool kill, int npcObjectId = 0, ExpType? prestigeType = null,
                         decimal prestigeRate = 1m) {
-        if (expGained <= 0) {
+        if (expGained <= 0 || session.Field?.NoRewards == true) {
             return 0;
         }
         expGained = SpendRest(expGained, kill);
@@ -219,7 +219,7 @@ public sealed class ExperienceManager {
     }
 
     public void AddStaticExp(long amount) {
-        if (amount <= 0) {
+        if (amount <= 0 || session.Field?.NoRewards == true) {
             return;
         }
         Exp += amount;

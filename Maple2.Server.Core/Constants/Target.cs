@@ -36,6 +36,21 @@ public static class Target {
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
 
+    // Who may open a design lab room (the /designlab command): DESIGN_LAB=gm (unset or unknown: GM accounts only), "all"
+    // (every player from DesignLabRules.MinLevel) or "off" (nobody).
+    public static readonly DesignLabAccess DesignLab = ParseDesignLab(Environment.GetEnvironmentVariable("DESIGN_LAB"));
+
+    // The design lab rooms a game channel holds at once (DESIGN_LAB_ROOMS); a new room past it is refused.
+    public static readonly int DesignLabRooms = 50;
+
+    public static DesignLabAccess ParseDesignLab(string? value) {
+        return value?.Trim().ToLowerInvariant() switch {
+            "all" => DesignLabAccess.All,
+            "off" => DesignLabAccess.Off,
+            _ => DesignLabAccess.Gm,
+        };
+    }
+
     // Address every listener binds to. MS2_BIND_IP unset or not an IP address = loopback only; "0.0.0.0" = all interfaces.
     public static readonly IPAddress BindAddress =
         IPAddress.TryParse(Environment.GetEnvironmentVariable("MS2_BIND_IP"), out IPAddress? bindAddress) ? bindAddress : IPAddress.Loopback;
@@ -120,5 +135,15 @@ public static class Target {
         if (int.TryParse(Environment.GetEnvironmentVariable("CHANNEL_CAPACITY"), out int channelCapacity) && channelCapacity > 0) {
             ChannelCapacity = channelCapacity;
         }
+
+        if (int.TryParse(Environment.GetEnvironmentVariable("DESIGN_LAB_ROOMS"), out int designLabRooms) && designLabRooms >= 0) {
+            DesignLabRooms = designLabRooms;
+        }
     }
+}
+
+public enum DesignLabAccess {
+    Gm,
+    All,
+    Off,
 }

@@ -1,0 +1,88 @@
+﻿using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
+
+namespace Maple2.Server.Game.Util;
+
+// The design lab: a GameMaker room (instancefield type GameMaker, map 62900000) that one character owns. The /designlab
+// command opens it (or the owner's room still open), from a plain field the character can come back to; leaving goes
+// back to that field and spot. Nothing in the room rewards (NoRewards).
+public static class DesignLabRules {
+    public const int MapId = 62900000;
+    // DESIGN_LAB=all opens the lab to characters from this level.
+    public const short MinLevel = 10;
+    // An empty lab closes this long after its owner left (the dispose loop checks once a minute); an entry before that
+    // finds the same room.
+    public static readonly TimeSpan CloseTime = TimeSpan.FromMinutes(5);
+
+    public enum Refusal {
+        None,
+        Off,
+        NotGm,
+        Level,
+        Dead,
+        Place,
+        Full,
+        Unavailable,
+    }
+
+    // Why a character may not open (or go back into) its lab, None when it may. place: whether the field it stands in
+    // is one it can come back to (Place).
+    public static Refusal EntryRefusal(DesignLabAccess access, bool gm, short level, bool dead, bool place) {
+        if (access == DesignLabAccess.Off) {
+            return Refusal.Off;
+        }
+        if (access == DesignLabAccess.Gm && !gm) {
+            return Refusal.NotGm;
+        }
+        if (access == DesignLabAccess.All && !gm && level < MinLevel) {
+            return Refusal.Level;
+        }
+        if (dead) {
+            return Refusal.Dead;
+        }
+        return place ? Refusal.None : Refusal.Place;
+    }
+
+    // The fields a lab is opened from: one the arena's join would leave (RankDuelField.CanLeaveFor: no dungeon, no
+    // room left only by its own way out, no PvP match), on the channel, that is the character's return field, so the
+    // way back (GameSession.ReturnField, a logout's QuitHandler) lands there. Not a home, guild house or wedding hall.
+    public static bool Place(bool dungeon, InstanceType? instance, bool match, bool instancedServer, int fieldMapId, int returnMapId) {
+        bool refused = instance != null && RankDuelField.RefusesInstance(instance.Value);
+        return RankDuelField.CanLeaveFor(dead: false, dungeon, refused, match) && !instancedServer
+               && instance is (null or InstanceType.none) && fieldMapId != 0 && fieldMapId == returnMapId;
+    }
+
+    // A new lab past the channel's cap is refused; the owner's own open lab is not a new one.
+    public static bool Full(int openLabs, int cap, bool ownLabOpen) => !ownLabOpen && openLabs >= cap;
+
+    // Who may enter a lab field: its owner only. labOwner 0: the field is no lab. (The seam for a party entering the
+    // owner's lab.)
+    public static bool MayEnter(long labOwner, long characterId) => labOwner == 0 || labOwner == characterId;
+
+    // How long an empty field stays before the dispose loop closes it.
+    public static TimeSpan EmptyTime(bool designLab) => designLab ? CloseTime : Constant.FieldDisposeEmptyTime;
+
+    public static bool EmptyTimeOver(DateTime? emptySince, DateTime now, bool designLab) =>
+        emptySince is { } since && now - since > EmptyTime(designLab);
+
+    // The rooms that reward nothing: no exp, drops, mesos, pickups, quest/trophy progress or mastery, no death penalty.
+    // Every GameMaker room, so also one a GM entered by map id. (The seam for a fixed clear reward the room may give.)
+    public static bool NoRewards(InstanceType type) => type == InstanceType.GameMaker;
+
+    public const string NotOwnerMessage = "This design lab room is its owner's only.";
+
+    public static string Message(Refusal refusal) {
+        return refusal switch {
+            Refusal.Off => "The design lab is closed on this server.",
+            Refusal.NotGm => "The design lab is open to GM accounts only.",
+            Refusal.Level => $"The design lab opens at level {MinLevel}.",
+            Refusal.Dead => "The design lab cannot be opened while dead.",
+            Refusal.Place => "The design lab cannot be opened from here. Go to an open field first.",
+            Refusal.Full => "All design lab rooms of this channel are in use. Try again later.",
+            Refusal.Unavailable => "The design lab room cannot be opened on this server.",
+            _ => string.Empty,
+        };
+    }
+}

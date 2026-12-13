@@ -24,7 +24,8 @@ namespace Maple2.Server.Tests.Ingest;
 public class MapPropertyDataTests {
     private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps)? loaded;
 
-    private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
+    // Also read by FeatureOffInstanceMapDataTests.
+    internal static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
         if (loaded != null) {
             return loaded.Value;
         }

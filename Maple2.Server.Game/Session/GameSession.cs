@@ -898,6 +898,10 @@ public sealed partial class GameSession : Core.Network.Session {
         }
     }
 
+    private bool OwnDesignLab(int mapId, int roomId) {
+        return mapId == DesignLabRules.MapId && roomId != 0 && FieldFactory.FindDesignLab(CharacterId)?.RoomId == roomId;
+    }
+
     private bool PrepareFieldInternal(int mapId, out FieldManager? newField, int portalId, long ownerId, int roomId, in Vector3 position, in Vector3 rotation,
                                       Action? beforeMove, Action? moveUndone = null) {
         InvincibleArrival = false;
@@ -918,7 +922,9 @@ public sealed partial class GameSession : Core.Network.Session {
 
         // A map the played client does not have is closed on every way in: the client hangs on it. The
         // client has no text for this, so the player gets a chat line naming the map and stays in the field.
-        if (target is { Property.NotInPlayedClient: true }) {
+        // The design lab's map is one too (its row in the played client's field table names no map file); only the
+        // character's own lab room is entered (EnterDesignLab), by a client that has the map.
+        if (target is { Property.NotInPlayedClient: true } && !OwnDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(FieldEntryRules.NotInPlayedClientNotice(target.Id, target.Name)));
             newField = null;
             return false;
@@ -946,6 +952,12 @@ public sealed partial class GameSession : Core.Network.Session {
         } else {
             newField = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
             if (newField == null) {
+                return false;
+            }
+            // A design lab takes its owner only, whatever the way in (a room id named by a command or a party move).
+            if (!DesignLabRules.MayEnter(newField.DesignLabOwner, CharacterId)) {
+                Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
+                newField = null;
                 return false;
             }
         }
@@ -1306,6 +1318,56 @@ public sealed partial class GameSession : Core.Network.Session {
         SendFieldEnter(PaidFieldChange(mapId, UseSpot, position));
     }
 
+    // /designlab: the character's design lab (DesignLabRules), its own room while open, entered from the return field
+    // the character stands in; the spot it stood on is the return spot, so leaving (LeaveDesignLab) and a logout in
+    // the lab come back there. access and cap: the server's DESIGN_LAB and DESIGN_LAB_ROOMS. None: the move went
+    // (or the character already is in its lab).
+    public DesignLabRules.Refusal EnterDesignLab(DesignLabAccess access, int cap) {
+        if (Field is { } current && current.DesignLabOwner == CharacterId) {
+            return DesignLabRules.Refusal.None;
+        }
+
+        Character character = Player.Value.Character;
+        FieldManager? field = Field;
+        bool place = field != null && DesignLabRules.Place(field is DungeonFieldManager, field.FieldInstance?.Type,
+            field.RankDuel != null || field.Arena != null || field.UgcOx != null, GameServer.InstancedContent,
+            field.MapId, character.ReturnMaps.IsEmpty ? 0 : character.ReturnMaps.Peek());
+        DesignLabRules.Refusal refusal = DesignLabRules.EntryRefusal(access, GmCheck.IsGm(Player.Value.Account.AdminPermissions),
+            character.Level, Player.IsDead, place);
+        if (refusal != DesignLabRules.Refusal.None) {
+            return refusal;
+        }
+
+        if (!ServerTableMetadata.InstanceFieldTable.Entries.TryGetValue(DesignLabRules.MapId, out InstanceFieldMetadata? instance)
+            || instance.Type != InstanceType.GameMaker) {
+            return DesignLabRules.Refusal.Unavailable;
+        }
+
+        FieldManager? lab = FieldFactory.GetDesignLab(CharacterId, cap, out bool full);
+        if (lab == null) {
+            return full ? DesignLabRules.Refusal.Full : DesignLabRules.Refusal.Unavailable;
+        }
+
+        Vector3 spotBefore = character.ReturnPosition;
+        character.ReturnPosition = Player.Position;
+        bool prepared = PrepareField(DesignLabRules.MapId, roomId: lab.RoomId);
+        if (!prepared) {
+            character.ReturnPosition = spotBefore;
+            return DesignLabRules.Refusal.Unavailable;
+        }
+        SendFieldEnter(prepared);
+        return DesignLabRules.Refusal.None;
+    }
+
+    // /designlab leave: back to the field and spot the lab was entered from. false: the character is in no design lab.
+    public bool LeaveDesignLab() {
+        if (Field is not { DesignLabOwner: not 0 }) {
+            return false;
+        }
+        ReturnField();
+        return true;
+    }
+
     // A quest's dispatch move (directAccept/directComplete, the dispatch box) or a guide window move: the field left
     // and the spot in it are kept (Character.Dispatch) as the way back by the target field's contents guide portal
     // (LeaveGuideField); a move that starts in a guide field carries the way back it had on (DispatchAfterMove). A
@@ -1360,6 +1422,10 @@ public sealed partial class GameSession : Core.Network.Session {
     /// <param name="codeLong">condition code parameter in long.</param>
     // fieldMapId: the field a field mission counts in when it is not the character's map now (QuestManager.Update).
     public void ConditionUpdate(ConditionType conditionType, long counter = 1, string targetString = "", long targetLong = 0, string codeString = "", long codeLong = 0, int fieldMapId = 0) {
+        // No quest, trophy or event progress in a room without rewards.
+        if (Field?.NoRewards == true) {
+            return;
+        }
         Achievement.Update(conditionType, counter, targetString, targetLong, codeString, codeLong);
         Quest.Update(conditionType, counter, targetString, targetLong, codeString, codeLong, fieldMapId);
         EventConditionUpdate(conditionType, targetString, targetLong, codeString, codeLong);

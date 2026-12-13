@@ -83,6 +83,8 @@ Servers:
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |
 | `CHANNEL_CAPACITY` | all | `200` | Players per channel. It sets the server list's traffic bar and when a login is refused as a full server (GM accounts pass). |
 | `MAINTENANCE_MESSAGE` | World | unset | Turns maintenance on at start with this text. Logins are refused with it (GM accounts pass). The GM command `maintenance` changes it while the server runs. |
+| `DESIGN_LAB` | Game | `gm` | Who may use `/designlab` (a private room of the GameMaker map): `gm` GameMaster accounts, `all` any character of level 10 or above, `off` nobody. See "Design lab room" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
+| `DESIGN_LAB_ROOMS` | Game | `50` | The most design lab rooms open at once per channel; `/designlab` is refused above it. |
 | `NOTICE_BANNER`, `NOTICE_LOGIN` | World | off | `1` turns on the notice banner at field entry and the login notice at start. The GM command `noticedialog` changes them while the server runs. See "Notice config" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MAIL_ORPHANED_DOLL_ITEMS` | World | off | `1` mails the items of fitting dolls whose cube is gone back to their owners at world start. Unset, they are only logged. |
 | `GRPC_LOGIN_PORT`, `GAME_PORT_BASE`, `GRPC_CHANNEL_PORT_BASE` | all | 21000, 20002, 21002 | Ports that upstream fixes in the code. |

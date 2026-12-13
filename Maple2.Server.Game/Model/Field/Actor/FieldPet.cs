@@ -568,6 +568,10 @@ public sealed class FieldPet : FieldNpc {
     }
 
     private void DropItem(IActor capturer) {
+        // No captured pet in a room without rewards.
+        if (Field.NoRewards) {
+            return;
+        }
         int rarity = PetRules.CaptureRarity(TamingRank);
 
         using GameStorage.Request db = Field.GameStorage.Context();

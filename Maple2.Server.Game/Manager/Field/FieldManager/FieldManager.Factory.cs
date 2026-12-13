@@ -77,6 +77,50 @@ public partial class FieldManager {
             return field;
         }
 
+        // The character's design lab (DesignLabRules): its room while it is open (the owner left it less than
+        // DesignLabRules.CloseTime ago), else a new room of the lab map, unless the channel already holds cap open labs
+        // (full). null with full false: the room could not be made.
+        public FieldManager? GetDesignLab(long characterId, int cap, out bool full) {
+            return GetDesignLab(characterId, cap, () => Create(DesignLabRules.MapId), out full);
+        }
+
+        internal FieldManager? GetDesignLab(long characterId, int cap, Func<FieldManager?> create, out bool full) {
+            const int mapId = DesignLabRules.MapId;
+            SemaphoreSlim mapLock = GetMapLock(mapId);
+            mapLock.Wait();
+            try {
+                FieldManager? own = FindDesignLab(characterId);
+                full = DesignLabRules.Full(OpenDesignLabs(), cap, own != null);
+                if (own != null || full) {
+                    return own;
+                }
+
+                FieldManager? created = create();
+                if (created == null) {
+                    return null;
+                }
+                created.SetDesignLabOwner(characterId);
+                fields.GetOrAdd(mapId, _ => new ConcurrentDictionary<int, FieldManager>())[created.RoomId] = created;
+                ownerRooms[(mapId, characterId)] = created.RoomId;
+                return created;
+            } finally {
+                mapLock.Release();
+            }
+        }
+
+        // The character's open design lab; null when it has none (never made, or closed).
+        public FieldManager? FindDesignLab(long characterId) {
+            return ownerRooms.TryGetValue((DesignLabRules.MapId, characterId), out int roomId)
+                   && fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
+                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Disposed && lab.DesignLabOwner == characterId
+                ? lab : null;
+        }
+
+        private int OpenDesignLabs() {
+            return fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
+                ? labs.Values.Count(lab => lab.DesignLabOwner != 0 && !lab.Disposed) : 0;
+        }
+
         /// <summary>
         /// The running home field of this owner on this channel, if there is one. Never creates a field.
         /// </summary>
@@ -552,8 +596,9 @@ public partial class FieldManager {
                             if (field.fieldEmptySince is null) {
                                 logger.Verbose("Field {MapId} {RoomId} is empty, starting timer", field.MapId, field.RoomId);
                                 field.fieldEmptySince = DateTime.UtcNow;
-                            } else if (DateTime.UtcNow - field.fieldEmptySince > Constant.FieldDisposeEmptyTime) {
-                                logger.Debug("Field {MapId} {RoomId} has been empty for more than {Time}, disposing", field.MapId, field.RoomId, Constant.FieldDisposeEmptyTime);
+                            } else if (DesignLabRules.EmptyTimeOver(field.fieldEmptySince, DateTime.UtcNow, field.DesignLabOwner != 0)) {
+                                // A design lab closes sooner than other fields (DesignLabRules.CloseTime).
+                                logger.Debug("Field {MapId} {RoomId} has been empty for more than {Time}, disposing", field.MapId, field.RoomId, DesignLabRules.EmptyTime(field.DesignLabOwner != 0));
                                 field.Dispose();
                             }
                             continue;
@@ -782,8 +827,9 @@ public partial class FieldManager {
 
             if (roomId == 0 && !mapFields.IsEmpty) {
                 // A rank duel's field is entered only by its match (with its room id), an OX quiz stadium only by its
-                // event's portal.
-                FieldManager? firstField = mapFields.Values.FirstOrDefault(mapField => mapField.RankDuel is null && mapField.Arena is null && mapField.UgcOx is null);
+                // event's portal, a design lab only by its owner's command.
+                FieldManager? firstField = mapFields.Values.FirstOrDefault(mapField => mapField.RankDuel is null && mapField.Arena is null && mapField.UgcOx is null
+                    && mapField.DesignLabOwner == 0);
                 if (firstField != null) {
                     return firstField;
                 }

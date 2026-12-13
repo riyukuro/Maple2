@@ -825,7 +825,7 @@ public class FieldPlayer : Actor<Player> {
         if (instant) {
             Session.Send(RevivalPacket.RevivalCount(Session.Config.InstantReviveCount));
         }
-        Session.Config.ConfirmRevival(Field.Metadata.Property.DeathPenalty ? Field.FieldTick + Constants.UserRevivalPaneltyTick : 0);
+        Session.Config.ConfirmRevival(Field.Metadata.Property.DeathPenalty && !Field.NoRewards ? Field.FieldTick + Constants.UserRevivalPaneltyTick : 0);
         if (requested) {
             Session.SendSyncNumber();
         }

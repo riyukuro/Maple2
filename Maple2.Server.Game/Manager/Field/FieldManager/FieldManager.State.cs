@@ -504,6 +504,11 @@ public partial class FieldManager {
 
     public void DropItem(Vector3 position, Vector3 rotation, Item item, IFieldEntity? owner = null, long characterId = 0, bool fixedPosition = false,
                          short dropKind = ItemDropKind.None, long msDuration = 0) {
+        // No loot in a room without rewards (npcs, breakables, interact objects, gathering, triggers); a player's own
+        // item put back at them stays.
+        if (NoRewards && owner is not FieldPlayer) {
+            return;
+        }
         FieldItem fieldItem = SpawnItem(position, rotation, item, owner, characterId, fixedPosition, dropKind, msDuration);
         Broadcast(FieldPacket.DropItem(fieldItem));
     }
@@ -2131,6 +2136,11 @@ public partial class FieldManager {
     // deliver gives the item to the looter before the field hears of the pickup: the original server sends the
     // looter's meso or inventory update first, then FieldPickupItem, then FieldRemoveItem.
     public bool PickupItem(FieldPlayer looter, int objectId, [NotNullWhen(true)] out Item? item, Action<Item>? deliver = null) {
+        // In a room without rewards only what players put down is picked up.
+        if (NoRewards && fieldItems.TryGetValue(objectId, out FieldItem? placed) && placed.Owner is not FieldPlayer) {
+            item = null;
+            return false;
+        }
         if (!fieldItems.TryRemove(objectId, out FieldItem? fieldItem)) {
             item = null;
             return false;

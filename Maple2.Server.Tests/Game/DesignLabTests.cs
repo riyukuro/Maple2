@@ -1,0 +1,413 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
+using Maple2.Server.Tests.Game.PacketHandlers;
+using NUnit.Framework;
+
+namespace Maple2.Server.Tests.Game;
+
+// The design lab: one GameMaker room per character (/designlab), its owner's only, closed 5 minutes after the owner
+// left; entered from the return field and left back to it; nothing in it rewards.
+public class DesignLabTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const int Origin = 2000062;
+    private const long Owner = 20000000001, OtherOwner = 20000000002;
+
+    #region rules
+    [TestCase(DesignLabAccess.Gm, true, 1, DesignLabRules.Refusal.None)]
+    [TestCase(DesignLabAccess.Gm, false, 60, DesignLabRules.Refusal.NotGm)]
+    [TestCase(DesignLabAccess.All, false, 10, DesignLabRules.Refusal.None)]
+    [TestCase(DesignLabAccess.All, false, 9, DesignLabRules.Refusal.Level)]
+    [TestCase(DesignLabAccess.All, true, 1, DesignLabRules.Refusal.None)]
+    [TestCase(DesignLabAccess.Off, true, 60, DesignLabRules.Refusal.Off)]
+    [TestCase(DesignLabAccess.Off, false, 60, DesignLabRules.Refusal.Off)]
+    public void Access_GmAllOff(DesignLabAccess access, bool gm, short level, DesignLabRules.Refusal expected) {
+        Assert.That(DesignLabRules.EntryRefusal(access, gm, level, dead: false, place: true), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void Refuses_DeadOrFromAnotherPlace() {
+        Assert.Multiple(() => {
+            Assert.That(DesignLabRules.EntryRefusal(DesignLabAccess.Gm, true, 60, dead: true, place: true), Is.EqualTo(DesignLabRules.Refusal.Dead));
+            Assert.That(DesignLabRules.EntryRefusal(DesignLabAccess.Gm, true, 60, dead: false, place: false), Is.EqualTo(DesignLabRules.Refusal.Place));
+        });
+    }
+
+    [TestCase(null, DesignLabAccess.Gm)]
+    [TestCase("", DesignLabAccess.Gm)]
+    [TestCase("gm", DesignLabAccess.Gm)]
+    [TestCase(" ALL ", DesignLabAccess.All)]
+    [TestCase("off", DesignLabAccess.Off)]
+    [TestCase("yes", DesignLabAccess.Gm)]
+    public void Config_ParsesGmAllOff(string? value, DesignLabAccess expected) {
+        Assert.That(Target.ParseDesignLab(value), Is.EqualTo(expected));
+    }
+
+    // Only the return field, a plain field of this channel, opens the lab: no dungeon, no instance (a home, a guild
+    // house, a lab), no PvP match, no instanced-content server.
+    [TestCase(false, InstanceType.none, false, false, Origin, true)]
+    [TestCase(false, InstanceType.none, false, false, Origin + 1, false)]
+    [TestCase(true, InstanceType.none, false, false, Origin, false)]
+    [TestCase(false, InstanceType.ugcMap, false, false, Origin, false)]
+    [TestCase(false, InstanceType.GameMaker, false, false, Origin, false)]
+    [TestCase(false, InstanceType.none, true, false, Origin, false)]
+    [TestCase(false, InstanceType.none, false, true, Origin, false)]
+    public void Place_OnlyThePlainReturnField(bool dungeon, InstanceType instance, bool match, bool instancedServer, int fieldMap, bool expected) {
+        Assert.That(DesignLabRules.Place(dungeon, instance, match, instancedServer, fieldMap, Origin), Is.EqualTo(expected));
+    }
+
+    // The close timer: an empty lab closes after 5 minutes, other fields after 10.
+    [TestCase(true, 4, false)]
+    [TestCase(true, 6, true)]
+    [TestCase(false, 6, false)]
+    [TestCase(false, 11, true)]
+    public void EmptyLab_ClosesAfterFiveMinutes(bool lab, int minutes, bool over) {
+        DateTime now = DateTime.UtcNow;
+        Assert.Multiple(() => {
+            Assert.That(DesignLabRules.EmptyTimeOver(now.AddMinutes(-minutes), now, lab), Is.EqualTo(over));
+            Assert.That(DesignLabRules.EmptyTimeOver(null, now, lab), Is.False);
+        });
+    }
+
+    [Test]
+    public void OnlyTheOwnerEnters() {
+        Assert.Multiple(() => {
+            Assert.That(DesignLabRules.MayEnter(Owner, Owner), Is.True);
+            Assert.That(DesignLabRules.MayEnter(Owner, OtherOwner), Is.False);
+            Assert.That(DesignLabRules.MayEnter(0, OtherOwner), Is.True);
+        });
+    }
+    #endregion
+
+    #region factory
+    private static FieldManager.Factory Factory() {
+        var factory = (FieldManager.Factory) RuntimeHelpers.GetUninitializedObject(typeof(FieldManager.Factory));
+        void Set(string name, object value) => typeof(FieldManager.Factory).GetField(name, Any)!.SetValue(factory, value);
+        Set("logger", Serilog.Log.Logger);
+        Set("mapLocks", new ConcurrentDictionary<int, SemaphoreSlim>());
+        Set("fields", new ConcurrentDictionary<int, ConcurrentDictionary<int, FieldManager>>());
+        Set("ownerRooms", new ConcurrentDictionary<(int MapId, long OwnerId), int>());
+        return factory;
+    }
+
+    private static void SetRoom(FieldManager field, int roomId) =>
+        typeof(FieldManager).GetField("<RoomId>k__BackingField", Any)!.SetValue(field, roomId);
+
+    private static void SetGameMaker(FieldManager field) =>
+        typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(field,
+            new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
+
+    // A lab room as the factory makes it (the test map has no navmesh, so none is made).
+    private static FieldManager Room(int roomId) {
+        var field = (FieldManager) RuntimeHelpers.GetUninitializedObject(typeof(FieldManager));
+        GC.SuppressFinalize(field);
+        typeof(FieldManager).GetField("<MapId>k__BackingField", Any)!.SetValue(field, DesignLabRules.MapId);
+        SetRoom(field, roomId);
+        return field;
+    }
+
+    private static void Close(FieldManager field) =>
+        typeof(FieldManager).GetField("<Disposed>k__BackingField", Any)!.SetValue(field, true);
+
+    [Test]
+    public void ReEntry_GetsTheSameRoom() {
+        FieldManager.Factory factory = Factory();
+        int made = 0;
+
+        FieldManager? first = factory.GetDesignLab(Owner, 50, () => Room(++made), out bool fullFirst);
+        FieldManager? again = factory.GetDesignLab(Owner, 50, () => Room(++made), out bool fullAgain);
+
+        Assert.Multiple(() => {
+            Assert.That(first, Is.Not.Null);
+            Assert.That(again, Is.SameAs(first));
+            Assert.That(made, Is.EqualTo(1));
+            Assert.That(first!.DesignLabOwner, Is.EqualTo(Owner));
+            Assert.That(factory.FindDesignLab(Owner), Is.SameAs(first));
+            Assert.That(fullFirst || fullAgain, Is.False);
+        });
+    }
+
+    [Test]
+    public void TwoOwners_GetTwoRooms() {
+        FieldManager.Factory factory = Factory();
+        int made = 0;
+
+        FieldManager? mine = factory.GetDesignLab(Owner, 50, () => Room(++made), out _);
+        FieldManager? theirs = factory.GetDesignLab(OtherOwner, 50, () => Room(++made), out _);
+
+        Assert.Multiple(() => {
+            Assert.That(theirs, Is.Not.SameAs(mine));
+            Assert.That(theirs!.RoomId, Is.Not.EqualTo(mine!.RoomId));
+            Assert.That(theirs.DesignLabOwner, Is.EqualTo(OtherOwner));
+            Assert.That(factory.FindDesignLab(OtherOwner), Is.SameAs(theirs));
+        });
+    }
+
+    // Once the lab closed (its empty time over), the next entry opens a new room.
+    [Test]
+    public void ClosedLab_OpensANewRoom() {
+        FieldManager.Factory factory = Factory();
+        int made = 0;
+        FieldManager first = factory.GetDesignLab(Owner, 50, () => Room(++made), out _)!;
+        Close(first);
+
+        FieldManager? next = factory.GetDesignLab(Owner, 50, () => Room(++made), out _);
+
+        Assert.Multiple(() => {
+            Assert.That(next, Is.Not.SameAs(first));
+            Assert.That(made, Is.EqualTo(2));
+            Assert.That(factory.FindDesignLab(Owner), Is.SameAs(next));
+        });
+    }
+
+    // The channel's cap: no new lab past it; the owner of an open lab still goes back in; a closed lab frees a place.
+    [Test]
+    public void RoomCap_RefusesANewLab() {
+        FieldManager.Factory factory = Factory();
+        int made = 0;
+        FieldManager mine = factory.GetDesignLab(Owner, 1, () => Room(++made), out _)!;
+
+        FieldManager? refused = factory.GetDesignLab(OtherOwner, 1, () => Room(++made), out bool full);
+        FieldManager? back = factory.GetDesignLab(Owner, 1, () => Room(++made), out bool fullBack);
+        Close(mine);
+        FieldManager? afterClose = factory.GetDesignLab(OtherOwner, 1, () => Room(++made), out bool fullAfter);
+
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.Null);
+            Assert.That(full, Is.True);
+            Assert.That(back, Is.SameAs(mine));
+            Assert.That(fullBack, Is.False);
+            Assert.That(afterClose, Is.Not.Null);
+            Assert.That(fullAfter, Is.False);
+            Assert.That(made, Is.EqualTo(2));
+        });
+    }
+    #endregion
+
+    #region session
+    private static MapMetadata Limited(MapMetadata map) =>
+        map with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], false, false, false, false, false, false, false) };
+
+    // The character stands in its return field (Origin) at spot, with its open lab room 7 on the channel. gm: the
+    // account is a GM's.
+    private static (TestGameSession Test, FieldManager Origin, FieldManager Lab) InOrigin(bool gm, Vector3 spot, short level = 60) {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.AddMap(Limited(TestGameSession.Map(Origin)));
+        test.AddMap(Limited(TestGameSession.Map(DesignLabRules.MapId, notInPlayedClient: true)));
+        test.SetServerTable(new InstanceFieldTable(new Dictionary<int, InstanceFieldMetadata> {
+            [DesignLabRules.MapId] = new(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0),
+        }));
+        test.EnterMap(TestGameSession.Map(DesignLabRules.MapId, notInPlayedClient: true));
+        FieldManager lab = session.Field!;
+        test.EnterMap(TestGameSession.Map(Origin));
+        FieldManager origin = session.Field!;
+        QuestConditionWiringTests.SetSkills(test);
+        QuestConditionWiringTests.ReadyFieldChange(test, lab);
+        SetGameMaker(lab);
+        SetRoom(lab, 7);
+        lab.Players.Clear();
+        // The way back reads the return field's entities as the way in read the lab's.
+        typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(origin, lab.Entities);
+
+        FieldManager.Factory factory = session.FieldFactory;
+        var fields = (ConcurrentDictionary<int, ConcurrentDictionary<int, FieldManager>>) typeof(FieldManager.Factory).GetField("fields", Any)!.GetValue(factory)!;
+        fields.Clear();
+        fields[Origin] = new ConcurrentDictionary<int, FieldManager> { [0] = origin };
+        typeof(FieldManager.Factory).GetField("ownerRooms", Any)!.SetValue(factory, new ConcurrentDictionary<(int MapId, long OwnerId), int>());
+        Assert.That(factory.GetDesignLab(session.CharacterId, 50, () => lab, out _), Is.SameAs(lab));
+
+        Character character = session.Player.Value.Character;
+        character.Level = level;
+        character.ReturnMaps.Push(Origin);
+        session.Player.Value.Account.AdminPermissions = gm ? AdminPermissions.GameMaster : AdminPermissions.None;
+        session.Player.Position = spot;
+        test.TakeSent();
+        return (test, origin, lab);
+    }
+
+    // A GM opens the lab (its map is one the played client lacks: only the own room is let through) and leaves back to
+    // the field and spot it came from.
+    [Test]
+    public void Gm_EntersTheLabAndLeavesBackToTheOrigin() {
+        var spot = new Vector3(100, 200, 300);
+        (TestGameSession test, FieldManager origin, FieldManager lab) = InOrigin(gm: true, spot);
+        GameSession session = test.Session;
+        Character character = session.Player.Value.Character;
+
+        DesignLabRules.Refusal refusal = session.EnterDesignLab(DesignLabAccess.Gm, 50);
+        FieldManager? inLab = session.Field;
+        Vector3 returnSpot = character.ReturnPosition;
+        int returnMap = character.ReturnMaps.Peek();
+
+        bool left = session.LeaveDesignLab();
+
+        Assert.Multiple(() => {
+            Assert.That(refusal, Is.EqualTo(DesignLabRules.Refusal.None));
+            Assert.That(inLab, Is.SameAs(lab));
+            Assert.That(returnSpot, Is.EqualTo(spot));
+            Assert.That(returnMap, Is.EqualTo(Origin));
+            Assert.That(left, Is.True);
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(spot));
+            Assert.That(test.World.Moves, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void NonGm_IsRefusedUnderGm() {
+        (TestGameSession test, FieldManager origin, FieldManager _) = InOrigin(gm: false, new Vector3(1, 2, 3));
+
+        DesignLabRules.Refusal refusal = test.Session.EnterDesignLab(DesignLabAccess.Gm, 50);
+
+        Assert.Multiple(() => {
+            Assert.That(refusal, Is.EqualTo(DesignLabRules.Refusal.NotGm));
+            Assert.That(test.Session.Field, Is.SameAs(origin));
+            Assert.That(test.Session.Player.Value.Character.ReturnPosition, Is.EqualTo(Vector3.Zero));
+        });
+    }
+
+    [Test]
+    public void Refused_WhenDeadOrOff() {
+        (TestGameSession test, FieldManager origin, FieldManager _) = InOrigin(gm: true, new Vector3(1, 2, 3));
+        DesignLabRules.Refusal off = test.Session.EnterDesignLab(DesignLabAccess.Off, 50);
+        typeof(FieldPlayer).GetProperty(nameof(FieldPlayer.IsDead), Any)!.SetValue(test.Session.Player, true);
+        DesignLabRules.Refusal dead = test.Session.EnterDesignLab(DesignLabAccess.Gm, 50);
+
+        Assert.Multiple(() => {
+            Assert.That(off, Is.EqualTo(DesignLabRules.Refusal.Off));
+            Assert.That(dead, Is.EqualTo(DesignLabRules.Refusal.Dead));
+            Assert.That(test.Session.Field, Is.SameAs(origin));
+        });
+    }
+
+    // From a field that is not the return field (a dungeon, an instance) the lab is not opened.
+    [Test]
+    public void Refused_FromADungeon() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.EnterDungeon(TestGameSession.DungeonRoom(23000001, Origin));
+        session.Player.Value.Character.ReturnMaps.Push(Origin);
+        session.Player.Value.Account.AdminPermissions = AdminPermissions.GameMaster;
+
+        Assert.That(session.EnterDesignLab(DesignLabAccess.Gm, 50), Is.EqualTo(DesignLabRules.Refusal.Place));
+    }
+
+    // Another character's way into the owner's room (its room id named) is refused with a chat line.
+    [Test]
+    public void SecondPlayer_CannotEnter() {
+        (TestGameSession test, FieldManager origin, FieldManager lab) = InOrigin(gm: true, new Vector3(1, 2, 3));
+        lab.SetDesignLabOwner(OtherOwner);
+        test.AddMap(Limited(TestGameSession.Map(DesignLabRules.MapId)));
+
+        bool prepared = test.Session.PrepareField(DesignLabRules.MapId, roomId: lab.RoomId);
+
+        Assert.Multiple(() => {
+            Assert.That(prepared, Is.False);
+            Assert.That(test.Session.Field, Is.SameAs(origin));
+            Assert.That(lab.Players, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Leave_OutsideALab_DoesNothing() {
+        (TestGameSession test, FieldManager origin, FieldManager _) = InOrigin(gm: true, new Vector3(1, 2, 3));
+
+        Assert.That(test.Session.LeaveDesignLab(), Is.False);
+        Assert.That(test.Session.Field, Is.SameAs(origin));
+    }
+    #endregion
+
+    #region no rewards
+    private const int Trophy = 90000001;
+
+    // The character stands in a lab room (lab) or a plain field, with the exp tables a gain reads.
+    private static TestGameSession InField(bool lab) {
+        var test = new TestGameSession();
+        test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.npc, [10]));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.expDrop] = new(1, 0.4f) }));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1000L),
+        }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 50_000_000L)));
+        test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { characterMaxLevel = 99 });
+        GameSession session = test.Start();
+        ProgressionOrderTests.LoadConfig(test, session);
+        test.EnterMap(TestGameSession.Map(lab ? DesignLabRules.MapId : Origin));
+        if (lab) {
+            SetGameMaker(session.Field!);
+            session.Field!.SetDesignLabOwner(session.CharacterId);
+        }
+        session.Player.Value.Character.Level = 50;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(session.Player, session.Field);
+        test.TakeSent();
+        return test;
+    }
+
+    private static int GroundItems(FieldManager field) =>
+        ((System.Collections.ICollection) typeof(FieldManager).GetField("fieldItems", Any)!.GetValue(field)!).Count;
+
+    // A kill's exp, its trophy/quest progress and its loot: none in a lab, all in a plain field.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Kill_GrantsNothingInALab(bool lab) {
+        TestGameSession test = InField(lab);
+        GameSession session = test.Session;
+        FieldManager field = session.Field!;
+
+        long exp = session.Exp.AddExp(1000);
+        session.ConditionUpdate(ConditionType.npc, targetLong: 21000001);
+        field.DropItem(new Vector3(10, 20, 0), Vector3.Zero, new Item(TestGameSession.Metadata(20000001), 1, 1));
+
+        Assert.Multiple(() => {
+            Assert.That(exp, Is.EqualTo(lab ? 0 : 1000));
+            Assert.That(session.Player.Value.Character.Exp, Is.EqualTo(lab ? 0 : 1000));
+            Assert.That(test.TrophyCounter(Trophy), Is.EqualTo(lab ? null : 1L));
+            Assert.That(GroundItems(field), Is.EqualTo(lab ? 0 : 1));
+            Assert.That(field.NoRewards, Is.EqualTo(lab));
+        });
+    }
+
+    // In a lab only what a player put down is picked up; an item the room spawned stays where it is.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Pickup_OnlyPlayersItemsInALab(bool lab) {
+        TestGameSession test = InField(lab);
+        FieldManager field = test.Session.Field!;
+        FieldItem spawned = field.SpawnItem(new Vector3(10, 20, 0), Vector3.Zero, new Item(TestGameSession.Metadata(20000001), 1, 1), null);
+        FieldItem putDown = field.SpawnItem(new Vector3(10, 20, 0), Vector3.Zero, new Item(TestGameSession.Metadata(20000002), 1, 1), test.Session.Player);
+
+        bool spawnedTaken = field.PickupItem(test.Session.Player, spawned.ObjectId, out _);
+        bool putDownTaken = field.PickupItem(test.Session.Player, putDown.ObjectId, out _);
+
+        Assert.Multiple(() => {
+            Assert.That(spawnedTaken, Is.EqualTo(!lab));
+            Assert.That(putDownTaken, Is.True);
+        });
+    }
+
+    [Test]
+    public void Mastery_NotGainedInALab() {
+        TestGameSession test = InField(lab: true);
+
+        test.Session.Mastery[MasteryType.Fishing] = 100;
+
+        Assert.That(test.Session.Mastery[MasteryType.Fishing], Is.EqualTo(0));
+    }
+    #endregion
+}

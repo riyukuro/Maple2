@@ -58,6 +58,10 @@ public class MasteryManager {
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Invalid mastery type."),
         };
         set {
+            // No mastery is gained in a room without rewards.
+            if (session.Field?.NoRewards == true) {
+                return;
+            }
             short startLevel = GetLevel(type);
             int startValue = this[type];
             switch (type) {
