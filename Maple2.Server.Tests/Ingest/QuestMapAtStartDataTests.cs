@@ -106,10 +106,16 @@ public class QuestMapAtStartDataTests {
     public void EveryMapCondition_CountsAStartInsideItsMap() {
         var stuck = new List<string>();
         int checkedCount = 0;
+        var partyRows = new List<string>();
         foreach (QuestMetadata data in Load().OrderBy(quest => quest.Id)) {
             for (int index = 0; index < data.Conditions.Length; index++) {
                 ConditionMetadata condition = data.Conditions[index];
-                if (condition.Type != ConditionType.map || condition.PartyCount > 0 || condition.GuildPartyCount > 0) {
+                if (condition.Type != ConditionType.map) {
+                    continue;
+                }
+                // A party or guild party row needs that party at the start (ConditionUtil.Check); a party fixture test covers it.
+                if (condition.PartyCount > 0 || condition.GuildPartyCount > 0) {
+                    partyRows.Add($"{data.Id}#{index}");
                     continue;
                 }
                 foreach (int mapId in Named(condition)) {
@@ -121,7 +127,9 @@ public class QuestMapAtStartDataTests {
             }
         }
         TestContext.Out.WriteLine($"map conditions started inside their map: {checkedCount}, stuck at 0: {stuck.Count}");
+        TestContext.Out.WriteLine($"party or guild party map rows left to the party test: {partyRows.Count} ({string.Join(' ', partyRows)})");
         Assert.That(checkedCount, Is.GreaterThan(0));
+        Assert.That(partyRows, Has.Count.LessThanOrEqualTo(6), "new party map rows: add them to the party test");
         Assert.That(stuck, Is.Empty);
     }
 }

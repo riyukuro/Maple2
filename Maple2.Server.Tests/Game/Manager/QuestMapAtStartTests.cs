@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -177,5 +180,50 @@ public class QuestMapAtStartTests {
         Assert.That(test.Errors, Is.Empty);
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
         Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+    }
+
+    // 70200048 (to 70200053): <condition type="map" code="2000001" value="1" guildPartyCount="3" />. The party rule is
+    // read at the start (ConditionUtil.Check), as at an entry: a party with 3 members of the player's guild counts the
+    // map it was started in, one with 2 does not.
+    private const int GuildQuest = 70200048;
+    private const int GuildMap = 2000001;
+
+    private void GuildParty(int members) {
+        const long guildId = 7;
+        session.Player.Value.Character.GuildId = guildId;
+        PartyMember Member(long accountId, long characterId) => new() {
+            PartyId = 5,
+            Info = new PlayerInfo(new CharacterInfo(accountId, characterId, $"member{characterId}", "", "", Gender.Male, Job.Newbie, 50),
+                "", new AchievementInfo(), []) { GuildId = guildId },
+        };
+        PartyMember leader = Member(session.AccountId, session.CharacterId);
+        var party = new Party(5, leader);
+        party.Members[leader.CharacterId] = leader;
+        for (int i = 1; i < members; i++) {
+            party.Members[session.CharacterId + i] = Member(session.AccountId + i, session.CharacterId + i);
+        }
+        session.Party = new PartyManager(test.World, session);
+        typeof(PartyManager).GetField("<Party>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Party, party);
+    }
+
+    [TestCase(3, 1)]
+    [TestCase(2, 0)]
+    public void GuildPartyQuestStartedInsideTheMap_CountsWithTheParty(int members, int counter) {
+        PartyManager noParty = session.Party;
+        GuildParty(members);
+        try {
+            Enter(GuildMap);
+            Assume.That(session.Party.GuildMemberCount(), Is.EqualTo(members));
+
+            Quest quest = Accept(TestGameSession.QuestData(GuildQuest) with {
+                Conditions = [new ConditionMetadata(ConditionType.map, 1, new ConditionMetadata.Parameters(Integers: [GuildMap]), null,
+                    GuildPartyCount: 3)],
+            });
+
+            Assert.That(test.Errors, Is.Empty);
+            Assert.That(quest.Conditions[0].Counter, Is.EqualTo(counter));
+        } finally {
+            session.Party = noParty;
+        }
     }
 }
