@@ -12,6 +12,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Skill;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Tests.Ingest;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -143,9 +144,8 @@ public class NpcMoveAngleTests : NpcCastFixture {
                     }
                 }
             }
-            var mapper = new SkillMapper(reader, "en", played);
-            mapper.Process();
-            foreach (StoredSkillMetadata skill in mapper.Results) {
+            foreach (StoredSkillMetadata skill in MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                         language => new SkillMapper(reader, language, played))) {
                 foreach ((short level, SkillMetadataLevel data) in skill.Levels) {
                     for (int i = 0; i < data.Motions.Length; i++) {
                         mapped.Add((skill.Id, level, i, data.Motions[i].MotionProperty));

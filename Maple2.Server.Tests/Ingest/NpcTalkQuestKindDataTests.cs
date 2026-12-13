@@ -48,8 +48,8 @@ public class NpcTalkQuestKindDataTests {
                 Assert.That(playedFeatures != null && level > 0, Is.True, $"the played client has no {env} level for {locale}");
                 FeatureLocaleFilter.Features = playedFeatures!;
             }
-            var quests = new QuestMapper(reader, "en", played);
-            quests.Process();
+            IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new QuestMapper(reader, language, played));
             // The npc's kind as its xml gives it (the first <basic kind>): the pack's npc/<id>.xml files, then the played
             // client's <npc> rows, which win. The mapper's feature filter is left out, so no npc of a quest step is dropped.
             var kinds = new Dictionary<int, int>();
@@ -65,7 +65,7 @@ public class NpcTalkQuestKindDataTests {
                     }
                 }
             }
-            return (quests.Results.ToList(), kinds);
+            return (quests.ToList(), kinds);
         } finally {
             FeatureLocaleFilter.Features = features;
             played?.Dispose();

@@ -43,8 +43,8 @@ public class QuestFieldIngestDataTests {
                 Assert.That(playedFeatures != null && level > 0, Is.True, $"the played client has no {env} level for {locale}");
                 FeatureLocaleFilter.Features = playedFeatures!;
             }
-            var quests = new QuestMapper(reader, "en", played);
-            quests.Process();
+            IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new QuestMapper(reader, language, played));
 
             // The raw values: the played table's rows first, then the pack's quest files, which win (the mapper takes
             // a played row only for a quest the pack lacks).
@@ -70,7 +70,7 @@ public class QuestFieldIngestDataTests {
                     raw[id] = Read(element);
                 }
             }
-            return (quests.Results.ToList(), raw, npcs);
+            return (quests.ToList(), raw, npcs);
         } finally {
             FeatureLocaleFilter.Features = features;
             played?.Dispose();

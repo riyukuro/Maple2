@@ -60,10 +60,10 @@ public class NpcScriptPlayedDataTests {
             if (enabled != null) {
                 FeatureLocaleFilter.Features = enabled;
             }
-            var scripts = new ScriptMapper(reader, "en", played);
-            scripts.Process();
-            var quests = new QuestMapper(reader, "en", played);
-            quests.Process();
+            IReadOnlyList<ScriptMetadata> scripts = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedPath,
+                language => new ScriptMapper(reader, language, played));
+            IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedPath,
+                language => new QuestMapper(reader, language, played));
             // The npcs the pack gives a script state that passes the filter (a row of its own); the pack lists more npcs.
             var listed = new HashSet<int>();
             var pack = new HashSet<int>();
@@ -93,8 +93,8 @@ public class NpcScriptPlayedDataTests {
                 }
             }
             data = new Data(locale,
-                scripts.Results.Where(script => script.Type == ScriptType.Npc).ToDictionary(script => script.Id),
-                listed, pack, playedNpcs, kept, dropped, quests.Results.ToDictionary(quest => quest.Id));
+                scripts.Where(script => script.Type == ScriptType.Npc).ToDictionary(script => script.Id),
+                listed, pack, playedNpcs, kept, dropped, quests.ToDictionary(quest => quest.Id));
         } finally {
             FeatureLocaleFilter.Features = features;
         }

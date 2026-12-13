@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Tests.Ingest;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
 namespace Maple2.Server.Tests.Game;
@@ -136,12 +137,9 @@ public class NpcKeylessPointTests : NpcCastFixture {
                     FeatureLocaleFilter.Features = enabled;
                 }
             }
-            var npcMapper = new NpcMapper(reader, "en", played);
-            npcMapper.Process();
-            npcs = npcMapper.Results.ToList();
-            var skillMapper = new SkillMapper(reader, "en", played);
-            skillMapper.Process();
-            skills = skillMapper.Results.GroupBy(skill => skill.Id).ToDictionary(group => group.Key, group => group.First());
+            string? playedFile = played == null ? null : playedPath;
+            npcs = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedFile, language => new NpcMapper(reader, language, played)).ToList();
+            skills = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedFile, language => new SkillMapper(reader, language, played)).GroupBy(skill => skill.Id).ToDictionary(group => group.Key, group => group.First());
             var animationMapper = new AnimationMapper(reader);
             animationMapper.Process();
             rigs = new Dictionary<string, AnimationMetadata>(StringComparer.OrdinalIgnoreCase);

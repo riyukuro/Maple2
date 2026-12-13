@@ -44,9 +44,9 @@ public class QuestMapAtStartDataTests {
                 Assert.That(playedFeatures != null && level > 0, Is.True, $"the played client has no {env} level for {locale}");
                 FeatureLocaleFilter.Features = playedFeatures!;
             }
-            var quests = new QuestMapper(reader, "en", played);
-            quests.Process();
-            return quests.Results.ToList();
+            IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new QuestMapper(reader, language, played));
+            return quests.ToList();
         } finally {
             FeatureLocaleFilter.Features = features;
             played?.Dispose();

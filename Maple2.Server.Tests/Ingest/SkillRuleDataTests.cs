@@ -56,11 +56,11 @@ public class SkillRuleDataTests {
             List<(int, SkillData)> skills = new SkillParser(reader, "en").Parse().Select(skill => (skill.Item1, skill.Item3)).ToList();
             List<(int, AdditionalEffectData)> effects = new AdditionalEffectParser(reader).Parse()
                 .SelectMany(effect => effect.Item2.Select(level => (effect.Item1, level))).ToList();
-            var mapper = new SkillMapper(reader, "en", played);
-            mapper.Process();
+            IReadOnlyList<StoredSkillMetadata> mapped = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new SkillMapper(reader, language, played));
             var effectMapper = new AdditionalEffectMapper(reader, played);
             effectMapper.Process();
-            data = new Data(skills, effects, mapper.Results.ToDictionary(skill => skill.Id),
+            data = new Data(skills, effects, mapped.ToDictionary(skill => skill.Id),
                 effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)));
         } finally {
             FeatureLocaleFilter.Features = features;

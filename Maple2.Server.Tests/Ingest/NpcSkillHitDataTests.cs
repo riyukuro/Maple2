@@ -58,16 +58,17 @@ public class NpcSkillHitDataTests : NpcHitFixture {
                     FeatureLocaleFilter.Features = enabled;
                 }
             }
-            var skills = new SkillMapper(reader, "en", played);
-            skills.Process();
-            var npcs = new NpcMapper(reader, "en", played);
-            npcs.Process();
+            string? playedFile = played == null ? null : playedPath;
+            IReadOnlyList<StoredSkillMetadata> skills = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedFile,
+                language => new SkillMapper(reader, language, played));
+            IReadOnlyList<NpcMetadata> npcs = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedFile,
+                language => new NpcMapper(reader, language, played));
             var knight = new SortedDictionary<short, (long, long, long)>();
             using var server = new M2dReader(Path.Combine(root!, "Server.m2d"));
             foreach ((short level, var stat) in new ServerTableParser(server).ParseUserStat10()) {
                 knight[level] = ((long) stat.ndd, (long) stat.par, (long) stat.mar);
             }
-            data = new Data(npcs.Results.ToList(), skills.Results.ToDictionary(skill => skill.Id), knight);
+            data = new Data(npcs.ToList(), skills.ToDictionary(skill => skill.Id), knight);
         } finally {
             FeatureLocaleFilter.Features = features;
         }

@@ -21,6 +21,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Tests.Ingest;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -75,9 +76,8 @@ public class NpcDataRulesTests : TriggerTestBase {
         using M2dReader? playedReader = string.IsNullOrEmpty(played) || !System.IO.File.Exists(played) ? null : new M2dReader(played);
         Filter.Load(reader, locale, env);
         FeatureLevels.Apply();
-        var mapper = new NpcMapper(reader, "en", playedReader);
-        mapper.Process();
-        rows = mapper.Results.ToList();
+        rows = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedReader == null ? null : played,
+            language => new NpcMapper(reader, language, playedReader)).ToList();
         Assert.That(rows, Is.Not.Empty);
         return rows;
     }

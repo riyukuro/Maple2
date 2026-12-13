@@ -58,17 +58,17 @@ public class NpcTalkSelectOnlyDataTests {
                     FeatureLocaleFilter.Features = enabled;
                 }
             }
-            var scripts = new ScriptMapper(reader, "en", played);
-            scripts.Process();
-            var npcs = new NpcMapper(reader, "en", played);
-            npcs.Process();
-            var quests = new QuestMapper(reader, "en", played);
-            quests.Process();
+            IReadOnlyList<ScriptMetadata> scripts = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new ScriptMapper(reader, language, played));
+            IReadOnlyList<NpcMetadata> npcs = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new NpcMapper(reader, language, played));
+            IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
+                language => new QuestMapper(reader, language, played));
             var byId = new Dictionary<int, NpcMetadata>();
-            foreach (NpcMetadata npc in npcs.Results) {
+            foreach (NpcMetadata npc in npcs) {
                 byId[npc.Id] = npc;
             }
-            data = new Data(locale, scripts.Results.Where(script => script.Type == ScriptType.Npc).ToList(), byId, quests.Results.ToList());
+            data = new Data(locale, scripts.Where(script => script.Type == ScriptType.Npc).ToList(), byId, quests.ToList());
         } finally {
             FeatureLocaleFilter.Features = features;
         }
