@@ -689,6 +689,8 @@ public class DesignLabCubesTests {
         string tableEvent = Convert.ToHexString(GameEventPacket.Add(new GameEvent(DesignLabRules.ConstructionEvent(0, 0).Metadata with {
             Data = new MassiveConstructionEvent([2000001]),
         })).ToArray());
+        // The test server's channel is 0: a set channel and account show the writer sends both.
+        string otherChannel = Convert.ToHexString(GameEventPacket.Reload(DesignLabRules.ConstructionEvent(7, 42)).ToArray());
 
         Assert.Multiple(() => {
             Assert.That(owner, Has.Count.EqualTo(1));
@@ -698,6 +700,8 @@ public class DesignLabCubesTests {
                 + Convert.ToHexString(BitConverter.GetBytes((int) GameServer.GetChannel()))
                 + "01000000" + Convert.ToHexString(BitConverter.GetBytes(session.AccountId))));
             Assert.That(visitor, Is.Empty);
+            Assert.That(otherChannel, Does.EndWith(Convert.ToHexString(BitConverter.GetBytes(DesignLabRules.MapId)) + "07000000" + "01000000"
+                + "2A00000000000000"));
             Assert.That(tableEvent, Does.EndWith("01000000" + Convert.ToHexString(BitConverter.GetBytes(2000001)) + "00000000" + "00000000"));
         });
     }
