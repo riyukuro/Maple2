@@ -101,6 +101,7 @@ public sealed class MetadataContext(DbContextOptions options) : DbContext(option
         builder.Property(item => item.SlotNames).HasJsonConversion();
         builder.Property(item => item.DefaultHairs).HasJsonConversion();
         builder.Property(item => item.Decal).HasJsonConversion();
+        builder.Property(item => item.Cap).HasJsonConversion();
         builder.Property(item => item.Life).HasJsonConversion();
         builder.Property(item => item.Property).HasJsonConversion();
         builder.Property(item => item.Customize).HasJsonConversion();

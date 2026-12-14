@@ -20,7 +20,8 @@ public record ItemMetadata(
     ItemMetadataMusic? Music,
     ItemMetadataHousing? Housing,
     ItemMetadataInstall? Install,
-    ItemMetadataDecal? Decal = null) : ISearchResult;
+    ItemMetadataDecal? Decal = null,
+    ItemMetadataCap? Cap = null) : ISearchResult;
 
 public record ItemMetadataLife(
     long ExpirationDuration,
@@ -174,6 +175,18 @@ public record ItemMetadataDecal(
 
 // A <custom> of a decal: its position's x and y and its rotation's z, the decal's angle (CDecalExtraData::vfunc_4).
 public record DecalCustomMetadata(float X, float Y, float Angle);
+
+// The first model slot of an item whose first slot is CP, as a new cap takes its values from it (CCapExtraData::vfunc_4
+// @0x14059b580, commonfiles/itemextradata.cpp:735-761): the <custom> rows of the slot's first <asset> (ItemCustom: its
+// position and rotation), the points its <userrotation> rows give (ModelPart load, itemdatastruct.cpp:332-360) and the
+// values of the slot's first <scale> (ModelFloatList::Load). Null for an item whose first slot is not CP.
+public record ItemMetadataCap(
+    CapCustomMetadata[] Customs,
+    Vector3[] Points,
+    float[] Scales);
+
+// A <custom> of a cap's first asset: its position and its rotation.
+public record CapCustomMetadata(Vector3 Position, Vector3 Rotation);
 
 public record DefaultHairMetadata(
     Vector3 BackPosition = default,

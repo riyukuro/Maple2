@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
+using System.Numerics;
 using System.Xml;
 using Slot = Maple2.File.Parser.Xml.Item.Slot;
 
@@ -267,6 +268,17 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                     Scales: data.slots.slot[0].scale.FirstOrDefault()?.value ?? []);
             }
 
+            // A new cap takes its values from the model's first slot and that slot's first asset (CCapExtraData::vfunc_4
+            // @0x14059b580, itemextradata.cpp:735-761).
+            ItemMetadataCap? cap = null;
+            if (data.slots.slot.FirstOrDefault() is { name: "CP" } capSlot) {
+                Slot.Asset? capAsset = capSlot.asset.FirstOrDefault();
+                cap = new ItemMetadataCap(
+                    Customs: capAsset?.custom.Select(custom => new CapCustomMetadata(custom.position, custom.rotation)).ToArray() ?? [],
+                    Points: capAsset == null ? [] : CapPoints(capAsset.userrotation),
+                    Scales: capSlot.scale.FirstOrDefault()?.value ?? []);
+            }
+
             ItemMetadataSkill? skill = data.skill.skillID == 0 && data.objectWeaponSkill.skillID == 0 ? null : new ItemMetadataSkill(
                 Id: data.skill.skillID,
                 Level: data.skill.skillID != 0 ? data.skill.skillLevel : (short) 0,
@@ -432,7 +444,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 Music: music,
                 Housing: housing,
                 Install: install,
-                Decal: decal
+                Decal: decal,
+                Cap: cap
             );
 
             if (playedTypes != null && playedTypes.TryGetValue(id, out (int Type, int SubType) playedType)) {
@@ -487,6 +500,32 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             }
         }
         return result.Select(entry => (entry.Key, entry.Value));
+    }
+
+    // The points of a model part's <userrotation> rows (ModelPart load, itemdatastruct.cpp:332-360): each row of axis
+    // x, y or z resizes the list to the count of its comma separated defaults, the entries it keeps keeping their
+    // values and new ones at 0, then sets that axis of each entry. A row of another axis is skipped.
+    internal static Vector3[] CapPoints(IEnumerable<Slot.UserRotation> rotations) {
+        var points = new List<Vector3>();
+        foreach (Slot.UserRotation rotation in rotations) {
+            int axis = rotation.axis?.ToLowerInvariant() switch { "x" => 0, "y" => 1, "z" => 2, _ => -1 };
+            if (axis < 0) {
+                continue;
+            }
+            float[] values = rotation.@default ?? [];
+            if (points.Count > values.Length) {
+                points.RemoveRange(values.Length, points.Count - values.Length);
+            }
+            while (points.Count < values.Length) {
+                points.Add(Vector3.Zero);
+            }
+            for (int i = 0; i < values.Length; i++) {
+                Vector3 point = points[i];
+                point[axis] = values[i];
+                points[i] = point;
+            }
+        }
+        return points.ToArray();
     }
 
     // The played client's item models (itemmodel/<nnn>.xml) by id; when the files hold an id twice the later one

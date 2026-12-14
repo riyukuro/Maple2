@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Common;
+﻿using System.Numerics;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
@@ -308,11 +309,39 @@ public class Item : IByteSerializable, IByteDeserializable {
 
     // The appearance of a new item. The client makes an item's extra data when it makes the item (CItem::FUN_140523c40,
     // commonfiles/item.cpp:2772, through CItemData::CreateExtraData), and a makeup decal starts at its model's values
-    // (DecalDefault); the other classes start with their floats at 0 here.
+    // (DecalDefault) and a cap at its model's (CapDefault); the other classes start with their floats at 0 here.
     public static ItemAppearance CreatedAppearance(ItemMetadata metadata, Random random) {
         ItemAppearance appearance = NewAppearance(metadata, EquipColor.None);
-        return appearance is DecalAppearance ? DecalDefault(metadata, EquipColor.None, random) : appearance;
+        return appearance switch {
+            DecalAppearance => DecalDefault(metadata, EquipColor.None, random),
+            CapAppearance => CapDefault(metadata, EquipColor.None, random),
+            _ => appearance,
+        };
     }
+
+    // A new cap (CCapExtraData::vfunc_4 @0x14059b580, commonfiles/itemextradata.cpp:735-761; its ctor @0x14059b350 sets
+    // every float to 0): of the model's first slot and its first asset, a random <custom> gives the first two vectors
+    // (its position and rotation), a random <userrotation> point the fourth, and a random value of the slot's first
+    // <scale> the last float (ModelFloatList::GetRandomValue @0x140544c20: 1 when the list has none), the weight the
+    // cap's "Editable Mesh" morph is drawn at (equipment.cpp:2829-2834). The third vector stays 0. The floats are
+    // written in that order (vfunc_5). An item without its model's slot gets them all at 0, as the client without one.
+    public static CapAppearance CapDefault(ItemMetadata metadata, EquipColor color, Random random) {
+        if (metadata.Cap is not { } cap) {
+            return new CapAppearance(color);
+        }
+        Vector3 position = default, rotation = default, point = default;
+        if (cap.Customs.Length > 0) {
+            CapCustomMetadata custom = cap.Customs[random.Next(cap.Customs.Length)];
+            (position, rotation) = (custom.Position, custom.Rotation);
+        }
+        if (cap.Points.Length > 0) {
+            point = cap.Points[random.Next(cap.Points.Length)];
+        }
+        return new CapAppearance(color, position, rotation, default, point, CapScale(cap, random));
+    }
+
+    private static float CapScale(ItemMetadataCap cap, Random random) =>
+        cap.Scales.Length > 0 ? cap.Scales[random.Next(cap.Scales.Length)] : 1f;
 
     // A new makeup decal (CDecalExtraData::vfunc_4 @0x14059a480, commonfiles/itemextradata.cpp:471-494): x, y and angle 0
     // and scale 1 (the decal block's defaults, CharacterDecalData::CharacterDecalData @0x1401e4000), then a random <custom>
@@ -335,18 +364,36 @@ public class Item : IByteSerializable, IByteDeserializable {
     // The appearance a stored item is loaded with. A row whose appearance is not its item's class (a cap stored with
     // the plain color appearance, as a row written outside the server can be) would be written short or long, and the
     // client, reading the cap's floats, misreads the rest of the bag list: every item of that tab is lost. Such a row
-    // loads with its item's class and its color, the extra floats at 0; its next save stores it. A makeup row with all
+    // loads with its item's class and its color, its floats as the rules below give a row of that class with them all
+    // at 0; its next save stores it. A makeup row with all
     // four floats at 0 was made by the server before it gave a new decal its model's values (the beauty shop sends the
     // values the player set, never all 0): the client draws no decal of scale 0 (equipment.cpp:1745), so the row loads
-    // with a new decal's values and its color.
+    // with a new decal's values and its color; a cap row whose last float is 0 is loaded by LoadedCap.
     public static ItemAppearance LoadedAppearance(ItemAppearance stored, ItemMetadata metadata) {
         ItemAppearance wanted = NewAppearance(metadata, stored.Color);
         if (wanted.GetType() != stored.GetType()) {
-            return wanted;
+            return LoadedAppearance(wanted, metadata);
         }
-        return stored is DecalAppearance { Position1: 0f, Position2: 0f, Position3: 0f, Position4: 0f }
-            ? DecalDefault(metadata, stored.Color, Random.Shared)
-            : stored;
+        return stored switch {
+            DecalAppearance { Position1: 0f, Position2: 0f, Position3: 0f, Position4: 0f } =>
+                DecalDefault(metadata, stored.Color, Random.Shared),
+            CapAppearance { Unknown: 0f } storedCap when metadata.Cap is { } cap && !cap.Scales.Contains(0f) =>
+                LoadedCap(storedCap, metadata, Random.Shared),
+            _ => stored,
+        };
+    }
+
+    // A cap row whose last float is 0 that its model can not give was made by the server before it gave a new cap its
+    // model's values (the client only sends back the values it has, CCapExtraData::vfunc_5, with the ones the player
+    // moved). With all four vectors also at 0 it loads as a new cap with its color; else it keeps the vectors the
+    // player set and takes a new cap's last float.
+    private static CapAppearance LoadedCap(CapAppearance stored, ItemMetadata metadata, Random random) {
+        if (stored.Position1 == Vector3.Zero && stored.Position2 == Vector3.Zero && stored.Position3 == Vector3.Zero
+            && stored.Position4 == Vector3.Zero) {
+            return CapDefault(metadata, stored.Color, random);
+        }
+        return new CapAppearance(stored.Color, stored.Position1, stored.Position2, stored.Position3, stored.Position4,
+            CapScale(metadata.Cap!, random));
     }
 
     // The transfer flag a stored item is loaded with: a row whose rarity LoadedRarity raised takes its rule's flag at
