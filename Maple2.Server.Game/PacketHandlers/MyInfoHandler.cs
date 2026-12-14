@@ -40,7 +40,7 @@ public class MyInfoHandler : FieldPacketHandler {
         }
 
         // The client's own refusal for a banned motto: it shows s_ban_check_err_any_word with the text.
-        if (MyInfoRules.MottoBanned(motto, BanWordStorage.ContainsBannedWord)) {
+        if (MyInfoRules.MottoBanned(motto, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(MyInfoPacket.BanMotto(session.Player.ObjectId, motto));
             return;
         }

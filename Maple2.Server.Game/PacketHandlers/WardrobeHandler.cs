@@ -164,7 +164,7 @@ public class WardrobeHandler : FieldPacketHandler {
     private void HandleRename(GameSession session, IByteReader packet) {
         (int index, string name) = WardrobeRules.ReadRename(packet);
         bool allowed = WardrobeRules.NameAllowed(name, Constant.MaxClosetTabNameLength);
-        bool banned = allowed && WardrobeRules.NameBanned(name, BanWordStorage.ContainsBannedWord);
+        bool banned = allowed && WardrobeRules.NameBanned(name, BanWordStorage.Checker(BanTextChecks.Text));
         bool exists = session.Config.TryGetWardrobe(index, out Wardrobe? wardrobe);
         switch (WardrobeRules.Rename(allowed, banned, exists)) {
             case WardrobeRules.RenameStep.Refuse:

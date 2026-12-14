@@ -77,7 +77,7 @@ public class MaidHandler : FieldPacketHandler {
             BelongTo = packet.ReadUnicodeString(),
         };
         if (!MaidRules.HasName(profile) || !MaidRules.ProfileTextsFit(profile, Constants.MaidNameLengthMax, Constants.MaidDescLengthMax)
-                || MaidRules.ProfileTexts(profile).Any(BanWordStorage.ContainsBannedWord)) {
+                || MaidRules.ProfileTexts(profile).Any(BanWordStorage.Checker(BanTextChecks.Text))) {
             return;
         }
         // The change and the save run on the field thread of the maid's field, which owns it: the maid is read and

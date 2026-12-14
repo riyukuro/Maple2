@@ -1,6 +1,7 @@
 using System.Text;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
@@ -30,7 +31,7 @@ public class UgdHandler : FieldPacketHandler {
             return;
         }
         short sub = packet.ReadShort();
-        Func<string, bool> banned = BanWordStorage.ContainsBannedWord;
+        Func<string, bool> banned = BanWordStorage.Checker(BanTextChecks.Text);
         if (sub == ScriptCommand) {
             if (TryReadText(packet, out string? text)) {
                 Run(session, text, banned);

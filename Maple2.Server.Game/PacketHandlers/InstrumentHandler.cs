@@ -331,7 +331,7 @@ public class InstrumentHandler : FieldPacketHandler {
         int noteLengthMax = score?.Metadata.Music?.NoteLengthMax ?? 0;
         InstrumentMetadata? category = TableMetadata.InstrumentTable.Entries.Values.FirstOrDefault(entry => entry.Category == (int) instrument);
         ComposeResult? refusal = InstrumentRules.ComposeRefusal(usable, composed, title,
-            BanWordStorage.ContainsBannedWord, mml, noteLengthMax, length, category?.PercussionId ?? 0);
+            BanWordStorage.Checker(BanTextChecks.MusicTitle), mml, noteLengthMax, length, category?.PercussionId ?? 0);
         if (refusal == null && category == null) {
             refusal = ComposeResult.Retry;
         }

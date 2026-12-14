@@ -278,16 +278,16 @@ public class DynamicBanWordTests {
         Add(test, "zzmask", DynamicBanWordRules.Mask, "**");
         BanWordStorage words = TestGameSession.GmBanWords(test.Storage, "statword");
         Assert.Multiple(() => {
-            Assert.That(words.ContainsBannedWord("a zzBLOCK b"), Is.True);
-            Assert.That(words.FindBannedWord("a zzblock b"), Is.EqualTo("zzblock"));
-            Assert.That(words.ContainsBannedWord("zzmask"), Is.True);
-            Assert.That(words.ContainsBannedWord("statword"), Is.True);
-            Assert.That(words.ContainsBannedWord("clean text"), Is.False);
-            Assert.That(words.ContainsUgcBannedWord("my zzblock home"), Is.True);
-            Assert.That(words.ContainsUgcBannedWord("my zzmask home"), Is.True);
-            Assert.That(words.ContainsUgcBannedWord("my home"), Is.False);
+            Assert.That(words.ContainsBannedWord("a zzBLOCK b", BanTextChecks.Text), Is.True);
+            Assert.That(words.FindBannedWord("a zzblock b", BanTextChecks.Text), Is.EqualTo("zzblock"));
+            Assert.That(words.ContainsBannedWord("zzmask", BanTextChecks.Text), Is.True);
+            Assert.That(words.ContainsBannedWord("statword", BanTextChecks.Text), Is.True);
+            Assert.That(words.ContainsBannedWord("clean text", BanTextChecks.Text), Is.False);
+            Assert.That(words.ContainsBannedWord("my zzblock home", BanTextChecks.Market), Is.True);
+            Assert.That(words.ContainsBannedWord("my zzmask home", BanTextChecks.Market), Is.True);
+            Assert.That(words.ContainsBannedWord("my home", BanTextChecks.Market), Is.False);
             // Static only (the one-argument storage the tests use): the GM list is not read.
-            Assert.That(TestGameSession.BanWords().ContainsBannedWord("zzblock"), Is.False);
+            Assert.That(TestGameSession.BanWords().ContainsBannedWord("zzblock", BanTextChecks.Text), Is.False);
         });
     }
 
@@ -296,18 +296,18 @@ public class DynamicBanWordTests {
     public void Storage_ReloadTakesAddsAndRemoves() {
         var test = new TestGameSession();
         BanWordStorage words = TestGameSession.GmBanWords(test.Storage);
-        Assert.That(words.ContainsBannedWord("zznew"), Is.False);
+        Assert.That(words.ContainsBannedWord("zznew", BanTextChecks.Text), Is.False);
 
         Add(test, "zznew", DynamicBanWordRules.Block);
-        Assert.That(words.ContainsBannedWord("zznew"), Is.False, "held until the refresh");
+        Assert.That(words.ContainsBannedWord("zznew", BanTextChecks.Text), Is.False, "held until the refresh");
         words.ReloadDynamicWords();
-        Assert.That(words.ContainsBannedWord("zznew"), Is.True);
+        Assert.That(words.ContainsBannedWord("zznew", BanTextChecks.Text), Is.True);
 
         using (GameStorage.Request db = test.Storage.Context()) {
             Assert.That(db.RemoveDynamicBanWord(db.GetDynamicBanWords().Single().Id), Is.True);
         }
         words.ReloadDynamicWords();
-        Assert.That(words.ContainsBannedWord("zznew"), Is.False);
+        Assert.That(words.ContainsBannedWord("zznew", BanTextChecks.Text), Is.False);
     }
 
     // A failed read keeps the words held; blank words are skipped.
@@ -318,12 +318,12 @@ public class DynamicBanWordTests {
         bool fail = false;
         BanWordStorage words = BanWordStorage.WithDynamicWords(context,
             () => fail ? throw new InvalidOperationException("db down") : new[] { "zzheld", " ", "" });
-        Assert.That(words.ContainsBannedWord("zzheld"), Is.True);
-        Assert.That(words.ContainsBannedWord("a b"), Is.False);
+        Assert.That(words.ContainsBannedWord("zzheld", BanTextChecks.Text), Is.True);
+        Assert.That(words.ContainsBannedWord("a b", BanTextChecks.Text), Is.False);
 
         fail = true;
         Assert.DoesNotThrow(words.ReloadDynamicWords);
-        Assert.That(words.ContainsBannedWord("zzheld"), Is.True);
+        Assert.That(words.ContainsBannedWord("zzheld", BanTextChecks.Text), Is.True);
     }
 
     // The banword push reloads the channel's own storage before it sends the list.
@@ -334,10 +334,10 @@ public class DynamicBanWordTests {
         typeof(GameServer).GetField("sessions", Any)!.SetValue(server, new ConcurrentDictionary<long, GameSession>());
         BanWordStorage words = TestGameSession.GmBanWords(test.Storage);
         var channel = new ChannelService(server, null!, test.Storage, null!, null!, null!, words);
-        Assert.That(words.ContainsBannedWord("zzpush"), Is.False);
+        Assert.That(words.ContainsBannedWord("zzpush", BanTextChecks.Text), Is.False);
 
         Add(test, "zzpush", DynamicBanWordRules.Block);
         channel.Admin(new AdminRequest { BanWord = new AdminRequest.Types.BanWord() }, null!).GetAwaiter().GetResult();
-        Assert.That(words.ContainsBannedWord("zzpush"), Is.True);
+        Assert.That(words.ContainsBannedWord("zzpush", BanTextChecks.Text), Is.True);
     }
 }

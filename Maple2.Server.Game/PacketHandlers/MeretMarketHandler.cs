@@ -369,7 +369,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
     private bool TextsAllowed(string tagText, string description) {
         return description.Length <= MaxDescription && TagsAllowed(tagText, Constants.UgcTagLengthMax)
-            && !BanWordStorage.ContainsBannedWord(tagText) && !BanWordStorage.ContainsBannedWord(description);
+            && !BanWordStorage.ContainsBannedWord(tagText, BanTextChecks.Market) && !BanWordStorage.ContainsBannedWord(description, BanTextChecks.Market);
     }
 
     // Before, the tag line had no length at all: a changed client stored and showed any length. The line is held to

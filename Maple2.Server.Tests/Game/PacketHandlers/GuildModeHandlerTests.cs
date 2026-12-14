@@ -55,7 +55,7 @@ public class GuildModeHandlerTests {
         test.Start();
         session = test.Session;
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord, false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord));
         words.SaveChanges();
         handler = new GuildHandler {
             World = test.World,

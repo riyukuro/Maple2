@@ -95,7 +95,8 @@ public class MeretMarketListTests {
     // ListItem and RelistItem share a layout: the id, the price, the promote flag, tags, description, the fee.
     private List<byte[]> Send(byte command, long id, long price, string tags = "tag", string description = "description") {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord, false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
         words.SaveChanges();
         new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = new BanWordStorage(words) }
             .Handle(session, TestGameSession.Packet(writer => {
@@ -407,6 +408,19 @@ public class MeretMarketListTests {
         Start();
         AssertRefused(Send(13, itemUid, 500, tags, description), 13, 0xAD, itemUid);
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(0));
+    }
+
+    // The tags and the description are a market text: ban words and whole words count, a longer word that merely
+    // contains a whole-word entry does not.
+    [TestCase("tag,title", "a little description", true)]
+    [TestCase("tag,badwording", "description", false)]
+    [TestCase("tag", "a tit here", false)]
+    public void WholeWordEntryInATextIsNotAWordInsideAnother(string tags, string description, bool listed) {
+        Start();
+
+        Send(13, itemUid, 500, tags, description);
+
+        Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(listed ? 1 : 0));
     }
 
     [Test]

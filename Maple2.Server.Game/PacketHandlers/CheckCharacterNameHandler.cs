@@ -29,7 +29,7 @@ public class CheckCharacterNameHandler : FieldPacketHandler {
         // Counted the way the client counts for its region (Hangul and CJK count twice).
         int width = NameValidator.CharacterNameWidth(characterName, Target.LOCALE);
         bool blank = CharacterCreateRules.IsBlankName(characterName);
-        bool banned = !blank && BanWordStorage.ContainsBannedWord(characterName);
+        bool banned = !blank && BanWordStorage.ContainsBannedWord(characterName, BanTextChecks.CharacterName);
         NameChangeRules.Refusal refusal = NameChangeRules.Check(blank, width, Constant.CharacterNameLengthMin, Constant.CharacterNameLengthMax, banned, taken: false);
         if (refusal != NameChangeRules.Refusal.None) {
             // The game scene reads no CharacterCreate packet; a message box is what it shows.

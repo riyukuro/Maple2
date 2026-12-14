@@ -27,9 +27,12 @@ public class CharacterCreateRequestTests {
     public void SetUp() {
         test = new TestLoginSession();
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "bad", false));
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "word", false));
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword", false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "bad"));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "word"));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "staff", BanWordKind.ReserveIdAll));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "gmx", BanWordKind.ReserveIdAny));
         words.SaveChanges();
         var tutorial = new JobTable.Tutorial(2000023, 0, 0, [], [], [], []);
         var skills = new Dictionary<SkillRank, JobTable.Skill[]> { [SkillRank.Basic] = [], [SkillRank.Awakening] = [] };
@@ -112,6 +115,21 @@ public class CharacterCreateRequestTests {
         Create(JobCode.Knight, "Badwording");
 
         Assert.That(SentHex(), Is.EqualTo(new[] { Hex(CharacterListPacket.CreateError(s_char_err_ban_any, "badword")) }));
+    }
+
+    // A character name is checked against every table: a whole-word entry and a reserved whole name refuse only the
+    // name itself, a reserved part refuses any name containing it, and a name that only contains the whole-word
+    // entry ("Title", "Little") is created.
+    [TestCase("Title", true)]
+    [TestCase("Little", true)]
+    [TestCase("Staffer", true)]
+    [TestCase("Tit", false)]
+    [TestCase("Staff", false)]
+    [TestCase("MyGmxName", false)]
+    public void NameTables_RefuseOnlyWhatTheClientRefuses(string name, bool created) {
+        Create(JobCode.Knight, name);
+
+        Assert.That(Count(name), Is.EqualTo(created ? 1 : 0));
     }
 
     // Two creates of one name: the second's save hits the unique name index after its check passed. The client

@@ -28,7 +28,7 @@ public class CharacterRenameTests {
     public void SetUp() {
         test = new TestLoginSession();
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword", false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
         words.SaveChanges();
         handler = new CharacterManagementHandler {
             World = test.World, GameStorage = test.Storage, BanWordStorage = new BanWordStorage(words),

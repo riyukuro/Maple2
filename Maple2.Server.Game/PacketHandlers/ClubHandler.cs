@@ -104,7 +104,7 @@ public class ClubHandler : FieldPacketHandler {
             return;
         }
 
-        if (BanWordStorage.ContainsBannedWord(clubName)) {
+        if (BanWordStorage.ContainsBannedWord(clubName, BanTextChecks.Text)) {
             session.Send(ClubPacket.Error(ClubError.s_club_err_name_value));
             return;
         }
@@ -361,7 +361,7 @@ public class ClubHandler : FieldPacketHandler {
             return;
         }
 
-        if (BanWordStorage.ContainsBannedWord(newName)) {
+        if (BanWordStorage.ContainsBannedWord(newName, BanTextChecks.Text)) {
             session.Send(ClubPacket.Error(ClubError.s_club_err_name_value));
             return;
         }

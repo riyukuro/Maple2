@@ -1,5 +1,6 @@
 ﻿using Maple2.Database.Storage;
 using Maple2.Model.Error;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
@@ -31,7 +32,7 @@ public class BuddyHandler : FieldPacketHandler {
 
     // The client checks the memo of a request, a block and a block edit against the ban words before it sends
     // (CheckBuddyMemo, communityBanMemoFail); one that arrives anyway is refused.
-    private bool MemoBanned(string message) => message.Length > 0 && BanWordStorage.ContainsBannedWord(message);
+    private bool MemoBanned(string message) => message.Length > 0 && BanWordStorage.ContainsBannedWord(message, BanTextChecks.Text);
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();

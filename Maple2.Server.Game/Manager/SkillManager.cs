@@ -194,7 +194,7 @@ public class SkillManager {
     }
 
     // clientRank: the client's rank number of the request, echoed in the reply.
-    // banned: the ban word check for a new tab's name (BanWordStorage.ContainsBannedWord).
+    // banned: the ban word check for a new tab's name (BanWordStorage.Checker).
     public bool SaveSkillTab(long activeSkillTabId, SkillRank ranks, int clientRank, SkillTab? tab = null, Func<string, bool>? banned = null) {
         // The active tab named is taken only with a save that is taken (a refused save leaves it as it was) and only
         // when that tab already existed, as before.

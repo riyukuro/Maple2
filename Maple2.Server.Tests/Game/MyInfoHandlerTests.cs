@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -65,5 +66,17 @@ public class MyInfoHandlerTests {
         Assert.That(sent, Has.Count.EqualTo(1));
         Assert.That(sent[0], Is.EqualTo(MyInfoPacket.BanMotto(test.Session.Player.ObjectId, "a badword here").ToArray()));
         Assert.That(test.Session.Player.Flag.HasFlag(PlayerObjectFlag.Motto), Is.False);
+    }
+
+    // A whole-word entry refuses the word, not a longer word that contains it.
+    [TestCase("a little motto", true)]
+    [TestCase("my title", true)]
+    [TestCase("a tit here", false)]
+    public void SetMotto_WholeWordEntryRefusesOnlyTheWord(string motto, bool stored) {
+        handler = new MyInfoHandler { BanWordStorage = TestGameSession.BanWordsOfKind((BanWordKind.BanWordAll, "tit")) };
+
+        SetMotto(motto);
+
+        Assert.That(test.Session.Player.Value.Character.Motto, Is.EqualTo(stored ? motto : "old"));
     }
 }

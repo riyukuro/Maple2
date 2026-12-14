@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Error;
+using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -215,5 +216,36 @@ public class MailTwoSessionTests {
         Assert.That(senderTest.World.MailNotifications, Is.Empty);
         using GameStorage.Request db = sender.GameStorage.Context();
         Assert.That(db.GetAllMail(recipient.CharacterId), Is.Empty);
+    }
+
+    // The client refuses a ban word only as a whole word where its table is a whole-word table: a whole-word entry
+    // does not refuse a longer word that contains it ("title", "little"), and still refuses the word itself.
+    [TestCase("clean title", "text", true)]
+    [TestCase("hello", "a little text", true)]
+    [TestCase("Tit", "text", false)]
+    [TestCase("hello", "a tit here", false)]
+    [TestCase("badword", "text", false)]
+    [TestCase("hello", "a BadWord here", false)]
+    [TestCase("hello", "some badwords", false)]
+    public void Mail_WholeWordEntryRefusesOnlyTheWord(string title, string content, bool delivered) {
+        var banning = new MailHandler {
+            BanWordStorage = TestGameSession.BanWordsOfKind((BanWordKind.BanWordAll, "tit"), (BanWordKind.BanWord, "badword")),
+        };
+        banning.Handle(sender, TestGameSession.Packet(writer => {
+            writer.WriteByte(Send);
+            writer.WriteUnicodeString(recipient.PlayerName);
+            writer.WriteUnicodeString(title);
+            writer.WriteUnicodeString(content);
+        }));
+
+        using GameStorage.Request db = sender.GameStorage.Context();
+        if (delivered) {
+            Assert.That(senderTest.World.MailNotifications, Has.Count.EqualTo(1));
+            Assert.That(db.GetAllMail(recipient.CharacterId), Has.Count.EqualTo(1));
+        } else {
+            Assert.That(Hex(Mail(senderTest)), Is.EqualTo(new[] { Hex(MailPacket.Error(MailError.s_mail_error_bancheck, Send)) }));
+            Assert.That(senderTest.World.MailNotifications, Is.Empty);
+            Assert.That(db.GetAllMail(recipient.CharacterId), Is.Empty);
+        }
     }
 }

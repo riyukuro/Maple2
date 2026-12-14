@@ -220,7 +220,7 @@ public class GuildHandler : FieldPacketHandler {
         }
 
         if (!GuildRules.IsGuildName(guildName, Constants.GuildNameLengthMin, Constants.GuildNameLengthMax, Target.LOCALE)
-            || BanWordStorage.ContainsBannedWord(guildName)) {
+            || BanWordStorage.ContainsBannedWord(guildName, BanTextChecks.Text)) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_name_value));
             return;
         }
@@ -531,7 +531,7 @@ public class GuildHandler : FieldPacketHandler {
         string message = packet.ReadUnicodeString();
         // CGuildManager::SendGuildMode13 runs the text through its ban-text check before it sends, so a banned
         // text on the wire did not come from the client's box: the client's forbidden-word text, the World not asked.
-        if (GuildRules.TextBanned(message, BanWordStorage.ContainsBannedWord)) {
+        if (GuildRules.TextBanned(message, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_name_value));
             return;
         }
@@ -675,7 +675,7 @@ public class GuildHandler : FieldPacketHandler {
             return;
         }
         // The client runs the notice through its ban-text check before it sends (FUN_1413b7c70), as the message (13).
-        if (GuildRules.TextBanned(notice, BanWordStorage.ContainsBannedWord)) {
+        if (GuildRules.TextBanned(notice, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_name_value));
             return;
         }
@@ -731,7 +731,7 @@ public class GuildHandler : FieldPacketHandler {
         string? storedName = session.Guild.Guild.Ranks.FirstOrDefault(stored => stored.Id == rankId)?.Name;
         storedName = storedName == null ? null : rankNames.Stored(rankId, storedName, defaults);
         bool badName = GuildRules.IsRankNameChange(name, storedName)
-            && (!GuildRules.IsRankName(name, Target.LOCALE) || BanWordStorage.ContainsBannedWord(name));
+            && (!GuildRules.IsRankName(name, Target.LOCALE) || BanWordStorage.ContainsBannedWord(name, BanTextChecks.Text));
         if (rank.Id != rankId || rankId >= MaxRanks || (int) rank.Permission is < 0 or > MaxRankPermission || badName) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_invalid_grade_data));
             return;
@@ -820,7 +820,7 @@ public class GuildHandler : FieldPacketHandler {
         }
         // The guild window refuses a banned word in the title or the text before it sends (as the member message):
         // the forbidden-word text, no mail and no mail turn taken.
-        if (MailRules.TextBanned(title, content, BanWordStorage.ContainsBannedWord)) {
+        if (MailRules.TextBanned(title, content, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_name_value));
             return;
         }

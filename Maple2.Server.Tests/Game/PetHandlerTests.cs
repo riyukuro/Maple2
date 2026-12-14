@@ -207,6 +207,29 @@ public class PetHandlerTests {
         Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo(len25));
     }
 
+    // The pet name check (CBanTextChecker::CheckPetName) tests the ban-word and whole-word tables only: a start word
+    // does not refuse a name, a ban word inside the name does, and a whole-word entry only refuses the word itself.
+    [TestCase("xyzzy", true)]
+    [TestCase("a tiny little", true)]
+    [TestCase("tit", false)]
+    [TestCase("my Tit pal", false)]
+    [TestCase("abadword", false)]
+    public void Rename_UsesThePetNameBanTables(string name, bool renamed) {
+        (TestGameSession test, GameSession session, _, _) = Setup();
+        session.Pet!.Pet.Pet = new ItemPet { Name = "Init", RenameRemaining = 5 };
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { PetNameLengthMin = 2, PetNameLengthMax = 25 });
+        var handler = new PetHandler {
+            BanWordStorage = TestGameSession.BanWordsOfKind((BanWordKind.BanWordAll, "tit"), (BanWordKind.BanWord, "badword"), (BanWordKind.StartWith, "xyz")),
+        };
+
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(4);
+            writer.WriteUnicodeString(name);
+        }));
+
+        Assert.That(session.Pet.Pet.Pet.Name, Is.EqualTo(renamed ? name : "Init"));
+    }
+
     // Mode 15 (the attack flag) is read and needs no answer; mode 16 for a player that is not in the field has none.
     [Test]
     public void TheAttackFlagAndAViewOfAnAbsentOwner_SendNothing() {

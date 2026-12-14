@@ -4,6 +4,7 @@ using System.Linq;
 using Grpc.Core;
 using Maple2.Database.Storage;
 using Maple2.Model.Error;
+using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
@@ -113,6 +114,35 @@ public class PartySearchModeTests {
 
         Assert.That(test.World.PartySearches, Is.Empty);
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_banword_findword, 2)) }));
+    }
+
+    // The search word is checked as a character name (reserved parts count), the listing title as a text (they do not),
+    // and a whole-word entry never refuses a longer word: "title" and "little" pass in both.
+    [TestCase("clean title", true)]
+    [TestCase("a little run", true)]
+    [TestCase("a tit run", false)]
+    public void Title_WholeWordEntryRefusesOnlyTheWord(string title, bool listed) {
+        handler = new PartySearchHandler { World = test.World, BanWordStorage = TestGameSession.BanWordsOfKind((BanWordKind.BanWordAll, "tit")) };
+        test.World.PartyWorld = _ => new PartyResponse { Party = PartyOf(false) };
+
+        Add(title);
+
+        Assert.That(Sent().SequenceEqual(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_banword_title, 0)) }), Is.EqualTo(!listed));
+    }
+
+    [TestCase("title", true)]
+    [TestCase("tit", false)]
+    [TestCase("gmx", false)]
+    [TestCase("agmxb", false)]
+    public void Search_UsesTheCharacterNameTables(string search, bool allowed) {
+        handler = new PartySearchHandler {
+            World = test.World,
+            BanWordStorage = TestGameSession.BanWordsOfKind((BanWordKind.BanWordAll, "tit"), (BanWordKind.ReserveIdAny, "gmx")),
+        };
+
+        Load(search);
+
+        Assert.That(Sent().SequenceEqual(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_banword_findword, 2)) }), Is.EqualTo(!allowed));
     }
 
     // A word a GM added with the banword command counts in a title and a search word as a static one does.

@@ -57,7 +57,7 @@ public class SkillBookHandler : FieldPacketHandler {
     // could not be created stayed in the window and was saved into again. Mode 0 rebuilds the tabs and their trees
     // from the list and the stored book (:1966-2010).
     private void HandleSave(GameSession session, IByteReader packet) {
-        Func<string, bool>? banned = BanWordStorage is { } words ? words.ContainsBannedWord : null;
+        Func<string, bool>? banned = BanWordStorage is { } words ? words.Checker(BanTextChecks.Text) : null;
         if (!Save(session, packet, banned)) {
             session.Config.Skill.LoadSkillBook();
         }
@@ -99,7 +99,7 @@ public class SkillBookHandler : FieldPacketHandler {
         if (!SkillBookRules.NameAllowed(skillTabName)) {
             return;
         }
-        if (SkillBookRules.NameBanned(skillTabName, BanWordStorage.ContainsBannedWord)) {
+        if (SkillBookRules.NameBanned(skillTabName, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(NoticePacket.MessageBox(StringCode.s_ban_check_err_any));
             return;
         }

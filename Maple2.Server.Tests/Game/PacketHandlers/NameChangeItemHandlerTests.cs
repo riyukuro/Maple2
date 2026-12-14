@@ -29,7 +29,7 @@ public class NameChangeItemHandlerTests {
         voucher = test.Store(TestGameSession.Metadata(20300123,
             function: new ItemMetadataFunction(ItemFunction.ChangeCharName, "ChangeCharName", "", false), type: 2));
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword", false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
         words.SaveChanges();
         handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) };
     }

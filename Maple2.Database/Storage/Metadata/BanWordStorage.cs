@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Context;
+using Maple2.Model.Validators;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Database.Storage;
@@ -18,8 +19,7 @@ public class BanWordStorage {
     private bool dynamicLoaded;
     private long dynamicLoadedAt;
 
-    private HashSet<string> banWords = new(StringComparer.CurrentCultureIgnoreCase);
-    private HashSet<string> ugcBanWords = new(StringComparer.CurrentCultureIgnoreCase);
+    private volatile BanTextMatcher? matcher;
 
     // Static words only.
     public BanWordStorage(MetadataContext context) {
@@ -97,43 +97,30 @@ public class BanWordStorage {
         Volatile.Write(ref dynamicLoaded, true);
     }
 
-    public bool ContainsBannedWord(string word) => FindBannedWord(word) != null;
-
-    // The banned word the text holds, the first in the text (the longest of those at one place), or null. The
-    // character create answer names it (s_char_err_ban_any: "Contains a forbidden word ({0}).").
-    public string? FindBannedWord(string word) {
-        if (banWords.Count == 0) {
-            lock (context) {
-                if (banWords.Count == 0) {
-                    banWords = context.BanWordMetadata
-                        .AsNoTracking()
-                        .Where(bw => !bw.Ugc)
-                        .Select(bw => bw.Value)
-                        .ToHashSet(StringComparer.CurrentCultureIgnoreCase);
-                }
-            }
+    // The banned word the text holds under the checks, or null (CBanTextChecker::CheckTextOption: each text field
+    // passes the tables its client check passes). The live words count in every check, as a word inside the text. The
+    // character create answer names the word (s_char_err_ban_any: "Contains a forbidden word ({0}).").
+    public string? FindBannedWord(string text, BanTextChecks checks) {
+        if (string.IsNullOrEmpty(text)) {
+            return null;
         }
-        return banWords.Concat(DynamicWords())
-            .Select(bw => (Word: bw, Index: word.IndexOf(bw, StringComparison.CurrentCultureIgnoreCase)))
-            .Where(found => found.Index >= 0)
-            .OrderBy(found => found.Index)
-            .ThenByDescending(found => found.Word.Length)
-            .Select(found => found.Word)
-            .FirstOrDefault();
+        if (Matcher().Find(text, checks) is { } word) {
+            return word;
+        }
+        return BanTextMatcher.Inside(DynamicWords(), text);
     }
 
-    public bool ContainsUgcBannedWord(string word) {
-        if (ugcBanWords.Count == 0) {
-            lock (context) {
-                if (ugcBanWords.Count == 0) {
-                    ugcBanWords = context.BanWordMetadata
-                        .AsNoTracking()
-                        .Where(bw => bw.Ugc)
-                        .Select(bw => bw.Value)
-                        .ToHashSet(StringComparer.CurrentCultureIgnoreCase);
-                }
-            }
+    public bool ContainsBannedWord(string text, BanTextChecks checks) => FindBannedWord(text, checks) != null;
+
+    // A check for the rules that take the test as a function.
+    public Func<string, bool> Checker(BanTextChecks checks) => text => ContainsBannedWord(text, checks);
+
+    private BanTextMatcher Matcher() {
+        if (matcher != null) {
+            return matcher;
         }
-        return ugcBanWords.Concat(DynamicWords()).Any(bw => word.Contains(bw, StringComparison.CurrentCultureIgnoreCase));
+        lock (context) {
+            return matcher ??= new BanTextMatcher(context.BanWordMetadata.AsNoTracking().ToList());
+        }
     }
 }

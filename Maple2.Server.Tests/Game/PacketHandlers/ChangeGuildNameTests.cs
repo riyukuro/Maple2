@@ -43,7 +43,7 @@ public class ChangeGuildNameTests {
         ticket = test.Store(TestGameSession.Metadata(TicketId,
             function: new ItemMetadataFunction(ItemFunction.ChangeGuildName, "ChangeGuildName", "", false), type: 2), amount: 2);
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword", false));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
         words.SaveChanges();
         handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) };
         test.Start();

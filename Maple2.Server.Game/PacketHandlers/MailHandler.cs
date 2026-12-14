@@ -2,6 +2,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
@@ -95,7 +96,7 @@ public class MailHandler : FieldPacketHandler {
         }
         // UIMailSendDialog::OnSend runs the title and the text through its ban-text check before it sends, so a
         // banned word on the wire did not come from the client's box: the mail error for it (31), nothing written.
-        if (MailRules.TextBanned(title, content, BanWordStorage.ContainsBannedWord)) {
+        if (MailRules.TextBanned(title, content, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(MailPacket.Error(MailError.s_mail_error_bancheck, (byte) Command.Send));
             return;
         }

@@ -309,7 +309,17 @@ public sealed class TestGameSession {
     public static BanWordStorage BanWords(params string[] banned) {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         for (int i = 0; i < banned.Length; i++) {
-            words.BanWordMetadata.Add(new BanWordMetadata(i + 1, banned[i], false));
+            words.BanWordMetadata.Add(new BanWordMetadata(i + 1, banned[i]));
+        }
+        words.SaveChanges();
+        return new BanWordStorage(words);
+    }
+
+    // A ban word list holding words of the given kinds (the client's word tables), as the metadata db would.
+    public static BanWordStorage BanWordsOfKind(params (BanWordKind Kind, string Word)[] banned) {
+        var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        for (int i = 0; i < banned.Length; i++) {
+            words.BanWordMetadata.Add(new BanWordMetadata(i + 1, banned[i].Word, banned[i].Kind));
         }
         words.SaveChanges();
         return new BanWordStorage(words);
@@ -319,7 +329,7 @@ public sealed class TestGameSession {
     public static BanWordStorage GmBanWords(GameStorage storage, params string[] banned) {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         for (int i = 0; i < banned.Length; i++) {
-            words.BanWordMetadata.Add(new BanWordMetadata(i + 1, banned[i], false));
+            words.BanWordMetadata.Add(new BanWordMetadata(i + 1, banned[i]));
         }
         words.SaveChanges();
         return new BanWordStorage(words, storage);

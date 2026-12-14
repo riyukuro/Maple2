@@ -687,7 +687,7 @@ public class ItemUseHandler : FieldPacketHandler {
         // CharacterCreate packet, so a refusal is a message box with the client's name change text.
         int width = NameValidator.CharacterNameWidth(newName, Target.LOCALE);
         bool blank = CharacterCreateRules.IsBlankName(newName);
-        bool banned = !blank && BanWordStorage.ContainsBannedWord(newName);
+        bool banned = !blank && BanWordStorage.ContainsBannedWord(newName, BanTextChecks.CharacterName);
         using GameStorage.Request db = GameStorage.Context();
         bool taken = !blank && db.GetCharacterId(newName) != default;
         NameChangeRules.Refusal refusal = NameChangeRules.Check(blank, width, Constant.CharacterNameLengthMin, Constant.CharacterNameLengthMax, banned, taken);
@@ -1299,7 +1299,7 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
         ConstantsTable constants = session.ServerTableMetadata.ConstantsTable;
-        if (!GuildRules.IsGuildName(name, constants.GuildNameLengthMin, constants.GuildNameLengthMax, Target.LOCALE) || BanWordStorage.ContainsBannedWord(name)) {
+        if (!GuildRules.IsGuildName(name, constants.GuildNameLengthMin, constants.GuildNameLengthMax, Target.LOCALE) || BanWordStorage.ContainsBannedWord(name, BanTextChecks.Text)) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_name_value));
             return;
         }

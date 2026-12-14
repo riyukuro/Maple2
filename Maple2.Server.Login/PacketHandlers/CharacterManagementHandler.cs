@@ -245,7 +245,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
         // The same checks as a create.
         int width = NameValidator.CharacterNameWidth(name, Target.LOCALE);
         bool blank = CharacterCreateRules.IsBlankName(name);
-        bool banned = !blank && BanWordStorage.ContainsBannedWord(name);
+        bool banned = !blank && BanWordStorage.ContainsBannedWord(name, BanTextChecks.CharacterName);
         bool taken = !blank && db.GetCharacterId(name) != default;
         NameChangeRules.Refusal refusal = NameChangeRules.Check(blank, width, Constant.CharacterNameLengthMin, Constant.CharacterNameLengthMax, banned, taken);
         // The write refuses a name that was taken since the check; a write that failed for another reason gets the
@@ -321,7 +321,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
         }
 
         // The client fills its text ("Contains a forbidden word ({0}).") with the answer's text: the word found.
-        if (BanWordStorage.FindBannedWord(name) is { } banned) {
+        if (BanWordStorage.FindBannedWord(name, BanTextChecks.CharacterName) is { } banned) {
             session.Send(CharacterListPacket.CreateError(s_char_err_ban_any, banned));
             return;
         }

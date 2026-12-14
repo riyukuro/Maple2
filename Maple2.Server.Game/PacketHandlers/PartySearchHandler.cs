@@ -53,7 +53,7 @@ public class PartySearchHandler : FieldPacketHandler {
             return;
         }
         // A banned title: 108 with request type 0 (the title); checked before a party is made for it.
-        if (BanWordStorage.ContainsBannedWord(listingName)) {
+        if (BanWordStorage.ContainsBannedWord(listingName, BanTextChecks.Text)) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_banword_title, 0));
             return;
         }
@@ -204,7 +204,7 @@ public class PartySearchHandler : FieldPacketHandler {
             return;
         }
         // A banned search word: 108 with request type 2 (the search word).
-        if (searchString.Length > 0 && BanWordStorage.ContainsBannedWord(searchString)) {
+        if (searchString.Length > 0 && BanWordStorage.ContainsBannedWord(searchString, BanTextChecks.CharacterName)) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_banword_findword, 2));
             return;
         }
