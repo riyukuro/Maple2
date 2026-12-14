@@ -31,18 +31,18 @@ public static class UgcRules {
         return year is >= 1 and <= 9999 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month);
     }
 
-    // The banner's live slot is the one of the current hour (date and hour, UTC); every other slot is not active.
+    // The banner's live slot is the one of the current hour (date and hour in the server's zone); every other slot is not active.
     // Before, a slot went live when its day of the month and hour matched (a slot of the 5th of next month went
     // live on the 5th of this one), and a live slot stayed live until it was deleted 4 hours after its start, so
     // the first of them in the list (LoadBanners, ActivateBanner) showed over the later hours bought after it.
     // Returns whether a flag changed; the caller then sends the banner's live slot (none restores the default
     // image, CUgcManager::FUN_141887dc0). Call under lock (slots).
-    public static bool SetLiveBannerSlot(List<BannerSlot> slots, DateTimeOffset now) {
-        DateTimeOffset utc = now.ToUniversalTime();
-        int date = utc.Year * 10000 + utc.Month * 100 + utc.Day;
+    public static bool SetLiveBannerSlot(List<BannerSlot> slots, DateTimeOffset now, TimeZoneInfo zone) {
+        DateTimeOffset local = TimeZoneInfo.ConvertTime(now, zone);
+        int date = local.Year * 10000 + local.Month * 100 + local.Day;
         bool changed = false;
         foreach (BannerSlot slot in slots) {
-            bool live = !slot.Expired && slot.Date == date && slot.Hour == utc.Hour;
+            bool live = !slot.Expired && slot.Date == date && slot.Hour == local.Hour;
             if (slot.Active != live) {
                 slot.Active = live;
                 changed = true;
@@ -58,13 +58,21 @@ public static class UgcRules {
         return live?.Template is { Url: { Length: > 0 } } ? live : null;
     }
 
-    // The slot's hour has not ended yet (slot times are UTC, as the banner's own clock).
-    public static bool BannerTimeOpen(int date, int hour, DateTimeOffset now) {
+    // The start of a slot's hour. The date and hour are in the server's zone, the one TimeSync and the login result send:
+    // the client builds them from the server time through CMsTime (FUN_14088e170, CMsTime::GetLocalTm, mstime.cpp:238),
+    // so a server that read them as UTC on a host west of UTC took its next hours as over and left them out of the
+    // mode 19 reply, and the client failed the reservation with 0x2b (FUN_141b35540). Date and hour must be valid.
+    public static DateTimeOffset BannerStart(int date, int hour, TimeZoneInfo zone) {
+        var local = new DateTime(date / 10000, date % 10000 / 100, date % 100, hour, 0, 0, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local));
+    }
+
+    // The slot's hour (in the server's zone) has not ended yet.
+    public static bool BannerTimeOpen(int date, int hour, DateTimeOffset now, TimeZoneInfo zone) {
         if (!BannerTimeValid(date, hour)) {
             return false;
         }
-        var start = new DateTimeOffset(date / 10000, date % 10000 / 100, date % 100, hour, 0, 0, TimeSpan.Zero);
-        return start.AddHours(1) > now;
+        return BannerStart(date, hour, zone).AddHours(1) > now;
     }
 
     // Mode 19 costs nothing, and the client sends the hours of one day in one request (24 at most).
@@ -116,12 +124,13 @@ public static class UgcRules {
     // after the lock and takes a slot whose write failed back out with ReleaseBannerSlot.
     // Returns the slots the character got, claimed and new, in the order asked.
     public static List<BannerSlot> ReserveBannerSlots(List<BannerSlot> slots, long bannerId, IEnumerable<(int Date, int Hour)> asked,
-                                                      long characterId, int room, DateTimeOffset now, out List<BannerSlot> created) {
+                                                      long characterId, int room, DateTimeOffset now, TimeZoneInfo zone,
+                                                      out List<BannerSlot> created) {
         var got = new List<BannerSlot>();
         created = [];
         lock (slots) {
             foreach ((int date, int hour) in asked) {
-                if (room <= 0 || !BannerTimeOpen(date, hour, now)) {
+                if (room <= 0 || !BannerTimeOpen(date, hour, now, zone)) {
                     continue;
                 }
 
@@ -136,7 +145,7 @@ public static class UgcRules {
                     continue;
                 }
 
-                var slot = new BannerSlot(bannerId, date, hour) { OwnerId = characterId };
+                var slot = new BannerSlot(bannerId, date, hour, zone) { OwnerId = characterId };
                 slots.Add(slot);
                 created.Add(slot);
                 got.Add(slot);

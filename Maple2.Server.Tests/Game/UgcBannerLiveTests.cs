@@ -14,7 +14,9 @@ namespace Maple2.Server.Tests.Game;
 
 // A banner field's live slot: the current hour's design goes to the field, not an earlier hour's slot that was live.
 public class UgcBannerLiveTests {
-    private static BannerSlot Slot(DateTimeOffset hour, string url, bool active = false) {
+    // The slot of the hour holding the instant, by the date and hour of the server's zone (the field's live check).
+    private static BannerSlot Slot(DateTimeOffset instant, string url, bool active = false) {
+        DateTimeOffset hour = TimeZoneInfo.ConvertTime(instant, TimeZoneInfo.Local);
         return new BannerSlot(1, hour.Year * 10000 + hour.Month * 100 + hour.Day, hour.Hour) {
             Active = active,
             Template = new UgcItemLook { Id = hour.Hour + 1, Url = url },

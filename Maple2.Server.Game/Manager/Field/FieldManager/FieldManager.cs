@@ -532,7 +532,7 @@ public partial class FieldManager : IField {
             Banners[entry.Id] = ugcBanner;
 
             lock (ugcBanner.Slots) {
-                UgcRules.SetLiveBannerSlot(ugcBanner.Slots, DateTimeOffset.UtcNow);
+                UgcRules.SetLiveBannerSlot(ugcBanner.Slots, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
             }
         }
 

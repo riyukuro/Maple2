@@ -5,9 +5,10 @@ namespace Maple2.Database.Storage;
 public partial class GameStorage {
     public partial class Request {
         public List<BannerSlot> FindBannerSlotsByBannerId(long bannerId) {
+            TimeZoneInfo zone = TimeZoneInfo.Local;   // the slot's date and hour are the server's
             return Context.BannerSlots
                 .Where(slot => slot.BannerId == bannerId)
-                .Select(slot => new BannerSlot(slot.Id, slot.ActivateTime, slot.BannerId, slot.Template))
+                .Select(slot => new BannerSlot(slot.Id, slot.ActivateTime, slot.BannerId, slot.Template, zone))
                 .ToList();
         }
 

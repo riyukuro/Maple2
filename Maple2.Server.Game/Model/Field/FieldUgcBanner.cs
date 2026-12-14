@@ -18,7 +18,7 @@ public class FieldUgcBanner : UgcBanner, IUpdatable {
         lock (Slots) {
             DeleteOldBannerSlots(dateTimeOffset);
 
-            if (!UgcRules.SetLiveBannerSlot(Slots, dateTimeOffset)) {
+            if (!UgcRules.SetLiveBannerSlot(Slots, dateTimeOffset, TimeZoneInfo.Local)) {
                 return;
             }
         }

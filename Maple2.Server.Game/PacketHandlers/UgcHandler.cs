@@ -810,7 +810,8 @@ public class UgcHandler : FieldPacketHandler {
         // The hours are tested and taken under the list's lock, so two sessions asking for the same
         // hour get it once. The rows are written after the lock: the field thread takes the same lock
         // in its update and must not wait for the database.
-        List<BannerSlot> newSlots = UgcRules.ReserveBannerSlots(banner.Slots, banner.Id, asked, session.CharacterId, room, DateTimeOffset.UtcNow, out List<BannerSlot> created);
+        List<BannerSlot> newSlots = UgcRules.ReserveBannerSlots(banner.Slots, banner.Id, asked, session.CharacterId, room, DateTimeOffset.UtcNow,
+            TimeZoneInfo.Local, out List<BannerSlot> created);
         // One context per slot: a failed insert stays tracked in its context and would fail the rest.
         UgcRules.SaveReservedSlots(banner.Slots, newSlots, created, slot => {
             using GameStorage.Request db = session.GameStorage.Context();

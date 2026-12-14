@@ -161,7 +161,7 @@ public class UgcRulesTests {
                 int index = t;
                 threads[t] = new System.Threading.Thread(() => {
                     barrier.SignalAndWait();
-                    got[index] = UgcRules.ReserveBannerSlots(slots, 1, asked, 7 + index, 24, now, out _);
+                    got[index] = UgcRules.ReserveBannerSlots(slots, 1, asked, 7 + index, 24, now, TimeZoneInfo.Utc, out _);
                 });
                 threads[t].Start();
             }
@@ -184,7 +184,7 @@ public class UgcRulesTests {
         var owned = new BannerSlot(1, 20261111, 15) { OwnerId = 8 };
         var slots = new List<BannerSlot> { lost, owned };
         (int Date, int Hour)[] asked = [(20261111, 11), (20261111, 13), (20261111, 14), (20261111, 15), (20261111, 16), (20261111, 17)];
-        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 3, now, out List<BannerSlot> created);
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 3, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
         Assert.That(got.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 14, 16 }));
         Assert.That(created.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 16 }));
         Assert.That(got.All(slot => slot.OwnerId == 7), Is.True);
@@ -201,7 +201,7 @@ public class UgcRulesTests {
         DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
         var slots = new List<BannerSlot>();
         (int Date, int Hour)[] asked = [(20261111, 13), (20261111, 14), (20261111, 15)];
-        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 24, now, out List<BannerSlot> created);
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 24, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
         int writes = 0;
         var reported = new List<int>();
         List<BannerSlot> lost = UgcRules.SaveReservedSlots(slots, got, created, slot => {
@@ -257,11 +257,11 @@ public class UgcRulesTests {
     [Test]
     public void BannerTimeOpen() {
         var now = new DateTimeOffset(2026, 11, 11, 13, 30, 0, TimeSpan.Zero);
-        Assert.That(UgcRules.BannerTimeOpen(20261111, 13, now), Is.True);
-        Assert.That(UgcRules.BannerTimeOpen(20261111, 12, now), Is.False);
-        Assert.That(UgcRules.BannerTimeOpen(20261110, 23, now), Is.False);
-        Assert.That(UgcRules.BannerTimeOpen(20261112, 0, now), Is.True);
-        Assert.That(UgcRules.BannerTimeOpen(20260230, 5, now), Is.False);
+        Assert.That(UgcRules.BannerTimeOpen(20261111, 13, now, TimeZoneInfo.Utc), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20261111, 12, now, TimeZoneInfo.Utc), Is.False);
+        Assert.That(UgcRules.BannerTimeOpen(20261110, 23, now, TimeZoneInfo.Utc), Is.False);
+        Assert.That(UgcRules.BannerTimeOpen(20261112, 0, now, TimeZoneInfo.Utc), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20260230, 5, now, TimeZoneInfo.Utc), Is.False);
     }
 
     [Test]
@@ -365,6 +365,32 @@ public class UgcRulesTests {
         Assert.That(UgcRules.WeddingProfilePathValid(null, 77), Is.False);
     }
 
+    // GitHub issue #137. A slot's date and hour are in the server's zone (the one TimeSync sends, in which the client picks
+    // them), not UTC: with the server 6 hours west of UTC at 12:30 its time, the 13:00 hour is still to come, is reserved,
+    // starts at 19:00 UTC, is read back from that instant as the same date and hour, and is live at 13:10 its time.
+    [Test]
+    public void BannerHours_RunInTheServersZone() {
+        TimeZoneInfo west = TimeZoneInfo.CreateCustomTimeZone("utc-6", TimeSpan.FromHours(-6), "utc-6", "utc-6");
+        var now = new DateTimeOffset(2026, 11, 11, 18, 30, 0, TimeSpan.Zero);
+
+        Assert.That(UgcRules.BannerTimeOpen(20261111, 13, now, west), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20261111, 12, now, west), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20261111, 11, now, west), Is.False);
+        Assert.That(UgcRules.BannerStart(20261111, 13, west), Is.EqualTo(new DateTimeOffset(2026, 11, 11, 19, 0, 0, TimeSpan.Zero)));
+
+        var slots = new List<BannerSlot>();
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, [(20261111, 13), (20261111, 14)], 7, 24, now, west, out _);
+        Assert.That(got.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 14 }));
+        Assert.That(got[0].ActivateTime, Is.EqualTo(new DateTimeOffset(2026, 11, 11, 19, 0, 0, TimeSpan.Zero)));
+        Assert.That(got[0].ActivateTime.Offset, Is.EqualTo(TimeSpan.Zero));
+
+        var loaded = new BannerSlot(1, got[0].ActivateTime, 1, null, west);
+        Assert.That((loaded.Date, loaded.Hour), Is.EqualTo((20261111, 13)));
+
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 11, 19, 10, 0, TimeSpan.Zero), west), Is.True);
+        Assert.That(slots.Where(slot => slot.Active), Is.EqualTo(new[] { got[0] }));
+    }
+
     // The live slot is the current hour's by date and hour: a slot of the same day and hour of another month is not,
     // and the earlier hour's slot stops being live when the next hour starts, also with no slot in that hour.
     [Test]
@@ -374,22 +400,22 @@ public class UgcRulesTests {
         var nextMonth = new BannerSlot(1, 20261205, 11);
         var slots = new List<BannerSlot> { earlier, current, nextMonth };
 
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 10, 30, 0, TimeSpan.Zero)), Is.True);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 10, 30, 0, TimeSpan.Zero), TimeZoneInfo.Utc), Is.True);
         Assert.That(slots.Where(slot => slot.Active), Is.EqualTo(new[] { earlier }));
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 10, 59, 0, TimeSpan.Zero)), Is.False);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 10, 59, 0, TimeSpan.Zero), TimeZoneInfo.Utc), Is.False);
 
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 11, 0, 0, TimeSpan.Zero)), Is.True);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 11, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc), Is.True);
         Assert.That(slots.Where(slot => slot.Active), Is.EqualTo(new[] { current }));
         Assert.That(slots.FirstOrDefault(slot => slot.Active), Is.SameAs(current));
 
         // Another zone's clock is the same instant.
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 20, 10, 0, TimeSpan.FromHours(9))), Is.False);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 20, 10, 0, TimeSpan.FromHours(9)), TimeZoneInfo.Utc), Is.False);
 
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 12, 0, 0, TimeSpan.Zero)), Is.True);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc), Is.True);
         Assert.That(slots.Where(slot => slot.Active), Is.Empty);
 
         current.Expired = true;
-        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 11, 0, 0, TimeSpan.Zero)), Is.False);
+        Assert.That(UgcRules.SetLiveBannerSlot(slots, new DateTimeOffset(2026, 11, 5, 11, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc), Is.False);
         Assert.That(slots.Where(slot => slot.Active), Is.Empty);
     }
 }

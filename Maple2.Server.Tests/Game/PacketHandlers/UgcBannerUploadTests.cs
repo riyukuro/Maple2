@@ -53,7 +53,7 @@ public class UgcBannerUploadTests {
 
     // A saved slot (nonzero id) at a later hour, reserved by the given owner.
     private BannerSlot Slot(long ownerId, int hoursLater = 2) {
-        DateTime when = DateTime.UtcNow.AddHours(hoursLater);
+        DateTime when = DateTime.Now.AddHours(hoursLater);   // the server's zone
         var slot = new BannerSlot(BannerId, when.Year * 10000 + when.Month * 100 + when.Day, when.Hour) {
             Id = nextSlotId++,
             OwnerId = ownerId,

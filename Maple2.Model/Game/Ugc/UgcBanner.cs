@@ -1,4 +1,5 @@
-﻿using Maple2.PacketLib.Tools;
+﻿using Maple2.Model.Validators;
+using Maple2.PacketLib.Tools;
 using Maple2.Tools;
 
 namespace Maple2.Model.Game.Ugc;
@@ -38,24 +39,23 @@ public class BannerSlot : IByteSerializable {
 
     public BannerSlot() { }
 
-    public BannerSlot(long bannerId, int date, int hour) {
+    // The date and hour are the server's (zone, the host's by default): the zone TimeSync sends, in which the client
+    // picks them (CMsTime). The start is kept as a UTC instant.
+    public BannerSlot(long bannerId, int date, int hour, TimeZoneInfo? zone = null) {
         BannerId = bannerId;
         Date = date;
         Hour = hour;
 
-        int year = date / 10000;
-        int month = date % 10000 / 100;
-        int day = date % 100;
-
-        ActivateTime = new(year, month, day, hour, 0, 0, TimeSpan.Zero);
+        ActivateTime = UgcRules.BannerStart(date, hour, zone ?? TimeZoneInfo.Local).ToUniversalTime();
     }
 
-    public BannerSlot(long id, DateTimeOffset dateInUnixSeconds, long bannerId, UgcItemLook? template) {
+    public BannerSlot(long id, DateTimeOffset dateInUnixSeconds, long bannerId, UgcItemLook? template, TimeZoneInfo? zone = null) {
         Id = id;
         ActivateTime = dateInUnixSeconds;
 
-        Date = int.Parse(ActivateTime.ToString("yyyyMMdd"));
-        Hour = ActivateTime.Hour;
+        DateTimeOffset local = TimeZoneInfo.ConvertTime(ActivateTime, zone ?? TimeZoneInfo.Local);
+        Date = local.Year * 10000 + local.Month * 100 + local.Day;
+        Hour = local.Hour;
 
         BannerId = bannerId;
         Template = template;

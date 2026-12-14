@@ -100,7 +100,7 @@ public class UgcSmallCommandTests {
     }
 
     private static (int Date, int Hour) Later(int hours) {
-        DateTime when = DateTime.UtcNow.AddHours(hours);
+        DateTime when = DateTime.Now.AddHours(hours);   // the server's zone
         return (when.Year * 10000 + when.Month * 100 + when.Day, when.Hour);
     }
 
