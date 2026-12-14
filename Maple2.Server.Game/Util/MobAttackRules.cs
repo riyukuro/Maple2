@@ -34,6 +34,12 @@ public static class MobAttackRules {
         return $"mob-attack {skillId} point {attackPoint}: in range " + string.Join(", ", targets.Select(target => $"{target.Name} ({target.ObjectId})"));
     }
 
+    // The actor a path's target record names: the one its shot flies at and lands on.
+    public static string DescribeAim(int skillId, byte attackPoint, int pathIndex, (int ObjectId, string Name)? named) {
+        string who = named is { } target ? $"{target.Name} ({target.ObjectId})" : "nobody";
+        return $"mob-attack {skillId} point {attackPoint} path {pathIndex}: record names {who}";
+    }
+
     // Reports for 10 seconds after the command (chosen here), for the watched skill only.
     public const long WatchMillis = 10_000;
 
@@ -52,6 +58,10 @@ public static class MobAttackRules {
 
         public void Report(byte attackPoint, IReadOnlyList<IActor> targets) {
             send(Describe(SkillId, attackPoint, targets.Select(target => (target.ObjectId, Name(target))).ToList()));
+        }
+
+        public void ReportAim(byte attackPoint, int pathIndex, IActor? named) {
+            send(DescribeAim(SkillId, attackPoint, pathIndex, named is null ? null : (named.ObjectId, Name(named))));
         }
 
         private static string Name(IActor target) => target switch {

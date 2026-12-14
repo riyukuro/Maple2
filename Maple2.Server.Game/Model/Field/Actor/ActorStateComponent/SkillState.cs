@@ -100,6 +100,9 @@ public class SkillState {
                     }
 
                     actor.Field.Broadcast(SkillDamagePacket.Target(cast, targets));
+                    if (AttackWatch is { } aimWatch && aimWatch.SkillId == cast.SkillId && !aimWatch.Expired(Environment.TickCount64)) {
+                        aimWatch.ReportAim(attackPoint, pathIndex, targetId != 0 ? pathTarget : null);
+                    }
 
                     // The shot flies in the direction this path's target packet sent.
                     if (swept) {

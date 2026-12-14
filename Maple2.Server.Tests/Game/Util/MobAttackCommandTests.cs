@@ -55,6 +55,8 @@ public class MobAttackCommandTests {
 
         Assert.That(lines, Is.EqualTo(new[] { "mob-attack 50100116 point 0: nothing in range" }));
         Assert.That(MobAttackRules.Describe(50100116, 1, [(5, "Gm")]), Is.EqualTo("mob-attack 50100116 point 1: in range Gm (5)"));
+        Assert.That(MobAttackRules.DescribeAim(50100080, 0, 0, (7, "Boss")), Is.EqualTo("mob-attack 50100080 point 0 path 0: record names Boss (7)"));
+        Assert.That(MobAttackRules.DescribeAim(50100080, 0, 1, null), Is.EqualTo("mob-attack 50100080 point 0 path 1: record names nobody"));
         Assert.That(watch.Expired(1000 + MobAttackRules.WatchMillis), Is.False);
         Assert.That(watch.Expired(1001 + MobAttackRules.WatchMillis), Is.True);
     }
