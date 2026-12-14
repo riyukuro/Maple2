@@ -85,7 +85,11 @@ public class AnimationKfRowsTests {
         using var npc = new M2dReader(Path.Combine(root, "Resource/Model/Npc.m2d"));
         List<AnimationMetadata> before = Rows(xml, null);
         List<AnimationMetadata> after = Rows(xml, npc);
-        Assert.That(after.Count, Is.GreaterThan(before.Count));
+        Assert.That(after.Count, Is.GreaterThanOrEqualTo(before.Count));
+        // KMS anikeytext.xml lacks 50 shipped npc models; the GMS2 one lists every model its npc pack ships, so it gets none.
+        if (Maple2.Tools.Locale.TryRead(out string locale, out _) && locale == "KR") {
+            Assert.That(after.Count, Is.GreaterThan(before.Count));
+        }
         for (int i = 0; i < before.Count; i++) {
             Assert.That(Json(after[i]), Is.EqualTo(Json(before[i])), before[i].Model);
         }
@@ -147,7 +151,10 @@ public class AnimationKfRowsTests {
         foreach (string line in lackingAfter) {
             TestContext.Out.WriteLine($"  after: {line}");
         }
-        Assert.That(lackedBefore.Any(line => line.StartsWith("23000400 ")), Is.True, "the case this fixes");
+        // 23000400 is a KMS npc (the GMS2 data has no such npc).
+        if (locale == "KR") {
+            Assert.That(lackedBefore.Any(line => line.StartsWith("23000400 ")), Is.True, "the case this fixes");
+        }
         Assert.That(lackingAfter.Where(line => !line.EndsWith(" (no kfm)")), Is.Empty);
     }
 
