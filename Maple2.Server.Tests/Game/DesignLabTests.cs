@@ -674,8 +674,9 @@ public class DesignLabTests {
     // No black market, meso market or meret market listing, purchase or collect, no account storage use and no box,
     // bank pass or red envelope used in a lab: each is refused, the item stays in the bag. A window that waits for its
     // answer gets its error answer: the black and meso markets their own "can't be used" error alone, the meret market
-    // dialogs, the Lullu/limited box and the treasure map the "cannot use here" notice and their refusal answer, the
-    // multi-open box dialog "Unable to open boxes". Browsing the meret market goes on.
+    // dialogs, the Lullu/limited box, the gacha and pet box and the treasure map the "cannot use here" notice and their
+    // refusal answer (the gacha and pet box an empty result), the multi-open box dialog "Unable to open boxes". Browsing
+    // the meret market goes on.
     [TestCase("black market add", 2)]
     [TestCase("black market remove", 3)]
     [TestCase("black market purchase", 5)]
@@ -694,6 +695,7 @@ public class DesignLabTests {
     [TestCase("home bank", 0)]
     [TestCase("box use", 0)]
     [TestCase("gacha use", 0)]
+    [TestCase("pet box use", 0)]
     [TestCase("lullu box use", 0)]
     [TestCase("treasure map use", 0)]
     [TestCase("bank pass use", 0)]
@@ -704,6 +706,7 @@ public class DesignLabTests {
         Item box = null!;
         ItemFunction function = request switch {
             "gacha use" => ItemFunction.OpenGachaBox,
+            "pet box use" => ItemFunction.OpenPetBox,
             "lullu box use" => ItemFunction.OpenItemBoxLullu,
             "treasure map use" => ItemFunction.TreasureMap,
             "bank pass use" => ItemFunction.OpenBank,
@@ -767,6 +770,10 @@ public class DesignLabTests {
             write = w => { w.WriteLong(box.Uid); w.WriteUnicodeString("single"); };
             if (request == "lullu box use") {
                 expected = [cannotUseHere, Hex(ItemBoxPacket.Open(boxId, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail))];
+            } else if (request == "gacha use") {
+                expected = [cannotUseHere, Hex(ItemScriptPacket.Gacha(Array.Empty<Item>()))];
+            } else if (request == "pet box use") {
+                expected = [cannotUseHere, Hex(ItemScriptPacket.PetBox(Array.Empty<(Item Item, bool Special)>()))];
             } else if (request == "treasure map use") {
                 expected = [cannotUseHere, Hex(ItemScriptPacket.TreasureMapFailed())];
             }

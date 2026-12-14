@@ -122,12 +122,21 @@ public class ItemUseHandler : FieldPacketHandler {
         }
         if (DesignLabRules.RefusedItemUse(item.Metadata.Function?.Type) && DesignLabRules.RefusesTransfer(session)) {
             // The windows that wait for the use's answer get the one their own refusals get: the box answer (the Lullu
-            // and limited boxes) and the treasure map's failure (its dialog goes back to its list).
-            if (item.Metadata.Function?.Type is ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple
-                or ItemFunction.OpenItemBoxLimitedQuantity) {
-                session.Send(ItemBoxPacket.Open(item.Id, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail));
-            } else if (item.Metadata.Function?.Type == ItemFunction.TreasureMap) {
-                session.Send(ItemScriptPacket.TreasureMapFailed());
+            // and limited boxes), the gacha and pet box results with nothing in them (as an open that gave nothing,
+            // ItemBoxManager) and the treasure map's failure (its dialog goes back to its list).
+            switch (item.Metadata.Function?.Type) {
+                case ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple or ItemFunction.OpenItemBoxLimitedQuantity:
+                    session.Send(ItemBoxPacket.Open(item.Id, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail));
+                    break;
+                case ItemFunction.OpenGachaBox:
+                    session.Send(ItemScriptPacket.Gacha(Array.Empty<Item>()));
+                    break;
+                case ItemFunction.OpenPetBox:
+                    session.Send(ItemScriptPacket.PetBox(Array.Empty<(Item Item, bool Special)>()));
+                    break;
+                case ItemFunction.TreasureMap:
+                    session.Send(ItemScriptPacket.TreasureMapFailed());
+                    break;
             }
             return;
         }
