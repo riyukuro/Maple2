@@ -94,6 +94,14 @@ public sealed class DesignLabRoom : IDisposable {
     private long dropNoteNext;
     // The end of the shown captions' time: the room is in the cinematic key mode until then; 0 when it is not.
     private long captionEnd;
+    // The key mode locks the hud, the chat and the keys of every player in the room (the skip keys work for a
+    // developer only): it lasts at most MaxCaptionWindowMs from its first caption, however the captions chain, and
+    // after it ends no caption starts it again for CaptionCooldownMs, time enough to open the console and stop the
+    // script.
+    private const long MaxCaptionWindowMs = 30_000;
+    private const long CaptionCooldownMs = 10_000;
+    private long captionCap;
+    private long captionCooldownUntil;
     private long requestNext;
     private long requestNoteNext;
     private long hostWindow = long.MinValue / 2;
@@ -288,6 +296,7 @@ public sealed class DesignLabRoom : IDisposable {
     public LabResult Execute(string line) {
         if (!script.IsRunning) {
             playStart = clock();
+            finished = false;
         }
         hostEvent = 0;
         return Report(script.Execute(line));
@@ -494,12 +503,24 @@ public sealed class DesignLabRoom : IDisposable {
     }
 
     // The captions' time is over (or the room resets): the key mode goes off, which takes the caption pane with it.
-    private void EndCaptions() {
+    private void EndCaptions(bool cooldown = true) {
         if (captionEnd == 0) {
             return;
         }
         captionEnd = 0;
+        captionCap = 0;
+        if (cooldown) {
+            captionCooldownUntil = clock() + CaptionCooldownMs;
+        }
         field.Broadcast(CinematicPacket.ToggleUi(false));
+    }
+
+    // The last player left the room: the field stops ticking (FieldManager.Update), so the key mode ends now, not
+    // with a stale end and cap the next caption would run under. No one is held in it: no cooldown.
+    public void PlayerLeft() {
+        if (field.Players.IsEmpty) {
+            EndCaptions(cooldown: false);
+        }
     }
 
     // A shown countdown is ended by a zero-length one in its place.
@@ -820,11 +841,22 @@ public sealed class DesignLabRoom : IDisposable {
             // scene is entered and hidden as it is left (uiservice.cpp:843-846, 902-904), and OnPacketSetCaption returns
             // without its movie (uicutscenecinematic.cpp:727-730). So the room enters the key mode for the caption's time,
             // as a trigger does around show_caption with set_cinematic_ui, and leaves it when the last caption is over.
-            if (captionEnd == 0) {
-                field.Broadcast(CinematicPacket.ToggleUi(true));
+            // A caption is cut at the mode's cap and refused during the cooldown after it (false). The key mode goes
+            // out with every caption: entering the sub scene a client is in already does nothing (gfxsceneservice.cpp:
+            // 127-128), and a player who came in since enters it.
+            long now = clock();
+            if (captionEnd == 0 && now < captionCooldownUntil) {
+                return false;
             }
-            captionEnd = Math.Max(captionEnd, clock() + duration);
-            field.Broadcast(CinematicPacket.Caption("VerticalCaption", title, description, Align.center, 0, 0, duration, 1f));
+            long cap = captionEnd == 0 ? now + MaxCaptionWindowMs : captionCap;
+            long end = Math.Min(cap, now + duration);
+            if (end <= now) {
+                return false;
+            }
+            captionCap = cap;
+            captionEnd = Math.Max(captionEnd, end);
+            field.Broadcast(CinematicPacket.ToggleUi(true));
+            field.Broadcast(CinematicPacket.Caption("VerticalCaption", title, description, Align.center, 0, 0, (int) (end - now), 1f));
             return true;
         });
 
@@ -886,6 +918,7 @@ public sealed class DesignLabRoom : IDisposable {
             }
             finished = true;
             HideTimers();
+            EndCaptions(); // the finish banner and the results are not shown in the key mode
             calls.Clear();
             events.Clear();
             field.Broadcast(DungeonRoomPacket.DungeonResult(state, new Dictionary<long, DungeonUserResult>()));

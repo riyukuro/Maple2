@@ -545,9 +545,10 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         True("caption('Hall', 'Clear it', 3) == true");
         test.TakeSent();
         Tick(1500);
-        // A second caption while one shows keeps the key mode on; a shorter one does not cut the first's time.
+        // A second caption while one shows keeps the key mode on (sent again, for a player who came in since); a shorter
+        // one does not cut the first's time.
         True("caption('Next', 'On', 1) == true");
-        Assert.That(Cinematics(), Is.EqualTo(new[] { "10" }));
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:1", "10" }));
         Tick(1000);
         Assert.That(Cinematics(), Is.Empty);
         Tick(1000);
@@ -563,6 +564,70 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         test.TakeSent();
         Play("");
         Assert.That(Cinematics(), Is.EqualTo(new[] { "1:0" }));
+    }
+
+    // Chained captions hold the key mode at most 30 s from its first: a caption that would run past it is cut to it,
+    // and after the mode ends no caption starts it again for 10 s.
+    [Test]
+    public void Caption_ChainedCallsCannotExceed30Seconds() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        True("caption('A', 'B', 30) == true");
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:1", "10" }));
+        Tick(20_000);
+        True("caption('A', 'B', 30) == true");
+        Assert.That(CaptionMs(), Is.EqualTo(10_000), "cut to the mode's 30 s");
+        Tick(9_000);
+        True("caption('A', 'B', 30) == true");
+        Assert.That(CaptionMs(), Is.EqualTo(1_000));
+        Tick(999);
+        Assert.That(Cinematics(), Is.Empty);
+        Tick(1);
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:0" }));
+        Tick(1_000);
+        True("caption('A', 'B', 30) == false");
+        Assert.That(Cinematics(), Is.Empty, "the cooldown");
+        Tick(9_000);
+        True("caption('A', 'B', 5) == true");
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:1", "10" }));
+    }
+
+    // finish() ends the key mode: the finish banner and the results are not shown in it.
+    [Test]
+    public void Caption_EndedByFinish() {
+        Lab();
+        Play("caption('Win', 'Soon', 15)");
+        test.TakeSent();
+        True("finish('clear', 'Cleared!') == nil");
+        List<byte[]> sent = test.TakeSent();
+        int off = sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.Cinematic && packet[2] == 1 && packet[3] == 0);
+        int banner = sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.MassiveEvent);
+        Assert.That(off, Is.GreaterThanOrEqualTo(0), "the key mode goes off");
+        Assert.That(off, Is.LessThan(banner), "before the finish banner");
+    }
+
+    // The field stops ticking when its last player leaves: the key mode ends then (with no cooldown: no one is held
+    // in it), so a caption after the owner comes back starts a new mode with its own 30 s.
+    [Test]
+    public void Caption_ClearedWhenRoomEmpties() {
+        Lab();
+        Play("caption('Hall', 'Clear it', 30)");
+        FieldPlayer player = test.Session.Player;
+        // FieldManager.RemovePlayer takes the player out, then tells the room (the test session has no ride to leave).
+        Assert.That(Field.Players.TryRemove(player.ObjectId, out _), Is.True);
+        room.PlayerLeft();
+        now += 25_000; // the empty field does not tick
+        Field.Players[player.ObjectId] = player;
+        test.TakeSent();
+        True("caption('Hall', 'Clear it', 10) == true");
+        Assert.That(CaptionMs(), Is.EqualTo(10_000));
+    }
+
+    // The shown time (ms) of the one caption sent since the last take.
+    private int CaptionMs() {
+        byte[] caption = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.Cinematic && packet[2] == 10);
+        return BitConverter.ToInt32(caption, caption.Length - 16);
     }
 
     // The cinematic packets sent since the last take: the command, and for the key mode its flag.
@@ -727,6 +792,8 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         byte[] reward = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.DungeonReward);
 
         Assert.That(BitConverter.ToInt32(reward, 9), Is.EqualTo(7), "the seconds");
+        // The run's state stays open: a second finish is still refused.
+        Assert.That(Error("finish('clear')"), Does.Contain("already finished"));
     }
 
     [Test]
