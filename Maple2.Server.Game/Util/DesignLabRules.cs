@@ -68,9 +68,42 @@ public static class DesignLabRules {
     // A new lab past the channel's cap is refused; the owner's own open lab is not a new one.
     public static bool Full(int openLabs, int cap, bool ownLabOpen) => !ownLabOpen && openLabs >= cap;
 
-    // Who may enter a lab field: its owner only. labOwner 0: the field is no lab. (The seam for a party entering the
-    // owner's lab.)
-    public static bool MayEnter(long labOwner, long characterId) => labOwner == 0 || labOwner == characterId;
+    // Who may enter a lab field: its owner, and a guest the room admits (DesignLabGuests: a member of the owner's party
+    // while the owner is inside). labOwner 0: the field is no lab.
+    public static bool MayEnter(long labOwner, long characterId, bool guestAdmitted = false) =>
+        labOwner == 0 || labOwner == characterId || guestAdmitted;
+
+    // Why a character other than the owner may not be in (or come into) the owner's lab room, None when it may: the
+    // owner must be inside, and the character in the owner's party and not kicked from the room this run.
+    public enum GuestRefusal {
+        None,
+        Kicked,
+        OwnerAway,
+        NotInParty,
+    }
+
+    public static GuestRefusal Guest(bool kicked, bool ownerInside, bool inOwnersParty) {
+        if (kicked) {
+            return GuestRefusal.Kicked;
+        }
+        if (!ownerInside) {
+            return GuestRefusal.OwnerAway;
+        }
+        return inOwnersParty ? GuestRefusal.None : GuestRefusal.NotInParty;
+    }
+
+    // The line a guest gets: inside, when it is sent out of the room; otherwise when its join is refused.
+    public static string GuestMessage(GuestRefusal refusal, bool inside) {
+        return (refusal, inside) switch {
+            (GuestRefusal.Kicked, true) => "The owner removed you from this design lab run.",
+            (GuestRefusal.Kicked, false) => "The owner removed you from this design lab run. You may come back after its next start.",
+            (GuestRefusal.OwnerAway, true) => "The design lab's owner left the room.",
+            (GuestRefusal.OwnerAway, false) => "The design lab's owner is not in the room.",
+            (GuestRefusal.NotInParty, true) => "You are no longer in the design lab owner's party.",
+            (GuestRefusal.NotInParty, false) => "Only the design lab owner's party members may enter.",
+            _ => string.Empty,
+        };
+    }
 
     // How long an empty field stays before the dispose loop closes it.
     public static TimeSpan EmptyTime(bool designLab) => designLab ? CloseTime : Constant.FieldDisposeEmptyTime;
@@ -114,7 +147,7 @@ public static class DesignLabRules {
     // an item's effect and an npc's trade pay in it as well: ExperienceManager's paysInLab.)
     public static bool PaysInLab(ExpType type) => type == ExpType.guildUserExp;
 
-    public const string NotOwnerMessage = "This design lab room is its owner's only.";
+    public const string NotOwnerMessage = "This design lab room is its owner's and the owner's party's only.";
 
     public static string Message(Refusal refusal) {
         return refusal switch {

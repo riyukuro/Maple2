@@ -6,7 +6,9 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Database.Extensions;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -77,9 +79,18 @@ public sealed class DesignLabRoom : IDisposable {
     // its packets name the room's own actor.
     public DesignLabCubes Cubes { get; }
 
+    // The wall clock of the clear reward's daily mark (tests replace it).
+    public Func<DateTime> WallClock { get; set; } = () => DateTime.Now;
+
     private long nextHandle;
     private long playStart;
     private bool finished;
+    // Whether the run is a project's: Start played the saved script, and no console line went in since. Only such a
+    // run's clear pays (DesignLabRewardRules).
+    private bool projectRun;
+    // When each character inside came into the run (room clock): a later comer's run time starts there. A character
+    // who goes out is dropped, so coming back starts its time again.
+    private readonly Dictionary<long, long> arrived = new();
 
     private readonly Dictionary<long, FieldNpc> npcs = new();
     private readonly Dictionary<int, long> npcHandles = new();
@@ -234,6 +245,8 @@ public sealed class DesignLabRoom : IDisposable {
         if (TooSoon(now, out LabResult tooFast)) {
             return tooFast;
         }
+        // A new run: the guests kicked from the last one may come back.
+        field.DesignLabGuests?.NewRun();
         long start = Stopwatch.GetTimestamp();
         StopScript();
         Cubes.Reset(Project.Cubes, field.DesignLabActorId, out _);
@@ -245,6 +258,7 @@ public sealed class DesignLabRoom : IDisposable {
         } else {
             result = Play(Script);
         }
+        projectRun = !string.IsNullOrWhiteSpace(Script) && script.IsRunning;
         long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
         return result;
@@ -283,6 +297,11 @@ public sealed class DesignLabRoom : IDisposable {
         Script = source;
         ResetRoom();
         playStart = clock();
+        projectRun = false;
+        arrived.Clear();
+        foreach (FieldPlayer player in field.Players.Values) {
+            arrived[player.Session.CharacterId] = playStart;
+        }
         hostEvent = 0;
         LabResult result = Report(script.Play(source));
         // The play's navmesh: the room's cubes now, the ones the script's first run put included. Npcs it spawned walk
@@ -292,12 +311,18 @@ public sealed class DesignLabRoom : IDisposable {
     }
 
     // A console line with no state open starts a run in a fresh one (LabScript.Execute): its now() and finish() time
-    // count from here, not from an earlier Play.
+    // count from here, not from an earlier Play, and so does each player's time in it. A console line changes the
+    // run, so it is no longer the project's (it pays nothing).
     public LabResult Execute(string line) {
         if (!script.IsRunning) {
             playStart = clock();
             finished = false;
+            arrived.Clear();
+            foreach (FieldPlayer player in field.Players.Values) {
+                arrived[player.Session.CharacterId] = playStart;
+            }
         }
+        projectRun = false;
         hostEvent = 0;
         return Report(script.Execute(line));
     }
@@ -315,6 +340,7 @@ public sealed class DesignLabRoom : IDisposable {
         if (captionEnd > 0 && now >= captionEnd) {
             EndCaptions();
         }
+        TrackArrivals(now);
         if (!script.IsRunning || finished) {
             events.Clear();
             return;
@@ -921,14 +947,7 @@ public sealed class DesignLabRoom : IDisposable {
             EndCaptions(); // the finish banner and the results are not shown in the key mode
             calls.Clear();
             events.Clear();
-            field.Broadcast(DungeonRoomPacket.DungeonResult(state, new Dictionary<long, DungeonUserResult>()));
-            // The reward window the closing photo opens takes its title and time from a reward packet (OnRewardPacket,
-            // uidungeonrewarddialog.cpp:557: the win flag picks the clear or fail title and time label); without one it
-            // keeps its defaults (the time text "time"). The time is the run's since Play; the room rewards nothing.
-            field.Broadcast(DungeonRewardPacket.Dungeon(new DungeonUserRecord(0, 0) {
-                IsDungeonSuccess = state == DungeonState.Clear,
-                TotalSeconds = (int) Math.Clamp((clock() - playStart) / 1000, 0, int.MaxValue),
-            }));
+            Finish(state);
             if (text != null) {
                 field.Broadcast(MassiveEventPacket.Banner(BannerType.Text, text, 5000));
             }
@@ -937,6 +956,80 @@ public sealed class DesignLabRoom : IDisposable {
 
         return api;
     }
+
+    private void TrackArrivals(long now) {
+        foreach (FieldPlayer player in field.Players.Values) {
+            arrived.TryAdd(player.Session.CharacterId, now);
+        }
+        if (arrived.Count > field.Players.Count) {
+            var inside = field.Players.Values.Select(player => player.Session.CharacterId).ToHashSet();
+            foreach (long characterId in arrived.Keys.Where(id => !inside.Contains(id)).ToList()) {
+                arrived.Remove(characterId);
+            }
+        }
+    }
+
+    // The run's end for everyone inside, through the client's dungeon end: the closing photo (RoomDungeon 10,
+    // UIDungeonClosingPhotoDialog::OnClosingPhotoPacket, uidungeonclosingphotodialog.cpp:377) names who was in the
+    // run, a value 0 entry showing no record line; then each player's result window (DungeonReward 0,
+    // UIDungeonRewardDialog::OnRewardPacket, uidungeonrewarddialog.cpp:557) with the clear, the run time and the clear
+    // reward's meso and exp lines when it is paid. The lab pays nothing else (DesignLabRules.NoRewards).
+    private void Finish(DungeonState state) {
+        long end = clock();
+        List<FieldPlayer> players = field.Players.Values.OrderBy(player => player.ObjectId).ToList();
+        field.Broadcast(DungeonRoomPacket.DungeonResult(state, players.ToDictionary(player => player.Session.CharacterId,
+            player => new DungeonUserResult(player.Session.CharacterId, DungeonAccumulationRecordType.TotalDamage, 0))));
+
+        bool cleared = state == DungeonState.Clear;
+        TimeSpan runTime = TimeSpan.FromMilliseconds(Math.Max(0, end - playStart));
+        string names = string.Join(", ", players.Select(player => player.Value.Character.Name));
+        field.Broadcast(NoticePacket.Message(cleared
+            ? $"Design lab run cleared in {RunText(runTime)} by {names}."
+            : $"Design lab run failed after {RunText(runTime)}."));
+
+        DateTime wallNow = WallClock();
+        long nowSeconds = wallNow.ToEpochSeconds();
+        long markEnd = DesignLabRewardRules.MarkEnd(wallNow).ToEpochSeconds();
+        foreach (FieldPlayer player in players) {
+            GameSession session = player.Session;
+            TimeSpan run = DesignLabRewardRules.RunTime(playStart, arrived.GetValueOrDefault(session.CharacterId, end), end);
+            DesignLabRewardRules.Refusal refusal = DesignLabRewardRules.Check(cleared, projectRun, Project?.AccountId ?? 0,
+                session.AccountId, run, paidToday: false);
+            // The day's mark is read (and so made) only for a run that pays otherwise.
+            GameEventUserValue? mark = refusal == DesignLabRewardRules.Refusal.None
+                ? session.GameEvent.Get(DesignLabRewardRules.DailyMark, DesignLabRewardRules.DailyMarkEventId, markEnd, nowSeconds)
+                : null;
+            if (mark != null && mark.Long() > 0) {
+                refusal = DesignLabRewardRules.Refusal.AlreadyToday;
+            }
+            if (mark != null && refusal == DesignLabRewardRules.Refusal.None) {
+                // The mark is stored before anything is paid: a mark that is not saved pays nothing.
+                mark.SetValue(nowSeconds.ToString());
+                if (!session.GameEvent.Store(DesignLabRewardRules.DailyMarkEventId, DesignLabRewardRules.DailyMark)) {
+                    mark.SetValue(string.Empty);
+                    refusal = DesignLabRewardRules.Refusal.NotStored;
+                }
+            }
+
+            var record = new DungeonUserRecord(0, session.CharacterId) {
+                IsDungeonSuccess = cleared,
+                WithParty = players.Count > 1,
+                TotalSeconds = (int) Math.Min(run.TotalSeconds, int.MaxValue),
+            };
+            if (refusal == DesignLabRewardRules.Refusal.None) {
+                session.Currency.AddMeso(DesignLabRewardRules.Meso, ExpMessageCode.s_msg_take_exp);
+                long exp = session.Exp.AddExp(DesignLabRewardRules.Exp, message: ExpMessageCode.s_msg_take_exp, paysInLab: true);
+                record.Rewards[DungeonRewardType.Meso] = (int) DesignLabRewardRules.Meso;
+                record.Rewards[DungeonRewardType.Exp] = (int) Math.Min(exp, int.MaxValue);
+            }
+            session.Send(DungeonRewardPacket.Dungeon(record));
+            if (refusal != DesignLabRewardRules.Refusal.None && cleared) {
+                session.Send(NoticePacket.Message(DesignLabRewardRules.Message(refusal)));
+            }
+        }
+    }
+
+    private static string RunText(TimeSpan run) => $"{(int) run.TotalMinutes}:{run.Seconds:00}";
 
     // The lowest portal id slot (1..MaxPortals) no live script portal has: ids stay in PortalIdBase + 1..20.
     private int FreePortalSlot() {

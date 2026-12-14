@@ -255,6 +255,11 @@ public class PartyManager : IDisposable {
         }
 
         session.Send(isKick ? PartyPacket.Kicked(member.CharacterId) : PartyPacket.Leave(member.CharacterId, isSelf));
+        // A party kick while this character is in its own design lab is a kick from the room too: the member may not
+        // come back this run, even when invited again (DesignLabGuests).
+        if (isKick && session.Field is { DesignLabGuests: { } guests } labField && labField.DesignLabOwner == session.CharacterId) {
+            guests.Kick(characterId);
+        }
         // Nor one from a caller who left the party.
         session.CloseRecall(RecallScrollType.Party, characterId);
         return true;

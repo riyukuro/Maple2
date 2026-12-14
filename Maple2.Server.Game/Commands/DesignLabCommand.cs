@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Database.Storage;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -17,7 +18,8 @@ namespace Maple2.Server.Game.Commands;
 // the command; DESIGN_LAB decides who the lab takes (DesignLabRules.EntryRefusal). In the owner's own room
 // /designlab cube|fill|uncube build on the room's cube layer as the room's script does (DesignLabCubes), and
 // /designlab projects|save|saveas|load|start|stop|rename|delete use the room's projects as the GameMaker dialog's
-// requests do (DesignLabProjects).
+// requests do (DesignLabProjects). /designlab join [owner] enters the room of a party member who is in it (the
+// owner's party only, DesignLabGuests), and the owner's /designlab kick name sends a guest out for the run.
 public class DesignLabCommand : GameCommand {
     private readonly GameSession session;
 
@@ -28,6 +30,8 @@ public class DesignLabCommand : GameCommand {
         this.session = session;
         Func<string, bool> banned = banWords == null ? _ => false : banWords.ContainsBannedWord;
         AddCommand(new LeaveCommand(session));
+        AddCommand(new JoinCommand(session));
+        AddCommand(new KickCommand(session));
         AddCommand(new CubeCommand(session, "cube", "Place a cube: item x y z [rotation 0, 90, 180 or 270]."));
         AddCommand(new CubeCommand(session, "fill", "Fill a box with cubes: item x1 y1 z1 x2 y2 z2 [rotation 0, 90, 180 or 270]."));
         AddCommand(new CubeCommand(session, "uncube", "Remove the cube at x y z, or every cube."));
@@ -65,6 +69,51 @@ public class DesignLabCommand : GameCommand {
             if (!session.LeaveDesignLab()) {
                 session.Send(NoticePacket.Message("You are not in a design lab."));
             }
+        }
+    }
+
+    private class JoinCommand : Command {
+        private readonly GameSession session;
+
+        public JoinCommand(GameSession session) : base("join", "Join a party member's design lab room: [owner name].") {
+            this.session = session;
+            var owner = new Argument<string?>("owner", () => null, "The room owner's name; may be left out when one party member is in a room.");
+            AddArgument(owner);
+            this.SetHandler<InvocationContext, string?>(Handle, owner);
+        }
+
+        private void Handle(InvocationContext context, string? owner) {
+            string? refused = session.JoinDesignLab(Target.DesignLab, owner);
+            if (refused != null) {
+                session.Send(NoticePacket.Message(refused));
+            }
+        }
+    }
+
+    private class KickCommand : Command {
+        private readonly GameSession session;
+
+        public KickCommand(GameSession session) : base("kick", "Send a guest out of your design lab room for this run: name.") {
+            this.session = session;
+            var name = new Argument<string>("name", () => string.Empty, "The guest's name.");
+            AddArgument(name);
+            this.SetHandler<InvocationContext, string>(Handle, name);
+        }
+
+        private void Handle(InvocationContext context, string name) {
+            if (session.Field is not { DesignLabGuests: { } guests } field || field.DesignLabOwner != session.CharacterId) {
+                session.Send(NoticePacket.Message("Only a design lab room's owner can kick, in the room."));
+                return;
+            }
+            FieldPlayer? guest = field.Players.Values.FirstOrDefault(player =>
+                string.Equals(player.Value.Character.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (guest == null || guest.Session.CharacterId == session.CharacterId) {
+                session.Send(NoticePacket.Message($"No guest named {name} is in your design lab room."));
+                return;
+            }
+            session.Send(NoticePacket.Message(guests.Kick(guest.Session.CharacterId)
+                ? $"{guest.Value.Character.Name} is sent out and may not come back this run."
+                : $"{guest.Value.Character.Name} was kicked already."));
         }
     }
 

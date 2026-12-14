@@ -122,6 +122,10 @@ public enum GameEventUserValueType {
     // row's wait is over. Not a KMS2 value; the client keeps any type in its list and reads this one nowhere.
     ReturnUserGiftTime = 2450,
 
+    // Design lab clear reward (DesignLabRewardRules): when the character was last paid, unix seconds, kept until the
+    // next local midnight. Not a KMS2 value; the client keeps any type in its list and reads this one nowhere.
+    DesignLabClearReward = 2460,
+
     // Long-term attendance (LongTermAttendGift), read by its dialog (uilongtermattendgiftdialog.cpp)
     LongTermAttendClaimedDays = 2700, // claimed reward days, "5,11,20"
     LongTermAttendPoints = 2701,

@@ -902,8 +902,13 @@ public sealed partial class GameSession : Core.Network.Session {
         }
     }
 
-    private bool OwnDesignLab(int mapId, int roomId) {
-        return mapId == DesignLabRules.MapId && roomId != 0 && FieldFactory.FindDesignLab(CharacterId)?.RoomId == roomId;
+    // The character's own lab room, or a party member's room that admits it as a guest (DesignLabGuests).
+    private bool MayEnterDesignLab(int mapId, int roomId) {
+        if (mapId != DesignLabRules.MapId || roomId == 0) {
+            return false;
+        }
+        return FieldFactory.FindDesignLab(CharacterId)?.RoomId == roomId
+               || FieldFactory.FindDesignLabRoom(roomId)?.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None;
     }
 
     private bool PrepareFieldInternal(int mapId, out FieldManager? newField, int portalId, long ownerId, int roomId, in Vector3 position, in Vector3 rotation,
@@ -927,16 +932,17 @@ public sealed partial class GameSession : Core.Network.Session {
         // A map the played client does not have is closed on every way in: the client hangs on it. The
         // client has no text for this, so the player gets a chat line naming the map and stays in the field.
         // The design lab's map is one too (its row in the played client's field table names no map file); only the
-        // character's own lab room is entered (EnterDesignLab), by a client that has the map.
-        if (target is { Property.NotInPlayedClient: true } && !OwnDesignLab(mapId, roomId)) {
+        // character's own lab room (EnterDesignLab) or a party member's that admits it (JoinDesignLab) is entered, by a
+        // client that has the map.
+        if (target is { Property.NotInPlayedClient: true } && !MayEnterDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(FieldEntryRules.NotInPlayedClientNotice(target.Id, target.Name)));
             newField = null;
             return false;
         }
-        // The design lab's map takes only its owner's own room, whether the played client lacks the map or not (an
-        // ingest without a played client leaves it unmarked): a map id, a room 0 or another owner's room would
-        // otherwise open a lab room with no owner.
-        if (mapId == DesignLabRules.MapId && !OwnDesignLab(mapId, roomId)) {
+        // The design lab's map takes only its owner's own room or a room that admits the character as a guest,
+        // whether the played client lacks the map or not (an ingest without a played client leaves it unmarked): a map
+        // id, a room 0 or another owner's room would otherwise open a lab room with no owner.
+        if (mapId == DesignLabRules.MapId && !MayEnterDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
             newField = null;
             return false;
@@ -966,8 +972,10 @@ public sealed partial class GameSession : Core.Network.Session {
             if (newField == null) {
                 return false;
             }
-            // A design lab takes its owner only, whatever the way in (a room id named by a command or a party move).
-            if (!DesignLabRules.MayEnter(newField.DesignLabOwner, CharacterId)) {
+            // A design lab takes its owner and the guests it admits only, whatever the way in (a room id named by a
+            // command or a party move).
+            if (!DesignLabRules.MayEnter(newField.DesignLabOwner, CharacterId,
+                    newField.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None)) {
                 Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
                 newField = null;
                 return false;
@@ -1375,6 +1383,68 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         SendFieldEnter(prepared);
         return DesignLabRules.Refusal.None;
+    }
+
+    // /designlab join [name]: into the open lab room of a member of the character's party on this channel, named, or
+    // the only one there is. The room must admit the character (DesignLabGuests: the owner inside, the character in the
+    // owner's party, not kicked this run), and the character may enter from where it stands as for its own lab (the
+    // lab's access and level, an open field it comes back to). The spot it stood on is the return spot. null: the move
+    // went; otherwise the line saying why not.
+    public string? JoinDesignLab(DesignLabAccess access, string? ownerName) {
+        if (Field is { DesignLabOwner: not 0 }) {
+            return "You are in a design lab already. /designlab leave goes back first.";
+        }
+        Character character = Player.Value.Character;
+        FieldManager? field = Field;
+        bool place = field != null && DesignLabRules.Place(field is DungeonFieldManager, field.FieldInstance?.Type,
+            field.RankDuel != null || field.Arena != null || field.UgcOx != null, GameServer.InstancedContent,
+            field.MapId, character.ReturnMaps.IsEmpty ? 0 : character.ReturnMaps.Peek());
+        DesignLabRules.Refusal refusal = DesignLabRules.EntryRefusal(access, GmCheck.IsGm(Player.Value.Account.AdminPermissions),
+            character.Level, Player.IsDead, place);
+        if (refusal != DesignLabRules.Refusal.None) {
+            return DesignLabRules.Message(refusal);
+        }
+        if (Party.Party is not { } party) {
+            return "Only the design lab owner's party members may enter. Join the owner's party first.";
+        }
+
+        FieldManager? lab;
+        if (!string.IsNullOrWhiteSpace(ownerName)) {
+            var owner = party.Members.Values.FirstOrDefault(member => member.CharacterId != CharacterId
+                                                                               && string.Equals(member.Name, ownerName, StringComparison.OrdinalIgnoreCase));
+            if (owner == null) {
+                return $"{ownerName} is not in your party.";
+            }
+            lab = FieldFactory.FindDesignLab(owner.CharacterId);
+            if (lab == null) {
+                return $"{owner.Name} has no design lab room open on this channel.";
+            }
+        } else {
+            List<FieldManager> open = party.Members.Values.Where(member => member.CharacterId != CharacterId)
+                .Select(member => FieldFactory.FindDesignLab(member.CharacterId))
+                .OfType<FieldManager>()
+                .Where(room => room.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None)
+                .ToList();
+            if (open.Count != 1) {
+                return open.Count == 0 ? "No party member's design lab room on this channel takes you."
+                    : "More than one party member's design lab is open: /designlab join <name>.";
+            }
+            lab = open[0];
+        }
+        DesignLabRules.GuestRefusal admission = lab.DesignLabGuests?.Admission(CharacterId) ?? DesignLabRules.GuestRefusal.OwnerAway;
+        if (admission != DesignLabRules.GuestRefusal.None) {
+            return DesignLabRules.GuestMessage(admission, inside: false);
+        }
+
+        Vector3 spotBefore = character.ReturnPosition;
+        character.ReturnPosition = Player.Position;
+        bool prepared = PrepareField(DesignLabRules.MapId, roomId: lab.RoomId);
+        if (!prepared) {
+            character.ReturnPosition = spotBefore;
+            return DesignLabRules.Message(DesignLabRules.Refusal.Unavailable);
+        }
+        SendFieldEnter(prepared);
+        return null;
     }
 
     // /designlab leave: back to the field and spot the lab was entered from. false: the character is in no design lab.

@@ -122,6 +122,13 @@ public partial class FieldManager {
                 ? lab : null;
         }
 
+        // The open design lab room with this room id, whoever owns it; null when there is none.
+        public FieldManager? FindDesignLabRoom(int roomId) {
+            return roomId != 0 && fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
+                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Disposed && lab.DesignLabOwner != 0
+                ? lab : null;
+        }
+
         private int OpenDesignLabs() {
             return fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
                 ? labs.Values.Count(lab => lab.DesignLabOwner != 0 && !lab.Disposed) : 0;

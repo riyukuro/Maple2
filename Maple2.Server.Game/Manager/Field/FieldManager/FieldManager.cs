@@ -117,10 +117,16 @@ public partial class FieldManager : IField {
     // anywhere else.
     public DesignLabCubes? DesignLabCubes { get; private set; }
 
+    // Who besides the owner may be in a design lab room (its owner's party members); null in every other field.
+    public DesignLabGuests? DesignLabGuests { get; private set; }
+
     public void SetDesignLabOwner(long characterId) {
         DesignLabOwner = characterId;
         if (characterId != 0 && DesignLabCubes == null) {
             DesignLabCubes = new DesignLabCubes(id => ItemMetadata.TryGet(id, out ItemMetadata? metadata) ? metadata : null, packet => Broadcast(packet));
+        }
+        if (characterId != 0) {
+            DesignLabGuests ??= new DesignLabGuests(this);
         }
     }
 
@@ -773,6 +779,7 @@ public partial class FieldManager : IField {
         PvpZone?.Update(FieldTick);
         Survival?.Update(FieldTick);
         HideAndSeek?.Update(FieldTick);
+        DesignLabGuests?.Update();
         DesignLab?.Update();
         (Widgets.GetValueOrDefault("RainbowMonster") as RainbowMonsterWidget)?.Update(FieldTick);
     }
