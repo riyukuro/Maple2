@@ -642,6 +642,66 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(Names(next.ObjectId), Is.EqualTo(chain));
     }
 
+    // An attack on friends is aimed at the friend its range takes, not at the npc's battle target (the hostile actor
+    // the AI passes in), and its path's record names that friend whether or not its arrow overlaps (NpcFriendlyAim):
+    // the cast turns to the friend, and the hit is the friend's, not the player's.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AnAttackOnFriendsAimsAtTheFriendItsRangeTakes(bool overlap) {
+        Paths(Path(2200, 1200) with { ControlValue0 = new Vector3(0, 0.8f, 750), ControlValue1 = new Vector3(0, 0.8f, 750) });
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        FieldNpc friend = Field.SpawnNpc(metadata!, new Vector3(0, 800, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(800, 0, 0);
+        SkillRecord cast = Cast(Attack(distance: 1000, apply: ApplyTargetType.Friendly) with {
+            MagicPathId = PathId, Arrow = NoArrow with { Overlap = overlap },
+        });
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(friend.ObjectId));
+        Assert.That(cast.Direction.X, Is.EqualTo(0).Within(1e-3));
+        Assert.That(cast.Direction.Y, Is.GreaterThan(0.99f));
+        Assert.That(cast.Targets.Keys, Is.EqualTo(new[] { friend.ObjectId }));
+        Assert.That(Health, Is.EqualTo(10000));
+    }
+
+    // The heal of the Shadow Altar's juniors (KR skill 50100080 level 2: a friendly cylinder of 5000 and height 100
+    // raised 350, target count 1, magic path 5427), at the spots of a KMS2 run: the caster at (900, -2250), a
+    // second junior at (1500, -1350), the boss at (2320, -2265). The KMS2 record names the boss (uid
+    // caster << 32 | 5) and its hit lands on the boss. The nearer junior (capsule height 160) stands below the raised
+    // range; the boss (capsule height 450) reaches it.
+    [Test]
+    public void TheJuniorsHealAimsAtTheBossAsKms2Does() {
+        Paths(Path(2200, 1200) with {
+            FireOffset = new Vector3(0, -6, 60), Direction = new Vector3(0, 1, -0.1f),
+            ControlValue0 = new Vector3(0, 0.8f, 750), ControlValue1 = new Vector3(0, 0.8f, 750),
+        });
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        NpcMetadata Sized(float radius, float height) =>
+            metadata! with { Property = metadata.Property with { Capsule = new NpcMetadataCapsule(radius, height) } };
+        FieldNpc junior = Field.SpawnNpc(Sized(50, 160), new Vector3(600, 900, 0), Vector3.Zero)!;
+        FieldNpc boss = Field.SpawnNpc(Sized(170, 450), new Vector3(1420, -15, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(-400, 300, 0);
+        SkillMetadataAttack attack = Attack(targetCount: 1, distance: 5000, apply: ApplyTargetType.Friendly);
+        SkillRecord cast = Cast(attack with {
+            MagicPathId = PathId,
+            Range = attack.Range with { Height = 100, RangeOffset = new Vector3(0, 0, 350) },
+        });
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(boss.ObjectId));
+        Vector3 toBoss = Vector3.Normalize(boss.Position - mob.Position);
+        Assert.That(Vector3.Dot(cast.Direction, toBoss), Is.GreaterThan(0.9999f));
+        Assert.That(cast.Targets.Keys, Is.EqualTo(new[] { boss.ObjectId }));
+        Assert.That(cast.Targets.ContainsKey(junior.ObjectId), Is.False);
+        Assert.That(Health, Is.EqualTo(10000));
+    }
+
     // A no-target region's landing takes the aim of its path's own index, as the target packet gives each path its
     // target (NpcProjectileRules.PathTargets): the npc's given target fills a lone flying path's aim at once (no search),
     // and lands the region on its cell; behind a path that does not fly, the one aim is that path's, and the flying

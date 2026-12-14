@@ -25,6 +25,22 @@ public class SkillState {
 
         SkillMetadataAttack attack = cast.Attack;
 
+        // The actors the attack's range takes, found once: the hit (below) and, for an attack on friends, the aim.
+        Tools.Collision.Prism attackPrism = attack.GetPrism(actor.Position, actor.Rotation.Z);
+        var resolvedTargets = new List<IActor>();
+        int queryLimit = attack.TargetCount > 0 ? attack.TargetCount : 1;
+        // The client never searches for an npc's cast, so its order is the one the client gives a cast it searches for.
+        TargetSort sort = attack.GetTargetSort(actor.Position, actor.Rotation.Z);
+        foreach (IActor target in actor.Field.GetTargets(actor, [attackPrism], attack.Range, queryLimit, sort: sort)) {
+            resolvedTargets.Add(target);
+        }
+        // An attack on friends is aimed at the friends its range takes, not at the npc's battle target (CastTargets
+        // gives the hostile one), and its records name them (NpcFriendlyAim).
+        bool onFriends = NpcFriendlyAim.OnFriends(attack.Range.ApplyTarget);
+        if (onFriends) {
+            attackTargets = resolvedTargets;
+        }
+
         // Region skills that need no hit target (NpcSplashRules). A shot that carries one is aimed first, so the
         // target packet below gives its direction.
         SkillEffectMetadata[] noTarget = attack.Skills.Where(NpcSplashRules.NoTarget).ToArray();
@@ -58,7 +74,7 @@ public class SkillState {
                     IActor? pathTarget = targetIndex >= 0 ? attackTargets[targetIndex] : null;
                     int targetId = 0;
 
-                    if (attack.Arrow.Overlap && pathTarget != null) {
+                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.Overlap, onFriends) && pathTarget != null) {
                         targetId = pathTarget.ObjectId;
                     }
 
@@ -93,17 +109,8 @@ public class SkillState {
             }
         }
 
-        // Apply damage to targets server-side for NPC attacks
-        // Always use the attack range prism to resolve targets so spatial checks are respected
-        Tools.Collision.Prism attackPrism = attack.GetPrism(actor.Position, actor.Rotation.Z);
-        var resolvedTargets = new List<IActor>();
-        int queryLimit = attack.TargetCount > 0 ? attack.TargetCount : 1;
-        // The client never searches for an npc's cast, so its order is the one the client gives a cast it searches for.
-        TargetSort sort = attack.GetTargetSort(actor.Position, actor.Rotation.Z);
-        foreach (IActor target in actor.Field.GetTargets(actor, [attackPrism], attack.Range, queryLimit, sort: sort)) {
-            resolvedTargets.Add(target);
-        }
-
+        // Apply damage to targets server-side for NPC attacks: the attack range prism's targets (above), so spatial
+        // checks are respected.
         if (AttackWatch is { } watch) {
             if (watch.Expired(Environment.TickCount64)) {
                 AttackWatch = null;
