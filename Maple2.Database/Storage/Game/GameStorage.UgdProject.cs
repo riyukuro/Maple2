@@ -42,7 +42,7 @@ public partial class GameStorage {
                 return null;
             }
 
-            DateTime now = DateTime.Now;
+            DateTime now = DateTime.UtcNow;
             Model.UgdProject? model;
             if (id == 0) {
                 if (Context.UgdProject.Count(project => project.AccountId == accountId) >= UgdProjectRules.MaxProjects) {
@@ -84,7 +84,7 @@ public partial class GameStorage {
             Model.UgdProject? model = FindUgdProject(accountId, id);
             if (model == null) return UgdProjectRules.Error.NotFound;
             model.Name = trimmed;
-            model.LastModified = DateTime.Now;
+            model.LastModified = DateTime.UtcNow;
             return Context.TrySaveChanges() ? UgdProjectRules.Error.None : UgdProjectRules.Error.Failed;
         }
 

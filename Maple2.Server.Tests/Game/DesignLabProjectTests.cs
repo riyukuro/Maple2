@@ -38,8 +38,7 @@ public class DesignLabProjectTests {
         byte[] blob = UgdProjectRules.Encode([new UgdCube(Cube, 1, 1, 1, 0)]);
         byte[] otherFormat = blob.ToArray();
         otherFormat[0] = 2;
-        byte[] overCap = UgdProjectRules.Encode([]);
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(overCap.AsSpan(1), UgdProjectRules.MaxCubes + 1);
+        byte[] overCap = UgdProjectRules.Encode(Row(UgdProjectRules.MaxCubes + 1));
 
         Assert.Multiple(() => {
             Assert.That(UgdProjectRules.Decode(otherFormat), Is.Null);
@@ -98,7 +97,18 @@ public class DesignLabProjectTests {
             Assert.That(loaded.ScriptBytes, Is.EqualTo(System.Text.Encoding.UTF8.GetByteCount(script)));
             Assert.That(loaded.Version, Is.EqualTo(1));
             Assert.That(loaded.AccountId, Is.EqualTo(test.AccountId));
+            Assert.That(DateTime.SpecifyKind(loaded.LastModified, DateTimeKind.Utc), Is.EqualTo(DateTime.UtcNow).Within(TimeSpan.FromMinutes(1)), "kept as UTC");
         });
+    }
+
+    // The list's modified time is the UTC unix time of the kept time, which the database gives back with no kind.
+    [Test]
+    public void ProjectList_ModifiedTime_IsUtc() {
+        var project = new UgdProject { Id = 1, Name = "hall", LastModified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Unspecified) };
+
+        byte[] packet = Maple2.Server.Game.Packets.UgdPacket.ProjectList(Maple2.Server.Game.Manager.Field.DesignLab.DesignLabProjects.Code.Ok, [project], 0, false).ToArray();
+
+        Assert.That(Convert.ToHexString(packet), Does.Contain(Convert.ToHexString(BitConverter.GetBytes(1767225600L))));
     }
 
     // A save to the project's id replaces its cubes and script and counts a version; a blank name keeps the name.

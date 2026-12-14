@@ -31,6 +31,8 @@ public static class DesignLabProjects {
         NoProject = 8,
         // Start's script was refused or stopped with an error (too soon, a Lua error): the notice says which.
         ScriptError = 9,
+        // A load sooner than the room's request gap after the last load, Start or Play (the room's "too fast" line).
+        TooSoon = 10,
     }
 
     public static string Message(Code code) => code switch {
@@ -38,6 +40,7 @@ public static class DesignLabProjects {
         Code.NotYourLab => "Projects are used in your own design lab.",
         Code.NoProject => "Load or save a project first.",
         Code.ScriptError => "The project's script did not start.",
+        Code.TooSoon => "Wait a moment and send it again.",
         _ => UgdProjectRules.Message((UgdProjectRules.Error) code),
     };
 
@@ -66,7 +69,10 @@ public static class DesignLabProjects {
         saved = null;
         DesignLabRoom? room = Room(session, banned);
         if (room == null) return Refuse(session, Code.NotYourLab);
-        if (!string.IsNullOrWhiteSpace(name) && banned(name)) return Refuse(session, Code.Name);
+        // The name's own rules first (UgdProjectRules.Name), so no ban-word scan reads an over-long name.
+        if (!string.IsNullOrWhiteSpace(name) && (UgdProjectRules.Name(name) is not { } saveName || banned(saveName))) {
+            return Refuse(session, Code.Name);
+        }
 
         using GameStorage.Request db = session.GameStorage.Context();
         saved = db.SaveUgdProject(session.AccountId, id, name, script ?? room.Script, room.Cubes.HandCubes(), out UgdProjectRules.Error error);
@@ -80,11 +86,14 @@ public static class DesignLabProjects {
         project = null;
         DesignLabRoom? room = Room(session, banned);
         if (room == null) return Refuse(session, Code.NotYourLab);
-        using (GameStorage.Request db = session.GameStorage.Context()) {
-            project = db.GetUgdProject(session.AccountId, id);
+        // The room paces it before the read; it already told the owner when too soon.
+        if (!room.TryLoad(() => {
+                using GameStorage.Request db = session.GameStorage.Context();
+                return db.GetUgdProject(session.AccountId, id);
+            }, out project, out int put)) {
+            return Code.TooSoon;
         }
         if (project == null) return Refuse(session, Code.NotFound);
-        int put = room.Load(project);
         Notice(session, $"Project {project.Id} ({project.Name}) loaded: {put} cubes. Start runs it.");
         return Code.Ok;
     }
@@ -107,7 +116,7 @@ public static class DesignLabProjects {
 
     public static Code Rename(GameSession session, Func<string, bool> banned, long id, string? name) {
         if (Room(session, banned) == null) return Refuse(session, Code.NotYourLab);
-        if (string.IsNullOrWhiteSpace(name) || banned(name)) return Refuse(session, Code.Name);
+        if (UgdProjectRules.Name(name) is not { } newName || banned(newName)) return Refuse(session, Code.Name);
         using GameStorage.Request db = session.GameStorage.Context();
         UgdProjectRules.Error error = db.RenameUgdProject(session.AccountId, id, name);
         if (error != UgdProjectRules.Error.None) return Refuse(session, (Code) error);

@@ -182,6 +182,25 @@ public sealed class DesignLabRoom : IDisposable {
         return put;
     }
 
+    // A load request: paced as a Play (the project's read and its cubes' reset count), so it is refused before fetch
+    // reads the project. false: too soon (the owner was told). project null: not found, the room unchanged.
+    public bool TryLoad(Func<UgdProject?> fetch, out UgdProject? project, out int put) {
+        project = null;
+        put = 0;
+        long now = clock();
+        if (TooSoon(now, out _)) {
+            return false;
+        }
+        long start = Stopwatch.GetTimestamp();
+        project = fetch();
+        if (project != null) {
+            put = Load(project);
+        }
+        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
+        return true;
+    }
+
     // The project was saved from the room (its hand cubes and Script): the room holds it. null: the held project was
     // deleted; the room keeps its cubes and Script.
     public void Saved(UgdProject? project) {
@@ -203,11 +222,11 @@ public sealed class DesignLabRoom : IDisposable {
         if (TooSoon(now, out LabResult tooFast)) {
             return tooFast;
         }
+        long start = Stopwatch.GetTimestamp();
         StopScript();
         Cubes.Reset(Project.Cubes, field.DesignLabActorId, out _);
         Script = Project.Script;
         RebuildNavmesh?.Invoke(Cubes);
-        long start = Stopwatch.GetTimestamp();
         LabResult result = string.IsNullOrWhiteSpace(Script) ? new LabResult(LabStatus.Ok) : Play(Script);
         long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
@@ -219,12 +238,31 @@ public sealed class DesignLabRoom : IDisposable {
         StopScript();
     }
 
+    // 1: the owner left; the next Update stops the script (a leave off the field thread).
+    private int stopPending;
+
+    // A player leaves the field. The owner (a leave, a disconnect): a running script stops as on Stop, the project's
+    // and the owner's cubes stay. Off the field thread (the script is the field thread's), the next Update stops it.
+    public void Leave(FieldPlayer player) {
+        if (player.Session.CharacterId != ownerId) {
+            return;
+        }
+        if (field.OnFieldThread) {
+            StopScript();
+        } else {
+            Interlocked.Exchange(ref stopPending, 1);
+        }
+    }
+
     private void StopScript() {
+        Interlocked.Exchange(ref stopPending, 0);
         script.Close();
         ResetRoom();
     }
 
     public LabResult Play(string source) {
+        // A leave before this play no longer stops it.
+        Interlocked.Exchange(ref stopPending, 0);
         Script = source;
         ResetRoom();
         playStart = clock();
@@ -244,6 +282,10 @@ public sealed class DesignLabRoom : IDisposable {
     // One room tick: portals that close, then the due timers, the boxes' enter/leave and the queued deaths go to the
     // script's handlers, which share one tick budget.
     public void Update() {
+        if (Interlocked.Exchange(ref stopPending, 0) != 0) {
+            StopScript();
+            return;
+        }
         long now = clock();
         ClosePortals(now);
         PruneNpcs();

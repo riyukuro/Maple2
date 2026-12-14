@@ -2120,6 +2120,8 @@ public partial class FieldManager {
             HideAndSeek?.Leave(fieldPlayer);
             ArcadeLeave(fieldPlayer);
             Arena?.Left(this);
+            // The design lab's owner leaving ends its running script.
+            DesignLab?.Leave(fieldPlayer);
             // Last, and guarded: a failed send to the world must not cut the leave short.
             try {
                 fieldPlayer.FlushHealth();

@@ -22,7 +22,8 @@ public static class UgdPacket {
             pWriter.WriteInt(project.CubeCount);
             pWriter.WriteInt(project.ScriptBytes);
             pWriter.WriteInt(project.Version);
-            pWriter.WriteLong(new DateTimeOffset(project.LastModified).ToUnixTimeSeconds());
+            // Kept as UTC; the database gives it back with no kind.
+            pWriter.WriteLong(new DateTimeOffset(DateTime.SpecifyKind(project.LastModified, DateTimeKind.Utc)).ToUnixTimeSeconds());
         }
         pWriter.WriteLong(heldId);
         pWriter.WriteBool(running);

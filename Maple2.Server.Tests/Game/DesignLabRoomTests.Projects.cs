@@ -13,6 +13,7 @@ using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using NUnit.Framework;
 
@@ -237,20 +238,114 @@ public partial class DesignLabRoomTests {
         });
     }
 
-    // A banned word in a name is refused before the save; so is a name past 30 characters.
+    // A banned word in a name is refused before the save; so is a name past 30 characters. The name's own rules come
+    // first: only a name they pass is scanned for banned words (trimmed), on a save and on a rename.
     [Test]
     public void Save_Name_Refusals() {
         Lab();
-        Func<string, bool> banned = text => text.Contains("darn");
+        var scanned = new List<string>();
+        Func<string, bool> banned = text => {
+            scanned.Add(text);
+            return text.Contains("darn");
+        };
 
-        DesignLabProjects.Code bannedName = DesignLabProjects.Save(test.Session, banned, 0, "darn hall", "", out _);
+        DesignLabProjects.Code bannedName = DesignLabProjects.Save(test.Session, banned, 0, " darn hall ", "", out _);
         DesignLabProjects.Code longName = DesignLabProjects.Save(test.Session, banned, 0, new string('n', 31), "", out _);
+        DesignLabProjects.Code controlName = DesignLabProjects.Save(test.Session, banned, 0, "ha\nll", "", out _);
         DesignLabProjects.Code noName = DesignLabProjects.Save(test.Session, banned, 0, "", "", out _);
+        UgdProject saved = SaveNew();
+        DesignLabProjects.Code longRename = DesignLabProjects.Rename(test.Session, banned, saved.Id, new string('n', 31));
+        DesignLabProjects.Code bannedRename = DesignLabProjects.Rename(test.Session, banned, saved.Id, "darn");
 
         using GameStorage.Request db = test.Session.GameStorage.Context();
         Assert.Multiple(() => {
-            Assert.That(new[] { bannedName, longName, noName }, Is.All.EqualTo(DesignLabProjects.Code.Name));
-            Assert.That(db.ListUgdProjects(test.Session.AccountId), Is.Empty);
+            Assert.That(new[] { bannedName, longName, controlName, noName, longRename, bannedRename }, Is.All.EqualTo(DesignLabProjects.Code.Name));
+            Assert.That(scanned, Is.EqualTo(new[] { "darn hall", "darn" }), "only names the rules pass are scanned");
+            Assert.That(db.ListUgdProjects(test.Session.AccountId).Select(project => project.Name), Is.EqualTo(new[] { "hall" }));
+        });
+    }
+
+    // The owner leaving (off the field thread here, as a disconnect) stops a running script at the room's next update:
+    // its npc and cube go, the project's cubes stay. Another player leaving changes nothing.
+    [Test]
+    public void OwnerLeaving_StopsTheScript_KeepsTheProjectsCubes() {
+        Lab();
+        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        SaveNew();
+        Assert.That(DesignLabProjects.Start(test.Session, NoBans), Is.EqualTo(DesignLabProjects.Code.Ok));
+        room.Leave(SecondPlayer().Session.Player);
+        Tick(1);
+        bool runsAfterOther = room.IsRunning;
+
+        // What the leave reads that the fixture's field does not set.
+        typeof(FieldManager).GetField("<GameStorage>k__BackingField", Any)!.SetValue(Field, test.Storage);
+        typeof(FieldManager).GetField("fieldReactors", Any)!.SetValue(Field, new System.Collections.Concurrent.ConcurrentDictionary<int, FieldReactor>());
+        typeof(FieldManager).GetField("<Rps>k__BackingField", Any)!.SetValue(Field, new RpsMatchTable());
+        typeof(FieldManager).GetField("<CoupleDance>k__BackingField", Any)!.SetValue(Field, new CoupleDanceMatchTable());
+        test.Session.Ride = new Maple2.Server.Game.Manager.RideManager(test.Session);
+        Assert.That(Field.RemovePlayer(test.Session.Player.ObjectId, out _), Is.True);
+        Tick(1);
+
+        Assert.Multiple(() => {
+            Assert.That(runsAfterOther, Is.True, "another player's leave");
+            Assert.That(room.IsRunning, Is.False);
+            Assert.That(room.NpcCount, Is.Zero);
+            Assert.That(cubes.Count, Is.EqualTo(1));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
+        });
+    }
+
+    // A leave noted before a new Start or Play does not stop that run.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void OwnerLeaving_BeforeARun_DoesNotStopIt(bool start) {
+        Lab();
+        SaveNew();
+        room.Leave(test.Session.Player);
+        if (start) {
+            Assert.That(DesignLabProjects.Start(test.Session, NoBans), Is.EqualTo(DesignLabProjects.Code.Ok));
+        } else {
+            Play(ProjectScript);
+        }
+        Tick(1);
+
+        Assert.That(room.IsRunning, Is.True);
+    }
+
+    // A load is paced as a Play before the project is read: a second load inside the gap is refused (too fast, no cube
+    // packets, the room as it was); after the gap it loads.
+    [Test]
+    public void Load_IsPaced() {
+        Lab();
+        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        UgdProject saved = SaveNew();
+        Assert.That(DesignLabProjects.Load(test.Session, NoBans, saved.Id, out _), Is.EqualTo(DesignLabProjects.Code.Ok));
+        cubes.Place(Cube, 2, 2, 2, 0, 0, out _);
+        test.TakeSent();
+        cubePackets.Clear();
+
+        DesignLabProjects.Code tooSoon = DesignLabProjects.Load(test.Session, NoBans, saved.Id, out UgdProject? none);
+        int cubePacketsTooSoon = cubePackets.Count;
+        int countTooSoon = cubes.Count;
+        string notices = Notices();
+        int fetches = 0;
+        bool roomTooSoon = room.TryLoad(() => {
+            fetches++;
+            return saved;
+        }, out _, out _);
+        Tick(DesignLabRoom.PlayGapMs);
+        DesignLabProjects.Code later = DesignLabProjects.Load(test.Session, NoBans, saved.Id, out _);
+
+        Assert.Multiple(() => {
+            Assert.That(roomTooSoon, Is.False);
+            Assert.That(fetches, Is.Zero, "the project is not read when too soon");
+            Assert.That(tooSoon, Is.EqualTo(DesignLabProjects.Code.TooSoon));
+            Assert.That(none, Is.Null);
+            Assert.That(cubePacketsTooSoon, Is.Zero);
+            Assert.That(countTooSoon, Is.EqualTo(2));
+            Assert.That(notices, Does.Contain("too fast"));
+            Assert.That(later, Is.EqualTo(DesignLabProjects.Code.Ok));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
         });
     }
 
@@ -285,6 +380,7 @@ public partial class DesignLabRoomTests {
         List<string> list = Replies();
         Request(UgdSub.Load, writer => writer.WriteLong(saved.Id));
         List<string> load = Replies();
+        Tick(DesignLabRoom.PlayGapMs);
         Request(UgdSub.Start);
         List<string> start = Replies();
         Request(UgdSub.Stop);
@@ -296,6 +392,7 @@ public partial class DesignLabRoomTests {
         List<string> rename = Replies();
         Request(UgdSub.Delete, writer => writer.WriteLong(saved.Id));
         List<string> delete = Replies();
+        Tick(DesignLabRoom.PlayGapMs);
         Request(UgdSub.Load, writer => writer.WriteLong(saved.Id));
         List<string> loadDeleted = Replies();
 
