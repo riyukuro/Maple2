@@ -42,6 +42,9 @@ public static class UgdPublishRules {
         Mine = 3,
     }
 
+    // A request's sort byte: an unknown one is Newest.
+    public static Sort SortOf(byte sort) => System.Enum.IsDefined((Sort) sort) ? (Sort) sort : Sort.Newest;
+
     public enum Reason : byte {
         Offensive = 1,
         Copied = 2,
@@ -62,7 +65,7 @@ public static class UgdPublishRules {
         NotCleared,
         AlreadyRated,
         Score,
-        // The author's own entry (report).
+        // The author's own entry (rate or report).
         OwnEntry,
         AlreadyReported,
         Reason,

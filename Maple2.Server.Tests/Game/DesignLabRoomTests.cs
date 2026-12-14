@@ -21,6 +21,7 @@ using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Tests.Lab;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -55,7 +56,7 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     }
 
     // A lab room the test player owns with the room set on the field; spawnable: the caster, Slime and Boss.
-    private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null, LabBudget? budget = null) {
+    private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null, LabBudget? budget = null, TimeProvider? scriptClock = null) {
         StartCaster(Rig);
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(Rig,
             Pooled(CasterId), Pooled(Slime), WithBasic(Pooled(Boss), basic => basic with { Class = 3 }),
@@ -76,7 +77,7 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         typeof(FieldManager).GetField("<DesignLabCubes>k__BackingField", Any)!.SetValue(Field, cubes);
         now = Field.FieldTick;
         room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, null,
-            budget, new LabCooldowns(LabBudget.Default));
+            budget, new LabCooldowns(LabBudget.Default), scriptClock);
         typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, room);
         test.Session.Player.Position = new Vector3(0, 0, 150);
         test.TakeSent();
@@ -1128,10 +1129,11 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     }
 
     // The reviewer's loop: fill and uncube_all a full box as often as a run lets them: the first fill takes 8000 units
-    // and nothing after it fits, so 4000 cubes are placed in all.
+    // and nothing after it fits, so 4000 cubes are placed in all. The script's budget clock is a fake one that does
+    // not move, so the run stops on its room work and never on the machine's speed (a wall budget of 1 us holds).
     [Test]
     public void RoomWork_HoldsAFillLoop() {
-        Lab();
+        Lab(budget: LabBudget.Default with { PlayWallMs = 0.001 }, scriptClock: new FakeTicks());
         Play($"placed = 0 for i = 1, 1000 do local ok, n = pcall(fill, {FullBox}) if ok then placed = placed + n end pcall(uncube_all) end");
         True("placed == 4000");
     }

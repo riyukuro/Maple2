@@ -134,14 +134,15 @@ public sealed class DesignLabRoom : IDisposable {
     }
 
     public DesignLabRoom(FieldManager field, long ownerId, Func<string, bool> banned, Func<long>? clock = null,
-                         DesignLabCubes? cubes = null, LabBudget? budget = null, LabCooldowns? cooldowns = null) {
+                         DesignLabCubes? cubes = null, LabBudget? budget = null, LabCooldowns? cooldowns = null,
+                         TimeProvider? scriptClock = null) {
         this.field = field;
         this.ownerId = ownerId;
         this.banned = banned;
         this.clock = clock ?? (() => Environment.TickCount64);
         Cubes = cubes ?? field.DesignLabCubes ?? throw new InvalidOperationException("a design lab room needs its cube layer");
         script = new LabScript(BuildApi(), budget ?? LabBudget.Default, cooldowns ?? SharedCooldowns, ownerId,
-            Random.Shared.NextInt64(), SendOwner);
+            Random.Shared.NextInt64(), SendOwner, scriptClock);
         RebuildNavmesh = layer => field.RebuildNavigation();
     }
 

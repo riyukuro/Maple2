@@ -274,7 +274,7 @@ public class DesignLabCommand : GameCommand {
             }
             int page = 0;
             if (words.Length > at && int.TryParse(words[at], out int number)) {
-                page = Math.Max(0, number - 1);
+                page = number <= 1 ? 0 : number - 1;
                 at++;
             }
             string search = string.Join(' ', words.Skip(at));

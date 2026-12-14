@@ -60,7 +60,7 @@ public class DesignLabPublishTests {
 
     private static UgdPublishRules.Error Rate(TestGameSession who, long id, byte score, out UgdPublished? rated) {
         using GameStorage.Request db = who.Storage.Context();
-        return db.RateUgdPublished(id, who.CharacterId, score, T0, out rated);
+        return db.RateUgdPublished(id, who.AccountId, who.CharacterId, score, T0, out rated);
     }
 
     private static UgdPublishRules.Error Report(TestGameSession who, long id, out bool hidden, byte reason = (byte) UgdPublishRules.Reason.Offensive) {
@@ -328,7 +328,7 @@ public class DesignLabPublishTests {
             Assert.That(afterSecond!.RatingCount, Is.EqualTo(2));
             Assert.That(afterSecond.Average100, Is.EqualTo(250));
             Assert.That(Clear(author, entry, T0), Is.False, "the author's own account");
-            Assert.That(Rate(author, entry.Id, 5, out _), Is.EqualTo(UgdPublishRules.Error.NotCleared));
+            Assert.That(Rate(author, entry.Id, 5, out _), Is.EqualTo(UgdPublishRules.Error.OwnEntry));
             Assert.That(Browse(player).Entries.Single().MyScore, Is.EqualTo(4));
             Assert.That(Browse(player).Entries.Single().Clears, Is.EqualTo(2));
         });
@@ -360,6 +360,8 @@ public class DesignLabPublishTests {
 
         Assert.Multiple(() => {
             Assert.That(hiddenAfter, Is.EqualTo(Enumerable.Repeat(false, UgdPublishRules.HideReports - 1).Append(true)));
+            Assert.That(Report(Other(), entry.Id, out bool hiddenAgain), Is.EqualTo(UgdPublishRules.Error.None));
+            Assert.That(hiddenAgain, Is.False, "a report on an entry hidden already does not hide it");
             Assert.That(Report(players[0], entry.Id, out _), Is.EqualTo(UgdPublishRules.Error.AlreadyReported));
             Assert.That(Report(author, entry.Id, out _), Is.EqualTo(UgdPublishRules.Error.OwnEntry));
             Assert.That(Report(Other(), entry.Id, out _, 0), Is.EqualTo(UgdPublishRules.Error.Reason));
@@ -389,6 +391,7 @@ public class DesignLabPublishTests {
         Report(reporter, entry.Id, out _);
 
         UgdPublishRules.Error hide = Hide(entry.Id, true);
+        Report(Other(), entry.Id, out bool reportedWhileHidden);
         int listedHidden = Browse(reporter).Total;
         UgdPublishRules.Error withdraw;
         using (GameStorage.Request db = author.Storage.Context()) {
@@ -404,6 +407,7 @@ public class DesignLabPublishTests {
 
         Assert.Multiple(() => {
             Assert.That(hide, Is.EqualTo(UgdPublishRules.Error.None));
+            Assert.That(reportedWhileHidden, Is.False, "a report on a GM-hidden entry does not hide it");
             Assert.That(listedHidden, Is.Zero);
             Assert.That(withdraw, Is.EqualTo(UgdPublishRules.Error.Hidden));
             Assert.That(republished.Hidden, Is.True, "a republish keeps it hidden");

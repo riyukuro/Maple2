@@ -192,7 +192,7 @@ public static class DesignLabProjects {
     public static Code Browse(GameSession session, byte sort, int page, string? search, out UgdBrowsePage? found) {
         found = null;
         if (UgdPublishRules.Search(search) is not { } text) return Refuse(session, Code.Search);
-        UgdPublishRules.Sort order = System.Enum.IsDefined((UgdPublishRules.Sort) sort) ? (UgdPublishRules.Sort) sort : UgdPublishRules.Sort.Newest;
+        UgdPublishRules.Sort order = UgdPublishRules.SortOf(sort);
         using GameStorage.Request db = session.GameStorage.Context();
         found = db.BrowseUgdPublished(session.AccountId, session.CharacterId, order, page, text);
         return Code.Ok;
@@ -222,10 +222,11 @@ public static class DesignLabProjects {
         return Code.Ok;
     }
 
-    // A score of 1-5 for the current version of entry id, once, after the character cleared it. Anywhere.
+    // A score of 1-5 for the current version of entry id, once, after the character cleared it; never by the author's
+    // account. Anywhere.
     public static Code Rate(GameSession session, long id, byte score, out UgdPublished? rated) {
         using GameStorage.Request db = session.GameStorage.Context();
-        UgdPublishRules.Error error = db.RateUgdPublished(id, session.CharacterId, score, WallNow(session), out rated);
+        UgdPublishRules.Error error = db.RateUgdPublished(id, session.AccountId, session.CharacterId, score, WallNow(session), out rated);
         if (error != UgdPublishRules.Error.None) return Refuse(session, From(error));
         Notice(session, $"You rated published project {id} {score}. It has {UgdPublishRules.Counted(rated!.RatingCount, "rating")}, average {rated.Average100 / 100.0:0.00}.");
         return Code.Ok;

@@ -105,7 +105,7 @@ public class UgdHandler : FieldPacketHandler {
                 int page = packet.ReadInt();
                 if (!TryReadUnicode(packet, out string search)) return;
                 DesignLabProjects.Code code = DesignLabProjects.Browse(session, sort, page, search, out UgdBrowsePage? found);
-                session.Send(UgdPacket.Browse(code, sort, found));
+                session.Send(UgdPacket.Browse(code, (byte) UgdPublishRules.SortOf(sort), found));
                 return;
             }
             case UgdSub.PlayPublished: {

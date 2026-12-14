@@ -318,6 +318,12 @@ public partial class DesignLabRoomTests {
             writer.WriteUnicodeString("slime");
         });
         List<string> browse = Replies();
+        Request(UgdSub.Browse, writer => {
+            writer.WriteByte(99);
+            writer.WriteInt(0);
+            writer.WriteUnicodeString("");
+        });
+        List<string> browseUnknown = Replies();
         Tick(DesignLabRoom.PlayGapMs);
         Request(UgdSub.PlayPublished, writer => writer.WriteLong(other.Id));
         List<string> play = Replies();
@@ -332,6 +338,11 @@ public partial class DesignLabRoomTests {
         });
         List<string> report = Replies();
         UgdPublished mine = Entry(other.Id + 1)!;
+        Request(UgdSub.Rate, writer => {
+            writer.WriteLong(mine.Id);
+            writer.WriteByte(5);
+        });
+        List<string> rateOwn = Replies();
         Request(UgdSub.Withdraw, writer => writer.WriteLong(mine.Id));
         List<string> withdraw = Replies();
         Request(UgdSub.Hide, writer => {
@@ -351,7 +362,9 @@ public partial class DesignLabRoomTests {
             Assert.That(browse[0], Does.StartWith("1D01" + "2800" + "00" + "00" + "00000000" + "01000000" + "01000000" + id + "01000000"
                 + "0A00" + Convert.ToHexString(Encoding.Unicode.GetBytes("Slime Hall"))));
             Assert.That(play, Is.EqualTo(new[] { "1D01" + "2900" + "00" + id + "01000000" }));
+            Assert.That(browseUnknown.Single(), Does.StartWith("1D01" + "2800" + "00" + "00"), "an unknown sort is answered as newest");
             Assert.That(rate, Is.EqualTo(new[] { "1D01" + "2A00" + "0D" }), "not cleared");
+            Assert.That(rateOwn, Is.EqualTo(new[] { "1D01" + "2A00" + "10" }), "the author's own entry");
             Assert.That(report, Is.EqualTo(new[] { "1D01" + "2B00" + "00" + id }));
             Assert.That(withdraw, Is.EqualTo(new[] { "1D01" + "2C00" + "00" + Convert.ToHexString(BitConverter.GetBytes(mine.Id)) }));
             Assert.That(hide, Is.EqualTo(new[] { "1D01" + "2D00" + "14" }), "not a GM");
@@ -389,6 +402,33 @@ public partial class DesignLabRoomTests {
         Request(UgdSub.Hide, writer => writer.WriteLong(1));
 
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // A browse page number below 1 is the first page, also the lowest int.
+    [Test]
+    public void Commands_Browse_LowPageIsTheFirst() {
+        Lab();
+        var builder = new ContainerBuilder();
+        builder.RegisterType<DesignLabCommand>().As<GameCommand>().InstancePerDependency();
+        var router = new CommandRouter(test.Session, builder.Build());
+        router.RegisterCommands();
+        for (int i = 0; i <= UgdPublishRules.PageSize; i++) {
+            PublishedByAnother(out _);
+        }
+        test.TakeSent();
+
+        router.Invoke("designlab browse 0");
+        string zero = Notices();
+        router.Invoke($"designlab browse {int.MinValue}");
+        string lowest = Notices();
+        router.Invoke("designlab browse 2");
+        string second = Notices();
+
+        Assert.Multiple(() => {
+            Assert.That(zero, Does.Contain("Published projects, page 1 of 2"));
+            Assert.That(lowest, Does.Contain("Published projects, page 1 of 2"));
+            Assert.That(second, Does.Contain("Published projects, page 2 of 2"));
+        });
     }
 
     // The /designlab published commands: publish, browse, play, rate, report, unpublish, hide, unhide.

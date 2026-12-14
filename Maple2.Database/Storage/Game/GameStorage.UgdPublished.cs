@@ -203,13 +203,15 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
-        // characterId's score for the current version of entry id: once, and only after its clear of that version.
-        // The entry's count and sum are counted again from the rows, so a lost update between channels heals.
-        public UgdPublishRules.Error RateUgdPublished(long id, long characterId, byte score, DateTime now, out UgdPublished? rated) {
+        // characterId's score for the current version of entry id: once, only after its clear of that version, and
+        // never by the author's account (accountId). The entry's count and sum are counted again from the rows, so a
+        // lost update between channels heals.
+        public UgdPublishRules.Error RateUgdPublished(long id, long accountId, long characterId, byte score, DateTime now, out UgdPublished? rated) {
             rated = null;
             if (!UgdPublishRules.ValidScore(score)) return UgdPublishRules.Error.Score;
             Model.UgdPublished? model = Context.UgdPublished.AsTracking().FirstOrDefault(entry => entry.Id == id && !entry.Withdrawn);
             if (model == null) return UgdPublishRules.Error.NotFound;
+            if (model.AccountId == accountId) return UgdPublishRules.Error.OwnEntry;
             Model.UgdRating? rating = Context.UgdRating.AsTracking()
                 .FirstOrDefault(row => row.PublishedId == id && row.Version == model.Version && row.CharacterId == characterId);
             if (rating == null) return UgdPublishRules.Error.NotCleared;
@@ -228,8 +230,8 @@ public partial class GameStorage {
             return UgdPublishRules.Error.None;
         }
 
-        // accountId's report of entry id (once an account, never its own). hidden: the entry is hidden now (this
-        // report brought the unreviewed reports to UgdPublishRules.HideReports, or it already was).
+        // accountId's report of entry id (once an account, never its own). hidden: this report hid the entry (it
+        // brought the unreviewed reports to UgdPublishRules.HideReports); false when it was hidden already.
         public UgdPublishRules.Error ReportUgdPublished(long id, long accountId, long characterId, byte reason, DateTime now, out bool hidden) {
             hidden = false;
             if (!UgdPublishRules.ValidReason(reason)) return UgdPublishRules.Error.Reason;
@@ -239,6 +241,7 @@ public partial class GameStorage {
             if (Context.UgdReport.Any(report => report.PublishedId == id && report.AccountId == accountId)) {
                 return UgdPublishRules.Error.AlreadyReported;
             }
+            bool wasHidden = model.Hidden;
             Context.UgdReport.Add(new Model.UgdReport {
                 PublishedId = id,
                 AccountId = accountId,
@@ -251,7 +254,7 @@ public partial class GameStorage {
                 model.Hidden = true;
             }
             if (!Context.TrySaveChanges()) return UgdPublishRules.Error.Failed;
-            hidden = model.Hidden;
+            hidden = !wasHidden && model.Hidden;
             return UgdPublishRules.Error.None;
         }
 
