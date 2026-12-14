@@ -120,6 +120,9 @@ public class ItemUseHandler : FieldPacketHandler {
         if (PlayerControlRules.Stunned(session.Player, "RequestItemUse", item.Id)) {
             return;
         }
+        if (DesignLabRules.IsBox(item.Metadata.Function?.Type) && DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
 
         switch (item.Metadata.Function?.Type) {
             case ItemFunction.OpenUGCEvent:

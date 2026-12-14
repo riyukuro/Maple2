@@ -83,9 +83,10 @@ public static class DesignLabRules {
     // may give.)
     public static bool NoRewards(InstanceType type) => type == InstanceType.GameMaker;
 
-    // Nothing enters or leaves a room without rewards: no shop is bought from or sold to there and no mail is sent or
-    // collected from there (trades and drops have their own answers: TradeHandler, ItemInventoryHandler). The request is
-    // answered with the client's "cannot use here" notice; true when it is refused.
+    // Nothing enters or leaves a room without rewards: no shop is bought from or sold to there, no mail is sent or
+    // collected from there, nothing is listed, bought or collected on the black market or the meret market, and no
+    // item box (IsBox) is opened (trades and drops have their own answers: TradeHandler, ItemInventoryHandler). The
+    // request is answered with the client's "cannot use here" notice; true when it is refused.
     public static bool RefusesTransfer(GameSession session) {
         if (session.Field?.NoRewards != true) {
             return false;
@@ -93,6 +94,12 @@ public static class DesignLabRules {
         session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
         return true;
     }
+
+    // The item functions that give items out of a box: the item boxes, a gacha capsule, the pet and buddy badge boxes
+    // and a treasure map's drop box roll.
+    public static bool IsBox(ItemFunction? function) => function is ItemFunction.OpenItemBox or ItemFunction.OpenItemBoxWithKey
+        or ItemFunction.SelectItemBox or ItemFunction.OpenGachaBox or ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple
+        or ItemFunction.OpenItemBoxLimitedQuantity or ItemFunction.OpenPetBox or ItemFunction.OpenCoupleEffectBox or ItemFunction.TreasureMap;
 
     // The exp types earned outside the room, paid in it as anywhere: a guild check-in or donation. (Quest completion,
     // an item's effect and an npc's trade pay in it as well: ExperienceManager's paysInLab.)

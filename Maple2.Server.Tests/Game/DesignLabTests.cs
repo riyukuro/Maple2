@@ -670,6 +670,54 @@ public class DesignLabTests {
         Assert.That(session.Trade, Is.Null);
     }
 
+    // No black market or meret market listing, purchase or collect and no box opened in a lab: each is refused with the
+    // "cannot use here" notice before it is read, the box stays in the bag (the multi-open dialog also gets "Unable to
+    // open boxes", which closes it). Browsing the meret market goes on.
+    [TestCase("black market add", 2)]
+    [TestCase("black market remove", 3)]
+    [TestCase("black market purchase", 5)]
+    [TestCase("meret market list", 13)]
+    [TestCase("meret market relist", 18)]
+    [TestCase("meret market free relist", 19)]
+    [TestCase("meret market collect", 20)]
+    [TestCase("meret market purchase", 30)]
+    [TestCase("meret market ads", 103)]
+    [TestCase("box use", 0)]
+    [TestCase("gacha use", 0)]
+    [TestCase("box dialog", 0)]
+    public void Transfer_MarketsAndBoxesRefusedInALab(string request, int command) {
+        const int boxId = 20300001;
+        Item box = null!;
+        ItemFunction function = request == "gacha use" ? ItemFunction.OpenGachaBox : ItemFunction.OpenItemBox;
+        TestGameSession test = InField(lab: true, beforeStart: t =>
+            box = t.Store(TestGameSession.Metadata(boxId, function: new ItemMetadataFunction(function, function.ToString(), "1,2,3", false)), amount: 3));
+        GameSession session = test.Session;
+        string cannotUseHere = Hex(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
+        string[] expected = [cannotUseHere];
+        PacketHandler<GameSession> handler;
+        Action<ByteWriter> write = w => w.WriteByte((byte) command);
+        if (request.StartsWith("black market")) {
+            handler = new BlackMarketHandler { TableMetadata = test.TableMetadata, World = test.World };
+        } else if (request.StartsWith("meret market")) {
+            handler = new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = TestGameSession.BanWords() };
+            if (request == "meret market ads") {
+                expected = [Hex(MeretMarketPacket.AdProducts())];
+            }
+        } else if (request == "box dialog") {
+            handler = new ItemBoxHandler();
+            write = w => { w.WriteInt(boxId); w.WriteShort((short) box.Rarity); w.WriteInt(1); w.WriteUnicodeString(""); };
+            expected = [cannotUseHere, Hex(ItemBoxPacket.Open(boxId, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail))];
+        } else {
+            handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
+            write = w => { w.WriteLong(box.Uid); w.WriteUnicodeString("single"); };
+        }
+
+        handler.Handle(session, TestGameSession.Packet(write));
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(expected));
+        Assert.That(session.Item.Inventory.Get(box.Uid)!.Amount, Is.EqualTo(3));
+    }
+
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
     [Test]

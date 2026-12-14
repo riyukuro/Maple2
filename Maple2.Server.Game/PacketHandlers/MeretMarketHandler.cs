@@ -76,6 +76,12 @@ public class MeretMarketHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
+        // A listing (a design sells from it), a relist, the profit collect and a purchase move items or currency:
+        // refused in a design lab room. Browsing goes on.
+        if (command is Command.ListItem or Command.RelistItem or Command.FreeRelist or Command.CollectProfit or Command.Purchase
+            && DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
         switch (command) {
             case Command.LoadPersonalListings:
                 HandleLoadPersonalListings(session);

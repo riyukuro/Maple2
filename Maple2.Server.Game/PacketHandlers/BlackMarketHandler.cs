@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -34,6 +35,10 @@ public class BlackMarketHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
+        // A listing, its removal (the item back to the bag) and a purchase move an item: refused in a design lab room.
+        if (command is Command.Add or Command.Remove or Command.Purchase && DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
         switch (command) {
             case Command.MyListings:
                 HandleMyListings(session);

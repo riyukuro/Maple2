@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -39,6 +40,11 @@ public class ItemBoxHandler : FieldPacketHandler {
         // parameters are not a box's (int.Parse threw on them and ended the session), and a gacha or timed box
         // would skip its own dialog and cooldown.
         if (held[0].Metadata.Function?.Type is not (ItemFunction.OpenItemBox or ItemFunction.SelectItemBox or ItemFunction.OpenItemBoxWithKey)) {
+            return;
+        }
+        // No box is opened in a design lab room: the notice, then "Unable to open boxes", which closes the dialog.
+        if (DesignLabRules.RefusesTransfer(session)) {
+            session.Send(ItemBoxPacket.Open(itemId, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail));
             return;
         }
         Item? item = held.FirstOrDefault(stack => ItemUseHandler.UseAllowed(session, stack));
