@@ -438,6 +438,11 @@ public class HousingManager {
         // A new home is at decoration level 1: the first report of interior_level (see InteriorCheckIn). The trophy
         // keeps the highest level, so a home that is created again reports nothing new.
         session.ConditionUpdate(ConditionType.interior_level, counter: TrophyReportRules.InteriorLevelCount(Home.DecorationLevel));
+        // The client knows its decoration level only from 0x27 (CSceneStateGame::OnResponseCube, scenestategame.cpp:10560),
+        // sent at login. A home made in this session is at level 1 here; without the packet the client keeps the login's
+        // level (0 for a home never made) until the next login: its home info shows level 0 and, while feature
+        // HousingLevelhurdle is on, its cube lock (MyPC::FUN_1415302e0, mypc.cpp:4445) refuses the items above that level.
+        session.Send(CubePacket.DesignRankReward(Home));
 
         using GameStorage.Request db = session.GameStorage.Context();
         if (template is null) {

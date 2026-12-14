@@ -1,9 +1,12 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
 
@@ -96,5 +99,48 @@ public class HomeConceptTests {
             Assert.That(db.GetCube(cubeId), Is.Not.Null);
             Assert.That(db.HasCubes(indoor.Id), Is.True);
         }
+    }
+
+    // 0x27 (DesignRankReward) packets sent since the last TakeSent: (account id, level) of each.
+    private List<(long Account, long Level)> GradesSent() {
+        return test.TakeSent()
+            .Where(p => TestGameSession.Op(p) == SendOp.ResponseCube && p[2] == 39)
+            .Select(p => (BitConverter.ToInt64(p, 3), BitConverter.ToInt64(p, 19)))
+            .ToList();
+    }
+
+    // A home made in the session (the plot purchase's concept, or RequestHome on an unnamed home) is at decoration
+    // level 1, and the client is told so: while feature HousingLevelhurdle is on, its cube lock compares each item's
+    // interior level with the level of the last 0x27, and a new account logs in at level 0.
+    [TestCase(-1)]
+    [TestCase(0)]
+    public void MadeHome_SendsItsDecorationLevel(int concept) {
+        GameSession session = Start();
+        Assert.That(session.Player.Value.Home.DecorationLevel, Is.Zero);
+        test.TakeSent();
+
+        Assert.That(session.Housing.InitHomeForConcept(concept), Is.True);
+        Assert.That(GradesSent(), Is.EqualTo(new[] { (session.AccountId, 1L) }));
+    }
+
+    [Test]
+    public void RequestHomeMade_SendsItsDecorationLevel() {
+        GameSession session = Start();
+        test.TakeSent();
+
+        session.Housing.InitNewHome(session.Player.Value.Character.Name, null);
+        Assert.That(GradesSent(), Is.EqualTo(new[] { (session.AccountId, 1L) }));
+    }
+
+    // A home that is left as it is changes no level: nothing is sent.
+    [Test]
+    public void NamedHome_SendsNoLevel() {
+        GameSession session = Start();
+        session.Housing.InitNewHome("home", null);
+        session.Player.Value.Home.DecorationLevel = 4;
+        test.TakeSent();
+
+        Assert.That(session.Housing.InitHomeForConcept(1), Is.False);
+        Assert.That(GradesSent(), Is.Empty);
     }
 }
