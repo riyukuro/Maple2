@@ -57,13 +57,20 @@ public class AnimationMapper : TypeMapper<AnimationMetadata> {
         foreach (PackFileEntry entry in npcModelReader.Files.Where(file => file.Name.EndsWith(".kfm", StringComparison.OrdinalIgnoreCase))
                      .OrderBy(file => file.Name, StringComparer.Ordinal)) {
             string model = Path.GetFileNameWithoutExtension(entry.Name).ToLowerInvariant();
-            if (!mapped.Add(model)) {
+            if (mapped.Contains(model)) {
                 continue;
             }
-            AnimationMetadata? row = FromModel(npcModelReader, entry.Name);
+            AnimationMetadata? row;
+            try {
+                row = FromModel(npcModelReader, entry.Name);
+            } catch (Exception e) when (e is InvalidDataException or IOException) {
+                Console.WriteLine($"Animation: skipped {entry.Name}, its pack entries could not be read ({e.GetType().Name}: {e.Message})");
+                continue;
+            }
             if (row == null) {
                 continue;
             }
+            mapped.Add(model);
             added++;
             yield return row;
         }
@@ -75,10 +82,14 @@ public class AnimationMapper : TypeMapper<AnimationMetadata> {
     /// companion xml files as anikeytext.xml lists a model (<see cref="KfmTextKeys"/>): a sequence per kfm row by id (its id,
     /// the row's name or else the kf sequence's), its keys the kf's text keys then the xml's, its time the "end" key's.
     /// A row whose kf is missing or unreadable is left out, as the client cannot load it either. Null when the kfm is
-    /// unreadable or has no loadable sequence.
+    /// unreadable or has no loadable sequence. An unreadable kfm or kf is logged (none on the KR and NA packs).
     /// </summary>
     public static AnimationMetadata? FromModel(M2dReader reader, string kfmEntry) {
-        if (Read(reader, kfmEntry) is not { } kfmBytes || KfmTextKeys.ReadKfm(kfmBytes) is not { } kfm) {
+        if (Read(reader, kfmEntry) is not { } kfmBytes) {
+            return null;
+        }
+        if (KfmTextKeys.ReadKfm(kfmBytes) is not { } kfm) {
+            Console.WriteLine($"Animation: skipped unreadable kfm {kfmEntry}");
             return null;
         }
         string studio = Path.GetFileNameWithoutExtension(kfmEntry);
@@ -86,8 +97,14 @@ public class AnimationMapper : TypeMapper<AnimationMetadata> {
         var lookup = new Dictionary<string, AnimationSequenceMetadata>();
         foreach (KfmTextKeys.Sequence row in kfm.Sequences.OrderBy(sequence => sequence.Id)) {
             string kfEntry = KfmTextKeys.Resolve(kfmEntry, row.KfPath);
-            if (Read(reader, kfEntry) is not { } kfBytes || KfmTextKeys.ReadKf(kfBytes) is not { } kfSequences
-                || KfmTextKeys.Pick(kfSequences, row.Name) is not { } sequence) {
+            if (Read(reader, kfEntry) is not { } kfBytes) {
+                continue;
+            }
+            if (KfmTextKeys.ReadKf(kfBytes) is not { } kfSequences) {
+                Console.WriteLine($"Animation: skipped unreadable kf {kfEntry} of {kfmEntry}");
+                continue;
+            }
+            if (KfmTextKeys.Pick(kfSequences, row.Name) is not { } sequence) {
                 continue;
             }
             string name = row.Name.Length > 0 ? row.Name : sequence.Name;

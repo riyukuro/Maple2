@@ -27,38 +27,42 @@ public static class KfmTextKeys {
 
     /// <summary>
     /// A binary KFM 30.2.0.3b: its nif and its sequences (id, kf path, name; the name is empty when the kfm leaves it to
-    /// the kf). Transitions are read past. Null when the bytes are not such a KFM.
+    /// the kf). Transitions are read past. Null when the bytes are not such a KFM or end before what they list.
     /// </summary>
     public static Model? ReadKfm(byte[] data) {
         if (data.Length < KfmMagic.Length || Encoding.Latin1.GetString(data, 0, KfmMagic.Length) != KfmMagic) {
             return null;
         }
         try {
-            int at = KfmMagic.Length + 1; // endian byte
+            int at = KfmMagic.Length;
+            Skip(data, ref at, 1); // endian byte
             string nif = Str(data, ref at);
             _ = Str(data, ref at); // root
-            at += 16; // default sync and non-sync types, then their durations
+            Skip(data, ref at, 16); // default sync and non-sync types, then their durations
             uint count = U32(data, ref at);
-            var sequences = new List<Sequence>((int) Math.Min(count, 1024));
+            if (count > (uint) ((data.Length - at) / 16)) {
+                return null; // a row is at least its id, two string lengths and its transition count
+            }
+            var sequences = new List<Sequence>((int) count);
             for (uint i = 0; i < count; i++) {
                 int id = (int) U32(data, ref at);
                 string kf = Str(data, ref at);
                 string name = Str(data, ref at);
                 uint transitions = U32(data, ref at);
                 for (uint t = 0; t < transitions; t++) {
-                    at += 4; // destination id
+                    Skip(data, ref at, 4); // destination id
                     uint type = U32(data, ref at);
                     if (type is 4 or 5) {
                         continue; // DEFAULT_SYNC, DEFAULT_NONSYNC: no data of their own
                     }
-                    at += 4; // duration
+                    Skip(data, ref at, 4); // duration
                     uint pairs = U32(data, ref at);
                     for (uint p = 0; p < pairs; p++) {
                         _ = Str(data, ref at);
                         _ = Str(data, ref at);
                     }
                     uint chain = U32(data, ref at);
-                    at += (int) (8 * chain); // sequence id, duration
+                    Skip(data, ref at, 8L * chain); // sequence id, duration
                 }
                 sequences.Add(new Sequence(id, kf, name));
             }
@@ -70,7 +74,8 @@ public static class KfmTextKeys {
 
     /// <summary>
     /// The NiSequenceData blocks of a kf, each with the keys of its NiTextKeyExtraData. Null when the file is not a
-    /// Gamebryo file this reader takes (it needs the block sizes of 20.2.0.7 and later).
+    /// Gamebryo file this reader takes (it reads the header's metadata, written from 30.0.0.0 on, and its block sizes), when
+    /// it ends before what it lists, or when a key time is not a finite number.
     /// </summary>
     public static List<KfSequence>? ReadKf(byte[] data) {
         try {
@@ -80,14 +85,19 @@ public static class KfmTextKeys {
             }
             int at = nl + 1;
             uint version = U32(data, ref at);
-            if (version < 0x14020007) {
+            if (version < 0x1E000000) {
                 return null;
             }
-            at += 1 + 4; // endian, user version
-            int blockCount = (int) U32(data, ref at);
-            at += 4 + (int) BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at)); // metadata
+            Skip(data, ref at, 1 + 4); // endian, user version
+            uint blocks = U32(data, ref at);
+            if (blocks > (uint) ((data.Length - at) / 6)) {
+                return null; // each block has a type index (2 bytes) and a size (4)
+            }
+            int blockCount = (int) blocks;
+            uint metadata = U32(data, ref at);
+            Skip(data, ref at, metadata);
             int typeCount = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at));
-            at += 2;
+            Skip(data, ref at, 2);
             var types = new string[typeCount];
             for (int i = 0; i < typeCount; i++) {
                 string type = Str(data, ref at);
@@ -97,22 +107,26 @@ public static class KfmTextKeys {
             var blockType = new string[blockCount];
             for (int i = 0; i < blockCount; i++) {
                 blockType[i] = types[BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at)) & 0x7fff];
-                at += 2;
+                Skip(data, ref at, 2);
             }
             var blockStart = new int[blockCount];
             int sizes = at;
-            at += 4 * blockCount;
-            int stringCount = (int) U32(data, ref at);
-            at += 4; // max string length
+            Skip(data, ref at, 4L * blockCount);
+            uint stringCount = U32(data, ref at);
+            Skip(data, ref at, 4); // max string length
+            if (stringCount > (uint) ((data.Length - at) / 4)) {
+                return null; // each string has its length (4 bytes)
+            }
             var strings = new string[stringCount];
-            for (int i = 0; i < stringCount; i++) {
+            for (int i = 0; i < strings.Length; i++) {
                 strings[i] = Str(data, ref at);
             }
-            int groups = (int) U32(data, ref at);
-            at += 4 * groups;
+            uint groups = U32(data, ref at);
+            Skip(data, ref at, 4L * groups);
             for (int i = 0; i < blockCount; i++) {
                 blockStart[i] = at;
-                at += (int) BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(sizes + 4 * i));
+                int size = sizes + 4 * i;
+                Skip(data, ref at, U32(data, ref size));
             }
 
             string? StringAt(uint index) => index < strings.Length ? strings[index] : null;
@@ -126,16 +140,23 @@ public static class KfmTextKeys {
                 int o = blockStart[i];
                 string name = StringAt(U32(data, ref o)) ?? "";
                 uint evaluators = U32(data, ref o);
-                o += (int) (4 * evaluators);
+                Skip(data, ref o, 4L * evaluators);
                 int textKeys = (int) U32(data, ref o);
                 var keys = new List<(string, float)>();
                 if (textKeys >= 0 && textKeys < blockCount && blockType[textKeys] == "NiTextKeyExtraData") {
                     // NiTextKeyExtraData: Name, Num Text Keys, then (Time, Value) per key
-                    int k = blockStart[textKeys] + 4;
+                    int k = blockStart[textKeys];
+                    Skip(data, ref k, 4);
                     uint keyCount = U32(data, ref k);
+                    if (keyCount > (uint) ((data.Length - k) / 8)) {
+                        return null;
+                    }
                     for (uint n = 0; n < keyCount; n++) {
-                        float time = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(k));
-                        k += 4;
+                        float time = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(k, 4));
+                        if (!float.IsFinite(time)) {
+                            return null;
+                        }
+                        Skip(data, ref k, 4);
                         string? text = StringAt(U32(data, ref k));
                         if (text != null) {
                             keys.Add((text, time));
@@ -178,7 +199,8 @@ public static class KfmTextKeys {
 
     /// <summary>
     /// The companion xml's keys by kf name: under the &lt;ms2&gt; root, the first element of each name (by case) and its
-    /// &lt;key text time&gt; rows; keys without text are left out. Times as the client reads them, (float) atof.
+    /// &lt;key text time&gt; rows; keys without text are left out, and so are keys whose time is not a finite number. Times
+    /// as the client reads them, (float) atof.
     /// </summary>
     public static Dictionary<string, List<(string Text, float Time)>> ReadCompanionXml(byte[] data) {
         var map = new Dictionary<string, List<(string, float)>>(StringComparer.Ordinal);
@@ -205,6 +227,9 @@ public static class KfmTextKeys {
                     continue;
                 }
                 double.TryParse((string?) key.Attribute("time"), NumberStyles.Float, CultureInfo.InvariantCulture, out double time);
+                if (!float.IsFinite((float) time)) {
+                    continue;
+                }
                 keys.Add((text, (float) time));
             }
             map[element.Name.LocalName] = keys;
@@ -251,6 +276,14 @@ public static class KfmTextKeys {
         } catch (DecoderFallbackException) {
             return CodePagesEncodingProvider.Instance.GetEncoding(949)!.GetString(data, start, data.Length - start);
         }
+    }
+
+    // Moves past count bytes, which the data must still have.
+    private static void Skip(byte[] data, ref int at, long count) {
+        if (count < 0 || count > data.Length - at) {
+            throw new ArgumentOutOfRangeException(nameof(count));
+        }
+        at += (int) count;
     }
 
     private static uint U32(byte[] data, ref int at) {
