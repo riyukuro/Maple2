@@ -1,0 +1,88 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Model.Game;
+using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
+
+namespace Maple2.Server.Tests.Game;
+
+// The rooms of the random room portals (room_random.xml: the hat realms of groups 1, 2 and 4, the shadow gates of
+// group 3). Every hat realm map names itself as its enterReturnId (80000010 returns to 80000010), and its leave
+// portals are type 1 (DungeonReturnToLobby) with no target map. Entering the realm saved the realm as the return
+// field, so the pause menu's leave and the expired clock loaded the realm again, and the leave portal was refused
+// as a dungeon lobby portal outside a dungeon: the realm could not be left (GitHub issue #154).
+public class PortalRoomReturnTests {
+    private const int Origin = 2000014;
+    private static readonly Vector3 Spot = new(1234, -567, 1800);
+
+    // Every room map of room_random.xml with its enterReturnId (0 = none).
+    private static readonly (int MapId, int EnterReturnId)[] RoomMaps = [
+        (80000001, 80000001), (80000004, 80000004), (80000006, 80000006), (80000007, 80000007), (80000008, 80000008),
+        (80000009, 80000009), (80000010, 80000010), (80000012, 80000012), (80000013, 80000013),
+        (80000017, 80000017), (80000018, 80000018), (80000019, 80000019), (80000020, 80000020),
+        (3000002, 0), (3000013, 0), (3000015, 0), (3000017, 0), (3000021, 0), (3000036, 0), (3000038, 0), (3000039, 0),
+        (3000045, 0), (3000046, 0), (3000054, 0), (3000056, 0), (3000058, 0), (3000062, 0), (3000076, 0), (3000083, 0),
+        (3000084, 0), (3000085, 0), (3000086, 0), (3000087, 0), (3000088, 0), (3000091, 0), (3000104, 0), (3000110, 0),
+        (3000111, 0), (3000114, 0), (3000137, 0), (3000147, 0), (3000203, 0),
+    ];
+
+    private static IEnumerable<TestCaseData> AllRoomMaps() =>
+        RoomMaps.Select(room => new TestCaseData(room.MapId, room.EnterReturnId).SetArgDisplayNames(room.MapId.ToString()));
+
+    private static MapMetadata Map(int id, int enterReturnId) {
+        MapMetadata map = TestGameSession.Map(id);
+        return map with {
+            Property = map.Property with { EnterReturnId = enterReturnId },
+            Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
+        };
+    }
+
+    // The room saves no return field: the field the portal stood in stays the way out.
+    [TestCaseSource(nameof(AllRoomMaps))]
+    public void EnteringTheRoom_SavesNoReturnField(int mapId, int enterReturnId) {
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, enterReturnId, portalRoom: true), Is.False);
+    }
+
+    // The same map entered otherwise (a GM warp) is an open field and saves its enterReturnId as before.
+    [Test]
+    public void TheRealmMapOutsideARoom_StillSavesItself() {
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, 80000010, portalRoom: false), Is.True);
+    }
+
+    // The player came in by the portal at Spot in the origin field; the room's leave portal (type 1, no target map)
+    // leads back there.
+    [TestCaseSource(nameof(AllRoomMaps))]
+    public void TheLeavePortal_LeadsBackToThePortalSpot(int mapId, int enterReturnId) {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        MapMetadata roomMap = Map(mapId, enterReturnId);
+        test.AddMap(roomMap, Map(Origin, Origin));
+        test.EnterMap(Map(Origin, Origin));
+        FieldManager origin = session.Field!;
+        test.EnterMap(roomMap);
+        FieldManager room = session.Field!;
+        room.PortalRoom = true;
+        QuestConditionWiringTests.SetSkills(test);
+        QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        Character character = session.Player.Value.Character;
+        character.ReturnMaps.Push(Origin);
+        character.ReturnPosition = Spot;
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        portals.SetValue(room, System.Activator.CreateInstance(portals.FieldType));
+        room.SpawnPortal(new Portal(2, 0, 0, PortalType.DungeonReturnToLobby, PortalActionType.Interact, Vector3.Zero, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, true, true, true));
+        session.Player.Position = Vector3.Zero;
+
+        Assert.That(room.UsePortal(session, 2, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(Spot));
+        });
+    }
+}

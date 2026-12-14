@@ -1008,7 +1008,7 @@ public sealed partial class GameSession : Core.Network.Session {
             if (again != null && !again.Retired) {
                 Field.RemovePlayer(Player.ObjectId, out _);
                 // The spawn there pushed its return map (when it saves one); the spawn here pushes it again.
-                if (FieldEntryRules.SavesReturnMap(Field.FieldInstance.Type, Field.FieldInstance.SaveField, false, Field.Metadata.Property.EnterReturnId)
+                if (FieldEntryRules.SavesReturnMap(Field.FieldInstance.Type, Field.FieldInstance.SaveField, false, Field.Metadata.Property.EnterReturnId, Field.PortalRoom)
                     && !Player.Value.Character.ReturnMaps.IsEmpty) {
                     Player.Value.Character.ReturnMaps.Pop();
                 }

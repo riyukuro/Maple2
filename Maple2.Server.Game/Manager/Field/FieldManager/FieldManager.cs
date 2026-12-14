@@ -1131,6 +1131,13 @@ public partial class FieldManager : IField {
                 session.SendFieldEnter(session.PrepareFieldByPortal(session.ReturnMapId()));
                 return true;
             case PortalType.DungeonReturnToLobby:
+                // The hat realms' leave portals are this type with no target map, in a random room portal's room (the
+                // client sends their use like any portal's, PortalAction::UsePortal): there they lead back to the
+                // portal's field and spot. Before, the use was refused and the realm could not be left.
+                if (PortalRoom && this is not DungeonFieldManager) {
+                    session.ReturnField();
+                    return true;
+                }
                 if (this is not DungeonFieldManager dungeonField || dungeonField.Lobby is null) {
                     logger.Warning("DungeonReturnToLobby portal used in non-dungeon map {MapId}", MapId);
                     return false;
@@ -1233,6 +1240,7 @@ public partial class FieldManager : IField {
                     return false;
                 }
                 created.Init();
+                created.PortalRoom = fieldPortal.RandomRoom != null;
                 if (durationTick > 0) {
                     created.SetRoomTimer(RoomTimerType.Clock, durationTick);
                 }
@@ -1248,9 +1256,18 @@ public partial class FieldManager : IField {
             RemovePortal(fieldPortal.ObjectId);
         }
 
+        // The portal's spot is the return field's spot while the player is in the room, as for a move by portal:
+        // leaving the room (its portal, the pause menu, the expired clock) comes back to it.
+        Character character = session.Player.Value.Character;
+        Vector3 spotBefore = character.ReturnPosition;
+        if (roomField.PortalRoom && FieldEntryRules.KeepsSpotLeaving(MapId, character.ReturnMaps.IsEmpty ? 0 : character.ReturnMaps.Peek(),
+                roomField.MapId, fieldPortal.Value.ActionType, this is DungeonFieldManager)) {
+            character.ReturnPosition = session.Player.Position;
+        }
         // The "map" condition is counted by the field entry that follows (GameSession.EnterField).
         bool entered = session.PrepareFieldByPortal(roomField.MapId, roomId: roomField.RoomId);
         if (!entered) {
+            character.ReturnPosition = spotBefore;
             lock (fieldPortal) {
                 fieldPortal.RoomEntered--;
             }

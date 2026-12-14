@@ -94,12 +94,12 @@ public class FieldEntryRulesTests {
     // the player came from. A field without an enterReturnId saves nothing.
     [Test]
     public void SavesReturnMap_NotInDungeonFields() {
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, 2000426), Is.True);
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.solo, true, false, 2000062), Is.True);
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.solo, false, false, 2000062), Is.False);
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, true, 2000426), Is.False);
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.DungeonLobby, true, true, 2000062), Is.False);
-        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, 0), Is.False);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, 2000426, false), Is.True);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.solo, true, false, 2000062, false), Is.True);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.solo, false, false, 2000062, false), Is.False);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, true, 2000426, false), Is.False);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.DungeonLobby, true, true, 2000062, false), Is.False);
+        Assert.That(FieldEntryRules.SavesReturnMap(InstanceType.none, false, false, 0, false), Is.False);
     }
 
     // The saved return spot is a spot on the return field: an entry that saves the same return field keeps it (a

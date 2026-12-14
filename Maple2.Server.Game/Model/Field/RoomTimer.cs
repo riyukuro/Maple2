@@ -283,6 +283,12 @@ public class RoomTimer : IUpdatable {
         expiredHandled = true;
 
         foreach ((int objectId, FieldPlayer player) in field.Players) {
+            // A random room portal's room sends the player back to the portal's spot (the return field and spot
+            // the portal's use saved).
+            if (field.PortalRoom) {
+                player.Session.ReturnField();
+                continue;
+            }
             int returnMapId = player.Session.ReturnMapId();
             player.Session.SendFieldEnter(player.Session.PrepareField(returnMapId, returnMapId));
         }

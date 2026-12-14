@@ -80,8 +80,10 @@ public static class FieldEntryRules {
     // a saveField instance does, a dungeon lobby or room never does. A room may sit on an open map (Zakum's room
     // 23040003 is field 02000426): its field carries the map's own enterReturnId, and saving that made leaving the
     // room (or Exit on its result box) land in that map as an open field instead of the field the player came from.
-    public static bool SavesReturnMap(InstanceType type, bool saveField, bool dungeonField, int enterReturnId) {
-        return !dungeonField && enterReturnId != 0 && (type == InstanceType.none || saveField);
+    // A random room portal's room (portalRoom) saves none either: the hat realms (80000001-80000020) name themselves,
+    // so saving it made the pause menu's leave, the expired clock and the leave portal all land in the realm again.
+    public static bool SavesReturnMap(InstanceType type, bool saveField, bool dungeonField, int enterReturnId, bool portalRoom) {
+        return !dungeonField && !portalRoom && enterReturnId != 0 && (type == InstanceType.none || saveField);
     }
 
     // Where a contents guide portal (PortalType.ContentsGuide) with no target map leads. The client sends its use like

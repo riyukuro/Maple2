@@ -113,6 +113,9 @@ public partial class FieldManager {
     private readonly ConcurrentDictionary<FieldProperty, IFieldProperty> fieldProperties = new();
 
     public RoomTimer? RoomTimer { get; private set; }
+    // A room a random room portal made (the hat realms, the shadow gates): its map names itself as the return field
+    // (80000010 returns to 80000010), so entering it saves no return field and leaving it goes back to the portal's.
+    public bool PortalRoom { get; internal set; }
     // The Dark Stream run of the field, from the script's start_game on.
     public DarkStreamGame? DarkStream { get; set; }
     // The Spring Farm arcade game of the field, from the script's start_game on.
@@ -173,7 +176,7 @@ public partial class FieldManager {
             }
         }
 
-        if (FieldEntryRules.SavesReturnMap(FieldInstance.Type, FieldInstance.SaveField, this is DungeonFieldManager, Metadata.Property.EnterReturnId)) {
+        if (FieldEntryRules.SavesReturnMap(FieldInstance.Type, FieldInstance.SaveField, this is DungeonFieldManager, Metadata.Property.EnterReturnId, PortalRoom)) {
             int returnBefore = player.Character.ReturnMaps.IsEmpty ? 0 : player.Character.ReturnMaps.Peek();
             if (!FieldEntryRules.KeepsReturnSpot(returnBefore, Metadata.Property.EnterReturnId)) {
                 player.Character.ReturnPosition = default;
