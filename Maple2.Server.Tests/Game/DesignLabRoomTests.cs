@@ -714,6 +714,31 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         });
     }
 
+    // A console line with no script played starts the run: finish() times it from that line, not from the room's
+    // start. A line while a played script runs keeps the Play's start.
+    [Test]
+    public void Finish_ConsoleRunTimesFromItsFirstLine() {
+        Lab();
+        now += 600_000;
+        Assert.That(room.Execute("x = 1").Status, Is.EqualTo(LabStatus.Ok));
+        now += 7_400;
+        True("finish('clear') == nil");
+
+        byte[] reward = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.DungeonReward);
+
+        Assert.That(BitConverter.ToInt32(reward, 9), Is.EqualTo(7), "the seconds");
+    }
+
+    [Test]
+    public void Now_ConsoleLineKeepsThePlayStart() {
+        Lab();
+        Play("x = 1");
+        now += 4_000;
+        True("now() == 4");
+        now += 1_000;
+        True("now() == 5");
+    }
+
     // A kill of a script's npc runs npc_dead and gives nothing in a lab room: no exp, no drop, no quest progress. In a
     // plain field (the mutant: the room without the GameMaker instance) the same kill counts.
     [TestCase(true)]

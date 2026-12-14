@@ -283,7 +283,12 @@ public sealed class DesignLabRoom : IDisposable {
         return result;
     }
 
+    // A console line with no state open starts a run in a fresh one (LabScript.Execute): its now() and finish() time
+    // count from here, not from an earlier Play.
     public LabResult Execute(string line) {
+        if (!script.IsRunning) {
+            playStart = clock();
+        }
         hostEvent = 0;
         return Report(script.Execute(line));
     }
