@@ -7,10 +7,10 @@ namespace Maple2.Model.Validators;
 // only pay a lab run gives, and it comes only from the server's clear (a script's finish("clear") in a run Start began).
 // The table and checks name no room, so a published project's run can use them as a party member's does.
 public static class DesignLabRewardRules {
-    // The payment: a fixed meso amount, and one player-made game round's exp (the common exp row of a user mini game,
-    // scaled by the character's level as that round's is).
+    // The payment (the D2 decision: a small fixed reward): these mesos and this exp, the same at every level, with no
+    // exp row or level factor. Both amounts live here alone, so a later change is one line each.
     public const long Meso = 1000;
-    public const ExpType Exp = ExpType.userMiniGame;
+    public const long Exp = 10_000;
 
     // The shortest run that pays: a clear sooner than a minute after the start (or after the player came in) is a
     // click-through, not a game played. With one payment a character a day, a minute a day is the most a farm saves.

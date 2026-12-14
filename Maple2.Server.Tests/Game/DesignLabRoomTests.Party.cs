@@ -32,7 +32,8 @@ public partial class DesignLabRoomTests {
     private const string ClearScript = "after(61, function() finish('clear') end)";
     private DateTime wall = new(2026, 12, 14, 12, 0, 0, DateTimeKind.Local);
 
-    // Another player in the room's field (a new account), with a party manager and the tables its exp reads.
+    // Another player in the room's field (a new account), with a party manager and the tables its exp reads (a mini
+    // game row and a base exp that grows with the level, so a level-scaled payment would show in Reward_FixedAtEveryLevel).
     private TestGameSession Visitor(int objectId, bool inField = true) {
         var visitor = new TestGameSession(test.Options);
         visitor.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> {
@@ -42,7 +43,7 @@ public partial class DesignLabRoomTests {
         visitor.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata>()));
         visitor.SetTable(new ChapterBookTable(new Dictionary<int, ChapterBookTable.Entry>()));
         visitor.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
-            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1000L),
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, level => 1000L * level),
         }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 50_000_000L)));
         visitor.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
         visitor.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
@@ -306,7 +307,7 @@ public partial class DesignLabRoomTests {
 
     #region Clear flow and reward
     // The script's finish('clear') shows everyone inside the closing photo (one entry each) and a result window with
-    // the clear and the run time; the member is paid the fixed meso and the mini game exp; the owner, whose project
+    // the clear and the run time; the member is paid the fixed mesos and exp; the owner, whose project
     // it is, is not; both see who cleared.
     [Test]
     public void Finish_ShowsTheResultToAllAndPaysTheMember() {
@@ -324,7 +325,7 @@ public partial class DesignLabRoomTests {
 
         Assert.Multiple(() => {
             Assert.That(room.Finished, Is.True);
-            Assert.That(exp, Is.GreaterThan(0), "the mini game row's exp");
+            Assert.That(exp, Is.EqualTo(DesignLabRewardRules.Exp), "the fixed exp");
             Assert.That(Meso(member) - memberMeso, Is.EqualTo(DesignLabRewardRules.Meso));
             Assert.That(Meso(test), Is.EqualTo(ownerMeso), "own project");
             foreach (List<byte[]> sent in new[] { ownerSent, memberSent }) {
@@ -342,6 +343,27 @@ public partial class DesignLabRoomTests {
         Assert.Multiple(() => {
             Assert.That(ownerLines, Does.Contain($"cleared in 1:01 by {test.Session.Player.Value.Character.Name}, {member.Session.Player.Value.Character.Name}"));
             Assert.That(ownerLines, Does.Contain(DesignLabRewardRules.Message(DesignLabRewardRules.Refusal.OwnProject)));
+        });
+    }
+
+    // The payment is fixed: members at level 10 and level 70 get the same mesos and exp.
+    [Test]
+    public void Reward_FixedAtEveryLevel() {
+        Lab();
+        TestGameSession low = Visitor(2), high = Visitor(3);
+        low.Session.Player.Value.Character.Level = 10;
+        high.Session.Player.Value.Character.Level = 70;
+        PartyWith(low, high);
+        StartClearRun();
+        long lowMeso = Meso(low), highMeso = Meso(high);
+        long lowExp = low.Session.Player.Value.Character.Exp, highExp = high.Session.Player.Value.Character.Exp;
+        Tick(61_000);
+
+        Assert.Multiple(() => {
+            Assert.That(low.Session.Player.Value.Character.Exp - lowExp, Is.EqualTo(DesignLabRewardRules.Exp), "level 10");
+            Assert.That(high.Session.Player.Value.Character.Exp - highExp, Is.EqualTo(DesignLabRewardRules.Exp), "level 70");
+            Assert.That(Meso(low) - lowMeso, Is.EqualTo(DesignLabRewardRules.Meso), "level 10");
+            Assert.That(Meso(high) - highMeso, Is.EqualTo(DesignLabRewardRules.Meso), "level 70");
         });
     }
 

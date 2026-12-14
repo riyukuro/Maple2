@@ -1020,9 +1020,10 @@ public sealed class DesignLabRoom : IDisposable {
             };
             if (refusal == DesignLabRewardRules.Refusal.None) {
                 session.Currency.AddMeso(DesignLabRewardRules.Meso, ExpMessageCode.s_msg_take_exp);
-                long exp = session.Exp.AddExp(DesignLabRewardRules.Exp, message: ExpMessageCode.s_msg_take_exp, paysInLab: true);
+                // The fixed amount as it is: no rest exp spent, no prestige row, no level factor.
+                session.Exp.AddStaticExp(DesignLabRewardRules.Exp, paysInLab: true);
                 record.Rewards[DungeonRewardType.Meso] = (int) DesignLabRewardRules.Meso;
-                record.Rewards[DungeonRewardType.Exp] = (int) Math.Min(exp, int.MaxValue);
+                record.Rewards[DungeonRewardType.Exp] = (int) DesignLabRewardRules.Exp;
             }
             session.Send(DungeonRewardPacket.Dungeon(record));
             if (refusal != DesignLabRewardRules.Refusal.None && cleared) {
