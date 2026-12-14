@@ -289,7 +289,7 @@ public class DesignLabCommand : GameCommand {
                 string rating = entry.RatingCount == 0 ? "no ratings" : $"{entry.Average100 / 100.0:0.00} from {entry.RatingCount}";
                 string mine = entry.MyScore != 0 ? $", you rated {entry.MyScore}" : entry.Cleared ? ", cleared" : string.Empty;
                 string hidden = entry.Hidden ? " (hidden)" : string.Empty;
-                session.Send(NoticePacket.Message($"{entry.Id} {entry.Name} by {entry.AuthorName} v{entry.Version}{hidden}: {entry.CubeCount} cubes, {rating}, {entry.Clears} clears{mine}"));
+                session.Send(NoticePacket.Message($"{entry.Id} {entry.Name} by {entry.AuthorName} v{entry.Version}{hidden}: {UgdPublishRules.Counted(entry.CubeCount, "cube")}, {rating}, {UgdPublishRules.Counted(entry.Clears, "clear")}{mine}"));
             }
         }
     }

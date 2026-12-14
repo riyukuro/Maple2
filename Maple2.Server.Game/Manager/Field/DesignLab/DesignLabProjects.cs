@@ -227,7 +227,7 @@ public static class DesignLabProjects {
         using GameStorage.Request db = session.GameStorage.Context();
         UgdPublishRules.Error error = db.RateUgdPublished(id, session.CharacterId, score, WallNow(session), out rated);
         if (error != UgdPublishRules.Error.None) return Refuse(session, From(error));
-        Notice(session, $"You rated published project {id} {score}. It has {rated!.RatingCount} ratings, average {rated.Average100 / 100.0:0.00}.");
+        Notice(session, $"You rated published project {id} {score}. It has {UgdPublishRules.Counted(rated!.RatingCount, "rating")}, average {rated.Average100 / 100.0:0.00}.");
         return Code.Ok;
     }
 

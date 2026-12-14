@@ -432,11 +432,11 @@ public partial class DesignLabRoomTests {
         Assert.Multiple(() => {
             Assert.That(mine.Description, Is.EqualTo("Four slimes."));
             Assert.That(newest, Does.Contain("Published projects, page 1 of 1 (2):"));
-            Assert.That(newest, Does.Contain($"{other.Id} Slime Hall by {Author} v1: 1 cubes, no ratings, 0 clears"));
+            Assert.That(newest, Does.Contain($"{other.Id} Slime Hall by {Author} v1: 1 cube, no ratings, 0 clears"));
             Assert.That(own, Does.Contain($"{mine.Id} My Hall by {test.Session.PlayerName} v1"));
             Assert.That(own, Does.Not.Contain("Slime Hall"));
             Assert.That(held, Is.EqualTo(other.Id));
-            Assert.That(rated, Does.Contain($"You rated published project {other.Id} 4. It has 1 ratings, average 4.00."));
+            Assert.That(rated, Does.Contain($"You rated published project {other.Id} 4. It has 1 rating, average 4.00."));
             Assert.That(reported, Does.Contain($"Published project {other.Id} reported."));
             Assert.That(notGm, Does.Contain(DesignLabProjects.Message(DesignLabProjects.Code.NotGm)));
             Assert.That(hidden, Is.True);

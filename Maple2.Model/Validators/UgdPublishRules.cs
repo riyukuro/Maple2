@@ -30,6 +30,9 @@ public static class UgdPublishRules {
     public const byte MinScore = 1, MaxScore = 5;
     public const int PriorCount = 5, PriorScore = 3;
 
+    // A count with its noun for the chat lines: "1 rating", "6 ratings".
+    public static string Counted(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
     public enum Sort : byte {
         Newest = 0,
         TopRated = 1,
