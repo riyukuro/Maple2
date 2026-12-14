@@ -7,7 +7,7 @@ namespace Maple2.Model.Validators;
 // only pay a lab run gives, and it comes only from the server's clear (a script's finish("clear") in a run Start began).
 // The table and checks name no room, so a published project's run can use them as a party member's does.
 public static class DesignLabRewardRules {
-    // The payment (the D2 decision: a small fixed reward): these mesos and this exp, the same at every level, with no
+    // The payment (a small fixed reward): these mesos and this exp, the same at every level, with no
     // exp row or level factor. Both amounts live here alone, so a later change is one line each.
     public const long Meso = 1000;
     public const long Exp = 10_000;

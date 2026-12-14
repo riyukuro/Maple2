@@ -7,6 +7,7 @@ using Autofac;
 using Maple2.Database.Storage;
 using Maple2.Lab;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Game.Party;
@@ -17,6 +18,7 @@ using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game.PacketHandlers;
@@ -176,6 +178,34 @@ public partial class DesignLabRoomTests {
         });
     }
 
+    // A guest whose way out keeps failing is sent at most MaxResends times, however long it stays; one already on its
+    // way elsewhere is left alone, and the default way out does nothing for one not in the game (disconnecting).
+    [Test]
+    public void Guests_SentOutAtMostMaxResendsTimes() {
+        Lab();
+        TestGameSession offline = Visitor(4);
+        DesignLabGuests guests = Field.DesignLabGuests!;
+        guests.Update();
+        string offlineNotices = NoticesOf(offline);
+        Field.Players.TryRemove(4, out _);
+
+        TestGameSession stuck = Visitor(2), moving = Visitor(3);
+        moving.Session.Field = null;
+        var away = SentAway(guests);
+        for (int i = 0; i <= DesignLabGuests.MaxResends; i++) {
+            guests.Update();
+            Tick(DesignLabGuests.ResendMs);
+        }
+        guests.Update();
+
+        Assert.Multiple(() => {
+            Assert.That(offline.Session.State, Is.Not.EqualTo(SessionState.Connected));
+            Assert.That(offlineNotices, Is.Empty, "not in the game: no line, no move");
+            Assert.That(away.Count(entry => entry.CharacterId == stuck.Session.CharacterId), Is.EqualTo(DesignLabGuests.MaxResends));
+            Assert.That(away.Select(entry => entry.CharacterId), Has.No.Member(moving.Session.CharacterId));
+        });
+    }
+
     // The default way out: the reason as a line, then back to the field the guest came from.
     [Test]
     public void Guests_SentOutWithAReason() {
@@ -258,19 +288,53 @@ public partial class DesignLabRoomTests {
         });
     }
 
-    // The party's own kick (the client's kick menu) by the owner in its room is a room kick too; a plain leave is not.
+    // The owner's kick from the party window (the client's kick menu) in its room is a room kick too, also when it
+    // leaves two members and so disbands the party: the guest goes as kicked, not as one out of the party.
     [Test]
     public void Kick_ThePartysKickIsARoomKick() {
         Lab();
-        TestGameSession kicked = Visitor(2), left = Visitor(3);
-        PartyWith(kicked, left);
+        TestGameSession kicked = Visitor(2);
+        PartyWith(kicked);
+        DesignLabGuests guests = Field.DesignLabGuests!;
+        var away = SentAway(guests);
 
-        Assert.That(test.Session.Party.RemoveMember(kicked.Session.CharacterId, isKick: true, isSelf: false), Is.True);
-        Assert.That(test.Session.Party.RemoveMember(left.Session.CharacterId, isKick: false, isSelf: false), Is.True);
+        PartyHandler.ApplyDesignLabKick(test.Session, (int) PartyError.none, kicked.Session.CharacterId);
+        SetParty(test, null);
+        SetParty(kicked, null);
+        guests.Update();
 
         Assert.Multiple(() => {
-            Assert.That(Field.DesignLabGuests!.IsKicked(kicked.Session.CharacterId), Is.True);
-            Assert.That(Field.DesignLabGuests.IsKicked(left.Session.CharacterId), Is.False);
+            Assert.That(guests.IsKicked(kicked.Session.CharacterId), Is.True);
+            Assert.That(away, Is.EqualTo(new[] { (kicked.Session.CharacterId, DesignLabRules.GuestRefusal.Kicked) }));
+        });
+    }
+
+    // Only the owner's own kick that went, in its own room: not one the party refused, not another leader's (or a
+    // vote's) kick, not the owner's kick from outside its room, and never of the owner.
+    [Test]
+    public void Kick_OnlyTheOwnersKickInItsRoom() {
+        Lab();
+        TestGameSession target = Visitor(2), otherLeader = Visitor(3);
+        PartyWith(target, otherLeader);
+        DesignLabGuests guests = Field.DesignLabGuests!;
+
+        PartyHandler.ApplyDesignLabKick(test.Session, (int) PartyError.s_party_err_not_chief, target.Session.CharacterId);
+        bool refused = guests.IsKicked(target.Session.CharacterId);
+        PartyHandler.ApplyDesignLabKick(otherLeader.Session, (int) PartyError.none, target.Session.CharacterId);
+        bool byAnother = guests.IsKicked(target.Session.CharacterId);
+        var inRoom = test.Session.Field;
+        test.Session.Field = null;
+        PartyHandler.ApplyDesignLabKick(test.Session, (int) PartyError.none, target.Session.CharacterId);
+        test.Session.Field = inRoom;
+        bool fromOutside = guests.IsKicked(target.Session.CharacterId);
+        PartyHandler.ApplyDesignLabKick(test.Session, (int) PartyError.none, test.Session.CharacterId);
+
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.False, "the party refused the kick");
+            Assert.That(byAnother, Is.False, "another member's kick");
+            Assert.That(fromOutside, Is.False, "the owner outside its room");
+            Assert.That(guests.IsKicked(test.Session.CharacterId), Is.False, "the owner");
+            Assert.That(guests.Kick(test.Session.CharacterId), Is.False);
         });
     }
 
@@ -503,6 +567,31 @@ public partial class DesignLabRoomTests {
             Assert.That(Meso(member), Is.EqualTo(meso));
             Assert.That(NoticesOf(member), Does.Contain(DesignLabRewardRules.Message(DesignLabRewardRules.Refusal.NotStored)));
             Assert.That(member.Session.GameEvent.Held(0, DesignLabRewardRules.DailyMark)?.Long() ?? 0, Is.Zero);
+        });
+    }
+
+    // Another character on the project's own account gets nothing: the exclusion is the account's, not the owner's.
+    [Test]
+    public void Reward_SameAccountAltGetsNothing() {
+        Lab();
+        TestGameSession alt = Visitor(2);
+        PartyWith(alt);
+        UgdProject held = SaveNew(script: ClearScript);
+        room.Saved(new UgdProject {
+            Id = held.Id, AccountId = alt.Session.AccountId, Name = held.Name, Script = held.Script, Cubes = held.Cubes,
+            CubeCount = held.CubeCount, ScriptBytes = held.ScriptBytes, Version = held.Version,
+            CreationTime = held.CreationTime, LastModified = held.LastModified,
+        });
+        StartClearRun();
+        long meso = Meso(alt), exp = alt.Session.Player.Value.Character.Exp;
+        alt.TakeSent();
+        Tick(61_000);
+
+        Assert.Multiple(() => {
+            Assert.That(alt.Session.CharacterId, Is.Not.EqualTo(test.Session.CharacterId));
+            Assert.That(Meso(alt), Is.EqualTo(meso));
+            Assert.That(alt.Session.Player.Value.Character.Exp, Is.EqualTo(exp));
+            Assert.That(NoticesOf(alt), Does.Contain(DesignLabRewardRules.Message(DesignLabRewardRules.Refusal.OwnProject)));
         });
     }
 

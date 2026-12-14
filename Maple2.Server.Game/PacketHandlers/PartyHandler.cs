@@ -227,7 +227,20 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
+        ApplyDesignLabKick(session, response.Error, targetCharacterId);
         SendError(session, response);
+    }
+
+    // The owner's kick from the party window while in its own design lab room is a kick from the room too: the member
+    // may not come back this run, even when invited again (DesignLabGuests). It is hooked here, on the kick's answer,
+    // because only the leader's own kick gets no error back, and a kick that leaves two members disbands the party
+    // with no member removal sent. Runs on the room's field thread before its next tick, so the guest goes as kicked.
+    internal static void ApplyDesignLabKick(GameSession session, int error, long targetCharacterId) {
+        if (error == (int) PartyError.none
+            && session.Field is { DesignLabGuests: { } guests } labField
+            && labField.DesignLabOwner == session.CharacterId) {
+            guests.Kick(targetCharacterId);
+        }
     }
 
     private void HandleSetLeader(GameSession session, IByteReader packet) {
