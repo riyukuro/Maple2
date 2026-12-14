@@ -24,7 +24,7 @@ namespace Maple2.Server.Tests.Game;
 // owner only; the Ugd project requests and their answers; the /designlab project commands.
 public partial class DesignLabRoomTests {
     // A script that puts a cube of its own and spawns.
-    private const string ProjectScript = "cube(50100042, 5, 5, 1) spawn(21000029, 2, 2, 1)";
+    private const string ProjectScript = "cube(50100042, -5, -5, 1) spawn(21000029, -2, -2, 1)";
 
     private static readonly Func<string, bool> NoBans = _ => false;
 
@@ -39,9 +39,9 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Save_KeepsTheOwnersCubes() {
         Lab();
-        Play("cube(50100042, 9, 9, 1)");
-        cubes.Place(Cube, 1, 1, 1, 270, 0, out _);
-        cubes.Place(OtherCube, 2, 1, 1, 0, 0, out _);
+        Play("cube(50100042, -9, -9, 1)");
+        cubes.Place(Cube, -1, -1, 1, 270, 0, out _);
+        cubes.Place(OtherCube, -2, -1, 1, 0, 0, out _);
 
         UgdProject saved = SaveNew(script: null);
         UgdProject loaded;
@@ -50,8 +50,8 @@ public partial class DesignLabRoomTests {
         }
 
         Assert.Multiple(() => {
-            Assert.That(loaded.Cubes.OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 3), new UgdCube(OtherCube, 2, 1, 1, 0) }));
-            Assert.That(loaded.Script, Is.EqualTo("cube(50100042, 9, 9, 1)"), "no script given: the room's last played");
+            Assert.That(loaded.Cubes.OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(OtherCube, -2, -1, 1, 0), new UgdCube(Cube, -1, -1, 1, 3) }));
+            Assert.That(loaded.Script, Is.EqualTo("cube(50100042, -9, -9, 1)"), "no script given: the room's last played");
             Assert.That(room.Project?.Id, Is.EqualTo(saved.Id));
             Assert.That(Notices(), Does.Contain($"Project {saved.Id} (hall) saved: 2 cubes"));
         });
@@ -61,17 +61,17 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Load_PutsTheProjectsCubes() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         UgdProject saved = SaveNew();
-        cubes.Place(Cube, 3, 3, 3, 0, 0, out _);
-        Play("cube(50100042, 9, 9, 1) spawn(21000029, 2, 2, 1)");
+        cubes.Place(Cube, -3, -3, 3, 0, 0, out _);
+        Play("cube(50100042, -9, -9, 1) spawn(21000029, -2, -2, 1)");
         Assert.That(room.NpcCount, Is.EqualTo(1));
 
         Assert.That(DesignLabProjects.Load(test.Session, NoBans, saved.Id, out UgdProject? loaded), Is.EqualTo(DesignLabProjects.Code.Ok));
 
         Assert.Multiple(() => {
             Assert.That(loaded!.Id, Is.EqualTo(saved.Id));
-            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, -1, -1, 1, 0) }));
             Assert.That(cubes.Count, Is.EqualTo(1));
             Assert.That(room.IsRunning, Is.False);
             Assert.That(room.NpcCount, Is.Zero);
@@ -84,11 +84,11 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Start_ResetsToTheSavedProject() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 90, 0, out _);
-        cubes.Place(Cube, 2, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 90, 0, out _);
+        cubes.Place(Cube, -2, -1, 1, 0, 0, out _);
         SaveNew();
-        cubes.Place(OtherCube, 3, 3, 3, 0, 0, out _);
-        cubes.RemoveAt(2, 1, 1, 0);
+        cubes.Place(OtherCube, -3, -3, 3, 0, 0, out _);
+        cubes.RemoveAt(-2, -1, 1, 0);
         var rebuilt = new List<int>();
         room.RebuildNavmesh = layer => rebuilt.Add(layer.Count);
         test.TakeSent();
@@ -96,7 +96,7 @@ public partial class DesignLabRoomTests {
         Assert.That(DesignLabProjects.Start(test.Session, NoBans), Is.EqualTo(DesignLabProjects.Code.Ok));
 
         Assert.Multiple(() => {
-            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 1), new UgdCube(Cube, 2, 1, 1, 0) }));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, -2, -1, 1, 0), new UgdCube(Cube, -1, -1, 1, 1) }));
             Assert.That(cubes.Count, Is.EqualTo(3), "the saved two and the script's");
             Assert.That(rebuilt, Is.EqualTo(new[] { 3 }), "rebuilt once, after the script's cube");
             Assert.That(room.IsRunning, Is.True);
@@ -108,7 +108,7 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Stop_KeepsTheProjectsCubes() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         SaveNew();
         DesignLabProjects.Start(test.Session, NoBans);
         Assert.That(cubes.Count, Is.EqualTo(2));
@@ -122,7 +122,7 @@ public partial class DesignLabRoomTests {
         DesignLabProjects.Code again = DesignLabProjects.Start(test.Session, NoBans);
 
         Assert.Multiple(() => {
-            Assert.That(afterStop, Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
+            Assert.That(afterStop, Is.EqualTo(new[] { new UgdCube(Cube, -1, -1, 1, 0) }));
             Assert.That(countAfterStop, Is.EqualTo(1));
             Assert.That(runningAfterStop, Is.False);
             Assert.That(npcsAfterStop, Is.Zero);
@@ -137,7 +137,7 @@ public partial class DesignLabRoomTests {
         Lab();
         SaveNew();
         Assert.That(DesignLabProjects.Start(test.Session, NoBans), Is.EqualTo(DesignLabProjects.Code.Ok));
-        cubes.Place(Cube, 7, 7, 7, 0, 0, out _);
+        cubes.Place(Cube, -7, -7, 7, 0, 0, out _);
 
         DesignLabProjects.Code tooSoon = DesignLabProjects.Start(test.Session, NoBans);
         int countTooSoon = cubes.Count;
@@ -159,7 +159,7 @@ public partial class DesignLabRoomTests {
     public void Start_NeedsAProject() {
         Lab();
         DesignLabProjects.Code none = DesignLabProjects.Start(test.Session, NoBans);
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         LabResult direct = room.Start();
         int keptCubes = cubes.Count;
         cubes.Clear(0);
@@ -189,7 +189,7 @@ public partial class DesignLabRoomTests {
     [TestCase(false)]
     public void Projects_OwnerOnly(bool visitor) {
         Lab(gameMaker: visitor);
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         UgdProject? saved = null;
         if (visitor) {
             saved = SaveNew();
@@ -222,7 +222,7 @@ public partial class DesignLabRoomTests {
         Lab();
         long theirs;
         using (GameStorage.Request db = test.Session.GameStorage.Context()) {
-            theirs = db.SaveUgdProject(test.Session.AccountId + 1, 0, "theirs", "x()", [new UgdCube(Cube, 4, 4, 4, 0)], out _)!.Id;
+            theirs = db.SaveUgdProject(test.Session.AccountId + 1, 0, "theirs", "x()", [new UgdCube(Cube, -4, -4, 4, 0)], out _)!.Id;
         }
 
         var codes = new[] {
@@ -273,7 +273,7 @@ public partial class DesignLabRoomTests {
     [Test]
     public void OwnerLeaving_StopsTheScript_KeepsTheProjectsCubes() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         SaveNew();
         Assert.That(DesignLabProjects.Start(test.Session, NoBans), Is.EqualTo(DesignLabProjects.Code.Ok));
         room.Leave(SecondPlayer().Session.Player);
@@ -294,7 +294,7 @@ public partial class DesignLabRoomTests {
             Assert.That(room.IsRunning, Is.False);
             Assert.That(room.NpcCount, Is.Zero);
             Assert.That(cubes.Count, Is.EqualTo(1));
-            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, -1, -1, 1, 0) }));
         });
     }
 
@@ -320,10 +320,10 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Load_IsPaced() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         UgdProject saved = SaveNew();
         Assert.That(DesignLabProjects.Load(test.Session, NoBans, saved.Id, out _), Is.EqualTo(DesignLabProjects.Code.Ok));
-        cubes.Place(Cube, 2, 2, 2, 0, 0, out _);
+        cubes.Place(Cube, -2, -2, 2, 0, 0, out _);
         test.TakeSent();
         cubePackets.Clear();
 
@@ -348,7 +348,7 @@ public partial class DesignLabRoomTests {
             Assert.That(countTooSoon, Is.EqualTo(2));
             Assert.That(notices, Does.Contain("too fast"));
             Assert.That(later, Is.EqualTo(DesignLabProjects.Code.Ok));
-            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 0) }));
+            Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, -1, -1, 1, 0) }));
         });
     }
 
@@ -366,8 +366,8 @@ public partial class DesignLabRoomTests {
     [Test]
     public void Requests_AnswerEachSub() {
         Lab();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
-        const string script = "cube(50100042, 5, 5, 1)";
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
+        const string script = "cube(50100042, -5, -5, 1)";
         byte[] scriptBytes = Encoding.UTF8.GetBytes(script);
 
         Request(UgdSub.Save, writer => {
@@ -453,18 +453,18 @@ public partial class DesignLabRoomTests {
         builder.RegisterType<DesignLabCommand>().As<GameCommand>().InstancePerDependency();
         var router = new CommandRouter(test.Session, builder.Build());
         router.RegisterCommands();
-        cubes.Place(Cube, 1, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
         Play(ProjectScript);
         test.TakeSent();
 
         router.Invoke("designlab saveas Slime Hall");
         long id = room.Project!.Id;
-        cubes.Place(Cube, 2, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -2, -1, 1, 0, 0, out _);
         router.Invoke("designlab save");
         int version = room.Project!.Version;
         router.Invoke("designlab projects");
         string listed = Notices();
-        cubes.Place(Cube, 3, 1, 1, 0, 0, out _);
+        cubes.Place(Cube, -3, -1, 1, 0, 0, out _);
         router.Invoke($"designlab load {id}");
         int loaded = cubes.Count;
         Tick(DesignLabRoom.PlayGapMs);

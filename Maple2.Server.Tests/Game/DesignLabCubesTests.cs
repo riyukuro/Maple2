@@ -807,13 +807,13 @@ public class DesignLabCubesTests {
     [Test]
     public void Reset_PutsTheProjectAsTheOwners() {
         DesignLabCubes layer = Layer();
-        layer.Place(Cube, 1, 1, 1, 0, 0, out _);
-        layer.Place(Cube, 2, 1, 1, 0, 0, out _, origin: DesignLabCubes.Origin.Script);
+        layer.Place(Cube, -1, -1, 1, 0, 0, out _);
+        layer.Place(Cube, -2, -1, 1, 0, 0, out _, origin: DesignLabCubes.Origin.Script);
         sent.Clear();
         UgdCube[] project = [
-            new(OtherCube, 1, 1, 1, 2), new(Cube, 4, 4, 4, 0),
-            new(Cube, 30, 0, 1, 0), new(Cube, -2, -2, 0, 0), new(Cube, 5, 5, 5, 4), new(Plain, 6, 6, 6, 0), new(Portal, 7, 7, 7, 0),
-            new(Cube, 4, 4, 4, 1),
+            new(OtherCube, -1, -1, 1, 2), new(Cube, -4, -4, 4, 0),
+            new(Cube, -30, 0, 1, 0), new(Cube, -2, -2, 0, 0), new(Cube, -5, -5, 5, 4), new(Plain, -6, -6, 6, 0), new(Portal, -7, -7, 7, 0),
+            new(Cube, -4, -4, 4, 1),
         ];
 
         int put = layer.Reset(project, 9, out int skipped);
@@ -823,11 +823,11 @@ public class DesignLabCubesTests {
         Assert.Multiple(() => {
             Assert.That(put, Is.EqualTo(2));
             Assert.That(skipped, Is.EqualTo(6));
-            Assert.That(layer.HandCubes().OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(OtherCube, 1, 1, 1, 2), new UgdCube(Cube, 4, 4, 4, 0) }));
+            Assert.That(layer.HandCubes().OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(Cube, -4, -4, 4, 0), new UgdCube(OtherCube, -1, -1, 1, 2) }));
             Assert.That(layer.Count, Is.EqualTo(2), "a script Clear keeps them");
             Assert.That(resetSent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ResponseCube, SendOp.ResponseCube, SendOp.LoadCubes }));
             Assert.That(resetSent.Take(2).Select(Convert.ToHexString), Is.EquivalentTo(new[] {
-                Hex(CubePacket.RemoveCube(9, new Vector3B(1, 1, 1))), Hex(CubePacket.RemoveCube(9, new Vector3B(2, 1, 1))) }));
+                Hex(CubePacket.RemoveCube(9, new Vector3B(-1, -1, 1))), Hex(CubePacket.RemoveCube(9, new Vector3B(-2, -1, 1))) }));
             Assert.That(LoadCubesCount(resetSent[2]), Is.EqualTo(2));
         });
     }
@@ -836,7 +836,7 @@ public class DesignLabCubesTests {
     public void Reset_AtTheCap_AndClosed() {
         DesignLabCubes layer = Layer();
         List<UgdCube> project = Enumerable.Range(0, DesignLabCubes.Cap + 5)
-            .Select(i => new UgdCube(Cube, (sbyte) (i % 70 - 45), (sbyte) (i / 70 % 70 - 45), (sbyte) (i / 4900 + 1), 0)).ToList();
+            .Select(i => new UgdCube(Cube, (sbyte) (i % 25 - 24), (sbyte) (i / 25 % 25 - 24), (sbyte) (i / 625 + 1), 0)).ToList();
 
         int put = layer.Reset(project, 0, out int skipped);
         layer.Close();
@@ -853,11 +853,11 @@ public class DesignLabCubesTests {
     [Test]
     public void HandCubes_OwnersOnly() {
         DesignLabCubes layer = Layer();
-        layer.Place(Cube, 1, 1, 1, 90, 0, out _);
-        layer.Place(OtherCube, 2, 1, 1, 180, 0, out _);
-        layer.Place(Cube, 3, 1, 1, 270, 0, out _, origin: DesignLabCubes.Origin.Script);
+        layer.Place(Cube, -1, -1, 1, 90, 0, out _);
+        layer.Place(OtherCube, -2, -1, 1, 180, 0, out _);
+        layer.Place(Cube, -3, -1, 1, 270, 0, out _, origin: DesignLabCubes.Origin.Script);
 
-        Assert.That(layer.HandCubes().OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 1), new UgdCube(OtherCube, 2, 1, 1, 2) }));
+        Assert.That(layer.HandCubes().OrderBy(cube => cube.X), Is.EqualTo(new[] { new UgdCube(OtherCube, -2, -1, 1, 2), new UgdCube(Cube, -1, -1, 1, 1) }));
     }
 
     // The build tool on a taken cell is refused (the cube there stays); its cubes are the owner's, a project keeps them.
@@ -868,15 +868,15 @@ public class DesignLabCubesTests {
         DesignLabCubes layer = session.Field!.DesignLabCubes!;
         int by = session.Player.ObjectId;
         session.HeldCube = new PlotCube(Items[Cube]) { Type = PlotCube.CubeType.Default };
-        Build(session, 10, new Vector3B(1, 1, 1), Cube, rotation: 90);
+        Build(session, 10, new Vector3B(-1, -1, 1), Cube, rotation: 90);
         test.TakeSent();
 
-        Build(session, 10, new Vector3B(1, 1, 1), Cube);
+        Build(session, 10, new Vector3B(-1, -1, 1), Cube);
         List<string> taken = Sent(test);
 
         Assert.Multiple(() => {
             Assert.That(taken, Is.EqualTo(new[] { Hex(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_create_on_non_empty_area, by)) }));
-            Assert.That(layer.HandCubes(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 1) }));
+            Assert.That(layer.HandCubes(), Is.EqualTo(new[] { new UgdCube(Cube, -1, -1, 1, 1) }));
         });
     }
     #endregion
