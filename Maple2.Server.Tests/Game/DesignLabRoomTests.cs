@@ -505,6 +505,15 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     }
 
     [Test]
+    public void Log_SpacesOutItsValues() {
+        Lab();
+        Play("log(42, true, nil)");
+        string lines = Notices();
+        Assert.That(lines, Does.Contain("42    true    nil"));
+        Assert.That(lines, Does.Not.Contain("\t"));
+    }
+
+    [Test]
     public void Errors_ComeBackAsChatLines() {
         Lab();
         Play("");

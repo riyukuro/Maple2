@@ -414,10 +414,11 @@ public sealed class DesignLabRoom : IDisposable {
         return result;
     }
 
-    // Script text (log, error): a notice's text is HTML-encoded by its packet (InterfaceText).
+    // Script text (log, error): a notice's text is HTML-encoded by its packet (InterfaceText). log() joins its values
+    // with tabs, as Lua's print does; the chat line draws a tab with no width, so each tab goes out as four spaces.
     private void SendOwner(string text) {
         FieldPlayer? owner = Owner();
-        owner?.Session.Send(NoticePacket.Message(text));
+        owner?.Session.Send(NoticePacket.Message(text.Replace("\t", "    ")));
     }
 
     private FieldPlayer? Owner() => field.Players.Values.FirstOrDefault(player => player.Session.CharacterId == ownerId);
