@@ -658,6 +658,24 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         Assert.That(Error("finish('fail', 'darn')"), Does.Contain("banned word"));
     }
 
+    // finish() sends the reward window its title and the run's time since Play (whole seconds), clear or fail.
+    [TestCase("clear", true)]
+    [TestCase("fail", false)]
+    public void Finish_SendsTheRunTime(string result, bool win) {
+        Lab();
+        Play("x = 1");
+        now += 65_900;
+        True($"finish('{result}') == nil");
+
+        byte[] reward = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.DungeonReward);
+
+        Assert.Multiple(() => {
+            Assert.That(reward[2], Is.EqualTo(0), "the dungeon result mode");
+            Assert.That(reward[3], Is.EqualTo(win ? 1 : 0), "the win flag");
+            Assert.That(BitConverter.ToInt32(reward, 9), Is.EqualTo(65), "the seconds");
+        });
+    }
+
     // A kill of a script's npc runs npc_dead and gives nothing in a lab room: no exp, no drop, no quest progress. In a
     // plain field (the mutant: the room without the GameMaker instance) the same kill counts.
     [TestCase(true)]

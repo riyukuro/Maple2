@@ -856,6 +856,13 @@ public sealed class DesignLabRoom : IDisposable {
             calls.Clear();
             events.Clear();
             field.Broadcast(DungeonRoomPacket.DungeonResult(state, new Dictionary<long, DungeonUserResult>()));
+            // The reward window the closing photo opens takes its title and time from a reward packet (OnRewardPacket,
+            // uidungeonrewarddialog.cpp:557: the win flag picks the clear or fail title and time label); without one it
+            // keeps its defaults (the time text "time"). The time is the run's since Play; the room rewards nothing.
+            field.Broadcast(DungeonRewardPacket.Dungeon(new DungeonUserRecord(0, 0) {
+                IsDungeonSuccess = state == DungeonState.Clear,
+                TotalSeconds = (int) Math.Clamp((clock() - playStart) / 1000, 0, int.MaxValue),
+            }));
             if (text != null) {
                 field.Broadcast(MassiveEventPacket.Banner(BannerType.Text, text, 5000));
             }
