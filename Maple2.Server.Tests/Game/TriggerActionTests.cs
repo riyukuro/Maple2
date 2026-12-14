@@ -579,7 +579,7 @@ public class TriggerInteractTests : TriggerTestBase {
     }
 
     // set_interact_object (9124) and object_interacted (6766): the named objects take the state, the others keep theirs;
-    // the condition holds once any named object is in the state.
+    // the condition holds once every named object is in the state.
     [Test]
     public void SetInteractObject_ThenInteracted() {
         Start();
@@ -596,6 +596,27 @@ public class TriggerInteractTests : TriggerTestBase {
         Assert.That(Sent(SendOp.InteractObject), Has.Count.EqualTo(2));
         Assert.That(Condition("""<condition name="object_interacted" interact_ids="10001,10002" state="0" />"""), Is.True);
         Assert.That(Condition("""<condition name="object_interacted" interact_ids="10003" state="0" />"""), Is.False);
+    }
+
+    // 02000356 (and 02000213) bossspawn waits on its three flames (object_interacted 10000259-10000261, state 2):
+    // KMS2 adds the boss only after the third flame is put out. 02000298's number lock waits on four of nine buttons
+    // for the right answer and on each other button alone for a wrong one.
+    [Test]
+    public void ObjectInteracted_NeedsEveryNamedObject() {
+        Start();
+        FieldInteract[] flames = [Add(10000259, "f1"), Add(10000260, "f2"), Add(10000261, "f3")];
+        const string allOut = """<condition name="object_interacted" interact_ids="10000259,10000260,10000261" state="2" />""";
+
+        Action("""<action name="set_interact_object" trigger_ids="10000259" state="2" />""");
+        Assert.That(Condition(allOut), Is.False);
+        Action("""<action name="set_interact_object" trigger_ids="10000260" state="2" />""");
+        Assert.That(Condition(allOut), Is.False);
+        Action("""<action name="set_interact_object" trigger_ids="10000261" state="2" />""");
+        Assert.That(Condition(allOut), Is.True);
+        Assert.That(flames.Select(flame => flame.State), Is.All.EqualTo(InteractState.Hidden));
+
+        // a named object that is not in the field never holds the condition
+        Assert.That(Condition("""<condition name="object_interacted" interact_ids="10000259,10000262" state="2" />"""), Is.False);
     }
 
     // 02000393 (and 02000385) pick a character: three statues (10001083-10001085: reactCount 1, resetTime 10000,

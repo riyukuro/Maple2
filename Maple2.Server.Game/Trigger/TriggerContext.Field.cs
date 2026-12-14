@@ -665,13 +665,21 @@ public partial class TriggerContext {
     public bool ObjectInteracted(int[] interactIds, int stateValue) {
         var state = (InteractState) stateValue;
         DebugLog("[ObjectInteracted] interactIds:{Ids}, state:{State}", string.Join(", ", interactIds), state);
+        // Every named object must be in the state (an id is in it when one of its objects is). KMS2 adds Devorak
+        // (02000356 bossspawn waits on its three flames 10000259-10000261 in state 2) only after the third flame is
+        // put out, not after the first; 02000298's number lock tells the right four of nine buttons from each wrong
+        // one with this condition, which an any-of reading opens with the first right button.
+        if (interactIds.Length == 0) {
+            return false;
+        }
+        var inState = new HashSet<int>();
         foreach (FieldInteract interact in Field.EnumerateInteract()) {
-            if (interactIds.Contains(interact.Value.Id) && interact.State == state) {
-                return true;
+            if (interact.State == state) {
+                inState.Add(interact.Value.Id);
             }
         }
 
-        return false;
+        return interactIds.All(inState.Contains);
     }
 
     public bool PvpZoneEnded(int boxId) {
