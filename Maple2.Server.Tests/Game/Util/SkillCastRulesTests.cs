@@ -1264,6 +1264,28 @@ public class SkillCastRulesTests {
         });
     }
 
+    // A model with no animation row (23000046's npc data names a kfm the model pack does not ship) is not cancelled: its
+    // cast fires each attack of the motion without keys. Its sequences are not asked; a level without a sequence still
+    // fires at once.
+    [Test]
+    public void ModelWithoutRowFiresKeyless() {
+        int asked = 0;
+        bool Play() {
+            asked++;
+            return false;
+        }
+        var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack));
+        SkillMetadataMotion threeHits = Motion("Attack_01_A") with { Attacks = [attack, attack, attack] };
+        Assert.Multiple(() => {
+            Assert.That(SkillCastRules.StartOf([Motion("Attack_01_A")], Play, hasRig: false), Is.EqualTo(SkillCastRules.CastStart.NoRig));
+            Assert.That(SkillCastRules.StartOf([Motion(""), Motion("Attack_01_A")], Play, hasRig: false), Is.EqualTo(SkillCastRules.CastStart.NoRig));
+            Assert.That(SkillCastRules.StartOf([Motion("")], Play, hasRig: false), Is.EqualTo(SkillCastRules.CastStart.FireNow));
+            Assert.That(asked, Is.EqualTo(0));
+            Assert.That(SkillCastRules.KeylessAttacks(threeHits), Is.EqualTo(new byte[] { 0, 1, 2 }));
+            Assert.That(SkillCastRules.KeylessAttacks(Motion("Attack_01_A")), Is.Empty);
+        });
+    }
+
     // KR Mason 50102201 level 1: motion 0 plays Attack_01_A, motion 1 names no sequence. Motion 1 plays nothing, so the
     // cast ends after motion 0 (it was sent and then cancelled). A level with no sequence at all fires at once instead,
     // and motion 0 is never held back.

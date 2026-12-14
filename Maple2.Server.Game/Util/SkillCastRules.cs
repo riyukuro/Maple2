@@ -293,13 +293,25 @@ public static class SkillCastRules {
     // first attack in the same call (MyPC::vfunc_102 -> StateSkill::FireFirstAttack), with no animation and no key to
     // wait for. Such a cast fires its attack 0 at once and ends. A level with a sequence plays the motion's and fires
     // at its keys; a motion whose sequence the model lacks (or names none in a level that has one) cannot play.
-    public enum CastStart { Play, FireNow, Cancel }
+    // A model with no animation row at all (no keys known for any of its sequences: the ingest found no kfm of its name)
+    // fires each motion's attacks at once, as a point the sequence has no key for fires at the end key, rather than
+    // never landing; such an npc is logged once.
+    public enum CastStart { Play, FireNow, Cancel, NoRig }
 
     public static bool CastsWithoutSequence(IEnumerable<SkillMetadataMotion> motions) =>
         motions.All(motion => string.IsNullOrEmpty(motion.MotionProperty.SequenceName));
 
-    public static CastStart StartOf(IEnumerable<SkillMetadataMotion> motions, Func<bool> playSequence) =>
-        CastsWithoutSequence(motions) ? CastStart.FireNow : playSequence() ? CastStart.Play : CastStart.Cancel;
+    public static CastStart StartOf(IEnumerable<SkillMetadataMotion> motions, Func<bool> playSequence, bool hasRig = true) =>
+        CastsWithoutSequence(motions) ? CastStart.FireNow
+        : !hasRig ? CastStart.NoRig
+        : playSequence() ? CastStart.Play : CastStart.Cancel;
+
+    // The attacks a motion of a model without keys fires (CastStart.NoRig): each of them, in order.
+    public static IEnumerable<byte> KeylessAttacks(SkillMetadataMotion motion) {
+        for (int i = 0; i < motion.Attacks.Length && i < byte.MaxValue; i++) {
+            yield return (byte) i;
+        }
+    }
 
     // A motion that names no sequence in a level whose other motions name one plays nothing: the client starts the skill
     // state with an empty name (StateSkill::FUN_1417f0940), so no key comes and no attack fires, and the state ends at

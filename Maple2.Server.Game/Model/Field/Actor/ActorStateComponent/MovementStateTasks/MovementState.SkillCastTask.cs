@@ -92,6 +92,10 @@ public partial class MovementState {
         actor.ApplyEffects(cast.Metadata.Data.Skills, actor, actor, EventConditionType.Activate, skillId: cast.SkillId, targets: [actor]);
     }
 
+    private static readonly Serilog.ILogger Logger = Serilog.Log.ForContext<MovementState>();
+    // the models a cast without keys was logged for (once each)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> NoRigLogged = new(StringComparer.OrdinalIgnoreCase);
+
     private void SkillCast(NpcSkillCastTask task, int id, short level, long uid, byte motion) {
         if (CastTask != task) {
             CastTask?.Cancel();
@@ -129,7 +133,8 @@ public partial class MovementState {
 
         AnimationSequenceMetadata? sequence = null;
         SkillCastRules.CastStart start = SkillCastRules.StartOf(cast.Metadata.Data.Motions,
-            () => actor.Animation.TryPlaySequence(cast.Motion.MotionProperty.SequenceName, cast.Motion.MotionProperty.SequenceSpeed, AnimationType.Skill, out sequence, skill: cast.Metadata));
+            () => actor.Animation.TryPlaySequence(cast.Motion.MotionProperty.SequenceName, cast.Motion.MotionProperty.SequenceSpeed, AnimationType.Skill, out sequence, skill: cast.Metadata),
+            hasRig: actor.Animation.RigMetadata is not null);
         if (start == SkillCastRules.CastStart.Cancel) {
             task.Cancel();
 
@@ -145,6 +150,25 @@ public partial class MovementState {
             if (task is { FaceTarget: 3, FaceTargetTick: > 0 } && task.FacePos == Vector3.Zero) {
                 task.FaceTrackUntil = actor.Field.FieldTick + task.FaceTargetTick;
             }
+        }
+
+        if (start == SkillCastRules.CastStart.NoRig) {
+            // No keys for the model: the motion's attacks go out with its cast, then the next motion as at its end key.
+            string model = actor.Value.Metadata.Model.Name;
+            if (NoRigLogged.TryAdd(model, 0)) {
+                Logger.Warning("Npc {NpcId} model {Model} has no animation row: its casts fire their attacks without keys", actor.Value.Id, model);
+            }
+            List<IActor> targets = CastTargets();
+            foreach (byte attack in SkillCastRules.KeylessAttacks(cast.Motion)) {
+                actor.SkillState.SkillCastAttack(cast, attack, targets);
+            }
+            if (motion + 1 < cast.Metadata.Data.Motions.Length) {
+                SkillCast(task, id, level, 0, (byte) (motion + 1));
+                return;
+            }
+            task.Completed();
+
+            return;
         }
 
         if (start == SkillCastRules.CastStart.FireNow) {
