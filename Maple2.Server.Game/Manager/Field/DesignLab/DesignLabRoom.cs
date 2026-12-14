@@ -92,6 +92,8 @@ public sealed class DesignLabRoom : IDisposable {
     private readonly Queue<(string Event, object? A, object? B)> events = new();
     private readonly Dictionary<string, long> textNext = new();
     private long dropNoteNext;
+    // The end of the shown captions' time: the room is in the cinematic key mode until then; 0 when it is not.
+    private long captionEnd;
     private long requestNext;
     private long requestNoteNext;
     private long hostWindow = long.MinValue / 2;
@@ -296,6 +298,9 @@ public sealed class DesignLabRoom : IDisposable {
         long now = clock();
         ClosePortals(now);
         PruneNpcs();
+        if (captionEnd > 0 && now >= captionEnd) {
+            EndCaptions();
+        }
         if (!script.IsRunning || finished) {
             events.Clear();
             return;
@@ -471,6 +476,7 @@ public sealed class DesignLabRoom : IDisposable {
         }
         portals.Clear();
         HideTimers();
+        EndCaptions();
         calls.Clear();
         boxes.Clear();
         events.Clear();
@@ -480,6 +486,15 @@ public sealed class DesignLabRoom : IDisposable {
             Cubes.Clear(field.DesignLabActorId, scriptOnly: true);
         }
         finished = false;
+    }
+
+    // The captions' time is over (or the room resets): the key mode goes off, which takes the caption pane with it.
+    private void EndCaptions() {
+        if (captionEnd == 0) {
+            return;
+        }
+        captionEnd = 0;
+        field.Broadcast(CinematicPacket.ToggleUi(false));
     }
 
     // A shown countdown is ended by a zero-length one in its place.
@@ -796,6 +811,14 @@ public sealed class DesignLabRoom : IDisposable {
             if (!TextAllowed("caption")) {
                 return false;
             }
+            // The client shows a caption only in the cinematic sub scene: its pane (UICutSceneCinematic) is shown as the sub
+            // scene is entered and hidden as it is left (uiservice.cpp:843-846, 902-904), and OnPacketSetCaption returns
+            // without its movie (uicutscenecinematic.cpp:727-730). So the room enters the key mode for the caption's time,
+            // as a trigger does around show_caption with set_cinematic_ui, and leaves it when the last caption is over.
+            if (captionEnd == 0) {
+                field.Broadcast(CinematicPacket.ToggleUi(true));
+            }
+            captionEnd = Math.Max(captionEnd, clock() + duration);
             field.Broadcast(CinematicPacket.Caption("VerticalCaption", title, description, Align.center, 0, 0, duration, 1f));
             return true;
         });

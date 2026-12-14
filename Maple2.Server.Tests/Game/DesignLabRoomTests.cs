@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -531,10 +531,45 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         Play("");
         test.TakeSent();
         True("caption('Hall', 'Clear it', 2) == true");
-        Assert.That(SentOf(SendOp.Cinematic), Is.EqualTo(1));
+        // The key mode goes on, then the caption.
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:1", "10" }));
         Assert.That(Error("caption('Hall')"), Does.Contain("must be a string"));
         Assert.That(Error("caption('darn', 'x')"), Does.Contain("banned word"));
     }
+
+    [Test]
+    public void Caption_RunsInTheCinematicKeyModeForItsTime() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        True("caption('Hall', 'Clear it', 3) == true");
+        test.TakeSent();
+        Tick(1500);
+        // A second caption while one shows keeps the key mode on; a shorter one does not cut the first's time.
+        True("caption('Next', 'On', 1) == true");
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "10" }));
+        Tick(1000);
+        Assert.That(Cinematics(), Is.Empty);
+        Tick(1000);
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:0" }));
+        Tick(5000);
+        Assert.That(Cinematics(), Is.Empty);
+    }
+
+    [Test]
+    public void Caption_KeyModeEndsWhenTheRoomResets() {
+        Lab();
+        Play("caption('Hall', 'Clear it', 10)");
+        test.TakeSent();
+        Play("");
+        Assert.That(Cinematics(), Is.EqualTo(new[] { "1:0" }));
+    }
+
+    // The cinematic packets sent since the last take: the command, and for the key mode its flag.
+    private string[] Cinematics() => test.TakeSent()
+        .Where(packet => TestGameSession.Op(packet) == SendOp.Cinematic)
+        .Select(packet => packet[2] == 1 ? $"1:{packet[3]}" : packet[2].ToString())
+        .ToArray();
 
     [Test]
     public void Log_GoesToTheOwner() {
