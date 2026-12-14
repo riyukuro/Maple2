@@ -67,9 +67,14 @@ public static class UgcRules {
         return new DateTimeOffset(local, zone.GetUtcOffset(local));
     }
 
-    // The slot's hour (in the server's zone) has not ended yet.
+    // The slot's hour (in the server's zone) exists and has not ended yet. An hour skipped by a daylight saving
+    // change does not exist in the zone: it never goes live and would reload from its UTC start as the next hour.
     public static bool BannerTimeOpen(int date, int hour, DateTimeOffset now, TimeZoneInfo zone) {
         if (!BannerTimeValid(date, hour)) {
+            return false;
+        }
+        var local = new DateTime(date / 10000, date % 10000 / 100, date % 100, hour, 0, 0, DateTimeKind.Unspecified);
+        if (zone.IsInvalidTime(local)) {
             return false;
         }
         return BannerStart(date, hour, zone).AddHours(1) > now;

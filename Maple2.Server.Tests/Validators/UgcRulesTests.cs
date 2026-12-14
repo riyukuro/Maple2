@@ -264,6 +264,52 @@ public class UgcRulesTests {
         Assert.That(UgcRules.BannerTimeOpen(20260230, 5, now, TimeZoneInfo.Utc), Is.False);
     }
 
+    // UTC-6 with daylight saving (+1) from the 2nd Sunday of March 02:00 to the 1st Sunday of November 02:00.
+    static TimeZoneInfo DstZone() {
+        var start = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 2, DayOfWeek.Sunday);
+        var end = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1, DayOfWeek.Sunday);
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1), start, end);
+        return TimeZoneInfo.CreateCustomTimeZone("Test DST", TimeSpan.FromHours(-6), "Test DST", "Test ST", "Test DT", [rule]);
+    }
+
+    // 2026-03-08 02:00 does not exist in the zone (01:59 -> 03:00): it is never open, not even the day before.
+    [Test]
+    public void BannerTimeOpenSkipsTheSpringForwardHour() {
+        TimeZoneInfo zone = DstZone();
+        var dayBefore = new DateTimeOffset(2026, 3, 7, 18, 0, 0, TimeSpan.Zero);
+        Assert.That(UgcRules.BannerTimeOpen(20260308, 2, dayBefore, zone), Is.False);
+        Assert.That(UgcRules.BannerTimeOpen(20260308, 1, dayBefore, zone), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20260308, 3, dayBefore, zone), Is.True);
+
+        var at0330 = new DateTimeOffset(2026, 3, 8, 8, 30, 0, TimeSpan.Zero);
+        Assert.That(UgcRules.BannerTimeOpen(20260308, 2, at0330, zone), Is.False);
+        Assert.That(UgcRules.BannerTimeOpen(20260308, 3, at0330, zone), Is.True);
+        var three = new BannerSlot(1, 20260308, 3, zone);
+        var reloaded = new BannerSlot(9, three.ActivateTime, 1, null, zone);
+        Assert.That((reloaded.Date, reloaded.Hour), Is.EqualTo((20260308, 3)));
+
+        var slots = new List<BannerSlot>();
+        UgcRules.ReserveBannerSlots(slots, 1, [(20260308, 2), (20260308, 3)], 7, 24, dayBefore, zone, out List<BannerSlot> created);
+        Assert.That(created.Select(slot => slot.Hour), Is.EqualTo(new[] { 3 }));
+    }
+
+    // 2026-11-01 01:00 happens twice (CDT, then CST): the slot stays open through both and is live in both.
+    [Test]
+    public void BannerTimeOpenThroughTheFallBackHour() {
+        TimeZoneInfo zone = DstZone();
+        var first = new DateTimeOffset(2026, 11, 1, 6, 30, 0, TimeSpan.Zero);
+        var second = new DateTimeOffset(2026, 11, 1, 7, 30, 0, TimeSpan.Zero);
+        Assert.That(UgcRules.BannerTimeOpen(20261101, 1, first, zone), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20261101, 1, second, zone), Is.True);
+        Assert.That(UgcRules.BannerTimeOpen(20261101, 1, new DateTimeOffset(2026, 11, 1, 8, 0, 0, TimeSpan.Zero), zone), Is.False);
+
+        var slots = new List<BannerSlot> { new(1, 20261101, 1, zone) };
+        UgcRules.SetLiveBannerSlot(slots, first, zone);
+        Assert.That(slots[0].Active, Is.True);
+        UgcRules.SetLiveBannerSlot(slots, second, zone);
+        Assert.That(slots[0].Active, Is.True);
+    }
+
     [Test]
     public void GuildMarkBytes() {
         var writer = new ByteWriter();
