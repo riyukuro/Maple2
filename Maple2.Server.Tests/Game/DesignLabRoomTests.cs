@@ -49,7 +49,10 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     private long now;
 
     [TearDown]
-    public void CloseRoom() => room?.Close();
+    public void CloseRoom() {
+        room?.Close();
+        wall = Noon;
+    }
 
     // A lab room the test player owns with the room set on the field; spawnable: the caster, Slime and Boss.
     private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null, LabBudget? budget = null) {

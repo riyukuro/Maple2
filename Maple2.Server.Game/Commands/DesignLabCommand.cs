@@ -19,7 +19,8 @@ namespace Maple2.Server.Game.Commands;
 // the command; DESIGN_LAB decides who the lab takes (DesignLabRules.EntryRefusal). In the owner's own room
 // /designlab cube|fill|uncube build on the room's cube layer as the room's script does (DesignLabCubes), and
 // /designlab projects|save|saveas|load|start|stop|rename|delete use the room's projects as the GameMaker dialog's
-// requests do (DesignLabProjects). /designlab join [owner] enters the room of a party member who is in it (the
+// requests do (DesignLabProjects), as do publish|browse|play|rate|report|unpublish for the published projects and a
+// GM's hide|unhide (checked as the GM commands are, anywhere). /designlab join [owner] enters the room of a party member who is in it (the
 // owner's party only, DesignLabGuests), and the owner's /designlab kick name sends a guest out for the run.
 public class DesignLabCommand : GameCommand {
     private readonly GameSession session;
@@ -44,6 +45,14 @@ public class DesignLabCommand : GameCommand {
         AddCommand(new ProjectCommand(session, banned, "stop", "Stop the script; your cubes stay."));
         AddCommand(new ProjectCommand(session, banned, "rename", "Rename a project: id name."));
         AddCommand(new ProjectCommand(session, banned, "delete", "Delete a project: id."));
+        AddCommand(new ProjectCommand(session, banned, "publish", "Publish a project as a new version: id [description]."));
+        AddCommand(new ProjectCommand(session, banned, "browse", "List published projects: [new|top|friends|mine] [page] [search]."));
+        AddCommand(new ProjectCommand(session, banned, "play", "Load a published project to play: id."));
+        AddCommand(new ProjectCommand(session, banned, "rate", "Rate a published project you cleared: id score (1-5)."));
+        AddCommand(new ProjectCommand(session, banned, "report", "Report a published project: id reason (1 offensive, 2 copied, 3 broken, 4 spam, 5 other)."));
+        AddCommand(new ProjectCommand(session, banned, "unpublish", "Withdraw your published project: id."));
+        AddCommand(new ProjectCommand(session, banned, "hide", "GM: hide a published project: id."));
+        AddCommand(new ProjectCommand(session, banned, "unhide", "GM: unhide a published project: id."));
         this.SetHandler<InvocationContext>(Handle);
     }
 
@@ -219,9 +228,68 @@ public class DesignLabCommand : GameCommand {
                 case "delete" when id > 0:
                     DesignLabProjects.Delete(session, banned, id);
                     return;
+                case "publish" when id > 0:
+                    DesignLabProjects.Publish(session, banned, id, rest, out _);
+                    return;
+                case "browse":
+                    Browse(words);
+                    return;
+                case "play" when id > 0:
+                    DesignLabProjects.PlayPublished(session, banned, id, out _);
+                    return;
+                case "rate" when id > 0 && words.Length > 1 && byte.TryParse(words[1], out byte score):
+                    DesignLabProjects.Rate(session, id, score, out _);
+                    return;
+                case "report" when id > 0 && words.Length > 1 && byte.TryParse(words[1], out byte reason):
+                    DesignLabProjects.Report(session, id, reason);
+                    return;
+                case "unpublish" when id > 0:
+                    DesignLabProjects.Withdraw(session, id);
+                    return;
+                case "hide" or "unhide" when id > 0:
+                    DesignLabProjects.Hide(session, id, Name == "hide");
+                    return;
                 default:
                     session.Send(NoticePacket.Message(Description ?? Name));
                     return;
+            }
+        }
+
+        // [new|top|friends|mine] [page from 1] [search words].
+        private void Browse(string[] words) {
+            int at = 0;
+            UgdPublishRules.Sort sort = UgdPublishRules.Sort.Newest;
+            if (words.Length > at) {
+                UgdPublishRules.Sort? named = words[at].ToLowerInvariant() switch {
+                    "new" => UgdPublishRules.Sort.Newest,
+                    "top" => UgdPublishRules.Sort.TopRated,
+                    "friends" => UgdPublishRules.Sort.Friends,
+                    "mine" => UgdPublishRules.Sort.Mine,
+                    _ => null,
+                };
+                if (named != null) {
+                    sort = named.Value;
+                    at++;
+                }
+            }
+            int page = 0;
+            if (words.Length > at && int.TryParse(words[at], out int number)) {
+                page = Math.Max(0, number - 1);
+                at++;
+            }
+            string search = string.Join(' ', words.Skip(at));
+            if (DesignLabProjects.Browse(session, (byte) sort, page, search, out UgdBrowsePage? found) != DesignLabProjects.Code.Ok || found == null) return;
+            if (found.Entries.Count == 0) {
+                session.Send(NoticePacket.Message("No published projects found."));
+                return;
+            }
+            int pages = (found.Total + UgdPublishRules.PageSize - 1) / UgdPublishRules.PageSize;
+            session.Send(NoticePacket.Message($"Published projects, page {found.Page + 1} of {pages} ({found.Total}):"));
+            foreach (UgdPublished entry in found.Entries) {
+                string rating = entry.RatingCount == 0 ? "no ratings" : $"{entry.Average100 / 100.0:0.00} from {entry.RatingCount}";
+                string mine = entry.MyScore != 0 ? $", you rated {entry.MyScore}" : entry.Cleared ? ", cleared" : string.Empty;
+                string hidden = entry.Hidden ? " (hidden)" : string.Empty;
+                session.Send(NoticePacket.Message($"{entry.Id} {entry.Name} by {entry.AuthorName} v{entry.Version}{hidden}: {entry.CubeCount} cubes, {rating}, {entry.Clears} clears{mine}"));
             }
         }
     }

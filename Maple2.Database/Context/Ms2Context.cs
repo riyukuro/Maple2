@@ -75,6 +75,9 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
     internal DbSet<CashBuyLimitHistory> CashBuyLimitHistory { get; set; } = null!;
     internal DbSet<UgdProject> UgdProject { get; set; } = null!;
+    internal DbSet<UgdPublished> UgdPublished { get; set; } = null!;
+    internal DbSet<UgdRating> UgdRating { get; set; } = null!;
+    internal DbSet<UgdReport> UgdReport { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
@@ -152,5 +155,8 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);
         modelBuilder.Entity<CashBuyLimitHistory>(Maple2.Database.Model.CashBuyLimitHistory.Configure);
         modelBuilder.Entity<UgdProject>(Maple2.Database.Model.UgdProject.Configure);
+        modelBuilder.Entity<UgdPublished>(Maple2.Database.Model.UgdPublished.Configure);
+        modelBuilder.Entity<UgdRating>(Maple2.Database.Model.UgdRating.Configure);
+        modelBuilder.Entity<UgdReport>(Maple2.Database.Model.UgdReport.Configure);
     }
 }

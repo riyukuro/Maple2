@@ -435,7 +435,7 @@ public partial class DesignLabRoomTests {
         Request(UgdSub.Load, writer => writer.WriteInt(1));
         Request(UgdSub.Rename, writer => writer.WriteLong(1));
         Request(UgdSub.Delete);
-        Request(0x27);
+        Request(0x2E);
 
         using GameStorage.Request db = test.Session.GameStorage.Context();
         Assert.Multiple(() => {

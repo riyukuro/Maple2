@@ -2528,6 +2528,138 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("ugd-project", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.UgdPublished", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("Clears")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("CubeCount")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Cubes")
+                        .IsRequired()
+                        .HasColumnType("blob");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<bool>("Hidden")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<long>("ProjectId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("PublishTime")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("RatingCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RatingSum")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Script")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("ScriptBytes")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Withdrawn")
+                        .HasColumnType("tinyint(1)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PublishTime");
+
+                    b.HasIndex("AccountId", "ProjectId")
+                        .IsUnique();
+
+                    b.ToTable("ugd-published", (string)null);
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdRating", b =>
+                {
+                    b.Property<long>("PublishedId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.Property<long>("CharacterId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ClearTime")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("RateTime")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<byte>("Score")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.HasKey("PublishedId", "Version", "CharacterId");
+
+                    b.HasIndex("CharacterId");
+
+                    b.ToTable("ugd-rating", (string)null);
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdReport", b =>
+                {
+                    b.Property<long>("PublishedId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CharacterId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Reason")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.Property<bool>("Reviewed")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("Time")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("PublishedId", "AccountId");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("ugd-report", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.WeddingHall", b =>
                 {
                     b.Property<long>("Id")
@@ -3057,6 +3189,45 @@ namespace Maple2.Server.World.Migrations
                     b.HasOne("Maple2.Database.Model.Account", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdPublished", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdRating", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Character", null)
+                        .WithMany()
+                        .HasForeignKey("CharacterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Maple2.Database.Model.UgdPublished", null)
+                        .WithMany()
+                        .HasForeignKey("PublishedId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdReport", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Maple2.Database.Model.UgdPublished", null)
+                        .WithMany()
+                        .HasForeignKey("PublishedId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -9,6 +9,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Database.Extensions;
+using Maple2.Database.Storage;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -189,6 +190,10 @@ public sealed class DesignLabRoom : IDisposable {
     // last one played (a console line is not kept) or the project's.
     public UgdProject? Project { get; private set; }
     public string Script { get; private set; } = string.Empty;
+    // The published entry and version the held project came from (DesignLabProjects.PlayPublished), 0 for an own
+    // project. Such a project is not saved from the room, and a clear of its run is recorded for rating.
+    public long PublishedId { get; private set; }
+    public int PublishedVersion { get; private set; }
 
     // The navmesh rebuild (the room's navmesh from its cubes): once a Play has run (its script's cubes are in), and on
     // a Start with no script once the project's cubes are in. The field's rebuild by default; none: npcs walk the
@@ -202,7 +207,15 @@ public sealed class DesignLabRoom : IDisposable {
         int put = Cubes.Reset(project.Cubes, field.DesignLabActorId, out _);
         Project = project;
         Script = project.Script;
+        PublishedId = 0;
+        PublishedVersion = 0;
         return put;
+    }
+
+    // The held project (just loaded) is version of published entry id.
+    public void HoldPublished(long id, int version) {
+        PublishedId = id;
+        PublishedVersion = version;
     }
 
     // A load request: paced as a Play (the project's read and its cubes' reset count), so it is refused before fetch
@@ -228,6 +241,8 @@ public sealed class DesignLabRoom : IDisposable {
     // deleted; the room keeps its cubes and Script.
     public void Saved(UgdProject? project) {
         Project = project;
+        PublishedId = 0;
+        PublishedVersion = 0;
         if (project != null) {
             Script = project.Script;
         }
@@ -1028,6 +1043,17 @@ public sealed class DesignLabRoom : IDisposable {
             session.Send(DungeonRewardPacket.Dungeon(record));
             if (refusal != DesignLabRewardRules.Refusal.None && cleared) {
                 session.Send(NoticePacket.Message(DesignLabRewardRules.Message(refusal)));
+            }
+            // A published version's clear: another account's character may rate that version now (RecordUgdClear
+            // refuses the author's own account).
+            if (cleared && projectRun && PublishedId != 0) {
+                bool recorded;
+                using (GameStorage.Request db = session.GameStorage.Context()) {
+                    recorded = db.RecordUgdClear(PublishedId, PublishedVersion, session.CharacterId, session.AccountId, wallNow.ToUniversalTime());
+                }
+                if (recorded) {
+                    session.Send(NoticePacket.Message($"Rate published project {PublishedId} (1-5): /designlab rate {PublishedId} <score>."));
+                }
             }
         }
     }

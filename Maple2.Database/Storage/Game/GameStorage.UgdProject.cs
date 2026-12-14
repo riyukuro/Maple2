@@ -30,8 +30,8 @@ public partial class GameStorage {
             return FindUgdProject(accountId, id)?.ToProject();
         }
 
-        // id 0: a new project (name needed, refused past MaxProjects); otherwise the account's project id takes the cubes
-        // and the script, and its name when one is given. Null with the reason when refused.
+        // id 0: a new project (name needed, refused past MaxProjects, counting UgdSlotsUsed); otherwise the account's
+        // project id takes the cubes and the script, and its name when one is given. Null with the reason when refused.
         public UgdProject? SaveUgdProject(long accountId, long id, string? name, string script, IReadOnlyCollection<UgdCube> cubes,
                                           out UgdProjectRules.Error error) {
             error = UgdProjectRules.Check(script, cubes);
@@ -45,7 +45,8 @@ public partial class GameStorage {
             DateTime now = DateTime.UtcNow;
             Model.UgdProject? model;
             if (id == 0) {
-                if (Context.UgdProject.Count(project => project.AccountId == accountId) >= UgdProjectRules.MaxProjects) {
+                // A live published entry whose project was deleted still takes a slot (UgdPublishRules).
+                if (UgdSlotsUsed(accountId) >= UgdProjectRules.MaxProjects) {
                     error = UgdProjectRules.Error.Full;
                     return null;
                 }

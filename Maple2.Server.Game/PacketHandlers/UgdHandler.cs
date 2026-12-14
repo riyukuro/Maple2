@@ -16,8 +16,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 
 // The GameMaker dialog's script request (our design lab, not retail): Play sends the script file, the console's
 // Execute one line, both as sub 0x1e + the text (u16 byte length + UTF-8). It runs in the owner's own design lab room
-// only (DesignLabRoom.Run); anywhere else, or from anyone else, it is refused with a notice. Subs 0x20-0x26 (UgdSub, our
-// design) are the room's projects (DesignLabProjects), each answered with a Ugd 0x11D (UgdPacket).
+// only (DesignLabRoom.Run); anywhere else, or from anyone else, it is refused with a notice. Subs 0x20-0x2D (UgdSub, our
+// design) are the room's projects and the published ones (DesignLabProjects), each answered with a Ugd 0x11D (UgdPacket).
 public class UgdHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.Ugd;
 
@@ -89,6 +89,55 @@ public class UgdHandler : FieldPacketHandler {
                 if (packet.Available < 8) return;
                 long id = packet.ReadLong();
                 session.Send(UgdPacket.Changed(sub, DesignLabProjects.Delete(session, banned, id), id));
+                return;
+            }
+            case UgdSub.Publish: {
+                if (packet.Available < 8 + 2) return;
+                long id = packet.ReadLong();
+                if (!TryReadUnicode(packet, out string description)) return;
+                DesignLabProjects.Code code = DesignLabProjects.Publish(session, banned, id, description, out UgdPublished? published);
+                session.Send(UgdPacket.Published(sub, code, published));
+                return;
+            }
+            case UgdSub.Browse: {
+                if (packet.Available < 1 + 4 + 2) return;
+                byte sort = packet.ReadByte();
+                int page = packet.ReadInt();
+                if (!TryReadUnicode(packet, out string search)) return;
+                DesignLabProjects.Code code = DesignLabProjects.Browse(session, sort, page, search, out UgdBrowsePage? found);
+                session.Send(UgdPacket.Browse(code, sort, found));
+                return;
+            }
+            case UgdSub.PlayPublished: {
+                if (packet.Available < 8) return;
+                DesignLabProjects.Code code = DesignLabProjects.PlayPublished(session, banned, packet.ReadLong(), out UgdPublished? entry);
+                session.Send(UgdPacket.Published(sub, code, entry));
+                return;
+            }
+            case UgdSub.Rate: {
+                if (packet.Available < 8 + 1) return;
+                long id = packet.ReadLong();
+                DesignLabProjects.Code code = DesignLabProjects.Rate(session, id, packet.ReadByte(), out UgdPublished? rated);
+                session.Send(UgdPacket.Rated(code, id, rated));
+                return;
+            }
+            case UgdSub.Report: {
+                if (packet.Available < 8 + 1) return;
+                long id = packet.ReadLong();
+                session.Send(UgdPacket.Changed(sub, DesignLabProjects.Report(session, id, packet.ReadByte()), id));
+                return;
+            }
+            case UgdSub.Withdraw: {
+                if (packet.Available < 8) return;
+                long id = packet.ReadLong();
+                session.Send(UgdPacket.Changed(sub, DesignLabProjects.Withdraw(session, id), id));
+                return;
+            }
+            case UgdSub.Hide: {
+                if (packet.Available < 8 + 1) return;
+                long id = packet.ReadLong();
+                bool hide = packet.ReadBool();
+                session.Send(UgdPacket.Hidden(DesignLabProjects.Hide(session, id, hide), id, hide));
                 return;
             }
         }

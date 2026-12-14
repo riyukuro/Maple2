@@ -32,7 +32,9 @@ namespace Maple2.Server.Tests.Game;
 // and the result window to everyone inside; a clear of another account's project pays once a day after a minute.
 public partial class DesignLabRoomTests {
     private const string ClearScript = "after(61, function() finish('clear') end)";
-    private DateTime wall = new(2026, 12, 14, 12, 0, 0, DateTimeKind.Local);
+    // The room's wall clock, noon of a fixed day; each test starts from it (the fixture instance is shared).
+    private static readonly DateTime Noon = new(2026, 12, 14, 12, 0, 0, DateTimeKind.Local);
+    private DateTime wall = Noon;
 
     // Another player in the room's field (a new account), with a party manager and the tables its exp reads (a mini
     // game row and a base exp that grows with the level, so a level-scaled payment would show in Reward_FixedAtEveryLevel).

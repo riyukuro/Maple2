@@ -7,7 +7,7 @@ using Maple2.Server.Game.Manager.Field.DesignLab;
 namespace Maple2.Server.Game.Packets;
 
 // The design lab's project answers (our design, not retail: the retail client reads no Ugd 0x11D). Sent only in answer
-// to a project request (UgdHandler subs 0x20-0x26), so a client that sends none never gets one. Each starts with the
+// to a project request (UgdHandler subs 0x20-0x2D), so a client that sends none never gets one. Each starts with the
 // request's sub (short) and the result (byte, DesignLabProjects.Code); the rest follows only on Ok.
 public static class UgdPacket {
     // 0x20: the account's projects (int count; each: long id, unicode name, int cubes, int script bytes, int version,
@@ -55,6 +55,64 @@ public static class UgdPacket {
         return pWriter;
     }
 
+    // 0x27 Publish: the published entry id and its new version. 0x29 PlayPublished: the entry id and the version loaded.
+    public static ByteWriter Published(short sub, DesignLabProjects.Code code, UgdPublished? entry) {
+        ByteWriter pWriter = Reply(sub, code);
+        if (code != DesignLabProjects.Code.Ok || entry == null) return pWriter;
+        pWriter.WriteLong(entry.Id);
+        pWriter.WriteInt(entry.Version);
+        return pWriter;
+    }
+
+    // 0x28 Browse: byte sort, int page (the one sent, clamped), int total entries, int count; each: long id, int version,
+    // unicode name, unicode description, unicode author, int cubes, int script bytes, int rating count, short average
+    // x100 (0 with no rating), int clears, long published as unix seconds, bool hidden (only in Mine), bool cleared
+    // (by this character, this version), byte my score (0: none).
+    public static ByteWriter Browse(DesignLabProjects.Code code, byte sort, UgdBrowsePage? page) {
+        ByteWriter pWriter = Reply(UgdSub.Browse, code);
+        if (code != DesignLabProjects.Code.Ok || page == null) return pWriter;
+        pWriter.WriteByte(sort);
+        pWriter.WriteInt(page.Page);
+        pWriter.WriteInt(page.Total);
+        pWriter.WriteInt(page.Entries.Count);
+        foreach (UgdPublished entry in page.Entries) {
+            pWriter.WriteLong(entry.Id);
+            pWriter.WriteInt(entry.Version);
+            pWriter.WriteUnicodeString(entry.Name);
+            pWriter.WriteUnicodeString(entry.Description);
+            pWriter.WriteUnicodeString(entry.AuthorName);
+            pWriter.WriteInt(entry.CubeCount);
+            pWriter.WriteInt(entry.ScriptBytes);
+            pWriter.WriteInt(entry.RatingCount);
+            pWriter.WriteShort((short) entry.Average100);
+            pWriter.WriteInt(entry.Clears);
+            pWriter.WriteLong(new DateTimeOffset(DateTime.SpecifyKind(entry.PublishTime, DateTimeKind.Utc)).ToUnixTimeSeconds());
+            pWriter.WriteBool(entry.Hidden);
+            pWriter.WriteBool(entry.Cleared);
+            pWriter.WriteByte(entry.MyScore);
+        }
+        return pWriter;
+    }
+
+    // 0x2A Rate: the entry id, its rating count and average x100 after this score.
+    public static ByteWriter Rated(DesignLabProjects.Code code, long id, UgdPublished? entry) {
+        ByteWriter pWriter = Reply(UgdSub.Rate, code);
+        if (code != DesignLabProjects.Code.Ok || entry == null) return pWriter;
+        pWriter.WriteLong(id);
+        pWriter.WriteInt(entry.RatingCount);
+        pWriter.WriteShort((short) entry.Average100);
+        return pWriter;
+    }
+
+    // 0x2D Hide: the entry id and whether it is hidden now.
+    public static ByteWriter Hidden(DesignLabProjects.Code code, long id, bool hidden) {
+        ByteWriter pWriter = Reply(UgdSub.Hide, code);
+        if (code != DesignLabProjects.Code.Ok) return pWriter;
+        pWriter.WriteLong(id);
+        pWriter.WriteBool(hidden);
+        return pWriter;
+    }
+
     private static ByteWriter Reply(short sub, DesignLabProjects.Code code) {
         var pWriter = Packet.Of(SendOp.Ugd);
         pWriter.WriteShort(sub);
@@ -77,4 +135,18 @@ public static class UgdSub {
     public const short Rename = 0x25;
     // long id.
     public const short Delete = 0x26;
+    // Published projects (UgdPublishRules). long project id, unicode description (empty: none).
+    public const short Publish = 0x27;
+    // byte sort (0 newest, 1 top rated, 2 friends, 3 mine), int page (from 0), unicode search (empty: all).
+    public const short Browse = 0x28;
+    // long published id.
+    public const short PlayPublished = 0x29;
+    // long published id, byte score (1-5).
+    public const short Rate = 0x2A;
+    // long published id, byte reason (1 offensive, 2 copied, 3 broken, 4 spam, 5 other). Answered as Changed.
+    public const short Report = 0x2B;
+    // long published id (the author's own). Answered as Changed.
+    public const short Withdraw = 0x2C;
+    // long published id, bool hide (false: unhide). A GM's.
+    public const short Hide = 0x2D;
 }
