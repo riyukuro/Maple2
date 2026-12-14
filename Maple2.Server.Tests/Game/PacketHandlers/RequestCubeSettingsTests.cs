@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Metadata;
@@ -8,6 +10,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -46,6 +49,30 @@ public class RequestCubeSettingsTests {
         Assert.Multiple(() => {
             Assert.That(session.Player.Value.Home.Indoor.Name, Is.EqualTo("My Home"));
             Assert.That(Sent(), Does.Contain(Hex(CubePacket.SetHomeName(session.Player.Value.Home))));
+        });
+    }
+
+    // The dialogs check the name with the text mask (CheckHomeName) before they send; a banned word is refused with the
+    // centre error and the name stays, a longer word that merely holds a whole-word entry is a fine name.
+    [TestCase("a BADWORD home", false)]
+    [TestCase("tit", false)]
+    [TestCase("Little Title", true)]
+    public void SetHomeName_BannedWord_Refused(string name, bool saved) {
+        var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
+        words.SaveChanges();
+        var checking = new RequestCubeHandler { TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) };
+        string before = session.Player.Value.Home.Indoor.Name;
+
+        checking.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(21);
+            writer.WriteUnicodeString(name);
+        }));
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Value.Home.Indoor.Name, Is.EqualTo(saved ? name : before));
+            Assert.That(Sent().Contains(CenterError), Is.EqualTo(!saved));
         });
     }
 

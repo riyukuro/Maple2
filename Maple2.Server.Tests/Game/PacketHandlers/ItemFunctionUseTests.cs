@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
@@ -44,8 +45,16 @@ public class ItemFunctionUseTests {
         return item;
     }
 
+    // The billboard and the rename functions look words up: an empty table unless a test fills one.
+    private static BanWordStorage BanWords(params BanWordMetadata[] words) {
+        var context = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.BanWordMetadata.AddRange(words);
+        context.SaveChanges();
+        return new BanWordStorage(context);
+    }
+
     private void Use(Item item, string? argument = null) {
-        new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! }
+        new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = BanWords() }
             .Handle(session, TestGameSession.Packet(writer => {
                 writer.WriteLong(item.Uid);
                 if (argument != null) {
@@ -577,6 +586,37 @@ public class ItemFunctionUseTests {
 
         Assert.That(session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(1));
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PlayerHostPacket.BillboardInstallResult(BillboardInstallResult.Fail)) }));
+    }
+
+    // The dialog checks the title and the description with the text mask (CheckBillboardTitle, CheckBillboardDescription):
+    // a banned word in either places no board and keeps the item; a whole-word entry refuses only that word.
+    [TestCase("badword'Text'0", false)]
+    [TestCase("Title'a BADWORD here'0", false)]
+    [TestCase("tit'Text'0", false)]
+    [TestCase("Title'a little text'0", true)]
+    public void InstallBillBoard_RefusesBannedWords(string text, bool placed) {
+        var metadata = new InteractObjectMetadata(19300001, InteractType.BillBoard, Collection: 0, ReactCount: 0, TargetPortalId: 0, GuildPosterId: 0,
+            WeaponItemId: 0, new InteractObjectMetadataItem(0, 0, 0, 0, 0), new InteractObjectMetadataTime(0, 0, 0),
+            new InteractObjectMetadataDrop(0, [], [], 0, 0), new InteractObjectMetadataEffect([], [], 0, 0), []);
+        Item item = Login(20600001, ItemFunction.InstallBillBoard,
+            "<v interactID=\"19300001\" model=\"MS2InteractMesh\" normal=\"Interaction_advertisement_A01\" " +
+            "reactable=\"Interaction_advertisement_A01\" durationSec=\"86400\" />",
+            setup: () => test.SetTable(new InteractObjectTable(new Dictionary<int, InteractObjectMetadata> { [19300001] = metadata })));
+        BanWordStorage words = BanWords(new BanWordMetadata(0, "badword"), new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
+
+        new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = words }
+            .Handle(session, TestGameSession.Packet(writer => {
+                writer.WriteLong(item.Uid);
+                writer.WriteUnicodeString(text);
+            }));
+
+        if (placed) {
+            Assert.That(session.Item.Inventory.Get(item.Uid), Is.Null);
+            Assert.That(Sent().Last(), Is.EqualTo(Hex(PlayerHostPacket.BillboardInstallResult(BillboardInstallResult.Success))));
+        } else {
+            Assert.That(session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(1));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(PlayerHostPacket.BillboardInstallResult(BillboardInstallResult.Fail)) }));
+        }
     }
 
     // 20301023 (ItemRePackingScroll 10000001): the client sends the use once its repack window is closed

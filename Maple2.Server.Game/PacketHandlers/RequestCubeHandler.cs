@@ -24,6 +24,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 public class RequestCubeHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.RequestCube;
 
+    public BanWordStorage? BanWordStorage { private get; init; }
+
     // The client offers the shrink buttons only with HousingDownsize on (UIHomeResizeDialog::OnShrinkArea and
     // OnShrinkHeight, uihomeresizedialog.cpp:134/159; the dialog and the housing point page grey them out, :274 and
     // uiugchousingpointdialog.cpp:331), so with it off only a forged request shrinks a home.
@@ -549,6 +551,13 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     private void HandleSetHomeName(GameSession session, IByteReader packet) {
         string name = packet.ReadUnicodeString();
+        // The dialogs check the name with the text mask before they send (CheckHomeName, uihomeinfoeditdialog.cpp:191,
+        // uirealestatedialog.cpp:327; mask 0xD9, 0xD8 without the length bit); a refusal is the centre error as for a name
+        // that is too long.
+        if (BanWordStorage?.ContainsBannedWord(name, BanTextChecks.Text) == true) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_center));
+            return;
+        }
         session.Housing.SetName(name);
     }
 

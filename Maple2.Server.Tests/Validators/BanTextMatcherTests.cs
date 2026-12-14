@@ -71,6 +71,17 @@ public class BanTextMatcherTests {
         Assert.That(Matcher.Find("a zzwholee b", BanTextChecks.Text), Is.Null);
     }
 
+    // Runs of spaces leave empty tokens; they hold no word, and a table kind with no words refuses nothing.
+    [Test]
+    public void SeveralSpacesAndEmptyTablesAreRead() {
+        Assert.That(Matcher.Find("a  zzwhole", BanTextChecks.Text), Is.EqualTo("zzwhole"));
+        Assert.That(Matcher.Find("a   zzstarting", BanTextChecks.Text), Is.EqualTo("zzstart"));
+        Assert.That(Matcher.Find("  ", BanTextChecks.Text), Is.Null);
+        var onlyBan = new BanTextMatcher([new BanWordMetadata(1, "zzbanword", BanWordKind.BanWord)]);
+        Assert.That(onlyBan.Find("a  zzwhole zzstart", BanTextChecks.Text), Is.Null);
+        Assert.That(onlyBan.Find("a zzbanword", BanTextChecks.Text), Is.EqualTo("zzbanword"));
+    }
+
     [Test]
     public void AStartWordIsRefusedAtTheStartOfAWord() {
         Assert.That(Matcher.Find("zzstart", BanTextChecks.Text), Is.EqualTo("zzstart"));

@@ -15,8 +15,9 @@ public enum BanTextChecks : uint {
     StartWith = 0x40,
     BanWordAll = 0x80,
 
-    // Mail title and text, buddy memo, club name and motto, billboard text, home, guild, guild grade and maid names,
-    // skill and wardrobe tab names, party recruit title (client mask 0xd8, 0xd9 with the length bit).
+    // Mail title and text, buddy memo, club name, player motto, billboard title and description, home name, home block
+    // memo, guild, guild grade and maid names, skill and wardrobe tab names, party recruit title (client mask 0xd8,
+    // 0xd9 with the length bit).
     Text = ReserveWord | BanWord | StartWith | BanWordAll,
     // Character name and party search text (client mask 0xdf).
     CharacterName = Text | ReserveIdAll | ReserveIdAny,
@@ -115,7 +116,13 @@ public sealed class BanTextMatcher {
 
     // FindStartWithWord: a word of the text (the text start, or after a space) begins with a table word.
     private string? StartingWord(string text) {
-        foreach (string token in text.Split(' ')) {
+        if (startWith.Length == 0) {
+            return null;
+        }
+        ReadOnlySpan<char> rest = text;
+        while (true) {
+            int space = rest.IndexOf(' ');
+            ReadOnlySpan<char> token = space < 0 ? rest : rest[..space];
             string? longest = null;
             foreach (string word in startWith) {
                 if (token.StartsWith(word, StringComparison.OrdinalIgnoreCase) && (longest == null || word.Length > longest.Length)) {
@@ -125,14 +132,20 @@ public sealed class BanTextMatcher {
             if (longest != null) {
                 return longest;
             }
+            if (space < 0) {
+                return null;
+            }
+            rest = rest[(space + 1)..];
         }
-        return null;
     }
 
     // FindBanWordAll: a table word that is a whole space-separated word of the text, not a part of a longer one.
     private string? WholeWord(string text) {
         if (banWordAll.Count == 0) {
             return null;
+        }
+        if (text.IndexOf(' ') < 0) {
+            return banWordAll.TryGetValue(text, out string? single) ? single : null;
         }
         foreach (string token in text.Split(' ')) {
             if (token.Length > 0 && banWordAll.TryGetValue(token, out string? word)) {
@@ -143,7 +156,7 @@ public sealed class BanTextMatcher {
     }
 
     // The word of the table the text holds, the first in the text (the longest of those at one place).
-    public static string? Inside(IEnumerable<string> words, string text) {
+    public static string? Inside(ReadOnlySpan<string> words, string text) {
         string? found = null;
         int foundAt = int.MaxValue;
         foreach (string word in words) {

@@ -127,6 +127,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // The session's first save is logged (one line): its time and the item rows it wrote (rows of items unchanged
     // since their load are not written, see GameStorage.SaveItems).
     private bool firstSaveLogged;
+    private bool adminLevelLogged;
     private int lastSaveItemRows;
 
     #region Autofac Autowired
@@ -1238,7 +1239,10 @@ public sealed partial class GameSession : Core.Network.Session {
 
         // The client keeps level 1 for a normal player (AdminLevel); the line shows what this login was sent.
         byte adminLevel = AdminLevel.Of(Player.AdminPermissions);
-        Logger.Information("Admin level {Level} sent to account {AccountId} (permissions {Permissions})", adminLevel, AccountId, Player.AdminPermissions);
+        // Once per login at Information; the next map changes send it again and log it at Debug.
+        Logger.Write(adminLevelLogged ? Serilog.Events.LogEventLevel.Debug : Serilog.Events.LogEventLevel.Information,
+            "Admin level {Level} sent to account {AccountId} (permissions {Permissions})", adminLevel, AccountId, Player.AdminPermissions);
+        adminLevelLogged = true;
         Send(AdminPacket.Level(adminLevel));
 
         //TODO: Save current hp/sp/ep in memory. This will help determine if player is dead upon login.

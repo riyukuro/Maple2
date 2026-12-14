@@ -97,6 +97,7 @@ public class MeretMarketListTests {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord));
         words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "ugcword", BanWordKind.Ugc));
         words.SaveChanges();
         new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = new BanWordStorage(words) }
             .Handle(session, TestGameSession.Packet(writer => {
@@ -415,6 +416,9 @@ public class MeretMarketListTests {
     [TestCase("tag,title", "a little description", true)]
     [TestCase("tag,badwording", "description", false)]
     [TestCase("tag", "a tit here", false)]
+    // The market mask (0xF8) adds the ugc table, which the plain text mask does not hold.
+    [TestCase("tag,ugcword", "description", false)]
+    [TestCase("tag", "an ugcword here", false)]
     public void WholeWordEntryInATextIsNotAWordInsideAnother(string tags, string description, bool listed) {
         Start();
 

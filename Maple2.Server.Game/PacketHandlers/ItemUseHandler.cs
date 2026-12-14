@@ -785,13 +785,17 @@ public class ItemUseHandler : FieldPacketHandler {
         session.Send(ItemUsePacket.BeautyCoupon(session.Player.Value.ObjectId, item.Uid));
     }
 
-    private static void HandleInstallBillBoard(GameSession session, IByteReader packet, Item item) {
+    private void HandleInstallBillBoard(GameSession session, IByteReader packet, Item item) {
         string[] fieldParameters = packet.ReadUnicodeString().Split("'");
         if (session.Field == null) {
             return;
         }
         // Every refusal answers the dialog's install banner (PlayerHost mode 7) instead of nothing.
-        if (!BillboardRules.TextAllowed(fieldParameters)) {
+        // The dialog checks the title and the description with the text mask (CheckBillboardTitle, CheckBillboardDescription,
+        // uiitembillboarddialog.cpp:549; mask 0xD8).
+        if (!BillboardRules.TextAllowed(fieldParameters)
+            || BanWordStorage.ContainsBannedWord(fieldParameters[0], BanTextChecks.Text)
+            || BanWordStorage.ContainsBannedWord(fieldParameters[1], BanTextChecks.Text)) {
             session.Send(PlayerHostPacket.BillboardInstallResult(BillboardRules.InstallResult(false, true, true)));
             return;
         }
