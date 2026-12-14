@@ -158,7 +158,11 @@ public sealed class DesignLabRoom : IDisposable {
         ResetRoom();
         playStart = clock();
         hostEvent = 0;
-        return Report(script.Play(source));
+        LabResult result = Report(script.Play(source));
+        // The Start's navmesh: the room's cubes now, the ones the script's first run put included. Npcs it spawned walk
+        // the old navmesh until the new one is swapped in (FieldManager.RebuildNavigation).
+        _ = field.RebuildNavigation();
+        return result;
     }
 
     public LabResult Execute(string line) {

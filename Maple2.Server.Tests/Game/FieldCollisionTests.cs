@@ -205,4 +205,18 @@ public class FieldCollisionTests {
             Assert.That(read.GroundAt(0, 0, 900, 75, 1500), Is.Null);
         });
     }
+
+    // A design lab room's collision: its map's (cells, boxes, triangles) with the room's cubes added as cells.
+    [Test]
+    public void WithCellsKeepsTheMapAndAddsTheCubes() {
+        FieldCollision map = Sample();
+        FieldCollision room = map.WithCells([(-2, 2, 6), (-2, 2, 7)]);
+        Assert.Multiple(() => {
+            Assert.That(room.GroundAt(-300, 300, 1300, 75, 1500), Is.EqualTo(1200).Within(0.01f), "the cubes stand on the floor");
+            Assert.That(room.GroundAt(300, 300, 1000, 75, 1500), Is.EqualTo(900).Within(0.01f), "the map's own cells stay");
+            Assert.That(room.SolidBoxes().Count(), Is.EqualTo(map.SolidBoxes().Count()));
+            Assert.That(room.Triangles, Is.SameAs(map.Triangles));
+            Assert.That(map.GroundAt(-300, 300, 1300, 75, 1500), Is.EqualTo(900).Within(0.01f), "the map is not changed");
+        });
+    }
 }

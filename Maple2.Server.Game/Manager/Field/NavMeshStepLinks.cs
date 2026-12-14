@@ -60,10 +60,63 @@ public static class NavMeshStepLinks {
         return augmented;
     }
 
+    // The links of a tiled navmesh (a runtime build, RuntimeNavMesh): found across every tile, each stored in the tile
+    // of its low end (Detour starts a link in the tile that holds it) and landing in that tile or a neighbour.
+    public static DtNavMesh BuildTiled(DtNavMesh source, FieldCollision? collision, float lift) {
+        var tiles = new List<DtMeshTile>();
+        for (int t = 0; t < source.GetMaxTiles(); t++) {
+            DtMeshTile? tile = source.GetTile(t);
+            if (tile?.data != null && tile.data.header.polyCount > 0) {
+                tiles.Add(tile);
+            }
+        }
+        var query = new DtNavMeshQuery(source);
+        var columns = new Dictionary<(int X, int Y), List<FloorCell>>();
+        foreach (DtMeshTile tile in tiles) {
+            AddFloorCells(columns, query, source, tile, tile.data, collision, lift);
+        }
+        List<(FloorCell Low, FloorCell High)> links = LinksOf(columns, query, collision);
+        if (links.Count == 0) {
+            return source;
+        }
+
+        var byTile = new Dictionary<DtMeshTile, List<(RcVec3f Low, RcVec3f High)>>();
+        foreach ((FloorCell low, FloorCell high) in links) {
+            if (source.GetTileAndPolyByRef(low.PolyRef, out DtMeshTile tile, out _).Failed()) {
+                continue;
+            }
+            if (!byTile.TryGetValue(tile, out List<(RcVec3f Low, RcVec3f High)>? list)) {
+                byTile[tile] = list = [];
+            }
+            list.Add((low.NavPos, high.NavPos));
+        }
+
+        DtNavMeshParams meshParams = source.GetParams();
+        var augmented = new DtNavMesh();
+        if (augmented.Init(meshParams, DotRecastHelper.VERTS_PER_POLY).Failed()) {
+            return source;
+        }
+        foreach (DtMeshTile tile in tiles) {
+            DtMeshData data = byTile.TryGetValue(tile, out List<(RcVec3f Low, RcVec3f High)>? list)
+                ? AppendOffMeshConnections(tile.data, list, tile.data.header.bmin, tile.data.header.bmax)
+                : tile.data;
+            if (augmented.AddTile(data, 0, 0, out _).Failed()) {
+                return source;
+            }
+        }
+        return augmented;
+    }
+
     private static List<(RcVec3f Low, RcVec3f High)> FindLinks(DtNavMesh mesh, DtMeshTile tile, DtMeshData data, FieldCollision? collision, float lift) {
         var query = new DtNavMeshQuery(mesh);
-        DtQueryDefaultFilter walkFilter = Navigation.WalkFilter();
         var columns = new Dictionary<(int X, int Y), List<FloorCell>>();
+        AddFloorCells(columns, query, mesh, tile, data, collision, lift);
+        return LinksOf(columns, query, collision).Select(link => (link.Low.NavPos, link.High.NavPos)).ToList();
+    }
+
+    private static void AddFloorCells(Dictionary<(int X, int Y), List<FloorCell>> columns, DtNavMeshQuery query, DtNavMesh mesh,
+                                      DtMeshTile tile, DtMeshData data, FieldCollision? collision, float lift) {
+        DtQueryDefaultFilter walkFilter = Navigation.WalkFilter();
         long baseRef = mesh.GetPolyRefBase(tile);
 
         for (int pi = 0; pi < data.header.polyCount; pi++) {
@@ -125,8 +178,12 @@ public static class NavMeshStepLinks {
                 }
             }
         }
+    }
 
-        var links = new List<(RcVec3f Low, RcVec3f High)>();
+    private static List<(FloorCell Low, FloorCell High)> LinksOf(Dictionary<(int X, int Y), List<FloorCell>> columns, DtNavMeshQuery query,
+                                                               FieldCollision? collision) {
+        DtQueryDefaultFilter walkFilter = Navigation.WalkFilter();
+        var links = new List<(FloorCell Low, FloorCell High)>();
         var rayPath = new List<long>();
         (int Dx, int Dy)[] cardinal = [(1, 0), (0, 1)];
 
@@ -157,7 +214,7 @@ public static class NavMeshStepLinks {
                             continue;
                         }
 
-                        links.Add((low.NavPos, high.NavPos));
+                        links.Add((low, high));
                     }
                 }
             }
@@ -202,7 +259,10 @@ public static class NavMeshStepLinks {
         return true;
     }
 
-    private static DtMeshData AppendOffMeshConnections(DtMeshData data, List<(RcVec3f Low, RcVec3f High)> links) {
+    // tileMin/tileMax (a tiled mesh's tile bounds) give each link the side its high end lands on; without them the link
+    // stays in its own tile (0xff).
+    private static DtMeshData AppendOffMeshConnections(DtMeshData data, List<(RcVec3f Low, RcVec3f High)> links,
+                                                       RcVec3f? tileMin = null, RcVec3f? tileMax = null) {
         int added = links.Count;
         int oldVerts = data.header.vertCount;
         int oldPolys = data.header.polyCount;
@@ -256,7 +316,7 @@ public static class NavMeshStepLinks {
                 rad = LinkRadius,
                 poly = pi,
                 flags = DtDetour.DT_OFFMESH_CON_BIDIR,
-                side = 0xff,
+                side = tileMin is { } min && tileMax is { } max ? Side(high, min, max) : 0xff,
                 userId = 0,
             };
         }
@@ -294,6 +354,23 @@ public static class NavMeshStepLinks {
             detailTris = data.detailTris,
             bvTree = data.bvTree,
             offMeshCons = newOffMesh,
+        };
+    }
+
+    // Detour's side of a point against a tile (dtClassifyOffMeshPoint): 0..7 round the tile from +x, 0xff inside it.
+    internal static int Side(RcVec3f point, RcVec3f min, RcVec3f max) {
+        const int xp = 1, zp = 2, xm = 4, zm = 8;
+        int code = (point.X >= max.X ? xp : 0) | (point.Z >= max.Z ? zp : 0) | (point.X < min.X ? xm : 0) | (point.Z < min.Z ? zm : 0);
+        return code switch {
+            xp => 0,
+            xp | zp => 1,
+            zp => 2,
+            xm | zp => 3,
+            xm => 4,
+            xm | zm => 5,
+            zm => 6,
+            xp | zm => 7,
+            _ => 0xff,
         };
     }
 }

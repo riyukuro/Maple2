@@ -17,8 +17,9 @@ public sealed class AgentNavigation {
 
     private readonly FieldNpc npc;
     private FieldManager field => npc.Field;
-    public readonly DtCrowdAgent agent;
-    private readonly DtCrowd crowd;
+    // Replaced when the field's navmesh changes (Rebind).
+    public DtCrowdAgent agent;
+    private DtCrowd crowd;
     private readonly Navigation navigation;
     // The random points of the patrol and of FindRandomPointAround draw from this one, made with the navigation (seeded
     // as a new RcRand is); a new one per call was an allocation per draw. Only the field's thread asks.
@@ -61,6 +62,18 @@ public sealed class AgentNavigation {
         agent = dtAgent;
         crowd = dtCrowd;
         navigation = fieldNavigation;
+    }
+
+    // Moves the npc onto the field's new navmesh (Navigation.Use): its agent on the new crowd, and the path it was on
+    // dropped (its polys and points were the old mesh's), so the npc plans again from where it stands.
+    internal void Rebind(DtCrowdAgent dtAgent, DtCrowd dtCrowd) {
+        agent = dtAgent;
+        crowd = dtCrowd;
+        currentPath = [];
+        currentWorldPath = null;
+        currentPathIndex = 0;
+        currentPathProgress = 0;
+        jumpIndices?.Clear();
     }
 
     public List<RcVec3f>? FindPath(Vector3 startVec, Vector3 targetVec) {

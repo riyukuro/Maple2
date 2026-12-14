@@ -15,8 +15,8 @@ namespace Maple2.Server.Game.Manager.Field;
 // owner's stay until /designlab uncube (Clear) or the room closes (Close).
 //
 // Cells are cube units of the room (150 world units): x -49..24, y -48..25, z 0..23, the volume between the map's two
-// bounding boxes. The room's own floor (x, y -4..0 at z 0) is not a cell to build on. Npcs walk the room's ingested
-// navmesh and pass through these cubes until the navmesh is built from them.
+// bounding boxes. The room's own floor (x, y -4..0 at z 0) is not a cell to build on. Npcs walk a navmesh built
+// from the map and these cubes at each Start (FieldManager.RebuildNavigation); a cube placed since counts from the next.
 //
 // Script calls (fill/cube/uncube/uncube_at/uncube_all/cube_at): Place and Fill with Origin.Script, Remove, RemoveAt,
 // Clear(scriptOnly: true) and HandleAt. A handle is the cube's id, a plain integer; a removed cube's handle finds

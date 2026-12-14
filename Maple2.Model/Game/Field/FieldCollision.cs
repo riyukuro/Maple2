@@ -85,6 +85,40 @@ public sealed class FieldCollision {
         BuildTree();
     }
 
+    /// <summary>The solid spans of the columns: cell x and y, and the cells bottom .. top - 1 (z*150 .. top*150).</summary>
+    public IEnumerable<(int X, int Y, int Bottom, int Top)> Spans() {
+        for (int column = 0; column < width * height; column++) {
+            for (int s = columnStart[column]; s < columnStart[column + 1]; s++) {
+                yield return (originX + column % width, originY + column / width, spans[2 * s], spans[2 * s + 1]);
+            }
+        }
+    }
+
+    /// <summary>The oriented boxes that are solid (walls and floors).</summary>
+    public IEnumerable<Box> SolidBoxes() => boxes.Take(solidBoxes);
+
+    /// <summary>The oriented boxes that are floors only.</summary>
+    public IEnumerable<Box> FloorOnlyBoxes() => boxes.Skip(solidBoxes);
+
+    /// <summary>The mesh triangles.</summary>
+    public IReadOnlyList<Triangle> Triangles => triangles;
+
+    /// <summary>A copy with more whole solid cells (a design lab room's cubes over its map's collision). The boxes,
+    /// triangles and their tree are shared: nothing changes them after the structure is made.</summary>
+    public FieldCollision WithCells(IEnumerable<(int X, int Y, int Z)> cells) {
+        var copy = new FieldCollision {
+            boxes = boxes,
+            solidBoxes = solidBoxes,
+            triangles = triangles,
+            refs = refs,
+            nodes = nodes,
+        };
+        IEnumerable<(int X, int Y, int Z)> own = Spans().SelectMany(span =>
+            Enumerable.Range(span.Bottom, span.Top - span.Bottom).Select(z => (span.X, span.Y, z)));
+        copy.BuildColumns(own.Concat(cells));
+        return copy;
+    }
+
     // Saturates far outside any map (and for NaN) so the cast and the origin offset cannot overflow.
     public static int CellOf(float coordinate) {
         float cell = MathF.Floor(coordinate / Block + 0.5f);

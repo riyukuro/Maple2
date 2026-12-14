@@ -84,7 +84,20 @@ public sealed class Navigation : IDisposable {
             resolved = NavMeshStepLinks.Build(source, Collision, NpcGround.Lift(source));
         }
         navMesh = resolved;
-        Crowd = CreateCrowd(navMesh);
+        ResetMesh();
+    }
+
+    // Swaps in a navmesh built while the field runs (RuntimeNavMesh: a design lab room's Start) with the collision it
+    // was built from. Every agent of the old crowd is gone: the caller gives its npcs agents on the new crowd
+    // (FieldManager.UseNavMesh). The island and way-back labels belong to the old mesh and start again.
+    public void Use(DtNavMesh mesh, FieldCollision? collision) {
+        Collision = collision is { IsEmpty: false } ? collision : null;
+        navMesh = mesh;
+        ResetMesh();
+    }
+
+    private void ResetMesh() {
+        Crowd = CreateCrowd(navMesh!);
         lift = null;
         islands = null;
         islandCount = 0;
@@ -164,8 +177,9 @@ public sealed class Navigation : IDisposable {
     }
 
     // The island of a poly: polys a walker gets between over poly links (AgentNavigation.LinkedPolys) share one.
-    // The navmesh does not change, so an island is labelled once, when one of its polys is first asked for. The links
-    // are taken both ways: the maps' navmeshes have no off-mesh (one-way) connections. One field thread asks.
+    // An island is labelled once, when one of its polys is first asked for; the labels go when the navmesh changes
+    // (Use). The links are taken both ways: the maps' navmeshes have no off-mesh (one-way) connections, and the step
+    // links are bidirectional. One field thread asks.
     private Dictionary<long, int>? islands;
     private int islandCount;
 
@@ -187,7 +201,7 @@ public sealed class Navigation : IDisposable {
     // step-jump filter (steps true) share one, so "is there a path back" is one lookup per end (AgentNavigation's
     // LedgeMove). Exact: every link is two-way (poly links, and the 1-block step links are bidirectional), and a poly
     // the filter refuses is not crossed, as in a path query. Labelled once per part, when one of its polys is first
-    // asked for; the navmesh does not change. One field thread asks.
+    // asked for; the labels go when the navmesh changes (Use). One field thread asks.
     private Dictionary<long, int>? walkParts;
     private Dictionary<long, int>? stepParts;
     private int walkPartCount;
