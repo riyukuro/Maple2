@@ -1236,7 +1236,10 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         MarkVisited(Player.Value.Character.MapId);
 
-        Send(AdminPacket.Level(AdminLevel.Of(Player.AdminPermissions)));
+        // The client keeps level 1 for a normal player (AdminLevel); the line shows what this login was sent.
+        byte adminLevel = AdminLevel.Of(Player.AdminPermissions);
+        Logger.Information("Admin level {Level} sent to account {AccountId} (permissions {Permissions})", adminLevel, AccountId, Player.AdminPermissions);
+        Send(AdminPacket.Level(adminLevel));
 
         //TODO: Save current hp/sp/ep in memory. This will help determine if player is dead upon login.
         var pWriter = Packet.Of(SendOp.UserState);
