@@ -49,6 +49,34 @@ public class LabBudgetTests {
     }
 
     [Test]
+    public void HostWorkPastThePlayWallTimeIsNoHit() {
+        // Room work (bounded by its own unit caps) ran a Play line past its wall time after two hook periods of the
+        // script's work: the line stops, as a handler call does, but the script's own time was nothing, so no hit.
+        var clock = new FakeTicks();
+        var budget = LabBudget.Default with { HookPeriod = 100, CooldownHits = 1 };
+        var api = new LabApi();
+        api.Register("work", _ => {
+            clock.AdvanceMs(budget.PlayWallMs / 4);
+            return null;
+        });
+        using var lab = new LabHarness(budget, api, clock: clock);
+        LabResult result = lab.Play("for i = 1, 1000 do end for i = 1, 10 do work() end");
+        Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
+        Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.False);
+    }
+
+    [Test]
+    public void OwnTimePastThePlayWallTimeIsAHit() {
+        // The script's own time (the clock moves on each budget look, no host call) still stops the line with a hit.
+        var clock = new FakeTicks { StepMs = 1 };
+        var budget = LabBudget.Default with { HookPeriod = 100, CooldownHits = 1 };
+        using var lab = new LabHarness(budget, clock: clock);
+        LabResult result = lab.Play("for i = 1, 1000000 do end");
+        Assert.That((result.Status, result.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)));
+        Assert.That(lab.Cooldowns.IsCoolingDown(1, out _), Is.True);
+    }
+
+    [Test]
     public void SecondHandlerInAnUsedUpTickWaits() {
         // No hook check inside these short calls: host call time used up the tick, so the second call does not
         // run, and the script keeps running with no hit; it runs in the next tick.

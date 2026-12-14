@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using static Maple2.Lab.LuaNative;
 
@@ -61,6 +60,8 @@ public sealed class LabScript : IDisposable {
     private readonly long ownerId;
     private readonly long seed;
     private readonly Action<string> log;
+    // The wall clock of the time budgets (the system's; tests pass a fake one).
+    private readonly TimeProvider clock;
     private readonly (string Name, LabFunction Function)[] functions;
     private readonly string[] functionNames;
     private readonly string? prelude;
@@ -78,13 +79,15 @@ public sealed class LabScript : IDisposable {
     private long tickOwnUsed;
     private readonly long tickBudget;
 
-    public LabScript(LabApi api, LabBudget budget, LabCooldowns cooldowns, long ownerId, long seed, Action<string> log) {
+    public LabScript(LabApi api, LabBudget budget, LabCooldowns cooldowns, long ownerId, long seed, Action<string> log,
+        TimeProvider? clock = null) {
         ArgumentNullException.ThrowIfNull(api);
         this.budget = budget ?? throw new ArgumentNullException(nameof(budget));
         this.cooldowns = cooldowns ?? throw new ArgumentNullException(nameof(cooldowns));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
         this.ownerId = ownerId;
         this.seed = seed;
+        this.clock = clock ?? TimeProvider.System;
         functions = api.Functions.ToArray();
         functionNames = functions.Select(f => f.Name).ToArray();
         prelude = api.Prelude;
@@ -230,10 +233,10 @@ public sealed class LabScript : IDisposable {
                 lua_settop(L, 0);
                 return new LabResult(LabStatus.TickFull);
             }
-            long start = Stopwatch.GetTimestamp();
+            long start = Now();
             state.BeginRun(budget.CallbackInstructions, start + remaining, stallGate: true);
             int status = state.Call(args.Length, 2);
-            long end = Stopwatch.GetTimestamp();
+            long end = Now();
             // Host call time (room work, a refused call, a log line) always counts against the tick: the room
             // thread spent it, so a tick it used up holds the next handler calls (TickFull) even when no call
             // was the script's fault. The script's own time counts once the call ran two hook periods
@@ -344,13 +347,17 @@ public sealed class LabScript : IDisposable {
             return new LabResult(LabStatus.Error, message);
         }
 
-        long deadline = Stopwatch.GetTimestamp() + MsToTicks(budget.PlayWallMs);
-        s.BeginRun(budget.PlayInstructions, deadline, stallGate: false);
+        long wall = MsToTicks(budget.PlayWallMs);
+        long start = Now();
+        s.BeginRun(budget.PlayInstructions, start + wall, stallGate: false);
         status = s.Call(nargs, 1);
-        if (!s.Tripped && Stopwatch.GetTimestamp() - s.HostTicks > deadline) {
+        long own = Now() - start - s.HostTicks;
+        if (!s.Tripped && own > wall) {
             s.Trip(LabStop.WallTime);
         }
-        stopped = CheckStopped(status);
+        // Host call time (room work, refused calls) that ran the line past its wall time stops it, as in a handler
+        // call, but a time stop is a limit hit only when the script's own time was most of the wall time.
+        stopped = CheckStopped(status, wallTimeHit: s.Used >= 2L * s.Period && 2 * own > wall);
         if (stopped != null) {
             return stopped.Value;
         }
@@ -561,7 +568,10 @@ public sealed class LabScript : IDisposable {
         }
     }
 
-    private static long MsToTicks(double ms) => (long) (ms * Stopwatch.Frequency / 1000.0);
+    /// <summary>The budget clock's timestamp.</summary>
+    internal long Now() => clock.GetTimestamp();
+
+    private long MsToTicks(double ms) => (long) (ms * clock.TimestampFrequency / 1000.0);
 
     private static int Minutes(TimeSpan span) => Math.Max(1, (int) Math.Ceiling(span.TotalMinutes));
 }

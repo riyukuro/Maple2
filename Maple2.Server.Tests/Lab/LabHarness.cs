@@ -14,6 +14,21 @@ internal sealed class FakeTime : TimeProvider {
     public void Advance(TimeSpan span) => now += span;
 }
 
+/// <summary>A budget clock that moves only when a test moves it, or by StepMs on each read.</summary>
+internal sealed class FakeTicks : TimeProvider {
+    private long ticks = 1_000_000;
+
+    public double StepMs { get; init; }
+
+    public override long GetTimestamp() {
+        long now = ticks;
+        AdvanceMs(StepMs);
+        return now;
+    }
+
+    public void AdvanceMs(double ms) => ticks += (long) (ms * TimestampFrequency / 1000.0);
+}
+
 internal sealed class LabHarness : IDisposable {
     public readonly List<string> Log = [];
     public readonly FakeTime Time = new();
@@ -21,10 +36,10 @@ internal sealed class LabHarness : IDisposable {
     public readonly LabCooldowns Cooldowns;
     public readonly LabScript Script;
 
-    public LabHarness(LabBudget? budget = null, LabApi? api = null, long seed = 1) {
+    public LabHarness(LabBudget? budget = null, LabApi? api = null, long seed = 1, TimeProvider? clock = null) {
         Budget = budget ?? LabBudget.Default;
         Cooldowns = new LabCooldowns(Budget, Time);
-        Script = new LabScript(api ?? new LabApi(), Budget, Cooldowns, 1, seed, Log.Add);
+        Script = new LabScript(api ?? new LabApi(), Budget, Cooldowns, 1, seed, Log.Add, clock);
     }
 
     public LabResult Play(string source) => Script.Play(source);

@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using static Maple2.Lab.LuaNative;
 
@@ -337,12 +336,12 @@ internal sealed unsafe class LabState : IDisposable {
                     PushString(L, "script stopped");
                     return 2;
                 }
-                long start = Stopwatch.GetTimestamp();
+                long start = state.Owner.Now();
                 LabCallResult result;
                 try {
                     result = state.Owner.Invoke(id, L);
                 } finally {
-                    state.HostTicks += Stopwatch.GetTimestamp() - start;
+                    state.HostTicks += state.Owner.Now() - start;
                 }
                 // The hook looks only every Period instructions and a host call is one instruction: without this
                 // look a loop of heavy host calls ran a hundred of them between two looks.
@@ -389,14 +388,14 @@ internal sealed unsafe class LabState : IDisposable {
     /// periods of work is a stall (a slow host call, a GC pause, the thread preempted), not the script's work: a
     /// handler call (StallGate) is not stopped for it; a Play or console line is, without a hit (CheckStopped).
     /// </summary>
-    public bool PastDeadline() => (!StallGate || Used >= 2L * Period) && Stopwatch.GetTimestamp() > Deadline;
+    public bool PastDeadline() => (!StallGate || Used >= 2L * Period) && Owner.Now() > Deadline;
 
     // After a host function: the deadline, once the script has run two hook periods, in every run. Before that,
     // time past the deadline is a stall (one slow host call, a GC pause): a handler call is not stopped for it, a
     // Play or console line is stopped by the hook or the end-of-run check without a hit (CheckStopped). A stop
     // raises at the script's next instruction, as from the hook.
     private void CheckAfterHost(IntPtr L) {
-        if (Tripped || Used < 2L * Period || Stopwatch.GetTimestamp() <= Deadline) {
+        if (Tripped || Used < 2L * Period || Owner.Now() <= Deadline) {
             return;
         }
         Trip(LabStop.WallTime);
