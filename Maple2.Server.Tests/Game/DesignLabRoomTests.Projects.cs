@@ -79,8 +79,8 @@ public partial class DesignLabRoomTests {
         });
     }
 
-    // Start: back to the saved cubes (a cube placed after the save goes, a removed one comes back), the navmesh rebuilt
-    // once from those cubes before the script plays, then the script's cube and npc.
+    // Start: back to the saved cubes (a cube placed after the save goes, a removed one comes back), the script's cube
+    // and npc, then the navmesh rebuilt once from all of them.
     [Test]
     public void Start_ResetsToTheSavedProject() {
         Lab();
@@ -98,7 +98,7 @@ public partial class DesignLabRoomTests {
         Assert.Multiple(() => {
             Assert.That(Hand(), Is.EqualTo(new[] { new UgdCube(Cube, 1, 1, 1, 1), new UgdCube(Cube, 2, 1, 1, 0) }));
             Assert.That(cubes.Count, Is.EqualTo(3), "the saved two and the script's");
-            Assert.That(rebuilt, Is.EqualTo(new[] { 2 }), "rebuilt once, before the script's cube");
+            Assert.That(rebuilt, Is.EqualTo(new[] { 3 }), "rebuilt once, after the script's cube");
             Assert.That(room.IsRunning, Is.True);
             Assert.That(room.NpcCount, Is.EqualTo(1));
         });
@@ -164,6 +164,8 @@ public partial class DesignLabRoomTests {
         int keptCubes = cubes.Count;
         cubes.Clear(0);
         UgdProject saved = SaveNew(script: "");
+        var rebuilt = new List<int>();
+        room.RebuildNavmesh = layer => rebuilt.Add(layer.Count);
         DesignLabProjects.Code empty = DesignLabProjects.Start(test.Session, NoBans);
         bool emptyRuns = room.IsRunning;
         DesignLabProjects.Delete(test.Session, NoBans, saved.Id);
@@ -175,6 +177,7 @@ public partial class DesignLabRoomTests {
             Assert.That(keptCubes, Is.EqualTo(1), "a refused Start leaves the room as it is");
             Assert.That(empty, Is.EqualTo(DesignLabProjects.Code.Ok));
             Assert.That(emptyRuns, Is.False);
+            Assert.That(rebuilt, Is.EqualTo(new[] { 0 }), "an empty script's Start rebuilds once from the project's cubes");
             Assert.That(deleted, Is.EqualTo(DesignLabProjects.Code.NoProject));
             Assert.That(room.Project, Is.Null);
         });

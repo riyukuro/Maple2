@@ -120,6 +120,7 @@ public sealed class DesignLabRoom : IDisposable {
         Cubes = cubes ?? field.DesignLabCubes ?? throw new InvalidOperationException("a design lab room needs its cube layer");
         script = new LabScript(BuildApi(), budget ?? LabBudget.Default, cooldowns ?? SharedCooldowns, ownerId,
             Random.Shared.NextInt64(), SendOwner);
+        RebuildNavmesh = layer => field.RebuildNavigation();
     }
 
     public bool IsRunning => script.IsRunning;
@@ -168,8 +169,9 @@ public sealed class DesignLabRoom : IDisposable {
     public UgdProject? Project { get; private set; }
     public string Script { get; private set; } = string.Empty;
 
-    // The navmesh rebuild Start calls once the project's cubes are in (the room's navmesh from its cubes). None: npcs
-    // walk the room's ingested navmesh.
+    // The navmesh rebuild (the room's navmesh from its cubes): once a Play has run (its script's cubes are in), and on
+    // a Start with no script once the project's cubes are in. The field's rebuild by default; none: npcs walk the
+    // room's ingested navmesh.
     public Action<DesignLabCubes>? RebuildNavmesh { get; set; }
 
     // A project comes into the room: the script stops and its things go, every cube gives way to the project's (as the
@@ -226,8 +228,13 @@ public sealed class DesignLabRoom : IDisposable {
         StopScript();
         Cubes.Reset(Project.Cubes, field.DesignLabActorId, out _);
         Script = Project.Script;
-        RebuildNavmesh?.Invoke(Cubes);
-        LabResult result = string.IsNullOrWhiteSpace(Script) ? new LabResult(LabStatus.Ok) : Play(Script);
+        LabResult result;
+        if (string.IsNullOrWhiteSpace(Script)) {
+            RebuildNavmesh?.Invoke(Cubes);
+            result = new LabResult(LabStatus.Ok);
+        } else {
+            result = Play(Script);
+        }
         long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
         return result;
@@ -268,9 +275,9 @@ public sealed class DesignLabRoom : IDisposable {
         playStart = clock();
         hostEvent = 0;
         LabResult result = Report(script.Play(source));
-        // The Start's navmesh: the room's cubes now, the ones the script's first run put included. Npcs it spawned walk
+        // The play's navmesh: the room's cubes now, the ones the script's first run put included. Npcs it spawned walk
         // the old navmesh until the new one is swapped in (FieldManager.RebuildNavigation).
-        _ = field.RebuildNavigation();
+        RebuildNavmesh?.Invoke(Cubes);
         return result;
     }
 
