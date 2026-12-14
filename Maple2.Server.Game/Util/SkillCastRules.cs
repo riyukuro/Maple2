@@ -294,9 +294,15 @@ public static class SkillCastRules {
     // wait for. Such a cast fires its attack 0 at once and ends. A level with a sequence plays the motion's and fires
     // at its keys; a motion whose sequence the model lacks (or names none in a level that has one) cannot play.
     // A model with no animation row at all (no keys known for any of its sequences: the ingest found no kfm of its name)
-    // fires each motion's attacks at once, as a point the sequence has no key for fires at the end key, rather than
-    // never landing; such an npc is logged once.
+    // stands in the skill state for NoRigMotionMs per motion, then fires the motion's attacks, as a point the sequence
+    // has no key for fires at the end key, rather than never landing; such a model is logged once.
     public enum CastStart { Play, FireNow, Cancel, NoRig }
+
+    // Chosen here: how long a motion of a model with no animation row lasts. Without it such a cast would end in the
+    // update it started, and an AI skill node with no cooltime and no standby (23000046's skill idx 7 in
+    // AI_CerberosThreeHeadBrown.xml, its data cooldown 0) would cast again on every field tick, its hits with no
+    // warning before them.
+    public const long NoRigMotionMs = 1000;
 
     public static bool CastsWithoutSequence(IEnumerable<SkillMetadataMotion> motions) =>
         motions.All(motion => string.IsNullOrEmpty(motion.MotionProperty.SequenceName));

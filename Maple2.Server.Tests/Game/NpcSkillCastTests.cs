@@ -4,6 +4,10 @@ using Maple2.Model.Enum;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Game.Util;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
 namespace Maple2.Server.Tests.Game;
@@ -234,6 +238,123 @@ public class NpcSkillCastTests : NpcCastFixture {
             Assert.That(npc.BattleState.TargetId, Is.Zero);
             Assert.That(npc.BattleState.LostReason, Is.EqualTo("abandoned"));
             Assert.That(npc.BattleState.Abandoned, Is.True);
+        });
+    }
+
+    private sealed class Sink : ILogEventSink {
+        public readonly System.Collections.Generic.List<LogEvent> Events = [];
+        public void Emit(LogEvent logEvent) => Events.Add(logEvent);
+    }
+
+    // The caster's model has no animation row (no rig): a model name of its own per test, as the warning is once per model.
+    private string StartRiglessCaster(Sink log, params Maple2.Model.Metadata.SkillMetadata[] skills) {
+        string model = "no_row_" + Guid.NewGuid().ToString("N");
+        CasterMetadata = AiStateTests.Npc(CasterId) with { Model = new Maple2.Model.Metadata.NpcMetadataModel(model, 1, 1) };
+        MovementState.NoRigLog = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(log).CreateLogger();
+        StartCaster(Rig, skills);
+        Assert.That(npc.Animation.RigMetadata, Is.Null);
+        test.Session.Player.Position = new System.Numerics.Vector3(950, 0, 0);
+        return model;
+    }
+
+    private static int Warnings(Sink log, string model) => log.Events.Count(e => e.Level == LogEventLevel.Warning
+        && e.Properties.TryGetValue("Model", out LogEventPropertyValue? value) && value is ScalarValue { Value: string named } && named == model);
+
+    private Serilog.ILogger? noRigLog;
+
+    [SetUp]
+    public void KeepNoRigLog() => noRigLog = MovementState.NoRigLog;
+
+    [TearDown]
+    public void RestoreNoRigLog() => MovementState.NoRigLog = noRigLog!;
+
+    // Runs the npc's movement update in 100 ms steps after the current field tick up to the tick.
+    private void Step(long until) {
+        for (long tick = Field.FieldTick + 100; tick <= until; tick += 100) {
+            typeof(Maple2.Server.Game.Manager.Field.FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+            npc.Animation.Update(tick);
+            npc.MovementState.Update(tick);
+        }
+    }
+
+    // A model with no animation row: each motion stands in the skill state for NoRigMotionMs, its attacks fire when
+    // that time is up (none at the cast's start), then the next motion is cast; the last one ends the cast. The cast
+    // never ends in the update it started, so an AI node with no cooltime cannot cast again on every tick.
+    [Test]
+    public void ModelWithoutRow_FiresAtTheMotionsEnd_AndChainsMotions() {
+        var log = new Sink();
+        string model = StartRiglessCaster(log, Skill(50100020, ("Attack_01_A", "p0"), ("Attack_02_A", "p1")));
+        long start = Field.FieldTick;
+
+        NpcTask task = Cast(50100020);
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.False);
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.PcSkill));
+            Assert.That(npc.MovementState.CastTask, Is.SameAs(task));
+            Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0), "no hit at the cast's start");
+        });
+
+        Step(start + SkillCastRules.NoRigMotionMs - 100);
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.False);
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.PcSkill));
+            Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0), "no hit before the motion's time");
+        });
+
+        Step(start + SkillCastRules.NoRigMotionMs);
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.False, "the second motion runs");
+            Assert.That(test.TakeSent().Select(TestGameSession.Op).ToList(), Does.Contain(SendOp.SkillDamage).And.Contain(SendOp.SkillUse),
+                "motion 0 hits and motion 1 is cast");
+        });
+
+        Step(start + 2 * SkillCastRules.NoRigMotionMs - 100);
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.False);
+            Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0));
+        });
+
+        Step(start + 2 * SkillCastRules.NoRigMotionMs);
+        Assert.Multiple(() => {
+            Assert.That(Sent(SendOp.SkillDamage, out _), Is.GreaterThan(0), "motion 1 hits");
+            Assert.That(task.IsDone, Is.True);
+            Assert.That(npc.MovementState.CastTask, Is.Null);
+            Assert.That(npc.MovementState.State, Is.Not.EqualTo(ActorState.PcSkill));
+            Assert.That(Warnings(log, model), Is.EqualTo(1));
+        });
+    }
+
+    // A cast cancelled before its time is up fires nothing.
+    [Test]
+    public void ModelWithoutRow_CancelledCast_FiresNothing() {
+        var log = new Sink();
+        StartRiglessCaster(log, Skill(50100020, ("Attack_01_A", "p0")));
+        long start = Field.FieldTick;
+        NpcTask task = Cast(50100020);
+
+        task.Cancel();
+        Step(start + 2 * SkillCastRules.NoRigMotionMs);
+
+        Assert.Multiple(() => {
+            Assert.That(Sent(SendOp.SkillDamage, out _), Is.EqualTo(0));
+            Assert.That(npc.MovementState.State, Is.Not.EqualTo(ActorState.PcSkill));
+        });
+    }
+
+    // The warning names the npc and its model once per model, however often its npcs cast.
+    [Test]
+    public void ModelWithoutRow_LogsOncePerModel() {
+        var log = new Sink();
+        string model = StartRiglessCaster(log, Skill(50100020, ("Attack_01_A", "p0")));
+
+        NpcTask first = Cast(50100020);
+        Step(Field.FieldTick + SkillCastRules.NoRigMotionMs);
+        Assert.That(first.IsDone, Is.True);
+        Cast(50100020);
+
+        Assert.Multiple(() => {
+            Assert.That(Warnings(log, model), Is.EqualTo(1));
+            Assert.That(log.Events[0].Properties["NpcId"].ToString(), Is.EqualTo(CasterId.ToString()));
         });
     }
 

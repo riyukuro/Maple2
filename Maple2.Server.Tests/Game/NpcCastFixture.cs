@@ -68,7 +68,11 @@ public abstract class NpcCastFixture : TriggerTestBase {
             cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(skill.Id, skill.Level), skill]);
         }
         typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, storage);
-        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(sequences, CasterMetadata ?? AiStateTests.Npc(CasterId)));
+        NpcMetadataStorage npcs = AiStateTests.NpcTable(sequences, CasterMetadata ?? AiStateTests.Npc(CasterId));
+        // An empty metadata database behind the table: a model other than test_model has no animation row.
+        typeof(MetadataStorage<int, NpcMetadata>).GetField("Context", Any)!.SetValue(npcs,
+            new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, npcs);
         if (keys != null) {
             var animations = new LRUCache<string, AnimationMetadata>(10, 1);
             animations.AddReplace("test_model", new AnimationMetadata("test_model", sequences.Select((name, i) => new AnimationSequenceMetadata(name, (short) (i + 1), 5,

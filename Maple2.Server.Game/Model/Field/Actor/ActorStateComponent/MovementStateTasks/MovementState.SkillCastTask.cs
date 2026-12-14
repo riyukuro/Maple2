@@ -22,6 +22,9 @@ public partial class MovementState {
         // the cast start (FaceTrackUntil, field tick), as AI_Primadonna's rose vines aim at the player while they grow.
         public int FaceTargetTick;
         public long FaceTrackUntil;
+        // A motion of a model with no animation row (SkillCastRules.CastStart.NoRig): the field tick its attacks fire at and
+        // the next motion starts or the cast ends (0: none waiting).
+        public long NoRigEndTick;
 
         public NpcSkillCastTask(TaskState queue, MovementState movement, int id, short level, int faceTarget, Vector3 facePos, long uid, int faceTargetTick = 0) : base(queue, NpcTaskPriority.BattleAction) {
             this.movement = movement;
@@ -40,6 +43,7 @@ public partial class MovementState {
         protected override void TaskFinished(bool isCompleted) {
             movement.castSkill = null;
             movement.CastTask = null;
+            NoRigEndTick = 0;
             movement.Idle();
             movement.actor.AppendDebugMessage((isCompleted ? "Finished" : "Canceled") + " cast\n");
         }
@@ -92,7 +96,8 @@ public partial class MovementState {
         actor.ApplyEffects(cast.Metadata.Data.Skills, actor, actor, EventConditionType.Activate, skillId: cast.SkillId, targets: [actor]);
     }
 
-    private static readonly Serilog.ILogger Logger = Serilog.Log.ForContext<MovementState>();
+    // The log of the casts without keys (a test puts its own).
+    internal static Serilog.ILogger NoRigLog = Serilog.Log.ForContext<MovementState>();
     // the models a cast without keys was logged for (once each)
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> NoRigLogged = new(StringComparer.OrdinalIgnoreCase);
 
@@ -153,22 +158,13 @@ public partial class MovementState {
         }
 
         if (start == SkillCastRules.CastStart.NoRig) {
-            // No keys for the model: the motion's attacks go out with its cast, then the next motion as at its end key.
-            string model = actor.Value.Metadata.Model.Name;
+            // No keys for the model: the motion stands in the skill state for SkillCastRules.NoRigMotionMs, then its
+            // attacks go out as at its end key and the next motion starts or the cast ends (StateSkillCastUpdate).
+            string model = actor.Value.Metadata.Model.Name ?? string.Empty;
             if (NoRigLogged.TryAdd(model, 0)) {
-                Logger.Warning("Npc {NpcId} model {Model} has no animation row: its casts fire their attacks without keys", actor.Value.Id, model);
+                NoRigLog.Warning("Npc {NpcId} model {Model} has no animation row: its casts fire their attacks without keys", actor.Value.Id, model);
             }
-            List<IActor> targets = CastTargets();
-            foreach (byte attack in SkillCastRules.KeylessAttacks(cast.Motion)) {
-                actor.SkillState.SkillCastAttack(cast, attack, targets);
-            }
-            if (motion + 1 < cast.Metadata.Data.Motions.Length) {
-                SkillCast(task, id, level, 0, (byte) (motion + 1));
-                return;
-            }
-            task.Completed();
-
-            return;
+            task.NoRigEndTick = actor.Field.FieldTick + SkillCastRules.NoRigMotionMs;
         }
 
         if (start == SkillCastRules.CastStart.FireNow) {

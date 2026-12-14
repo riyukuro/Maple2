@@ -219,6 +219,29 @@ public partial class MovementState {
     private void StateSkillCastUpdate(long tickCount, long tickDelta) {
         FaceTrackUpdate();
         StateSkillCastMoveUpdate(tickCount, tickDelta, (float) tickDelta / 1000);
+        NoRigMotionUpdate(tickCount);
+    }
+
+    // A motion of a model with no animation row (SkillCastRules.CastStart.NoRig) ends when its time is up: its attacks
+    // fire as a keyless point fires at the end key, then the next motion starts or the cast ends.
+    private void NoRigMotionUpdate(long tickCount) {
+        if (castSkill is null || CastTask is not NpcSkillCastTask { NoRigEndTick: > 0 } task || tickCount < task.NoRigEndTick) {
+            return;
+        }
+        task.NoRigEndTick = 0;
+        SkillRecord cast = castSkill;
+        List<IActor> targets = CastTargets();
+        foreach (byte attack in SkillCastRules.KeylessAttacks(cast.Motion)) {
+            actor.SkillState.SkillCastAttack(cast, attack, targets);
+        }
+        if (CastTask != task) {
+            return; // an attack ended the cast (the npc died, ...)
+        }
+        if (cast.MotionPoint + 1 < cast.Metadata.Data.Motions.Length) {
+            SkillCast(task, cast.SkillId, cast.Level, 0, (byte) (cast.MotionPoint + 1));
+            return;
+        }
+        task.Completed();
     }
 
     // faceTarget 3 with a faceTargetTick: the casting npc keeps facing its battle target until the tick runs out
