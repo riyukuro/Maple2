@@ -298,16 +298,21 @@ public sealed class DesignLabRoom : IDisposable {
         ResetRoom();
         playStart = clock();
         projectRun = false;
-        arrived.Clear();
-        foreach (FieldPlayer player in field.Players.Values) {
-            arrived[player.Session.CharacterId] = playStart;
-        }
+        ResetArrivals();
         hostEvent = 0;
         LabResult result = Report(script.Play(source));
         // The play's navmesh: the room's cubes now, the ones the script's first run put included. Npcs it spawned walk
         // the old navmesh until the new one is swapped in (FieldManager.RebuildNavigation).
         RebuildNavmesh?.Invoke(Cubes);
         return result;
+    }
+
+    // A new run: everyone inside is in it from its start.
+    private void ResetArrivals() {
+        arrived.Clear();
+        foreach (FieldPlayer player in field.Players.Values) {
+            arrived[player.Session.CharacterId] = playStart;
+        }
     }
 
     // A console line with no state open starts a run in a fresh one (LabScript.Execute): its now() and finish() time
@@ -317,10 +322,7 @@ public sealed class DesignLabRoom : IDisposable {
         if (!script.IsRunning) {
             playStart = clock();
             finished = false;
-            arrived.Clear();
-            foreach (FieldPlayer player in field.Players.Values) {
-                arrived[player.Session.CharacterId] = playStart;
-            }
+            ResetArrivals();
         }
         projectRun = false;
         hostEvent = 0;
