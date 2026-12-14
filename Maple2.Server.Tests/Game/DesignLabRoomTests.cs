@@ -29,6 +29,7 @@ namespace Maple2.Server.Tests.Game;
 public partial class DesignLabRoomTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
     private const int Slime = 21000029, Boss = 22000321, Friendly = 11000001, Hidden = 21000002;
+    private const int FieldBoss = 23000001, DungeonBoss = 23000002, Gimmick = 21001032, SubTagged = 21000003;
     private const int Cube = 50100032, OtherCube = 50100042, CubePortal = 50100003, Plain = 20000001;
 
     private static ItemMetadata Furnishing(int id, bool portal = false) => TestGameSession.Metadata(id) with {
@@ -54,9 +55,13 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     private DesignLabRoom Lab(bool gameMaker = true, Func<string, bool>? banned = null, LabBudget? budget = null) {
         StartCaster(Rig);
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(Rig,
-            AiStateTests.Npc(CasterId), AiStateTests.Npc(Slime), AiStateTests.Npc(Boss),
-            WithBasic(AiStateTests.Npc(Friendly), basic => basic with { Friendly = 1 }),
-            WithBasic(AiStateTests.Npc(Hidden), basic => basic with { NotInPlayedClient = true })));
+            Pooled(CasterId), Pooled(Slime), WithBasic(Pooled(Boss), basic => basic with { Class = 3 }),
+            WithBasic(Pooled(Friendly), basic => basic with { Friendly = 1 }),
+            WithBasic(Pooled(Hidden), basic => basic with { NotInPlayedClient = true }),
+            WithBasic(Pooled(FieldBoss), basic => basic with { Class = 4 }),
+            WithBasic(Pooled(DungeonBoss), basic => basic with { Class = 6 }),
+            WithBasic(AiStateTests.Npc(Gimmick), basic => basic with { MainTags = ["None"] }),
+            WithBasic(AiStateTests.Npc(SubTagged), basic => basic with { SubTags = ["slime"] })));
         if (gameMaker) {
             typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(Field,
                 new InstanceFieldMetadata(DesignLabRules.MapId, InstanceType.GameMaker, 0, false, 0, false, 0, 0, 0, 0));
@@ -74,6 +79,9 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         test.TakeSent();
         return room;
     }
+
+    // An npc a region spawn can pick: it has a main spawn tag.
+    private static NpcMetadata Pooled(int id) => WithBasic(AiStateTests.Npc(id), basic => basic with { MainTags = ["slime"] });
 
     private static NpcMetadata WithBasic(NpcMetadata npc, Func<NpcMetadataBasic, NpcMetadataBasic> change) => npc with { Basic = change(npc.Basic) };
 
@@ -294,6 +302,20 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         Assert.That(Error($"spawn({Slime}, -8, -8, 30)"), Does.Contain("outside the room"));
         Assert.That(Error($"spawn({Slime}, -8, -8, 1, 'east')"), Does.Contain("number"));
         Assert.That(ScriptNpcs(), Has.Count.EqualTo(1));
+    }
+
+    // Monsters of the normal field pool: a field boss, a dungeon boss and an npc no region spawn picks are refused; an
+    // elite and an npc with only a sub tag are not.
+    [Test]
+    public void Spawn_OnlyTheFieldPool() {
+        Lab();
+        Play("");
+        Assert.That(Error($"spawn({FieldBoss}, 2, 2, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({DungeonBoss}, 2, 2, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({Gimmick}, 2, 2, 1)"), Does.Contain("not allowed"));
+        True($"spawn({Boss}, 2, 2, 1) ~= nil");
+        True($"spawn({SubTagged}, 3, 2, 1) ~= nil");
+        Assert.That(ScriptNpcs(), Has.Count.EqualTo(2));
     }
 
     [Test]

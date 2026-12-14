@@ -882,9 +882,15 @@ public sealed class DesignLabRoom : IDisposable {
     private FieldNpc? LiveNpc(IReadOnlyList<object?> args, string fn) =>
         Handle(args, 0, fn) is long handle && npcs.TryGetValue(handle, out FieldNpc? npc) && Alive(npc) ? npc : null;
 
-    // Normal monsters only: no friendly (quest, event) npc, no shop, none the played client lacks.
+    // Monsters of the normal field pool only: an npc a region spawn can pick (it has a main or sub spawn tag; "None"
+    // marks none, as on field bosses), no field, event or dungeon boss (class 4 and up), no friendly (quest, event)
+    // npc, no shop, none the played client lacks. Puzzle and other gimmick npcs have no spawn tag.
     public static bool Allowed(NpcMetadata npc) =>
-        npc.Basic.Friendly == 0 && npc.Basic.ShopId == 0 && !npc.Basic.NotInPlayedClient;
+        npc.Basic.Friendly == 0 && npc.Basic.ShopId == 0 && !npc.Basic.NotInPlayedClient && npc.Basic.Class <= MaxNpcClass
+        && npc.Basic.MainTags.Concat(npc.Basic.SubTags).Any(tag => tag.Length > 0 && tag != "None");
+
+    // Class 3 is an elite; 4 a field or event boss, 6 and 7 dungeon bosses.
+    private const int MaxNpcClass = 3;
 
     private long Spawn(IReadOnlyList<object?> args) {
         int id = Int(args, 0, "spawn", "npc");
@@ -894,7 +900,7 @@ public sealed class DesignLabRoom : IDisposable {
             throw new LabScriptException($"spawn: no npc {id}");
         }
         if (!Allowed(metadata)) {
-            throw new LabScriptException($"spawn: npc {id} is not allowed (only normal monsters)");
+            throw new LabScriptException($"spawn: npc {id} is not allowed (only monsters of the normal field pool, no bosses)");
         }
         if (NpcCount >= MaxNpcs) {
             throw new LabScriptException($"spawn: at most {MaxNpcs} npcs alive");
