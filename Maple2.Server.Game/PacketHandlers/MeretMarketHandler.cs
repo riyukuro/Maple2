@@ -78,8 +78,10 @@ public class MeretMarketHandler : FieldPacketHandler {
         var command = packet.Read<Command>();
         // A listing (a design sells from it), a relist, the profit collect and a purchase move items or currency:
         // refused in a design lab room with the "cannot use here" notice. The ones a dialog waits on also get their
-        // error answer (HandleListItem, HandleRelistItem, HandleFreeRelist, HandlePurchase). Browsing goes on.
+        // error answer (HandleListItem, HandleRelistItem, HandleFreeRelist, HandlePurchase; the collect its failed
+        // collect, which ends the collect button's wait as UgcMarketManager's does). Browsing goes on.
         if (command == Command.CollectProfit && DesignLabRules.RefusesTransfer(session)) {
+            session.Send(MeretMarketPacket.Error(MeretMarketError.CollectKind, MeretMarketError.CollectFailed));
             return;
         }
         switch (command) {

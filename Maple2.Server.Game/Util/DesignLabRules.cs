@@ -99,11 +99,12 @@ public static class DesignLabRules {
     // The session is in a room without rewards (no answer sent).
     public static bool InLab(GameSession session) => session.Field?.NoRewards == true;
 
-    // The item functions that give items out of a box: the item boxes, a gacha capsule, the pet and buddy badge boxes
-    // and a treasure map's drop box roll.
+    // The item functions that give items out of a box: the item boxes, a gacha capsule, the pet and buddy badge boxes,
+    // a dungeon reward pouch (its clear drop boxes) and a treasure map's drop box roll.
     public static bool IsBox(ItemFunction? function) => function is ItemFunction.OpenItemBox or ItemFunction.OpenItemBoxWithKey
         or ItemFunction.SelectItemBox or ItemFunction.OpenGachaBox or ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple
-        or ItemFunction.OpenItemBoxLimitedQuantity or ItemFunction.OpenPetBox or ItemFunction.OpenCoupleEffectBox or ItemFunction.TreasureMap;
+        or ItemFunction.OpenItemBoxLimitedQuantity or ItemFunction.OpenPetBox or ItemFunction.OpenCoupleEffectBox
+        or ItemFunction.OpenDungeonItemBox or ItemFunction.TreasureMap;
 
     // The item uses refused in the room: a box (IsBox), a bank pass (it opens the account storage, shared by the
     // account's characters) and a red envelope (HongBao: it puts items and mesos on the field for others to take).

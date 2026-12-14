@@ -696,6 +696,7 @@ public class DesignLabTests {
     [TestCase("box use", 0)]
     [TestCase("gacha use", 0)]
     [TestCase("pet box use", 0)]
+    [TestCase("dungeon box use", 0)]
     [TestCase("lullu box use", 0)]
     [TestCase("treasure map use", 0)]
     [TestCase("bank pass use", 0)]
@@ -707,6 +708,7 @@ public class DesignLabTests {
         ItemFunction function = request switch {
             "gacha use" => ItemFunction.OpenGachaBox,
             "pet box use" => ItemFunction.OpenPetBox,
+            "dungeon box use" => ItemFunction.OpenDungeonItemBox,
             "lullu box use" => ItemFunction.OpenItemBoxLullu,
             "treasure map use" => ItemFunction.TreasureMap,
             "bank pass use" => ItemFunction.OpenBank,
@@ -741,6 +743,9 @@ public class DesignLabTests {
                         w.WriteUnicodeString(""); w.WriteUnicodeString(""); w.WriteLong(0);
                     };
                     expected = [cannotUseHere, Hex(MeretMarketPacket.Error((byte) command, MeretMarketError.Common, ugcId: id))];
+                    break;
+                case "meret market collect":
+                    expected = [cannotUseHere, Hex(MeretMarketPacket.Error(MeretMarketError.CollectKind, MeretMarketError.CollectFailed))];
                     break;
                 case "meret market free relist":
                     write = w => { w.WriteByte((byte) command); w.WriteLong(id); };
