@@ -115,7 +115,7 @@ public class SkillState {
         NpcSplashRules.Place place = NpcSplashRules.Where(noTarget.Length > 0, flies, resolvedTargets.Count);
         cast.SplashPlaced = place == NpcSplashRules.Place.Landing;
         if (place == NpcSplashRules.Place.Landing) {
-            LandSplashes(noTarget, paths!, attackTargets);
+            LandSplashes(attack, noTarget, paths!, attackTargets);
         }
 
         foreach ((MagicPath path, IActor? homing, Vector3 direction) in shots) {
@@ -158,7 +158,7 @@ public class SkillState {
     }
 
     // One region per flying path: on the cell of the actor the shot is aimed at, else at the path's end.
-    private void LandSplashes(SkillEffectMetadata[] effects, IReadOnlyList<MagicPath> paths, List<IActor> aims) {
+    private void LandSplashes(SkillMetadataAttack attack, SkillEffectMetadata[] effects, IReadOnlyList<MagicPath> paths, List<IActor> aims) {
         Vector3 from = actor.Position;
         Vector3 rotation = actor.Rotation;
         IActor caster = actor;
@@ -175,8 +175,13 @@ public class SkillState {
                 : NpcSplashRules.EndPoint(from, rotation, path);
             index++;
             field.Scheduler.Schedule(() => {
+                // With a cube magic path the region covers its cells around the landing (NpcRegionPoints).
+                Vector3[] points = field.NpcRegionPoints(attack, point, rotation);
+                if (points.Length == 0) {
+                    return;
+                }
                 foreach (SkillEffectMetadata effect in effects) {
-                    field.AddSkill(caster, effect, [point], rotation);
+                    field.AddSkill(caster, effect, points, rotation);
                 }
             }, NpcSplashRules.Flight(from, point, path));
         }

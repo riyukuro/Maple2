@@ -73,4 +73,38 @@ public static class NpcSplashRules {
 
     // One block past the path's distance still counts: chosen here.
     public const float AimSlack = 150f;
+
+    // The cells a region on a cube magic path (the attack's cubeMagicPathID) covers: one per path entry, at the entry's
+    // fire offset from the point (turned by the caster's facing when the entry rotates), on the block grid unless the
+    // entry ignores the adjust. The point's height is first put on the block grid. KMS2 sends Devorak's dark arrow
+    // splash (99999956 on cube path 50000349) as the 8 cells of the path around the cell it lands on (KMS2 server,
+    // build 2546: 31 regions of 8 cells, the cells exactly the path's offsets, unturned as the path does not rotate).
+    public static Vector3[] CubeCells(Vector3 point, IReadOnlyList<MagicPath> cube, Vector3 rotation) {
+        Vector3 center = point.AlignHeight();
+        var cells = new Vector3[cube.Count];
+        for (int i = 0; i < cube.Count; i++) {
+            MagicPath path = cube[i];
+            // Rotate(default) is not the identity (it turns by the half turn of the mirrored y axis), so an entry that
+            // does not rotate takes its offset as it is, as KMS2 sends it.
+            Vector3 position = center + (path.Rotate ? path.FireOffset.Rotate(rotation) : path.FireOffset);
+            cells[i] = path.IgnoreAdjust ? position : position.Align();
+        }
+        return cells;
+    }
+
+    // Each cell of a cube region stands on the floor of its own column: the highest floor within CubeFloorReach above
+    // or below the cell; a cell with no floor there is left out. On the same KMS2 server a cell sits up to 450 above
+    // or 150 below the first, and regions near a ledge come with 7 or 4 cells. Across the KMS2 builds the npc regions
+    // with more than one cell have their cells up to 600 above or below the first, so the reach is 600: chosen here.
+    public static Vector3[] OnFloor(IReadOnlyList<Vector3> cells, Func<Vector3, float?> floorAt) {
+        var placed = new List<Vector3>(cells.Count);
+        foreach (Vector3 cell in cells) {
+            if (floorAt(cell) is float floor) {
+                placed.Add(cell with { Z = floor });
+            }
+        }
+        return placed.ToArray();
+    }
+
+    public const float CubeFloorReach = 600f;
 }

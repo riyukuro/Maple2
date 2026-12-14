@@ -350,8 +350,16 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
                 continue;
             }
 
+            if (splashEffects.Length == 0) {
+                continue;
+            }
+            // An npc's attack with a cube magic path covers the path's cells around the target (NpcRegionPoints).
+            Vector3[] points = Field.NpcRegionPoints(record.Attack, target.Position, record.Caster.Rotation);
+            if (points.Length == 0) {
+                continue;
+            }
             foreach (SkillEffectMetadata effect in splashEffects) {
-                Field.AddSkill(record.Caster, effect, [target.Position], record.Caster.Rotation);
+                Field.AddSkill(record.Caster, effect, points, record.Caster.Rotation);
             }
         }
     }

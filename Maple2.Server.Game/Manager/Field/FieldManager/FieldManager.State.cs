@@ -1279,6 +1279,24 @@ public partial class FieldManager {
         return fired;
     }
 
+    // Where an npc's region of the attack goes when it is put at the point: the cells of the attack's cube magic path
+    // around the point, each on the floor of its column when the map has collision (NpcSplashRules.CubeCells, OnFloor);
+    // the point alone when the attack has no cube path. Empty when no cell has a floor.
+    public Vector3[] NpcRegionPoints(SkillMetadataAttack attack, Vector3 point, Vector3 rotation) {
+        if (attack.CubeMagicPathId == 0
+            || !TableMetadata.MagicPathTable.Entries.TryGetValue(attack.CubeMagicPathId, out IReadOnlyList<MagicPath>? cube)
+            || cube.Count == 0) {
+            return [point];
+        }
+
+        Vector3[] cells = NpcSplashRules.CubeCells(point, cube, rotation);
+        if (Navigation?.Collision is not { IsEmpty: false } collision) {
+            return cells;
+        }
+        return NpcSplashRules.OnFloor(cells,
+            cell => collision.GroundAt(cell.X, cell.Y, cell.Z, NpcSplashRules.CubeFloorReach, NpcSplashRules.CubeFloorReach));
+    }
+
     public void AddSkill(SkillRecord record) {
         SkillMetadataAttack attack = record.Attack;
         if (!TableMetadata.MagicPathTable.Entries.TryGetValue(attack.CubeMagicPathId, out IReadOnlyList<MagicPath>? cubeMagicPaths)) {

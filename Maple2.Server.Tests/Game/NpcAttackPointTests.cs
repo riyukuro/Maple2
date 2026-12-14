@@ -9,6 +9,7 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
@@ -455,6 +456,97 @@ public class NpcAttackPointTests : TriggerTestBase {
 
         Assert.That(Field.DebugFieldSkills.Select(skill => (skill.Value.Id, skill.Position)),
             Is.EqualTo(cubeMagicPathId == 0 ? new[] { (regionId, mob.Position) } : Array.Empty<(int, Vector3)>()));
+    }
+
+    // Devorak's dark arrow (KR 50100396, Attack_02_A) has cube magic path 50000349 and the splash 99999956: KMS2 sends its
+    // region as the path's 8 cells around the cell it lands on (KMS2 server, build 2546: 31 regions of 8 cells, each
+    // the path's offsets). The path's entries: fire offsets only, no rotation.
+    private const int CubePathId = 50000349;
+    private static readonly (float X, float Y)[] DarkArrowCells = [(-150, 0), (0, 0), (0, -150), (0, -300), (150, 150), (150, 0), (150, -150), (300, -150)];
+
+    private static MagicPath CubeCell(float x, float y, bool rotate = false) => Path(0, 0) with {
+        Rotate = rotate, Direction = default, FireOffset = new Vector3(x, y, 0), DestroyTime = 0, Velocity = 0, Distance = 0,
+    };
+
+    private void CubePath(params MagicPath[] extra) => test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> {
+        [CubePathId] = DarkArrowCells.Select(cell => CubeCell(cell.X, cell.Y)).ToArray(),
+        [PathId] = extra,
+    }));
+
+    private static Vector3[] CellsAround(Vector3 cell) =>
+        DarkArrowCells.Select(offset => cell + new Vector3(offset.X, offset.Y, 0)).ToArray();
+
+    // An npc's target splash on an attack with a cube magic path covers the path's cells around the hit actor's cell
+    // (a region of 8 points), not the one point the actor stands on; without a cube path it stays on the actor.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AnNpcsTargetSplashCoversItsCubePathsCells(bool cube) {
+        const int regionId = 99999956;
+        SkillEffectMetadata splash = Region(regionId, noTarget: false);
+        CubePath();
+        Player.Position = new Vector3(200, 50, 0);
+        SkillRecord cast = Cast(Attack() with { Skills = [splash], CubeMagicPathId = cube ? CubePathId : 0 });
+
+        mob.SkillState.SkillCastAttack(cast, 0, []);
+
+        FieldSkill[] regions = Field.DebugFieldSkills.ToArray();
+        Assert.That(regions.Select(skill => skill.Value.Id), Is.EqualTo(new[] { regionId }));
+        Assert.That(regions[0].Points, Is.EqualTo(cube ? CellsAround(new Vector3(150, 0, 0)) : new[] { Player.Position }));
+    }
+
+    // A no-target region that lands where the shot flies covers the cube path's cells around the landing cell too.
+    [Test]
+    public void ALandedRegionCoversItsCubePathsCells() {
+        const int regionId = 99999956;
+        SkillEffectMetadata splash = Region(regionId, noTarget: true);
+        CubePath(Path(1000, 5000));
+        Player.Position = new Vector3(800, 100, 0);
+        SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, CubeMagicPathId = CubePathId, Skills = [splash] });
+
+        mob.SkillState.SkillCastAttack(cast, 0, []);
+        long until = Environment.TickCount64 + 2000;
+        while (!Field.DebugFieldSkills.Any() && Environment.TickCount64 < until) {
+            Field.Scheduler.InvokeAll();
+            System.Threading.Thread.Sleep(10);
+        }
+
+        FieldSkill[] regions = Field.DebugFieldSkills.ToArray();
+        Assert.That(regions.Select(skill => skill.Value.Id), Is.EqualTo(new[] { regionId }));
+        Assert.That(regions[0].Points, Is.EqualTo(CellsAround(NpcSplashRules.LandPoint(Player.Position))));
+    }
+
+    // On a map with collision each cell stands on its own column's floor, within 600 up or down; a cell with no floor
+    // there is left out (KMS2 sends such regions with 7 or 4 cells). Floor at 0 over x and y from -1,125 to 1,125, one
+    // column raised to 450, one with no floor.
+    [Test]
+    public void ACubeRegionsCellsStandOnTheirOwnFloor() {
+        const int regionId = 99999956;
+        SkillEffectMetadata splash = Region(regionId, noTarget: false);
+        CubePath();
+        var cells = new List<(int, int, int)>();
+        for (int x = -7; x <= 7; x++) {
+            for (int y = -7; y <= 7; y++) {
+                if ((x, y) == (1, -2)) {
+                    continue; // no floor under (150, -300)
+                }
+                cells.Add((x, y, -1));
+                if ((x, y) == (3, -1)) {
+                    cells.AddRange([(x, y, 0), (x, y, 1), (x, y, 2)]); // (450, -150) rises to 450
+                }
+            }
+        }
+        typeof(Navigation).GetProperty("Collision")!.SetValue(Field.Navigation, new FieldCollision(cells, [], []));
+        Player.Position = new Vector3(200, 50, 0);
+        SkillRecord cast = Cast(Attack() with { Skills = [splash], CubeMagicPathId = CubePathId });
+
+        mob.SkillState.SkillCastAttack(cast, 0, []);
+
+        FieldSkill[] regions = Field.DebugFieldSkills.ToArray();
+        Assert.That(regions.Select(skill => skill.Value.Id), Is.EqualTo(new[] { regionId }));
+        Vector3[] expected = CellsAround(new Vector3(150, 0, 0))
+            .Where(cell => cell is not { X: 150, Y: -300 })
+            .Select(cell => cell is { X: 450, Y: -150 } ? cell with { Z = 450 } : cell).ToArray();
+        Assert.That(regions[0].Points, Is.EqualTo(expected));
     }
 
     // targetNpcID: 50001412 (KR: its proc's target must be npc 23000116, 23000117 or 23000118) holds only on those
