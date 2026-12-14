@@ -50,6 +50,12 @@ public class MesoMarketHandler : FieldPacketHandler {
         if (command != Command.Load && !session.ServerTableMetadata.FeatureTable.IsOn(Feature)) {
             return;
         }
+        // A listing, its cancel and a purchase move mesos and meso tokens: refused in a design lab room with the
+        // market's own "meso trading is currently unavailable" answer. Search and load go on.
+        if (command is Command.Create or Command.Cancel or Command.Purchase && DesignLabRules.InLab(session)) {
+            session.Send(MesoMarketPacket.Error(s_mesoMarket_error_shutDown));
+            return;
+        }
         switch (command) {
             case Command.Load:
                 HandleLoad(session);

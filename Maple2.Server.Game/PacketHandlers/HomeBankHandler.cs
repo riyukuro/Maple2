@@ -8,6 +8,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using static Maple2.Server.World.Service.World;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -28,6 +29,10 @@ public class HomeBankHandler : FieldPacketHandler {
         var home = session.Field as HomeFieldManager;
         bool premium = HomeConvenienceRules.IsPremium(session.Player.Value.Account.PremiumTime, time);
         if (!HomeConvenienceRules.IsBankKindAllowed(kind, premium, session.PcBang.Grade > 0, home != null && home.OwnerId == session.AccountId)) {
+            return;
+        }
+        // The account storage is shared by the account's characters: not opened from a design lab room.
+        if (DesignLabRules.RefusesTransfer(session)) {
             return;
         }
         // Both buttons share the one cooltime: the client checks it before either request and stores the answer's time.

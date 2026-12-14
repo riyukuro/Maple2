@@ -77,9 +77,9 @@ public class MeretMarketHandler : FieldPacketHandler {
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
         // A listing (a design sells from it), a relist, the profit collect and a purchase move items or currency:
-        // refused in a design lab room. Browsing goes on.
-        if (command is Command.ListItem or Command.RelistItem or Command.FreeRelist or Command.CollectProfit or Command.Purchase
-            && DesignLabRules.RefusesTransfer(session)) {
+        // refused in a design lab room with the "cannot use here" notice. The ones a dialog waits on also get their
+        // error answer (HandleListItem, HandleRelistItem, HandleFreeRelist, HandlePurchase). Browsing goes on.
+        if (command == Command.CollectProfit && DesignLabRules.RefusesTransfer(session)) {
             return;
         }
         switch (command) {
@@ -194,6 +194,11 @@ public class MeretMarketHandler : FieldPacketHandler {
         // before it sends (uimeratmarketregisterdialog.cpp:966): already listed, not a design it may list, 100
         // listings, then the fee.
         void Refuse(int error) => session.Send(MeretMarketPacket.Error((byte) Command.ListItem, error, ugcId: itemUid));
+
+        if (DesignLabRules.RefusesTransfer(session)) {
+            Refuse(MeretMarketError.Common);
+            return;
+        }
 
         Item? item = GetUgcItem(itemUid);
         // A survival match item may not be listed (SurvivalItemRules); the dialog gets the "cannot register this item"
@@ -382,6 +387,11 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         void Refuse(int error) => session.Send(MeretMarketPacket.Error((byte) Command.RelistItem, error, ugcId: ugcMarketItemId));
 
+        if (DesignLabRules.RefusesTransfer(session)) {
+            Refuse(MeretMarketError.Common);
+            return;
+        }
+
         if (!session.UgcMarket.TryGetItem(ugcMarketItemId, out UgcMarketItem? item)) {
             Refuse(MeretMarketError.NotSale);
             return;
@@ -516,6 +526,11 @@ public class MeretMarketHandler : FieldPacketHandler {
             payType = packet.ReadByte();
         }
 
+        // Without its 0x1F answer the client's purchase queue waits for good (Fail).
+        if (DesignLabRules.RefusesTransfer(session)) {
+            Fail(PurchaseErrorUnknown);
+            return;
+        }
         if (gift) {
             int giftError = GiftUgcItem(session, ugcItemId, playerName, message, payType);
             if (giftError != 0) {
@@ -1258,6 +1273,10 @@ public class MeretMarketHandler : FieldPacketHandler {
     // (OnClickRemoveSale, :4490); any other expired listing opens the paid resale form (18).
     private void HandleFreeRelist(GameSession session, IByteReader packet) {
         long ugcMarketItemId = packet.ReadLong();
+        if (DesignLabRules.RefusesTransfer(session)) {
+            session.Send(MeretMarketPacket.Error((byte) Command.FreeRelist, MeretMarketError.Common, ugcId: ugcMarketItemId));
+            return;
+        }
         int? error = session.UgcMarket.FreeRelist(ugcMarketItemId, Constants.UGCShopSaleDay);
         if (error != null) {
             session.Send(MeretMarketPacket.Error((byte) Command.FreeRelist, error.Value, ugcId: ugcMarketItemId));

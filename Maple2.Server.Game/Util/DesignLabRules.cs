@@ -84,22 +84,30 @@ public static class DesignLabRules {
     public static bool NoRewards(InstanceType type) => type == InstanceType.GameMaker;
 
     // Nothing enters or leaves a room without rewards: no shop is bought from or sold to there, no mail is sent or
-    // collected from there, nothing is listed, bought or collected on the black market or the meret market, and no
-    // item box (IsBox) is opened (trades and drops have their own answers: TradeHandler, ItemInventoryHandler). The
-    // request is answered with the client's "cannot use here" notice; true when it is refused.
+    // collected from there, nothing is listed, bought or collected on the black market, the meso market or the meret
+    // market, the account storage is not opened or used, and no item of RefusedItemUse is used (trades and drops have
+    // their own answers: TradeHandler, ItemInventoryHandler). A request whose window waits for an answer gets its own
+    // error answer as well (InLab); the others get the client's "cannot use here" notice. True when it is refused.
     public static bool RefusesTransfer(GameSession session) {
-        if (session.Field?.NoRewards != true) {
+        if (!InLab(session)) {
             return false;
         }
         session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
         return true;
     }
 
+    // The session is in a room without rewards (no answer sent).
+    public static bool InLab(GameSession session) => session.Field?.NoRewards == true;
+
     // The item functions that give items out of a box: the item boxes, a gacha capsule, the pet and buddy badge boxes
     // and a treasure map's drop box roll.
     public static bool IsBox(ItemFunction? function) => function is ItemFunction.OpenItemBox or ItemFunction.OpenItemBoxWithKey
         or ItemFunction.SelectItemBox or ItemFunction.OpenGachaBox or ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple
         or ItemFunction.OpenItemBoxLimitedQuantity or ItemFunction.OpenPetBox or ItemFunction.OpenCoupleEffectBox or ItemFunction.TreasureMap;
+
+    // The item uses refused in the room: a box (IsBox), a bank pass (it opens the account storage, shared by the
+    // account's characters) and a red envelope (HongBao: it puts items and mesos on the field for others to take).
+    public static bool RefusedItemUse(ItemFunction? function) => IsBox(function) || function is ItemFunction.OpenBank or ItemFunction.HongBao;
 
     // The exp types earned outside the room, paid in it as anywhere: a guild check-in or donation. (Quest completion,
     // an item's effect and an npc's trade pay in it as well: ExperienceManager's paysInLab.)

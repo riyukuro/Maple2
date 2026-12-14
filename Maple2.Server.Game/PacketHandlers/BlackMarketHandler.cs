@@ -36,7 +36,10 @@ public class BlackMarketHandler : FieldPacketHandler {
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
         // A listing, its removal (the item back to the bag) and a purchase move an item: refused in a design lab room.
-        if (command is Command.Add or Command.Remove or Command.Purchase && DesignLabRules.RefusesTransfer(session)) {
+        // The page that sent one stays locked until an answer of that request's mode (OnReplyReceived), so the refusal
+        // is the market's own "can't be used right now" error of that mode.
+        if (command is Command.Add or Command.Remove or Command.Purchase && DesignLabRules.InLab(session)) {
+            session.Send(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_not_useable, (byte) command));
             return;
         }
         switch (command) {

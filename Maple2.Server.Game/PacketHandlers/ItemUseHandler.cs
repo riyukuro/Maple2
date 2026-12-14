@@ -120,7 +120,15 @@ public class ItemUseHandler : FieldPacketHandler {
         if (PlayerControlRules.Stunned(session.Player, "RequestItemUse", item.Id)) {
             return;
         }
-        if (DesignLabRules.IsBox(item.Metadata.Function?.Type) && DesignLabRules.RefusesTransfer(session)) {
+        if (DesignLabRules.RefusedItemUse(item.Metadata.Function?.Type) && DesignLabRules.RefusesTransfer(session)) {
+            // The windows that wait for the use's answer get the one their own refusals get: the box answer (the Lullu
+            // and limited boxes) and the treasure map's failure (its dialog goes back to its list).
+            if (item.Metadata.Function?.Type is ItemFunction.OpenItemBoxLullu or ItemFunction.OpenItemBoxLulluSimple
+                or ItemFunction.OpenItemBoxLimitedQuantity) {
+                session.Send(ItemBoxPacket.Open(item.Id, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail));
+            } else if (item.Metadata.Function?.Type == ItemFunction.TreasureMap) {
+                session.Send(ItemScriptPacket.TreasureMapFailed());
+            }
             return;
         }
 

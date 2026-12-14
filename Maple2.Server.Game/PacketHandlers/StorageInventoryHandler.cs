@@ -3,6 +3,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -23,6 +24,11 @@ public class StorageInventoryHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
+        // Items and mesos in and out of the account storage (shared by the account's characters): not from a design
+        // lab room, whichever way the window was opened.
+        if (command is Command.Deposit or Command.Withdraw or Command.Mesos && DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
         switch (command) {
             case Command.Deposit:
                 HandleDeposit(session, packet);

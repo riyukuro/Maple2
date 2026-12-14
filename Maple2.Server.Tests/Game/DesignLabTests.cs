@@ -10,6 +10,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.PacketHandlers;
@@ -670,39 +671,93 @@ public class DesignLabTests {
         Assert.That(session.Trade, Is.Null);
     }
 
-    // No black market or meret market listing, purchase or collect and no box opened in a lab: each is refused with the
-    // "cannot use here" notice before it is read, the box stays in the bag (the multi-open dialog also gets "Unable to
-    // open boxes", which closes it). Browsing the meret market goes on.
+    // No black market, meso market or meret market listing, purchase or collect, no account storage use and no box,
+    // bank pass or red envelope used in a lab: each is refused, the item stays in the bag. A window that waits for its
+    // answer gets its error answer: the black and meso markets their own "can't be used" error alone, the meret market
+    // dialogs, the Lullu/limited box and the treasure map the "cannot use here" notice and their refusal answer, the
+    // multi-open box dialog "Unable to open boxes". Browsing the meret market goes on.
     [TestCase("black market add", 2)]
     [TestCase("black market remove", 3)]
     [TestCase("black market purchase", 5)]
+    [TestCase("meso market create", 5)]
+    [TestCase("meso market cancel", 6)]
+    [TestCase("meso market purchase", 8)]
     [TestCase("meret market list", 13)]
     [TestCase("meret market relist", 18)]
     [TestCase("meret market free relist", 19)]
     [TestCase("meret market collect", 20)]
     [TestCase("meret market purchase", 30)]
     [TestCase("meret market ads", 103)]
+    [TestCase("storage deposit", 0)]
+    [TestCase("storage withdraw", 1)]
+    [TestCase("storage mesos", 3)]
+    [TestCase("home bank", 0)]
     [TestCase("box use", 0)]
     [TestCase("gacha use", 0)]
+    [TestCase("lullu box use", 0)]
+    [TestCase("treasure map use", 0)]
+    [TestCase("bank pass use", 0)]
+    [TestCase("red envelope use", 0)]
     [TestCase("box dialog", 0)]
     public void Transfer_MarketsAndBoxesRefusedInALab(string request, int command) {
         const int boxId = 20300001;
         Item box = null!;
-        ItemFunction function = request == "gacha use" ? ItemFunction.OpenGachaBox : ItemFunction.OpenItemBox;
+        ItemFunction function = request switch {
+            "gacha use" => ItemFunction.OpenGachaBox,
+            "lullu box use" => ItemFunction.OpenItemBoxLullu,
+            "treasure map use" => ItemFunction.TreasureMap,
+            "bank pass use" => ItemFunction.OpenBank,
+            "red envelope use" => ItemFunction.HongBao,
+            _ => ItemFunction.OpenItemBox,
+        };
+        string parameters = function == ItemFunction.HongBao ? "itemId=20000001,totalCount=10,totalUser=2,durationSec=60" : "1,2,3";
         TestGameSession test = InField(lab: true, beforeStart: t =>
-            box = t.Store(TestGameSession.Metadata(boxId, function: new ItemMetadataFunction(function, function.ToString(), "1,2,3", false)), amount: 3));
+            box = t.Store(TestGameSession.Metadata(boxId, function: new ItemMetadataFunction(function, function.ToString(), parameters, false)), amount: 3));
         GameSession session = test.Session;
+        long mesos = session.Currency.Meso;
         string cannotUseHere = Hex(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
         string[] expected = [cannotUseHere];
         PacketHandler<GameSession> handler;
         Action<ByteWriter> write = w => w.WriteByte((byte) command);
         if (request.StartsWith("black market")) {
             handler = new BlackMarketHandler { TableMetadata = test.TableMetadata, World = test.World };
+            expected = [Hex(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_not_useable, (byte) command))];
+        } else if (request.StartsWith("meso market")) {
+            handler = new MesoMarketHandler { ServerTableMetadata = test.ServerTableMetadata };
+            expected = [Hex(MesoMarketPacket.Error(MesoMarketError.s_mesoMarket_error_shutDown))];
         } else if (request.StartsWith("meret market")) {
             handler = new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = TestGameSession.BanWords() };
-            if (request == "meret market ads") {
-                expected = [Hex(MeretMarketPacket.AdProducts())];
+            const long id = 77;
+            switch (request) {
+                case "meret market ads":
+                    expected = [Hex(MeretMarketPacket.AdProducts())];
+                    break;
+                case "meret market list" or "meret market relist":
+                    write = w => {
+                        w.WriteByte((byte) command); w.WriteLong(id); w.WriteLong(1000); w.WriteBool(false);
+                        w.WriteUnicodeString(""); w.WriteUnicodeString(""); w.WriteLong(0);
+                    };
+                    expected = [cannotUseHere, Hex(MeretMarketPacket.Error((byte) command, MeretMarketError.Common, ugcId: id))];
+                    break;
+                case "meret market free relist":
+                    write = w => { w.WriteByte((byte) command); w.WriteLong(id); };
+                    expected = [cannotUseHere, Hex(MeretMarketPacket.Error((byte) command, MeretMarketError.Common, ugcId: id))];
+                    break;
+                case "meret market purchase":
+                    write = w => {
+                        w.WriteByte((byte) command); w.WriteByte(1); w.WriteInt(0); w.WriteLong(id); w.WriteInt(2); w.WriteInt(0);
+                        w.WriteLong(0); w.WriteInt(0); w.WriteInt(1); w.WriteInt(0); w.WriteBool(false); w.WriteUnicodeString("");
+                        w.WriteUnicodeString(""); w.WriteLong(500);
+                    };
+                    expected = [cannotUseHere, Hex(MeretMarketPacket.FailPurchase(1, 2, 0, 0, 1, 0, 0, 500, 0, id, 1))];
+                    break;
             }
+        } else if (request.StartsWith("storage")) {
+            handler = new StorageInventoryHandler();
+        } else if (request == "home bank") {
+            handler = new HomeBankHandler { ServerTableMetadata = test.ServerTableMetadata };
+            session.Player.Value.Account.PremiumTime = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+            write = w => w.WriteByte(HomeConvenienceRules.BankFromInventory);
         } else if (request == "box dialog") {
             handler = new ItemBoxHandler();
             write = w => { w.WriteInt(boxId); w.WriteShort((short) box.Rarity); w.WriteInt(1); w.WriteUnicodeString(""); };
@@ -710,12 +765,19 @@ public class DesignLabTests {
         } else {
             handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
             write = w => { w.WriteLong(box.Uid); w.WriteUnicodeString("single"); };
+            if (request == "lullu box use") {
+                expected = [cannotUseHere, Hex(ItemBoxPacket.Open(boxId, 0, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail))];
+            } else if (request == "treasure map use") {
+                expected = [cannotUseHere, Hex(ItemScriptPacket.TreasureMapFailed())];
+            }
         }
 
         handler.Handle(session, TestGameSession.Packet(write));
 
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(expected));
         Assert.That(session.Item.Inventory.Get(box.Uid)!.Amount, Is.EqualTo(3));
+        Assert.That(session.Currency.Meso, Is.EqualTo(mesos));
+        Assert.That(session.BankOpened, Is.False);
     }
 
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
