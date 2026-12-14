@@ -4,7 +4,10 @@ using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Model.Game;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Field.DesignLab;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
 
@@ -12,7 +15,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 
 // The GameMaker dialog's script request (our design lab, not retail): Play sends the script file, the console's
 // Execute one line, both as sub 0x1e + the text (u16 byte length + UTF-8). It runs in the owner's own design lab room
-// only (DesignLabRoom.Run); anywhere else, or from anyone else, it is refused with a notice.
+// only (DesignLabRoom.Run); anywhere else, or from anyone else, it is refused with a notice. Subs 0x20-0x26 (UgdSub, our
+// design) are the room's projects (DesignLabProjects), each answered with a Ugd 0x11D (UgdPacket).
 public class UgdHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.Ugd;
 
@@ -22,13 +26,81 @@ public class UgdHandler : FieldPacketHandler {
     public required BanWordStorage BanWordStorage { private get; init; }
 
     public override void Handle(GameSession session, IByteReader packet) {
-        if (packet.Available < 2 || packet.ReadShort() != ScriptCommand) {
+        if (packet.Available < 2) {
             return;
         }
-        if (!TryReadText(packet, out string? text)) {
+        short sub = packet.ReadShort();
+        Func<string, bool> banned = BanWordStorage.ContainsBannedWord;
+        if (sub == ScriptCommand) {
+            if (TryReadText(packet, out string? text)) {
+                Run(session, text, banned);
+            }
             return;
         }
-        Run(session, text, BanWordStorage.ContainsBannedWord);
+        HandleProject(session, sub, packet, banned);
+    }
+
+    // A project request (UgdSub); a short one is dropped.
+    public static void HandleProject(GameSession session, short sub, IByteReader packet, Func<string, bool> banned) {
+        switch (sub) {
+            case UgdSub.List: {
+                DesignLabProjects.Code code = DesignLabProjects.List(session, banned, out IList<UgdProject> projects, out DesignLabRoom? room);
+                session.Send(UgdPacket.ProjectList(code, projects, room?.Project?.Id ?? 0, room?.IsRunning ?? false));
+                return;
+            }
+            case UgdSub.Save: {
+                if (packet.Available < 8 + 2) return;
+                long id = packet.ReadLong();
+                if (!TryReadUnicode(packet, out string name) || packet.Available < 1) return;
+                string? script = null;
+                if (packet.ReadBool()) {
+                    if (!TryReadText(packet, out string text)) return;
+                    script = text;
+                }
+                DesignLabProjects.Code code = DesignLabProjects.Save(session, banned, id, name, script, out UgdProject? saved);
+                session.Send(UgdPacket.Project(sub, code, saved));
+                return;
+            }
+            case UgdSub.Load: {
+                if (packet.Available < 8) return;
+                DesignLabProjects.Code code = DesignLabProjects.Load(session, banned, packet.ReadLong(), out UgdProject? project);
+                session.Send(UgdPacket.Project(sub, code, project));
+                return;
+            }
+            case UgdSub.Start: {
+                DesignLabProjects.Code code = DesignLabProjects.Start(session, banned);
+                session.Send(UgdPacket.RoomState(sub, code, session.Field?.DesignLab?.IsRunning ?? false));
+                return;
+            }
+            case UgdSub.Stop: {
+                DesignLabProjects.Code code = DesignLabProjects.Stop(session, banned);
+                session.Send(UgdPacket.RoomState(sub, code, session.Field?.DesignLab?.IsRunning ?? false));
+                return;
+            }
+            case UgdSub.Rename: {
+                if (packet.Available < 8 + 2) return;
+                long id = packet.ReadLong();
+                if (!TryReadUnicode(packet, out string name)) return;
+                session.Send(UgdPacket.Changed(sub, DesignLabProjects.Rename(session, banned, id, name), id));
+                return;
+            }
+            case UgdSub.Delete: {
+                if (packet.Available < 8) return;
+                long id = packet.ReadLong();
+                session.Send(UgdPacket.Changed(sub, DesignLabProjects.Delete(session, banned, id), id));
+                return;
+            }
+        }
+    }
+
+    // A unicode string (short char count, UTF-16); false when the packet is shorter.
+    private static bool TryReadUnicode(IByteReader packet, out string text) {
+        text = string.Empty;
+        if (packet.Available < 2) return false;
+        short length = packet.ReadShort();
+        if (length < 0 || packet.Available < length * 2) return false;
+        text = Encoding.Unicode.GetString(packet.ReadBytes(length * 2));
+        return true;
     }
 
     // The text after the sub: a u16 byte length and that many UTF-8 bytes. false: the packet is shorter.

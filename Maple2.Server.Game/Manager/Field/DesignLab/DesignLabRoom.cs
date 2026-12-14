@@ -138,13 +138,8 @@ public sealed class DesignLabRoom : IDisposable {
     // with a line to the owner (at most one a second).
     public LabResult Run(string text) {
         long now = clock();
-        if (now < requestNext) {
-            const string tooFast = "[lab] too fast: wait a moment and send it again";
-            if (now >= requestNoteNext) {
-                requestNoteNext = now + TextGapMs;
-                SendOwner(tooFast);
-            }
-            return new LabResult(LabStatus.Error, tooFast);
+        if (TooSoon(now, out LabResult tooFast)) {
+            return tooFast;
         }
         bool play = text.Contains('\n');
         long start = Stopwatch.GetTimestamp();
@@ -154,7 +149,83 @@ public sealed class DesignLabRoom : IDisposable {
         return result;
     }
 
+    private bool TooSoon(long now, out LabResult refused) {
+        refused = default;
+        if (now >= requestNext) {
+            return false;
+        }
+        const string tooFast = "[lab] too fast: wait a moment and send it again";
+        if (now >= requestNoteNext) {
+            requestNoteNext = now + TextGapMs;
+            SendOwner(tooFast);
+        }
+        refused = new LabResult(LabStatus.Error, tooFast);
+        return true;
+    }
+
+    // The project the room holds: the one loaded or last saved, null before one. Script: the script a save keeps, the
+    // last one played (a console line is not kept) or the project's.
+    public UgdProject? Project { get; private set; }
+    public string Script { get; private set; } = string.Empty;
+
+    // The navmesh rebuild Start calls once the project's cubes are in (the room's navmesh from its cubes). None: npcs
+    // walk the room's ingested navmesh.
+    public Action<DesignLabCubes>? RebuildNavmesh { get; set; }
+
+    // A project comes into the room: the script stops and its things go, every cube gives way to the project's (as the
+    // owner's), and its script is the one a save keeps and Start runs. Nothing runs until Start. The cubes put.
+    public int Load(UgdProject project) {
+        StopScript();
+        int put = Cubes.Reset(project.Cubes, field.DesignLabActorId, out _);
+        Project = project;
+        Script = project.Script;
+        return put;
+    }
+
+    // The project was saved from the room (its hand cubes and Script): the room holds it. null: the held project was
+    // deleted; the room keeps its cubes and Script.
+    public void Saved(UgdProject? project) {
+        Project = project;
+        if (project != null) {
+            Script = project.Script;
+        }
+    }
+
+    // Start: the room goes back to the saved project (its cubes and its script; cubes placed since the save go), the
+    // navmesh is rebuilt from the cubes, and the script plays. Paced as a Play; refused before a project is held.
+    public LabResult Start() {
+        if (Project == null) {
+            const string none = "[lab] load or save a project first";
+            SendOwner(none);
+            return new LabResult(LabStatus.Error, none);
+        }
+        long now = clock();
+        if (TooSoon(now, out LabResult tooFast)) {
+            return tooFast;
+        }
+        StopScript();
+        Cubes.Reset(Project.Cubes, field.DesignLabActorId, out _);
+        Script = Project.Script;
+        RebuildNavmesh?.Invoke(Cubes);
+        long start = Stopwatch.GetTimestamp();
+        LabResult result = string.IsNullOrWhiteSpace(Script) ? new LabResult(LabStatus.Ok) : Play(Script);
+        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
+        return result;
+    }
+
+    // Stop: the script ends, and its npcs, portals, timers, boxes and cubes go; the owner's cubes stay.
+    public void Stop() {
+        StopScript();
+    }
+
+    private void StopScript() {
+        script.Close();
+        ResetRoom();
+    }
+
     public LabResult Play(string source) {
+        Script = source;
         ResetRoom();
         playStart = clock();
         hostEvent = 0;

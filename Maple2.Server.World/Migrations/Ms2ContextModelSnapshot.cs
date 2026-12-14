@@ -2484,6 +2484,50 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("ugcresource", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.UgdProject", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("CubeCount")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Cubes")
+                        .IsRequired()
+                        .HasColumnType("blob");
+
+                    b.Property<DateTime>("LastModified")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Script")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("ScriptBytes")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("ugd-project", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.WeddingHall", b =>
                 {
                     b.Property<long>("Id")
@@ -3004,6 +3048,15 @@ namespace Maple2.Server.World.Migrations
                     b.HasOne("Maple2.Database.Model.UgcMap", null)
                         .WithMany("Cubes")
                         .HasForeignKey("UgcMapId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UgdProject", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -296,6 +296,44 @@ public sealed class DesignLabCubes {
         }
     }
 
+    // The cubes the owner placed by hand, as a project keeps them (a project's script puts its own cubes again).
+    public List<UgdCube> HandCubes() {
+        lock (sync) {
+            return cells.Values.Where(cube => !scripted.Contains(cube.Id))
+                .Select(cube => new UgdCube(cube.ItemId, cube.Position.X, cube.Position.Y, cube.Position.Z, (byte) ((int) cube.Rotation / 90 % 4)))
+                .ToList();
+        }
+    }
+
+    // A project's cubes in place of every cube now (a project's load and Start): each cube goes (one remove each), then
+    // the project's go in as the owner's (Origin.Hand) in one LoadCubes. A cube the room would refuse (out of bounds,
+    // the start floor, a turn past 3, not a cube item, a second one in a cell, past the cap) is skipped and counted in
+    // skipped. The count put; -1 when the room has closed.
+    public int Reset(IEnumerable<UgdCube> project, int by, out int skipped) {
+        skipped = 0;
+        lock (sync) {
+            if (closed) return -1;
+            foreach (PlotCube cube in cells.Values.ToList()) {
+                Forget(cube);
+                broadcast(CubePacket.RemoveCube(by, cube.Position));
+            }
+            List<PlotCube> added = [];
+            foreach (UgdCube cube in project) {
+                ItemMetadata? metadata = cube.Turns > 3 ? null : Cube(cube.ItemId);
+                var cell = new Vector3B(cube.X, cube.Y, cube.Z);
+                if (metadata == null || Check(cube.X, cube.Y, cube.Z) != Result.Placed || cells.ContainsKey(cell) || cells.Count >= Cap) {
+                    skipped++;
+                    continue;
+                }
+                added.Add(Make(metadata, cell, cube.Rotation, Origin.Hand));
+            }
+            if (added.Count > 0) {
+                broadcast(LoadCubesPacket.Load(added));
+            }
+            return added.Count;
+        }
+    }
+
     // The cubes now, plot 0.
     public List<PlotCube> Snapshot() {
         lock (sync) {

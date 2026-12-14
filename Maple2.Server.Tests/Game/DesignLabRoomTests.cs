@@ -26,7 +26,7 @@ namespace Maple2.Server.Tests.Game;
 
 // The design lab script host (API v1 of the design's script reference) on a lab room: each call with good and bad
 // arguments, the caps and bounds, the events, Play's reset, the owner-only request and the Slime Hall example.
-public class DesignLabRoomTests : NpcCastFixture {
+public partial class DesignLabRoomTests : NpcCastFixture {
     private static readonly string[] Rig = ["Idle_A", "Attack_Idle_A", "Dead_A"];
     private const int Slime = 21000029, Boss = 22000321, Friendly = 11000001, Hidden = 21000002;
     private const int Cube = 50100032, OtherCube = 50100042, CubePortal = 50100003, Plain = 20000001;
