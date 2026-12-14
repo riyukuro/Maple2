@@ -709,9 +709,14 @@ public sealed class DesignLabRoom : IDisposable {
             Spend(PortalUnits, "portal");
             long handle = ++nextHandle;
             Vector3 position = DesignLabCells.World(cell);
-            var metadata = new Portal(PortalIdBase + FreePortalSlot(), 0, 0, PortalType.Field, PortalActionType.Interact, position, Vector3.Zero,
+            // The client makes a portal entity for a sent portal only of a spawned type (3, 4, 5, 6, 7, 10, 11, 16) and
+            // draws it from the sent model (RegisterPortal, worldservice_1.cpp:9024-9112); a type 0 portal is bound only
+            // to the map's own placed portal of its id, which the lab has none of, so it was neither shown nor usable.
+            // The lab's portal is the event portal (type 3 and its model, as SpawnEventPortal).
+            var metadata = new Portal(PortalIdBase + FreePortalSlot(), 0, 0, PortalType.Event, PortalActionType.Interact, position, Vector3.Zero,
                 new Vector3(DesignLabCells.Size, DesignLabCells.Size, DesignLabCells.Size), 0, 0, true, false, true);
             FieldPortal fieldPortal = field.SpawnPortal(metadata, position, Vector3.Zero);
+            fieldPortal.Model = "Eff_Com_Portal_E";
             field.Broadcast(PortalPacket.Add(fieldPortal));
             portals[handle] = new LabPortal(fieldPortal, target, open is int ms ? clock() + ms : 0);
             return handle;

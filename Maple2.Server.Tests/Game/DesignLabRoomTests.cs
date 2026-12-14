@@ -388,6 +388,9 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         FieldPortal[] made = Field.GetPortals().Where(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase).OrderBy(portal => portal.Value.Id).ToArray();
         Assert.That(made, Has.Length.EqualTo(2));
         Assert.That(made[0].Position, Is.EqualTo(new Vector3(-1350, -1350, 150)));
+        // A spawned type with a model: the client makes no portal of a type 0 one the map does not place.
+        Assert.That(made.Select(portal => (portal.Value.Type, portal.Model)),
+            Is.All.EqualTo((PortalType.Event, "Eff_Com_Portal_E")));
 
         // The move portal takes the player to its cell.
         Assert.That(room.UsePortal(test.Session, made[1]), Is.True);
