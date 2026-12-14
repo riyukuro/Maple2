@@ -3,6 +3,7 @@ using System.CommandLine.Invocation;
 using System.Diagnostics;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Database.Storage;
@@ -28,7 +29,7 @@ public class DesignLabCommand : GameCommand {
     // banWords: the ban word check for project names and the room's script lines (none: nothing is banned).
     public DesignLabCommand(GameSession session, BanWordStorage? banWords) : base(AdminPermissions.None, "designlab", "Open your design lab room.") {
         this.session = session;
-        Func<string, bool> banned = banWords == null ? _ => false : banWords.ContainsBannedWord;
+        Func<string, bool> banned = banWords == null ? _ => false : banWords.Checker(BanTextChecks.Text);
         AddCommand(new LeaveCommand(session));
         AddCommand(new JoinCommand(session));
         AddCommand(new KickCommand(session));
