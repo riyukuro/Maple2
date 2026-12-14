@@ -557,8 +557,10 @@ public sealed class DesignLabRoom : IDisposable {
     // A refused cube call: the layer's own message.
     private static LabScriptException CubeError(string fn, DesignLabCubes.Result result) => new($"{fn}: {DesignLabCubes.Message(result)}");
 
-    // Shown text: a string of at most MaxTextChars without a banned word.
-    private string Text(IReadOnlyList<object?> args, int index, string fn, string what) {
+    // Shown text: a string of at most MaxTextChars without a banned word. A banner (plain = true) is shown by the
+    // client's banner panel as plain text and copied to the chat as markup (a type 6 banner's chat line), so it goes out
+    // as typed but may not hold a tag's brackets.
+    private string Text(IReadOnlyList<object?> args, int index, string fn, string what, bool plain = false) {
         if (Arg(args, index) is not string text) {
             throw new LabScriptException($"{fn}: {what} must be a string");
         }
@@ -568,8 +570,14 @@ public sealed class DesignLabRoom : IDisposable {
         if (banned(text)) {
             throw new LabScriptException($"{fn}: {what} holds a banned word");
         }
-        // The client shows balloon, banner, caption and notice text as markup; those packets (but the notice) write
-        // it as given, so a script's text is encoded here and shown as typed, never as tags.
+        if (plain) {
+            if (text.AsSpan().IndexOfAny('<', '>') >= 0) {
+                throw new LabScriptException($"{fn}: {what} may not hold < or >");
+            }
+            return text;
+        }
+        // The client shows balloon, caption and notice text as markup; those packets (but the notice) write it as
+        // given, so a script's text is encoded here and shown as typed, never as tags.
         return HttpUtility.HtmlEncode(text);
     }
 
@@ -768,7 +776,7 @@ public sealed class DesignLabRoom : IDisposable {
             return true;
         });
         Add("banner", args => {
-            string text = Text(args, 0, "banner", "text");
+            string text = Text(args, 0, "banner", "text", plain: true);
             int duration = Seconds(args, 1, "banner", 3, 30);
             if (!TextAllowed("banner")) {
                 return false;
@@ -839,7 +847,7 @@ public sealed class DesignLabRoom : IDisposable {
                 "fail" => DungeonState.Fail,
                 _ => throw new LabScriptException("finish: result must be \"clear\" or \"fail\""),
             };
-            string? text = Arg(args, 1) == null ? null : Text(args, 1, "finish", "text");
+            string? text = Arg(args, 1) == null ? null : Text(args, 1, "finish", "text", plain: true);
             if (finished) {
                 throw new LabScriptException("finish: the run is already finished");
             }

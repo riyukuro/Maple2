@@ -487,6 +487,20 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     }
 
     [Test]
+    public void Banner_GoesOutAsTyped() {
+        Lab();
+        Play("");
+        test.TakeSent();
+        True("banner(\"Bo's A & B\") == true");
+        // A banner: op, command, type, then the text as a u16 length + UTF-16.
+        byte[] packet = test.TakeSent().Single(sent => TestGameSession.Op(sent) == SendOp.MassiveEvent);
+        Assert.That(Encoding.Unicode.GetString(packet, 6, BitConverter.ToUInt16(packet, 4) * 2), Is.EqualTo("Bo's A & B"));
+        now += 1000;
+        Assert.That(Error("banner('<b>big</b>')"), Does.Contain("may not hold < or >"));
+        Assert.That(Error("finish('clear', 'a > b')"), Does.Contain("may not hold < or >"));
+    }
+
+    [Test]
     public void Caption_ShowsTitleAndText() {
         Lab();
         Play("");
@@ -1112,11 +1126,12 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         True("x == 34");
     }
 
-    // Every shown text (notice, banner, caption, balloon, log, error) reaches the client encoded once.
+    // Every shown markup text (notice, caption, balloon, log, error) reaches the client encoded once; a banner is plain
+    // text, sent as typed.
     [Test]
     public void ShownText_IsEncodedOnce() {
         Lab();
-        Play($"n = spawn({Slime}, -8, -8, 1) say('<b>1 &') banner('<b>2 &', 3) caption('<b>3 &', '<b>4 &', 3) " +
+        Play($"n = spawn({Slime}, -8, -8, 1) say('<b>1 &') banner('2 &', 3) caption('<b>3 &', '<b>4 &', 3) " +
             "talk(n, '<b>5 &', 3) log('<b>6 &')");
         room.Execute("error('<b>7 &', 0)");
         List<byte[]> sent = test.TakeSent().ToList();
@@ -1125,9 +1140,10 @@ public partial class DesignLabRoomTests : NpcCastFixture {
             return sent.Any(packet => packet.AsSpan().IndexOf(utf16) >= 0);
         }
         Assert.Multiple(() => {
-            for (int i = 1; i <= 7; i++) {
+            foreach (int i in new[] { 1, 3, 4, 5, 6, 7 }) {
                 Assert.That(Has($"&lt;b&gt;{i} &amp;"), Is.True, $"text {i} encoded");
             }
+            Assert.That(Has("2 &") && !Has("2 &amp;"), Is.True, "the banner as typed");
             Assert.That(Has("<b>"), Is.False, "no raw tag");
             Assert.That(Has("&amp;lt;"), Is.False, "nothing encoded twice");
         });
