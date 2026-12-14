@@ -15,10 +15,14 @@ namespace Maple2.Server.Tests.Ingest;
 // kinds. A whole-pack parse is large (about 10 GB with every core parsing at once), and one test run takes several of
 // these tests, so they share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
 // safe zones as the mapper makes them, the first two bounding markers, the weapon cubes' values, the weapon cubes the
-// ingest and the server's map storage keep, and the ids of the trigger cameras, actors, meshes and breakables.
+// ingest and the server's map storage keep, the ids of the trigger cameras, actors, meshes and breakables, and the
+// trigger skill blocks.
 internal static class MapXBlockCensus {
     public record Map(HashSet<int> Boxes, HashSet<int> Spawns, List<Ms2RegionSpawn> Regions, List<Ms2SafeZone> SafeZones, List<Vector3> Corners,
-        List<WeaponCube> Weapons, TriggerObjects Triggers, List<Vector3> KeptWeapons);
+        List<WeaponCube> Weapons, TriggerObjects Triggers, List<Vector3> KeptWeapons, List<TriggerSkill> Skills);
+
+    // A trigger skill block (MS2TriggerSkill), the trap a trigger turns on: its skill, level and place.
+    public record TriggerSkill(int SkillId, short Level, Vector3 Position);
 
     // The ids a trigger script names: the trigger cameras, actors and meshes by TriggerObjectID, the breakables by
     // TriggerBreakableID (MS2BreakableNIF and MS2BreakableActor).
@@ -62,7 +66,7 @@ internal static class MapXBlockCensus {
     }
 
     private static Map Census(MapEntityMapper mapper, string xblock, IEnumerable<IMapEntity> entities) {
-        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), []);
+        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), [], []);
         var weaponEntities = new List<IMapEntity>();
         foreach (var entity in entities) {
             // Each kind on its own, as the tests' own OfType walks did (an entity may be of more than one).
@@ -89,6 +93,9 @@ internal static class MapXBlockCensus {
             }
             if (entity is IMS2TriggerMesh mesh) {
                 map.Triggers.Meshes.Add((int) mesh.TriggerObjectID);
+            }
+            if (entity is IMS2TriggerSkill skill) {
+                map.Skills.Add(new TriggerSkill((int) skill.skillID, (short) skill.skillLevel, skill.Position));
             }
             if (entity is IMS2BreakableNIF nif) {
                 map.Triggers.Breakables.Add((int) nif.TriggerBreakableID);

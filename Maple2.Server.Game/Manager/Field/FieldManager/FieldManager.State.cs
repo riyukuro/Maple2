@@ -1454,7 +1454,7 @@ public partial class FieldManager {
         ICollection<IActor> poolIgnore = ignore != null ? [.. ignore, caster] : [caster];
 
         bool takesCaster = TakesCaster(caster, range) && (!ServerTableMetadata.FeatureTable.IsOn(SplashIncludeCasterFeature)
-            || prisms.Any(prism => prism.Intersects(caster.Shape)));
+            || prisms.Any(prism => prism.Intersects(SkillUtils.HitShape(caster))));
         switch (takesCaster ? range.IncludeCaster : IncludeCasterType.Exclude) {
             case IncludeCasterType.Priority: {
                     // Caster guaranteed as first target; pool fills remaining slots

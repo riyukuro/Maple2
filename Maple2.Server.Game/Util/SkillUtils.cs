@@ -87,6 +87,14 @@ public static class SkillUtils {
         return new Vector3(-offset.X * cos + offset.Y * sin, -offset.X * sin - offset.Y * cos, offset.Z);
     }
 
+    // The shape an attack's area is tested against. The client tests each target's own box (CBaseCollision::Detect
+    // with the target's bounding box, box against box), and a player's is the default PC box, 70 by 70 and 150 high
+    // (PC::SetDefaultBoundingBox), so an area hits a player whose box it touches, not only one whose position is
+    // inside it. Before, a player was a circle of radius 10 here and a trap's box missed a player standing on the
+    // edge of the trap's cube (GitHub issue #160).
+    public static IPrism HitShape(IActor entity) =>
+        entity is FieldPlayer player ? NpcProjectileRules.PlayerBox(player.Position) : entity.Shape;
+
     public static IEnumerable<T> Filter<T>(this Prism prism, IEnumerable<T> entities, int limit = 10) where T : IActor {
         HashSet<int> addedActorObjectIds = [];
         foreach (T entity in entities) {
@@ -102,7 +110,7 @@ public static class SkillUtils {
                 continue;
             }
 
-            IPrism shape = entity.Shape;
+            IPrism shape = HitShape(entity);
             if (prism.Intersects(shape)) {
                 addedActorObjectIds.Add(entity.ObjectId);
                 limit--;
@@ -131,7 +139,7 @@ public static class SkillUtils {
 
             // An entity is a target once, however many of the prisms (a multi-tile region) it stands in. Before, it came
             // once per prism: hit and given the effects that many times, and counted that many times against the limit.
-            IPrism shape = entity.Shape;
+            IPrism shape = HitShape(entity);
             foreach (Prism prism in prisms) {
                 if (prism.Intersects(shape)) {
                     limit--;
