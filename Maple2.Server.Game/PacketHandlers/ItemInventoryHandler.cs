@@ -140,6 +140,11 @@ public class ItemInventoryHandler : FieldPacketHandler {
         // Mode 4 sends the count chosen in the client, also for an item that does not land (an expired one: the
         // client's CanDestroy has no expiry test); only that count is destroyed, not the whole stack.
         bool toField = amount > 0 && IsFieldDrop(drop);
+        // Nothing leaves a room without rewards: no item is put down for another player there (one destroyed is gone).
+        if (toField && session.Field.NoRewards) {
+            session.Send(NoticePacket.Notice(NoticePacket.Flags.MessageBox, StringCode.s_item_err_drop));
+            return;
+        }
         if (!session.Item.Inventory.Remove(uid, out drop, amount)) {
             return;
         }

@@ -3,6 +3,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -26,6 +27,9 @@ public class ShopHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
+        if (DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
         switch (command) {
             case Command.PurchaseBuyBack:
                 HandlePurchaseBuyBack(session, packet);

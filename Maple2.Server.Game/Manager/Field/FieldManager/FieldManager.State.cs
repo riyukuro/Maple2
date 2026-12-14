@@ -2138,8 +2138,10 @@ public partial class FieldManager {
     // deliver gives the item to the looter before the field hears of the pickup: the original server sends the
     // looter's meso or inventory update first, then FieldPickupItem, then FieldRemoveItem.
     public bool PickupItem(FieldPlayer looter, int objectId, [NotNullWhen(true)] out Item? item, Action<Item>? deliver = null) {
-        // In a room without rewards only what players put down is picked up.
-        if (NoRewards && fieldItems.TryGetValue(objectId, out FieldItem? placed) && placed.Owner is not FieldPlayer) {
+        // In a room without rewards only what was put back at the looter is picked up (ItemPickupHandler: a full bag),
+        // never another player's item or one the room spawned.
+        if (NoRewards && fieldItems.TryGetValue(objectId, out FieldItem? placed)
+            && (placed.Owner is not FieldPlayer owner || owner.Value.Character.Id != looter.Value.Character.Id)) {
             item = null;
             return false;
         }

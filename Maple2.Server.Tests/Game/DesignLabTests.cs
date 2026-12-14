@@ -7,12 +7,18 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.PacketHandlers;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game.PacketHandlers;
@@ -431,7 +437,7 @@ public class DesignLabTests {
     private const int Trophy = 90000001;
 
     // The character stands in a lab room (lab) or a plain field, with the exp tables a gain reads.
-    private static TestGameSession InField(bool lab) {
+    private static TestGameSession InField(bool lab, Action<TestGameSession>? beforeStart = null) {
         var test = new TestGameSession();
         test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.npc, [10]));
         test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> {
@@ -448,6 +454,7 @@ public class DesignLabTests {
         test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
         test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { characterMaxLevel = 99 });
+        beforeStart?.Invoke(test);
         GameSession session = test.Start();
         ProgressionOrderTests.LoadConfig(test, session);
         test.EnterMap(TestGameSession.Map(lab ? DesignLabRules.MapId : Origin));
@@ -564,6 +571,106 @@ public class DesignLabTests {
             Assert.That(putDownTaken, Is.True);
         });
     }
+
+    // Nothing leaves the room: not even what one player put down is picked up by another.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Pickup_NotAnotherPlayersItemInALab(bool lab) {
+        TestGameSession test = InField(lab);
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        FieldManager field = test.Session.Field!;
+        FieldItem theirs = field.SpawnItem(new Vector3(10, 20, 0), Vector3.Zero, new Item(TestGameSession.Metadata(20000001), 1, 1), other.Session.Player);
+
+        bool taken = field.PickupItem(test.Session.Player, theirs.ObjectId, out _);
+
+        Assert.That(other.Session.CharacterId, Is.Not.EqualTo(test.Session.CharacterId));
+        Assert.That(taken, Is.EqualTo(!lab));
+    }
+
+    // An item dropped from the bag in a lab stays in the bag, with the client's "cannot drop" box; in a plain field it
+    // lands. One destroyed is gone in both.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Drop_StaysInTheBagInALab(bool lab) {
+        Item stack = null!;
+        Item kept = null!;
+        TestGameSession test = InField(lab, beforeStart: t => {
+            stack = t.Store(TestGameSession.Metadata(20000001, type: 2), amount: 5);
+            kept = t.Store(TestGameSession.Metadata(20000002, type: 2), amount: 1);
+        });
+        GameSession session = test.Session;
+        session.Item.Inventory.Get(kept.Uid)!.Transfer = new ItemTransfer(TransferFlag.None);
+        var handler = new ItemInventoryHandler();
+
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(4);
+            writer.WriteLong(stack.Uid);
+            writer.WriteInt(2);
+        }));
+        bool boxed = test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.Notice);
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(5);
+            writer.WriteLong(kept.Uid);
+        }));
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Get(stack.Uid)!.Amount, Is.EqualTo(lab ? 5 : 3));
+            Assert.That(GroundItems(session.Field!), Is.EqualTo(lab ? 0 : 1));
+            Assert.That(boxed, Is.EqualTo(lab));
+            Assert.That(session.Item.Inventory.Get(kept.Uid), Is.Null);
+        });
+    }
+
+    // No trade, mail send or collect, or shop in a lab: each is refused before it is looked at (a trade with the map's
+    // trade limit error, the rest with the "cannot use here" notice; a send also closes the mail window's wait).
+    [TestCase("trade")]
+    [TestCase("mail send")]
+    [TestCase("mail collect")]
+    [TestCase("mail bulk collect")]
+    [TestCase("shop")]
+    [TestCase("system shop")]
+    public void Transfer_RefusedInALab(string request) {
+        TestGameSession test = InField(lab: true);
+        GameSession session = test.Session;
+        string cannotUseHere = Hex(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
+        var mail = new MailHandler { BanWordStorage = TestGameSession.BanWords() };
+        PacketHandler<GameSession> handler = mail;
+        Action<ByteWriter> write;
+        string[] expected = [cannotUseHere];
+        switch (request) {
+            case "trade":
+                handler = new TradeHandler();
+                write = w => { w.WriteByte(0); w.WriteLong(12345); };
+                expected = [Hex(TradePacket.Error(TradeError.s_trade_error_mapLimit))];
+                break;
+            case "mail send":
+                write = w => { w.WriteByte(1); w.WriteUnicodeString("Someone"); };
+                expected = [cannotUseHere, Hex(MailPacket.Error(MailError.s_mail_error_sendmail, 1))];
+                break;
+            case "mail collect":
+                write = w => { w.WriteByte(11); w.WriteLong(1); };
+                break;
+            case "mail bulk collect":
+                write = w => { w.WriteByte(19); w.WriteInt(1); w.WriteLong(1); };
+                break;
+            case "shop":
+                handler = new ShopHandler { GameStorage = test.Storage };
+                write = w => { w.WriteByte(4); w.WriteInt(1); w.WriteInt(1); w.WriteInt(1); };
+                break;
+            default:
+                handler = new SystemShopHandler { ServerTableMetadata = test.ServerTableMetadata };
+                write = w => { w.WriteByte(4); w.WriteByte(1); };
+                break;
+        }
+
+        handler.Handle(session, TestGameSession.Packet(write));
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(expected));
+        Assert.That(session.Trade, Is.Null);
+    }
+
+    private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
     [Test]
     public void Mastery_NotGainedInALab() {

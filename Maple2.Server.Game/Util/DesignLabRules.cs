@@ -2,7 +2,9 @@
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Game.Util;
 
@@ -80,6 +82,17 @@ public static class DesignLabRules {
     // reward contents or nest gifts, no death penalty. Every GameMaker room. (The seam for a fixed clear reward the room
     // may give.)
     public static bool NoRewards(InstanceType type) => type == InstanceType.GameMaker;
+
+    // Nothing enters or leaves a room without rewards: no shop is bought from or sold to there and no mail is sent or
+    // collected from there (trades and drops have their own answers: TradeHandler, ItemInventoryHandler). The request is
+    // answered with the client's "cannot use here" notice; true when it is refused.
+    public static bool RefusesTransfer(GameSession session) {
+        if (session.Field?.NoRewards != true) {
+            return false;
+        }
+        session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_cannot_use_here));
+        return true;
+    }
 
     // The exp types earned outside the room, paid in it as anywhere: a guild check-in or donation. (Quest completion,
     // an item's effect and an npc's trade pay in it as well: ExperienceManager's paysInLab.)

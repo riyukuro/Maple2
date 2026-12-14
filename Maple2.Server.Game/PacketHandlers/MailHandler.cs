@@ -35,12 +35,20 @@ public class MailHandler : FieldPacketHandler {
                 HandleLoad(session);
                 return;
             case Command.Send:
+                if (DesignLabRules.RefusesTransfer(session)) {
+                    // The mail window waits for the send's answer.
+                    session.Send(MailPacket.Error(MailError.s_mail_error_sendmail, (byte) Command.Send));
+                    return;
+                }
                 HandleSend(session, packet);
                 return;
             case Command.Read:
                 Counted(session, () => HandleRead(session, packet));
                 return;
             case Command.Collect:
+                if (DesignLabRules.RefusesTransfer(session)) {
+                    return;
+                }
                 Counted(session, () => HandleCollect(session, packet));
                 return;
             case Command.AdBill:
@@ -53,6 +61,9 @@ public class MailHandler : FieldPacketHandler {
                 Counted(session, () => HandleBulkRead(session, packet));
                 return;
             case Command.BulkCollect:
+                if (DesignLabRules.RefusesTransfer(session)) {
+                    return;
+                }
                 Counted(session, () => HandleBulkCollect(session, packet));
                 return;
         }

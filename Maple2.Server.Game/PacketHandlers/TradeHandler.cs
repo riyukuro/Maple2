@@ -72,6 +72,12 @@ public class TradeHandler : FieldPacketHandler {
             return;
         }
 
+        // Nothing enters or leaves a room without rewards: no trade there (the map's trade limit error).
+        if (session.Field.NoRewards) {
+            session.Send(TradePacket.Error(s_trade_error_mapLimit));
+            return;
+        }
+
         if (session.Trade != null) {
             // KMS2 answers a second request while the first still waits with mode 14 (s_trade_already_requested).
             session.Send(session.Trade.IsPendingRequestOf(session) ? TradePacket.AlreadyRequest() : TradePacket.Error(s_trade_error_trading_now));
