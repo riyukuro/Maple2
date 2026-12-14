@@ -310,11 +310,11 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     public void Spawn_OnlyTheFieldPool() {
         Lab();
         Play("");
-        Assert.That(Error($"spawn({FieldBoss}, 2, 2, 1)"), Does.Contain("not allowed"));
-        Assert.That(Error($"spawn({DungeonBoss}, 2, 2, 1)"), Does.Contain("not allowed"));
-        Assert.That(Error($"spawn({Gimmick}, 2, 2, 1)"), Does.Contain("not allowed"));
-        True($"spawn({Boss}, 2, 2, 1) ~= nil");
-        True($"spawn({SubTagged}, 3, 2, 1) ~= nil");
+        Assert.That(Error($"spawn({FieldBoss}, -8, -8, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({DungeonBoss}, -8, -8, 1)"), Does.Contain("not allowed"));
+        Assert.That(Error($"spawn({Gimmick}, -8, -8, 1)"), Does.Contain("not allowed"));
+        True($"spawn({Boss}, -8, -8, 1) ~= nil");
+        True($"spawn({SubTagged}, -7, -8, 1) ~= nil");
         Assert.That(ScriptNpcs(), Has.Count.EqualTo(2));
     }
 
