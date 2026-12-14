@@ -14,9 +14,10 @@ namespace Maple2.Server.Game.Manager.Field;
 // room's script. The script's reset and uncube_all take only the script's cubes (Clear(scriptOnly: true)); the
 // owner's stay until /designlab uncube (Clear) or the room closes (Close).
 //
-// Cells are cube units of the room (150 world units): x -49..24, y -48..25, z 0..23, the volume between the map's two
-// bounding boxes. The room's own floor (x, y -4..0 at z 0) is not a cell to build on. Npcs walk a navmesh built
-// from the map and these cubes at each Start (FieldManager.RebuildNavigation); a cube placed since counts from the next.
+// Cells are cube units of the room (150 world units): x -24..0, y -24..0, z 0..23, the room the map's walls close in
+// (invisible walls at x 1 and y 1, a ceiling at z 24; the map's bounding boxes reach far past them). The room's own
+// floor (x, y -4..0 at z 0) is not a cell to build on. Npcs walk a navmesh built from the map and these cubes at each
+// Start (FieldManager.RebuildNavigation); a cube placed since counts from the next.
 //
 // Script calls (fill/cube/uncube/uncube_at/uncube_all/cube_at): Place and Fill with Origin.Script, Remove, RemoveAt,
 // Clear(scriptOnly: true) and HandleAt. A handle is the cube's id, a plain integer; a removed cube's handle finds
@@ -24,7 +25,7 @@ namespace Maple2.Server.Game.Manager.Field;
 // its box do not fit under the cap, no cube is put. All calls are safe from any thread.
 public sealed class DesignLabCubes {
     public const int Cap = 4000;
-    public const int MinX = -49, MaxX = 24, MinY = -48, MaxY = 25, MinZ = 0, MaxZ = 23;
+    public const int MinX = -24, MaxX = 0, MinY = -24, MaxY = 0, MinZ = 0, MaxZ = 23;
 
     // Who put a cube: the owner's build tool or /designlab (Hand), or the room's script (Script).
     public enum Origin {

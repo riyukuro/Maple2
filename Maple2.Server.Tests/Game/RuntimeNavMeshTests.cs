@@ -9,10 +9,13 @@ using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Detour.Crowd;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.DebugGraphics;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Tools.DotRecast;
 
 namespace Maple2.Server.Tests.Game;
@@ -189,17 +192,188 @@ public class RuntimeNavMeshTests : NpcCastFixture {
         StartWalker();
         // Two Starts while every build slot is taken (other rooms building): when the slot comes the older one is not
         // built, and only the newer mesh is swapped in.
-        var slots = (SemaphoreSlim) typeof(FieldManager).GetField("NavmeshSlots", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
-        for (int i = 0; i < FieldManager.NavmeshBuildSlots; i++) {
-            Assert.That(slots.Wait(TimeSpan.FromSeconds(30)), Is.True);
-        }
+        TakeSlots();
         Task<RuntimeNavMesh.Status> first = Field.RebuildNavigation(Wall(-Half, Half));
         Task<RuntimeNavMesh.Status> second = Field.RebuildNavigation([]);
-        slots.Release(FieldManager.NavmeshBuildSlots);
+        GiveSlots();
         Assert.That((first.GetAwaiter().GetResult(), second.GetAwaiter().GetResult()),
             Is.EqualTo((RuntimeNavMesh.Status.Superseded, RuntimeNavMesh.Status.Built)));
         Field.RunFieldActions();
         Assert.That(npc.Navigation!.GoalCutOff(new Vector3(600, 0, 0)), Is.False, "the older (walled) mesh is not the one used");
+        Assert.That(Slots().CurrentCount, Is.EqualTo(FieldManager.NavmeshBuildSlots), "the superseded build gave its slot back");
+    }
+
+    private static SemaphoreSlim Slots() =>
+        (SemaphoreSlim) typeof(FieldManager).GetField("NavmeshSlots", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+
+    // The slots this test holds: a test that fails while holding them gives them back at its end, so the next
+    // test's builds do not wait forever.
+    private int held;
+
+    private void TakeSlots() {
+        for (int i = 0; i < FieldManager.NavmeshBuildSlots; i++) {
+            Assert.That(Slots().Wait(TimeSpan.FromSeconds(30)), Is.True);
+            held++;
+        }
+    }
+
+    private void GiveSlots() {
+        Slots().Release(held);
+        held = 0;
+    }
+
+    [TearDown]
+    public void GiveHeldSlots() {
+        if (held > 0) {
+            GiveSlots();
+        }
+    }
+
+    // The build is done off the field thread; the field's mesh and the npcs' agents change only when the field thread
+    // runs its actions.
+    [Test]
+    public void TheSwapWaitsForTheFieldThread() {
+        StartWalker();
+        DtNavMesh? before = Field.Navigation.NavMesh;
+        DtCrowdAgent agent = npc.Navigation!.agent;
+        Assert.That(Field.RebuildNavigation(Stairs()).GetAwaiter().GetResult(), Is.EqualTo(RuntimeNavMesh.Status.Built));
+        Assert.That(Field.Navigation.NavMesh, Is.SameAs(before));
+        Assert.That(npc.Navigation.agent, Is.SameAs(agent));
+
+        Field.RunFieldActions();
+        Assert.That(Field.Navigation.NavMesh, Is.Not.SameAs(before));
+        Assert.That(npc.Navigation.agent, Is.Not.SameAs(agent));
+    }
+
+    // A build that fails (here a map collision with nothing set up) gives its slot back as well.
+    [Test]
+    public void AFailedBuildGivesItsSlotBack() {
+        StartWalker();
+        typeof(FieldManager).GetField("<AccelerationStructure>k__BackingField", Any)!.SetValue(Field,
+            new FieldAccelerationStructure { Collision = (FieldCollision) RuntimeHelpers.GetUninitializedObject(typeof(FieldCollision)) });
+        Task<RuntimeNavMesh.Status> build = Field.RebuildNavigation(Stairs());
+        Assert.That(() => build.GetAwaiter().GetResult(), Throws.Exception);
+        Assert.That(Slots().CurrentCount, Is.EqualTo(FieldManager.NavmeshBuildSlots));
+    }
+
+    // The cells are the caller's at the call: a list cleared while the build waits for its slot still builds the wall.
+    [Test]
+    public void TheCellsAreTakenAtTheCall() {
+        StartWalker();
+        List<(int X, int Y, int Z)> wall = Wall(-Half, Half);
+        TakeSlots();
+        Task<RuntimeNavMesh.Status> build = Field.RebuildNavigation(wall);
+        wall.Clear();
+        GiveSlots();
+        Assert.That(build.GetAwaiter().GetResult(), Is.EqualTo(RuntimeNavMesh.Status.Built));
+        Field.RunFieldActions();
+        Assert.That(npc.Navigation!.GoalCutOff(new Vector3(600, 0, 0)), Is.True, "the wall is in the mesh");
+    }
+
+    // A field disposed while its build waits for a slot: the build is superseded, nothing is swapped in, and the slot
+    // goes back.
+    [Test]
+    public void ADisposedFieldsBuildIsSuperseded() {
+        StartWalker();
+        DtNavMesh? before = Field.Navigation.NavMesh;
+        TakeSlots();
+        Task<RuntimeNavMesh.Status> build = Field.RebuildNavigation(Wall(-Half, Half));
+        var thread = new Thread(() => { });
+        thread.Start();
+        thread.Join();
+        typeof(FieldManager).GetField("thread", Any)!.SetValue(Field, thread);
+        typeof(FieldManager).GetField("cancel", Any)!.SetValue(Field, new CancellationTokenSource());
+        typeof(FieldManager).GetField("<DebugGraphicsContext>k__BackingField", Any)!.SetValue(Field, new HeadlessGraphicsContext());
+        Navigation navigation = Field.Navigation;
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, RuntimeHelpers.GetUninitializedObject(typeof(Navigation)));
+        // Disposed is set only at the end of Dispose: a build that takes its slot before then sees the dispose begun.
+        Field.Dispose();
+        typeof(FieldManager).GetField("<Disposed>k__BackingField", Any)!.SetValue(Field, false);
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, navigation);
+        GiveSlots();
+
+        Assert.That(build.GetAwaiter().GetResult(), Is.EqualTo(RuntimeNavMesh.Status.Superseded));
+        Field.RunFieldActions();
+        Assert.That(Field.Navigation.NavMesh, Is.SameAs(before));
+        Assert.That(Slots().CurrentCount, Is.EqualTo(FieldManager.NavmeshBuildSlots));
+    }
+
+    // A build asked to stop (superseded) stops between tiles and leaves no mesh.
+    [Test]
+    public void ASupersededBuildStopsBetweenTiles() {
+        FieldCollision collision = new FieldCollision().WithCells(FullRoom());
+        int asked = 0;
+        RuntimeNavMesh.Status status = RuntimeNavMesh.Build(collision, () => 0, long.MaxValue, out DtNavMesh? mesh, out _, () => ++asked > 2);
+        Assert.That(status, Is.EqualTo(RuntimeNavMesh.Status.Superseded));
+        Assert.That(mesh, Is.Null);
+        Assert.That(asked, Is.EqualTo(3), "asked before each tile, stopped at the third");
+    }
+
+    // The swap drops each walk's step and the target it missed: both are of the old mesh.
+    [Test]
+    public void TheSwapDropsTheWalksStep() {
+        StartWalker();
+        typeof(MovementState).GetField("walkSegmentSet", Any)!.SetValue(npc.MovementState, true);
+        typeof(MovementState).GetField("walkTargetMissed", Any)!.SetValue(npc.MovementState, (Vector3?) new Vector3(600, 0, 0));
+        typeof(MovementState).GetProperty(nameof(MovementState.Velocity))!.SetValue(npc.MovementState, new Vector3(100, 0, 0));
+
+        Start(Wall(-Half, Half));
+        Assert.That(typeof(MovementState).GetField("walkSegmentSet", Any)!.GetValue(npc.MovementState), Is.False);
+        Assert.That(typeof(MovementState).GetField("walkTargetMissed", Any)!.GetValue(npc.MovementState), Is.Null);
+        Assert.That(npc.MovementState.Velocity, Is.EqualTo(Vector3.Zero));
+    }
+
+    // A pet's kept islands are of the old mesh: after a Start that walls the room across, the far side is out of its
+    // reach (and its owner's), and back in reach once the wall is gone.
+    [Test]
+    public void APetsIslandsStartAgainWithTheNewMesh() {
+        StartWalker();
+        test.Session.Player.Position = new Vector3(-600, 0, 0);
+        test.RegisterPet(CasterId, type: 2);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(Field, AiStateTests.AiTable(new AiMetadata(Constant.PetFieldAiPath, [], [], [], [])));
+        ItemMetadata metadata = TestGameSession.Metadata(CasterId, type: 11, slotMax: 1);
+        var item = new Item(metadata with { Property = metadata.Property with { PetId = CasterId } });
+        FieldPet pet = Field.SpawnPet(item, new Vector3(-900, 0, 0), Vector3.Zero, player: test.Session.Player)!;
+        var right = new Vector3(600, 0, 0);
+        try {
+            Assert.That(pet.Reaches(right), Is.True, "one floor");
+            Start(Wall(-Half, Half));
+            Assert.That(pet.Reaches(right), Is.False, "walled off");
+            Start([]);
+            Assert.That(pet.Reaches(right), Is.True, "the wall gone");
+        } finally {
+            pet.Dispose();
+        }
+    }
+
+    // Every tile of a linked mesh is its own copy (Detour writes the links into the polys of the mesh they are added
+    // to), and the poly bound covers every tile with its links.
+    [Test]
+    public void TheLinkedMeshSharesNoPolyWithItsSource() {
+        var cells = FloorCells().Concat(Stairs()).ToList();
+        var collision = new FieldCollision(cells, [], []);
+        DtNavMesh source = Build(collision);
+        Assert.That(source.GetMaxTiles(), Is.GreaterThan(1));
+        DtNavMesh linked = NavMeshStepLinks.BuildTiled(source, collision, NpcGround.Lift(source));
+        Assert.That(linked, Is.Not.SameAs(source));
+        int bound = linked.GetParams().maxPolys;
+        int compared = 0;
+        for (int t = 0; t < linked.GetMaxTiles(); t++) {
+            DtMeshTile? tile = linked.GetTile(t);
+            if (tile?.data?.header == null) {
+                continue;
+            }
+            Assert.That(tile.data.header.polyCount, Is.LessThanOrEqualTo(bound));
+            // Both meshes add the tiles in one order.
+            DtMeshTile from = source.GetTile(t);
+            Assert.That((from.data.header.x, from.data.header.y), Is.EqualTo((tile.data.header.x, tile.data.header.y)));
+            for (int p = 0; p < from.data.header.polyCount; p++) {
+                Assert.That(tile.data.polys[p], Is.Not.SameAs(from.data.polys[p]));
+                compared++;
+            }
+        }
+        Assert.That(compared, Is.GreaterThan(0));
     }
 
     // A full room: 4000 cubes of stairs, walls and towers over the room's bounds. The clock counts 20 ms a call (one
@@ -215,7 +389,7 @@ public class RuntimeNavMeshTests : NpcCastFixture {
         RuntimeNavMesh.Status status = RuntimeNavMesh.Build(collision, () => now += 20, FieldManager.NavmeshBudgetMs, out DtNavMesh? mesh, out RuntimeNavMesh.Stats stats);
         Assert.That(status, Is.EqualTo(RuntimeNavMesh.Status.Built));
         Assert.That(mesh, Is.Not.Null);
-        Assert.That(stats.Tiles, Is.LessThanOrEqualTo(18 * 18));
+        Assert.That(stats.Tiles, Is.EqualTo(6 * 6));
         Assert.That(stats.Links, Is.GreaterThan(0), "the stairs have step links");
         Assert.That(now, Is.LessThanOrEqualTo(FieldManager.NavmeshBudgetMs));
 
@@ -256,7 +430,7 @@ public class RuntimeNavMeshTests : NpcCastFixture {
         Assert.That(NavMeshStepLinks.Side(new RcVec3f(x, 0, z), new RcVec3f(-1, 0, -1), new RcVec3f(1, 0, 1)), Is.EqualTo(side));
     }
 
-    // 4000 cubes: towers (3 x 3, 12 high), walls (4 high) and stairs (up to 6), inside the room's bounds.
+    // 4000 cubes: towers (3 x 3, 12 high), stairs (up to 6) and walls, inside the room's bounds.
     internal static List<(int X, int Y, int Z)> FullRoom() {
         var cells = new HashSet<(int X, int Y, int Z)>();
         void Add(int x, int y, int z) {
@@ -279,10 +453,11 @@ public class RuntimeNavMeshTests : NpcCastFixture {
                 }
             }
         }
-        for (int y = DesignLabCubes.MinY; cells.Count < DesignLabCubes.Cap; y += 6) {
-            for (int x = DesignLabCubes.MinX; x <= DesignLabCubes.MaxX; x++) {
-                for (int z = 0; z < 4; z++) {
-                    Add(x, y % (DesignLabCubes.MaxY - DesignLabCubes.MinY) + DesignLabCubes.MinY, z);
+        // Walls along x every third row, raised a layer at a time until the cap.
+        for (int z = DesignLabCubes.MinZ; z <= DesignLabCubes.MaxZ && cells.Count < DesignLabCubes.Cap; z++) {
+            for (int y = DesignLabCubes.MinY; y <= DesignLabCubes.MaxY; y += 3) {
+                for (int x = DesignLabCubes.MinX; x <= DesignLabCubes.MaxX; x++) {
+                    Add(x, y, z);
                 }
             }
         }

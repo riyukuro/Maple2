@@ -80,6 +80,13 @@ public partial class MovementState {
         Velocity = Vector3.Zero;
     }
 
+    // The field's navmesh was swapped (a design lab Start): the segment was a step on the old mesh and a target missed
+    // there may be on the new one, so both are dropped and the next update asks the new navigation.
+    public void NavMeshChanged() {
+        DropWalkSegment();
+        walkTargetMissed = null;
+    }
+
     public bool IsMovingToTarget() {
         return State == ActorState.Walk && walkType switch {
             WalkType.MoveTo => true,

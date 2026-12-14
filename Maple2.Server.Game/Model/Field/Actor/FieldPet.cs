@@ -78,6 +78,12 @@ public sealed class FieldPet : FieldNpc {
     private (Vector3 At, int Island) ownFloor;
     private (Vector3 At, int Island) ownerFloor;
 
+    // A new navmesh (a design lab Start) has new islands: the kept ones are of the old mesh.
+    internal void ClearFloorCache() {
+        ownFloor = default;
+        ownerFloor = default;
+    }
+
     private int IslandUnder(Vector3 position, ref (Vector3 At, int Island) cached) {
         if (cached.Island != 0 && cached.At == position) {
             return cached.Island;

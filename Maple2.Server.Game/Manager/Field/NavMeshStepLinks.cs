@@ -91,16 +91,30 @@ public static class NavMeshStepLinks {
             list.Add((low.NavPos, high.NavPos));
         }
 
-        DtNavMeshParams meshParams = source.GetParams();
+        // Every tile is copied, linked or not: Detour writes a poly's links into it as the tile is added, so a poly of
+        // the source must not go into a second mesh. The poly bound covers the tiles with their links (a poly ref's
+        // bits come from it).
+        var data = new List<DtMeshData>(tiles.Count);
+        int maxPolys = 0;
+        foreach (DtMeshTile tile in tiles) {
+            DtMeshData copy = AppendOffMeshConnections(tile.data, byTile.GetValueOrDefault(tile) ?? [], tile.data.header.bmin, tile.data.header.bmax);
+            data.Add(copy);
+            maxPolys = Math.Max(maxPolys, copy.header.polyCount);
+        }
+        DtNavMeshParams sourceParams = source.GetParams();
+        var meshParams = new DtNavMeshParams {
+            orig = sourceParams.orig,
+            tileWidth = sourceParams.tileWidth,
+            tileHeight = sourceParams.tileHeight,
+            maxTiles = sourceParams.maxTiles,
+            maxPolys = DtUtils.NextPow2(Math.Max(sourceParams.maxPolys, maxPolys)),
+        };
         var augmented = new DtNavMesh();
         if (augmented.Init(meshParams, DotRecastHelper.VERTS_PER_POLY).Failed()) {
             return source;
         }
-        foreach (DtMeshTile tile in tiles) {
-            DtMeshData data = byTile.TryGetValue(tile, out List<(RcVec3f Low, RcVec3f High)>? list)
-                ? AppendOffMeshConnections(tile.data, list, tile.data.header.bmin, tile.data.header.bmax)
-                : tile.data;
-            if (augmented.AddTile(data, 0, 0, out _).Failed()) {
+        foreach (DtMeshData tileData in data) {
+            if (augmented.AddTile(tileData, 0, 0, out _).Failed()) {
                 return source;
             }
         }

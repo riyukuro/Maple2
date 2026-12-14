@@ -18,7 +18,7 @@ namespace Maple2.Server.Game.Manager.Field;
 public static class RuntimeNavMesh {
     // A tile's edge in heightfield cells: 6.4 navmesh units, 640 map units (a little over 4 cubes).
     public const int TileCells = 128;
-    // The tiles a build may have. A design lab room (73 x 74 cells of 150) needs at most 18 x 18 = 324.
+    // The tiles a build may have. A design lab room (25 x 25 cells of 150) takes 6 x 6 = 36.
     public const int MaxTiles = 1024;
 
     public enum Status { Built, Empty, TooLarge, OverBudget, Superseded }
@@ -26,8 +26,10 @@ public static class RuntimeNavMesh {
     public readonly record struct Stats(int Triangles, int Tiles, int BuiltTiles, int Polys, int Links);
 
     // Builds the navmesh of the collision. clock (ms) and budgetMs bound the build: it stops between tiles once the
-    // budget is spent (OverBudget, no mesh). The clock is the caller's, so tests run it fake.
-    public static Status Build(FieldCollision collision, Func<long> clock, long budgetMs, out DtNavMesh? mesh, out Stats stats) {
+    // budget is spent (OverBudget, no mesh). The clock is the caller's, so tests run it fake. superseded, asked before
+    // each tile, stops it as well (Superseded, no mesh): a newer build came or the field went.
+    public static Status Build(FieldCollision collision, Func<long> clock, long budgetMs, out DtNavMesh? mesh, out Stats stats,
+            Func<bool>? superseded = null) {
         mesh = null;
         long start = clock();
         (float[] verts, int[] faces) = Geometry(collision);
@@ -58,6 +60,9 @@ public static class RuntimeNavMesh {
             for (int tx = 0; tx < tilesX; tx++) {
                 if (!used[tz * tilesX + tx]) {
                     continue;
+                }
+                if (superseded?.Invoke() == true) {
+                    return Status.Superseded;
                 }
                 if (clock() - start > budgetMs) {
                     return Status.OverBudget;
