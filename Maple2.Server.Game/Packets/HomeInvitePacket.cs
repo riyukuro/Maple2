@@ -33,11 +33,13 @@ public static class HomeInvitePacket {
         return pWriter;
     }
 
-    public static ByteWriter Invite(Character character) {
+    public static ByteWriter Invite(Character character) => Invite(character.AccountId, character.Name);
+
+    public static ByteWriter Invite(long accountId, string name) {
         var pWriter = Packet.Of(SendOp.HomeInvite);
         pWriter.Write(Command.Invite);
-        pWriter.WriteLong(character.AccountId);
-        pWriter.WriteUnicodeString(character.Name);
+        pWriter.WriteLong(accountId);
+        pWriter.WriteUnicodeString(name);
 
         return pWriter;
     }

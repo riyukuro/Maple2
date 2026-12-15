@@ -401,11 +401,28 @@ message PlayerWarpRequest {
     int32 fail = 4;
   }
 
+  // A home invite for a player on another server (the inviter is in their home, which runs on its own server).
+  // requester_id is the inviter. The response's error is 0 when the invite was delivered.
+  message HomeInvite {
+    int64 target_id = 1;
+    int64 inviter_account_id = 2;
+    string inviter_name = 3;
+  }
+
+  // The invited player's answer, for an inviter on another server. requester_id is the invited player.
+  message HomeInviteResult {
+    int64 inviter_id = 1;
+    string invitee_name = 2;
+    int32 result = 3;
+  }
+
   int64 requester_id = 3;
   oneof request {
     GoToPlayer go_to_player = 4;
     RecallInvite recall_invite = 5;
     RecallResult recall_result = 6;
+    HomeInvite home_invite = 7;
+    HomeInviteResult home_invite_result = 8;
   }
 }
 

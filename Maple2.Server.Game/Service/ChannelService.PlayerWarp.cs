@@ -15,6 +15,10 @@ public partial class ChannelService {
                 return Task.FromResult(RecallInvite(request.RequesterId, request.RecallInvite));
             case PlayerWarpRequest.RequestOneofCase.RecallResult:
                 return Task.FromResult(RecallResult(request.RecallResult));
+            case PlayerWarpRequest.RequestOneofCase.HomeInvite:
+                return Task.FromResult(HomeInvite(request.RequesterId, request.HomeInvite));
+            case PlayerWarpRequest.RequestOneofCase.HomeInviteResult:
+                return Task.FromResult(HomeInviteResult(request.RequesterId, request.HomeInviteResult));
             default:
                 return Task.FromResult(new PlayerWarpResponse());
         }
@@ -37,6 +41,29 @@ public partial class ChannelService {
     private PlayerWarpResponse RecallResult(PlayerWarpRequest.Types.RecallResult result) {
         if (server.GetSession(result.CallerId, out GameSession? caller)) {
             caller.Send(RecallUserPacket.Result(result.TargetName, result.Recalled, (byte) result.Fail));
+        }
+        return new PlayerWarpResponse();
+    }
+
+    // A player in their home on another server invites a player of this server. The checks on the inviter were
+    // done where the invite was typed; error -1 tells the inviter the player is offline.
+    private PlayerWarpResponse HomeInvite(long inviterId, PlayerWarpRequest.Types.HomeInvite invite) {
+        if (inviterId == 0 || !server.GetSession(invite.TargetId, out GameSession? target)) {
+            return new PlayerWarpResponse {
+                Error = -1,
+            };
+        }
+
+        target.Send(HomeInvitePacket.Invite(invite.InviterAccountId, invite.InviterName));
+        return new PlayerWarpResponse();
+    }
+
+    // The answer of a player on another server to a home invite from a player of this server. As on one server,
+    // only an answer to a live invite from that player is passed on.
+    private PlayerWarpResponse HomeInviteResult(long inviteeId, PlayerWarpRequest.Types.HomeInviteResult result) {
+        if (server.GetSession(result.InviterId, out GameSession? inviter)
+            && inviter.HomeInvites.TryAnswer(inviteeId, Environment.TickCount64)) {
+            inviter.Send(HomeInvitePacket.Result((HomeInvitePacket.InviteResult) result.Result, result.InviteeName));
         }
         return new PlayerWarpResponse();
     }

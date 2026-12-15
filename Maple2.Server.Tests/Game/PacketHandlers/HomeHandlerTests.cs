@@ -2,12 +2,15 @@ using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Service;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -122,6 +125,79 @@ public class HomeHandlerTests {
         Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, other.PlayerName)) }));
         // The invite is used up by the answer: a second one is not passed on.
         Accept(other, player.PlayerName, 2);
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+        // Both are on this server: nothing goes through the World server.
+        Assert.That(playerTest.World.PlayerWarps, Is.Empty);
+    }
+
+    // The other server's channel call (a channel or the server that runs homes), here holding the given sessions.
+    private static ChannelService OtherServer(TestGameSession test, params GameSession[] sessions) {
+        var server = (Maple2.Server.Game.GameServer) RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.Game.GameServer));
+        var map = new ConcurrentDictionary<long, GameSession>();
+        foreach (GameSession session in sessions) {
+            map[session.CharacterId] = session;
+        }
+        typeof(Maple2.Server.Game.GameServer).GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(server, map);
+        return new ChannelService(server, null!, test.Storage, null!, null!, null!);
+    }
+
+    // The inviter is in their home, which runs on another server than the invited player's channel: the invite and
+    // the answer each go through the World server to the other one.
+    [Test]
+    public void Invite_ToAPlayerOnAnotherServer_GoesThroughTheWorldAndTheAnswerComesBack() {
+        player.Housing.InitNewHome("home", null);
+        otherTest.TakeSent();
+        ChannelService otherServer = OtherServer(otherTest, other, player);
+        playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+
+        Invite(other.PlayerName);
+
+        PlayerWarpRequest sent = playerTest.World.PlayerWarps.Single();
+        Assert.That(sent.RequesterId, Is.EqualTo(player.CharacterId));
+        Assert.That(sent.HomeInvite.TargetId, Is.EqualTo(other.CharacterId));
+        Assert.That(otherTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Invite(player.Player.Value.Character)) }));
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+
+        Accept(other, player.PlayerName, 1);
+
+        PlayerWarpRequest answer = playerTest.World.PlayerWarps.Last();
+        Assert.That(answer.RequesterId, Is.EqualTo(other.CharacterId));
+        Assert.That(answer.HomeInviteResult.InviterId, Is.EqualTo(player.CharacterId));
+        Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, other.PlayerName)) }));
+        // The invite is used up by the answer: a second one is not passed on.
+        Accept(other, player.PlayerName, 2);
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+    }
+
+    [Test]
+    public void Invite_APlayerNoServerHasOrAWorldThatDoesNotAnswer_IsOfflineAndLeavesNoInvite() {
+        player.Housing.InitNewHome("home", null);
+        ChannelService otherServer = OtherServer(otherTest, player);
+        playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+
+        Invite(other.PlayerName);
+        playerTest.World.PlayerWarpRelay = _ => throw new RpcException(new Status(StatusCode.Unavailable, "no world"));
+        Invite(other.PlayerName);
+
+        byte[] offline = Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Offline, other.PlayerName));
+        Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { offline, offline }));
+        // No invite is left waiting: a late answer from the other server tells nobody.
+        otherServer.PlayerWarp(new PlayerWarpRequest {
+            RequesterId = other.CharacterId,
+            HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult { InviterId = player.CharacterId, InviteeName = other.PlayerName, Result = 1 },
+        }, null!).GetAwaiter().GetResult();
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+    }
+
+    [Test]
+    public void Accept_FromAnotherServerWithoutALiveInvite_TellsNobody() {
+        player.Housing.InitNewHome("home", null);
+        ChannelService otherServer = OtherServer(otherTest, player);
+        playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+
+        Accept(other, player.PlayerName, 1);
+
+        Assert.That(playerTest.World.PlayerWarps.Single().HomeInviteResult.InviterId, Is.EqualTo(player.CharacterId));
         Assert.That(playerTest.TakeSent(), Is.Empty);
     }
 

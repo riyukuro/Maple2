@@ -1,4 +1,5 @@
-﻿using Maple2.Database.Storage;
+﻿using Grpc.Core;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -67,8 +68,26 @@ public class HomeHandler : FieldPacketHandler {
         }
         // Only an answer to a live invite from that player is passed on; the entry is used up by any answer.
         // Answer 1 grants nothing here: the invited client enters through RequestMoveField (visit home) on its own.
-        if (session.FindSession(inviterId, out GameSession? inviter) && inviter.HomeInvites.TryAnswer(session.CharacterId, Environment.TickCount64)) {
-            inviter.Send(HomeInvitePacket.Result((HomeInvitePacket.InviteResult) answer, session.Player.Value.Character.Name));
+        if (session.FindSession(inviterId, out GameSession? inviter)) {
+            if (inviter.HomeInvites.TryAnswer(session.CharacterId, Environment.TickCount64)) {
+                inviter.Send(HomeInvitePacket.Result((HomeInvitePacket.InviteResult) answer, session.Player.Value.Character.Name));
+            }
+            return;
+        }
+
+        // The inviter is on another server (homes run on their own server): the answer goes through the World
+        // server, and the inviter's server checks the invite.
+        try {
+            World.PlayerWarp(new PlayerWarpRequest {
+                RequesterId = session.CharacterId,
+                HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult {
+                    InviterId = inviterId,
+                    InviteeName = session.Player.Value.Character.Name,
+                    Result = answer,
+                },
+            });
+        } catch (RpcException) {
+            // The inviter is gone; nobody to tell.
         }
     }
 
@@ -97,15 +116,36 @@ public class HomeHandler : FieldPacketHandler {
             return;
         }
 
-        session.FindSession(characterId, out GameSession? targetSession);
-        if (targetSession is null) {
-            session.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Offline, playerName));
+        // KMS2 sends the inviter nothing for a delivered invite; the next packet is the accept or decline result.
+        if (session.FindSession(characterId, out GameSession? targetSession)) {
+            session.HomeInvites.Add(characterId, Environment.TickCount64);
+            targetSession.Send(HomeInvitePacket.Invite(session.Player.Value.Character));
             return;
         }
 
+        // The player may be on another server: an inviter in their home is on the server that runs homes, apart
+        // from the channels. The World server passes the invite to the player's server; an error is offline.
         session.HomeInvites.Add(characterId, Environment.TickCount64);
-        targetSession.Send(HomeInvitePacket.Invite(session.Player.Value.Character));
-        // KMS2 sends the inviter nothing for a delivered invite; the next packet is the accept or decline result.
+        if (!InviteByWorld(session, characterId)) {
+            session.HomeInvites.TryAnswer(characterId, Environment.TickCount64);
+            session.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Offline, playerName));
+        }
+    }
+
+    private bool InviteByWorld(GameSession session, long targetId) {
+        try {
+            PlayerWarpResponse response = World.PlayerWarp(new PlayerWarpRequest {
+                RequesterId = session.CharacterId,
+                HomeInvite = new PlayerWarpRequest.Types.HomeInvite {
+                    TargetId = targetId,
+                    InviterAccountId = session.AccountId,
+                    InviterName = session.Player.Value.Character.Name,
+                },
+            });
+            return response.Error == 0;
+        } catch (RpcException) {
+            return false;
+        }
     }
 
     private void HandleWarp(GameSession session, IByteReader packet) {

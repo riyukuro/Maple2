@@ -857,10 +857,17 @@ public sealed class TestGameSession {
             return MigrateInAnswer ?? throw new RpcException(new Status(StatusCode.NotFound, "no MigrateInAnswer set"));
         }
 
-        // The answer to a PlayerWarp (where a player stands); none set is a refusal.
+        // The answer to a PlayerWarp (where a player stands); none set is a refusal. PlayerWarpRelay, when set,
+        // answers instead (a stand-in for the World passing the request to another server). Each request is kept.
         public PlayerWarpResponse? PlayerWarpAnswer;
+        public Func<PlayerWarpRequest, PlayerWarpResponse>? PlayerWarpRelay;
+        public readonly List<PlayerWarpRequest> PlayerWarps = [];
 
         public override PlayerWarpResponse PlayerWarp(PlayerWarpRequest request, CallOptions options) {
+            PlayerWarps.Add(request);
+            if (PlayerWarpRelay != null) {
+                return PlayerWarpRelay(request);
+            }
             return PlayerWarpAnswer ?? new PlayerWarpResponse { Error = -1 };
         }
 
