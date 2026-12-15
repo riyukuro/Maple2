@@ -181,6 +181,9 @@ public class HomeHandlerTests {
 
         byte[] offline = Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Offline, other.PlayerName));
         Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { offline, offline }));
+        // Both invites went to the World: the answer is Offline because of the World's reply, not a local check.
+        Assert.That(playerTest.World.PlayerWarps, Has.Count.EqualTo(2));
+        Assert.That(playerTest.World.PlayerWarps, Has.All.Matches<PlayerWarpRequest>(r => r.HomeInvite.TargetId == other.CharacterId));
         // No invite is left waiting: a late answer from the other server tells nobody.
         otherServer.PlayerWarp(new PlayerWarpRequest {
             RequesterId = other.CharacterId,
