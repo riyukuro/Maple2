@@ -239,6 +239,9 @@ public class PortalRoomReturnTests {
         thread.Start();
 
         Assert.That(thread.Join(5000), Is.True, "the room's thread ended");
+        // The expiry closes the room from its own thread, so Dispose goes to the pool (it cannot join itself): the
+        // room is closed when that task ends, after the thread did.
+        Assert.That(SpinWait.SpinUntil(() => room.Disposed, 5000), Is.True, "the room closed");
         Assert.Multiple(() => {
             Assert.That(threadError, Is.Null);
             Assert.That(room.Disposed, Is.True);
