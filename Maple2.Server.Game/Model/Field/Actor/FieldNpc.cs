@@ -155,13 +155,14 @@ public class FieldNpc : Actor<Npc> {
         Velocity = vehicle.Velocity;
     }
 
-    // Puts the npc at a place a script, a teleport or a fallback names, as a spawn there would stand: the height is the
-    // standing height there (FieldManager.NpcStand), the agent moves to the place too (the next path starts from the new
-    // place, not from the old one), and a control block goes out the same tick unless the caller sends its own.
+    // Puts the npc at a place a script, a teleport or a fallback names: the height is the standing height there
+    // (FieldManager.NpcStand, or FieldManager.NpcFloor when dropToFloor is set so an AI teleport or off-mesh jump
+    // authored above the floor lands one unit under it), the agent moves to the place too (the next path starts from
+    // the new place, not from the old one), and a control block goes out the same tick unless the caller sends its own.
     // sendControl: false is for a caller whose own packet already carries the place (a jump).
     // snapAgent: false is for a caller whose snap of the agent to the place has just failed (the place is off the mesh).
-    public void PlaceAt(Vector3 position, bool sendControl = true, bool snapAgent = true) {
-        Vector3 stand = Field.NpcStand(position);
+    public void PlaceAt(Vector3 position, bool sendControl = true, bool snapAgent = true, bool dropToFloor = false) {
+        Vector3 stand = dropToFloor ? Field.NpcFloor(position) : Field.NpcStand(position);
         // The agent snaps to the mesh; the npc itself stands at the standing height there (off the mesh the agent stays).
         if (snapAgent) {
             Navigation?.UpdatePosition(stand);

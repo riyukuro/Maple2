@@ -294,6 +294,22 @@ public partial class FieldManager {
         return position with { Z = NpcGround.SpawnStand(position.Z, Navigation.NpcPosition(point).Z) };
     }
 
+    // Where an npc dropped onto the floor under the position stands (an AI teleport or off-mesh jump landing, whose
+    // authored points sit 1 to 100 units over the floor): one unit under the collision floor under it (SpawnReachUp ..
+    // SpawnReachDown), else the point itself when collision is loaded with no floor below (e.g. over open air), else
+    // the navmesh standing height when no collision is loaded.
+    public Vector3 NpcFloor(Vector3 position) {
+        if (Navigation.Collision is { } collision) {
+            return collision.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.SpawnReachDown) is float floor
+                ? position with { Z = floor - NpcGround.Depth }
+                : position;
+        }
+        if (FindNearestPoly(position, out long polyRef, out RcVec3f point) && polyRef != 0) {
+            return position with { Z = Navigation.NpcPosition(point).Z };
+        }
+        return position;
+    }
+
     // NPCs spawned by a GM (create window 0x24, `npc` command). The field holds GmCreateRules.MaxNpcPerField
     // of them alive at most; returns how many were spawned.
     private readonly HashSet<int> gmNpcs = [];

@@ -1936,4 +1936,62 @@ public class AiStateTests : TriggerTestBase {
             Assert.That(AgentNavigation.SnapCalls, Is.EqualTo(1), "the failed snap is not repeated by the placement");
         });
     }
+
+    // AI teleport points are authored above the floor (e.g. Devorak at z 1900 over the 1800 floor, +100; Pyrros Fard
+    // and Varrekant at +50; Ishura and Infernog at +10). NpcStand treated any height over one grid step above the floor
+    // as a flier and left the boss floating; NpcFloor drops the teleport onto the floor under it, both with map
+    // collision loaded and on the navmesh alone, while keeping the raw height over open air with no floor below.
+    [TestCase(true, 100f)]
+    [TestCase(true, 50f)]
+    [TestCase(true, 10f)]
+    [TestCase(false, 100f)]
+    public void TeleportNode_AboveTheFloor_DropsOntoTheFloor(bool withCollision, float heightAboveFloor) {
+        Spawn([new TeleportNode("teleport", [], new Vector3(300, 600, heightAboveFloor), 100, Vector3.Zero, 0, 0, 0, false)]);
+        if (withCollision) {
+            FloorUnderTheField();
+        }
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Vector3 agent = npc.Navigation!.GetAgentPosition();
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(300, 600, -NpcGround.Depth)));
+            Assert.That(agent.X, Is.EqualTo(300).Within(1f));
+            Assert.That(agent.Y, Is.EqualTo(600).Within(1f));
+            Assert.That(agent.Z, Is.EqualTo(-NpcGround.Depth).Within(0.01f));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // With map collision loaded and no floor under the teleport point (open air), NpcFloor keeps the point's own height
+    // instead of stealing a distant navmesh polygon's height.
+    [Test]
+    public void TeleportNode_OverOpenAirWithCollision_KeepsItsHeight() {
+        Spawn([new TeleportNode("teleport", [], new Vector3(6000, 0, 100), 100, Vector3.Zero, 0, 0, 0, false)]);
+        FloorUnderTheField(); // only covers x, y in [-4500..4500]
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(6000, 0, 100)));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // An off-mesh AI jump whose authored target sits well above the collision floor lands one unit under that floor.
+    [Test]
+    public void JumpNode_OffTheMeshAboveTheFloor_LandsOnTheFloor() {
+        Spawn([new JumpNode("jump", [], new Vector3(3000, 0, 100), 100, 1f, NodeJumpType.JumpA, 0, false)]);
+        FloorUnderTheField();
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+        var jump = ((Vector3 From, Vector3 To, float Scale, long Start, long Duration, long Hold, bool IsStep)?) typeof(MovementState).GetField("jump", Any)!.GetValue(npc.MovementState);
+
+        Assert.That(jump?.To, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
+    }
 }
