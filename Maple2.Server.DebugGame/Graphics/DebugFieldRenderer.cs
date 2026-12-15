@@ -1307,7 +1307,9 @@ public class DebugFieldRenderer : IFieldRenderer {
             return;
         }
         SkillMetadataAttack attack = skillRecord.Attack;
-        Prism prism = SkillUtils.GetPrism(attack, actor.Position, actor.Rotation.Z);
+        Prism prism = actor is FieldNpc && NpcFriendlyAim.OnFriends(attack.Range.ApplyTarget)
+            ? NpcFriendlyAim.GetPrism(attack, actor.Position, actor.Rotation.Z)
+            : SkillUtils.GetPrism(attack, actor.Position, actor.Rotation.Z);
 
         RenderPrism(window, prism, attack.Range);
     }

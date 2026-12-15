@@ -702,6 +702,29 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(Health, Is.EqualTo(10000));
     }
 
+    // An arrow attack on friends (method type 1) with a sideways range offset and target count 1 takes the friend
+    // nearest to its placed area, not the one nearest to the caster: its order is measured from the area it searches.
+    // The npc faces +y at the origin, so the offset of 400 along x places the cylinder of 300 at (-400, 0). The near
+    // friend at (-150, 0) is 150 from the npc and 250 from the area; the far one at (-600, 0) is 600 and 200.
+    [Test]
+    public void AnOffsetArrowAttackOnFriendsTakesTheFriendNearestToItsArea() {
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        NpcMetadata small = metadata! with { Property = metadata.Property with { Capsule = new NpcMetadataCapsule(10, 100) } };
+        FieldNpc near = Field.SpawnNpc(small, new Vector3(-150, 0, 0), Vector3.Zero)!;
+        FieldNpc far = Field.SpawnNpc(small, new Vector3(-600, 0, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(3000, 3000, 0);
+        SkillMetadataAttack attack = Attack(targetCount: 1, distance: 300, apply: ApplyTargetType.Friendly);
+        SkillRecord cast = Cast(attack with {
+            AttackMethodType = 1,
+            Range = attack.Range with { RangeOffset = new Vector3(400, 0, 0) },
+        });
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        Assert.That(cast.Targets.Keys, Is.EqualTo(new[] { far.ObjectId }));
+        Assert.That(cast.Targets.ContainsKey(near.ObjectId), Is.False);
+    }
+
     // A no-target region's landing takes the aim of its path's own index, as the target packet gives each path its
     // target (NpcProjectileRules.PathTargets): the npc's given target fills a lone flying path's aim at once (no search),
     // and lands the region on its cell; behind a path that does not fly, the one aim is that path's, and the flying

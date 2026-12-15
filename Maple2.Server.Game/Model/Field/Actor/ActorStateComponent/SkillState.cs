@@ -32,8 +32,11 @@ public class SkillState {
             : attack.GetPrism(actor.Position, actor.Rotation.Z);
         var resolvedTargets = new List<IActor>();
         int queryLimit = attack.TargetCount > 0 ? attack.TargetCount : 1;
-        // The client never searches for an npc's cast, so its order is the one the client gives a cast it searches for.
-        TargetSort sort = attack.GetTargetSort(actor.Position, actor.Rotation.Z);
+        // The client never searches for an npc's cast, so its order is the one the client gives a cast it searches for;
+        // an attack on friends measures it from its placed area.
+        TargetSort sort = onFriends
+            ? NpcFriendlyAim.GetTargetSort(attack, actor.Position, actor.Rotation.Z)
+            : attack.GetTargetSort(actor.Position, actor.Rotation.Z);
         foreach (IActor target in actor.Field.GetTargets(actor, [attackPrism], attack.Range, queryLimit, sort: sort)) {
             resolvedTargets.Add(target);
         }

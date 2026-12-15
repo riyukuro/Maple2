@@ -15,10 +15,15 @@ public static class NpcFriendlyAim {
     // The area an attack on friends takes them from: placed at the range offset turned to the facing and rotated as a
     // region's is, whatever its method type. The client drops both for its own arrow casts (SkillUtils.GetPrism), but it
     // never searches for an npc's, and KMS2 keeps the offset: the juniors' heal (method type 1, height 100 raised 350)
-    // names the boss in all six records of a KMS2 run, in four of them past a junior that stood nearer to the caster.
+    // names the boss in all six records of a KMS2 run, in five of them past a junior that stood nearer to the caster.
     // Without the offset its range covers the juniors' feet and takes the nearest junior.
     public static Prism GetPrism(SkillMetadataAttack attack, in Vector3 position, float angle) =>
         attack.Range.GetPrism(position, angle, ApplyTargetType.None, placed: true);
+
+    // The order the friends in that area are taken in, measured from the same placed and rotated frame, so a target
+    // count below the friends it holds keeps those nearest to the area, not to the caster.
+    public static TargetSort GetTargetSort(SkillMetadataAttack attack, in Vector3 position, float angle) =>
+        attack.Range.GetTargetSort(attack.Direction ?? 3, position, angle);
 
     // A friendly record names its target only for an arrow that needs one: the client's casts give an arrow with
     // nonTarget 1 one record without a target (StateSkill::PickAttackTargets, stateskill.cpp:2571 and 2642, through
