@@ -786,7 +786,7 @@ public class UgcHandler : FieldPacketHandler {
         long bannerId = packet.ReadLong();
         int hours = packet.ReadInt();
 
-        if (hours is < 0 or > 24) {
+        if (hours is <= 0 or > 24) {
             return;
         }
 
@@ -811,17 +811,22 @@ public class UgcHandler : FieldPacketHandler {
         // hour get it once. The rows are written after the lock: the field thread takes the same lock
         // in its update and must not wait for the database.
         List<BannerSlot> newSlots = UgcRules.ReserveBannerSlots(banner.Slots, banner.Id, asked, session.CharacterId, room, DateTimeOffset.UtcNow,
-            TimeZoneInfo.Local, out List<BannerSlot> created);
-        // One context per slot: a failed insert stays tracked in its context and would fail the rest.
-        UgcRules.SaveReservedSlots(banner.Slots, newSlots, created, slot => {
+            TimeZoneInfo.Local, out List<BannerSlot> created, out List<BannerSlot> claimed);
+        // The new rows in one write: a failed write takes the whole request back.
+        bool added = UgcRules.SaveReservedSlots(banner.Slots, newSlots, created, claimed, slots => {
             using GameStorage.Request db = session.GameStorage.Context();
-            db.AddBannerSlot(slot);
-        }, (slot, ex) => Logger.Error(ex, "Failed to save banner slot {BannerId} {Date} {Hour}", bannerId, slot.Date, slot.Hour));
+            db.AddBannerSlots(slots);
+        }, ex => Logger.Error(ex, "Failed to save banner slots {BannerId} {Hours}", bannerId, string.Join(",", created.Select(slot => $"{slot.Date}:{slot.Hour}"))));
 
         session.Send(UgcPacket.ReserveBannerSlots(bannerId, newSlots));
-        // The banner's hours as they are now (mode 8, CUgcManager::OnReserveBannerList), to everyone on the field:
-        // the client shows an hour as taken only from this list, so without it an hour reserved after the field was
-        // entered (by anyone, the asker too) still showed free, and asking for it failed with code 43.
-        session.Field.Broadcast(UgcPacket.UpdateBanner(banner));
+        // The banner's hours as they are now (mode 8, CUgcManager::OnReserveBannerList): the client shows an hour as
+        // taken only from this list, so without it an hour reserved after the field was entered (by anyone, the asker
+        // too) still showed free, and asking for it failed with code 43. When new hours were taken everyone on the
+        // field gets it; else only the asker, whose list was out of date or who asked again for its own hours.
+        if (added) {
+            session.Field.Broadcast(UgcPacket.UpdateBanner(banner));
+        } else {
+            session.Send(UgcPacket.UpdateBanner(banner));
+        }
     }
 }

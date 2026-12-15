@@ -50,7 +50,8 @@ public class UgcBannerReserveTests {
     // Hours later than now, as (date, hour) in the server's zone.
     private static (int Date, int Hour)[] Later(params int[] hoursLater) {
         return hoursLater.Select(later => {
-            DateTime when = DateTime.Now.AddHours(later);
+            // From the UTC instant, so no hour falls in a local clock change.
+            DateTimeOffset when = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow.AddHours(later), TimeZoneInfo.Local);
             return (when.Year * 10000 + when.Month * 100 + when.Day, when.Hour);
         }).ToArray();
     }
@@ -69,6 +70,15 @@ public class UgcBannerReserveTests {
                 writer.WriteLong(0);
             }
         }));
+    }
+
+    // Another player on the field: it gets what the field broadcasts.
+    private TestGameSession Bystander() {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        session.Field!.Players[999001] = other.Session.Player;
+        other.TakeSent();
+        return other;
     }
 
     private static List<byte[]> Ugc(List<byte[]> sent, byte mode) =>
@@ -127,5 +137,39 @@ public class UgcBannerReserveTests {
         Assert.That(ReplyCount(Ugc(sent, 20).Single()), Is.EqualTo(0));
         Assert.That(banner.SlotsSnapshot(), Is.EqualTo(new[] { other }));
         Assert.That(ListedKeys(Ugc(sent, 8).Single()), Is.EqualTo(new[] { hours[1].Date * 100000L + hours[1].Hour }));
+    }
+
+    // Zero hours is no reservation: nothing is answered and no list is sent.
+    [Test]
+    public void Reserve_NoHours_NothingSent() {
+        TestGameSession other = Bystander();
+        Reserve();
+        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(other.TakeSent(), Is.Empty);
+    }
+
+    // The field gets the hour list only when the banner's hours changed; a request that took nothing new (the asker's
+    // own hours again, or another's hour) sends the list to the asker only.
+    [Test]
+    public void Reserve_TheListGoesToTheFieldOnlyWhenHoursWereTaken() {
+        TestGameSession other = Bystander();
+        (int Date, int Hour)[] hours = Later(2, 3);
+        Reserve(hours);
+        Assert.That(Ugc(test.TakeSent(), 8), Has.Count.EqualTo(1));
+        Assert.That(ListedKeys(Ugc(other.TakeSent(), 8).Single()), Has.Count.EqualTo(2));
+
+        Reserve(hours);
+        Assert.That(Ugc(test.TakeSent(), 8), Has.Count.EqualTo(1));
+        Assert.That(other.TakeSent(), Is.Empty);
+
+        var taken = new BannerSlot(BannerId, Later(4)[0].Date, Later(4)[0].Hour) { Id = 901, OwnerId = session.CharacterId + 1 };
+        lock (banner.Slots) {
+            banner.Slots.Add(taken);
+        }
+        Reserve(Later(5, 4));
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(ReplyCount(Ugc(sent, 20).Single()), Is.EqualTo(0));
+        Assert.That(ListedKeys(Ugc(sent, 8).Single()), Has.Count.EqualTo(3));
+        Assert.That(other.TakeSent(), Is.Empty);
     }
 }

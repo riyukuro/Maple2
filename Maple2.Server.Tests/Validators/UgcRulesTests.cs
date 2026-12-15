@@ -189,9 +189,6 @@ public class UgcRulesTests {
         Assert.That(got.All(slot => slot.OwnerId == 7), Is.True);
         Assert.That(owned.OwnerId, Is.EqualTo(8));
         Assert.That(slots, Has.Count.EqualTo(4));
-
-        UgcRules.ReleaseBannerSlot(slots, created[0]);
-        Assert.That(slots.Select(slot => slot.Hour), Is.EquivalentTo(new[] { 14, 15, 16 }));
     }
 
     // GitHub issue #137. The client takes the reply only when it holds every hour asked for (else code 43), so a request
@@ -239,27 +236,75 @@ public class UgcRulesTests {
         Assert.That(UgcRules.BannerSlotOwnHold(0, 0, false, 0), Is.False);
     }
 
-    // Mode 19 writes: the first write fails, the later ones are still made and kept.
+    // Mode 19 writes the new slots in one write. When it fails the request is taken back whole: the client takes no
+    // reply short of its count, so keeping some hours would only hold them unseen. A claimed hour is let go again.
     [Test]
-    public void BannerReserveFirstWriteFails() {
+    public void BannerReserveWriteFails_TakesItAllBack() {
+        DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
+        var lost = new BannerSlot(1, 20261111, 14) { Id = 30 };
+        var slots = new List<BannerSlot> { lost };
+        (int Date, int Hour)[] asked = [(20261111, 13), (20261111, 14), (20261111, 15)];
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 24, now, TimeZoneInfo.Utc,
+            out List<BannerSlot> created, out List<BannerSlot> claimed);
+        Assert.That(claimed, Is.EqualTo(new[] { lost }));
+        int writes = 0;
+        var reported = new List<Exception>();
+        bool added = UgcRules.SaveReservedSlots(slots, got, created, claimed, written => {
+            writes++;
+            Assert.That(written.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 15 }));
+            throw new InvalidOperationException("write");
+        }, reported.Add);
+        Assert.That(added, Is.False);
+        Assert.That(writes, Is.EqualTo(1));
+        Assert.That(reported, Has.Count.EqualTo(1));
+        Assert.That(got, Is.Empty);
+        Assert.That(slots, Is.EqualTo(new[] { lost }));
+        Assert.That(lost.OwnerId, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void BannerReserveWrite_GivesTheIds() {
         DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
         var slots = new List<BannerSlot>();
-        (int Date, int Hour)[] asked = [(20261111, 13), (20261111, 14), (20261111, 15)];
-        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 24, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
-        int writes = 0;
-        var reported = new List<int>();
-        List<BannerSlot> lost = UgcRules.SaveReservedSlots(slots, got, created, slot => {
-            if (writes++ == 0) {
-                throw new InvalidOperationException("first write");
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, [(20261111, 13), (20261111, 14)], 7, 24, now, TimeZoneInfo.Utc,
+            out List<BannerSlot> created, out List<BannerSlot> claimed);
+        bool added = UgcRules.SaveReservedSlots(slots, got, created, claimed, written => {
+            for (int i = 0; i < written.Count; i++) {
+                written[i].Id = 100 + i;
             }
-            slot.Id = 100 + writes;
-        }, (slot, _) => reported.Add(slot.Hour));
-        Assert.That(writes, Is.EqualTo(3));
-        Assert.That(lost.Select(slot => slot.Hour), Is.EqualTo(new[] { 13 }));
-        Assert.That(reported, Is.EqualTo(new[] { 13 }));
-        Assert.That(got.Select(slot => slot.Hour), Is.EqualTo(new[] { 14, 15 }));
-        Assert.That(slots.Select(slot => slot.Hour), Is.EqualTo(new[] { 14, 15 }));
-        Assert.That(got.All(slot => slot.Id != 0), Is.True);
+        });
+        Assert.That(added, Is.True);
+        Assert.That(got.Select(slot => slot.Id), Is.EqualTo(new long[] { 100, 101 }));
+        Assert.That(slots, Has.Count.EqualTo(2));
+
+        // Nothing new (the same hours again, the character's own): no write, the list did not change.
+        got = UgcRules.ReserveBannerSlots(slots, 1, [(20261111, 13), (20261111, 14)], 7, 24, now, TimeZoneInfo.Utc,
+            out created, out claimed);
+        Assert.That(got, Has.Count.EqualTo(2));
+        Assert.That(UgcRules.SaveReservedSlots(slots, got, created, claimed, _ => Assert.Fail("no write")), Is.False);
+    }
+
+    // An hour named twice in one request (no client sends that) fails the request: no slot is left half made, and a
+    // claimed hour is let go.
+    [Test]
+    public void BannerReserve_AnHourTwice_TakesNothing() {
+        DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
+        foreach ((int Date, int Hour)[] asked in new[] {
+                     new[] { (20261111, 13), (20261111, 13) },
+                     new[] { (20261111, 13), (20261111, 13), (20261111, 15) },
+                     new[] { (20261111, 14), (20261111, 14), (20261111, 16) },
+                 }) {
+            var lost = new BannerSlot(1, 20261111, 14);
+            var owned = new BannerSlot(1, 20261111, 15) { OwnerId = 8 };
+            var slots = new List<BannerSlot> { lost, owned };
+            List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 24, now, TimeZoneInfo.Utc,
+                out List<BannerSlot> created, out List<BannerSlot> claimed);
+            Assert.That(got, Is.Empty);
+            Assert.That(created, Is.Empty);
+            Assert.That(claimed, Is.Empty);
+            Assert.That(slots, Is.EqualTo(new[] { lost, owned }));
+            Assert.That(lost.OwnerId, Is.EqualTo(0));
+        }
     }
 
     // Between the reserve and its write a new slot has id 0: an upload naming uid 0 finds no slot and

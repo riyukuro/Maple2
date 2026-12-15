@@ -137,22 +137,30 @@ public static class UgcRules {
     //   in room already;
     // - an hour whose owner was lost is claimed, a free hour gets a new slot, added to the list at
     //   once so that no other request can take the hour; each uses one room;
-    // - when an hour cannot be had (over, another's, no room left) the new slots are taken out again
-    //   and the claimed ones are let go, and the reply holds only the character's earlier holds.
+    // - when an hour cannot be had (over, another's, no room left, or named twice in the request) the
+    //   new slots are taken out again, the claimed ones are let go and the reply is empty: the client
+    //   drops any reply short of its count, so the earlier holds alone are no use to it.
     // Nothing is written to the database here: the new slots (created) have no id yet, the caller
-    // writes them after the lock and takes a slot whose write failed back out with ReleaseBannerSlot.
-    // Returns the slots the character got, in the order asked.
+    // writes them after the lock (SaveReservedSlots), which takes them and the claimed ones back on a
+    // failed write. Returns the slots the character got, in the order asked.
     public static List<BannerSlot> ReserveBannerSlots(List<BannerSlot> slots, long bannerId, IEnumerable<(int Date, int Hour)> asked,
                                                       long characterId, int room, DateTimeOffset now, TimeZoneInfo zone,
                                                       out List<BannerSlot> created) {
+        return ReserveBannerSlots(slots, bannerId, asked, characterId, room, now, zone, out created, out _);
+    }
+
+    public static List<BannerSlot> ReserveBannerSlots(List<BannerSlot> slots, long bannerId, IEnumerable<(int Date, int Hour)> asked,
+                                                      long characterId, int room, DateTimeOffset now, TimeZoneInfo zone,
+                                                      out List<BannerSlot> created, out List<BannerSlot> claimedSlots) {
         var got = new List<BannerSlot>();
         var made = new List<BannerSlot>();
         var claimed = new List<BannerSlot>();
+        var seen = new HashSet<(int Date, int Hour)>();
         int count = 0;
         lock (slots) {
             foreach ((int date, int hour) in asked) {
                 count++;
-                if (!BannerTimeOpen(date, hour, now, zone)) {
+                if (!seen.Add((date, hour)) || !BannerTimeOpen(date, hour, now, zone)) {
                     continue;
                 }
 
@@ -185,44 +193,45 @@ public static class UgcRules {
             if (got.Count != count) {
                 foreach (BannerSlot slot in made) {
                     slots.Remove(slot);
-                    got.Remove(slot);
                 }
                 foreach (BannerSlot slot in claimed) {
                     slot.OwnerId = 0;
-                    got.Remove(slot);
                 }
                 made.Clear();
+                claimed.Clear();
+                got.Clear();
             }
         }
         created = made;
+        claimedSlots = claimed;
         return got;
     }
 
-    // A slot of ReserveBannerSlots that could not be written is taken out of the list again.
-    public static void ReleaseBannerSlot(List<BannerSlot> slots, BannerSlot slot) {
-        lock (slots) {
-            slots.Remove(slot);
+    // The new slots of ReserveBannerSlots are written together by one call of write (one database
+    // context, one SaveChanges: all rows or none). When it throws, the request is taken back whole as in
+    // ReserveBannerSlots: the new slots leave the list, the claimed ones are let go and got is emptied.
+    // Returns whether new slots were written (the banner's hour list changed).
+    public static bool SaveReservedSlots(List<BannerSlot> slots, List<BannerSlot> got, List<BannerSlot> created, List<BannerSlot> claimed,
+                                         Action<List<BannerSlot>> write, Action<Exception>? failed = null) {
+        if (created.Count == 0) {
+            return false;
         }
-    }
-
-    // The new slots of ReserveBannerSlots are written one by one, each by its own call of write (the
-    // caller gives each its own database context: a failed insert stays tracked in the context it was
-    // tried in and would fail every later write there). A slot whose write throws is taken out of the
-    // list and out of got; the others stay. Returns the slots that failed.
-    public static List<BannerSlot> SaveReservedSlots(List<BannerSlot> slots, List<BannerSlot> got, List<BannerSlot> created,
-                                                     Action<BannerSlot> write, Action<BannerSlot, Exception>? failed = null) {
-        var lost = new List<BannerSlot>();
-        foreach (BannerSlot slot in created) {
-            try {
-                write(slot);
-            } catch (Exception ex) {
-                failed?.Invoke(slot, ex);
-                ReleaseBannerSlot(slots, slot);
-                got.Remove(slot);
-                lost.Add(slot);
+        try {
+            write(created);
+            return true;
+        } catch (Exception ex) {
+            failed?.Invoke(ex);
+            lock (slots) {
+                foreach (BannerSlot slot in created) {
+                    slots.Remove(slot);
+                }
+                foreach (BannerSlot slot in claimed) {
+                    slot.OwnerId = 0;
+                }
             }
+            got.Clear();
+            return false;
         }
-        return lost;
     }
 
     // A slot has its id from the database. Between ReserveBannerSlots and its write a new slot is in

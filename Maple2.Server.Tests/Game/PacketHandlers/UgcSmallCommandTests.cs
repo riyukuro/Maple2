@@ -136,7 +136,8 @@ public class UgcSmallCommandTests {
         Assert.Multiple(() => {
             Assert.That(banner.Slots, Has.Count.EqualTo(2));
             Assert.That(banner.Slots.All(slot => slot.OwnerId == session.CharacterId), Is.True);
-            Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
+            // The reply (Ugc 20) and the banner's hour list (Ugc 8).
+            Assert.That(test.TakeSent().Select(packet => packet[2]), Is.EqualTo(new byte[] { 20, 8 }));
         });
     }
 
