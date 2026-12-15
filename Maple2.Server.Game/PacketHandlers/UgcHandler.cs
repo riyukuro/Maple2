@@ -819,5 +819,9 @@ public class UgcHandler : FieldPacketHandler {
         }, (slot, ex) => Logger.Error(ex, "Failed to save banner slot {BannerId} {Date} {Hour}", bannerId, slot.Date, slot.Hour));
 
         session.Send(UgcPacket.ReserveBannerSlots(bannerId, newSlots));
+        // The banner's hours as they are now (mode 8, CUgcManager::OnReserveBannerList), to everyone on the field:
+        // the client shows an hour as taken only from this list, so without it an hour reserved after the field was
+        // entered (by anyone, the asker too) still showed free, and asking for it failed with code 43.
+        session.Field.Broadcast(UgcPacket.UpdateBanner(banner));
     }
 }

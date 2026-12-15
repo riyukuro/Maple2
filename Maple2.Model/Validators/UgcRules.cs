@@ -122,41 +122,79 @@ public static class UgcRules {
         return ownerId == 0 && !hasDesign;
     }
 
-    // Mode 19, the part that runs under the lock of the banner's slot list: each asked hour that is
-    // open and free is taken while room is left. An hour whose owner was lost is claimed; a free hour
-    // gets a new slot, added to the list at once so that no other request can take the hour. Nothing
-    // is written to the database here: the new slots (created) have no id yet, the caller writes them
-    // after the lock and takes a slot whose write failed back out with ReleaseBannerSlot.
-    // Returns the slots the character got, claimed and new, in the order asked.
+    // Whether a slot already is the character's own reservation: it reserved the hour and no design
+    // with a picture is on it (a design without a picture, an upload that failed, is its own; see
+    // BannerSlotOpenTo). A request that names such an hour again gets it back.
+    public static bool BannerSlotOwnHold(long ownerId, long designCharacterId, bool hasPicture, long characterId) {
+        return characterId != 0 && ownerId == characterId && !hasPicture && (designCharacterId == 0 || designCharacterId == characterId);
+    }
+
+    // Mode 19, the part that runs under the lock of the banner's slot list. The client takes a reply
+    // only when it holds every hour it asked for (FUN_141b35540: any other count fails with 0x2b,
+    // "code = 43", and the reply is dropped), so a request is met whole or not at all:
+    // - an hour the character already holds (BannerSlotOwnHold: an earlier request whose upload
+    //   failed, or one the client still shows as free) is given back and uses no room, it is counted
+    //   in room already;
+    // - an hour whose owner was lost is claimed, a free hour gets a new slot, added to the list at
+    //   once so that no other request can take the hour; each uses one room;
+    // - when an hour cannot be had (over, another's, no room left) the new slots are taken out again
+    //   and the claimed ones are let go, and the reply holds only the character's earlier holds.
+    // Nothing is written to the database here: the new slots (created) have no id yet, the caller
+    // writes them after the lock and takes a slot whose write failed back out with ReleaseBannerSlot.
+    // Returns the slots the character got, in the order asked.
     public static List<BannerSlot> ReserveBannerSlots(List<BannerSlot> slots, long bannerId, IEnumerable<(int Date, int Hour)> asked,
                                                       long characterId, int room, DateTimeOffset now, TimeZoneInfo zone,
                                                       out List<BannerSlot> created) {
         var got = new List<BannerSlot>();
-        created = [];
+        var made = new List<BannerSlot>();
+        var claimed = new List<BannerSlot>();
+        int count = 0;
         lock (slots) {
             foreach ((int date, int hour) in asked) {
-                if (room <= 0 || !BannerTimeOpen(date, hour, now, zone)) {
+                count++;
+                if (!BannerTimeOpen(date, hour, now, zone)) {
                     continue;
                 }
 
                 BannerSlot? held = slots.FirstOrDefault(slot => slot.Date == date && slot.Hour == hour);
                 if (held != null) {
-                    if (!BannerSlotClaimable(held.OwnerId, held.Template != null)) {
+                    if (BannerSlotOwnHold(held.OwnerId, held.Template?.CharacterId ?? 0, !string.IsNullOrEmpty(held.Template?.Url), characterId)) {
+                        got.Add(held);
+                        continue;
+                    }
+                    if (room <= 0 || !BannerSlotClaimable(held.OwnerId, held.Template != null)) {
                         continue;
                     }
                     held.OwnerId = characterId;
                     room--;
                     got.Add(held);
+                    claimed.Add(held);
                     continue;
                 }
 
+                if (room <= 0) {
+                    continue;
+                }
                 var slot = new BannerSlot(bannerId, date, hour, zone) { OwnerId = characterId };
                 slots.Add(slot);
-                created.Add(slot);
+                made.Add(slot);
                 got.Add(slot);
                 room--;
             }
+
+            if (got.Count != count) {
+                foreach (BannerSlot slot in made) {
+                    slots.Remove(slot);
+                    got.Remove(slot);
+                }
+                foreach (BannerSlot slot in claimed) {
+                    slot.OwnerId = 0;
+                    got.Remove(slot);
+                }
+                made.Clear();
+            }
         }
+        created = made;
         return got;
     }
 

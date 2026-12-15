@@ -175,15 +175,14 @@ public class UgcRulesTests {
         }
     }
 
-    // One request: open free hours get new slots, a lost owner's hour is claimed, an owned hour, an hour
-    // that is over and hours past the room are left. A slot whose write failed is taken out again.
+    // One request: open free hours get new slots and a lost owner's hour is claimed, each using one room.
     [Test]
     public void BannerReserve() {
         DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
         var lost = new BannerSlot(1, 20261111, 14);
         var owned = new BannerSlot(1, 20261111, 15) { OwnerId = 8 };
         var slots = new List<BannerSlot> { lost, owned };
-        (int Date, int Hour)[] asked = [(20261111, 11), (20261111, 13), (20261111, 14), (20261111, 15), (20261111, 16), (20261111, 17)];
+        (int Date, int Hour)[] asked = [(20261111, 13), (20261111, 14), (20261111, 16)];
         List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 3, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
         Assert.That(got.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 14, 16 }));
         Assert.That(created.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 16 }));
@@ -193,6 +192,51 @@ public class UgcRulesTests {
 
         UgcRules.ReleaseBannerSlot(slots, created[0]);
         Assert.That(slots.Select(slot => slot.Hour), Is.EquivalentTo(new[] { 14, 15, 16 }));
+    }
+
+    // GitHub issue #137. The client takes the reply only when it holds every hour asked for (else code 43), so a request
+    // with an hour that is over, another's, or past the room takes nothing: no new slot stays and a claimed one is let go.
+    [Test]
+    public void BannerReserve_AnHourThatCannotBeHad_TakesNothing() {
+        DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
+        foreach ((int Date, int Hour)[] asked in new[] {
+                     new[] { (20261111, 13), (20261111, 14), (20261111, 15) },
+                     new[] { (20261111, 11), (20261111, 13), (20261111, 14) },
+                     new[] { (20261111, 13), (20261111, 14), (20261111, 16), (20261111, 17) },
+                 }) {
+            var lost = new BannerSlot(1, 20261111, 14);
+            var owned = new BannerSlot(1, 20261111, 15) { OwnerId = 8 };
+            var slots = new List<BannerSlot> { lost, owned };
+            List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 3, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
+            Assert.That(got, Is.Empty);
+            Assert.That(created, Is.Empty);
+            Assert.That(slots, Is.EqualTo(new[] { lost, owned }));
+            Assert.That(lost.OwnerId, Is.EqualTo(0));
+            Assert.That(owned.OwnerId, Is.EqualTo(8));
+        }
+    }
+
+    // GitHub issue #137. An hour the character already holds (a reservation whose upload failed, which the client still
+    // showed free) is given back when asked again and uses no room; a design of its own without a picture is still its
+    // hold. One with a picture, or another character's design, is not.
+    [Test]
+    public void BannerReserve_OwnHoldAskedAgain_IsGivenBack() {
+        DateTimeOffset now = new(2026, 11, 11, 12, 30, 0, TimeSpan.Zero);
+        var mine = new BannerSlot(1, 20261111, 13) { Id = 40, OwnerId = 7 };
+        var failedUpload = new BannerSlot(1, 20261111, 14) { Id = 41, OwnerId = 7, Template = new UgcItemLook { Id = 5, CharacterId = 7 } };
+        var slots = new List<BannerSlot> { mine, failedUpload };
+        (int Date, int Hour)[] asked = [(20261111, 13), (20261111, 14), (20261111, 15)];
+        List<BannerSlot> got = UgcRules.ReserveBannerSlots(slots, 1, asked, 7, 1, now, TimeZoneInfo.Utc, out List<BannerSlot> created);
+        Assert.That(got.Select(slot => slot.Hour), Is.EqualTo(new[] { 13, 14, 15 }));
+        Assert.That(got.Take(2), Is.EqualTo(new[] { mine, failedUpload }));
+        Assert.That(created.Select(slot => slot.Hour), Is.EqualTo(new[] { 15 }));
+
+        Assert.That(UgcRules.BannerSlotOwnHold(7, 0, false, 7), Is.True);
+        Assert.That(UgcRules.BannerSlotOwnHold(7, 7, false, 7), Is.True);
+        Assert.That(UgcRules.BannerSlotOwnHold(7, 7, true, 7), Is.False);
+        Assert.That(UgcRules.BannerSlotOwnHold(7, 9, false, 7), Is.False);
+        Assert.That(UgcRules.BannerSlotOwnHold(8, 0, false, 7), Is.False);
+        Assert.That(UgcRules.BannerSlotOwnHold(0, 0, false, 0), Is.False);
     }
 
     // Mode 19 writes: the first write fails, the later ones are still made and kept.
@@ -272,7 +316,8 @@ public class UgcRulesTests {
         return TimeZoneInfo.CreateCustomTimeZone("Test DST", TimeSpan.FromHours(-6), "Test DST", "Test ST", "Test DT", [rule]);
     }
 
-    // 2026-03-08 02:00 does not exist in the zone (01:59 -> 03:00): it is never open, not even the day before.
+    // 2026-03-08 02:00 does not exist in the zone (01:59 -> 03:00): it is never open, not even the day before, and a request
+    // that names it takes nothing.
     [Test]
     public void BannerTimeOpenSkipsTheSpringForwardHour() {
         TimeZoneInfo zone = DstZone();
@@ -290,6 +335,8 @@ public class UgcRulesTests {
 
         var slots = new List<BannerSlot>();
         UgcRules.ReserveBannerSlots(slots, 1, [(20260308, 2), (20260308, 3)], 7, 24, dayBefore, zone, out List<BannerSlot> created);
+        Assert.That(created, Is.Empty);
+        UgcRules.ReserveBannerSlots(slots, 1, [(20260308, 3)], 7, 24, dayBefore, zone, out created);
         Assert.That(created.Select(slot => slot.Hour), Is.EqualTo(new[] { 3 }));
     }
 
