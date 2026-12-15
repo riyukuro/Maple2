@@ -439,7 +439,10 @@ public sealed class DesignLabRoom : IDisposable {
             return false;
         }
         if (portal.Target is { } target) {
-            session.Player.MoveToPosition(DesignLabCells.World(target), session.Player.Rotation);
+            // A target cell with no floor under it (nothing built there): the player stays and is told.
+            if (!session.Player.MoveToPosition(DesignLabCells.World(target), session.Player.Rotation)) {
+                session.Send(NoticePacket.Message("This portal leads nowhere: there is no floor at its target."));
+            }
         } else {
             session.LeaveDesignLab();
         }
@@ -852,8 +855,8 @@ public sealed class DesignLabRoom : IDisposable {
                 return null;
             }
             Spend(MoveUnits, "move");
-            player.MoveToPosition(DesignLabCells.World(cell), player.Rotation);
-            return true;
+            // false: no floor at the cell (the room's floor and the cubes the navmesh was built from), the player stays.
+            return player.MoveToPosition(DesignLabCells.World(cell), player.Rotation);
         });
 
         // Text

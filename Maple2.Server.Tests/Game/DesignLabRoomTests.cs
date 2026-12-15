@@ -484,6 +484,31 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         Assert.That(Error("move(owner(), -9, -9, 50)"), Does.Contain("outside the room"));
         Assert.That(DesignLabCells.Of(other.Session.Player.Position), Is.Not.EqualTo(new LabCell(-6, -12, 1)));
     }
+
+    // A target cell with no floor (off the navmesh): move() says false and the player stays where it was.
+    [Test]
+    public void Move_OffTheFloor_ReturnsFalseAndStays() {
+        Lab();
+        Play("");
+        True("move(owner(), -6, -12, 1) == true");
+        True("move(owner(), -20, -12, 1) == false");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-6, -12, 1)));
+        True("move(owner(), -5, -11, 1) == true");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-5, -11, 1)));
+    }
+
+    // A same-room portal onto a cell with no floor keeps the player in place and tells it why.
+    [Test]
+    public void Portal_OffTheFloorTarget_StaysAndSaysWhy() {
+        Lab();
+        Play("p = portal(-8, -8, 1, {-20, -4, 1})");
+        FieldPortal made = Field.GetPortals().Single(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase);
+        LabCell before = DesignLabCells.Of(test.Session.Player.Position);
+        test.TakeSent();
+        Assert.That(room.UsePortal(test.Session, made), Is.True);
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(before));
+        Assert.That(Notices(), Does.Contain("no floor"));
+    }
     #endregion
 
     #region text
