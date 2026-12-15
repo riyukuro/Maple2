@@ -5,6 +5,8 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Grpc.Core;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -465,6 +467,41 @@ public class PartyMemberRefreshTests {
         leader.Dungeon.CreateDungeonRoom(GearScoreRoom, withParty: true);
         Assert.That(leaderTest.World.FieldRequests.Any(r => r.CreateDungeon?.DungeonId == GearScoreRoom), Is.True);
         Assert.That(leaderTest.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.FieldEntrance), Is.Empty);
+    }
+
+    // Two updates of one member reach the party's listener on different threads at the same time (the gear score
+    // update and the dungeon limit update of one equip). Each one compared the limits with the table before its own
+    // update, so both saw the change and the leader got the dungeon counters twice.
+    [Test]
+    public void TwoUpdatesAtOnce_SendTheChangedDungeonLimitsOnce() {
+        StartPair();
+        Assert.That(worldPlayerLookup.TryGet(member.CharacterId, out PlayerInfo? worldMember), Is.True);
+        PartyMember cached = leader.Party.Party!.Members[member.CharacterId];
+        MethodInfo syncUpdate = typeof(GamePartyManager).GetMethod("SyncUpdate", Any)!;
+        var before = new Dictionary<int, DungeonEnterLimit> { [GearScoreRoom] = DungeonEnterLimit.Gearscore };
+        lock (worldMember!) {
+            worldMember.DungeonEnterLimits = new Dictionary<int, DungeonEnterLimit> { [GearScoreRoom] = DungeonEnterLimit.Rookie };
+        }
+        leaderTest.TakeSent();
+
+        int doubled = 0;
+        const int Rounds = 2000;
+        for (int round = 0; round < Rounds; round++) {
+            cached.Info.DungeonEnterLimits = new Dictionary<int, DungeonEnterLimit>(before);
+            using var gate = new Barrier(2);
+            var token = CancellationToken.None;
+            Task[] updates = Enumerable.Range(0, 2).Select(_ => Task.Factory.StartNew(() => {
+                gate.SignalAndWait();
+                syncUpdate.Invoke(leader.Party, [token, member.CharacterId, UpdateField.Dungeon, worldMember]);
+            }, TaskCreationOptions.LongRunning)).ToArray();
+            Task.WaitAll(updates);
+            int sent = leaderTest.TakeSent().Count(p => TestGameSession.Op(p) == SendOp.Party && p[2] == 0x0E);
+            Assert.That(sent, Is.GreaterThanOrEqualTo(1));
+            if (sent > 1) {
+                doubled++;
+            }
+        }
+        Assert.That(doubled, Is.Zero, $"{doubled} of {Rounds} changes were sent twice");
     }
 
     // A member levels up after login: World's PlayerInfo, the leader's PartyMember snapshot, and the leader's Party

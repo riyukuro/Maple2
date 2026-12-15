@@ -518,7 +518,18 @@ public class PartyManager : IDisposable {
         return before == DeathState.Alive && after != DeathState.Alive;
     }
 
+    // Updates of one player reach the listeners from whichever thread delivers them. The compare with the state
+    // before an update and the update itself run as one step, or two updates that overlap both see the change and
+    // send it.
+    private readonly object syncLock = new();
+
     private bool SyncUpdate(CancellationToken cancel, long id, UpdateField type, IPlayerInfo info) {
+        lock (syncLock) {
+            return SyncUpdateLocked(cancel, id, type, info);
+        }
+    }
+
+    private bool SyncUpdateLocked(CancellationToken cancel, long id, UpdateField type, IPlayerInfo info) {
         if (cancel.IsCancellationRequested || Party == null || !Party.Members.TryGetValue(id, out PartyMember? member)) {
             return true;
         }
