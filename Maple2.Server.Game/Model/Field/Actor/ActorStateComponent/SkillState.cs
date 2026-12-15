@@ -26,7 +26,10 @@ public class SkillState {
         SkillMetadataAttack attack = cast.Attack;
 
         // The actors the attack's range takes, found once: the hit (below) and, for an attack on friends, the aim.
-        Tools.Collision.Prism attackPrism = attack.GetPrism(actor.Position, actor.Rotation.Z);
+        bool onFriends = NpcFriendlyAim.OnFriends(attack.Range.ApplyTarget);
+        Tools.Collision.Prism attackPrism = onFriends
+            ? NpcFriendlyAim.GetPrism(attack, actor.Position, actor.Rotation.Z)
+            : attack.GetPrism(actor.Position, actor.Rotation.Z);
         var resolvedTargets = new List<IActor>();
         int queryLimit = attack.TargetCount > 0 ? attack.TargetCount : 1;
         // The client never searches for an npc's cast, so its order is the one the client gives a cast it searches for.
@@ -37,7 +40,6 @@ public class SkillState {
         // An attack on friends is aimed at the friends its range takes, not at the npc's battle target (CastTargets
         // gives the hostile one), never at the npc itself, and its records name them (NpcFriendlyAim). The hit keeps
         // the caster an includeCaster range takes.
-        bool onFriends = NpcFriendlyAim.OnFriends(attack.Range.ApplyTarget);
         if (onFriends) {
             attackTargets = NpcFriendlyAim.Aims<IActor>(resolvedTargets, actor);
         }

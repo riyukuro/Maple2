@@ -667,8 +667,8 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(Health, Is.EqualTo(10000));
     }
 
-    // The heal of the Shadow Altar's juniors (KR skill 50100080 level 2: a friendly cylinder of 5000 and height 100
-    // raised 350, target count 1, magic path 5427), at the spots of a KMS2 run: the caster at (900, -2250), a
+    // The heal of the Shadow Altar's juniors (KR skill 50100080 level 2: an arrow attack, method type 1, with a friendly
+    // cylinder of 5000 and height 100 raised 350, target count 1, magic path 5427), at the spots of a KMS2 run: the caster at (900, -2250), a
     // second junior at (1500, -1350), the boss at (2320, -2265). The KMS2 record names the boss (uid
     // caster << 32 | 5) and its hit lands on the boss. The nearer junior (capsule height 160) stands below the raised
     // range; the boss (capsule height 450) reaches it.
@@ -686,7 +686,7 @@ public class NpcAttackPointTests : TriggerTestBase {
         Player.Position = new Vector3(-400, 300, 0);
         SkillMetadataAttack attack = Attack(targetCount: 1, distance: 5000, apply: ApplyTargetType.Friendly);
         SkillRecord cast = Cast(attack with {
-            MagicPathId = PathId,
+            MagicPathId = PathId, AttackMethodType = 1,
             Range = attack.Range with { Height = 100, RangeOffset = new Vector3(0, 0, 350) },
         });
         test.TakeSent();

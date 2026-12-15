@@ -1,4 +1,7 @@
+using System.Numerics;
 using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Tools.Collision;
 
 namespace Maple2.Server.Game.Util;
 
@@ -8,6 +11,14 @@ namespace Maple2.Server.Game.Util;
 // boss), though the attack's arrow has no overlap. A hostile attack's record names its target only with overlap.
 public static class NpcFriendlyAim {
     public static bool OnFriends(ApplyTargetType applyTarget) => applyTarget == ApplyTargetType.Friendly;
+
+    // The area an attack on friends takes them from: placed at the range offset turned to the facing and rotated as a
+    // region's is, whatever its method type. The client drops both for its own arrow casts (SkillUtils.GetPrism), but it
+    // never searches for an npc's, and KMS2 keeps the offset: the juniors' heal (method type 1, height 100 raised 350)
+    // names the boss in all six records of a KMS2 run, in four of them past a junior that stood nearer to the caster.
+    // Without the offset its range covers the juniors' feet and takes the nearest junior.
+    public static Prism GetPrism(SkillMetadataAttack attack, in Vector3 position, float angle) =>
+        attack.Range.GetPrism(position, angle, ApplyTargetType.None, placed: true);
 
     // A friendly record names its target only for an arrow that needs one: the client's casts give an arrow with
     // nonTarget 1 one record without a target (StateSkill::PickAttackTargets, stateskill.cpp:2571 and 2642, through
