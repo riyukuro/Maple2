@@ -514,6 +514,20 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         True("move(owner(), -8, -8, 1) == false");
     }
 
+    // A target cell a cube occupies is refused too (the player would stand inside it), also above a floor cube.
+    [Test]
+    public void Move_IntoABuiltCube_ReturnsFalseAndStays() {
+        Lab();
+        Play("");
+        True("move(owner(), -3, -2, 1) == true");
+        Assert.That(room.Execute("cube(50100032, -3, -3, 1) cube(50100032, -8, -8, 0) cube(50100032, -8, -8, 1)").Status, Is.EqualTo(LabStatus.Ok));
+        True("move(owner(), -3, -3, 1) == false");
+        True("move(owner(), -8, -8, 1) == false");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-3, -2, 1)));
+        Assert.That(room.Execute("uncube_at(-3, -3, 1)").Status, Is.EqualTo(LabStatus.Ok));
+        True("move(owner(), -3, -3, 1) == true");
+    }
+
     // A same-room portal onto a cell with no floor keeps the player in place and tells it why.
     [Test]
     public void Portal_OffTheFloorTarget_StaysAndSaysWhy() {

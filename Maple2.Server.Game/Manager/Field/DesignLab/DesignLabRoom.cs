@@ -434,9 +434,13 @@ public sealed class DesignLabRoom : IDisposable {
     // Moves the player to the cell when the map's floor or a cube is directly below it (a cube built while the script
     // runs counts at once); false: the player stays. The cell itself is checked, not the field's navmesh, whose search
     // reaches a cell past an edge and two cells up.
+    // The cell itself must be free of a cube: the player (1.4 m, the navmesh's agent height, in a 1.5 m cell) fills one cell.
     private bool MoveTo(FieldPlayer player, LabCell cell) {
         var below = cell with { Z = cell.Z - 1 };
         if (!DesignLabCells.MapFloor(below) && Cubes.HandleAt(below.X, below.Y, below.Z) == null) {
+            return false;
+        }
+        if (Cubes.HandleAt(cell.X, cell.Y, cell.Z) != null) {
             return false;
         }
         player.PlaceAt(DesignLabCells.World(cell), player.Rotation);
