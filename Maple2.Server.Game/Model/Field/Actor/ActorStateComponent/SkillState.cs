@@ -35,10 +35,11 @@ public class SkillState {
             resolvedTargets.Add(target);
         }
         // An attack on friends is aimed at the friends its range takes, not at the npc's battle target (CastTargets
-        // gives the hostile one), and its records name them (NpcFriendlyAim).
+        // gives the hostile one), never at the npc itself, and its records name them (NpcFriendlyAim). The hit keeps
+        // the caster an includeCaster range takes.
         bool onFriends = NpcFriendlyAim.OnFriends(attack.Range.ApplyTarget);
         if (onFriends) {
-            attackTargets = resolvedTargets;
+            attackTargets = NpcFriendlyAim.Aims<IActor>(resolvedTargets, actor);
         }
 
         // Region skills that need no hit target (NpcSplashRules). A shot that carries one is aimed first, so the
@@ -74,7 +75,7 @@ public class SkillState {
                     IActor? pathTarget = targetIndex >= 0 ? attackTargets[targetIndex] : null;
                     int targetId = 0;
 
-                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.Overlap, onFriends) && pathTarget != null) {
+                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.Overlap, onFriends, attack.Arrow.NonTarget) && pathTarget != null) {
                         targetId = pathTarget.ObjectId;
                     }
 

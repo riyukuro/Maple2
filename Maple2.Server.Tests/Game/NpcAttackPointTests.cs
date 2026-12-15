@@ -730,4 +730,118 @@ public class NpcAttackPointTests : TriggerTestBase {
         Vector3 expected = behindAStill ? NpcSplashRules.EndPoint(mob.Position, mob.Rotation, path) : NpcSplashRules.LandPoint(Player.Position);
         Assert.That(Field.DebugFieldSkills.Select(skill => (skill.Value.Id, skill.Position)), Is.EqualTo(new[] { (regionId, expected) }));
     }
+
+    private long HealthOf(IActor target) => target.Stats.Values[BasicAttribute.Health].Current;
+
+    // Steps the field until the shots have flown (a 1,500 flight at 5,000 a second takes 300 ms).
+    private void Fly(int ms = 800) {
+        long end = Environment.TickCount64 + ms;
+        while (Environment.TickCount64 < end) {
+            Field.Scheduler.InvokeAll();
+            System.Threading.Thread.Sleep(10);
+        }
+    }
+
+    // An attack on friends whose range takes its caster first (includeCaster 1, as KR 40199011 and 70000137) aims
+    // past the caster: the caster's own spot gives a shot no aim, so the record names the friend behind it, the cast
+    // turns to that friend, and a swept shot flies to the friend instead of ending at the caster's feet. The range
+    // hit of an attack that is not swept still takes the caster as includeCaster asks.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AnAttackOnFriendsThatTakesItsCasterAimsPastIt(bool swept) {
+        Paths(swept ? Path(1500, 5000) : Path(2200, 1200) with { ControlValue0 = new Vector3(0, 0.8f, 750), ControlValue1 = new Vector3(0, 0.8f, 750) });
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        FieldNpc friend = Field.SpawnNpc(metadata!, new Vector3(0, 800, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(800, 0, 0);
+        SkillMetadataAttack attack = Attack(targetCount: 2, distance: 1000, apply: ApplyTargetType.Friendly);
+        SkillRecord cast = Cast(attack with {
+            MagicPathId = PathId, Arrow = swept ? Wave : NoArrow,
+            Range = attack.Range with { IncludeCaster = IncludeCasterType.Priority },
+        });
+        long friendHealth = HealthOf(friend);
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(friend.ObjectId));
+        Assert.That(cast.Direction.Y, Is.GreaterThan(0.99f));
+        if (swept) {
+            Fly();
+            Assert.That(HealthOf(friend), Is.LessThan(friendHealth), "the shot reaches the friend");
+        } else {
+            Assert.That(cast.Targets.Keys, Is.EquivalentTo(new[] { mob.ObjectId, friend.ObjectId }));
+        }
+        Assert.That(Health, Is.EqualTo(10000));
+    }
+
+    // An attack on friends with no friend in its range names no target, keeps the cast's direction and hits no one.
+    [Test]
+    public void AnAttackOnFriendsWithNoFriendInRangeNamesNoTarget() {
+        Paths(Path(2200, 1200) with { ControlValue0 = new Vector3(0, 0.8f, 750), ControlValue1 = new Vector3(0, 0.8f, 750) });
+        Player.Position = new Vector3(800, 0, 0);
+        SkillRecord cast = Cast(Attack(distance: 1000, apply: ApplyTargetType.Friendly) with { MagicPathId = PathId });
+        Vector3 direction = cast.Direction;
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(0));
+        Assert.That(cast.Direction, Is.EqualTo(direction));
+        Assert.That(cast.Targets, Is.Empty);
+        Assert.That(Health, Is.EqualTo(10000));
+    }
+
+    // An attack on friends whose arrow needs no target (nonTarget 1, as KR 60300006 and 35003503: piercing swept
+    // waves) names none, as the client's casts of such arrows never do: the wave flies its whole distance toward the
+    // friend its range takes and pierces every friend on its line, not only the first.
+    [Test]
+    public void AFriendlyNonTargetWaveFliesPastTheFirstFriend() {
+        Paths(Path(1500, 5000));
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        FieldNpc near = Field.SpawnNpc(metadata!, new Vector3(0, 300, 0), Vector3.Zero)!;
+        FieldNpc far = Field.SpawnNpc(metadata!, new Vector3(0, 1100, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(800, 0, 0);
+        SkillRecord cast = Cast(Attack(distance: 500, apply: ApplyTargetType.Friendly) with {
+            MagicPathId = PathId, Arrow = Wave with { Overlap = false },
+        });
+        long nearHealth = HealthOf(near);
+        long farHealth = HealthOf(far);
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(0));
+        Assert.That(cast.Direction.Y, Is.GreaterThan(0.99f));
+        Fly();
+        Assert.That(HealthOf(near), Is.LessThan(nearHealth), "the first friend");
+        Assert.That(HealthOf(far), Is.LessThan(farHealth), "the friend past it");
+        Assert.That(Health, Is.EqualTo(10000));
+    }
+
+    // An npc on the players' side (friendly above 0, as a cannon a player fires) has the players as its friends: its
+    // attack on friends aims at the player its range takes.
+    [Test]
+    public void APlayerSideNpcsAttackOnFriendsAimsAtThePlayer() {
+        Paths(Path(2200, 1200) with { ControlValue0 = new Vector3(0, 0.8f, 750), ControlValue1 = new Vector3(0, 0.8f, 750) });
+        Field.NpcMetadata.TryGet(MobId, out NpcMetadata? metadata);
+        FieldNpc ally = Field.SpawnNpc(metadata! with { Basic = metadata.Basic with { Friendly = 2 } }, new Vector3(-2000, 0, 0), Vector3.Zero)!;
+        Player.Position = new Vector3(-2000, 600, 0);
+        var motion = new SkillMetadataMotion(new SkillMetadataMotionProperty("Attack_01_A", 1, 0, false),
+            [Attack(distance: 1000, apply: ApplyTargetType.Friendly) with { MagicPathId = PathId }], new Dictionary<string, byte>());
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with { Motions = [motion] };
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var cast = new SkillRecord(new SkillMetadata(SkillId, 1, null, property, null!, level), 503, ally);
+        Assert.That(cast.TrySetMotionPoint(0), Is.True);
+        test.TakeSent();
+
+        ally.SkillState.SkillCastAttack(cast, 0, []);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(Player.ObjectId));
+        Assert.That(cast.Direction.Y, Is.GreaterThan(0.99f));
+        Assert.That(cast.Targets.Keys, Is.EqualTo(new[] { Player.ObjectId }));
+    }
 }
