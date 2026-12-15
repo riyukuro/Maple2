@@ -341,7 +341,9 @@ public partial class FieldManager : IField {
     public int RoomId { get; init; }
     public int DungeonId { get; init; }
     public int Size { get; init; }
-    public FieldType FieldType { get; init; }
+    // Default, Dungeon for a dungeon room's field, Random for a random room portal's room (FieldEnterPacket sends it:
+    // the client refuses a channel change and an OpenMassive portal outside a Default field).
+    public FieldType FieldType { get; internal set; }
     public InstanceFieldMetadata FieldInstance { get; private set; }
     public readonly AiManager Ai;
     public IFieldRenderer? DebugRenderer { get; private set; }
@@ -1220,6 +1222,9 @@ public partial class FieldManager : IField {
     // The portal's own room is made at the first entry, with durationTick on the clock when above 0; it takes
     // maxUserCount players (0 = no limit), and with autoClosing the portal goes when it is full. An ended room
     // closes its portal.
+    // Makes the field of a room portal's room; null = the channel's field factory (a test gives its own field).
+    internal Func<int, FieldManager?>? RoomFieldMaker { get; set; }
+
     private bool UseRoomPortal(GameSession session, FieldPortal fieldPortal, int maxUserCount, bool autoClosing, int durationTick) {
         FieldManager? roomField;
         bool close;
@@ -1234,13 +1239,18 @@ public partial class FieldManager : IField {
                 return false;
             }
             if (fieldPortal.RoomField == null) {
-                FieldManager? created = FieldFactory.Create(fieldPortal.Value.TargetMapId);
+                FieldManager? created = RoomFieldMaker != null ? RoomFieldMaker(fieldPortal.Value.TargetMapId) : FieldFactory.Create(fieldPortal.Value.TargetMapId);
                 if (created == null) {
                     session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
                     return false;
                 }
                 created.Init();
-                created.PortalRoom = fieldPortal.RandomRoom != null;
+                if (fieldPortal.RandomRoom != null) {
+                    // A random room (room_random.xml, FieldType 1 "Random Rooms like Pocket Realms"): left back to the
+                    // portal's field, and no channel change or OpenMassive portal inside it.
+                    created.PortalRoom = true;
+                    created.FieldType = FieldType.Random;
+                }
                 if (durationTick > 0) {
                     created.SetRoomTimer(RoomTimerType.Clock, durationTick);
                 }

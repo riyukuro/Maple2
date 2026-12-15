@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
@@ -17,6 +20,7 @@ namespace Maple2.Server.Tests.Game;
 // field, so the pause menu's leave and the expired clock loaded the realm again, and the leave portal was refused
 // as a dungeon lobby portal outside a dungeon: the realm could not be left (GitHub issue #154).
 public class PortalRoomReturnTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int Origin = 2000014;
     private static readonly Vector3 Spot = new(1234, -567, 1800);
 
@@ -83,6 +87,72 @@ public class PortalRoomReturnTests {
         Assert.Multiple(() => {
             Assert.That(session.Field, Is.SameAs(origin));
             Assert.That(session.Player.Position, Is.EqualTo(Spot));
+        });
+    }
+
+    // The origin field with a random room portal at Spot whose room is the given map (room_random.xml's room: its
+    // clock is durationTick, no user limit). The player stands at the portal, with the origin as its return field.
+    // The room the portal opens is a test field, made ready for the entry (FieldFactory.Create holds it by its id).
+    private static (FieldManager Origin, FieldManager Room, FieldPortal Portal) RealmPortal(TestGameSession test, MapMetadata roomMap,
+                                                                                           int durationTick = 0) {
+        GameSession session = test.Session;
+        test.AddMap(roomMap, Map(Origin, Origin));
+        test.EnterMap(roomMap);
+        FieldManager room = session.Field!;
+        typeof(FieldManager).GetField("initialized", Any)!.SetValue(room, true);
+        test.EnterMap(Map(Origin, Origin));
+        FieldManager origin = session.Field!;
+        QuestConditionWiringTests.SetSkills(test);
+        QuestConditionWiringTests.ReadyFieldChange(test, room);
+        var fields = (ConcurrentDictionary<int, ConcurrentDictionary<int, FieldManager>>) typeof(FieldManager.Factory)
+            .GetField("fields", Any)!.GetValue(session.FieldFactory)!;
+        fields[room.MapId][room.RoomId] = room;
+        origin.RoomFieldMaker = _ => room;
+        session.Player.Value.Character.ReturnMaps.Push(Origin);
+        session.Player.Position = Spot;
+        FieldPortal portal = origin.SpawnPortal(new Portal(7, roomMap.Id, -1, PortalType.Event, PortalActionType.Interact, Spot, Vector3.Zero,
+            new Vector3(200, 200, 250), 0, 0, true, false, true));
+        portal.RandomRoom = new RandomRoomFieldMetadata(1, [roomMap.Id], durationTick, "", 0, false);
+        return (origin, room, portal);
+    }
+
+    // The room's leave portal (type 1, no target map) at the player.
+    private static void LeavePortal(FieldManager room, GameSession session) {
+        room.SpawnPortal(new Portal(2, 0, 0, PortalType.DungeonReturnToLobby, PortalActionType.Interact, Vector3.Zero, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, true, true, true));
+        session.Player.Position = Vector3.Zero;
+    }
+
+    // The realm portal opens a Random field (FieldType 1, sent in FieldEnter): the client keeps the channel change and
+    // the OpenMassive portal shut in it, and the server refuses both (ChannelHandler, ItemUseHandler). Before, the room
+    // was a Default field, so a channel change from inside the realm went to a plain field of the realm's map. The
+    // entry keeps the origin as the return field and the portal's spot, and the leave portal goes back there.
+    [Test]
+    public void TheRealmPortal_OpensARandomRoomThatLeadsBackToTheSpot() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        (FieldManager origin, FieldManager room, FieldPortal portal) = RealmPortal(test, Map(80000010, 80000010));
+        Character character = session.Player.Value.Character;
+
+        Assert.That(origin.UsePortal(session, portal.Value.Id, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(room));
+            Assert.That(room.PortalRoom, Is.True);
+            Assert.That(room.FieldType, Is.EqualTo(FieldType.Random));
+            Assert.That(ChannelRules.CanChange(1, 2, false, false, room.FieldType == FieldType.Default), Is.False);
+            Assert.That(character.ReturnMaps.Peek(), Is.EqualTo(Origin));
+            Assert.That(character.ReturnPosition, Is.EqualTo(Spot));
+        });
+
+        QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        LeavePortal(room, session);
+        Assert.That(room.UsePortal(session, 2, ""), Is.True);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(Spot));
+            Assert.That(character.ReturnPosition, Is.EqualTo(default(Vector3)));
         });
     }
 }
