@@ -155,4 +155,27 @@ public class PortalRoomReturnTests {
             Assert.That(character.ReturnPosition, Is.EqualTo(default(Vector3)));
         });
     }
+
+    // A login on a room's map (the client closed, or the server restarted, in the room; no room of the map runs for a
+    // login) goes to the return field, at the portal's spot (GameSession's login, as for a dungeon room's map). Before,
+    // it entered a plain open field of the map, which saved the map itself as the return field and dropped the spot.
+    [TestCaseSource(nameof(AllRoomMaps))]
+    public void ALoginOnTheRoomMap_GoesToTheReturnField(int mapId, int enterReturnId) {
+        var test = new TestGameSession();
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata>()));
+        test.SetServerTable(new RoomRandomTable(new Dictionary<int, RandomRoomMetadata>(),
+            RoomMaps.Select((room, index) => new RandomRoomFieldMetadata(index + 1, [room.MapId], 60_000, "", 0, false))
+                .ToDictionary(room => room.Id)));
+
+        IReadOnlySet<int> roomMaps = DungeonRoomMaps.WithRandomRooms(test.TableMetadata, test.ServerTableMetadata);
+
+        Assert.Multiple(() => {
+            Assert.That(FieldEntryRules.DungeonRoomMapWithoutRoom(mapId, roomMaps), Is.True);
+            Assert.That(FieldEntryRules.DungeonRoomMapWithoutRoom(Origin, roomMaps), Is.False);
+            Assert.That(FieldEntryRules.DungeonLoginReturnField(Origin, roomMaps, Constant.DefaultReturnMapId, _ => true), Is.EqualTo(Origin));
+            // A return field that is the room's map itself (a GM warp into it saved it): the default field.
+            Assert.That(FieldEntryRules.DungeonLoginReturnField(mapId, roomMaps, Constant.DefaultReturnMapId, _ => true),
+                Is.EqualTo(Constant.DefaultReturnMapId));
+        });
+    }
 }

@@ -19,4 +19,19 @@ public static class DungeonRoomMaps {
         }
         return maps;
     }
+
+    // The same with the fields of the random rooms (room_random.xml fieldIDs: the hat realms and shadow gates), made
+    // only for their portal's room (FieldManager.UseRoomPortal). A login on one (the client closed, or the server
+    // restarted, in the room) went to a plain open field of the realm's map, which saved the realm as the return field
+    // and dropped the portal's spot: the realm could not be left. It now goes to the return field at that spot.
+    public static IReadOnlySet<int> WithRandomRooms(TableMetadataStorage? tableMetadata, ServerTableMetadataStorage? serverTableMetadata) {
+        var maps = new HashSet<int>(All(tableMetadata));
+        if (serverTableMetadata == null) {
+            return maps;
+        }
+        foreach (RandomRoomFieldMetadata room in serverTableMetadata.RoomRandomTable.Rooms.Values) {
+            maps.UnionWith(room.FieldIds);
+        }
+        return maps;
+    }
 }
