@@ -1,12 +1,16 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.DebugGraphics;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
@@ -176,6 +180,71 @@ public class PortalRoomReturnTests {
             // A return field that is the room's map itself (a GM warp into it saved it): the default field.
             Assert.That(FieldEntryRules.DungeonLoginReturnField(mapId, roomMaps, Constant.DefaultReturnMapId, _ => true),
                 Is.EqualTo(Constant.DefaultReturnMapId));
+        });
+    }
+
+    // An entry the room refuses (here: a room map the played client lacks, PrepareFieldInternal) keeps the return spot
+    // the player had and gives the portal's place back: the player stays where it was, and the spot of an earlier
+    // trip is not the portal's.
+    [Test]
+    public void ARefusedEntry_KeepsTheEarlierSpot() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        MapMetadata roomMap = Map(80000010, 80000010);
+        roomMap = roomMap with { Property = roomMap.Property with { NotInPlayedClient = true } };
+        (FieldManager origin, _, FieldPortal portal) = RealmPortal(test, roomMap);
+        Character character = session.Player.Value.Character;
+        var earlier = new Vector3(5, 6, 7);
+        character.ReturnPosition = earlier;
+
+        Assert.That(origin.UsePortal(session, portal.Value.Id, ""), Is.False);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(character.ReturnPosition, Is.EqualTo(earlier));
+            Assert.That(portal.RoomEntered, Is.EqualTo(0));
+        });
+    }
+
+    // The room's clock (its roomdurationTick) runs out: the players go back to the portal's field at its spot, and the
+    // room closes. Its expiry runs on the room's own thread, as UpdateLoop runs it (FieldExpiryDisposeTests).
+    [Test]
+    public void TheClockRunningOut_SendsThePlayerBackToTheSpot() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        (FieldManager origin, FieldManager room, FieldPortal portal) = RealmPortal(test, Map(80000006, 80000006), durationTick: 60_000);
+        Character character = session.Player.Value.Character;
+        Assert.That(origin.UsePortal(session, portal.Value.Id, ""), Is.True);
+        Assert.That(room.RoomTimer, Is.Not.Null);
+        QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        room.Players[session.Player.ObjectId] = session.Player;
+        room.RoomTimer!.Update(1_000);
+
+        Exception? threadError = null;
+        var thread = new Thread(() => {
+            try {
+                room.RoomTimer.Update(61_001);
+            } catch (Exception ex) {
+                threadError = ex;
+            }
+        }) { IsBackground = true };
+        // What the leave and the dispose read that the fixture's room does not set.
+        typeof(FieldManager).GetField("<GameStorage>k__BackingField", Any)!.SetValue(room, test.Storage);
+        typeof(FieldManager).GetField("<Rps>k__BackingField", Any)!.SetValue(room, new RpsMatchTable());
+        typeof(FieldManager).GetField("<CoupleDance>k__BackingField", Any)!.SetValue(room, new CoupleDanceMatchTable());
+        typeof(FieldManager).GetField("thread", Any)!.SetValue(room, thread);
+        typeof(FieldManager).GetField("cancel", Any)!.SetValue(room, new CancellationTokenSource());
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(room, RuntimeHelpers.GetUninitializedObject(typeof(Navigation)));
+        typeof(FieldManager).GetField("<DebugGraphicsContext>k__BackingField", Any)!.SetValue(room, new HeadlessGraphicsContext());
+        thread.Start();
+
+        Assert.That(thread.Join(5000), Is.True, "the room's thread ended");
+        Assert.Multiple(() => {
+            Assert.That(threadError, Is.Null);
+            Assert.That(room.Disposed, Is.True);
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.Position, Is.EqualTo(Spot));
+            Assert.That(character.ReturnPosition, Is.EqualTo(default(Vector3)));
         });
     }
 }
