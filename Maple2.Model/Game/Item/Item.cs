@@ -438,7 +438,7 @@ public class Item : IByteSerializable, IByteDeserializable {
             writer.WriteClass<ItemCustomMusicScore>(Music);
         } else if (Badge != null) {
             // The gem block carries the badge's gem data id, which is not always the item id (ItemMetadataProperty.GemId).
-            Badge.WriteTo(writer, Metadata.Property.GemId ?? Badge.Id);
+            Badge.WriteTo(writer, Metadata.Property.GemId is > 0 ? Metadata.Property.GemId.Value : Badge.Id);
         }
 
         writer.WriteClass<ItemTransfer>(Transfer ?? ItemTransfer.Default);

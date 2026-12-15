@@ -324,6 +324,27 @@ public class ItemLayoutTests {
         });
     }
 
+    // A zero GemId falls back to Badge.Id just like null (CItemGem::vfunc_4 expects a valid gem id, itemgem.cpp:1004-1014).
+    [TestCase(70700001, BadgeType.Fishing)]
+    [TestCase(70500001, BadgeType.Tombstone)]
+    public void Item_Badge_ZeroGemId_FallsBackToItemId(int id, BadgeType type) {
+        byte[] Write(int? gem) {
+            ItemMetadata metadata = TestGameSession.Metadata(id, type: 7);
+            metadata = metadata with { Property = metadata.Property with { GemId = gem } };
+            var item = new Item(metadata) {
+                Amount = 1, CreationTime = 1700000003, ExpiryTime = 0,
+                Badge = new ItemBadge(id) { PetSkinId = 0 },
+            };
+            var writer = new ByteWriter();
+            writer.WriteClass<Item>(item);
+            return writer.ToArray();
+        }
+        byte[] zero = Write(0), none = Write(null);
+        Assert.That(zero, Is.EqualTo(none));
+        byte[] block = [1, (byte) type, .. BitConverter.GetBytes(id)];
+        Assert.That(zero.AsSpan().IndexOf(block), Is.GreaterThanOrEqualTo(0));
+    }
+
     // CItemBinding (itemsocketsystemutil.cpp:2592): i64 character id, ustr name.
     [Test]
     public void Binding_IsIdAndName() {
