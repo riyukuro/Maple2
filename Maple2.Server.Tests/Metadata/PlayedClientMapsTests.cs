@@ -105,6 +105,31 @@ public class PlayedClientMapsTests {
         Assert.That(flags[900004], Is.False, "the one that is off is skipped");
     }
 
+    // The ride flag reads like the EP flag: the available environment's <ui useRidee>, 1 when absent (fielddata.cpp:549).
+    // The data pack's map xml has 0 for 02000064, whose client row has no attribute.
+    [Test]
+    public void UseRidee_IsTheAvailableEnvironmentsUiFlag() {
+        XmlDocument table = Table("""
+            <fieldData id="2000064"><environment><ui /></environment></fieldData>
+            <fieldData id="2000065"><environment><ui useRidee="0" useEPSkill="1" /></environment></fieldData>
+            <fieldData id="2000066"><environment><ui useRidee="1" useEPSkill="0" /></environment></fieldData>
+            <fieldData id="900003"><environment feature="Off"><ui useRidee="0" /></environment></fieldData>
+            <fieldData id="900004"><environment><ui useRidee="0" /></environment><environment feature="Off"><ui useRidee="1" /></environment></fieldData>
+            <fieldData id="900005"><environment><ui useRidee="x" /></environment></fieldData>
+            """);
+        Dictionary<int, bool> flags = PlayedClientMaps.UseRidee(table, environment => environment.GetAttribute("feature") != "Off", Select);
+        Dictionary<int, bool> ep = PlayedClientMaps.UseEpSkill(table, environment => environment.GetAttribute("feature") != "Off", Select);
+
+        Assert.That(flags[2000064], Is.True, "no attribute");
+        Assert.That(flags[2000065], Is.False);
+        Assert.That(flags[2000066], Is.True);
+        Assert.That(flags.ContainsKey(900003), Is.False, "no available environment");
+        Assert.That(flags[900004], Is.False, "the one that is off is skipped");
+        Assert.That(flags[900005], Is.True, "no number keeps the default");
+        Assert.That(ep[2000065], Is.True, "the two flags are read apart");
+        Assert.That(ep[2000066], Is.False);
+    }
+
     [Test]
     public void Missing_TableWithoutRows_IsEmpty() {
         Assert.That(PlayedClientMaps.Missing(Table("")), Is.Empty);

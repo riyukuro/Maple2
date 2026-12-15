@@ -66,7 +66,20 @@ public static class PlayedClientMaps {
     // (CFieldDataCli::vfunc_1, fielddatacli.cpp:228; 1 when the attribute is absent, fielddata.h:118) and tests it in
     // its cast check (skillslot.cpp:3111-3115). Of several available environments the one select keeps, as for
     // SkillUseDisable. A row with no available environment is left out.
-    public static Dictionary<int, bool> UseEpSkill(XmlDocument fieldTable, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) {
+    public static Dictionary<int, bool> UseEpSkill(XmlDocument fieldTable, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) =>
+        UiFlags(fieldTable, "useEPSkill", available, select);
+
+    // Whether each row allows a ride (<environment><ui useRidee="0">), read like UseEpSkill: the client's
+    // CFieldDataCli::vfunc_1 (fielddatacli.cpp:229) reads useRidee into m_nUseRidee, 1 when the attribute is absent
+    // (fielddata.cpp:549), and the ride use check tests it for the current field. The data pack's map xml has 0 where
+    // the client's row has no attribute (00000001 to 00000015, 00000017, 00000018, 00000020 to 00000027, 00001001, 00009051 to 00009054, 00009071 to 00009073, 02000064), so the
+    // pack's flag refused rides the client offers.
+    public static Dictionary<int, bool> UseRidee(XmlDocument fieldTable, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) =>
+        UiFlags(fieldTable, "useRidee", available, select);
+
+    // The 0/1 attribute <paramref name="attribute"/> of each row's selected environment <ui> (QueryIntAttribute: a
+    // missing or non-numeric value keeps the default 1).
+    private static Dictionary<int, bool> UiFlags(XmlDocument fieldTable, string attribute, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) {
         var flags = new Dictionary<int, bool>();
         XmlNodeList? rows = fieldTable.SelectNodes("ms2/fieldData");
         if (rows == null) {
@@ -80,7 +93,7 @@ public static class PlayedClientMaps {
             if (environment == null) {
                 continue;
             }
-            string flag = environment.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "ui")?.GetAttribute("useEPSkill") ?? "";
+            string flag = environment.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "ui")?.GetAttribute(attribute) ?? "";
             flags[id] = !int.TryParse(flag, out int value) || value != 0;
         }
         return flags;

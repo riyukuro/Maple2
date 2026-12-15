@@ -25,7 +25,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
     private readonly Dictionary<int, System.Xml.XmlElement> playedEnvironments = [];
     private static readonly System.Xml.Serialization.XmlSerializer MapDataSerializer =
         new(typeof(MapData), new System.Xml.Serialization.XmlRootAttribute("environment") { Namespace = "" });
-    private int marked, packLists, lists, changedLists, survivalMaps, noEp, packNoEp;
+    private int marked, packLists, lists, changedLists, survivalMaps, noEp, packNoEp, noRide, packNoRide;
 
     // Maps the played client cannot load (MS2_PLAYED_CLIENT_XML); empty when the option is not set.
     private readonly HashSet<int> notInPlayedClient = [];
@@ -35,6 +35,8 @@ public class MapMapper : TypeMapper<MapMetadata> {
     private readonly Dictionary<int, int[]> playedDisableSkills = [];
     // The played client's useEPSkill of each row (PlayedClientMaps.UseEpSkill); empty without one.
     private readonly Dictionary<int, bool> playedUseEp = [];
+    // The played client's useRidee of each row (PlayedClientMaps.UseRidee); empty without one.
+    private readonly Dictionary<int, bool> playedUseRidee = [];
 
     // Of two available environments of a field row, the one the client keeps (CFeatureManager::SelectFeatureElement).
     private static System.Xml.XmlElement SelectEnvironment(System.Xml.XmlElement a, System.Xml.XmlElement b) =>
@@ -52,6 +54,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
             playedClientRows = PlayedClientMaps.Rows(fieldTable);
             playedDisableSkills = PlayedClientMaps.SkillUseDisable(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedUseEp = PlayedClientMaps.UseEpSkill(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
+            playedUseRidee = PlayedClientMaps.UseRidee(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedEnvironments = PlayedClientMaps.Environments(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedParser = new MapParser(playedReader, language);
         }
@@ -119,6 +122,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
         }
         Console.WriteLine($"maps with a survival element: {survivalMaps}");
         Console.WriteLine($"maps whose EP skills are not cast (useEPSkill 0): {noEp} (data pack: {packNoEp})");
+        Console.WriteLine($"maps without rides (useRidee 0): {noRide} (data pack: {packNoRide})");
         if (playedClientRows.Count > 0) {
             Console.WriteLine($"maps: {marked} marked as not in the played client (entry refused)");
             Console.WriteLine($"maps: {playedOnly} only in the played client's field table, read from it");
@@ -165,6 +169,12 @@ public class MapMapper : TypeMapper<MapMetadata> {
         // Without a played client the pack's flag is kept.
         bool useEp = playedUseEp.Count > 0 ? playedUseEp.GetValueOrDefault(id, true) : data.ui.useEPSkill;
         noEp += useEp ? 0 : 1;
+        // The client's useRidee where it has the field (1 where its <ui> has no attribute), like useEPSkill above; the data
+        // pack's is 0 on maps the client lets a ride start on (2000064 and others). A map the client has no row for
+        // (it cannot enter it) and a run without a played client keep the pack's flag.
+        bool useRidee = playedUseRidee.TryGetValue(id, out bool playedRidee) ? playedRidee : data.ui.useRidee;
+        noRide += useRidee ? 0 : 1;
+        packNoRide += data.ui.useRidee ? 0 : 1;
         packNoEp += data.ui.useEPSkill ? 0 : 1;
         var metadata = new MapMetadata(
             Id: id,
@@ -217,7 +227,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
                 Move: data.property.limitMove,
                 FallDamage: data.ui.fallDamage,
                 Dash: useEp,
-                Ride: data.ui.useRidee,
+                Ride: useRidee,
                 Pet: data.ui.usePet,
                 EnterAdminLevel: data.property.enterAdminLevel),
             Drop: new MapMetadataDrop(
