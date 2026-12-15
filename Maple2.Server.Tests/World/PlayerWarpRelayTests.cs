@@ -53,7 +53,7 @@ public class PlayerWarpRelayTests {
             Type channelType = typeof(ChannelClientLookup).GetNestedType("Channel", BindingFlags.NonPublic)!;
             object status = Enum.Parse(typeof(ChannelClientLookup).GetNestedType("ChannelStatus", BindingFlags.NonPublic)!, "Active");
             object entry = Activator.CreateInstance(channelType, Any, null,
-                [status, id, false, new IPEndPoint(IPAddress.Loopback, 0), client, null, (ushort) 0, 0], null)!;
+                [status, id, id == 0, new IPEndPoint(IPAddress.Loopback, 0), client, null, (ushort) 0, 0], null)!;
             var entries = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!;
             entries[id] = entry;
         }
