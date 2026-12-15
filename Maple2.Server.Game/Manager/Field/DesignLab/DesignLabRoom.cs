@@ -431,6 +431,18 @@ public sealed class DesignLabRoom : IDisposable {
         }
     }
 
+    // Moves the player to the cell when the map's floor or a cube is directly below it (a cube built while the script
+    // runs counts at once); false: the player stays. The cell itself is checked, not the field's navmesh, whose search
+    // reaches a cell past an edge and two cells up.
+    private bool MoveTo(FieldPlayer player, LabCell cell) {
+        var below = cell with { Z = cell.Z - 1 };
+        if (!DesignLabCells.MapFloor(below) && Cubes.HandleAt(below.X, below.Y, below.Z) == null) {
+            return false;
+        }
+        player.PlaceAt(DesignLabCells.World(cell), player.Rotation);
+        return true;
+    }
+
     // A use of one of the script's portals: "exit" leaves the lab, a cell target moves the player there. false: not
     // a script portal.
     public bool UsePortal(GameSession session, FieldPortal fieldPortal) {
@@ -440,7 +452,7 @@ public sealed class DesignLabRoom : IDisposable {
         }
         if (portal.Target is { } target) {
             // A target cell with no floor under it (nothing built there): the player stays and is told.
-            if (!session.Player.MoveToPosition(DesignLabCells.World(target), session.Player.Rotation)) {
+            if (!MoveTo(session.Player, target)) {
                 session.Send(NoticePacket.Message("This portal leads nowhere: there is no floor at its target."));
             }
         } else {
@@ -855,8 +867,8 @@ public sealed class DesignLabRoom : IDisposable {
                 return null;
             }
             Spend(MoveUnits, "move");
-            // false: no floor at the cell (the room's floor and the cubes the navmesh was built from), the player stays.
-            return player.MoveToPosition(DesignLabCells.World(cell), player.Rotation);
+            // false: no floor directly under the cell, the player stays.
+            return MoveTo(player, cell);
         });
 
         // Text

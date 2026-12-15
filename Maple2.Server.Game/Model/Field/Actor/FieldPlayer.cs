@@ -1092,14 +1092,12 @@ public class FieldPlayer : Actor<Player> {
         TrophyMoves.ServerMoved(now);
     }
 
-    // false: the position is not on the field's navmesh and the player stays where it was.
-    public bool MoveToPosition(Vector3 position, Vector3 rotation) {
+    public void MoveToPosition(Vector3 position, Vector3 rotation) {
         if (!Field.ValidPosition(position)) {
-            return false;
+            return;
         }
 
         PlaceAt(position, rotation);
-        return true;
     }
 
     public void MoveToPortal(FieldPortal portal) {

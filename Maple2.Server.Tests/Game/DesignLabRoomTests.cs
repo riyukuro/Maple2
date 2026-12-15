@@ -387,7 +387,7 @@ public partial class DesignLabRoomTests : NpcCastFixture {
     [Test]
     public void Portal_ExitAndMoveTargets() {
         Lab();
-        Play("e = portal(-9, -9, 1, 'exit') m = portal(-8, -8, 1, {-5, -4, 1})");
+        Play("e = portal(-9, -9, 1, 'exit') m = portal(-8, -8, 1, {-4, -4, 1})");
         Assert.That(SentOf(SendOp.FieldPortal), Is.EqualTo(2));
         FieldPortal[] made = Field.GetPortals().Where(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase).OrderBy(portal => portal.Value.Id).ToArray();
         Assert.That(made, Has.Length.EqualTo(2));
@@ -398,7 +398,7 @@ public partial class DesignLabRoomTests : NpcCastFixture {
 
         // The move portal takes the player to its cell.
         Assert.That(room.UsePortal(test.Session, made[1]), Is.True);
-        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-5, -4, 1)));
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-4, -4, 1)));
         Assert.That(Error("portal(-9, -9, 1, 'home')"), Does.Contain("target"));
         Assert.That(Error("portal(-9, -9, 1, {-9, -9, 99})"), Does.Contain("outside the room"));
         Assert.That(Error("portal(-9, -9, 1, 'exit', -1)"), Does.Contain("seconds"));
@@ -478,30 +478,47 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         Play("");
         True("#players() == 2 and type(owner()) == 'number'");
         True("players()[1] == owner() or players()[2] == owner()");
-        True("move(owner(), -6, -12, 1) == true");
-        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-6, -12, 1)));
+        True("move(owner(), -3, -2, 1) == true");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-3, -2, 1)));
         True("move(99999, -9, -9, 1) == nil and move(nil, -9, -9, 1) == nil");
         Assert.That(Error("move(owner(), -9, -9, 50)"), Does.Contain("outside the room"));
-        Assert.That(DesignLabCells.Of(other.Session.Player.Position), Is.Not.EqualTo(new LabCell(-6, -12, 1)));
+        Assert.That(DesignLabCells.Of(other.Session.Player.Position), Is.Not.EqualTo(new LabCell(-3, -2, 1)));
     }
 
-    // A target cell with no floor (off the navmesh): move() says false and the player stays where it was.
+    // A target cell with no floor directly below it: move() says false and the player stays where it was. One cell past
+    // the map's floor and two cells above it are refused (the navmesh search would reach both).
     [Test]
     public void Move_OffTheFloor_ReturnsFalseAndStays() {
         Lab();
         Play("");
-        True("move(owner(), -6, -12, 1) == true");
-        True("move(owner(), -20, -12, 1) == false");
-        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-6, -12, 1)));
-        True("move(owner(), -5, -11, 1) == true");
-        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-5, -11, 1)));
+        True("move(owner(), -3, -2, 1) == true");
+        foreach (string target in new[] { "-20, -12, 1", "-5, 0, 1", "-4, -5, 1", "-5, -4, 1", "0, 0, 3", "-3, -2, 2", "-3, -2, 0" }) {
+            True($"move(owner(), {target}) == false");
+            Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-3, -2, 1)), target);
+        }
+        True("move(owner(), -4, -4, 1) == true");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-4, -4, 1)));
+    }
+
+    // A cube built while the script runs (the console, a timer) is a floor at once; one removed is not.
+    [Test]
+    public void Move_OntoACubeBuiltMidRun_ReturnsTrue() {
+        Lab();
+        Play("");
+        True("move(owner(), -8, -8, 1) == false");
+        Assert.That(room.Execute("cube(50100032, -8, -8, 0)").Status, Is.EqualTo(LabStatus.Ok));
+        True("move(owner(), -8, -8, 1) == true");
+        Assert.That(DesignLabCells.Of(test.Session.Player.Position), Is.EqualTo(new LabCell(-8, -8, 1)));
+        True("move(owner(), -8, -7, 1) == false");
+        Assert.That(room.Execute("uncube_at(-8, -8, 0)").Status, Is.EqualTo(LabStatus.Ok));
+        True("move(owner(), -8, -8, 1) == false");
     }
 
     // A same-room portal onto a cell with no floor keeps the player in place and tells it why.
     [Test]
     public void Portal_OffTheFloorTarget_StaysAndSaysWhy() {
         Lab();
-        Play("p = portal(-8, -8, 1, {-20, -4, 1})");
+        Play("p = portal(-8, -8, 1, {-5, 0, 1})");
         FieldPortal made = Field.GetPortals().Single(portal => portal.Value.Id >= DesignLabRoom.PortalIdBase);
         LabCell before = DesignLabCells.Of(test.Session.Player.Position);
         test.TakeSent();
