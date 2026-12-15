@@ -426,6 +426,8 @@ public sealed class TestGameSession {
         typeof(GameSession).GetField(nameof(GameSession.WhisperedBy), Any)!.SetValue(session, new ConcurrentDictionary<string, long>());
         // A party or guild left closes its recall (GameSession.CloseRecall).
         typeof(GameSession).GetField(nameof(GameSession.Recalls), Any)!.SetValue(session, new PendingRecall?[3]);
+        // The home invites this player sent and that wait for an answer (HomeHandler).
+        typeof(GameSession).GetField($"<{nameof(GameSession.HomeInvites)}>k__BackingField", Any)!.SetValue(session, new Maple2.Server.Game.Util.HomeInviteTracker());
         Set(session, nameof(GameSession.CharacterId), CharacterId);
         Set(session, nameof(GameSession.GameStorage), Storage);
         Set(session, nameof(GameSession.ItemMetadata), itemMetadata);
@@ -869,6 +871,13 @@ public sealed class TestGameSession {
                 return PlayerWarpRelay(request);
             }
             return PlayerWarpAnswer ?? new PlayerWarpResponse { Error = -1 };
+        }
+
+        // The online character of an account (AccountInfo); none set answers as for an account nobody plays.
+        public Func<PlayerInfoRequest, PlayerInfoResponse>? AccountInfoWorld;
+
+        public override PlayerInfoResponse AccountInfo(PlayerInfoRequest request, CallOptions options) {
+            return AccountInfoWorld != null ? AccountInfoWorld(request) : new PlayerInfoResponse();
         }
 
         // Thrown by MigrateOut after the move is recorded, as the World server refuses a move (a channel that is gone).

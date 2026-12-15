@@ -42,10 +42,6 @@ public class HomeHandlerTests {
         otherTest.Start();
         playerTest.EnterMap(TestGameSession.Map(2000023));
         handler = new HomeHandler { MapMetadataStorage = playerTest.MapMetadata, World = playerTest.World };
-        // The session is made without its constructor, so its invite list is made here.
-        foreach (GameSession session in new[] { player, other }) {
-            typeof(GameSession).GetField("<HomeInvites>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, new Maple2.Server.Game.Util.HomeInviteTracker());
-        }
         playerTest.TakeSent();
     }
 
@@ -222,6 +218,54 @@ public class HomeHandlerTests {
         Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, other.PlayerName)) }));
         // The answer the client sent after the move, had it arrived, is not told again.
         Accept(other, player.PlayerName, 1);
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+    }
+
+    // An owner may invite from outside the home (a set-up home is enough). The guest enters the home without them:
+    // the World server names the owner's online character, and the accept goes to its server.
+    [Test]
+    public void Arrival_InTheHomeOfAnInviterElsewhere_TellsTheInviterThroughTheWorldOnce() {
+        player.Housing.InitNewHome("home", null);
+        ChannelService otherServer = OtherServer(otherTest, other);
+        playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+        Invite(other.PlayerName);
+        playerTest.TakeSent();
+        HomeFieldManager home = HomeWithOwner();
+        home.Players.Clear();
+        other.Field = home;
+        ChannelService inviterServer = OtherServer(playerTest, player);
+        otherTest.World.AccountInfoWorld = request => new PlayerInfoResponse {
+            AccountId = request.AccountId,
+            CharacterId = request.AccountId == player.AccountId ? player.CharacterId : 0,
+            Channel = 1,
+        };
+        otherTest.World.PlayerWarpRelay = request => inviterServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+
+        HomeHandler.AnswerInviteOnArrival(other).Wait();
+        HomeHandler.AnswerInviteOnArrival(other).Wait();
+
+        Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, other.PlayerName)) }));
+        PlayerWarpRequest sent = otherTest.World.PlayerWarps.First();
+        Assert.That(sent.RequesterId, Is.EqualTo(other.CharacterId));
+        Assert.That(sent.HomeInviteResult.InviterId, Is.EqualTo(player.CharacterId));
+        Assert.That(sent.HomeInviteResult.Result, Is.EqualTo((int) HomeInvitePacket.InviteResult.Accepted));
+    }
+
+    // With the owner offline, or a World server that does not answer, the arrival tells nobody and nothing fails.
+    [Test]
+    public void Arrival_InTheHomeOfAnOfflineOwnerOrWithoutAWorld_TellsNobody() {
+        player.Housing.InitNewHome("home", null);
+        HomeFieldManager home = HomeWithOwner();
+        home.Players.Clear();
+        other.Field = home;
+
+        HomeHandler.AnswerInviteOnArrival(other).Wait();
+        Assert.That(otherTest.World.PlayerWarps, Is.Empty);
+
+        otherTest.World.AccountInfoWorld = _ => throw new RpcException(new Status(StatusCode.Unavailable, "no world"));
+        HomeHandler.AnswerInviteOnArrival(other).Wait();
+
+        Assert.That(otherTest.World.PlayerWarps, Is.Empty);
         Assert.That(playerTest.TakeSent(), Is.Empty);
     }
 

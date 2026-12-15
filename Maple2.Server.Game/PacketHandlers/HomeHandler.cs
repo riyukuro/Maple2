@@ -203,20 +203,46 @@ public class HomeHandler : FieldPacketHandler {
     // (FUN_141740280). The home is on another server, so the move takes the player away and the answer that
     // follows reaches no session. When the invited player enters the home, the owner's live invite to them
     // is answered as accepted here; the entry is used up, so an answer that did arrive is not told twice.
-    public static void AnswerInviteOnArrival(GameSession guest) {
+    // An owner who invited from outside the home (a set-up home is enough to invite) is found on this server
+    // or, through the World server, on theirs; that part runs off the field thread and the task ends with it.
+    public static Task AnswerInviteOnArrival(GameSession guest) {
         if (guest.Field is not HomeFieldManager home || home.OwnerId == guest.AccountId) {
-            return;
+            return Task.CompletedTask;
         }
 
-        foreach (FieldPlayer player in home.Players.Values) {
-            GameSession owner = player.Session;
-            if (owner.AccountId != home.OwnerId) {
-                continue;
+        string guestName = guest.Player.Value.Character.Name;
+        GameSession? owner = home.Players.Values.Select(player => player.Session).FirstOrDefault(session => session.AccountId == home.OwnerId)
+                             ?? guest.FindSessionByAccountId(home.OwnerId);
+        if (owner != null) {
+            if (owner.HomeInvites?.TryAnswer(guest.CharacterId, Environment.TickCount64) == true) {
+                owner.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, guestName));
             }
-            if (owner.HomeInvites.TryAnswer(guest.CharacterId, Environment.TickCount64)) {
-                owner.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, guest.Player.Value.Character.Name));
+            return Task.CompletedTask;
+        }
+
+        WorldClient world = guest.World;
+        long ownerAccountId = home.OwnerId;
+        long guestId = guest.CharacterId;
+        return Task.Run(() => AnswerInviteByWorld(world, ownerAccountId, guestId, guestName));
+    }
+
+    // The owner's online character, if any, gets the accept on its server, which checks its live invite.
+    private static void AnswerInviteByWorld(WorldClient world, long ownerAccountId, long guestId, string guestName) {
+        try {
+            PlayerInfoResponse owner = world.AccountInfo(new PlayerInfoRequest { AccountId = ownerAccountId });
+            if (owner.CharacterId <= 0) { // the account is offline
+                return;
             }
-            return;
+            world.PlayerWarp(new PlayerWarpRequest {
+                RequesterId = guestId,
+                HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult {
+                    InviterId = owner.CharacterId,
+                    InviteeName = guestName,
+                    Result = (int) HomeInvitePacket.InviteResult.Accepted,
+                },
+            });
+        } catch (RpcException) {
+            // The World server or the owner is gone; nobody to tell.
         }
     }
 }

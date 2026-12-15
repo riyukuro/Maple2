@@ -1210,7 +1210,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // Before the stats packets below: the summon rebuilds the owner's stats with the pet's.
         ResummonPet();
         Housing.EnterBuildField();
-        HomeHandler.AnswerInviteOnArrival(this);
+        _ = HomeHandler.AnswerInviteOnArrival(this);
         // Survival match items do not outlive the match (SurvivalItemRules, Chosen here).
         Item.Inventory.ClearSurvivalItems(Field.Metadata.Property.Survival, Field.MapId, Field.Survival?.InRunningGame(CharacterId) == true);
 
