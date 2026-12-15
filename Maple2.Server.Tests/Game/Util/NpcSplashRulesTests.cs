@@ -90,4 +90,21 @@ public class NpcSplashRulesTests {
         Vector3[] aims = NpcSplashRules.Aims(pool, position => position, default, Path(2500, 1200)).ToArray();
         Assert.That(aims, Is.EqualTo(new Vector3[] { new(900, 0, 0), new(0, 2400, 0), new(2600, 0, -450) }));
     }
+
+    // A cube path entry with a fireFixed point (KR 50000580, the cube path of 50100103's splash: four entries fixed at
+    // (1050, -1650, 2400) to (600, -1650, 2400), no fire offset) starts there, not at the region's point, as the
+    // client's magic starts at the fixed point when it has one (magicdata.cpp:1411-1412): the region covers the four
+    // fixed cells wherever it lands, not four copies of its own cell. An entry without one stays around the point.
+    [Test]
+    public void ACubeEntryWithAFixedPointCoversThatPoint() {
+        MagicPath Fixed(float x) => Path(0, 0, rotate: false) with { Direction = default, FireFixed = new Vector3(x, -1650, 2400) };
+        MagicPath[] cube = [Fixed(1050), Fixed(900), Fixed(750), Fixed(600), Path(0, 0, rotate: false) with { Direction = default, FireOffset = new Vector3(150, 0, 0) }];
+
+        Vector3[] cells = NpcSplashRules.CubeCells(new Vector3(310, 20, 1799), cube, new Vector3(0, 0, 90));
+
+        Assert.That(cells, Is.EqualTo(new[] {
+            new Vector3(1050, -1650, 2400), new Vector3(900, -1650, 2400), new Vector3(750, -1650, 2400), new Vector3(600, -1650, 2400),
+            new Vector3(450, 0, 1650),
+        }));
+    }
 }

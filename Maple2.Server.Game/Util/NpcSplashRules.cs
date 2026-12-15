@@ -79,14 +79,17 @@ public static class NpcSplashRules {
     // entry ignores the adjust. The point's height is first put on the block grid. KMS2 sends Devorak's dark arrow
     // splash (99999956 on cube path 50000349) as the 8 cells of the path around the cell it lands on (KMS2 server,
     // build 2546: 31 regions of 8 cells, the cells exactly the path's offsets, unturned as the path does not rotate).
+    // An entry with a fireFixed point starts there instead of at the point, as the client's magic does
+    // (CMagic::FUN_1414609e0, magicdata.cpp:1411-1412): KR 50000580 (50100103's splash) fixes its four cells on the map.
     public static Vector3[] CubeCells(Vector3 point, IReadOnlyList<MagicPath> cube, Vector3 rotation) {
         Vector3 center = point.AlignHeight();
         var cells = new Vector3[cube.Count];
         for (int i = 0; i < cube.Count; i++) {
             MagicPath path = cube[i];
+            Vector3 start = path.FireFixed != Vector3.Zero ? path.FireFixed : center;
             // Rotate(default) is not the identity (it turns by the half turn of the mirrored y axis), so an entry that
             // does not rotate takes its offset as it is, as KMS2 sends it.
-            Vector3 position = center + (path.Rotate ? path.FireOffset.Rotate(rotation) : path.FireOffset);
+            Vector3 position = start + (path.Rotate ? path.FireOffset.Rotate(rotation) : path.FireOffset);
             cells[i] = path.IgnoreAdjust ? position : position.Align();
         }
         return cells;
