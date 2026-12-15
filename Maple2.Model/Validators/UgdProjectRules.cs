@@ -76,9 +76,9 @@ public static class UgdProjectRules {
         int offset = HeaderBytes;
         foreach (UgdCube cube in cubes) {
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), cube.ItemId);
-            bytes[offset + 4] = (byte) cube.X;
-            bytes[offset + 5] = (byte) cube.Y;
-            bytes[offset + 6] = (byte) cube.Z;
+            bytes[offset + 4] = unchecked((byte) cube.X);
+            bytes[offset + 5] = unchecked((byte) cube.Y);
+            bytes[offset + 6] = unchecked((byte) cube.Z);
             bytes[offset + 7] = cube.Turns;
             offset += CubeBytes;
         }
@@ -92,8 +92,8 @@ public static class UgdProjectRules {
         if (count < 0 || count > MaxCubes || bytes.Length != HeaderBytes + count * CubeBytes) return null;
         var cubes = new List<UgdCube>(count);
         for (int offset = HeaderBytes; offset < bytes.Length; offset += CubeBytes) {
-            cubes.Add(new UgdCube(BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]), (sbyte) bytes[offset + 4],
-                (sbyte) bytes[offset + 5], (sbyte) bytes[offset + 6], bytes[offset + 7]));
+            cubes.Add(new UgdCube(BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]), unchecked((sbyte) bytes[offset + 4]),
+                unchecked((sbyte) bytes[offset + 5]), unchecked((sbyte) bytes[offset + 6]), bytes[offset + 7]));
         }
         return cubes;
     }
