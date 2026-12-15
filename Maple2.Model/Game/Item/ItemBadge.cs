@@ -48,10 +48,17 @@ public sealed class ItemBadge : IByteSerializable, IByteDeserializable {
         };
     }
 
-    public void WriteTo(IByteWriter writer) {
+    public void WriteTo(IByteWriter writer) => WriteTo(writer, Id);
+
+    // gemId: the gem data id the client creates the badge's gem with (CItemGem::vfunc_4, commonfiles/itemgem.cpp:1004-1014:
+    // a bool, the type as a byte, then CreateGem(type, id) with the id as an int), the one its own item data names in
+    // <property param1> (CItemData::GetParam1, itemdata.cpp:517; ItemPreview::CreatePreviewItem, client/ms2/itempreview.cpp:249).
+    // A fishing rod badge's gem looks its rod up by it (CGemFishing::GetDataId, itemgem.cpp:784). Item.WriteTo passes
+    // ItemMetadataProperty.GemId, or the item id without one.
+    public void WriteTo(IByteWriter writer, int gemId) {
         writer.WriteByte(1);
         writer.WriteByte((byte) Type);
-        writer.WriteInt(Id); // CItemGem::vfunc_4 reads the gem id as an int (itemgem.cpp:1010)
+        writer.WriteInt(gemId);
 
         switch (Type) {
             case BadgeType.Transparency: // Flags for each slot

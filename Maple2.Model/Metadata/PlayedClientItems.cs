@@ -114,8 +114,30 @@ public static class PlayedClientItems {
     // rarity of every copy of the item it is sent, whatever rarity the packet names (CItem::FUN_140523c40,
     // commonfiles/item.cpp: GetRank() == 0 ? packet rarity : GetRank()), so the server holds its copies at it
     // (Item.ClientRarity).
-    public static Dictionary<int, int> Ranks(IEnumerable<XmlDocument> itemFiles, Func<XmlElement, bool> available) {
-        var ranks = new Dictionary<int, int>();
+    public static Dictionary<int, int> Ranks(IEnumerable<XmlDocument> itemFiles, Func<XmlElement, bool> available) =>
+        Agreed(itemFiles, available, property => {
+            int.TryParse(property?.GetAttribute("rank"), out int rank);
+            return rank;
+        });
+
+    // The <property param1> of each badge (type 7) from its available environments, for items whose available
+    // environments agree on a nonzero value: the gem data id the client creates the badge's gem with
+    // (ItemMetadataProperty.GemId). A fishing rod badge's is its rod (70700001: 32000028), a tombstone or chat
+    // bubble's often an older item's id. param1 names other things on other types (PlayedItemData), so only
+    // type 7 is read.
+    public static Dictionary<int, int> GemIds(IEnumerable<XmlDocument> itemFiles, Func<XmlElement, bool> available) =>
+        Agreed(itemFiles, available, property => {
+            if (property?.GetAttribute("type") != "7") {
+                return 0;
+            }
+            int.TryParse(property.GetAttribute("param1"), out int gemId);
+            return gemId;
+        });
+
+    // A <property> value of each item from its available environments (0 when absent), for items whose available
+    // environments agree on a nonzero value.
+    private static Dictionary<int, int> Agreed(IEnumerable<XmlDocument> itemFiles, Func<XmlElement, bool> available, Func<XmlElement?, int> read) {
+        var values = new Dictionary<int, int>();
         var mixed = new HashSet<int>();
         foreach (XmlDocument file in itemFiles) {
             XmlNodeList? items = file.SelectNodes("ms2/item");
@@ -130,21 +152,21 @@ public static class PlayedClientItems {
                     if (child is not XmlElement { Name: "environment" } environment || !available(environment)) {
                         continue;
                     }
-                    int.TryParse(environment["property"]?.GetAttribute("rank"), out int rank);
-                    if (ranks.TryGetValue(id, out int other) && other != rank) {
+                    int value = read(environment["property"]);
+                    if (values.TryGetValue(id, out int other) && other != value) {
                         mixed.Add(id);
                     }
-                    ranks[id] = rank;
+                    values[id] = value;
                 }
             }
         }
         foreach (int id in mixed) {
-            ranks.Remove(id);
+            values.Remove(id);
         }
-        foreach (int id in ranks.Where(entry => entry.Value == 0).Select(entry => entry.Key).ToList()) {
-            ranks.Remove(id);
+        foreach (int id in values.Where(entry => entry.Value == 0).Select(entry => entry.Key).ToList()) {
+            values.Remove(id);
         }
-        return ranks;
+        return values;
     }
 
     // The client puts an item in the bag tab of its own item data's type alone (CItemData FUN_14053e530,

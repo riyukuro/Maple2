@@ -49,6 +49,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         Dictionary<int, string>? playedTags = null;
         Dictionary<int, (int Type, int SubType)>? playedTypes = null;
         Dictionary<int, int>? playedRanks = null;
+        Dictionary<int, int>? playedGemIds = null;
         Dictionary<int, ClientItemBoxes.Box>? playedBoxes = null;
         Dictionary<int, int[]>? playedRepackScrolls = null;
         Func<XmlElement, bool> available = node =>
@@ -66,6 +67,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 playedTypes = PlayedClientItems.Types(itemFiles, available);
                 // The ranks the client takes as the rarity of every copy (ItemMetadataProperty.ClientRank).
                 playedRanks = PlayedClientItems.Ranks(itemFiles, available);
+                // The gem data ids the client creates its badges' gems with (ItemMetadataProperty.GemId).
+                playedGemIds = PlayedClientItems.GemIds(itemFiles, available);
                 // The boxes the played client's item boxes open (ClientItemBoxes).
                 playedBoxes = ClientItemBoxes.Read(itemFiles, available);
                 // The repack scroll ids the client checks (ItemRepacking).
@@ -84,6 +87,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             clientBoxEnvironments = PlayedEnvironments(playedBoxes.ContainsKey, available).ToDictionary(entry => entry.Id, entry => entry.Environment);
         }
         int notInPlayed = 0, inPlayed = 0, lockTagsChanged = 0, typesChanged = 0, clientRanks = 0, clientRanksDiffer = 0, playedUnknown = 0;
+        int gemIds = 0, gemIdsDiffer = 0;
 
         Dictionary<int, int> itemExtractionTryCount = tableParser.ParseItemExtraction()
             .ToDictionary(entry => entry.Id, entry => entry.Extraction.TryCount);
@@ -108,10 +112,10 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             ItemMetadata itemMetadata = Build(id, name, data, false, packTermTags.GetValueOrDefault(id, string.Empty));
             if (clientBoxItems.Contains(id) && clientBoxEnvironments?.GetValueOrDefault(id) is { } clientEnvironment) {
                 // Built as a played-only item would be, for its fields alone; its counts are not the ingest's.
-                var counts = (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer);
+                var counts = (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer);
                 ItemMetadata client = Build(id, playedNames!.GetValueOrDefault(id, string.Empty), PlayedItemData.Read(clientEnvironment, null), true,
                     ItemTermTags.Read(clientEnvironment));
-                (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer) = counts;
+                (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer) = counts;
                 ItemMetadata taken = ClientItemBoxes.ClientFields(itemMetadata, client);
                 if (taken != itemMetadata) clientFields++;
                 itemMetadata = taken;
@@ -167,6 +171,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             Console.WriteLine($"items: {repackScrollsTaken} repack scroll lists taken from the played client's item data (another list than the pack's)");
             Console.WriteLine($"items: {clientFields} of those item boxes take the played client's name, stack, category, sell prices, life or limits");
             Console.WriteLine($"items: {clientRanks} client ranks from the played client's item data ({clientRanksDiffer} differ from the server pack's rank)");
+            Console.WriteLine($"items: {gemIds} badge gem data ids from the played client's item data ({gemIdsDiffer} are not the item id)");
             Console.WriteLine($"items: {playedOnly} only in the played client's item data, read from it (by id / 1000000: "
                 + string.Join(", ", playedByRange.Select(entry => $"{entry.Key}: {entry.Value}")) + ")");
             Console.WriteLine($"items: {playedNoEnvironment} only in the played client's item data skipped (no environment the client keeps)");
@@ -460,6 +465,16 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 itemMetadata = itemMetadata with { Property = itemMetadata.Property with { ClientRank = clientRank } };
                 clientRanks++;
                 if (itemMetadata.Property.Rank != clientRank) clientRanksDiffer++;
+            }
+
+            // A badge's gem data id: the played client's when it is given (an item it names none for sends its id),
+            // else the data pack's <gem property>.
+            int gemId = playedGemIds != null ? playedGemIds.GetValueOrDefault(id)
+                : int.TryParse(data.gem.property, out int packGemId) ? packGemId : 0;
+            if (gemId > 0) {
+                itemMetadata = itemMetadata with { Property = itemMetadata.Property with { GemId = gemId } };
+                gemIds++;
+                if (gemId != id) gemIdsDiffer++;
             }
             return itemMetadata;
         }

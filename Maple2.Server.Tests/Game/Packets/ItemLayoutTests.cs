@@ -1,8 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
@@ -289,6 +291,37 @@ public class ItemLayoutTests {
         Assert.That(reader.ReadByte(), Is.EqualTo((byte) BadgeType.ChatBubble));
         Assert.That(reader.ReadInt(), Is.EqualTo(70200001));
         End(reader);
+    }
+
+    // An item writes its badge's gem data id (ItemMetadataProperty.GemId) in the gem block, the id the client
+    // creates the gem with (CItemGem::vfunc_4, itemgem.cpp:1004-1014): a fishing rod badge sends its rod's id
+    // (CGemFishing::GetDataId, itemgem.cpp:784). Without one it sends the item id, and nothing else of the item changes.
+    [TestCase(70700001, 32000028, BadgeType.Fishing)]
+    [TestCase(70100001, 70100001, BadgeType.Transparency)]
+    [TestCase(70500001, 70500001, BadgeType.Tombstone)]
+    public void Item_Badge_SendsTheGemDataId(int id, int gemId, BadgeType type) {
+        byte[] Write(int? gem) {
+            ItemMetadata metadata = TestGameSession.Metadata(id, type: 7);
+            metadata = metadata with { Property = metadata.Property with { GemId = gem } };
+            var item = new Item(metadata) {
+                Amount = 1, CreationTime = 1700000003, ExpiryTime = 0,
+                Badge = new ItemBadge(id) { PetSkinId = 0 },
+            };
+            var writer = new ByteWriter();
+            writer.WriteClass<Item>(item);
+            return writer.ToArray();
+        }
+        byte[] sent = Write(gemId), fallback = Write(null);
+        Assert.That(sent, Has.Length.EqualTo(fallback.Length));
+        // The gem block of the fallback: has (1), the type, the item id.
+        byte[] block = [1, (byte) type, .. BitConverter.GetBytes(id)];
+        int at = fallback.AsSpan().IndexOf(block);
+        Assert.That(at, Is.GreaterThanOrEqualTo(0), "no gem block in the item");
+        Assert.Multiple(() => {
+            Assert.That(BitConverter.ToInt32(sent, at + 2), Is.EqualTo(gemId));
+            Assert.That(sent[..(at + 2)], Is.EqualTo(fallback[..(at + 2)]));
+            Assert.That(sent[(at + 6)..], Is.EqualTo(fallback[(at + 6)..]));
+        });
     }
 
     // CItemBinding (itemsocketsystemutil.cpp:2592): i64 character id, ustr name.

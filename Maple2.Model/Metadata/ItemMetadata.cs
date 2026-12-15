@@ -88,6 +88,14 @@ public record ItemMetadataProperty(
     // (FUN_140616170, itemremakescrolldata.cpp:292, error 7) and no attribute change (CItem::FUN_1405264c0 and
     // FUN_140526670, item.cpp:1862 and :1903) takes the item. False in a row ingested before this field existed.
     public bool RemakeDisable { get; init; }
+    // The gem data id of a badge: the id the client's gem of the badge's type looks its row up by, which the item
+    // packet's gem block carries (CItemGem::vfunc_4, commonfiles/itemgem.cpp:1004-1014, CreateGem(type, id)). The
+    // client takes it from its own item data's <property param1> (CItemData::GetParam1, itemdata.cpp:348 and :517;
+    // ItemPreview::CreatePreviewItem, client/ms2/itempreview.cpp:249): with a played client its value
+    // (PlayedClientItems.GemIds), else the data pack's <gem property>. A fishing rod badge names its rod there
+    // (CGemFishing::GetDataId, itemgem.cpp:784), not the item id. Null without one or in a row ingested before this
+    // field existed: the badge sends its item id then (Item.WriteTo).
+    public int? GemId { get; init; }
 }
 
 public record ItemMetadataCustomize(

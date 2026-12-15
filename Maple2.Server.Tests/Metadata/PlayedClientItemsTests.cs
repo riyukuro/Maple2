@@ -93,6 +93,25 @@ public class PlayedClientItemsTests {
         }));
     }
 
+    // A badge's (type 7) nonzero param1 of the available environments, as Ranks; param1 of another type is not a gem id.
+    [Test]
+    public void GemIds_FromTheAvailableBadgeEnvironments() {
+        XmlDocument file = File("""
+            <item id="70700001"><environment><property type="7" subtype="8" param1="32000028" /></environment></item>
+            <item id="70500027"><environment locale="KR"><property type="7" param1="70500001" /></environment><environment locale="NA"><property type="7" param1="70500002" /></environment></item>
+            <item id="70200033"><environment><property type="7" param1="70200032" /></environment><environment feature="Off"><property type="7" param1="70200001" /></environment></item>
+            <item id="70200034"><environment><property type="7" param1="70200034" /></environment><environment locale="NA"><property type="7" param1="70200030" /></environment></item>
+            <item id="70300001"><environment><property type="7" param1="0" /></environment></item>
+            <item id="20000001"><environment><property type="1" param1="5" /></environment></item>
+            """);
+
+        Assert.That(PlayedClientItems.GemIds([file], Available), Is.EquivalentTo(new Dictionary<int, int> {
+            [70700001] = 32000028,
+            [70500027] = 70500002,
+            [70200033] = 70200032,
+        }));
+    }
+
     private static ItemMetadataProperty Property(int type, int subType, bool fragment = false) =>
         Maple2.Server.Tests.Game.TestGameSession.Metadata(1, type: type).Property with { SubType = subType, IsFragment = fragment };
 
