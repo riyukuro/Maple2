@@ -7,6 +7,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
@@ -196,5 +197,26 @@ public class HomeHandler : FieldPacketHandler {
             return homeOwnerId == accountId ? StringCode.s_home_returnable_forbidden_to_sameplace : null;
         }
         return homeReturnable ? null : StringCode.s_home_returnable_forbidden;
+    }
+
+    // The invited client answers yes by asking to visit the home first and sending the answer after
+    // (FUN_141740280). The home is on another server, so the move takes the player away and the answer that
+    // follows reaches no session. When the invited player enters the home, the owner's live invite to them
+    // is answered as accepted here; the entry is used up, so an answer that did arrive is not told twice.
+    public static void AnswerInviteOnArrival(GameSession guest) {
+        if (guest.Field is not HomeFieldManager home || home.OwnerId == guest.AccountId) {
+            return;
+        }
+
+        foreach (FieldPlayer player in home.Players.Values) {
+            GameSession owner = player.Session;
+            if (owner.AccountId != home.OwnerId) {
+                continue;
+            }
+            if (owner.HomeInvites.TryAnswer(guest.CharacterId, Environment.TickCount64)) {
+                owner.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, guest.Player.Value.Character.Name));
+            }
+            return;
+        }
     }
 }

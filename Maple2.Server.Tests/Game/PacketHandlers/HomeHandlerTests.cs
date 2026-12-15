@@ -9,6 +9,8 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Service;
 using Maple2.Server.Game.Session;
@@ -189,6 +191,50 @@ public class HomeHandlerTests {
             RequesterId = other.CharacterId,
             HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult { InviterId = player.CharacterId, InviteeName = other.PlayerName, Result = 1 },
         }, null!).GetAwaiter().GetResult();
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+    }
+
+    // The player's home with the player in it, as the server that runs homes has it.
+    private HomeFieldManager HomeWithOwner() {
+        var field = (HomeFieldManager) RuntimeHelpers.GetUninitializedObject(typeof(HomeFieldManager));
+        typeof(HomeFieldManager).GetField("<Home>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, player.Player.Value.Home);
+        var players = new ConcurrentDictionary<int, FieldPlayer> { [player.Player.ObjectId] = player.Player };
+        typeof(FieldManager).GetField("<Players>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, players);
+        return field;
+    }
+
+    // The invited client answers yes by asking to visit the home first and answering after; the move takes it to
+    // the server that runs homes, so its answer reaches no session there. Its arrival in the home is the answer.
+    [Test]
+    public void Arrival_InTheInvitersHome_TellsTheInviterOnce() {
+        player.Housing.InitNewHome("home", null);
+        ChannelService otherServer = OtherServer(otherTest, other);
+        playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
+        Invite(other.PlayerName);
+        playerTest.TakeSent();
+        HomeFieldManager home = HomeWithOwner();
+        player.Field = home;
+        other.Field = home;
+
+        HomeHandler.AnswerInviteOnArrival(other);
+        HomeHandler.AnswerInviteOnArrival(other);
+
+        Assert.That(playerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Accepted, other.PlayerName)) }));
+        // The answer the client sent after the move, had it arrived, is not told again.
+        Accept(other, player.PlayerName, 1);
+        Assert.That(playerTest.TakeSent(), Is.Empty);
+    }
+
+    [Test]
+    public void Arrival_WithoutALiveInviteOrInYourOwnHome_TellsNobody() {
+        player.Housing.InitNewHome("home", null);
+        HomeFieldManager home = HomeWithOwner();
+        player.Field = home;
+        other.Field = home;
+
+        HomeHandler.AnswerInviteOnArrival(other);
+        HomeHandler.AnswerInviteOnArrival(player);
+
         Assert.That(playerTest.TakeSent(), Is.Empty);
     }
 
