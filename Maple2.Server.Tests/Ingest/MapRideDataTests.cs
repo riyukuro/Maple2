@@ -17,19 +17,19 @@ namespace Maple2.Server.Tests.Ingest;
 // ingest takes them; the tests call Assert.Ignore without them.
 [NonParallelizable]
 public class MapRideDataTests {
-    private static string PlayedPath() {
+    // The client's flag of each field it has a row for, from the environment the client keeps (as the ingest selects it).
+    // Ignores the test without a played client pack that has the field table; call it before MapPropertyDataTests.Load().
+    private static Dictionary<int, bool> ClientFlags() {
         string? path = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) {
             Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to the played client's Xml.m2d");
         }
-        return path!;
-    }
-
-    // The client's flag of each field it has a row for, from the environment the client keeps (as the ingest selects it).
-    private static Dictionary<int, bool> ClientFlags() {
-        using var played = new M2dReader(PlayedPath());
-        var entry = played.Files.First(file => file.Name == PlayedClientMaps.FieldTable);
-        XmlDocument table = played.GetXmlDocument(entry);
+        using var played = new M2dReader(path!);
+        Maple2.File.IO.Crypto.Common.PackFileEntry? entry = played.Files.FirstOrDefault(file => file.Name == PlayedClientMaps.FieldTable);
+        if (entry == null) {
+            Assert.Ignore($"MS2_PLAYED_CLIENT_XML has no {PlayedClientMaps.FieldTable}");
+        }
+        XmlDocument table = played.GetXmlDocument(entry!);
         return PlayedClientMaps.UseRidee(table, Maple2.File.Ingest.Helpers.ClientListedRows.Available,
             (a, b) => Maple2.File.Ingest.Utils.PlayedNpcStats.SelectFeatureElement(a, b,
                 feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale));
@@ -40,15 +40,17 @@ public class MapRideDataTests {
     // useRidee, so it flips.
     [Test]
     public void EveryMapWithAClientRow_TakesTheClientsRideFlag() {
-        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
         Dictionary<int, bool> client = ClientFlags();
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
         var wrong = new List<string>();
         var flipped = new List<int>();
         int checkedMaps = 0, noRide = 0;
         foreach ((int id, MapMetadata map) in maps.OrderBy(entry => entry.Key)) {
-            bool pack = rows.TryGetValue(id, out MapData? row) ? row.ui.useRidee : true;
+            // A map only the played client has (no pack row) has no pack flag to compare with.
+            bool inPack = rows.TryGetValue(id, out MapData? row);
+            bool pack = inPack && row!.ui.useRidee;
             if (!client.TryGetValue(id, out bool want)) {
-                if (map.Limit.Ride != pack) {
+                if (inPack && map.Limit.Ride != pack) {
                     wrong.Add($"{id}: no client row, ride {map.Limit.Ride}, the pack's {pack}");
                 }
                 continue;
@@ -58,7 +60,7 @@ public class MapRideDataTests {
             if (map.Limit.Ride != want) {
                 wrong.Add($"{id}: ride {map.Limit.Ride}, the client's {want}");
             }
-            if (map.Limit.Ride != pack) {
+            if (inPack && map.Limit.Ride != pack) {
                 flipped.Add(id);
                 if (pack || !map.Limit.Ride) {
                     wrong.Add($"{id}: the pack's {pack} became {map.Limit.Ride} (only false to true is a client correction)");
@@ -85,8 +87,8 @@ public class MapRideDataTests {
     // limits are those of the pack's row.
     [Test]
     public void ClientRideOff_StaysOffAndOtherLimitsAreThePacks() {
-        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
         Dictionary<int, bool> client = ClientFlags();
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
         int[] off = client.Where(entry => !entry.Value && maps.ContainsKey(entry.Key)).Select(entry => entry.Key).Order().ToArray();
         Assert.That(off, Is.Not.Empty, "the client has maps with useRidee 0");
         var wrong = new List<string>();
