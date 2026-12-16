@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
@@ -23,6 +24,7 @@ namespace Maple2.Server.Tests.Ingest;
 [NonParallelizable]
 public class MapPropertyDataTests {
     private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps)? loaded;
+    private static Dictionary<int, float> playedCameraHAngles = [];
 
     // Also read by FeatureOffInstanceMapDataTests.
     internal static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
@@ -47,6 +49,13 @@ public class MapPropertyDataTests {
         }
         var mapper = new MapMapper(reader, "en", played);
         mapper.Process();
+        Maple2.File.IO.Crypto.Common.PackFileEntry? fieldEntry = played?.Files.FirstOrDefault(file => file.Name == PlayedClientMaps.FieldTable);
+        playedCameraHAngles = played != null && fieldEntry != null
+            ? PlayedClientMaps.CameraHAngle(
+                played.GetXmlDocument(fieldEntry),
+                ClientListedRows.Available,
+                (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale))
+            : [];
         loaded = (rows, mapper.Results.ToDictionary(map => map.Id));
         return loaded.Value;
     }
@@ -120,13 +129,25 @@ public class MapPropertyDataTests {
         Assert.That(maps[52000033].Property.CameraHAngle, Is.EqualTo(0f));
         int nonDefault = maps.Values.Count(map => map.Property.CameraHAngle != PlayedClientMaps.DefaultCameraHAngle);
         Assert.That(nonDefault, Is.GreaterThan(0), "the data pack has maps with non-default camera hangle");
-        TestContext.Out.WriteLine($"camera hangle != 45 maps: {nonDefault} / {maps.Count}");
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"))) {
-            Assert.Multiple(() => {
-                foreach ((int id, MapData data) in rows) {
-                    Assert.That(maps[id].Property.CameraHAngle, Is.EqualTo(data.camera.hangle), $"map {id} camera hangle");
-                }
-            });
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"))) {
+            Assert.That(playedCameraHAngles, Is.Not.Empty, "played client field table loaded");
         }
+        int[] overrides = rows
+            .Where(row => playedCameraHAngles.TryGetValue(row.Key, out float angle) && angle != row.Value.camera.hangle)
+            .Select(row => row.Key)
+            .Order()
+            .ToArray();
+        TestContext.Out.WriteLine($"camera hangle != 45 maps: {nonDefault} / {maps.Count}, played table: {playedCameraHAngles.Count}, overrides: {overrides.Length} ({string.Join(", ", overrides)})");
+        Assert.Multiple(() => {
+            foreach ((int id, MapData data) in rows) {
+                float expected = playedCameraHAngles.TryGetValue(id, out float playedAngle) ? playedAngle : data.camera.hangle;
+                Assert.That(maps[id].Property.CameraHAngle, Is.EqualTo(expected), $"map {id} camera hangle");
+            }
+            foreach ((int id, MapMetadata map) in maps) {
+                if (!rows.ContainsKey(id) && playedCameraHAngles.TryGetValue(id, out float playedAngle)) {
+                    Assert.That(map.Property.CameraHAngle, Is.EqualTo(playedAngle), $"played-only map {id} camera hangle");
+                }
+            }
+        });
     }
 }
