@@ -1937,14 +1937,19 @@ public class AiStateTests : TriggerTestBase {
         });
     }
 
-    // AI teleport points are authored above the floor (e.g. Devorak at z 1900 over the 1800 floor, +100; Pyrros Fard
-    // and Varrekant at +50; Ishura and Infernog at +10). NpcStand treated any height over one grid step above the floor
-    // as a flier and left the boss floating; NpcFloor drops the teleport onto the floor under it, both with map
-    // collision loaded and on the navmesh alone, while keeping the raw height over open air with no floor below.
+    // AI teleport points are authored 1 to 130 units above the floor (e.g. Kandura at +130, Devorak at z 1900 over the
+    // 1800 floor, Pyrros Fard and Varrekant at +50, Ishura and Infernog at +10) or slightly below a floor (Bjorn and
+    // Rogues at -50 within SpawnReachUp = 75). NpcStand treated any height over one grid step above the floor as a
+    // flier and left the boss floating; NpcFloor drops (or lifts within SpawnReachUp) the teleport onto the floor under
+    // it, both with map collision loaded and on the navmesh alone.
+    [TestCase(true, 130f)]
     [TestCase(true, 100f)]
     [TestCase(true, 50f)]
     [TestCase(true, 10f)]
+    [TestCase(true, -50f)]
+    [TestCase(false, 130f)]
     [TestCase(false, 100f)]
+    [TestCase(false, -50f)]
     public void TeleportNode_AboveTheFloor_DropsOntoTheFloor(bool withCollision, float heightAboveFloor) {
         Spawn([new TeleportNode("teleport", [], new Vector3(300, 600, heightAboveFloor), 100, Vector3.Zero, 0, 0, 0, false)]);
         if (withCollision) {
@@ -1982,7 +1987,35 @@ public class AiStateTests : TriggerTestBase {
         });
     }
 
-    // An off-mesh AI jump whose authored target sits well above the collision floor lands one unit under that floor.
+    // Stacked-stage teleports authored at a block's base whose top lies above SpawnReachUp (75) must not drop past the
+    // missing floor onto a lower stage below FloorReachDown (150):
+    // - Nyxie on 02000350_bf: teleport at z 3450 (block top 3600) with a previous Dark Stream stage 900 units below (2550).
+    // - Alvanos phase 1 on 02000390_bf/52100013_qd: teleport at z 900 (unbroken phase 1 floor 1050) with basement 300 below (600).
+    [TestCase(900f, 300f)]   // Alvanos phase 1: 300 over basement (600 -> 900)
+    [TestCase(3450f, 900f)]  // Nyxie 02000350: 900 over previous stage (2550 -> 3450)
+    public void TeleportNode_StackedStageBelowWindow_KeepsItsHeight(float teleportZ, float dropToLowerStage) {
+        int lowerTopCell = (int) System.MathF.Round((teleportZ - dropToLowerStage) / Constant.BlockSize) - 1;
+        var cells = new List<(int, int, int)>();
+        for (int x = -10; x <= 10; x++) {
+            for (int y = -10; y <= 10; y++) {
+                cells.Add((x, y, lowerTopCell));
+            }
+        }
+        Spawn([new TeleportNode("teleport", [], new Vector3(0, 0, teleportZ), 100, Vector3.Zero, 0, 0, 0, false)]);
+        Field.Navigation.Collision = new FieldCollision(cells, [], []);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(0, 0, teleportZ)));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // An off-mesh AI jump whose authored target sits within FloorReachDown (150) above the collision floor lands one
+    // unit under that floor.
     [Test]
     public void JumpNode_OffTheMeshAboveTheFloor_LandsOnTheFloor() {
         Spawn([new JumpNode("jump", [], new Vector3(3000, 0, 100), 100, 1f, NodeJumpType.JumpA, 0, false)]);
@@ -1993,5 +2026,38 @@ public class AiStateTests : TriggerTestBase {
         var jump = ((Vector3 From, Vector3 To, float Scale, long Start, long Duration, long Hold, bool IsStep)?) typeof(MovementState).GetField("jump", Any)!.GetValue(npc.MovementState);
 
         Assert.That(jump?.To, Is.EqualTo(new Vector3(3000, 0, -NpcGround.Depth)));
+    }
+
+    // A skyward off-mesh escape jump (MK 52 Beta Event on 02000099_bf: target z 4380 with a floor 1,005 units below at
+    // 3375) lies well above FloorReachDown (150) and must keep its airborne height instead of being pulled down.
+    [Test]
+    public void JumpNode_OffTheMeshSkywardAboveWindow_KeepsItsHeight() {
+        Spawn([new JumpNode("jump", [], new Vector3(3000, 0, 1005), 100, 1f, NodeJumpType.JumpA, 0, false)]);
+        FloorUnderTheField(); // floor top at 0, 1,005 units below the jump target
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+        var jump = ((Vector3 From, Vector3 To, float Scale, long Start, long Duration, long Hold, bool IsStep)?) typeof(MovementState).GetField("jump", Any)!.GetValue(npc.MovementState);
+
+        Assert.That(jump?.To, Is.EqualTo(new Vector3(3000, 0, 1005)));
+    }
+
+    // Without map collision loaded, NpcFloor's navmesh fallback only accepts a poly directly under the point and within
+    // the same vertical window (-SpawnReachUp .. +FloorReachDown): open air 100 units sideways off a ledge (within
+    // NearestPolyExtents +/-200) and airborne/underground points outside [-75, +150] (within +/-400) keep their height.
+    [TestCase(2100f, 0f, 100f)]   // 100 sideways off the 2000-wide navmesh ledge (over open air)
+    [TestCase(300f, 600f, 300f)]  // 300 directly above the navmesh at z 0 (> FloorReachDown 150)
+    [TestCase(300f, 600f, -150f)] // 150 directly under the navmesh at z 0 (> SpawnReachUp 75)
+    public void TeleportNode_NoCollision_RejectsSidewaysAndHighNavmeshSnap(float x, float y, float z) {
+        Spawn([new TeleportNode("teleport", [], new Vector3(x, y, z), 100, Vector3.Zero, 0, 0, 0, false)]);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(x, y, z)));
+            Assert.That(npc.SendControl, Is.True);
+        });
     }
 }

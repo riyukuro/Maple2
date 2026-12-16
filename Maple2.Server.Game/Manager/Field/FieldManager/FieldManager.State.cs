@@ -295,17 +295,27 @@ public partial class FieldManager {
     }
 
     // Where an npc dropped onto the floor under the position stands (an AI teleport or off-mesh jump landing, whose
-    // authored points sit 1 to 100 units over the floor): one unit under the collision floor under it (SpawnReachUp ..
-    // SpawnReachDown), else the point itself when collision is loaded with no floor below (e.g. over open air), else
-    // the navmesh standing height when no collision is loaded.
+    // authored points sit 1 to 130 units over the floor, up to Kandura's +130): one unit under the collision floor
+    // within SpawnReachUp (75) above and FloorReachDown (150, one block) below, else the point itself when collision is
+    // loaded with no floor in that window (stacked-stage teleports, skyward escape jumps, or open air); with no
+    // collision loaded, the navmesh standing height only when the nearest poly lies directly under the point and within
+    // the same vertical window.
     public Vector3 NpcFloor(Vector3 position) {
         if (Navigation.Collision is { } collision) {
-            return collision.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.SpawnReachDown) is float floor
+            return collision.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.FloorReachDown) is float floor
                 ? position with { Z = floor - NpcGround.Depth }
                 : position;
         }
         if (FindNearestPoly(position, out long polyRef, out RcVec3f point) && polyRef != 0) {
-            return position with { Z = Navigation.NpcPosition(point).Z };
+            Vector3 stand = Navigation.NpcPosition(point);
+            float floor = stand.Z + NpcGround.Depth;
+            float dx = stand.X - position.X;
+            float dy = stand.Y - position.Y;
+            if (dx * dx + dy * dy <= NpcGround.Cell * NpcGround.Cell
+                && position.Z - floor <= NpcGround.FloorReachDown
+                && floor - position.Z <= NpcGround.SpawnReachUp) {
+                return position with { Z = stand.Z };
+            }
         }
         return position;
     }

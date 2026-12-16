@@ -37,6 +37,11 @@ public static class NpcGround {
     public const float SpawnReachUp = 75;
     public const float SpawnReachDown = 1500;
 
+    // How far below an AI teleport or off-mesh jump landing its floor is looked for: one block (150), covering every
+    // authored above-floor point (up to Kandura at +130) without pulling stacked-stage teleports or skyward escape
+    // jumps down to lower floors.
+    public const float FloorReachDown = Constant.BlockSize;
+
     // The height an npc placed at z stands at over the collision floor under it: one under the floor, lifting a point
     // that is inside the solid under that floor; a point more than one grid step over it (a flier) keeps its height.
     public static float FloorStand(float z, float floor) {
