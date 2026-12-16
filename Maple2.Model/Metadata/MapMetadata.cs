@@ -84,7 +84,13 @@ public record MapMetadataProperty(
     int LimitContent = 0,
     // Field property "cubeSkillIntervalTime" in seconds: how often the map's cube skills (Ms2CubeSkill) tick
     // (CubeSkillRules.Interval). 0 when absent, and in a row ingested before this field.
-    float CubeSkillIntervalTime = 0) {
+    float CubeSkillIntervalTime = 0,
+    // Field camera horizontal angle ("hangle" of <camera>, default 45 degrees: CFieldData::CFieldData and
+    // CFieldData::vfunc_1, commonfiles/fielddata.cpp:558, 733; CFieldDataCli::vfunc_1, client/ms2/fielddatacli.cpp:262).
+    // Quest portals rotate to (0, 0, -CameraHAngle) so their flat face and enter box square up with the map's camera.
+    // The JSON store always writes non-zero constructor defaults (WriteNonZeroParameterDefaults), so an explicit 0 is
+    // kept and a row ingested before this field reads as 45.
+    float CameraHAngle = PlayedClientMaps.DefaultCameraHAngle) {
     // The map xml's survival element (82000000-82000003, 82000006, 82000012). Null where the map has none, and in a
     // row ingested before this field existed. The client reads none of it: it is server data (SurvivalItemRules).
     public MapMetadataSurvival? Survival { get; init; }

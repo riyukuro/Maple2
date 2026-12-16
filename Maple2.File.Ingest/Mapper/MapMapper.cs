@@ -37,6 +37,8 @@ public class MapMapper : TypeMapper<MapMetadata> {
     private readonly Dictionary<int, bool> playedUseEp = [];
     // The played client's useRidee of each row (PlayedClientMaps.UseRidee); empty without one.
     private readonly Dictionary<int, bool> playedUseRidee = [];
+    // The played client's camera hangle of each row (PlayedClientMaps.CameraHAngle); empty without one.
+    private readonly Dictionary<int, float> playedCameraHAngles = [];
 
     // Of two available environments of a field row, the one the client keeps (CFeatureManager::SelectFeatureElement).
     private static System.Xml.XmlElement SelectEnvironment(System.Xml.XmlElement a, System.Xml.XmlElement b) =>
@@ -55,6 +57,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
             playedDisableSkills = PlayedClientMaps.SkillUseDisable(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedUseEp = PlayedClientMaps.UseEpSkill(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedUseRidee = PlayedClientMaps.UseRidee(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
+            playedCameraHAngles = PlayedClientMaps.CameraHAngle(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedEnvironments = PlayedClientMaps.Environments(fieldTable, Helpers.ClientListedRows.Available, SelectEnvironment);
             playedParser = new MapParser(playedReader, language);
         }
@@ -176,6 +179,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
         noRide += useRidee ? 0 : 1;
         packNoRide += data.ui.useRidee ? 0 : 1;
         packNoEp += data.ui.useEPSkill ? 0 : 1;
+        float cameraHAngle = playedCameraHAngles.TryGetValue(id, out float playedHAngle) ? playedHAngle : data.camera.hangle;
         var metadata = new MapMetadata(
             Id: id,
             Name: name,
@@ -206,7 +210,8 @@ public class MapMapper : TypeMapper<MapMetadata> {
                 MinimapPing: data.property.minimapPing,
                 NotInPlayedClient: lacking,
                 LimitContent: data.property.limitContent,
-                CubeSkillIntervalTime: data.property.cubeSkillIntervalTime) {
+                CubeSkillIntervalTime: data.property.cubeSkillIntervalTime,
+                CameraHAngle: cameraHAngle) {
                 // The parser gives every map a survival object; only the 6 maps whose xml has the element
                 // carry values, so an all-zero object is a map without one.
                 Survival = !HasSurvival(data.survival) ? null : new MapMetadataSurvival(

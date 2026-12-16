@@ -110,4 +110,23 @@ public class MapPropertyDataTests {
         Assert.That(plain.Where(id => CubeSkillRules.Interval(maps[id].Property.CubeSkillIntervalTime, global) != global), Is.Empty,
             "maps without a cubeSkillIntervalTime tick at the global interval");
     }
+
+    // Every map keeps its camera hangle (default 45, e.g. 2000023 = 45 and 52000033 = 0; CFieldData::m_fCameraHAngle,
+    // commonfiles/fielddata.cpp:558, 733), taken from the played client's field table when MS2_PLAYED_CLIENT_XML is set.
+    [Test]
+    public void EveryMapCameraHAngle_IsIngested() {
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
+        Assert.That(maps[2000023].Property.CameraHAngle, Is.EqualTo(45f));
+        Assert.That(maps[52000033].Property.CameraHAngle, Is.EqualTo(0f));
+        int nonDefault = maps.Values.Count(map => map.Property.CameraHAngle != PlayedClientMaps.DefaultCameraHAngle);
+        Assert.That(nonDefault, Is.GreaterThan(0), "the data pack has maps with non-default camera hangle");
+        TestContext.Out.WriteLine($"camera hangle != 45 maps: {nonDefault} / {maps.Count}");
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"))) {
+            Assert.Multiple(() => {
+                foreach ((int id, MapData data) in rows) {
+                    Assert.That(maps[id].Property.CameraHAngle, Is.EqualTo(data.camera.hangle), $"map {id} camera hangle");
+                }
+            });
+        }
+    }
 }

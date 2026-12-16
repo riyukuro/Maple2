@@ -429,8 +429,14 @@ public partial class FieldManager {
     }
 
     public FieldPortal SpawnPortal(QuestSummonPortal metadata, FieldNpc npc, FieldPlayer owner) {
+        // Retail rotates NPC-summoned quest portals to (0, 0, -CameraHAngle) (default -45 degrees, 0 on maps with
+        // <camera hangle="0"> such as 52000033; CFieldData::m_fCameraHAngle, commonfiles/fielddata.cpp:558, 733).
+        // The client builds the 200x50x350 enter box rotated by Rotation.Z (Unk_PortalBox::FUN_14169b080,
+        // client/ms2/portal.cpp:109-134), so -CameraHAngle squares both the flat portal face and its enter box with
+        // the map's isometric camera rather than turning them with the NPC's facing.
+        var rotation = new Vector3(0, 0, -Metadata.Property.CameraHAngle);
         var portal = new Portal(NextLocalId(), metadata.MapId, metadata.PortalId, PortalType.Quest, PortalActionType.Interact,
-            npc.Position.Offset(Constants.QuestPortalDistanceFromNpc, npc.Rotation), npc.Rotation,
+            npc.Position.Offset(Constants.QuestPortalDistanceFromNpc, npc.Rotation), rotation,
             new Vector3(Constants.QuestPortalDistanceFromNpc, Constants.QuestPortalDimensionY,
             Constants.QuestPortalDimensionZ), Constants.QuestPortalDistanceFromNpc,
             0, true, false, true);

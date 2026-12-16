@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml;
 
 namespace Maple2.Model.Metadata;
@@ -8,6 +9,7 @@ namespace Maple2.Model.Metadata;
 // (RequestFieldEnter) and looks the xblock up in this table; with an empty row it loads nothing and hangs.
 public static class PlayedClientMaps {
     public const string FieldTable = "table/fielddata.xml";
+    public const float DefaultCameraHAngle = 45f;
 
     // The ids of the rows without an xblock name. A row counts as loadable when any of its environments
     // names an xblock. A table with no rows gives an empty set.
@@ -76,6 +78,30 @@ public static class PlayedClientMaps {
     // pack's flag refused rides the client offers.
     public static Dictionary<int, bool> UseRidee(XmlDocument fieldTable, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) =>
         UiFlags(fieldTable, "useRidee", available, select);
+
+    // The camera horizontal angle (<environment><camera hangle="...">) of each row's selected environment, as the
+    // client reads it (CFieldData::CFieldData default 45f, commonfiles/fielddata.cpp:558; CFieldData::vfunc_1, :733;
+    // CFieldDataCli::vfunc_1, client/ms2/fielddatacli.cpp:262). Missing or non-numeric keeps DefaultCameraHAngle (45).
+    // A row with no available environment is left out.
+    public static Dictionary<int, float> CameraHAngle(XmlDocument fieldTable, Func<XmlElement, bool> available, Func<XmlElement, XmlElement, XmlElement> select) {
+        var angles = new Dictionary<int, float>();
+        XmlNodeList? rows = fieldTable.SelectNodes("ms2/fieldData");
+        if (rows == null) {
+            return angles;
+        }
+        foreach (XmlNode node in rows) {
+            if (node is not XmlElement row || !int.TryParse(row.GetAttribute("id"), out int id)) {
+                continue;
+            }
+            XmlElement? environment = Selected(row, available, select);
+            if (environment == null) {
+                continue;
+            }
+            string raw = environment.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "camera")?.GetAttribute("hangle") ?? "";
+            angles[id] = float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float angle) ? angle : DefaultCameraHAngle;
+        }
+        return angles;
+    }
 
     // The 0/1 attribute <paramref name="attribute"/> of each row's selected environment <ui> (QueryIntAttribute: a
     // missing or non-numeric value keeps the default 1).

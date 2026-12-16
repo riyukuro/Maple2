@@ -168,4 +168,51 @@ public class PlayedClientMapsTests {
         string marked = JsonSerializer.Serialize(property with { NotInPlayedClient = true });
         Assert.That(JsonSerializer.Deserialize<MapMetadataProperty>(marked)!.NotInPlayedClient, Is.True);
     }
+
+    // The camera horizontal angle: <camera hangle="..."> of the selected environment, 45 when absent or non-numeric
+    // (CFieldData::CFieldData and vfunc_1, commonfiles/fielddata.cpp:558, 733).
+    [Test]
+    public void CameraHAngle_IsTheAvailableEnvironmentsAngle_Or45WhenAbsent() {
+        XmlDocument table = Table("""
+            <fieldData id="52000033"><environment><camera hangle="0" vangle="45" /></environment></fieldData>
+            <fieldData id="2000023"><environment><xblock name="02000023_TW_Ellinia" /></environment></fieldData>
+            <fieldData id="2000177"><environment><camera distance="1500" hangle="90" vangle="0" /></environment></fieldData>
+            <fieldData id="2000537"><environment><camera hangle="-90" /></environment></fieldData>
+            <fieldData id="900001"><environment><camera vangle="45" /></environment></fieldData>
+            <fieldData id="900002"><environment><camera hangle="x" /></environment></fieldData>
+            <fieldData id="900003"><environment feature="Off"><camera hangle="0" /></environment></fieldData>
+            <fieldData id="900004"><environment feature="Live"><camera hangle="0" /></environment><environment feature="Test"><camera hangle="90" /></environment></fieldData>
+            """);
+        Dictionary<int, float> angles = PlayedClientMaps.CameraHAngle(table, environment => environment.GetAttribute("feature") != "Off", Select);
+
+        Assert.That(angles[52000033], Is.EqualTo(0f));
+        Assert.That(angles[2000023], Is.EqualTo(45f), "no camera element");
+        Assert.That(angles[2000177], Is.EqualTo(90f));
+        Assert.That(angles[2000537], Is.EqualTo(-90f));
+        Assert.That(angles[900001], Is.EqualTo(45f), "no hangle attribute");
+        Assert.That(angles[900002], Is.EqualTo(45f), "non-numeric keeps default");
+        Assert.That(angles.ContainsKey(900003), Is.False, "no available environment");
+        Assert.That(angles[900004], Is.EqualTo(0f), "higher feature level wins");
+    }
+
+    // Stored JSON (PropertyBuilderExtensions.Options) keeps an explicit CameraHAngle of 0 and reads a pre-ingest row
+    // without the property as 45.
+    [Test]
+    public void CameraHAngle_JsonRoundTripsZero_AndDefaultsAbsentTo45() {
+        var property = new MapMetadataProperty(default, default, 0, default, false, 0, 0, 0, 0, default, 0, false, false, false,
+            false, false, false, false, false, false, false, 0);
+        Assert.That(property.CameraHAngle, Is.EqualTo(45f));
+
+        var options = (JsonSerializerOptions) typeof(Maple2.Database.Extensions.StoredJson).Assembly
+            .GetType("Maple2.Database.Extensions.PropertyBuilderExtensions")!
+            .GetField("Options", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(null)!;
+
+        string zeroJson = JsonSerializer.Serialize(property with { CameraHAngle = 0f }, options);
+        Assert.That(JsonSerializer.Deserialize<MapMetadataProperty>(zeroJson, options)!.CameraHAngle, Is.EqualTo(0f));
+
+        var node = System.Text.Json.Nodes.JsonNode.Parse(zeroJson)!.AsObject();
+        node.Remove("CameraHAngle");
+        Assert.That(JsonSerializer.Deserialize<MapMetadataProperty>(node.ToJsonString(), options)!.CameraHAngle, Is.EqualTo(45f));
+    }
 }
