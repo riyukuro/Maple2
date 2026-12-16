@@ -2145,9 +2145,12 @@ public sealed class QuestManager {
             return;
         }
 
-        FieldPortal portal = session.Field.SpawnPortal(quest.Metadata.SummonPortal!, session.NpcScript.Npc, session.Player);
+        FieldQuestPortal portal = session.Field.SpawnPortal(quest.Metadata.SummonPortal!, session.NpcScript.Npc, session.Player);
         session.Send(PortalPacket.Add(portal));
-        session.Send(QuestPacket.SummonPortal(session.NpcScript.Npc.ObjectId, portal.Value.Id, portal.StartTick.Truncate32()));
+        // Quest mode 0x12 carries the request tick (m_requestTick, CQuestManager::OnQuest, client/ms2/questmanager_2.cpp:
+        // 1125-1128; IsPortalSummonRequestActive, :1644-1651), while FieldPortal carries StartTick = requestTick +
+        // QuestPortalSummonTime so the portal reveals when the summon window ends.
+        session.Send(QuestPacket.SummonPortal(session.NpcScript.Npc.ObjectId, portal.Value.Id, portal.RequestTick.Truncate32()));
     }
 
     /// <summary>

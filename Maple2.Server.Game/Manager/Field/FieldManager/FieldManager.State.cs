@@ -428,7 +428,7 @@ public partial class FieldManager {
         return fieldPortal;
     }
 
-    public FieldPortal SpawnPortal(QuestSummonPortal metadata, FieldNpc npc, FieldPlayer owner) {
+    public FieldQuestPortal SpawnPortal(QuestSummonPortal metadata, FieldNpc npc, FieldPlayer owner) {
         // Retail rotates NPC-summoned quest portals to (0, 0, -CameraHAngle) (default -45 degrees, 0 on maps with
         // <camera hangle="0"> such as 52000033; CFieldData::m_fCameraHAngle, commonfiles/fielddata.cpp:558, 733).
         // The client builds the 200x50x350 enter box rotated by Rotation.Z (Unk_PortalBox::FUN_14169b080,
@@ -440,11 +440,18 @@ public partial class FieldManager {
             new Vector3(Constants.QuestPortalDistanceFromNpc, Constants.QuestPortalDimensionY,
             Constants.QuestPortalDimensionZ), Constants.QuestPortalDistanceFromNpc,
             0, true, false, true);
+        // Retail sets FieldPortal StartTick (m_nEventTime) to requestTick + QuestPortalSummonTime (600 ms in
+        // constants.xml, unit_1402ab440_constantsblocks.cpp:1067) so CPortal::UpdateTooltip (client/ms2/portal.cpp:
+        // 281-297) hides the portal while the summon effect plays and CQuestManager::IsPortalSummonRequestActive
+        // (questmanager_2.cpp:1644-1651) is active on [requestTick, requestTick + QuestPortalSummonTime]. EndTick
+        // (m_nEndTime, :245-272) counts from requestTick + QuestPortalKeepTime (300 s -> 300,000 ms, :1063).
+        long requestTick = FieldTick;
         var fieldPortal = new FieldQuestPortal(owner, this, NextLocalId(), portal) {
             Position = portal.Position,
             Rotation = portal.Rotation,
-            EndTick = FieldTick + (long) TimeSpan.FromSeconds(Constants.QuestPortalKeepTime).TotalMilliseconds,
-            StartTick = FieldTick,
+            RequestTick = requestTick,
+            EndTick = requestTick + (long) TimeSpan.FromSeconds(Constants.QuestPortalKeepTime).TotalMilliseconds,
+            StartTick = requestTick + Constants.QuestPortalSummonTime,
             Model = Constants.QuestPortalKeepNif,
         };
         fieldPortals[fieldPortal.ObjectId] = fieldPortal;

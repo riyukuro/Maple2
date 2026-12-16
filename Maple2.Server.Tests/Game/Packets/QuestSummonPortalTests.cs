@@ -118,4 +118,58 @@ public class QuestSummonPortalTests {
         Assert.That(Maple2.Model.Validators.PortalRules.InBox(portal.Position + alongWidth, portal.Position, portal.Rotation, portal.Value.Dimension, Vector3.Zero, 0f), Is.True);
         Assert.That(Maple2.Model.Validators.PortalRules.InBox(portal.Position + alongDepth, portal.Position, portal.Rotation, portal.Value.Dimension, Vector3.Zero, 0f), Is.False);
     }
+
+    // FieldPortal StartTick is requestTick + QuestPortalSummonTime (CPortal::UpdateTooltip m_nEventTime, portal.cpp:281-297),
+    // EndTick is requestTick + QuestPortalKeepTime * 1000 (m_nEndTime, :245-272), and Quest mode 0x12 carries requestTick
+    // (CQuestManager::IsPortalSummonRequestActive, questmanager_2.cpp:1644-1651).
+    [TestCase(600, 300)]
+    [TestCase(750, 120)]
+    public void SpawnPortal_DelaysStartTickBySummonTime_AndKeepsEndTickAndQuestPacketFromRequestTick(int summonMs, int keepSec) {
+        const long requestTick = 1_000_000;
+        var constants = new ConstantsTable(
+            QuestPortalKeepTime: keepSec,
+            QuestPortalKeepNif: "Eff_Com_Portal_E_Quest",
+            QuestPortalDimensionY: 50,
+            QuestPortalDimensionZ: 350,
+            QuestPortalSummonTime: summonMs,
+            QuestPortalDistanceFromNpc: 200);
+        (TestGameSession test, FieldNpc npc) = SetupField(2000023, constants, new Vector3(0, 0, 0), new Vector3(0, 0, 90), requestTick);
+        test.SetServerTable(new ScriptConditionTable(new System.Collections.Generic.Dictionary<int, System.Collections.Generic.Dictionary<int, ScriptConditionMetadata>>()));
+        test.Session.NpcScript = new NpcScriptManager(test.Session, npc, null, null, NpcTalkType.Dialog);
+        QuestMetadata meta = TestGameSession.QuestData(50001634) with { SummonPortal = new QuestSummonPortal(2000128, 1) };
+        var quest = new Quest(meta) { State = QuestState.Started };
+        test.TakeSent();
+
+        typeof(QuestManager).GetMethod("SummonPortal", Any)!.Invoke(test.Session.Quest, [quest]);
+
+        System.Collections.Generic.List<byte[]> sent = test.TakeSent();
+        byte[] portalPkt = sent.Single(p => BitConverter.ToUInt16(p, 0) == (ushort) SendOp.FieldPortal);
+        byte[] questPkt = sent.Single(p => BitConverter.ToUInt16(p, 0) == (ushort) SendOp.Quest && p[2] == 0x12);
+
+        var pr = new ByteReader(portalPkt, 2);
+        Assert.That(pr.ReadByte(), Is.EqualTo(0)); // Add
+        int portalId = pr.ReadInt();
+        pr.ReadBool(); pr.ReadBool(); // visible, enabled
+        pr.Read<Vector3>(); // position
+        Vector3 wireRot = pr.Read<Vector3>();
+        pr.Read<Vector3>(); // dimension
+        pr.ReadUnicodeString(); // model
+        pr.ReadInt(); pr.ReadInt(); pr.ReadInt(); // targetMap, objectId, actionKind
+        pr.ReadBool(); pr.ReadLong(); pr.ReadByte(); // minimap, homeId, type
+        int wireEndTick = pr.ReadInt();
+        pr.ReadShort();
+        int wireStartTick = pr.ReadInt();
+
+        var qr = new ByteReader(questPkt, 2);
+        Assert.That(qr.ReadByte(), Is.EqualTo(0x12));
+        Assert.That(qr.ReadInt(), Is.EqualTo(npc.ObjectId));
+        Assert.That(qr.ReadInt(), Is.EqualTo(portalId));
+        int wireRequestTick = qr.ReadInt();
+
+        Assert.That(wireRequestTick, Is.EqualTo((int) requestTick));
+        Assert.That(wireStartTick, Is.EqualTo((int) (requestTick + summonMs)));
+        Assert.That(wireEndTick, Is.EqualTo((int) (requestTick + keepSec * 1000L)));
+        Assert.That(wireEndTick - wireStartTick, Is.EqualTo(keepSec * 1000 - summonMs));
+        Assert.That(wireRot.Z, Is.EqualTo(-45f).Within(1e-4f));
+    }
 }

@@ -130,12 +130,12 @@ public static class QuestPacket {
         return pWriter;
     }
 
-    public static ByteWriter SummonPortal(int npcObjectId, int portalId, int startTick) {
+    public static ByteWriter SummonPortal(int npcObjectId, int portalId, int requestTick) {
         var pWriter = Packet.Of(SendOp.Quest);
         pWriter.Write<Command>(Command.SummonPortal);
         pWriter.WriteInt(npcObjectId);
         pWriter.WriteInt(portalId);
-        pWriter.WriteInt(startTick);
+        pWriter.WriteInt(requestTick);
 
         return pWriter;
     }
