@@ -1,4 +1,5 @@
 ﻿using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Formulas;
@@ -101,6 +102,35 @@ public static class DamageCalculator {
         }
         double cut = Math.Clamp(caster.Stats.Values[SpecialAttribute.ReduceDamageByTargetMaxHp].Multiplier(), 0, 1);
         return (long) (target.Stats.Values[BasicAttribute.Health].Total * rate * (1 - cut));
+    }
+
+    // The premium dungeon's battle rides (maps 2000385 and 2000393): Thunder, Alon and Oscar. Their stats are neutral
+    // (weapon attack 0, bonus attack 0, physical and magical attack 1) and their skills are rate 0 with a value only,
+    // so the plain formula hits a statue of 50000 health for the value itself (2 to 10) and no statue dies before its
+    // AI removes it. Chosen here, an inferred scale not confirmed by retail numbers: a player on one of these rides
+    // hits for the skill's value as a percentage of the target's maximum health, with the value of the KMS2 client's
+    // skill data (skilldata/999.xml), three times the server data's. Every other ride and value skill keeps its damage.
+    private static readonly HashSet<int> PremiumDungeonRides = [99910090, 99910100, 99910110];
+    private static readonly Dictionary<int, int> PremiumDungeonSkillValues = new() {
+        [99910091] = 24, [99910092] = 30, // Thunder (server 8, 10)
+        [99910101] = 6, [99910102] = 24, // Alon (server 2 on both hits, 8)
+        [99910111] = 6, [99910112] = 15, // Oscar (server 2, 5)
+    };
+
+    // The hit of a premium dungeon ride skill, or null when the rule does not apply: a player caster on one of the
+    // rides (a battle ride of weapon attack 0 and bonus attack 0), one of its six skills, rate 0 and a value that is
+    // not a constant.
+    internal static long? PremiumDungeonRideDamage(IActor caster, IActor target, int skillId, SkillMetadataDamage damage) {
+        if (caster is not FieldPlayer player || damage.Rate != 0 || damage.IsConstDamage || damage.Value <= 0
+            || !PremiumDungeonSkillValues.TryGetValue(skillId, out int value)) {
+            return null;
+        }
+        if (player.Session.Ride?.Ride is not { Action: RideOnActionBattle } ride || !PremiumDungeonRides.Contains(ride.Metadata.Id)
+            || ride.Metadata.Stats.GetValueOrDefault(BasicAttribute.MaxWeaponAtk) != 0
+            || ride.Metadata.Stats.GetValueOrDefault(BasicAttribute.BonusAtk) != 0) {
+            return null;
+        }
+        return TargetMaxHpDamage(caster, target, value / 100f);
     }
 
     // Whether a hit of the attack does damage (SkillDamage::HasDamage, 0x1407e0f40): a value, a constDamageByTargetHP,

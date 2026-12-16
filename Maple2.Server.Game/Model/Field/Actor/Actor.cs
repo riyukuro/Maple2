@@ -154,6 +154,9 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
                 long share = DamageCalculator.TargetMaxHpDamage(caster, this, attack.Damage.DamageByTargetMaxHp);
                 targetRecord.AddDamage(DamageType.Normal, share);
                 damageAmount -= share;
+            } else if (DamageCalculator.PremiumDungeonRideDamage(caster, this, damage.Properties.SkillId, attack.Damage) is { } rideHit) {
+                targetRecord.AddDamage(DamageType.Normal, rideHit);
+                damageAmount -= rideHit;
             } else if (attack.Damage.IsConstDamage) {
                 targetRecord.AddDamage(DamageType.Normal, attack.Damage.Value);
                 damageAmount -= attack.Damage.Value;
