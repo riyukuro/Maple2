@@ -1937,16 +1937,18 @@ public class AiStateTests : TriggerTestBase {
         });
     }
 
-    // AI teleport points are authored 1 to 130 units above the floor (e.g. Kandura at +130, Devorak at z 1900 over the
-    // 1800 floor, Pyrros Fard and Varrekant at +50, Ishura and Infernog at +10) or slightly below a floor (Bjorn and
-    // Rogues at -50 within SpawnReachUp = 75). NpcStand treated any height over one grid step above the floor as a
-    // flier and left the boss floating; NpcFloor drops (or lifts within SpawnReachUp) the teleport onto the floor under
-    // it, both with map collision loaded and on the navmesh alone.
+    // AI teleport points are authored 1 to 150 units above the floor (e.g. Erda TypeB at +150, Kandura at +130,
+    // Devorak at z 1900 over the 1800 floor, Pyrros Fard and Varrekant at +50, Ishura and Infernog at +10) or slightly
+    // below a floor (Bjorn and Rogues at -50 within SpawnReachUp = 75). NpcStand treated any height over one grid step
+    // above the floor as a flier and left the boss floating; NpcFloor drops (or lifts within SpawnReachUp) the teleport
+    // onto the floor under it, both with map collision loaded and on the navmesh alone.
+    [TestCase(true, 150f)]
     [TestCase(true, 130f)]
     [TestCase(true, 100f)]
     [TestCase(true, 50f)]
     [TestCase(true, 10f)]
     [TestCase(true, -50f)]
+    [TestCase(false, 150f)]
     [TestCase(false, 130f)]
     [TestCase(false, 100f)]
     [TestCase(false, -50f)]
@@ -2057,6 +2059,72 @@ public class AiStateTests : TriggerTestBase {
 
         Assert.Multiple(() => {
             Assert.That(npc.Position, Is.EqualTo(new Vector3(x, y, z)));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // A teleport authored at the base of a solid arena floor block (Pathos on 83000002/83000003_colosseum: teleport at
+    // z 1350, the base of the layer-9 1350..1500 arena floor, with layer 8 hollow and a layer-7 sub-arena brick at
+    // 1050..1200 exactly FloorReachDown = 150 below) must not drop under the arena floor onto 1199; an open-air +150
+    // teleport above the same arena floor (Erda TypeB: 3750 over 3600) still drops onto it.
+    [TestCase(-150f, -1350f, 1350f, 1350f)] // Pathos Colosseum block-base over sub-arena brick (west)
+    [TestCase(150f, -1350f, 1350f, 1350f)]  // Pathos Colosseum block-base over sub-arena brick (east)
+    [TestCase(-150f, -1350f, 1650f, 1499f)] // Open-air +150 above the 1500 arena floor (Erda TypeB geometry)
+    public void TeleportNode_ColosseumBlockBaseOverSubArena_KeepsItsHeight(float x, float y, float teleportZ, float expectedZ) {
+        var cells = new List<(int, int, int)>();
+        for (int cx = -2; cx <= 2; cx++) {
+            for (int cy = -10; cy <= -8; cy++) {
+                cells.Add((cx, cy, 7)); // sub-arena brick 1050..1200 (top 1200, 150 below z = 1350)
+                cells.Add((cx, cy, 9)); // playable arena floor 1350..1500 (top 1500; layer 8 hollow)
+            }
+        }
+        Spawn([new TeleportNode("teleport", [], new Vector3(x, y, teleportZ), 100, Vector3.Zero, 0, 0, 0, false)]);
+        Field.Navigation.Collision = new FieldCollision(cells, [], []);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position, Is.EqualTo(new Vector3(x, y, expectedZ)));
+            Assert.That(npc.SendControl, Is.True);
+        });
+    }
+
+    // Chaos Balrog (AI_Balrog_Chaos on 02000419_bf) teleports to (4425, 4425, 2750) — the exact 4-tile corner seam of
+    // four 180-degree-rotated slab boxes whose top sits at 2700 above a 2550 sub-floor. FloorOnBox must not slip
+    // through the rotated seam and leave the boss floating at 2750.
+    [Test]
+    public void TeleportNode_OnRotatedBoxSeam_DropsOntoThePlatform() {
+        var rot = Matrix4x4.CreateRotationZ(System.MathF.PI);
+        var axisX = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, rot));
+        var axisY = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, rot));
+        var axisZ = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, rot));
+        var half = new Vector3(75f, 75f, (2700f - 2663.868f) * 0.5f);
+        float centerZ = 2700f - half.Z;
+        FieldCollision.Box[] slabs = [
+            new(new Vector3(4350, 4350, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4500, 4350, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4350, 4500, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4500, 4500, centerZ), axisX, axisY, axisZ, half),
+        ];
+        var cells = new List<(int, int, int)>();
+        for (int cx = 28; cx <= 31; cx++) {
+            for (int cy = 28; cy <= 31; cy++) {
+                cells.Add((cx, cy, 16)); // sub-floor 2400..2550
+            }
+        }
+        Spawn([new TeleportNode("teleport", [], new Vector3(4425, 4425, 2750), 100, Vector3.Zero, 0, 0, 0, false)]);
+        Field.Navigation.Collision = new FieldCollision(cells, slabs, []);
+        npc.Update(Field.FieldTick);
+        npc.SendControl = false;
+
+        npc.AiState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(npc.Position.X, Is.EqualTo(4425));
+            Assert.That(npc.Position.Y, Is.EqualTo(4425));
+            Assert.That(npc.Position.Z, Is.EqualTo(2700 - NpcGround.Depth).Within(0.01f));
             Assert.That(npc.SendControl, Is.True);
         });
     }

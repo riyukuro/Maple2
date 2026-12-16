@@ -219,4 +219,37 @@ public class FieldCollisionTests {
             Assert.That(map.GroundAt(-300, 300, 1300, 75, 1500), Is.EqualTo(900).Within(0.01f), "the map is not changed");
         });
     }
+
+    // Four 180-degree-rotated 150x150 floor slabs meeting at their exact shared corner seam (4425, 4425) — Chaos
+    // Balrog's 2700 platform on 02000419_bf, where sin(pi) = -8.74e-8 pushed the local dot product to 75.0000065
+    // against half = 75 and slipped through every slab.
+    [Test]
+    public void RotatedBoxSeam_FloorQueryHitsTheSharedCorner() {
+        var rot = Matrix4x4.CreateRotationZ(MathF.PI);
+        var axisX = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, rot));
+        var axisY = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, rot));
+        var axisZ = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitZ, rot));
+        var half = new Vector3(75f, 75f, (2700f - 2663.868f) * 0.5f);
+        float centerZ = 2700f - half.Z;
+        FieldCollision.Box[] slabs = [
+            new(new Vector3(4350, 4350, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4500, 4350, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4350, 4500, centerZ), axisX, axisY, axisZ, half),
+            new(new Vector3(4500, 4500, centerZ), axisX, axisY, axisZ, half),
+        ];
+        var subFloor = new List<(int, int, int)>();
+        for (int cx = 28; cx <= 31; cx++) {
+            for (int cy = 28; cy <= 31; cy++) {
+                subFloor.Add((cx, cy, 16)); // top 2550
+            }
+        }
+        var collision = new FieldCollision(subFloor, slabs, []);
+
+        Assert.Multiple(() => {
+            Assert.That(collision.GroundAt(4425, 4425, 2750, 75, 150), Is.EqualTo(2700).Within(0.01f), "shared 4-slab corner");
+            Assert.That(collision.GroundAt(4425, 4425, 2750, 75, 500), Is.EqualTo(2700).Within(0.01f), "hits slab, not sub-floor");
+            Assert.That(collision.GroundAt(4270, 4425, 2750, 75, 150), Is.Null, "past west edge of slabs");
+            Assert.That(collision.GroundAt(4270, 4425, 2750, 75, 500), Is.EqualTo(2550), "sub-floor past west edge");
+        });
+    }
 }

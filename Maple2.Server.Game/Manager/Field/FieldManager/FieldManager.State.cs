@@ -295,16 +295,25 @@ public partial class FieldManager {
     }
 
     // Where an npc dropped onto the floor under the position stands (an AI teleport or off-mesh jump landing, whose
-    // authored points sit 1 to 130 units over the floor, up to Kandura's +130): one unit under the collision floor
-    // within SpawnReachUp (75) above and FloorReachDown (150, one block) below, else the point itself when collision is
+    // authored points sit 1 to 150 units over the floor: Erda TypeB at +150, Kandura at +130, Devorak at +100): one
+    // unit under the collision floor within SpawnReachUp (75) above and FloorReachDown (150, one block) below, except
+    // when the point sits at the base of a solid block immediately overhead (e.g. Pathos at z 1350 under the 1350..1500
+    // Colosseum floor, which must not drop onto a sub-arena floor 150 below), else the point itself when collision is
     // loaded with no floor in that window (stacked-stage teleports, skyward escape jumps, or open air); with no
-    // collision loaded, the navmesh standing height only when the nearest poly lies directly under the point and within
-    // the same vertical window.
+    // collision loaded, the navmesh standing height only when the nearest poly lies directly under the point, within
+    // the same vertical window, and with no overhead floor block directly above.
     public Vector3 NpcFloor(Vector3 position) {
         if (Navigation.Collision is { } collision) {
-            return collision.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.FloorReachDown) is float floor
-                ? position with { Z = floor - NpcGround.Depth }
-                : position;
+            if (collision.GroundAt(position.X, position.Y, position.Z, NpcGround.SpawnReachUp, NpcGround.FloorReachDown) is not float floor) {
+                return position;
+            }
+            if (floor < position.Z
+                && collision.Inside(position with { Z = position.Z + NpcGround.Depth }, skin: 0)
+                && collision.GroundAt(position.X, position.Y, position.Z, Constant.BlockSize, 0) is float overhead
+                && overhead > position.Z) {
+                return position;
+            }
+            return position with { Z = floor - NpcGround.Depth };
         }
         if (FindNearestPoly(position, out long polyRef, out RcVec3f point) && polyRef != 0) {
             Vector3 stand = Navigation.NpcPosition(point);
@@ -314,10 +323,26 @@ public partial class FieldManager {
             if (dx * dx + dy * dy <= NpcGround.Cell * NpcGround.Cell
                 && position.Z - floor <= NpcGround.FloorReachDown
                 && floor - position.Z <= NpcGround.SpawnReachUp) {
+                if (floor < position.Z && HasNavmeshFloorOverhead(position)) {
+                    return position;
+                }
                 return position with { Z = stand.Z };
             }
         }
         return position;
+    }
+
+    private bool HasNavmeshFloorOverhead(Vector3 position) {
+        if (!FindNearestPoly(position with { Z = position.Z + Constant.BlockSize }, out long upRef, out RcVec3f upPoint) || upRef == 0) {
+            return false;
+        }
+        Vector3 upStand = Navigation.NpcPosition(upPoint);
+        float upFloor = upStand.Z + NpcGround.Depth;
+        float dx = upStand.X - position.X;
+        float dy = upStand.Y - position.Y;
+        return dx * dx + dy * dy <= NpcGround.Cell * NpcGround.Cell
+            && upFloor > position.Z
+            && upFloor - position.Z <= Constant.BlockSize;
     }
 
     // NPCs spawned by a GM (create window 0x24, `npc` command). The field holds GmCreateRules.MaxNpcPerField

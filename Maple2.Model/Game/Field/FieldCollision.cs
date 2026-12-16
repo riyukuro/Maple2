@@ -287,8 +287,8 @@ public sealed class FieldCollision {
         }
 
         if (nodes.Length > 0) {
-            var qmin = new Vector3(x, y, bottom);
-            var qmax = new Vector3(x, y, top);
+            var qmin = new Vector3(x - FloorBoxSeam, y - FloorBoxSeam, bottom);
+            var qmax = new Vector3(x + FloorBoxSeam, y + FloorBoxSeam, top);
             Span<int> stack = stackalloc int[StackSize];
             int depth = 0;
             stack[depth++] = 0;
@@ -447,14 +447,22 @@ public sealed class FieldCollision {
         return (to.X - from.X) * (y - from.Y) - (to.Y - from.Y) * (x - from.X);
     }
 
+    // Small seam tolerance on a box's horizontal local axes so a vertical floor query on the shared edge of rotated
+    // adjacent tile slabs (e.g. 180-degree-rotated 75-half slabs where sin(pi) pushes the dot product to 75.0000065)
+    // does not slip between them.
+    private const float FloorBoxSeam = 1e-3f;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float HorizontalSeam(Vector3 axis) => MathF.Abs(axis.Z) < 1e-6f ? FloorBoxSeam : 0f;
+
     // The z where a line going straight down from `top` enters the box; none when the line starts inside it or misses.
     private static float? FloorOnBox(in Box box, float x, float y, float top, float bottom) {
         Vector3 origin = new Vector3(x, y, top) - box.Center;
         float length = top - bottom;
         float enter = float.NegativeInfinity, exit = float.PositiveInfinity;
-        if (!Slab(Vector3.Dot(origin, box.AxisX), -length * box.AxisX.Z, box.Half.X, ref enter, ref exit)
-            || !Slab(Vector3.Dot(origin, box.AxisY), -length * box.AxisY.Z, box.Half.Y, ref enter, ref exit)
-            || !Slab(Vector3.Dot(origin, box.AxisZ), -length * box.AxisZ.Z, box.Half.Z, ref enter, ref exit)) {
+        if (!Slab(Vector3.Dot(origin, box.AxisX), -length * box.AxisX.Z, box.Half.X + HorizontalSeam(box.AxisX), ref enter, ref exit)
+            || !Slab(Vector3.Dot(origin, box.AxisY), -length * box.AxisY.Z, box.Half.Y + HorizontalSeam(box.AxisY), ref enter, ref exit)
+            || !Slab(Vector3.Dot(origin, box.AxisZ), -length * box.AxisZ.Z, box.Half.Z + HorizontalSeam(box.AxisZ), ref enter, ref exit)) {
             return null;
         }
         if (enter < 0 || enter > 1 || enter > exit) {
