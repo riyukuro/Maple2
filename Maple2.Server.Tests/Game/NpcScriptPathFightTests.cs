@@ -4,8 +4,11 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
 using Caching;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -31,9 +34,9 @@ public class NpcScriptPathFightTests : TriggerTestBase {
     private FieldNpc ally = null!;
     private FieldNpc mob = null!;
 
-    private void Spawn(float mobDistance) {
+    private void Spawn(float mobDistance, Navigation? navigation = null) {
         Start();
-        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, navigation ?? TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
         typeof(FieldManager).GetField("fieldBreakables", Any)!.SetValue(Field, new ConcurrentDictionary<string, FieldBreakable>());
@@ -101,6 +104,36 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         new MS2WayPoint("c1", true, new Vector3(2000, 600, 0), Vector3.Zero, "Run_A", "", 0, false),
         new MS2WayPoint("c2", true, new Vector3(3000, 600, 0), Vector3.Zero, "Run_A", "", 0, false),
     ]);
+
+    // Two flat parts at height 0 that no path joins: map x -2000 to 1500 and 2000 to 3000, y -2000 to 2000 (navmesh
+    // units are map units / 100; the map's -y is the navmesh's z).
+    private static Navigation TwoPartNavigation() {
+        const int none = 0xffff;
+        var option = new DtNavMeshCreateParams {
+            verts = [0, 0, 0, 0, 0, 400, 350, 0, 400, 350, 0, 0, 400, 0, 0, 400, 0, 400, 500, 0, 400, 500, 0, 0],
+            vertCount = 8,
+            polys = [0, 1, 2, 3, none, none, none, none, none, none, none, none, 4, 5, 6, 7, none, none, none, none, none, none, none, none],
+            polyAreas = [0, 0],
+            polyFlags = [1, 1],
+            polyCount = 2,
+            nvp = 6,
+            walkableHeight = 2,
+            walkableRadius = 0.5f,
+            walkableClimb = 0.5f,
+            bmin = new RcVec3f(-20, 0, -20),
+            bmax = new RcVec3f(30, 1, 20),
+            cs = 0.1f,
+            ch = 0.1f,
+            buildBvTree = true,
+            offMeshConVerts = [],
+            offMeshConRad = [],
+            offMeshConDir = [],
+            offMeshConAreas = [],
+            offMeshConFlags = [],
+            offMeshConUserID = [],
+        };
+        return TriggerHallGameTests.MeshNavigation(option);
+    }
 
     // The monster spawned out of the ally's sight (Spawn(6000)) comes in sight beside it.
     private void MobComesInSight() => mob.Position = ally.Position + new Vector3(400, 0, 0);
@@ -226,5 +259,58 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(end.X, end.Y)), Is.LessThan(50), "at the path's end");
         Assert.That(ally.Patrol, Is.Null, "the path ended");
         Assert.That(typeof(FieldNpc).GetField("hasBeenBattling", Any)!.GetValue(ally), Is.EqualTo(false), "no walk back to the spawn");
+    }
+
+    // A script path's waypoint on a part of the mesh no path reaches from the npc (52000076_qd: Lennon's fight spot after
+    // the first wave and MS2PatrolData2002_C below the stem blocks): the npc walks on its own part to the point nearest
+    // the waypoint and flies only the rest from there. Before, the whole leg flew in a straight line from where the npc
+    // stood, through whatever lay between.
+    [Test]
+    public void FriendlyOnScriptPath_CutOffWaypoint_WalksToTheEdgeThenFliesTheRest() {
+        Spawn(6000, TwoPartNavigation());
+        var goal = new Vector3(2600, 600, 0);
+        ally.SetPatrolData(new MS2PatrolData("uuid-c", "MS2PatrolData_2002_C", false, 1, false, [
+            new MS2WayPoint("c1", true, goal, Vector3.Zero, "Run_A", "", 0, false),
+        ]), byScript: true);
+        Assert.That(ally.Navigation!.GoalCutOff(goal), Is.True, "the waypoint is on the other part");
+        Run(300);
+        Assert.That(typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally), Is.InstanceOf<MovementState.NpcMoveToTask>(), "the leg walks first");
+        Vector3? flightStart = null;
+        for (int i = 0; i < 400 && flightStart is null; i++) {
+            Assert.That(ally.Position.X, Is.LessThanOrEqualTo(1510), "the walk stays on the npc's own part");
+            Run(100);
+            if (typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally) is MovementState.NpcFlyToTask fly) {
+                Assert.That(fly.Position, Is.EqualTo(goal), "the flight goes to the waypoint");
+                flightStart = ally.Position;
+            }
+        }
+        Assert.That(flightStart, Is.Not.Null, "the rest is flown");
+        Assert.That(Vector2.Distance(new Vector2(flightStart!.Value.X, flightStart.Value.Y), new Vector2(1500, 600)), Is.LessThan(60),
+            "the flight starts at the edge nearest the waypoint");
+        Run(20000);
+        Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(goal.X, goal.Y)), Is.LessThan(50), "at the waypoint");
+        Assert.That(ally.Patrol, Is.Null, "the path ended");
+    }
+
+    // As above, with a wall standing across the flight from the edge (from (1500, 600) to the waypoint) and beside the
+    // straight one from the npc's spot (02000388_bf's MS2PatrolData_2005: a ledge whose wall the short flight up runs
+    // through): the whole leg flies straight, as before.
+    [Test]
+    public void FriendlyOnScriptPath_CutOffWaypoint_WallPastTheEdge_FliesStraight() {
+        Navigation navigation = TwoPartNavigation();
+        navigation.Collision = new FieldCollision([(14, 4, 0), (14, 4, 1), (14, 4, 2)], [], []);
+        Spawn(6000, navigation);
+        var goal = new Vector3(2600, 600, 0);
+        Assert.That(navigation.Collision.Blocked(new Vector3(1500, 600, 0), goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY,
+            AgentNavigation.WALL_STEP, out _), Is.True, "the wall stands across the flight from the edge");
+        Assert.That(navigation.Collision.Blocked(ally.Position, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY,
+            AgentNavigation.WALL_STEP, out _), Is.False, "and beside the one from the npc");
+        ally.SetPatrolData(new MS2PatrolData("uuid-c", "MS2PatrolData_2002_C", false, 1, false, [
+            new MS2WayPoint("c1", true, goal, Vector3.Zero, "Run_A", "", 0, false),
+        ]), byScript: true);
+        Run(300);
+        Assert.That(typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally), Is.InstanceOf<MovementState.NpcFlyToTask>(), "the leg flies");
+        Run(20000);
+        Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(goal.X, goal.Y)), Is.LessThan(50), "at the waypoint");
     }
 }

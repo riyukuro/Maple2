@@ -4,6 +4,7 @@ using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Packets;
@@ -370,6 +371,10 @@ public class FieldNpc : Actor<Npc> {
     // npc back to this waypoint (KeepCutScriptLeg).
     private MS2PatrolData? legPatrol;
     private int legWaypointIndex;
+    // The waypoint a cut-off leg walked toward first (NextWaypoint) and that walk's task: the next leg to that waypoint
+    // flies the rest of the way from where the walk ended. Null when no such walk is on its way or just ended.
+    private MS2WayPoint? edgeWalkWaypoint;
+    private NpcTask? edgeWalkTask;
     // When a monster cut off from home is put back at its spawn (ResetsHome); 0 when none is due.
     private long homeResetTick;
     private int currentWaypointIndex;
@@ -761,6 +766,9 @@ public class FieldNpc : Actor<Npc> {
         arriveAtEnd = null;
         patrolLegTask = null;
         legPatrol = null;
+        // From the fight's spot a cut-off leg walks to its edge again before it flies.
+        edgeWalkWaypoint = null;
+        edgeWalkTask = null;
     }
 
     // One target search (500 ms) and a tick with no new target.
@@ -971,6 +979,17 @@ public class FieldNpc : Actor<Npc> {
         return patrolLegTask;
     }
 
+    // Whether the flight from the end of a walk toward the cut-off goal would run into the map's collision while the
+    // flight straight from the npc's spot would not (FieldCollision.Blocked, with the body the walks are checked with).
+    private bool EdgeFlightBlocked(Vector3 goal) {
+        FieldCollision? collision = Field.Navigation.Collision;
+        if (collision is null || Navigation!.CutOffEnd(goal) is not { } edge) {
+            return false;
+        }
+        return collision.Blocked(edge, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _)
+            && !collision.Blocked(Position, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _);
+    }
+
     // The waypoint the last patrol leg went to (the one before the current), null before the first leg of a path that
     // is not a loop.
     private MS2WayPoint? WaypointBefore() {
@@ -1023,7 +1042,9 @@ public class FieldNpc : Actor<Npc> {
             return Stand(tickCount);
         }
 
-        if (waypointBefore is not null && idleTask is not (MovementState.NpcEmoteTask or null) && ArriveTask(waypointBefore) is { } arrive) {
+        // The walk to the edge of a cut-off leg did not reach a waypoint: no arrive animation plays after it.
+        if (waypointBefore is not null && idleTask is not (MovementState.NpcEmoteTask or null) && !ReferenceEquals(idleTask, edgeWalkTask)
+            && ArriveTask(waypointBefore) is { } arrive) {
             return arrive;
         }
 
@@ -1036,7 +1057,31 @@ public class FieldNpc : Actor<Npc> {
                 Logger.Warning("No walk sequence found for npc {NpcId} in patrol {PatrolId}", Value.Metadata.Id, Patrol.Uuid);
             }
         } else {
-            bool offMesh = Navigation!.GoalCutOff(currentWaypoint.Position) || Navigation.GoalOffMesh(currentWaypoint.Position);
+            bool cutOff = Navigation!.GoalCutOff(currentWaypoint.Position);
+            bool offMesh = cutOff || Navigation.GoalOffMesh(currentWaypoint.Position);
+            // A cut-off waypoint is walked toward first: the path ends at the point of the npc's own part of the mesh
+            // nearest the waypoint (AgentNavigation.SmoothPath), and only the next leg flies the rest from there.
+            // Before, the whole leg flew in a straight line from wherever the npc stood, through the blocks between
+            // (GitHub issue #202: 52000076_qd's Lennon 21900093 after the first wave, from his fight spot to
+            // MS2PatrolData2002_C). GMS2 retail control rows on that map show him walking round to the edge and
+            // stepping down into the stem blocks there, where box 128 takes him; our walk ends in that box too.
+            // The whole leg still flies when the flight from the edge would cross the map's collision and the one from
+            // here would not: 02000388_bf's MS2PatrolData_2005 and 2007 end on a ledge 300 above the edge of the npc's
+            // part, whose wall the short flight up runs through, while the long one passes over it.
+            if (cutOff && !ReferenceEquals(edgeWalkWaypoint, currentWaypoint) && !EdgeFlightBlocked(currentWaypoint.Position)
+                && PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } edgeSequence) {
+                NpcTask edgeWalk = PatrolLeg(currentWaypoint.Position, edgeSequence, fly: false, air: false);
+                if (edgeWalk.Status != NpcTaskStatus.Cancelled) {
+                    edgeWalkWaypoint = currentWaypoint;
+                    edgeWalkTask = edgeWalk;
+                    legPatrol = Patrol;
+                    legWaypointIndex = currentWaypointIndex;
+                    // The waypoint stays the current one: the next update flies on from where this walk ends.
+                    return edgeWalk;
+                }
+            }
+            edgeWalkWaypoint = null;
+            edgeWalkTask = null;
             if (!offMesh) {
                 // The leg's walk makes the path itself when it starts; a failed search is seen on the next update (PathFailed).
                 if (PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } sequence) {
@@ -1638,6 +1683,8 @@ public class FieldNpc : Actor<Npc> {
         arriveAtEnd = null;
         patrolLegTask = null;
         legPatrol = null;
+        edgeWalkWaypoint = null;
+        edgeWalkTask = null;
         scriptPatrol = byScript;
         if (byScript) {
             scriptPathChanged = true;
@@ -1671,6 +1718,8 @@ public class FieldNpc : Actor<Npc> {
         Patrol = null;
         currentWaypointIndex = 0;
         legPatrol = null;
+        edgeWalkWaypoint = null;
+        edgeWalkTask = null;
     }
 
     public FieldPlayer? GetLastAttacker() => lastAttackerObjectId == 0 ? null : CreditedPlayer(lastAttackerObjectId);

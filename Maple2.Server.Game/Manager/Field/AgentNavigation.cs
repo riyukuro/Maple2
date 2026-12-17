@@ -935,6 +935,13 @@ public sealed class AgentNavigation {
         return WayBackCutOff(startRef, endRef);
     }
 
+    // Where a walk toward a cut-off goal (GoalCutOff) stops: the goal's closest point on the last poly of the partial
+    // path, as SmoothPath ends it, in map space. Null when no path starts from the npc.
+    public Vector3? CutOffEnd(Vector3 goal) {
+        List<RcVec3f>? path = FindPath(crowd, agent.npos, navigation.MeshPoint(goal), allowJump: CanStepJump);
+        return path is { Count: > 0 } ? navigation.NpcPosition(path[^1]) : null;
+    }
+
     // True when no path joins the two polys under the filter this npc walks with (the step-jump filter for a mob that
     // takes 1-block steps, the walk filter otherwise): two lookups of the labelled way-back parts instead of a path
     // query. A part is labelled once per field. PathCutOff gives the same answers.
