@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Xml;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.IO;
+using Maple2.Model.Metadata;
+using Maple2.Server.Game.Trigger.Helpers;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// The trigger agents of the data pack as the ingest maps them, and the trigger scripts that turn them on. An agent
+// closes the server's navmesh only where the ingest kept its place (Navigation.SetAgent), so every agent must have
+// one; the battlefields, scripts that turn agents on and spawn npcs, are listed with what their agents hold apart.
+// Needs MS2_DATA_FOLDER (the data pack folder, with Xml.m2d and Resource/Exported.m2d) and optionally
+// MS2_PLAYED_CLIENT_XML; without a pack every test here is ignored.
+[NonParallelizable]
+public class TriggerAgentDataTests {
+    // A script that sets agents: the ids it turns on and off, and the spawn points it spawns.
+    private record Script(string MapXBlock, string Name, HashSet<int> On, HashSet<int> Off, HashSet<int> Spawns);
+
+    private static List<Script>? scripts;
+    private static Dictionary<string, List<Ms2TriggerAgent>>? agents;
+
+    [OneTimeSetUp]
+    public void Load() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d")) || !System.IO.File.Exists(Path.Combine(root, "Resource/Exported.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a client Data folder with Xml.m2d");
+        }
+        if (scripts != null) {
+            return;
+        }
+
+        using var dataReader = new M2dReader(Path.Combine(root, "Xml.m2d"));
+        M2dReader? playedReader = !string.IsNullOrEmpty(playedPath) && System.IO.File.Exists(playedPath) ? new M2dReader(playedPath) : null;
+        try {
+            var mapper = new TriggerMapper(dataReader, playedReader);
+            mapper.Process();
+            var found = new List<Script>();
+            foreach (TriggerMetadata metadata in mapper.Results) {
+                var document = new XmlDocument();
+                document.LoadXml(metadata.Xml);
+                var script = new Script(metadata.MapXBlock.ToLower(), metadata.Name, [], [], []);
+                foreach (XmlNode node in document.SelectNodes("//action")!) {
+                    XmlAttributeCollection attributes = node.Attributes!;
+                    switch (attributes["name"]?.Value) {
+                        case "set_agent":
+                            int[] ids = TriggerFunctionMapping.ParseIntArray(attributes["trigger_ids"]?.Value);
+                            (TriggerFunctionMapping.ParseBool(attributes["visible"]?.Value) ? script.On : script.Off).UnionWith(ids);
+                            break;
+                        case "spawn_monster":
+                            script.Spawns.UnionWith(TriggerFunctionMapping.ParseIntArray(attributes["spawn_ids"]?.Value));
+                            break;
+                    }
+                }
+                if (script.On.Count > 0 || script.Off.Count > 0) {
+                    found.Add(script);
+                }
+            }
+            scripts = found;
+        } finally {
+            playedReader?.Dispose();
+        }
+
+        agents = MapXBlockCensus.Maps()!.Where(pair => pair.Value.Agents.Count > 0).ToDictionary(pair => pair.Key, pair => pair.Value.Agents);
+    }
+
+    // Every agent of every map keeps the base of its cube and its scale, the place it closes the navmesh at.
+    [Test]
+    public void EveryAgent_KeepsItsPlace() {
+        List<Ms2TriggerAgent> all = agents!.Values.SelectMany(list => list).ToList();
+        TestContext.Out.WriteLine($"{all.Count} agents on {agents.Count} maps, {all.Count(agent => agent.Enabled)} on before a trigger sets them, " +
+                                  $"scales {string.Join(", ", all.GroupBy(agent => agent.Scale).OrderBy(group => group.Key).Select(group => $"{group.Key} x{group.Count()}"))}");
+        Assert.That(all, Is.Not.Empty);
+        List<string> placeless = agents.SelectMany(pair => pair.Value.Where(agent => agent.Position == null || !(agent.Scale > 0))
+            .Select(agent => $"{pair.Key}: {agent.TriggerId}")).ToList();
+        Assert.That(placeless, Is.Empty, string.Join("\n", placeless.Take(40)));
+
+        // Agents on from the start that no script of their map turns off stay closed for the field's life; listed.
+        foreach ((string map, List<Ms2TriggerAgent> list) in agents.OrderBy(pair => pair.Key)) {
+            HashSet<int> turnedOff = scripts!.Where(script => script.MapXBlock == map).SelectMany(script => script.Off).ToHashSet();
+            List<int> kept = list.Where(agent => agent.Enabled && !turnedOff.Contains(agent.TriggerId)).Select(agent => agent.TriggerId).Order().ToList();
+            if (kept.Count > 0) {
+                TestContext.Out.WriteLine($"  on for good: {map}: {kept.Count} ({string.Join(",", kept.Take(12))}{(kept.Count > 12 ? ",..." : "")})");
+            }
+        }
+    }
+
+    // The agents a script sets are agents of its own map (else set_agent closes nothing and the clients are sent an
+    // id they do not have). Ids no agent of the map has are listed by map.
+    [Test]
+    public void EverySetAgent_NamesAnAgentOfItsMap() {
+        int named = 0;
+        var unknown = new SortedDictionary<string, SortedSet<int>>();
+        foreach (Script script in scripts!) {
+            HashSet<int> mapAgents = agents!.GetValueOrDefault(script.MapXBlock)?.Select(agent => agent.TriggerId).ToHashSet() ?? [];
+            foreach (int id in script.On.Concat(script.Off)) {
+                named++;
+                if (!mapAgents.Contains(id)) {
+                    (unknown.TryGetValue($"{script.MapXBlock}/{script.Name}", out SortedSet<int>? ids) ? ids : unknown[$"{script.MapXBlock}/{script.Name}"] = []).Add(id);
+                }
+            }
+        }
+        TestContext.Out.WriteLine($"{scripts!.Count} scripts set agents, {named} ids named, {unknown.Values.Sum(ids => ids.Count)} not on their map:");
+        foreach ((string script, SortedSet<int> ids) in unknown) {
+            TestContext.Out.WriteLine($"  {script}: {string.Join(",", ids)}");
+        }
+        Assert.That(named, Is.GreaterThan(0));
+    }
+
+    // The battlefields: scripts that turn agents on and spawn npcs. Tria Battlefield's tria_seige is one; each is
+    // listed with its agents and spawn points, and its agents have a place.
+    [Test]
+    public void Battlefields_TurnOnAgentsThatHaveAPlace() {
+        List<Script> battlefields = scripts!.Where(script => script.On.Count > 0 && script.Spawns.Count > 0).OrderBy(script => script.MapXBlock).ToList();
+        TestContext.Out.WriteLine($"{battlefields.Count} scripts turn agents on and spawn npcs:");
+        var placeless = new List<string>();
+        foreach (Script script in battlefields) {
+            Dictionary<int, Ms2TriggerAgent> mapAgents = (agents!.GetValueOrDefault(script.MapXBlock) ?? []).GroupBy(agent => agent.TriggerId)
+                .ToDictionary(group => group.Key, group => group.First());
+            int placed = script.On.Count(id => mapAgents.TryGetValue(id, out Ms2TriggerAgent? agent) && agent.Position != null);
+            TestContext.Out.WriteLine($"  {script.MapXBlock}/{script.Name}: agents on {script.On.Count} ({placed} placed), off {script.Off.Count}, " +
+                                      $"map agents {mapAgents.Count} ({mapAgents.Values.Count(agent => agent.Enabled)} enabled), spawn points {script.Spawns.Count}");
+            placeless.AddRange(script.On.Where(id => mapAgents.TryGetValue(id, out Ms2TriggerAgent? agent) && agent.Position == null)
+                .Select(id => $"{script.MapXBlock}/{script.Name}: {id}"));
+        }
+        Assert.That(battlefields.Select(script => script.Name), Has.Some.EqualTo("tria_seige").IgnoreCase);
+        Assert.That(placeless, Is.Empty, string.Join("\n", placeless.Take(40)));
+    }
+}

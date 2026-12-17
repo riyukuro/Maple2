@@ -16,11 +16,12 @@ namespace Maple2.Server.Tests.Ingest;
 // these tests, so they share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
 // safe zones as the mapper makes them, the first two bounding markers, the weapon cubes' values, the weapon cubes the
 // ingest and the server's map storage keep, the ids of the trigger cameras, actors, meshes and breakables, the
-// trigger skill blocks, the npc ids of each spawn point and each patrol's loop flag and waypoint count.
+// trigger skill blocks, the npc ids of each spawn point and each patrol's loop flag and waypoint count, and the
+// trigger agents as the ingest maps them.
 internal static class MapXBlockCensus {
     public record Map(HashSet<int> Boxes, HashSet<int> Spawns, List<Ms2RegionSpawn> Regions, List<Ms2SafeZone> SafeZones, List<Vector3> Corners,
         List<WeaponCube> Weapons, TriggerObjects Triggers, List<Vector3> KeptWeapons, List<TriggerSkill> Skills,
-        Dictionary<int, List<int>> SpawnNpcs, Dictionary<string, Patrol> Patrols);
+        Dictionary<int, List<int>> SpawnNpcs, Dictionary<string, Patrol> Patrols, List<Ms2TriggerAgent> Agents);
 
     // A patrol (MS2PatrolData) by its entity name: whether it loops and how many waypoints it has.
     public record Patrol(bool IsLoop, int WayPoints);
@@ -70,8 +71,9 @@ internal static class MapXBlockCensus {
     }
 
     private static Map Census(MapEntityMapper mapper, string xblock, IEnumerable<IMapEntity> entities) {
-        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), [], [], [], []);
+        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), [], [], [], [], []);
         var weaponEntities = new List<IMapEntity>();
+        var agentEntities = new List<IMapEntity>();
         foreach (var entity in entities) {
             // Each kind on its own, as the tests' own OfType walks did (an entity may be of more than one).
             if (entity is IMS2TriggerBox box) {
@@ -100,6 +102,9 @@ internal static class MapXBlockCensus {
             if (entity is IMS2TriggerActor triggerActor) {
                 map.Triggers.Actors.Add((int) triggerActor.TriggerObjectID);
             }
+            if (entity is IMS2TriggerAgent) {
+                agentEntities.Add(entity);
+            }
             if (entity is IMS2TriggerMesh mesh) {
                 map.Triggers.Meshes.Add((int) mesh.TriggerObjectID);
             }
@@ -124,6 +129,12 @@ internal static class MapXBlockCensus {
         foreach (MapEntity mapped in mapper.ParseMap(xblock, weaponEntities)) {
             if (Maple2.Database.Storage.MapEntityStorage.ObjectWeaponOf(mapped.Block) is { } kept) {
                 map.KeptWeapons.Add(kept.Position);
+            }
+        }
+        // The trigger agents through the ingest's own mapping, as the server's field takes them.
+        foreach (MapEntity mapped in mapper.ParseMap(xblock, agentEntities)) {
+            if (mapped.Block is Ms2TriggerAgent agent) {
+                map.Agents.Add(agent);
             }
         }
         return map;
