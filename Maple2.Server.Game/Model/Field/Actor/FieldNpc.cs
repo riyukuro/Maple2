@@ -362,6 +362,14 @@ public class FieldNpc : Actor<Npc> {
 
     public MS2PatrolData? Patrol { get; private set; }
     private bool scriptPatrol;
+    // A trigger's MoveNpc set a new path since the last idle update: what the npc was doing for the old path stops there
+    // (DoIdleBehavior).
+    private bool scriptPathChanged;
+    // The patrol leg on its way (patrolLegTask): its path and the index of the waypoint it goes to. NextWaypoint moves on
+    // to the next waypoint (or ends a one-way path) when a leg starts, so a fight that cuts the leg short takes the
+    // npc back to this waypoint (KeepCutScriptLeg).
+    private MS2PatrolData? legPatrol;
+    private int legWaypointIndex;
     // When a monster cut off from home is put back at its spawn (ResetsHome); 0 when none is due.
     private long homeResetTick;
     private int currentWaypointIndex;
@@ -636,7 +644,21 @@ public class FieldNpc : Actor<Npc> {
     private void DoIdleBehavior(long tickCount) {
         hasBeenBattling |= BattleState.InBattle;
 
+        // A trigger moved the npc onto a new path (MoveNpc): the leg, stand or arrive animation of the old path stops
+        // now and the new path's first leg starts on this update. Before, a leg the old path had started ran to its
+        // end first: on 52000076 the trigger moves Lennon onto 2002_C 100-200 ms after the last monster of his fight
+        // dies, and in between his loop 2002_AB had started a leg back up the stairs, which he walked before turning
+        // around. GMS2 retail: he runs toward 2002_C at once. Held here, not in SetPatrolData: a block jump in flight
+        // (no idle update) lands first.
+        if (scriptPathChanged) {
+            scriptPathChanged = false;
+            idleTask?.Cancel();
+            idleTask = null;
+            idleTaskLimitTick = 0;
+        }
+
         if (BattleState.InBattle) {
+            KeepCutScriptLeg();
             idleTask?.Cancel();
             idleTask = null;
             homeResetTick = 0;
@@ -722,6 +744,23 @@ public class FieldNpc : Actor<Npc> {
 
             idleTask = NextRoutine(tickCount);
         }
+    }
+
+    // A fight cut the script path's leg short before its waypoint: the path goes back to that waypoint, so the walk
+    // on after the fight (NpcTargetRules.ResumesScriptPath) goes there, not past it. Before, the waypoint after it came
+    // next (on the loop 2002_AB, back where the npc came from), and a cut last leg of a one-way path had already ended
+    // the path: the npc walked to a point near the end at its return walk and skipped the end's arrive animation.
+    private void KeepCutScriptLeg() {
+        if (legPatrol is null || idleTask is null || !ReferenceEquals(idleTask, patrolLegTask) || !scriptPatrol
+            || !NpcTargetRules.ResumesScriptPath(Value.Metadata.Basic.Friendly, true)
+            || AtWaypoint(legPatrol.WayPoints[legWaypointIndex])) {
+            return;
+        }
+        Patrol = legPatrol;
+        currentWaypointIndex = legWaypointIndex;
+        arriveAtEnd = null;
+        patrolLegTask = null;
+        legPatrol = null;
     }
 
     // One target search (500 ms) and a tick with no new target.
@@ -1015,6 +1054,11 @@ public class FieldNpc : Actor<Npc> {
                     Logger.Warning("No walk sequence found for npc {NpcId} in patrol {PatrolId}", Value.Metadata.Id, Patrol.Uuid);
                 }
             }
+        }
+
+        if ((approachTask?.Status ?? NpcTaskStatus.Cancelled) != NpcTaskStatus.Cancelled) {
+            legPatrol = Patrol;
+            legWaypointIndex = currentWaypointIndex;
         }
 
         MS2WayPoint lastWaypoint = Patrol.WayPoints.Last();
@@ -1593,8 +1637,10 @@ public class FieldNpc : Actor<Npc> {
         currentWaypointIndex = 0;
         arriveAtEnd = null;
         patrolLegTask = null;
+        legPatrol = null;
         scriptPatrol = byScript;
         if (byScript) {
+            scriptPathChanged = true;
             Logger.Debug("Npc {NpcId} ({ObjectId}) on map {MapId} takes patrol {Patrol} from a trigger at {Position}",
                 Value.Metadata.Id, ObjectId, Field.MapId, newPatrolData.Name, Position);
         }
@@ -1624,6 +1670,7 @@ public class FieldNpc : Actor<Npc> {
         // Clear patrol data
         Patrol = null;
         currentWaypointIndex = 0;
+        legPatrol = null;
     }
 
     public FieldPlayer? GetLastAttacker() => lastAttackerObjectId == 0 ? null : CreditedPlayer(lastAttackerObjectId);

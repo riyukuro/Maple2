@@ -16,10 +16,11 @@ namespace Maple2.Server.Tests.Ingest;
 // The whole list of friendly npcs a trigger walks along a path (move_npc) in the data pack (MS2_DATA_FOLDER, KR or NA):
 // they fight the monsters in sight on the way and walk on along the path after the fight (NpcTargetRules
 // .ResumesScriptPath), as Lennon (21900093) does in the GMS2 retail run of Root of Darkness (52000076). A path that loops
-// never ends, so the walkers sent on a looping path of more than one waypoint are the ones a rule that held the npc to
-// its path kept from every fight for the whole run: in both packs Lennon on 02000349 and 52000076 (spawn point 2002,
-// MS2PatrolData2002_AB) and 24002205 on 02000355 (spawn point 2097, MS2PatrolData2097_A). Every test here calls
-// Assert.Ignore without the data pack.
+// never ends, so a rule that held the npc to its path kept the walkers sent on a looping path from every fight for the
+// whole run: of more than one waypoint, in both packs Lennon on 02000349 and 52000076 (spawn point 2002,
+// MS2PatrolData2002_AB) and 24002205 on 02000355 (spawn point 2097, MS2PatrolData2097_A); of one waypoint, 39 rows (12
+// npcs on 7 maps) in both packs, among them Lennon's 2002_C and 2003_A-2006_A. Every test here calls Assert.Ignore without
+// the data pack.
 public class ScriptPathAllyDataTests {
     private record Walker(string Map, int SpawnId, string Patrol, NpcMetadata Npc, MapXBlockCensus.Patrol Path, List<NpcMetadata> Monsters);
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Server.Core.Constants;
@@ -109,6 +109,52 @@ public class NpcSkillCastTests : NpcCastFixture {
         StartCaster(Rig, Skill(50100001, ("Attack_01_A", "p0")));
 
         Assert.DoesNotThrow(() => npc.MovementState.StateSkillEvent("end"));
+    }
+
+    // A walk that ends while a cast runs over it (the chase the AI drops under the cast, a script's MoveNpc that cancels
+    // the walk) leaves the npc in the skill state: the cast's sequence plays on and its end key ends the cast. Lennon
+    // (21900093) in Root of Darkness stood idle with his cast running for good, the trigger's MoveNpc waiting under it.
+    [Test]
+    public void WalkEndingUnderACast_LeavesTheCastRunning() {
+        StartCaster(["Idle_A", "Attack_Idle_A", "Attack_01_A", "Walk_A", "Run_A"], Skill(50100001, ("Attack_01_A", "p0")));
+        NpcTask task = Cast(50100001);
+        Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.PcSkill));
+        // The AI's chase, queued under the running cast (a lower priority: it waits there).
+        NpcTask walk = npc.MovementState.TryMoveTo(new System.Numerics.Vector3(1800, 0, 0), true);
+        npc.TaskState.Update(Field.FieldTick);
+        Assert.That(walk.Status, Is.EqualTo(Maple2.Server.Game.Model.Enum.NpcTaskStatus.Pending));
+
+        walk.Cancel();
+        npc.MovementState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(walk.IsDone, Is.True);
+            Assert.That(task.IsDone, Is.False);
+            Assert.That(npc.MovementState.State, Is.EqualTo(ActorState.PcSkill));
+            Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Attack_01_A"));
+        });
+        npc.MovementState.StateSkillEvent("end");
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.True);
+            Assert.That(npc.MovementState.CastTask, Is.Null);
+        });
+    }
+
+    // A cast whose sequence stopped playing (another one took the actor's animation) gets no more keys: it ends, and the
+    // npc idles, instead of running on with the AI waiting on it.
+    [Test]
+    public void CastWhoseSequenceStopped_Ends() {
+        StartCaster(Rig, Skill(50100001, ("Attack_01_A", "p0")));
+        NpcTask task = Cast(50100001);
+
+        npc.Animation.TryPlaySequence("Attack_Idle_A", 1f, Maple2.Server.Game.Model.Enum.AnimationType.Misc);
+        npc.MovementState.Update(Field.FieldTick);
+
+        Assert.Multiple(() => {
+            Assert.That(task.IsDone, Is.True);
+            Assert.That(npc.MovementState.CastTask, Is.Null);
+            Assert.That(npc.MovementState.State, Is.Not.EqualTo(ActorState.PcSkill));
+        });
     }
 
     // Cancelling a running cast drops the skill state.

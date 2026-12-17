@@ -1,11 +1,17 @@
+using System.Linq;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
+using Caching;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Game.Model.Enum;
+using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -38,6 +44,8 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         NpcMetadata allyData = AiStateTests.Npc(AllyId);
         allyData = allyData with {
             Basic = allyData.Basic with { Friendly = 1, AttackGroup = 2, DefenseGroup = 1 },
+            // It walks its legs (a speed of 0 stands).
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
             Distance = new NpcMetadataDistance(0, 2500, 300, 300, 2500, 300, 300),
         };
         NpcMetadata mobData = AiStateTests.Npc(MobId);
@@ -45,7 +53,13 @@ public class NpcScriptPathFightTests : TriggerTestBase {
             Basic = mobData.Basic with { Friendly = 0, AttackGroup = 1, DefenseGroup = 2 },
             Distance = new NpcMetadataDistance(0, 100, 300, 300, 100, 300, 300),
         };
-        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(["Idle_A", "Walk_A", "Run_A", "Attack_Idle_A"], allyData, mobData));
+        string[] sequences = ["Idle_A", "Walk_A", "Run_A", "Attack_Idle_A"];
+        typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(sequences, allyData, mobData));
+        // Each sequence ends at 1 s, as a model's loop does (NpcWalkChainTests): a walk plays on from its end key.
+        var animations = new LRUCache<string, AnimationMetadata>(10, 1);
+        animations.AddReplace("test_model", new AnimationMetadata("test_model", sequences.Select((name, i) =>
+            new AnimationSequenceMetadata(name, (short) (i + 1), 5, [new AnimationKey("end", 1f)])).ToDictionary(sequence => sequence.Name)));
+        typeof(NpcMetadataStorage).GetField("AniCache", Any)!.SetValue(Field.NpcMetadata, animations);
         typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
             AiStateTests.AiTable(new AiMetadata(AiPath, [], [], [], [], false, "", "")));
         SetTick(1_000_000);
@@ -73,6 +87,30 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         }
     }
 
+    // Where the patrol leg on its way goes (null: no leg).
+    private Vector3? LegGoal() => typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally) switch {
+        MovementState.NpcMoveToTask move => move.Position,
+        MovementState.NpcFlyToTask fly => fly.Position,
+        _ => null,
+    };
+
+    private NpcTask? IdleTask() => (NpcTask?) typeof(FieldNpc).GetField("idleTask", Any)!.GetValue(ally);
+
+    // The path the trigger moves the npc on with after the fight (as 2002_C): one way, away from the loop.
+    private static MS2PatrolData PathC() => new("uuid-c", "MS2PatrolData_2002_C", false, 1, false, [
+        new MS2WayPoint("c1", true, new Vector3(2000, 600, 0), Vector3.Zero, "Run_A", "", 0, false),
+        new MS2WayPoint("c2", true, new Vector3(3000, 600, 0), Vector3.Zero, "Run_A", "", 0, false),
+    ]);
+
+    // The monster spawned out of the ally's sight (Spawn(6000)) comes in sight beside it.
+    private void MobComesInSight() => mob.Position = ally.Position + new Vector3(400, 0, 0);
+
+    private void EndTheFight() {
+        Assert.That(ally.BattleState.Target, Is.SameAs(mob));
+        // The field's scheduler does not run here: the monster leaves the field as RemoveNpcNow takes it out.
+        Assert.That(Field.Mobs.TryRemove(mob.ObjectId, out _), Is.True);
+    }
+
     // The monster spawns in the ally's sight while the ally walks the script's loop: the ally takes it as its target.
     // Before, the ally held to the path (no monster search, a monster target let go of) and never fought.
     [Test]
@@ -98,14 +136,95 @@ public class NpcScriptPathFightTests : TriggerTestBase {
     public void FriendlyOnScriptPath_WalksOnAlongThePathAfterTheFight() {
         Spawn(400);
         Run(2000);
-        Assert.That(ally.BattleState.Target, Is.SameAs(mob));
-        // The field's scheduler does not run here: the monster leaves the field as RemoveNpcNow takes it out.
-        Assert.That(Field.Mobs.TryRemove(mob.ObjectId, out _), Is.True);
+        EndTheFight();
         Run(3000);
         Assert.That(ally.BattleState.InBattle, Is.False);
         Assert.That(ally.OnScriptPath, Is.True);
         Assert.That(ally.Patrol?.Name, Is.EqualTo("MS2PatrolData_2002_AB"));
-        Assert.That(typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally), Is.Not.Null, "a leg of the path runs");
+        // The fight cut the first leg (to w1) short: the walk on goes to w1, not past it back to w2 where it came from.
+        Assert.That(LegGoal(), Is.EqualTo(new Vector3(1000, -600, 0)), "the cut leg's waypoint");
+        Assert.That(typeof(FieldNpc).GetField("hasBeenBattling", Any)!.GetValue(ally), Is.EqualTo(false), "no walk back to the spawn");
+    }
+
+    // The trigger moves the ally onto a new path while it fights: after the fight it walks the new path.
+    [Test]
+    public void FriendlyOnScriptPath_MoveNpcDuringFight_StartsNewPathAfterFight() {
+        Spawn(400);
+        Run(2000);
+        Assert.That(ally.BattleState.InBattle, Is.True);
+        ally.SetPatrolData(PathC(), byScript: true);
+        Run(1000);
+        Assert.That(ally.BattleState.Target, Is.SameAs(mob), "the new path does not end the fight");
+        EndTheFight();
+        Run(3000);
+        Assert.That(ally.BattleState.InBattle, Is.False);
+        Assert.That(ally.Patrol?.Name, Is.EqualTo("MS2PatrolData_2002_C"));
+        Assert.That(LegGoal(), Is.EqualTo(new Vector3(2000, 600, 0)), "the new path's first leg");
+    }
+
+    // The trigger moves the ally onto a new path right after the fight, while the leg the old loop started after the
+    // fight runs: the old leg stops and the new path's first leg starts on the next update. 52000076: the trigger moves
+    // Lennon onto 2002_C 100-200 ms after the last monster dies. Before, the old leg ran to its waypoint first (Lennon
+    // ran back up the stairs to the loop's waypoint, then turned around).
+    [Test]
+    public void FriendlyOnScriptPath_MoveNpcRightAfterFight_CancelsStaleLeg() {
+        Spawn(400);
+        Run(2000);
+        EndTheFight();
+        Run(3000);
+        Assert.That(ally.BattleState.InBattle, Is.False);
+        NpcTask? oldLeg = IdleTask();
+        Assert.That(oldLeg, Is.Not.Null);
+        Assert.That(oldLeg!.IsDone, Is.False, "a leg of the old loop runs");
+        ally.SetPatrolData(PathC(), byScript: true);
+        Run(100);
+        Assert.That(oldLeg.Status, Is.EqualTo(NpcTaskStatus.Cancelled), "the old loop's leg stops");
+        Assert.That(LegGoal(), Is.EqualTo(new Vector3(2000, 600, 0)), "the new path's first leg");
+        Assert.That(IdleTask(), Is.Not.SameAs(oldLeg));
+    }
+
+    // A fight cuts a leg of the loop short before its waypoint: after the fight the ally walks on to that waypoint, not
+    // past it to the next one (on 2002_AB, back where it came from).
+    [Test]
+    public void FriendlyOnScriptPath_LegCutByFight_ResumesToItsWaypoint() {
+        Spawn(6000);
+        Run(1000);
+        Assert.That(LegGoal(), Is.EqualTo(new Vector3(1000, -600, 0)), "the first leg runs");
+        Assert.That(ally.Position.Y, Is.LessThan(-10).And.GreaterThan(-570), "part way along the leg");
+        MobComesInSight();
+        Run(2000);
+        Assert.That(ally.BattleState.InBattle, Is.True);
+        EndTheFight();
+        Run(300);
+        Assert.That(ally.BattleState.InBattle, Is.False);
+        Assert.That(ally.Patrol?.Name, Is.EqualTo("MS2PatrolData_2002_AB"));
+        Assert.That(LegGoal(), Is.EqualTo(new Vector3(1000, -600, 0)), "the cut leg's waypoint");
+    }
+
+    // A one-way script path of one waypoint (IsLoop false), its only leg cut short by a fight: the npc stays on the path
+    // through the fight, walks on to the waypoint after it and the path ends there. Before, the path ended as the leg
+    // started, so the npc was off the path in the fight and walked back toward its spawn after it.
+    [Test]
+    public void FriendlyOnOneWayScriptPath_InterruptedLastLeg_ResumesAndEnds() {
+        Spawn(6000);
+        var end = new Vector3(1000, -1500, 0);
+        ally.SetPatrolData(new MS2PatrolData("uuid-e", "MS2PatrolData_2002_E", false, 1, false, [
+            new MS2WayPoint("e1", true, end, Vector3.Zero, "Run_A", "", 0, false),
+        ]), byScript: true);
+        Run(1000);
+        Assert.That(LegGoal(), Is.EqualTo(end), "the only leg runs");
+        Assert.That(ally.Position.Y, Is.LessThan(-10).And.GreaterThan(-1470), "part way along the leg");
+        MobComesInSight();
+        Run(2000);
+        Assert.That(ally.BattleState.InBattle, Is.True);
+        Assert.That(ally.OnScriptPath, Is.True, "the path is kept through the fight");
+        EndTheFight();
+        Run(300);
+        Assert.That(ally.BattleState.InBattle, Is.False);
+        Assert.That(LegGoal(), Is.EqualTo(end), "the cut leg's waypoint");
+        Run(30000);
+        Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(end.X, end.Y)), Is.LessThan(50), "at the path's end");
+        Assert.That(ally.Patrol, Is.Null, "the path ended");
         Assert.That(typeof(FieldNpc).GetField("hasBeenBattling", Any)!.GetValue(ally), Is.EqualTo(false), "no walk back to the spawn");
     }
 }

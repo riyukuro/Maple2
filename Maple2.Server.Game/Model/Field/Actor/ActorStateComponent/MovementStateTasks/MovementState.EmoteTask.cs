@@ -38,7 +38,7 @@ public partial class MovementState {
 
         protected override void TaskFinished(bool isCompleted) {
             movement.emoteLimitTick = 0;
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
 
         public override string ToString() {

@@ -322,6 +322,18 @@ public partial class MovementState {
         State = state;
     }
 
+    // A walk or emote task that pauses or ends while a cast runs leaves the state to the cast. The AI drops the chase it
+    // queued under the cast (the walk ends in the queue, under the running cast), and going idle there plays the idle
+    // sequence over the cast's: its end key never comes, the cast runs on with the npc standing idle and the AI waits on
+    // it for good. Lennon (21900093) in Root of Darkness (52000076) stood so for the rest of the run, the trigger's
+    // move_npc to 2002_C waiting under the cast.
+    private void IdleUnlessCasting() {
+        if (CastTask is { IsDone: false }) {
+            return;
+        }
+        Idle();
+    }
+
     private void Idle(string sequence = "") {
         bool setAttackIdle = false;
 
@@ -416,7 +428,14 @@ public partial class MovementState {
                 Idle();
             }
         } else if (State is not (ActorState.Stun or ActorState.SummonRevive) && actor.Animation.PlayingSequence != stateSequence) {
-            Idle();
+            // A cast whose sequence stopped playing gets no more keys: it ends here (its task goes idle) instead of
+            // running on under the idle sequence with the AI waiting on it.
+            if (State == ActorState.PcSkill && CastTask is { IsDone: false } cast) {
+                cast.Cancel();
+            }
+            if (actor.Animation.PlayingSequence != stateSequence) {
+                Idle();
+            }
         }
 
         Velocity = new Vector3(0, 0, 0);

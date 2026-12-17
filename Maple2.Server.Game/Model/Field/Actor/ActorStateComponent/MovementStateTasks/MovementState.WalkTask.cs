@@ -24,12 +24,12 @@ public partial class MovementState {
         }
 
         protected override void TaskPaused() {
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
 
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
     }
 
@@ -80,12 +80,12 @@ public partial class MovementState {
         }
 
         protected override void TaskPaused() {
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
 
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
     }
 
@@ -108,13 +108,13 @@ public partial class MovementState {
         }
 
         protected override void TaskPaused() {
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
 
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
             movement.isFlying = false;
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
     }
 
@@ -204,14 +204,14 @@ public partial class MovementState {
         }
 
         protected override void TaskPaused() {
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
 
         protected override void TaskFinished(bool isCompleted) {
             movement.walkTask = null;
             movement.walkTarget = null;
             movement.chaseSlot = null;
-            movement.Idle();
+            movement.IdleUnlessCasting();
         }
     }
 
