@@ -1412,6 +1412,22 @@ public partial class FieldManager : IField {
         }
     }
 
+    // An npc's attack that breaks (BrokenOffence above 0) shakes or breaks the vibrate objects its area meets. The
+    // client sends Vibrate only for its own player's tags (CMagic::FUN_141462490 adds a tag only for MyPC or the
+    // rider of its ridee, magicdata.cpp:1592-1624), so an npc's are the server's to send: the official server sends
+    // one packet per object the attack's box meets, at the caster's position, at the attack point (Pamokan's
+    // 50100869 in Ignicore, 02000317). Whether the object breaks is the client's (its defence against the offence).
+    public void VibrateAttack(SkillRecord cast, in Maple2.Tools.Collision.Prism area) {
+        SkillMetadataAttack attack = cast.Attack;
+        if (attack.BrokenOffence <= 0 || AccelerationStructure is null) {
+            return;
+        }
+        Vector3 position = cast.Caster.Position;
+        foreach (FieldVibrateEntity vibrate in VibrateRules.Met(AccelerationStructure.VibrateEntities, position, area, attack.Range, Vibrate.IsHidden)) {
+            Broadcast(VibratePacket.Attack(vibrate.Id.Id, cast, position));
+        }
+    }
+
     // The OX quiz portal of a home (RequestMoveField mode 0 after the client's s2c 5 box): into the event's stadium,
     // first come first served up to the host's most entrants. The host comes back through it after a pause.
     private bool EnterUgcOx(GameSession session) {

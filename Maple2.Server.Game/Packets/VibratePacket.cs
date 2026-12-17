@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Common;
+﻿using System.Numerics;
+using Maple2.Model.Common;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
@@ -22,6 +23,25 @@ public static class VibratePacket {
         pWriter.WriteByte(damage.MotionPoint);
         pWriter.WriteByte(damage.AttackPoint);
         pWriter.Write<Vector3S>(damage.Position);
+        pWriter.WriteInt(Environment.TickCount);
+        pWriter.WriteString();
+        pWriter.WriteByte();
+
+        return pWriter;
+    }
+
+    // An npc's cast (SkillState.SkillCastAttack): the cast's uid, skill, level, motion and attack point at the
+    // caster's position, no bone and flag 0, as the official server sends it for an npc's attack.
+    public static ByteWriter Attack(string entityId, SkillRecord cast, Vector3 position) {
+        var pWriter = Packet.Of(SendOp.Vibrate);
+        pWriter.Write<Command>(Command.Attack);
+        pWriter.WriteString(entityId);
+        pWriter.WriteLong(cast.CastUid);
+        pWriter.WriteInt(cast.SkillId);
+        pWriter.WriteShort(cast.Level);
+        pWriter.WriteByte(cast.MotionPoint);
+        pWriter.WriteByte(cast.AttackPoint);
+        pWriter.Write<Vector3S>(position);
         pWriter.WriteInt(Environment.TickCount);
         pWriter.WriteString();
         pWriter.WriteByte();

@@ -40,6 +40,8 @@ public class SkillState {
         foreach (IActor target in actor.Field.GetTargets(actor, [attackPrism], attack.Range, queryLimit, sort: sort)) {
             resolvedTargets.Add(target);
         }
+        // The vibrate objects the area meets, whether or not it hit an actor (FieldManager.VibrateAttack).
+        actor.Field.VibrateAttack(cast, attackPrism);
         // An attack on friends is aimed at the friends its range takes, not at the npc's battle target (CastTargets
         // gives the hostile one), never at the npc itself, and its records name them (NpcFriendlyAim). The hit keeps
         // the caster an includeCaster range takes.
