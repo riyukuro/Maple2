@@ -272,6 +272,7 @@ public partial class FieldManager {
 
         if (npc.Basic.Friendly > 0) {
             Npcs[fieldNpc.ObjectId] = fieldNpc;
+            AddPassageGate(fieldNpc);
         } else {
             Mobs[fieldNpc.ObjectId] = fieldNpc;
             if (!playerSummon) {
@@ -2304,6 +2305,7 @@ public partial class FieldManager {
         }
         NpcEffects.TryRemove(objectId, out _);
         ShadowGaugeRemoved(objectId);
+        RemovePassageGate(npc);
         npc.RemoveSummons();
         // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node, a lifetime): the release goes out before
         // the removal, as at its death (GrabReleaseRules); a dead one sent it at its death.

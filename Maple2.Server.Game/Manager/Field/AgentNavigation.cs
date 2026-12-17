@@ -595,6 +595,11 @@ public sealed class AgentNavigation {
     // With the map's collision the move never ends inside a solid the navmesh runs through: it ends short of where
     // the body first meets that solid, or does not move at all (InSolid).
     public bool MoveStraight(Vector3 position, float maxDrop = 0, bool mustGetBack = false) {
+        Vector3 held = HeldAtGates(npc.Position, position);
+        if (held != position && Vector3.DistanceSquared(held, npc.Position) < 1) {
+            return false;
+        }
+        position = held;
         float scale = DotRecastHelper.MapRotation.GetRightAxis().Length();
         DtNavMeshQuery query = crowd.GetNavMeshQuery();
         IDtQueryFilter filter = crowd.GetFilter(0);
@@ -624,6 +629,7 @@ public sealed class AgentNavigation {
     // Where a straight move over the navmesh from one point towards another ends (StraightMove: at the first wall or
     // ledge), as an npc position; null when the start is off the mesh or the end is inside a solid of the map.
     public Vector3? StraightEnd(Vector3 from, Vector3 to) {
+        to = HeldAtGates(from, to);
         if (!StraightMove(crowd.GetNavMeshQuery(), crowd.GetFilter(0), navigation.MeshPoint(from), navigation.MeshPoint(to), out RcVec3f end)) {
             return null;
         }
@@ -670,7 +676,26 @@ public sealed class AgentNavigation {
         return navigation.NpcPosition(agent.npos);
     }
 
+    // The next walk segment. A living gate's wall in the way (FieldManager.HoldAtGates, PassageGateRules) ends it short
+    // of the wall, from where the npc stands: no npc walks through a closed gate.
     public (Vector3 Start, Vector3 End) Advance(TimeSpan timeSpan, float speed, out bool followSegment) {
+        (Vector3 Start, Vector3 End) segment = AdvancePath(timeSpan, speed, out followSegment);
+        // A navigation made without an npc on a field (the path tests) has no gates.
+        if (!followSegment || npc is null) {
+            return segment;
+        }
+        Vector3 end = HeldAtGates(npc.Position, segment.End);
+        return end == segment.End ? segment : (npc.Position, end);
+    }
+
+    // Where a move of the npc from one point to another ends with the living gates that close a passage in the way
+    // (FieldManager.HoldAtGates): a walk, a dash or a push stops short of a gate's wall, as a step jump over it is not
+    // taken (GitHub issue #192). A navigation made without an npc on a field (the path tests) has no gates.
+    private Vector3 HeldAtGates(Vector3 from, Vector3 to) {
+        return npc?.Field is { PassageGates.IsEmpty: false } gateField ? gateField.HoldAtGates(npc, from, to) : to;
+    }
+
+    private (Vector3 Start, Vector3 End) AdvancePath(TimeSpan timeSpan, float speed, out bool followSegment) {
         if (currentWorldPath is { Count: >= 2 }) {
             return AdvanceWorldPath(timeSpan, speed, out followSegment);
         }
@@ -786,8 +811,12 @@ public sealed class AgentNavigation {
             return false;
         }
 
+        Vector3 landing = navigation.NpcPosition(currentPath[currentPathIndex + 1]);
+        if (HeldAtGates(takeoff, landing) != landing) {
+            return false;
+        }
         from = takeoff;
-        to = navigation.NpcPosition(currentPath[currentPathIndex + 1]);
+        to = landing;
         currentPathIndex++;
         currentPathProgress = 0;
         return true;

@@ -22,7 +22,7 @@ public class NpcGroundTests : TriggerTestBase {
     private const int MobId = 21001015;
 
     // A flat poly over map x and y from -2000 to 2000 at the given navmesh height (map z / 100).
-    private static Navigation FloorAt(float height) {
+    internal static Navigation FloorAt(float height) {
         var option = new DtNavMeshCreateParams {
             verts = [0, 0, 0, 0, 0, 400, 400, 0, 400, 400, 0, 0],
             vertCount = 4,
@@ -242,7 +242,7 @@ public class NpcGroundTests : TriggerTestBase {
     }
 
     // Block cells of the 150 grid: columns x0..x1, y0..y1 with their top block at the given cell z (top (z + 1) * 150).
-    private static IEnumerable<(int, int, int)> Cells(int x0, int x1, int y0, int y1, int z) {
+    internal static IEnumerable<(int, int, int)> Cells(int x0, int x1, int y0, int y1, int z) {
         for (int x = x0; x <= x1; x++) {
             for (int y = y0; y <= y1; y++) {
                 yield return (x, y, z);
@@ -255,7 +255,7 @@ public class NpcGroundTests : TriggerTestBase {
     }
 
     // Gives the navigation the map's collision (by name, so the test builds against sources without it too).
-    private static Navigation WithCollision(Navigation navigation, IEnumerable<(int, int, int)> cells,
+    internal static Navigation WithCollision(Navigation navigation, IEnumerable<(int, int, int)> cells,
             FieldCollision.Box[]? boxes = null, FieldCollision.Triangle[]? triangles = null, FieldCollision.Box[]? floorBoxes = null) {
         typeof(Navigation).GetProperty("Collision")?.SetValue(navigation,
             new FieldCollision(cells, boxes ?? [], triangles ?? [], floorBoxes));

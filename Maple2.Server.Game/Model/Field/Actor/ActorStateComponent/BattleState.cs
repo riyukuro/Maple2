@@ -148,6 +148,7 @@ public class BattleState {
         if (Target != previous) {
             actor.AppendDebugMessage($"New target '{GetTargetName()}' (target node)\n");
         }
+        TakeGateInWay();
     }
 
     private string GetTargetName() {
@@ -219,6 +220,21 @@ public class BattleState {
             if (TargetId != 0) {
                 actor.AppendDebugMessage($"New target '{GetTargetName()}'\n");
             }
+        }
+
+        TakeGateInWay();
+    }
+
+    // A monster whose target stands beyond a living gate (PassageGateRules: no npc walks through it) hits the gate. In
+    // the retail Cusp of Life the monsters stop at a gate and its health falls by their hits until it breaks; they walk
+    // on after. A battle npc behind the gate does not fight it: its walk is held at the wall.
+    private void TakeGateInWay() {
+        if (target is not { } current || actor is FieldPet || actor.Field.PassageGates.IsEmpty) {
+            return;
+        }
+        if (actor.Field.GateInWay(actor.Position, current.Position) is { } gate && gate != current && FightsNpc(gate)) {
+            Target = gate;
+            actor.AppendDebugMessage($"New target '{GetTargetName()}' (gate in the way)\n");
         }
     }
 
