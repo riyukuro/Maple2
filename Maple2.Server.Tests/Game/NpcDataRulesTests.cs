@@ -783,7 +783,7 @@ public class NpcDataRulesTests : TriggerTestBase {
     private static NpcMetadata RowNpc(int id) {
         NpcMetadata? row = Rows().FirstOrDefault(r => r.Id == id);
         Assert.That(row, Is.Not.Null, $"npc {id}");
-        return TriggerNpcSpawnTests.Npc(id, row!.Basic.Friendly) with { Basic = row.Basic, Distance = row.Distance };
+        return TriggerNpcSpawnTests.Npc(id, row!.Basic.Friendly) with { Basic = row.Basic, Distance = row.Distance, Action = row.Action };
     }
 
     private FieldNpc SpawnRow(int id, Vector3 offset) {
@@ -851,6 +851,55 @@ public class NpcDataRulesTests : TriggerTestBase {
         FieldNpc nearest = SpawnRow(21810023, new Vector3(1265, 828, 0));
         Tick(600);
         Assert.That(npc.BattleState.Target, Is.SameAs(nearest), "in battle from its spawn");
+    }
+
+    // 52000068: the Devilin Warrior (29000140, sight 150, last sight 4000) went into battle 0.08 s after the demons by it
+    // (29000138, sight 1000, 765 to 912 away) did, with no foe and no ally in battle in its own sight: it joins an ally
+    // that has it in its sight, and then takes a guard in its box.
+    [Test]
+    public void NpcTarget_TriaBattlefield_WarriorJoinsWhenTheDemonsSeeIt() {
+        Spawn(RowNpc(29000140));
+        FieldNpc guard = SpawnRow(21810023, new Vector3(3750, 150, 0));
+        FieldNpc demon = SpawnRow(29000138, new Vector3(750, 150, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "the demon 765 away out of battle");
+        demon.BattleState.ForceTarget(guard);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(guard), "the demon 765 away in battle");
+        Assert.That(TakesNpc(guard, new Vector3(3750, 150, 0)), Is.True, "still with the demon in battle");
+        demon.Position = npc.Position + new Vector3(1200, 0, 0);
+        Assert.That(TakesNpc(guard, new Vector3(3750, 150, 0)), Is.False, "the demon in battle 1200 away, past both sights");
+    }
+
+    // tria_seige: an agent that is on cuts the ally off as it cuts off a foe: the warrior does not join a demon in battle
+    // across it, and does once the agent goes off.
+    [Test]
+    public void NpcTarget_NoJoinAcrossAnAgentThatIsOn() {
+        Navigation navigation = Corridor();
+        Spawn(RowNpc(29000140), navigation: navigation);
+        npc.Position = new Vector3(400, 0, 0);
+        FieldNpc guard = SpawnRow(21810023, new Vector3(2000, 0, 0));
+        FieldNpc demon = SpawnRow(29000138, new Vector3(-800, 0, 0));
+        navigation.SetAgent(8000, Vector3.Zero, 1, true);
+        demon.BattleState.ForceTarget(guard);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.False, "the demon in battle 800 away across the agent");
+        navigation.SetAgent(8000, Vector3.Zero, 1, false);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.True, "agent off");
+    }
+
+    // 52100031: the cannon (21421420, walk and run 0, sight 3000) was in battle from 25 s while 21421425 (sight 450, last
+    // sight 9000) 1092 from it stayed idle 52 s: an ally that cannot move does not call. In the npc's own sight it
+    // still pulls it, as any ally there does.
+    [Test]
+    public void NpcTarget_SiegeMap_CannonDoesNotCall() {
+        Spawn(RowNpc(21421425));
+        FieldNpc foe = SpawnRow(21421408, new Vector3(3000, 0, 0));
+        FieldNpc cannon = SpawnRow(21421420, new Vector3(1092, 0, 0));
+        cannon.BattleState.ForceTarget(foe);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "the cannon in battle 1092 away");
+        cannon.Position = npc.Position + new Vector3(400, 0, 0);
+        Assert.That(TakesNpc(foe, new Vector3(3000, 0, 0)), Is.True, "the cannon in battle 400 away");
     }
 
     // 52100031: 21421421 (sight 450, last sight 9000) took 21421408 3334 away with an ally (21421422) in battle 250

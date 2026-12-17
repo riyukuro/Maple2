@@ -532,12 +532,16 @@ public class BattleState {
         return friendlyType;
     }
 
-    // An idle npc joins the fight of an ally (an npc of its own side that does not fight it) in battle in its sight.
-    // In retail traffic of 52000068, 52100031, 52000076 and 52000069, 645 npcs that entered battle before any hit had a
-    // foe in their sight or such an ally in it, 34 had neither. The ally's foe may stand past this npc's sight: the
-    // Tria demons (52000068, sight 1000) took guards up to 2163 away once the demons by them were in battle. On
-    // 52000076 the south scorpions (24002995, sight 600) stayed idle 16 s with the north group in battle past their
-    // sight and the escort 828 away, and joined when it came in sight.
+    // An idle npc joins the fight of an ally (an npc of its own side that does not fight it) in battle that it sees or
+    // that sees it. In retail traffic of 52000068, 52100031, 52000076 and 52000069, 645 npcs that entered battle before
+    // any hit had a foe in their sight or an in-battle ally in it, 34 had neither. The ally's foe may stand past this
+    // npc's sight: the Tria demons (52000068, sight 1000) took guards up to 2163 away once the demons by them were in
+    // battle, and 29000140 (sight 150) joined 0.08 s after four in-battle demons 765 to 912 away had it in their sight.
+    // An ally that cannot move does not call: on 52100031 the cannon (21421420, walk and run 0, sight 3000) was in
+    // battle from 25 s while the npcs in its sight (21421421 to 21421426) stayed idle about 51 s; with it calling, the
+    // idle time retail contradicts grew from 795 s to 5242 s, without it to 801 s (no other map changed). On 52000076
+    // the south scorpions (24002995, sight 600) stayed idle 16 s with the north group in battle 765 away, past both
+    // sights, and joined when the escort came in sight. An agent that is on cuts the ally off as it cuts off a foe.
     private bool JoinsFight(NpcMetadataDistance distance) {
         IEnumerable<FieldNpc> side = actor.Value.Metadata.Basic.Friendly == 0 ? actor.Field.Mobs.Values : actor.Field.Npcs.Values;
         Vector3 position = actor.Position;
@@ -547,7 +551,17 @@ public class BattleState {
             if (ally == actor || ally is FieldPet || ally.IsDead || ally.IsScriptMarker || FightsNpc(ally) || !ally.BattleState.InBattle) {
                 continue;
             }
-            if (IsInRange((ally.Position - position).LengthSquared(), ally.Position.Z - eye, sightSquared, distance.SightHeightUp, -distance.SightHeightDown)) {
+            float distanceSquared = (ally.Position - position).LengthSquared();
+            bool seen = IsInRange(distanceSquared, ally.Position.Z - eye, sightSquared, distance.SightHeightUp, -distance.SightHeightDown);
+            if (!seen) {
+                NpcMetadataDistance allyDistance = ally.Value.Metadata.Distance;
+                NpcMetadataAction allyAction = ally.Value.Metadata.Action;
+                seen = allyDistance.Sight > 0 && (allyAction.WalkSpeed > 0 || allyAction.RunSpeed > 0)
+                    && IsInRange(distanceSquared, position.Z - (ally.Position.Z + NpcGround.Depth), allyDistance.Sight * allyDistance.Sight,
+                        allyDistance.SightHeightUp, -allyDistance.SightHeightDown);
+            }
+            if (seen && !(actor.Field.Navigation is { AgentsOn: true } navigation
+                          && navigation.AgentsCutOff(searchPoly ??= navigation.StandingPoly(position), ally.Position))) {
                 return true;
             }
         }
