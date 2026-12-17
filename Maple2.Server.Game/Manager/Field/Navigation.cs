@@ -304,13 +304,25 @@ public sealed class Navigation : IDisposable {
         if (!AgentsOn || navMesh is null) {
             return false;
         }
-        DtNavMeshQuery query = Crowd.GetNavMeshQuery();
-        IDtQueryFilter filter = Crowd.GetFilter(0);
-        if (query.FindNearestPoly(MeshPoint(fromNpc), AgentNavigation.NearestPolyExtents, filter, out long fromRef, out _, out _).Failed()
-            || query.FindNearestPoly(MeshPoint(toNpc), AgentNavigation.NearestPolyExtents, filter, out long toRef, out _, out _).Failed()) {
+        return AgentsCutOff(StandingPoly(fromNpc), StandingPoly(toNpc));
+    }
+
+    // From a poly already found (StandingPoly, once for a search over many foes) to an npc standing place.
+    public bool AgentsCutOff(long fromRef, Vector3 toNpc) {
+        if (!AgentsOn || navMesh is null || fromRef == 0) {
             return false;
         }
-        return AgentsCutOff(fromRef, toRef);
+        return AgentsCutOff(fromRef, StandingPoly(toNpc));
+    }
+
+    // The walkable poly nearest an npc standing place; 0 off the mesh.
+    public long StandingPoly(Vector3 npcPosition) {
+        if (navMesh is null) {
+            return 0;
+        }
+        DtNavMeshQuery query = Crowd.GetNavMeshQuery();
+        return query.FindNearestPoly(MeshPoint(npcPosition), AgentNavigation.NearestPolyExtents, Crowd.GetFilter(0), out long polyRef, out _, out _).Failed()
+            ? 0 : polyRef;
     }
 
     private HashSet<long> ClosedPolys() {

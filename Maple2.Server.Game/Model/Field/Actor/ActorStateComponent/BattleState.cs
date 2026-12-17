@@ -53,6 +53,8 @@ public class BattleState {
     public const string KeepBattleTag = "keep_battle";
     private readonly bool keepsBattle;
     private bool battleKept;
+    // The navmesh poly the npc stands on, found once per search for the agent cut-off (Navigation.AgentsCutOff).
+    private long? searchPoly;
 
     // Why the last target was dropped, for the battle end log line (AiState): "dropped" when the path that dropped it
     // names no reason (SetTarget(null), a ranked pick of nobody), else the reason that path sets after the drop.
@@ -287,7 +289,8 @@ public class BattleState {
         if (actor is FieldPet { Battles: true } battlePet && !battlePet.InBattleRange(target.Position)) {
             return false;
         }
-        if (npcFoe && acquiring && actor.Field.Navigation?.AgentsCutOff(actor.Position, target.Position) == true) {
+        if (npcFoe && acquiring && actor.Field.Navigation is { AgentsOn: true } navigation
+            && navigation.AgentsCutOff(searchPoly ??= navigation.StandingPoly(actor.Position), target.Position)) {
             return false;
         }
 
@@ -582,6 +585,7 @@ public class BattleState {
         }
 
         scanDealers = null;
+        searchPoly = null;
         if (dealersFirst && TargetType is NodeTargetType.NearAssociated or NodeTargetType.RandAssociated) {
             scanDealers = actor.CreditedDamage().Select(dealer => dealer.ObjectId).ToHashSet();
             if (scanDealers.Count == 0) {
