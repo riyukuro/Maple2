@@ -41,8 +41,10 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
 
     public FieldInteract(FieldManager field, int objectId, string entityId, InteractObjectMetadata value, IInteractObject interactObject) : base(field, objectId, value) {
         EntityId = entityId;
-        State = InteractState.Normal;
-        nextTick = Environment.TickCount64;
+        // Map interact objects start reactable with no pending timer; StartTriggers then sets trigger-controlled
+        // objects to Normal or Hidden without a boot timer flipping them back on the first tick.
+        State = InteractState.Reactable;
+        nextTick = 0;
         reactLimit = Value.ReactCount > 0 ? Value.ReactCount : int.MaxValue;
         Object = interactObject;
     }
@@ -94,6 +96,9 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
     }
 
     public void SetState(InteractState state) {
+        // An explicit state change cancels any pending reset or hide timer, even when the state is unchanged
+        // (e.g. a trigger holding a recently reacted object at Normal).
+        nextTick = 0;
         if (State == state) {
             return;
         }

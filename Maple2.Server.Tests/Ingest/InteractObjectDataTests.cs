@@ -6,10 +6,15 @@ using System.Reflection;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
+using System.Numerics;
 using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Tests.Game;
 
 namespace Maple2.Server.Tests.Ingest;
 
@@ -164,6 +169,78 @@ public class InteractObjectDataTests {
             Assert.That(fixedExp, Is.GreaterThanOrEqualTo(15));
             Assert.That(dungeonBoss, Is.GreaterThan(10));
             Assert.That(level48, Is.GreaterThan(0));
+        });
+    }
+
+    // Whole-list sweep (GitHub issue #201): every interact object row with resetTime > 0 that any trigger's initial
+    // state sets to Normal (state 0) must stay Normal after the first field tick instead of flipping to Reactable.
+    [Test]
+    public void InitialTriggerNormalObjects_StayNormalAfterFirstTick() {
+        (_, InteractObjectTable table) = Load();
+        string root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER")!;
+        using var reader = new M2dReader(Path.Combine(root, "Xml.m2d"));
+
+        var maps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new SortedSet<int>();
+        foreach (var file in reader.Files) {
+            if (!file.Name.StartsWith("trigger/", StringComparison.OrdinalIgnoreCase)
+                || !file.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+            XmlDocument doc;
+            try {
+                doc = reader.GetXmlDocument(file);
+            } catch {
+                continue;
+            }
+            XmlElement? firstState = doc.SelectSingleNode("//state") as XmlElement;
+            if (firstState == null) {
+                continue;
+            }
+            foreach (XmlElement action in firstState.SelectNodes(".//action")!.OfType<XmlElement>()) {
+                string translated = TriggerTranslate.TranslateAction(action.GetAttribute("name"));
+                if (!translated.Equals("Set Interact Object", StringComparison.OrdinalIgnoreCase)
+                    && !translated.Equals("set_interact_object", StringComparison.OrdinalIgnoreCase)) {
+                    continue;
+                }
+                string stateText = action.HasAttribute("arg2") ? action.GetAttribute("arg2") : action.GetAttribute("state");
+                if (!int.TryParse(stateText, out int stateValue) || stateValue != 0) {
+                    continue;
+                }
+                string idsText = action.HasAttribute("arg1") ? action.GetAttribute("arg1") : action.GetAttribute("trigger_ids");
+                foreach (string part in idsText.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries)) {
+                    if (int.TryParse(part.Trim(), out int id)
+                        && table.Entries.TryGetValue(id, out InteractObjectMetadata? row)
+                        && row.Time.Reset > 0) {
+                        string[] segs = file.Name.Split('/');
+                        if (segs.Length >= 2) {
+                            maps.Add(segs[1]);
+                        }
+                        ids.Add(id);
+                    }
+                }
+            }
+        }
+
+        var session = new TestGameSession();
+        session.Start();
+        long tick1 = Environment.TickCount64 + 1000;
+        var failures = new List<string>();
+        foreach (int id in ids) {
+            InteractObjectMetadata row = table.Entries[id];
+            var mesh = new Ms2InteractMesh(id, Vector3.Zero, Vector3.Zero);
+            FieldInteract interact = session.Session.Field!.AddInteract(mesh, new InteractMeshObject($"obj-{id}", mesh), row)!;
+            interact.SetState(InteractState.Normal);
+            interact.Update(tick1);
+            if (interact.State != InteractState.Normal) {
+                failures.Add($"{id} (reset={row.Time.Reset}): state {interact.State} after tick 1");
+            }
+        }
+        TestContext.Out.WriteLine($"initial-state Normal with resetTime>0: {ids.Count} distinct ids across {maps.Count} maps, {failures.Count} failures");
+        Assert.Multiple(() => {
+            Assert.That(ids.Count, Is.GreaterThanOrEqualTo(200));
+            Assert.That(maps.Count, Is.GreaterThanOrEqualTo(75));
+            Assert.That(failures, Is.Empty);
         });
     }
 }

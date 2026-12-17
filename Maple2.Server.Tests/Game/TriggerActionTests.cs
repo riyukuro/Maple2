@@ -637,6 +637,147 @@ public class TriggerInteractTests : TriggerTestBase {
             Assert.That(knight.React(), Is.False);
         });
     }
+
+    private FieldInteract AddMapInteract(int id, string entityId, int resetTime, int reactTime = 4000, int hideTime = 0, int? reactCount = null) {
+        var mesh = new Ms2InteractMesh(id, Vector3.Zero, Vector3.Zero);
+        InteractObjectMetadata baseRow = Row(id);
+        var row = baseRow with {
+            ReactCount = reactCount ?? baseRow.ReactCount,
+            Time = new InteractObjectMetadataTime(resetTime, reactTime, hideTime),
+        };
+        FieldInteract? added = test.Session.Field!.AddInteract(mesh, new InteractMeshObject(entityId, mesh), row);
+        Assert.That(added, Is.Not.Null);
+        return added!;
+    }
+
+    // Map interact objects start reactable with no pending boot timer (whether resetTime is 0 or positive)
+    // and keep ReactableTick at 0 at map load so no-start cast logging still applies.
+    [Test]
+    public void MapInteract_StartsReactable_WithoutBootTimer() {
+        Start();
+        FieldInteract withReset = AddMapInteract(10000504, "m-reset", resetTime: 3000000);
+        FieldInteract noReset = AddMapInteract(10000001, "m-noreset", resetTime: 0);
+
+        Assert.Multiple(() => {
+            Assert.That(withReset.State, Is.EqualTo(InteractState.Reactable));
+            Assert.That(noReset.State, Is.EqualTo(InteractState.Reactable));
+            Assert.That(withReset.ReactableTick, Is.EqualTo(0));
+            Assert.That(noReset.ReactableTick, Is.EqualTo(0));
+        });
+
+        long later = Environment.TickCount64 + 1000;
+        withReset.Update(later);
+        noReset.Update(later);
+
+        Assert.Multiple(() => {
+            Assert.That(withReset.State, Is.EqualTo(InteractState.Reactable));
+            Assert.That(noReset.State, Is.EqualTo(InteractState.Reactable));
+            Assert.That(withReset.ReactableTick, Is.EqualTo(0));
+            Assert.That(noReset.ReactableTick, Is.EqualTo(0));
+        });
+    }
+
+    // GitHub issue #201: in 02000293_bf (Katramus Gardens), each glass door stacks two interact objects
+    // (normal 10000504 and key-answer 10000523, resetTime 3000000). The initial trigger state sets both to 0,
+    // and the random pick enables only one of them; door01 waits for object_interacted 10000523,10000504 state 0.
+    // A pending boot timer flipped both to 1 on the first tick, requiring two interactions to open the door.
+    [Test]
+    public void SetInteractObject_NormalAtInit_StaysNormalOnFirstTick_AndDoorOpensOnOneInteract() {
+        Start();
+        FieldInteract normalDoor = AddMapInteract(10000504, "door-normal", resetTime: 3000000);
+        FieldInteract answerDoor = AddMapInteract(10000523, "door-answer", resetTime: 3000000);
+
+        Action("""<action name="set_interact_object" trigger_ids="10000504" state="0" />""");
+        Action("""<action name="set_interact_object" trigger_ids="10000523" state="0" />""");
+
+        long tick1 = Environment.TickCount64 + 1000;
+        normalDoor.Update(tick1);
+        answerDoor.Update(tick1);
+
+        Assert.Multiple(() => {
+            Assert.That(normalDoor.State, Is.EqualTo(InteractState.Normal));
+            Assert.That(answerDoor.State, Is.EqualTo(InteractState.Normal));
+        });
+
+        // Random pick enables only the answer object; the stacked normal object stays 0.
+        Action("""<action name="set_interact_object" trigger_ids="10000523" state="1" />""");
+        long tick2 = tick1 + 1000;
+        normalDoor.Update(tick2);
+        answerDoor.Update(tick2);
+
+        const string doorCondition = """<condition name="object_interacted" interact_ids="10000523,10000504" state="0" />""";
+        Assert.Multiple(() => {
+            Assert.That(normalDoor.State, Is.EqualTo(InteractState.Normal));
+            Assert.That(answerDoor.State, Is.EqualTo(InteractState.Reactable));
+            Assert.That(Condition(doorCondition), Is.False);
+        });
+
+        // One interaction transitions the reactable object to 0 and satisfies the door condition immediately.
+        Assert.That(answerDoor.React(), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(answerDoor.State, Is.EqualTo(InteractState.Normal));
+            Assert.That(Condition(doorCondition), Is.True);
+            Assert.That(normalDoor.React(), Is.False);
+        });
+    }
+
+    // An explicit set_interact_object to Normal (or Hidden) cancels a pending React() reset timer even when the
+    // object is already Normal; an untouched React() still resets after resetTime.
+    [Test]
+    public void SetInteractObject_CancelsPendingResetTimer() {
+        Start();
+        FieldInteract triggerHeld = AddMapInteract(10000504, "held", resetTime: 5000);
+        FieldInteract autoReset = AddMapInteract(10000505, "auto", resetTime: 5000);
+
+        Assert.That(triggerHeld.React(), Is.True);
+        Assert.That(autoReset.React(), Is.True);
+
+        // Trigger explicitly holds the first object at Normal while it is already Normal from React().
+        Action("""<action name="set_interact_object" trigger_ids="10000504" state="0" />""");
+
+        long afterReset = Environment.TickCount64 + 10000;
+        triggerHeld.Update(afterReset);
+        autoReset.Update(afterReset);
+
+        Assert.Multiple(() => {
+            Assert.That(triggerHeld.State, Is.EqualTo(InteractState.Normal));
+            Assert.That(autoReset.State, Is.EqualTo(InteractState.Reactable));
+        });
+    }
+
+    // Setting an object to Hidden after React() cancels its reset timer, so returning it to Normal later does not
+    // resurrect the expired timer.
+    [Test]
+    public void SetInteractObject_HiddenThenNormal_DoesNotResurrectResetTimer() {
+        Start();
+        FieldInteract obj = AddMapInteract(10000504, "hidden-then-normal", resetTime: 5000);
+
+        Assert.That(obj.React(), Is.True);
+        Action("""<action name="set_interact_object" trigger_ids="10000504" state="2" />""");
+        Action("""<action name="set_interact_object" trigger_ids="10000504" state="0" />""");
+
+        obj.Update(Environment.TickCount64 + 10000);
+
+        Assert.That(obj.State, Is.EqualTo(InteractState.Normal));
+    }
+
+    // A used-up map interact object with hideTime > 0 transitions Reactable -> Normal -> Hidden after hideTime
+    // (SetState clears nextTick before React() arms the hide timer).
+    [Test]
+    public void React_WithHideTime_TransitionsNormalThenHidden() {
+        Start();
+        FieldInteract obj = AddMapInteract(10000506, "hide-after-react", resetTime: 10000, reactTime: 1000, hideTime: 5000, reactCount: 1);
+
+        Assert.That(obj.State, Is.EqualTo(InteractState.Reactable));
+        Assert.That(obj.React(), Is.True);
+        Assert.That(obj.State, Is.EqualTo(InteractState.Normal));
+
+        obj.Update(Environment.TickCount64 + 1000);
+        Assert.That(obj.State, Is.EqualTo(InteractState.Normal));
+
+        obj.Update(Environment.TickCount64 + 6000);
+        Assert.That(obj.State, Is.EqualTo(InteractState.Hidden));
+    }
 }
 
 public class TriggerCinematicTests : TriggerTestBase {
