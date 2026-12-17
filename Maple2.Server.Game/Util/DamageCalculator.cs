@@ -96,41 +96,55 @@ public static class DamageCalculator {
     // 10200184 (50 %) put it on the monsters a Berserker hits, so their health-share hits weaken with their attack;
     // nothing read it before. 100 % or more leaves nothing; a negative rate adds nothing. The client never computes
     // damage, so the server chooses the formula.
-    internal static long TargetMaxHpDamage(IActor caster, IActor target, float rate) {
+    // The product is taken in double (a long times a float rounded a 50,000,000 health's 30 % to 15,000,001) and rounded
+    // to 6 decimals before its fraction is dropped, so a share such as 60 % of 50,000 is 30,000, not 29,999.
+    internal static long TargetMaxHpDamage(IActor caster, IActor target, double rate) {
         if (rate <= 0) {
             return 0;
         }
         double cut = Math.Clamp(caster.Stats.Values[SpecialAttribute.ReduceDamageByTargetMaxHp].Multiplier(), 0, 1);
-        return (long) (target.Stats.Values[BasicAttribute.Health].Total * rate * (1 - cut));
+        return (long) Math.Round((double) target.Stats.Values[BasicAttribute.Health].Total * rate * (1 - cut), 6);
     }
 
     // The premium dungeon's battle rides (maps 2000385 and 2000393): Thunder, Alon and Oscar. Their stats are neutral
     // (weapon attack 0, bonus attack 0, physical and magical attack 1) and their skills are rate 0 with a value only,
     // so the plain formula hits a statue of 50000 health for the value itself (2 to 10) and no statue dies before its
-    // AI removes it. Chosen here, an inferred scale not confirmed by retail numbers: a player on one of these rides
-    // hits for the skill's value as a percentage of the target's maximum health, with the value of the KMS2 client's
-    // skill data (skilldata/999.xml), three times the server data's. Every other ride and value skill keeps its damage.
-    private static readonly HashSet<int> PremiumDungeonRides = [99910090, 99910100, 99910110];
-    private static readonly Dictionary<int, int> PremiumDungeonSkillValues = new() {
-        [99910091] = 24, [99910092] = 30, // Thunder (server 8, 10)
-        [99910101] = 6, [99910102] = 24, // Alon (server 2 on both hits, 8)
-        [99910111] = 6, [99910112] = 15, // Oscar (server 2, 5)
+    // AI removes it. The statues' AI (AI_Suicide_01 to 04) removes them 10 s (29000144, round 1), 8 s (29000147,
+    // round 2), 6 s (29000148, round 3) and 4.5 s (29000149, rounds 4 and 5) after they spawn.
+    // Chosen here, an inferred scale that no retail hit number confirms: a player on one of these rides hits one of
+    // these statues for 2.5 times the skill's KMS2 client value (skilldata/999.xml, three times the server data's) as a
+    // percentage of its maximum health, so every ride can still kill a 4.5 s statue after walking to it (Thunder's
+    // 30 + 24 % at the client values needed more hits than its cast time allows in 4.5 s). Every other target, map, ride
+    // and value skill keeps its damage.
+    private const double PremiumDungeonScale = 2.5;
+    private static readonly HashSet<int> PremiumDungeonMaps = [2000385, 2000393];
+    private static readonly HashSet<int> PremiumDungeonStatues = [29000144, 29000147, 29000148, 29000149];
+    private static readonly Dictionary<int, (int RideId, int Value)> PremiumDungeonSkills = new() {
+        [99910091] = (99910090, 24), [99910092] = (99910090, 30), // Thunder (server 8, 10)
+        [99910101] = (99910100, 6), [99910102] = (99910100, 24), // Alon (server 2 on both hits, 8)
+        [99910111] = (99910110, 6), [99910112] = (99910110, 15), // Oscar (server 2, 5)
     };
 
     // The hit of a premium dungeon ride skill, or null when the rule does not apply: a player caster on one of the
-    // rides (a battle ride of weapon attack 0 and bonus attack 0), one of its six skills, rate 0 and a value that is
-    // not a constant.
+    // dungeon's maps riding the skill's own ride (a battle ride of weapon attack 0 and bonus attack 0, the player its
+    // owner), one of its six skills of rate 0 and a value that is not a constant, against one of the dungeon's statues.
     internal static long? PremiumDungeonRideDamage(IActor caster, IActor target, int skillId, SkillMetadataDamage damage) {
-        if (caster is not FieldPlayer player || damage.Rate != 0 || damage.IsConstDamage || damage.Value <= 0
-            || !PremiumDungeonSkillValues.TryGetValue(skillId, out int value)) {
+        if (caster is not FieldPlayer player || target is not FieldNpc npc || target is FieldPet
+            || !PremiumDungeonStatues.Contains(npc.Value.Id)
+            || npc.Value.Metadata.Basic.Friendly != 0 || npc.Value.Metadata.Basic.Class is 4 or 6
+            || !PremiumDungeonMaps.Contains(player.Field.MapId)
+            || damage.Rate != 0 || damage.IsConstDamage || damage.Value <= 0
+            || !PremiumDungeonSkills.TryGetValue(skillId, out (int RideId, int Value) skill)) {
             return null;
         }
-        if (player.Session.Ride?.Ride is not { Action: RideOnActionBattle } ride || !PremiumDungeonRides.Contains(ride.Metadata.Id)
+        if (player.Session.Ride?.Ride is not { Action: RideOnActionBattle } ride
+            || ride.OwnerId != player.ObjectId || ride.Metadata.Id != skill.RideId
+            || ride.Metadata.Stats.GetValueOrDefault(BasicAttribute.MinWeaponAtk) != 0
             || ride.Metadata.Stats.GetValueOrDefault(BasicAttribute.MaxWeaponAtk) != 0
             || ride.Metadata.Stats.GetValueOrDefault(BasicAttribute.BonusAtk) != 0) {
             return null;
         }
-        return TargetMaxHpDamage(caster, target, value / 100f);
+        return TargetMaxHpDamage(caster, target, skill.Value * PremiumDungeonScale / 100);
     }
 
     // Whether a hit of the attack does damage (SkillDamage::HasDamage, 0x1407e0f40): a value, a constDamageByTargetHP,

@@ -7,15 +7,19 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using System.Numerics;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Util;
 using NUnit.Framework;
 
 namespace Maple2.Server.Tests.Game;
 
 // The premium dungeon's battle rides (Thunder 99910090, Alon 99910100, Oscar 99910110; maps 2000385 and 2000393): their
 // six skills are rate 0 with a value only and the rides have weapon attack 0, so the plain formula hit a statue of
-// 50000 health for 2 to 10. On these rides those skills take the KMS2 client's value (three times the server's) as a
-// percentage of the target's maximum health (DamageCalculator.PremiumDungeonRideDamage). Every other value skill, the
-// Iron Hog's constant hits and the dungeon skills off these rides keep their damage.
+// 50000 health for 2 to 10. On these rides, on the dungeon's maps, those skills hit the dungeon's statues (29000144,
+// 29000147, 29000148, 29000149) for 2.5 times the KMS2 client's value (three times the server's) as a percentage of
+// their maximum health (DamageCalculator.PremiumDungeonRideDamage). Every other target, map, caster, ride and value
+// skill, the Iron Hog's constant hits and the dungeon skills off these rides keep their damage.
 public class PremiumDungeonRideTests : NpcHitFixture {
     private const long StatueHealth = 50_000;
 
@@ -59,10 +63,17 @@ public class PremiumDungeonRideTests : NpcHitFixture {
         }
     }
 
-    // A statue of the dungeon (29000144: 50000 health, no defense) and the player with a ride's neutral stats.
-    private (FieldNpc Statue, FieldPlayer Player) Setup() {
-        FieldNpc statue = Spawn(0);
-        Set(statue.Stats.Values, BasicAttribute.Health, StatueHealth);
+    // A statue of the dungeon (29000144 unless given: 50000 health, no defense) on map 2000393 (or the map given) and the
+    // player with a ride's neutral stats.
+    private (FieldNpc Statue, FieldPlayer Player) Setup(int npcId = 29000144, int map = 2000393, int friendly = 0, int npcClass = 1) {
+        FieldNpc template = Spawn(0);
+        typeof(FieldManager).GetField("<MapId>k__BackingField", Any)!.SetValue(Field, map);
+        NpcMetadata metadata = template.Value.Metadata with {
+            Id = npcId, Basic = template.Value.Metadata.Basic with { Friendly = friendly, Class = npcClass },
+        };
+        FieldNpc? statue = Field.SpawnNpc(metadata, new Vector3(150, 0, 0), Vector3.Zero);
+        Assert.That(statue, Is.Not.Null);
+        Set(statue!.Stats.Values, BasicAttribute.Health, StatueHealth);
         Set(statue.Stats.Values, BasicAttribute.Defense, 0);
         Set(statue.Stats.Values, BasicAttribute.Evasion, 0);
         FieldPlayer player = test.Session.Player;
@@ -79,15 +90,20 @@ public class PremiumDungeonRideTests : NpcHitFixture {
     }
 
     // Puts the player on a battle ride of the riding data's stats (the premium rides: weapon and bonus attack 0).
-    private void Mount(int rideId, long maxWeaponAttack = 0, long physicalAttack = 1) {
+    private void Mount(int rideId, long maxWeaponAttack = 0, long physicalAttack = 1, int? ownerId = null,
+        bool noStatLines = false) {
         var stats = new Dictionary<BasicAttribute, long> {
             [BasicAttribute.MinWeaponAtk] = 0, [BasicAttribute.MaxWeaponAtk] = maxWeaponAttack, [BasicAttribute.BonusAtk] = 0,
             [BasicAttribute.PhysicalAtk] = physicalAttack, [BasicAttribute.MagicalAtk] = 1,
         };
         var metadata = new RideMetadata(rideId, "", new RideMetadataBasic(RideOnType.Battle, 0, 0, 0, false, 0, 0),
-            new RideMetadataSpeed(1, 1, 1, 1), stats);
-        test.Session.Ride.Ride = new Ride(test.Session.Player.ObjectId, metadata, new RideOnActionBattle(rideId, 1, rideId, 1));
+            new RideMetadataSpeed(1, 1, 1, 1), noStatLines ? new Dictionary<BasicAttribute, long>() : stats);
+        test.Session.Ride.Ride = new Ride(ownerId ?? test.Session.Player.ObjectId, metadata, new RideOnActionBattle(rideId, 1, rideId, 1));
     }
+
+    private static SkillMetadataDamage Damage(long value, float rate = 0, bool constant = false) =>
+        new(Count: 1, Rate: rate, HitSpeed: 0, HitDelay: 0, IsConstDamage: constant, Value: value, DamageByTargetMaxHp: 0,
+            SuperArmorBreak: true, Push: null);
 
     // One hit of the skill's attack on the statue, its health full again first.
     private static (DamageType Type, long Amount) Hit(FieldPlayer player, FieldNpc statue, int skillId, long value,
@@ -100,38 +116,100 @@ public class PremiumDungeonRideTests : NpcHitFixture {
         var skill = new SkillMetadata(skillId, 1, null, property, null!, null!);
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
             CompulsionTypes = [],
-            Damage = new SkillMetadataDamage(Count: 1, Rate: rate, HitSpeed: 0, HitDelay: 0, IsConstDamage: constant, Value: value,
-                DamageByTargetMaxHp: 0, SuperArmorBreak: true, Push: null),
+            Damage = Damage(value, rate, constant),
         };
         var record = new DamageRecord(skill, attack) { SkillId = skillId };
         statue.ApplyDamage(player, record, attack);
         return record.Targets[statue.ObjectId].Damage.Single();
     }
 
-    // The six skills on their own rides with the server's values: the client's value as a percentage of 50000.
-    [TestCase(99910090, 99910091, 8, 12_000)] // Thunder: 24 %
-    [TestCase(99910090, 99910092, 10, 15_000)] // Thunder: 30 %
-    [TestCase(99910100, 99910101, 2, 3_000)] // Alon: 6 % on each of its two hits
-    [TestCase(99910100, 99910102, 8, 12_000)] // Alon: 24 %
-    [TestCase(99910110, 99910111, 2, 3_000)] // Oscar: 6 %
-    [TestCase(99910110, 99910112, 5, 7_500)] // Oscar: 15 %
-    public void APremiumRideSkillHitsForTheClientValueAsAShareOfMaxHealth(int ride, int skill, long value, long hit) {
+    // The six skills on their own rides with the server's values: 2.5 times the client's value as a percentage of 50000.
+    [TestCase(99910090, 99910091, 8, 30_000)] // Thunder: 24 x 2.5 = 60 %
+    [TestCase(99910090, 99910092, 10, 37_500)] // Thunder: 30 x 2.5 = 75 %
+    [TestCase(99910100, 99910101, 2, 7_500)] // Alon: 6 x 2.5 = 15 % on each of its two hits
+    [TestCase(99910100, 99910102, 8, 30_000)] // Alon: 24 x 2.5 = 60 %
+    [TestCase(99910110, 99910111, 2, 7_500)] // Oscar: 6 x 2.5 = 15 %
+    [TestCase(99910110, 99910112, 5, 18_750)] // Oscar: 15 x 2.5 = 37.5 %
+    public void APremiumRideSkillHitsAStatueForAShareOfItsMaxHealth(int ride, int skill, long value, long hit) {
         (FieldNpc statue, FieldPlayer player) = Setup();
         Mount(ride);
         Assert.That(Hit(player, statue, skill, value), Is.EqualTo((DamageType.Normal, hit)));
     }
 
-    // Off the ride, on another battle ride (99910350: physical attack 100) or on a ride with a weapon attack, the same
-    // skills keep the plain formula: the value itself.
+    // Every round's statue (10 s, 8 s, 6 s and 4.5 s before its AI removes it) on both dungeon maps.
+    [TestCase(29000144, 2000393)]
+    [TestCase(29000147, 2000393)]
+    [TestCase(29000148, 2000393)]
+    [TestCase(29000149, 2000393)]
+    [TestCase(29000149, 2000385)]
+    public void EveryStatueOfBothMapsTakesTheShare(int npcId, int map) {
+        (FieldNpc statue, FieldPlayer player) = Setup(npcId, map);
+        Mount(99910090);
+        Assert.That(Hit(player, statue, 99910092, 10), Is.EqualTo((DamageType.Normal, 37_500L)));
+    }
+
+    // The share is taken in double: 75 % of 50,000,000 is 37,500,000, and 30 % (a float) is 15,000,000; a long times a
+    // float gave 15,000,001.
+    [Test]
+    public void AShareOfALargeHealthIsExact() {
+        (FieldNpc statue, FieldPlayer player) = Setup();
+        Set(statue.Stats.Values, BasicAttribute.Health, 50_000_000);
+        Mount(99910090);
+        Assert.Multiple(() => {
+            Assert.That(Hit(player, statue, 99910092, 10).Amount, Is.EqualTo(37_500_000));
+            Assert.That(DamageCalculator.TargetMaxHpDamage(player, statue, 0.3f), Is.EqualTo(15_000_000));
+        });
+    }
+
+    // A boss (class 4 or 6) or friendly npc of a statue's id, another npc, a statue on another map: the value itself.
+    [TestCase(29000144, 2000393, 0, 4, TestName = "ABossKeepsTheValue_Class4")]
+    [TestCase(29000144, 2000393, 0, 6, TestName = "ABossKeepsTheValue_Class6")]
+    [TestCase(29000144, 2000393, 2, 1, TestName = "AFriendlyNpcKeepsTheValue")]
+    [TestCase(21000041, 2000393, 0, 1, TestName = "AnotherNpcKeepsTheValue")]
+    [TestCase(29000144, 2000023, 0, 1, TestName = "AStatueOnAnotherMapKeepsTheValue")]
+    public void OtherTargetsAndMapsKeepTheValue(int npcId, int map, int friendly, int npcClass) {
+        (FieldNpc target, FieldPlayer player) = Setup(npcId, map, friendly, npcClass);
+        Mount(99910090);
+        Assert.That(Hit(player, target, 99910092, 10), Is.EqualTo((DamageType.Normal, 10L)));
+    }
+
+    // A player target, an npc caster, the ride of another of the six skills, a passenger (not the ride's owner), a rate
+    // above 0: the rule does not apply.
+    [Test]
+    public void OtherCastersRidesAndRatesDoNotTakeTheShare() {
+        (FieldNpc statue, FieldPlayer player) = Setup();
+        Mount(99910090);
+        Assert.Multiple(() => {
+            Assert.That(DamageCalculator.PremiumDungeonRideDamage(player, player, 99910092, Damage(10)), Is.Null, "a player target");
+            Assert.That(DamageCalculator.PremiumDungeonRideDamage(statue, statue, 99910092, Damage(10)), Is.Null, "an npc caster");
+            Assert.That(DamageCalculator.PremiumDungeonRideDamage(player, statue, 99910092, Damage(10, rate: 1)), Is.Null, "rate 1");
+            Assert.That(DamageCalculator.PremiumDungeonRideDamage(player, statue, 99910092, Damage(10)), Is.EqualTo(37_500), "the rule");
+            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.EqualTo(2), "Alon's skill on Thunder");
+            Mount(99910090, ownerId: player.ObjectId + 1);
+            Assert.That(Hit(player, statue, 99910092, 10).Amount, Is.EqualTo(10), "a passenger");
+        });
+    }
+
+    // Off the ride (all six skills, and after a dismount), on another battle ride (99910350: physical attack 100) or on a
+    // ride with a weapon attack, the same skills keep the plain formula: the value itself.
     [Test]
     public void TheSameSkillsElsewhereKeepTheirValue() {
         (FieldNpc statue, FieldPlayer player) = Setup();
+        (int Skill, long Value)[] skills = [(99910091, 8), (99910092, 10), (99910101, 2), (99910102, 8), (99910111, 2), (99910112, 5)];
         Assert.Multiple(() => {
-            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.EqualTo(2), "on foot");
+            foreach ((int skill, long value) in skills) {
+                Assert.That(Hit(player, statue, skill, value).Amount, Is.EqualTo(value), $"{skill} on foot");
+            }
+            // A ride of no stat lines (no weapon or bonus attack either), so the dismount rebuilds no stats.
+            Mount(99910100, noStatLines: true);
+            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.EqualTo(7_500), "on the ride");
+            test.Session.Ride.Dismount(RideOffType.AdditionalEffect);
+            Assert.That(test.Session.Ride.Ride, Is.Null);
+            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.EqualTo(2), "after the dismount");
             Mount(99910350, physicalAttack: 100);
             Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.EqualTo(2), "on 99910350");
             Mount(99910100, maxWeaponAttack: 10);
-            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.Not.EqualTo(3_000), "a premium ride id with a weapon attack");
+            Assert.That(Hit(player, statue, 99910101, 2).Amount, Is.Not.EqualTo(7_500), "a premium ride id with a weapon attack");
             Mount(99910100);
             Assert.That(Hit(player, statue, 99910101, 2, constant: true).Amount, Is.EqualTo(2), "a constant value");
         });
