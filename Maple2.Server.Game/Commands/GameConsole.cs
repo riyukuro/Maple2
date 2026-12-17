@@ -71,6 +71,10 @@ public class GameConsole : IConsole {
             }
 
             value = value.TrimEnd();
+            // htmlEncoded: true is intentional for NoticePacket.Flags.Banner (0x400): UISystemText's
+            // m_gameWarnMessage2.message.textField sets plain .text, not .htmlText, so HttpUtility.HtmlEncode
+            // would display &#39; literally on the banner for apostrophes in command error messages.
+            // Usage text with <placeholder> angle brackets goes through Out instead so the chat copy encodes them.
             session.Send(NoticePacket.Notice(NoticePacket.Flags.Banner, new InterfaceText(value, true)));
         }
     }

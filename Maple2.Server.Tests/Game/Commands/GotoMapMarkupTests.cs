@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.CommandLine;
+using System.CommandLine.IO;
 using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Xml;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
@@ -9,7 +14,10 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Commands;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.Commands;
@@ -35,7 +43,7 @@ public class GotoMapMarkupTests {
         return new MapMetadataStorage(ctx);
     }
 
-    private static string ReadSingleNoticeMessage(TestGameSession test) {
+    private static (NoticePacket.Flags Flags, string Text) ReadSingleNotice(TestGameSession test) {
         List<byte[]> notices = test.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Notice).ToList();
         Assert.That(notices, Has.Count.EqualTo(1));
         var reader = new ByteReader(notices[0]);
@@ -47,10 +55,15 @@ public class GotoMapMarkupTests {
         string text = reader.ReadUnicodeString();
         Assert.Multiple(() => {
             Assert.That(command, Is.EqualTo(4));
-            Assert.That(flags, Is.EqualTo((short) NoticePacket.Flags.Message));
             Assert.That(formatted, Is.False);
             Assert.That(kind, Is.EqualTo(0));
         });
+        return ((NoticePacket.Flags) flags, text);
+    }
+
+    private static string ReadSingleNoticeMessage(TestGameSession test) {
+        (NoticePacket.Flags flags, string text) = ReadSingleNotice(test);
+        Assert.That(flags, Is.EqualTo(NoticePacket.Flags.Message));
         return text;
     }
 
@@ -109,6 +122,58 @@ public class GotoMapMarkupTests {
             Assert.That(text, Does.StartWith("<b>2 results for '&lt;i&gt;' (1/1):</b>"));
             Assert.That(text, Does.Contain("1001: Area &lt;i&gt;One&lt;/i&gt;"));
             Assert.That(text, Does.Contain("1002: Area &lt;i&gt;Two&lt;/i&gt;"));
+        });
+    }
+
+    [TestCase("set_skill", "&lt;skillIds&gt;", "&lt;enabled&gt;")]
+    [TestCase("spawn_monster", "&lt;spawnIds&gt;", "&lt;autoTarget&gt;")]
+    [TestCase("move_npc", "&lt;spawnId&gt;", "&lt;patrolName&gt;")]
+    [TestCase("set_npc_emotion_sequence", "&lt;spawnId&gt;", "&lt;sequenceName&gt;")]
+    [TestCase("destroy_monster", "&lt;spawnId&gt;", "")]
+    public void TriggerRun_UsageWithAngleBrackets_SendsHtmlEncodedChatNotice(string functionName, string firstPlaceholder, string secondPlaceholder) {
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+        FieldManager field = session.Field!;
+        using var cache = new TriggerCache(null!);
+        typeof(FieldManager).GetField("<TriggerCache>k__BackingField", Any)!.SetValue(field, cache);
+        typeof(FieldManager).GetField("fieldTriggers", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldTrigger>());
+        typeof(MapMetadata).GetField("<XBlock>k__BackingField", Any)!.SetValue(field.Metadata, "xblock");
+        var doc = new XmlDocument();
+        doc.LoadXml("<ms2><state name=\"start\" /></ms2>");
+        cache.AddReplace(("xblock", "main"), TriggerCache.ParseTrigger("xblock", "main", doc));
+        Assert.That(field.AddTrigger(new TriggerModel(1, "main", Vector3.Zero, Vector3.Zero)), Is.Not.Null);
+        test.TakeSent();
+
+        var cmd = new TriggerCommand(session);
+        int exit = cmd.Invoke(["run", functionName], new GameConsole(session));
+
+        Assert.That(exit, Is.EqualTo(0));
+        string text = ReadSingleNoticeMessage(test);
+        Assert.Multiple(() => {
+            Assert.That(text, Does.Contain(firstPlaceholder));
+            Assert.That(text, Does.Not.Contain("<skillIds>").And.Not.Contain("<spawnIds>").And.Not.Contain("<spawnId>"));
+            if (secondPlaceholder.Length > 0) {
+                Assert.That(text, Does.Contain(secondPlaceholder));
+            }
+        });
+    }
+
+    [Test]
+    public void GameConsoleError_KeepsRawApostrophesForPlainTextBanner() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.TakeSent();
+
+        var console = new GameConsole(session);
+        console.Error.WriteLine("Use 'boss list'.");
+
+        (NoticePacket.Flags flags, string text) = ReadSingleNotice(test);
+        Assert.Multiple(() => {
+            Assert.That(flags, Is.EqualTo(NoticePacket.Flags.Banner));
+            Assert.That(text, Is.EqualTo("Use 'boss list'."));
+            Assert.That(text, Does.Not.Contain("&#39;"));
         });
     }
 }

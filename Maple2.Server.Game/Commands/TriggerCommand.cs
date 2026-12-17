@@ -162,7 +162,7 @@ public class TriggerCommand : GameCommand {
             switch (functionName) {
                 case "set_skill":
                     if (parameters.Length < 1) {
-                        ctx.Console.Error.WriteLine("Usage: trigger run set_skill <skillIds> <enabled>");
+                        ctx.Console.Out.WriteLine("Usage: trigger run set_skill <skillIds> <enabled>");
                         return;
                     }
 
@@ -173,7 +173,7 @@ public class TriggerCommand : GameCommand {
                     break;
                 case "spawn_monster":
                     if (parameters.Length < 1) {
-                        ctx.Console.Error.WriteLine("Usage: trigger run spawn_monster <spawnIds> <autoTarget>");
+                        ctx.Console.Out.WriteLine("Usage: trigger run spawn_monster <spawnIds> <autoTarget>");
                         return;
                     }
 
@@ -184,7 +184,7 @@ public class TriggerCommand : GameCommand {
                     break;
                 case "move_npc":
                     if (parameters.Length < 2) {
-                        ctx.Console.Error.WriteLine("Usage: trigger run move_npc <spawnId> <patrolName>");
+                        ctx.Console.Out.WriteLine("Usage: trigger run move_npc <spawnId> <patrolName>");
                         return;
                     }
 
@@ -196,7 +196,7 @@ public class TriggerCommand : GameCommand {
 
                 case "set_npc_emotion_sequence":
                     if (parameters.Length < 2) {
-                        ctx.Console.Error.WriteLine("Usage: trigger run set_npc_emotion_sequence <spawnId> <sequenceName> <duration>");
+                        ctx.Console.Out.WriteLine("Usage: trigger run set_npc_emotion_sequence <spawnId> <sequenceName> <duration>");
                         return;
                     }
                     int npcSpawnId = int.Parse(parameters[0]);
@@ -207,7 +207,7 @@ public class TriggerCommand : GameCommand {
                     break;
                 case "destroy_monster":
                     if (parameters.Length < 1) {
-                        ctx.Console.Error.WriteLine("Usage: trigger run destroy_monster <spawnId>");
+                        ctx.Console.Out.WriteLine("Usage: trigger run destroy_monster <spawnId>");
                         return;
                     }
 
