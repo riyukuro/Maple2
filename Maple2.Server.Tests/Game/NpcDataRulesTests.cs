@@ -809,6 +809,19 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(TakesNpc(escort, new Vector3(448, 414, 0)), Is.True, "escort 610 away, ally in battle 433 away");
     }
 
+    // 52000076: the escort (21900093, sight 2500, last sight 3500) spawned with a scorpion left behind it 3253 away, and
+    // later with one 3446 ahead, both in its last-sight box with no ally in battle; it walked on and went into battle
+    // only with a scorpion in its sight (765-1671 away), so it keeps its path.
+    [Test]
+    public void NpcTarget_EscortMap_EscortKeepsItsPathPastItsSight() {
+        Spawn(RowNpc(21900093));
+        FieldNpc behind = SpawnRow(24002992, new Vector3(22, 3253, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "a scorpion behind 3253 away");
+        Assert.That(TakesNpc(behind, new Vector3(3399, 569, 0)), Is.False, "a scorpion ahead 3446 away");
+        Assert.That(TakesNpc(behind, new Vector3(150, 750, 0)), Is.True, "a scorpion 765 away");
+    }
+
     // 52010038 (the sky fortress): 29000321 (sight 200, last sight 1800) stayed idle with 29000327 1281 away on its
     // floor and no ally in battle by it; it takes one in its sight.
     [Test]
