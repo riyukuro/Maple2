@@ -6,6 +6,8 @@ namespace Maple2.Tools.Collision;
 public sealed class HoleCircle : Circle {
     private readonly Circle hole;
 
+    public float InnerRadius => hole.Radius;
+
     public HoleCircle(in Vector2 origin, float innerRadius, float outerRadius) : base(origin, outerRadius) {
         hole = new Circle(origin, innerRadius);
     }

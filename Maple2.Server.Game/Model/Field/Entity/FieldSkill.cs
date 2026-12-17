@@ -416,7 +416,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     // }
 
                     AddTags(i, j, FireTags(bounce: false, targetRecords.Count));
-                    Field.VibrateObjects(damage, Position);
+                    if (Caster is not FieldPlayer) {
+                        Field.VibrateRegion(damage, prisms);
+                    }
                     foreach (IActor target in targets) {
                         target.ApplyDamage(Caster, damage, attack);
                         // TODO: Set PrevUid?

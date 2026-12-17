@@ -8,8 +8,11 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
@@ -77,7 +80,7 @@ public class NpcVibrateTests : NpcCastFixture {
         Assert.That(VibrateRules.Meets(wall, Area(0, 0, 150), BoxRange with { Type = SkillRegion.None }), Is.False);
     }
 
-    // Met skips a hidden group's object and one too far from the caster for the area to reach.
+    // Met skips a hidden group's object and one too far for the area to reach.
     [Test]
     public void Met_SkipsHiddenAndFarObjects() {
         FieldVibrateEntity[] objects = [
@@ -85,7 +88,7 @@ public class NpcVibrateTests : NpcCastFixture {
             Object("hidden", Vector3.Zero, new Vector3(100, 100, 200), hideGroup: 1),
             Object("far", new Vector3(0, 9000, 0), new Vector3(100, 100, 200)),
         ];
-        List<FieldVibrateEntity> met = VibrateRules.Met(objects, Vector3.Zero, Area(0, 0, 150), BoxRange, id => id == "hidden");
+        List<FieldVibrateEntity> met = VibrateRules.Met(objects, Area(0, 0, 150), BoxRange, id => id == "hidden");
         Assert.That(met.Select(vibrate => vibrate.Id.Id), Is.EqualTo(new[] { "near" }));
     }
 
@@ -142,5 +145,212 @@ public class NpcVibrateTests : NpcCastFixture {
         npc.MovementState.StateSkillEvent("p0");
 
         Assert.That(Sent(SendOp.Vibrate, out _), Is.EqualTo(0));
+    }
+
+    // An object flat along a side has a footprint of two points (a segment) or one (a point), not a polygon: an area
+    // meets it when it reaches the segment or the point, of any area shape.
+    [TestCase(SkillRegion.Box)]
+    [TestCase(SkillRegion.Cylinder)]
+    public void FlatObject_IsMetAsASegmentOrAPoint(SkillRegion shape) {
+        FieldVibrateEntity panel = Object("panel", Vector3.Zero, new Vector3(100, 0, 200));
+        FieldVibrateEntity post = Object("post", Vector3.Zero, new Vector3(0, 0, 200));
+        Prism At(float x, float y) => shape == SkillRegion.Box ? Area(x, y, 100) : new Prism(new Circle(new Vector2(x, y), 10), 100, 10);
+        Assert.Multiple(() => {
+            Assert.That(VibrateRules.Meets(panel, At(45, 0), BoxRange), Is.True, "on the segment");
+            Assert.That(VibrateRules.Meets(panel, At(0, 40), BoxRange), Is.False, "beside the segment");
+            Assert.That(VibrateRules.Meets(panel, At(80, 0), BoxRange), Is.False, "past its end");
+            Assert.That(VibrateRules.Meets(post, At(5, 5), BoxRange), Is.True, "on the point");
+            Assert.That(VibrateRules.Meets(post, At(30, 0), BoxRange), Is.False, "beside the point");
+        });
+    }
+
+    // The packet of an npc's attack: mode 1, the object, the cast's uid, skill and level, motion and attack point 0,
+    // the caster's position, no bone and flag 0.
+    [Test]
+    public void NpcAttack_VibrateCarriesTheCast() {
+        SkillMetadata skill = Breaking(50100869, 95);
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(Object("near", npc.Position, new Vector3(150, 150, 300)));
+        SkillRecord cast = CastOf(skill);
+
+        npc.SkillState.SkillCastAttack(cast, 0, []);
+
+        Assert.That(Sent(SendOp.Vibrate, out List<byte[]> packets), Is.EqualTo(1));
+        var reader = new ByteReader(packets[0], 0);
+        reader.ReadShort(); // opcode
+        Assert.Multiple(() => {
+            Assert.That(reader.ReadByte(), Is.EqualTo(1), "mode");
+            Assert.That(reader.ReadString(), Is.EqualTo("near"));
+            Assert.That(reader.ReadLong(), Is.EqualTo(501), "cast uid");
+            Assert.That(reader.ReadInt(), Is.EqualTo(50100869));
+            Assert.That(reader.ReadShort(), Is.EqualTo(1), "level");
+            Assert.That(reader.ReadByte(), Is.EqualTo(0), "motion point");
+            Assert.That(reader.ReadByte(), Is.EqualTo(0), "attack point");
+            Assert.That(reader.Read<Vector3S>(), Is.EqualTo((Vector3S) npc.Position));
+            reader.ReadInt(); // tick
+            Assert.That(reader.ReadString(), Is.EqualTo(""), "bone");
+            Assert.That(reader.ReadByte(), Is.EqualTo(0), "flag");
+            Assert.That(reader.Available, Is.EqualTo(0));
+        });
+    }
+
+    private SkillRecord CastOf(SkillMetadata skill) {
+        var cast = new SkillRecord(skill, 501, npc);
+        Assert.That(cast.TrySetMotionPoint(0), Is.True);
+        return cast;
+    }
+
+    // The skill with its one attack's broken offence and the given range.
+    private static SkillMetadata Breaking(int id, int offence, SkillMetadataRange range) {
+        SkillMetadata skill = Breaking(id, offence);
+        SkillMetadataMotion motion = skill.Data.Motions[0];
+        return skill with {
+            Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { Range = range }] }] },
+        };
+    }
+
+    private static SkillMetadataRange Cylinder(float radius) =>
+        BoxRange with { Type = SkillRegion.Cylinder, Distance = radius, Height = 300 };
+
+    // A region of one fire at the points, cast by the caster; fired.
+    private void FireRegion(IActor caster, SkillMetadata skill, params Vector3[] points) {
+        var region = new FieldSkill(Field, 905, caster, skill, 100, 1, points) { Position = points[0] };
+        test.TakeSent();
+        region.Update(Field.FieldTick + 100);
+        Assert.That(region.FireCount, Is.EqualTo(0), "fired");
+    }
+
+    private static List<string> Named(List<byte[]> packets, params string[] ids) =>
+        ids.Where(id => packets.Any(packet => Names(packet, id))).ToList();
+
+    // An npc's region sends one Vibrate per object any of its points' areas meets: each point's object, the object
+    // two areas meet once, not the hidden group's or the one between them.
+    [Test]
+    public void NpcRegion_SendsVibrateForTheObjectsItsPointsMeet() {
+        SkillMetadata skill = Breaking(50100869, 95, Cylinder(150));
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(
+            Object("first", new Vector3(0, 3000, 0), new Vector3(50, 50, 200)),
+            Object("second", new Vector3(1000, 3000, 0), new Vector3(50, 50, 200)),
+            Object("shared", new Vector3(500, 3100, 0), new Vector3(1100, 50, 200)),
+            Object("between", new Vector3(500, 3000, 0), new Vector3(50, 50, 200)),
+            Object("hidden", new Vector3(0, 3000, 0), new Vector3(50, 50, 200), hideGroup: 1));
+
+        FireRegion(npc, skill, new Vector3(0, 3000, 0), new Vector3(1000, 3000, 0));
+
+        Assert.That(Sent(SendOp.Vibrate, out List<byte[]> packets), Is.EqualTo(3));
+        Assert.That(Named(packets, "first", "second", "shared", "between", "hidden"), Is.EqualTo(new[] { "first", "second", "shared" }));
+    }
+
+    // A hole cylinder's area is its ring: an object in its hole is not met, one on the ring is.
+    [Test]
+    public void NpcRegion_HoleCylinderMeetsTheRingOnly() {
+        SkillMetadata skill = Breaking(50100869, 95, BoxRange with { Type = SkillRegion.HoleCylinder, Width = 150, EndWidth = 400, Height = 300 });
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(
+            Object("hole", new Vector3(0, 3000, 0), new Vector3(50, 50, 200)),
+            Object("ring", new Vector3(300, 3000, 0), new Vector3(50, 50, 200)),
+            Object("outside", new Vector3(600, 3000, 0), new Vector3(50, 50, 200)));
+
+        FireRegion(npc, skill, new Vector3(0, 3000, 0));
+
+        Assert.That(Sent(SendOp.Vibrate, out List<byte[]> packets), Is.EqualTo(1));
+        Assert.That(Names(packets[0], "ring"), Is.True);
+    }
+
+    // A player's region sends none: its client tags the objects itself (VibrateHandler).
+    [Test]
+    public void PlayerRegion_SendsNoVibrate() {
+        SkillMetadata skill = Breaking(50100869, 95, Cylinder(150));
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(Object("first", new Vector3(0, 3000, 0), new Vector3(50, 50, 200)));
+
+        FireRegion(test.Session.Player, skill, new Vector3(0, 3000, 0));
+
+        Assert.That(Sent(SendOp.Vibrate, out _), Is.EqualTo(0));
+    }
+
+    private const int PathId = 49200001;
+
+    // A straight path along the cast direction, 80 up, with no delay.
+    private static MagicPath Path(float distance, float velocity) {
+        return new MagicPath(Align: false, AlignHeight: 0, Rotate: true, IgnoreAdjust: false, ExplosionByDestroy: true,
+            CatmullRom: false, IgnorePhysXTestInitPosition: false, IgnoreCancelAtSpawnTime: false,
+            Direction: new Vector3(0, 1, 0), FireOffset: new Vector3(0, 0, 80), FireFixed: default, ControlValue0: default,
+            ControlValue1: default, ControlEndOffsetValue: default, TraceTargetOffset: false, TraceTargetDuration: 0,
+            Velocity: velocity, Distance: distance, RotateZDegree: 0, LifeTime: 0, DelayTime: 0, SpawnTime: 0,
+            DestroyTime: 0.1f, ControlRate: 0, LookAtType: 0, PiercingAttackInterval: 0, PiercingAttackMaxTargetCount: 0,
+            NonTargetMoveDistance: 0, MoveEndHoldDuration: 0);
+    }
+
+    // An overlap arrow with a 280 x 50 x 125 box that pierces (KR 49200001): its shots are swept.
+    private static readonly SkillMetadataArrow Wave = new(Overlap: true, Explosion: false, RayPhysXTest: false,
+        NonTarget: SkillTargetType.Owner, BounceType: BounceType.Pierce, BounceCount: 50, BounceRadius: 0, BounceOverlap: false,
+        Collision: new Vector3(280, 50, 125), CollisionAdd: new Vector3(0, -25, 50), RayType: 0);
+
+    // A swept shot sends nothing for the area at the caster when the cast fires (the object beside the caster in its
+    // range), and one Vibrate for the object it passes on its flight, once though several steps meet it.
+    [Test]
+    public void SweptShot_SendsVibrateAlongItsFlightOnce() {
+        SkillMetadata skill = Breaking(50100869, 95, Cylinder(300));
+        SkillMetadataMotion motion = skill.Data.Motions[0];
+        skill = skill with {
+            Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { MagicPathId = PathId, Arrow = Wave }] }] },
+        };
+        StartCaster(Rig, Keys, skill);
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [PathId] = [Path(700, 5000)] }));
+        Vector3 at = npc.Position;
+        PlaceObjects(
+            Object("beside", at + new Vector3(0, 250, 0), new Vector3(100, 100, 300)),
+            Object("passed", at + new Vector3(-500, 0, 0), new Vector3(300, 300, 300)));
+        SkillRecord cast = CastOf(skill);
+        cast.Direction = new Vector3(-1, 0, 0);
+        test.TakeSent();
+
+        npc.SkillState.SkillCastAttack(cast, 0, []);
+        Assert.That(Sent(SendOp.Vibrate, out _), Is.EqualTo(0), "nothing when the cast fires");
+
+        var packets = new List<byte[]>();
+        long until = Environment.TickCount64 + 1000;
+        while (Environment.TickCount64 < until) {
+            Field.Scheduler.InvokeAll();
+            Sent(SendOp.Vibrate, out List<byte[]> sent);
+            packets.AddRange(sent);
+            System.Threading.Thread.Sleep(10);
+        }
+        Assert.That(packets, Has.Count.EqualTo(1));
+        Assert.That(Names(packets[0], "passed"), Is.True);
+    }
+
+    // An attack's check allocates nothing when the map has no objects, when the range has no shape and when its
+    // area meets none of the map's objects (the shapes are made once per map).
+    [Test]
+    public void NpcAttack_CheckAllocatesNothingWhenItMeetsNoObject() {
+        SkillMetadata skill = Breaking(50100869, 95);
+        StartCaster(Rig, Keys, skill);
+        SkillRecord cast = CastOf(skill);
+        Assert.That(cast.TrySetAttackPoint(0), Is.True);
+        Prism area = cast.Attack.GetPrism(npc.Position, npc.Rotation.Z);
+        var none = new Prism(IPolygon.Null, 0, 0);
+
+        long Allocated(Action check) {
+            check();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++) {
+                check();
+            }
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        PlaceObjects();
+        Assert.That(Allocated(() => Field.VibrateAttack(cast, area)), Is.EqualTo(0), "no objects");
+        PlaceObjects(Enumerable.Range(0, 200)
+            .Select(i => Object($"far{i}", npc.Position + new Vector3(5000 + 100 * i, 3000, 0), new Vector3(150, 150, 300), rotation: new Vector3(0, 0, i)))
+            .ToArray());
+        Assert.That(Allocated(() => Field.VibrateAttack(cast, area)), Is.EqualTo(0), "objects the area misses");
+        Assert.That(Sent(SendOp.Vibrate, out _), Is.EqualTo(0));
+        SkillRecord shapeless = CastOf(Breaking(50100869, 95, BoxRange with { Type = SkillRegion.None }));
+        Assert.That(shapeless.TrySetAttackPoint(0), Is.True);
+        Assert.That(Allocated(() => Field.VibrateAttack(shapeless, none)), Is.EqualTo(0), "no shape");
     }
 }

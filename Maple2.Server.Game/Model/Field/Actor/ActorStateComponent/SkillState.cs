@@ -40,8 +40,6 @@ public class SkillState {
         foreach (IActor target in actor.Field.GetTargets(actor, [attackPrism], attack.Range, queryLimit, sort: sort)) {
             resolvedTargets.Add(target);
         }
-        // The vibrate objects the area meets, whether or not it hit an actor (FieldManager.VibrateAttack).
-        actor.Field.VibrateAttack(cast, attackPrism);
         // An attack on friends is aimed at the friends its range takes, not at the npc's battle target (CastTargets
         // gives the hostile one), never at the npc itself, and its records name them (NpcFriendlyAim). The hit keeps
         // the caster an includeCaster range takes.
@@ -62,6 +60,11 @@ public class SkillState {
 
         // The attack's shots are swept when every path of it flies and sweeps (NpcProjectileRules.Swept).
         bool swept = flies && NpcProjectileRules.Swept(attack.Arrow, paths!);
+        // The vibrate objects the area meets, whether or not it hit an actor (FieldManager.VibrateAttack); a swept
+        // shot's are those its box passes on its flight (Fire), not the area at the caster.
+        if (!swept) {
+            actor.Field.VibrateAttack(cast, attackPrism);
+        }
         var shots = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
 
         // A Range or Chain arrow bounces on from every first hit (BounceChain, as the client builds it for its own
@@ -233,6 +236,7 @@ public class SkillState {
         var flight = new NpcProjectileRules.Flight(start, end, path, homing != null);
         var hits = new NpcProjectileRules.Hits(arrow, path);
         var hitActors = new Dictionary<int, IActor>();
+        HashSet<int>? vibrated = null;
 
         void Tick() {
             // The shot flies on when the caster dies or leaves (chosen here); it ends with the field.
@@ -251,6 +255,7 @@ public class SkillState {
 
             IReadOnlySet<int> excluded = hits.Excluded(flight.ElapsedMs);
             Tools.Collision.Prism box = NpcProjectileRules.SweepBox(from, next, forward, arrow);
+            field.VibrateSweep(shot, box, ref vibrated);
             Vector3 travel = next - from;
             Vector3 facing = travel.LengthSquared() > 1e-6f ? Vector3.Normalize(travel) : forward;
             List<IActor> found = field.GetStepTargets(actor, NpcProjectileRules.QueryBox(box), attack.Range,

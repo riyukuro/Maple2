@@ -1392,40 +1392,72 @@ public partial class FieldManager : IField {
         }
     }
 
-    public void VibrateObjects(DamageRecord record, Vector3 position) {
-        if (record.AttackMetadata.BrokenOffence == 0) {
-            // No items are going to vibrate/break.
-            return;
-        }
-
-        float rangeDistance = record.AttackMetadata.Range.Distance;
-        if (AccelerationStructure is null) {
-            return;
-        }
-
-        List<FieldVibrateEntity> vibrateObjects = AccelerationStructure.QueryVibrateObjectsCenterList(position, 2 * new Vector3(rangeDistance, rangeDistance, rangeDistance));
-        foreach (FieldVibrateEntity vibrate in vibrateObjects) {
-            if (vibrate.BreakDefense < record.AttackMetadata.BrokenOffence) {
-                // TODO Keep a record of when the vibrate object was broken. Don't send if it's currently broken and respawning.
-            }
-            Broadcast(VibratePacket.Attack(vibrate.Id.Id, record));
-        }
-    }
-
     // An npc's attack that breaks (BrokenOffence above 0) shakes or breaks the vibrate objects its area meets. The
     // client sends Vibrate only for its own player's tags (CMagic::FUN_141462490 adds a tag only for MyPC or the
     // rider of its ridee, magicdata.cpp:1592-1624), so an npc's are the server's to send: the official server sends
     // one packet per object the attack's box meets, at the caster's position, at the attack point (Pamokan's
     // 50100869 in Ignicore, 02000317). Whether the object breaks is the client's (its defence against the offence).
     public void VibrateAttack(SkillRecord cast, in Maple2.Tools.Collision.Prism area) {
-        SkillMetadataAttack attack = cast.Attack;
-        if (attack.BrokenOffence <= 0 || AccelerationStructure is null) {
+        if (cast.Attack.Range.Type == SkillRegion.None || BreakingShapes(cast.Attack) is not { Length: > 0 } shapes) {
             return;
         }
+        ReadOnlySpan<FieldVibrateEntity> vibrates = AccelerationStructure!.VibrateEntities;
+        var bounded = new VibrateRules.Area(area);
         Vector3 position = cast.Caster.Position;
-        foreach (FieldVibrateEntity vibrate in VibrateRules.Met(AccelerationStructure.VibrateEntities, position, area, attack.Range, Vibrate.IsHidden)) {
-            Broadcast(VibratePacket.Attack(vibrate.Id.Id, cast, position));
+        for (int i = 0; i < shapes.Length; i++) {
+            if (VibrateRules.Meets(shapes[i], bounded) && !Vibrate.IsHidden(vibrates[i].Id.Id)) {
+                Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, cast, position));
+            }
         }
+    }
+
+    // A swept shot's step (SkillState.Fire): the objects its box meets, each once per shot (sent keeps them), at the
+    // caster's position as it is then. The official server sends an npc shot's packets over its flight, one cast uid,
+    // the caster's position moving with the caster (60016031 over 3 s, 50100505 over 4 s).
+    public void VibrateSweep(SkillRecord shot, in Maple2.Tools.Collision.Prism box, ref HashSet<int>? sent) {
+        if (BreakingShapes(shot.Attack) is not { Length: > 0 } shapes) {
+            return;
+        }
+        ReadOnlySpan<FieldVibrateEntity> vibrates = AccelerationStructure!.VibrateEntities;
+        var bounded = new VibrateRules.Area(box);
+        Vector3 position = shot.Caster.Position;
+        for (int i = 0; i < shapes.Length; i++) {
+            if (VibrateRules.Meets(shapes[i], bounded) && !Vibrate.IsHidden(vibrates[i].Id.Id) && (sent ??= []).Add(i)) {
+                Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, shot, position));
+            }
+        }
+    }
+
+    // A region skill's attack (FieldSkill.Fire): the objects any of its cells' areas meets, each once per attack, as
+    // the region's DamageRecord names it (no cast uid, the region's position). A player's region the client tags
+    // itself (VibrateHandler), so only an npc's or the map's is sent here.
+    public void VibrateRegion(DamageRecord damage, ReadOnlySpan<Maple2.Tools.Collision.Prism> areas) {
+        if (damage.AttackMetadata.Range.Type == SkillRegion.None || BreakingShapes(damage.AttackMetadata) is not { Length: > 0 } shapes) {
+            return;
+        }
+        ReadOnlySpan<FieldVibrateEntity> vibrates = AccelerationStructure!.VibrateEntities;
+        Span<bool> met = shapes.Length <= 1024 ? stackalloc bool[shapes.Length] : new bool[shapes.Length];
+        foreach (Maple2.Tools.Collision.Prism area in areas) {
+            var bounded = new VibrateRules.Area(area);
+            for (int i = 0; i < shapes.Length; i++) {
+                if (!met[i] && VibrateRules.Meets(shapes[i], bounded)) {
+                    met[i] = true;
+                }
+            }
+        }
+        for (int i = 0; i < shapes.Length; i++) {
+            if (met[i] && !Vibrate.IsHidden(vibrates[i].Id.Id)) {
+                Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, damage));
+            }
+        }
+    }
+
+    // The map's vibrate object shapes when the attack breaks (BrokenOffence above 0) and the map has any.
+    private VibrateRules.ObjectShape[]? BreakingShapes(SkillMetadataAttack attack) {
+        if (attack.BrokenOffence <= 0 || AccelerationStructure is not { } structure || structure.VibrateEntities.IsEmpty) {
+            return null;
+        }
+        return VibrateRules.Shapes(structure);
     }
 
     // The OX quiz portal of a home (RequestMoveField mode 0 after the client's s2c 5 box): into the event's stadium,

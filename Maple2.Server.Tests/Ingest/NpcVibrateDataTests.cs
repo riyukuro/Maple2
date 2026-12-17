@@ -98,7 +98,7 @@ public class NpcVibrateDataTests {
         List<FieldVibrateEntity> vibrates = Vibrates(root!, "02000317_bf");
 
         Prism area = attack.GetPrism(Caster, Caster.Angle2D(FacePos));
-        HashSet<string> sent = VibrateRules.Met(vibrates.ToArray(), Caster, area, attack.Range, _ => false).Select(v => v.Id.Id).ToHashSet();
+        HashSet<string> sent = VibrateRules.Met(vibrates.ToArray(), area, attack.Range, _ => false).Select(v => v.Id.Id).ToHashSet();
         HashSet<string> official = Sent.Concat(SentUnlessBroken).ToHashSet();
         foreach (FieldVibrateEntity v in vibrates) {
             string tag = sent.Contains(v.Id.Id) ? (official.Contains(v.Id.Id) ? "both" : "OURS") : (official.Contains(v.Id.Id) ? "OFFICIAL" : "");
