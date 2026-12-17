@@ -706,11 +706,12 @@ public class NpcDataRulesTests : TriggerTestBase {
         return npc.BattleState.Target == foe;
     }
 
-    // Retail Tria Battlefield: the Devilin Warrior (sight 150) took a guard over 2700 away, inside its last sight (4000)
-    // on x and y; one past the last sight on x is not taken. Taken, it is kept there.
+    // Retail Tria Battlefield: the Devilin Warrior (sight 150, in battle from its spawn) took a guard over 2700 away,
+    // inside its last sight (4000) on x and y; one past the last sight on x is not taken. Taken, it is kept there.
     [Test]
-    public void NpcTarget_TakenInTheLastSightBox() {
+    public void NpcTarget_InBattle_TakenInTheLastSightBox() {
         Spawn(DevilinDistance());
+        npc.BattleState.KeepBattle = true;
         FieldNpc guard = SpawnFoe(1, Vector3.Zero);
         Assert.That(TakesNpc(guard, new Vector3(2700, 2700, 0)), Is.True, "2700 on x and y (3818 straight)");
         Tick(600);
@@ -724,6 +725,7 @@ public class NpcDataRulesTests : TriggerTestBase {
     [Test]
     public void NpcTarget_TakesTheNearest() {
         Spawn(DevilinDistance());
+        npc.BattleState.KeepBattle = true;
         FieldNpc far = SpawnFoe(1, Vector3.Zero);
         FieldNpc near = SpawnFoe(1, Vector3.Zero);
         far.Position = npc.Position + new Vector3(2000, 0, 0);
@@ -735,6 +737,107 @@ public class NpcDataRulesTests : TriggerTestBase {
         near.Position = npc.Position + new Vector3(2000, 0, 0);
         Tick(600);
         Assert.That(npc.BattleState.Target, Is.SameAs(far));
+    }
+
+    // An idle npc takes an npc foe in its sight only, as it takes a player: the box is for an npc in battle.
+    [Test]
+    public void NpcTarget_Idle_TakenInItsSightOnly() {
+        Spawn(DevilinDistance());
+        FieldNpc guard = SpawnFoe(1, Vector3.Zero);
+        Assert.That(TakesNpc(guard, new Vector3(2700, 2700, 0)), Is.False, "in the box, past the sight");
+        Assert.That(TakesNpc(guard, new Vector3(140, 0, 0)), Is.True, "in the sight");
+    }
+
+    // An idle npc joins the fight of an ally in battle in its sight, and then takes a foe in its box; an ally in battle
+    // past its sight, or one in its sight but out of battle, does not pull it.
+    [Test]
+    public void NpcTarget_JoinsAnAllyInBattleInItsSight() {
+        Spawn(DevilinDistance());
+        FieldNpc guard = SpawnFoe(1, Vector3.Zero);
+        NpcMetadata side = TriggerNpcSpawnTests.Npc(MobId + 1, 0);
+        FieldNpc ally = Field.SpawnNpc(side with { Basic = side.Basic with { AttackGroup = 1 } }, npc.Position, Vector3.Zero)!;
+        ally.Position = npc.Position + new Vector3(100, 0, 0);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.False, "ally out of battle");
+        ally.BattleState.ForceTarget(guard);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.True, "ally in battle 100 away");
+        ally.Position = npc.Position + new Vector3(300, 0, 0);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.False, "ally in battle past the sight (150)");
+    }
+
+    // ---- The pull on maps of retail traffic, with the npc data rows at the places of that traffic.
+
+    private static NpcMetadata RowNpc(int id) {
+        NpcMetadata? row = Rows().FirstOrDefault(r => r.Id == id);
+        Assert.That(row, Is.Not.Null, $"npc {id}");
+        return TriggerNpcSpawnTests.Npc(id, row!.Basic.Friendly) with { Basic = row.Basic, Distance = row.Distance };
+    }
+
+    private FieldNpc SpawnRow(int id, Vector3 offset) {
+        FieldNpc spawned = Field.SpawnNpc(RowNpc(id), npc.Position + offset, Vector3.Zero)!;
+        Assert.That(spawned, Is.Not.Null);
+        spawned.Position = npc.Position + offset;
+        return spawned;
+    }
+
+    // 52000076 (the escort to the fortress): a south scorpion (24002995, sight 600, last sight 1800) stayed idle for 16 s
+    // with the escort (21900093) 828 away and the north group in battle 765 away; it joined when the escort came 559
+    // near, and another joined with the escort 610 away through an ally in battle 433 from it.
+    [Test]
+    public void NpcTarget_EscortMap_SouthGroupWaitsForItsSight() {
+        Spawn(RowNpc(24002995));
+        FieldNpc escort = SpawnRow(21900093, new Vector3(308, 769, 0));
+        FieldNpc north = SpawnRow(24002995, new Vector3(-150, 750, 0));
+        north.BattleState.ForceTarget(escort);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "escort 828 away, ally in battle 765 away");
+        Assert.That(TakesNpc(escort, new Vector3(62, 556, 0)), Is.True, "escort 559 away");
+        north.Position = npc.Position + new Vector3(10, 433, 0);
+        Assert.That(TakesNpc(escort, new Vector3(448, 414, 0)), Is.True, "escort 610 away, ally in battle 433 away");
+    }
+
+    // 52010038 (the sky fortress): 29000321 (sight 200, last sight 1800) stayed idle with 29000327 1281 away on its
+    // floor and no ally in battle by it; it takes one in its sight.
+    [Test]
+    public void NpcTarget_SkyFortress_GuardWaitsForItsSight() {
+        Spawn(RowNpc(29000321));
+        FieldNpc foe = SpawnRow(29000327, new Vector3(1200, 450, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "1281 away");
+        Assert.That(TakesNpc(foe, new Vector3(100, 100, 0)), Is.True, "141 away");
+    }
+
+    // 52000068 (Tria Battlefield): a demon (29000136, sight 1000, last sight 1800) took a guard (21810023) 1365 away when
+    // the demon beside it (29000137, 636 away) went into battle; 29000143 (in battle from its spawn, last sight 4000)
+    // took its nearest guard 1515 away with no ally by it.
+    [Test]
+    public void NpcTarget_TriaBattlefield_DemonsJoinTheirFight() {
+        Spawn(RowNpc(29000136));
+        FieldNpc guard = SpawnRow(21810023, new Vector3(1242, 567, 0));
+        FieldNpc beside = SpawnRow(29000137, new Vector3(450, -450, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "the demon beside out of battle");
+        beside.BattleState.ForceTarget(guard);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(guard), "the demon beside in battle");
+
+        Spawn(RowNpc(29000143));
+        FieldNpc nearest = SpawnRow(21810023, new Vector3(1265, 828, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(nearest), "in battle from its spawn");
+    }
+
+    // 52100031: 21421421 (sight 450, last sight 9000) took 21421408 3334 away with an ally (21421422) in battle 250
+    // from it; with that ally out of battle it waits.
+    [Test]
+    public void NpcTarget_SiegeMap_JoinsThroughItsAlly() {
+        Spawn(RowNpc(21421421));
+        FieldNpc foe = SpawnRow(21421408, new Vector3(3309, 411, 0));
+        FieldNpc ally = SpawnRow(21421422, new Vector3(207, 140, 0));
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.Null, "ally out of battle");
+        ally.BattleState.ForceTarget(foe);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(foe), "ally in battle 250 away");
     }
 
     // A navmesh over map x -3000..3000 (map y -4000..4000): three quads joined at x -100 and 100, the middle one the
@@ -819,6 +922,7 @@ public class NpcDataRulesTests : TriggerTestBase {
     public void NpcTarget_NotTakenAcrossAnAgentThatIsOn() {
         Navigation navigation = Corridor();
         Spawn(DevilinDistance(), navigation: navigation);
+        npc.BattleState.KeepBattle = true;
         FieldNpc guard = SpawnFoe(1, new Vector3(-1000, 0, 0));
         Assert.That(npc.Position.X, Is.EqualTo(1000).Within(1));
         navigation.SetAgent(8000, Vector3.Zero, 1, true);
@@ -843,13 +947,15 @@ public class NpcDataRulesTests : TriggerTestBase {
     }
 
     // Every npc row whose last sight reaches past its sight and that fights npcs (attack group set, friendly or
-    // hostile): a foe inside the last-sight box, outside the sight, is taken and kept; one past the box is not.
+    // hostile), in battle: a foe inside the last-sight box, outside the sight, is taken and kept; one past the box is
+    // not. A row with no sight takes none (KR and NA: 29000322 of 52010038, which retail never had enter battle).
     [Test]
     public void NpcTarget_EveryRow_TakenInsideItsLastSightBox() {
         List<NpcMetadata> all = Rows();
         Spawn(DevilinDistance());
+        npc.BattleState.KeepBattle = true;
         FieldNpc[] foes = [SpawnFoe(1, Vector3.Zero), SpawnFoe(0, Vector3.Zero)];
-        int checkedRows = 0;
+        int checkedRows = 0, blindRows = 0;
         var failures = new List<string>();
         foreach (NpcMetadata row in all) {
             NpcMetadataDistance d = row.Distance;
@@ -861,8 +967,15 @@ public class NpcDataRulesTests : TriggerTestBase {
             foreach (FieldNpc other in foes) {
                 other.Position = new Vector3(-50000, 0, 0);
             }
-            checkedRows++;
             float corner = (d.LastSightRadius - 1) * 0.9f;
+            if (d.Sight <= 0) {
+                blindRows++;
+                if (TakesNpc(foe, new Vector3(corner, corner, 0)) || TakesNpc(foe, new Vector3(50, 0, 0))) {
+                    failures.Add($"{row.Id} with no sight took a foe (last sight {d.LastSightRadius})");
+                }
+                continue;
+            }
+            checkedRows++;
             if (!TakesNpc(foe, new Vector3(corner, corner, 0))) {
                 failures.Add($"{row.Id} not taken at {corner} on x and y (sight {d.Sight}, last sight {d.LastSightRadius})");
                 continue;
@@ -875,8 +988,9 @@ public class NpcDataRulesTests : TriggerTestBase {
                 failures.Add($"{row.Id} taken past the box at {d.LastSightRadius + 20}");
             }
         }
-        TestContext.Out.WriteLine($"{all.Count} rows: {checkedRows} fight npcs with a last sight past their sight");
+        TestContext.Out.WriteLine($"{all.Count} rows: {checkedRows} fight npcs with a last sight past their sight, {blindRows} with no sight");
         Assert.That(checkedRows, Is.GreaterThan(0));
+        Assert.That(blindRows, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join("; ", failures.Take(10))}");
     }
 }

@@ -241,15 +241,16 @@ public class BattleState {
         return ShouldTargetActor(target, radiusSquared, heightUp, heightDown, ref dummyMatch, null);
     }
 
-    // An npc finds and keeps another npc in its last-sight box (npcBox): x and y each within the last-sight radius, the
-    // height in the last-sight window, whatever its sight. Retail Tria Battlefield (52000068): the demons, sight 600,
-    // took guards up to 1801 away on x or y (2163 straight), 29000143 its nearest at 1265 by 1515 straight; the Devilin
-    // Warrior (29000140, sight 150, last sight 4000) took a guard over 2700 away and walked to it. With no target node
-    // the nearest npc is taken (chosen here, as 29000143 did). A search (acquiring) passes over an npc that an agent
-    // that is on cuts off (Navigation.AgentsCutOff): retail had no npc there enter battle while tria_seige kept its
-    // agents on, all did within 1.3 s after they went off.
+    // An npc keeps another npc in its last-sight box (npcBox): x and y each within the last-sight radius, the height in
+    // the last-sight window, whatever its sight. A search (acquiring) takes one there only when the npc joins the fight
+    // (wide, SearchTarget: it is in battle, or an ally in its sight is) and has a sight at all; else an npc foe is
+    // taken in the sight, as a player is. Retail Tria Battlefield (52000068): the demons, sight 1000, took guards up to
+    // 1801 away on x or y (2163 straight) once the demons beside them were in battle, 29000143 its nearest at 1265 by
+    // 1515 straight. With no target node the nearest npc is taken (chosen here, as 29000143 did). A search passes
+    // over an npc that an agent that is on cuts off (Navigation.AgentsCutOff): retail had no npc there enter battle
+    // while tria_seige kept its agents on, all did within 1.3 s after they went off.
     public bool ShouldTargetActor(IActor target, float radiusSquared, float heightUp, float heightDown, ref float currentBestMatch, List<(float, IActor)>? targetCandidates,
-            bool npcBox = false, bool acquiring = false) {
+            bool npcBox = false, bool acquiring = false, bool wide = false) {
         Vector3 position = actor.Position;
         // The height window is taken from the npc's floor: it stands NpcGround.Depth under the block top a player on
         // the same floor stands on (GitHub issue #26), so a sightHeightUp of 0 still sees that player.
@@ -264,7 +265,8 @@ public class BattleState {
 
         float distanceSquared = (target.Position - position).LengthSquared();
         float verticalOffset = target.Position.Z - eye;
-        bool boxed = npcBox && target is FieldNpc && actor is not FieldPet;
+        bool npcFoe = npcBox && target is FieldNpc && actor is not FieldPet;
+        bool boxed = npcFoe && (!acquiring || wide);
 
         // A battle pet takes a target in its sight radius that it can get to, whatever the height step (FieldPet.Reaches,
         // chosen here): its height window (sightHeightDown 0 on every KR pet) hid the monsters by its owner below it on a
@@ -285,7 +287,7 @@ public class BattleState {
         if (actor is FieldPet { Battles: true } battlePet && !battlePet.InBattleRange(target.Position)) {
             return false;
         }
-        if (boxed && acquiring && actor.Field.Navigation?.AgentsCutOff(actor.Position, target.Position) == true) {
+        if (npcFoe && acquiring && actor.Field.Navigation?.AgentsCutOff(actor.Position, target.Position) == true) {
             return false;
         }
 
@@ -293,7 +295,7 @@ public class BattleState {
             // A battle pet's AI (Pet/AI_DefaultPetBattle.xml) has no target node, so nothing in it orders the monsters
             // in its sight. Chosen here: a new search takes the nearest (a match test outside a search passes -1 and
             // is not ranked); the pet keeps it after that, as the AI has nothing that changes the target.
-            if ((actor is FieldPet { Battles: true } || boxed) && currentBestMatch != -1) {
+            if ((actor is FieldPet { Battles: true } || npcFoe) && currentBestMatch != -1) {
                 if (distanceSquared >= currentBestMatch) {
                     return false;
                 }
@@ -527,6 +529,28 @@ public class BattleState {
         return friendlyType;
     }
 
+    // An idle npc joins the fight of an ally (an npc of its own side that does not fight it) in battle in its sight.
+    // In retail traffic of 52000068, 52100031, 52000076 and 52000069, 645 npcs that entered battle before any hit had a
+    // foe in their sight or such an ally in it, 34 had neither. The ally's foe may stand past this npc's sight: the
+    // Tria demons (52000068, sight 1000) took guards up to 2163 away once the demons by them were in battle. On
+    // 52000076 the south scorpions (24002995, sight 600) stayed idle 16 s with the north group in battle past their
+    // sight and the escort 828 away, and joined when it came in sight.
+    private bool JoinsFight(NpcMetadataDistance distance) {
+        IEnumerable<FieldNpc> side = actor.Value.Metadata.Basic.Friendly == 0 ? actor.Field.Mobs.Values : actor.Field.Npcs.Values;
+        Vector3 position = actor.Position;
+        float eye = position.Z + NpcGround.Depth;
+        float sightSquared = distance.Sight * distance.Sight;
+        foreach (FieldNpc ally in side) {
+            if (ally == actor || ally is FieldPet || ally.IsDead || ally.IsScriptMarker || FightsNpc(ally) || !ally.BattleState.InBattle) {
+                continue;
+            }
+            if (IsInRange((ally.Position - position).LengthSquared(), ally.Position.Z - eye, sightSquared, distance.SightHeightUp, -distance.SightHeightDown)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private bool FightsNpc(FieldNpc target) {
         NpcMetadataBasic own = actor.Value.Metadata.Basic;
         NpcMetadataBasic other = target.Value.Metadata.Basic;
@@ -604,12 +628,17 @@ public class BattleState {
         // A monster's side also holds the friendly npcs it fights (NpcTargetRules.FightsNpc): a barrier or an
         // escorted npc a script waits on to be killed.
         int ownFriendly = actor.Value.Metadata.Basic.Friendly;
+        bool searchesNpcs = actor is not FieldPet && (friendlyType == 1 || (friendlyType == 0 && ownFriendly == 0));
+        // An npc foe past the sight is taken in the last-sight box only when this npc joins the fight: it is in battle,
+        // or an ally in its sight is (JoinsFight). A row with no sight takes none (KR and NA: 29000322 of 52010038,
+        // which retail never had enter battle).
+        bool wide = searchesNpcs && distance.Sight > 0 && (InBattle || JoinsFight(distance));
         if (friendlyType == 0 && ownFriendly == 0 && actor is not FieldPet) {
             foreach (FieldNpc npc in actor.Field.Npcs.Values) {
                 if (!FightsNpc(npc) || !NpcTargetRules.CanTarget(npc.IsDead, invisibleFromNpc: false)) {
                     continue;
                 }
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true, wide: wide)) {
                     nextTarget = npc;
                 }
             }
@@ -625,7 +654,7 @@ public class BattleState {
                     continue;
                 }
 
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true, wide: wide)) {
                     nextTarget = npc;
                 }
             }
