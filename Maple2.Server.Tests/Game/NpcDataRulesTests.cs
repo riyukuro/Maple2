@@ -739,6 +739,20 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(npc.BattleState.Target, Is.SameAs(far));
     }
 
+    // With no target node a player in the sight stays the pick over an npc foe farther away in the box; a nearer npc
+    // foe is taken.
+    [Test]
+    public void NpcTarget_PlayerInSightBeforeAFartherNpc() {
+        Spawn(DevilinDistance());
+        npc.BattleState.KeepBattle = true;
+        FieldPlayer player = SecondPlayer().Session.Player;
+        player.Position = npc.Position + new Vector3(100, 0, 0);
+        FieldNpc guard = SpawnFoe(1, Vector3.Zero);
+        Assert.That(TakesNpc(guard, new Vector3(2000, 0, 0)), Is.False);
+        Assert.That(npc.BattleState.Target, Is.SameAs(player), "player 100 away, guard 2000 away");
+        Assert.That(TakesNpc(guard, new Vector3(50, 0, 0)), Is.True, "guard 50 away");
+    }
+
     // An idle npc takes an npc foe in its sight only, as it takes a player: the box is for an npc in battle.
     [Test]
     public void NpcTarget_Idle_TakenInItsSightOnly() {
@@ -954,6 +968,8 @@ public class NpcDataRulesTests : TriggerTestBase {
         List<NpcMetadata> all = Rows();
         Spawn(DevilinDistance());
         npc.BattleState.KeepBattle = true;
+        // Past every sight (up to 58000), so a player in sight does not stay the pick.
+        test.Session.Player.Position = new Vector3(-500000, 0, 0);
         FieldNpc[] foes = [SpawnFoe(1, Vector3.Zero), SpawnFoe(0, Vector3.Zero)];
         int checkedRows = 0, blindRows = 0;
         var failures = new List<string>();

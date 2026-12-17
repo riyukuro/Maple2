@@ -625,6 +625,13 @@ public class BattleState {
             }
         }
 
+        // With no target node an npc foe is ranked by its distance (ShouldTargetActor); a player taken here is not, so it
+        // is ranked by its own, and only a nearer npc takes its place (else a foe in the last-sight box overwrote a
+        // player in the sight).
+        if (TargetNode is null && nextTarget is FieldPlayer chosenPlayer) {
+            nextTargetDistance = (chosenPlayer.Position - actor.Position).LengthSquared();
+        }
+
         // A monster's side also holds the friendly npcs it fights (NpcTargetRules.FightsNpc): a barrier or an
         // escorted npc a script waits on to be killed.
         int ownFriendly = actor.Value.Metadata.Basic.Friendly;
