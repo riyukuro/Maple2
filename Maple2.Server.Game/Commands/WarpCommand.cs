@@ -94,13 +94,7 @@ public class GotoCommand : GameCommand {
                 }
 
                 if (results.Count > 1) {
-                    var builder = new StringBuilder($"<b>{results.Count} results for '{query}':</b>");
-                    int index = 0;
-                    foreach (MapMetadata result in results) {
-                        builder.Append($"\n• {index++} - {result.Id}: {result.Name}");
-                    }
-
-                    ctx.Console.Out.WriteLine(builder.ToString());
+                    session.Send(NoticePacket.Message(FormatMapResults(query, results), htmlEncoded: true));
                     ctx.ExitCode = 0;
                     return;
                 }
@@ -115,6 +109,17 @@ public class GotoCommand : GameCommand {
                 ctx.ExitCode = 1;
             }
         }
+    }
+
+    // Formats the multi-match /goto map reply as client HTML (CSceneStateGame::OnNotice -> UIMessengerBrowser::FUN_141a247c0
+    // -> Scaleform StyledText::ParseHtml): <b> stays markup for the header and map ids while query and map names are HTML-encoded.
+    internal static string FormatMapResults(string query, IReadOnlyList<MapMetadata> results) {
+        var builder = new StringBuilder($"<b>{results.Count} results for '{WebUtility.HtmlEncode(query)}':</b>");
+        int index = 0;
+        foreach (MapMetadata result in results) {
+            builder.Append($"\n• {index++} - <b>{result.Id}:</b> {WebUtility.HtmlEncode(result.Name ?? string.Empty)}");
+        }
+        return builder.ToString();
     }
 
     // A GM goes to where the player stands, into the player's home when the player is in one (the home field with

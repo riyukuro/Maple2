@@ -1,6 +1,7 @@
 ﻿using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.IO;
+using System.Net;
 using System.Text;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -61,9 +62,9 @@ public class FindCommand : GameCommand {
 
                 int pages = (int) Math.Ceiling(results.Count / (float) PAGE_SIZE);
                 page = Math.Clamp(page, 1, pages);
-                var builder = new StringBuilder($"<b>{results.Count} results for '{query}' ({page}/{pages}):</b>");
+                var builder = new StringBuilder($"<b>{results.Count} results for '{WebUtility.HtmlEncode(query)}' ({page}/{pages}):</b>");
                 foreach (T result in results.Skip(PAGE_SIZE * (page - 1)).Take(PAGE_SIZE)) {
-                    builder.Append($"\n• {result.Id}: {result.Name}");
+                    builder.Append($"\n• {result.Id}: {WebUtility.HtmlEncode(result.Name ?? string.Empty)}");
                 }
 
                 session.Send(NoticePacket.Message(builder.ToString(), true));
