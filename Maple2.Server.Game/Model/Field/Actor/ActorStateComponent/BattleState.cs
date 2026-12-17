@@ -241,7 +241,13 @@ public class BattleState {
         return ShouldTargetActor(target, radiusSquared, heightUp, heightDown, ref dummyMatch, null);
     }
 
-    public bool ShouldTargetActor(IActor target, float radiusSquared, float heightUp, float heightDown, ref float currentBestMatch, List<(float, IActor)>? targetCandidates) {
+    // An npc finds and keeps another npc in its last-sight box (npcBox): x and y each within the last-sight radius, the
+    // height in the last-sight window, whatever its sight. Retail Tria Battlefield (52000068): the demons, sight 600,
+    // took guards up to 1801 away on x or y (2163 straight), 29000143 its nearest at 1265 by 1515 straight; the Devilin
+    // Warrior (29000140, sight 150, last sight 4000) took a guard over 2700 away and walked to it. With no target node
+    // the nearest npc is taken (chosen here, as 29000143 did).
+    public bool ShouldTargetActor(IActor target, float radiusSquared, float heightUp, float heightDown, ref float currentBestMatch, List<(float, IActor)>? targetCandidates,
+            bool npcBox = false) {
         Vector3 position = actor.Position;
         // The height window is taken from the npc's floor: it stands NpcGround.Depth under the block top a player on
         // the same floor stands on (GitHub issue #26), so a sightHeightUp of 0 still sees that player.
@@ -256,6 +262,7 @@ public class BattleState {
 
         float distanceSquared = (target.Position - position).LengthSquared();
         float verticalOffset = target.Position.Z - eye;
+        bool boxed = npcBox && target is FieldNpc && actor is not FieldPet;
 
         // A battle pet takes a target in its sight radius that it can get to, whatever the height step (FieldPet.Reaches,
         // chosen here): its height window (sightHeightDown 0 on every KR pet) hid the monsters by its owner below it on a
@@ -265,6 +272,7 @@ public class BattleState {
                 return false;
             }
         } else if (!IsInRange(distanceSquared, verticalOffset, radiusSquared, heightUp, -heightDown)
+            && !(boxed && InLastSightBox(target.Position - position, verticalOffset))
             // Off the navmesh, a battle pet above its owner also sees what stands in its height window from its owner's
             // height (below, on another floor, the owner's window would show it monsters it cannot reach).
             && !(actor is FieldPet { Battles: true, OwnerPlayer: { } petOwner } && position.Z > petOwner.Position.Z
@@ -280,7 +288,7 @@ public class BattleState {
             // A battle pet's AI (Pet/AI_DefaultPetBattle.xml) has no target node, so nothing in it orders the monsters
             // in its sight. Chosen here: a new search takes the nearest (a match test outside a search passes -1 and
             // is not ranked); the pet keeps it after that, as the AI has nothing that changes the target.
-            if (actor is FieldPet { Battles: true } && currentBestMatch != -1) {
+            if ((actor is FieldPet { Battles: true } || boxed) && currentBestMatch != -1) {
                 if (distanceSquared >= currentBestMatch) {
                     return false;
                 }
@@ -357,6 +365,12 @@ public class BattleState {
         }
 
         return true;
+    }
+
+    private bool InLastSightBox(Vector3 offset, float verticalOffset) {
+        NpcMetadataDistance distance = actor.Value.Metadata.Distance;
+        return Math.Abs(offset.X) < distance.LastSightRadius && Math.Abs(offset.Y) < distance.LastSightRadius
+            && IsInRange(0, verticalOffset, 1, distance.LastSightHeightUp, -distance.LastSightHeightDown);
     }
 
     // A target node with neither from nor to has no window: every actor in sight is a candidate (KR: 687 near nodes
@@ -476,12 +490,16 @@ public class BattleState {
         if (target == keptPastNode) {
             Vector3 offset = target.Position - actor.Position;
             return IsInRange(offset.LengthSquared(), offset.Z - NpcGround.Depth, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius,
-                actor.Value.Metadata.Distance.LastSightHeightUp, -actor.Value.Metadata.Distance.LastSightHeightDown);
+                actor.Value.Metadata.Distance.LastSightHeightUp, -actor.Value.Metadata.Distance.LastSightHeightDown)
+                || (target is FieldNpc && actor is not FieldPet && InLastSightBox(offset, offset.Z - NpcGround.Depth));
         }
 
         // A target taken is kept inside the last-sight window: its radius and its own heights up and down
-        // (distance@customLastSightHeightUp/Down, else the constants), not the sight heights it was found with.
-        return ShouldTargetActor(target, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius, actor.Value.Metadata.Distance.LastSightHeightUp, actor.Value.Metadata.Distance.LastSightHeightDown);
+        // (distance@customLastSightHeightUp/Down, else the constants), not the sight heights it was found with; an npc
+        // inside the last-sight box (ShouldTargetActor).
+        float noMatch = -1;
+        return ShouldTargetActor(target, actor.Value.Metadata.Distance.LastSightRadius * actor.Value.Metadata.Distance.LastSightRadius, actor.Value.Metadata.Distance.LastSightHeightUp,
+            actor.Value.Metadata.Distance.LastSightHeightDown, ref noMatch, null, npcBox: true);
     }
 
     private int GetTargetType() {
@@ -586,7 +604,7 @@ public class BattleState {
                 if (!FightsNpc(npc) || !NpcTargetRules.CanTarget(npc.IsDead, invisibleFromNpc: false)) {
                     continue;
                 }
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true)) {
                     nextTarget = npc;
                 }
             }
@@ -602,7 +620,7 @@ public class BattleState {
                     continue;
                 }
 
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true)) {
                     nextTarget = npc;
                 }
             }

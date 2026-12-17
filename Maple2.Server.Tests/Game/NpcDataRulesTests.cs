@@ -674,4 +674,102 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(counts.Keys.Any(key => key.StartsWith("knockback 0")), Is.True, "rows with knockback below 1");
         Assert.That(failures, Is.Empty, $"{failures.Count} rows: " + string.Join("; ", failures.Take(20)));
     }
+
+    // ---- Npc against npc: the last-sight box (BattleState.ShouldTargetActor).
+
+    private const int FoeId = 21000426;
+
+    // npc 29000140 (the Devilin Warrior of Tria Battlefield): sight 150, last sight 4000 (npc data distance).
+    private static NpcMetadata DevilinDistance() => TriggerNpcSpawnTests.Npc(MobId, 0) with {
+        Basic = TriggerNpcSpawnTests.Npc(MobId, 0).Basic with { AttackGroup = 1 },
+        Distance = new NpcMetadataDistance(Avoid: 0, Sight: 150, SightHeightUp: 300, SightHeightDown: 300,
+            LastSightRadius: 4000, LastSightHeightUp: 525, LastSightHeightDown: 225),
+    };
+
+    // An npc of the given side that every attack group fights.
+    private FieldNpc SpawnFoe(int friendly, Vector3 position) {
+        NpcMetadata foe = TriggerNpcSpawnTests.Npc(FoeId + friendly, friendly);
+        foe = foe with { Basic = foe.Basic with { DefenseGroup = -1 } };
+        FieldNpc spawned = Field.SpawnNpc(foe, position, Vector3.Zero)!;
+        Assert.That(spawned, Is.Not.Null);
+        spawned.Position = position;
+        return spawned;
+    }
+
+    // Whether the npc, without a target, takes the foe at the offset from it.
+    private bool TakesNpc(FieldNpc foe, Vector3 offset) {
+        npc.BattleState.ForceTarget(null!);
+        foe.Position = npc.Position + offset;
+        Tick(600);
+        return npc.BattleState.Target == foe;
+    }
+
+    // Retail Tria Battlefield: the Devilin Warrior (sight 150) took a guard over 2700 away, inside its last sight (4000)
+    // on x and y; one past the last sight on x is not taken. Taken, it is kept there.
+    [Test]
+    public void NpcTarget_TakenInTheLastSightBox() {
+        Spawn(DevilinDistance());
+        FieldNpc guard = SpawnFoe(1, Vector3.Zero);
+        Assert.That(TakesNpc(guard, new Vector3(2700, 2700, 0)), Is.True, "2700 on x and y (3818 straight)");
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(guard), "kept");
+        Assert.That(TakesNpc(guard, new Vector3(4020, 0, 0)), Is.False, "4020 on x");
+        Assert.That(TakesNpc(guard, new Vector3(1000, 0, 700)), Is.False, "700 above");
+    }
+
+    // With no target node the nearest npc in the box is taken (29000143 took its nearest guard), whichever the field
+    // lists first.
+    [Test]
+    public void NpcTarget_TakesTheNearest() {
+        Spawn(DevilinDistance());
+        FieldNpc far = SpawnFoe(1, Vector3.Zero);
+        FieldNpc near = SpawnFoe(1, Vector3.Zero);
+        far.Position = npc.Position + new Vector3(2000, 0, 0);
+        near.Position = npc.Position + new Vector3(1200, 1200, 0);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(near));
+        npc.BattleState.ForceTarget(null!);
+        far.Position = npc.Position + new Vector3(1200, 1200, 0);
+        near.Position = npc.Position + new Vector3(2000, 0, 0);
+        Tick(600);
+        Assert.That(npc.BattleState.Target, Is.SameAs(far));
+    }
+
+    // Every npc row whose last sight reaches past its sight and that fights npcs (attack group set, friendly or
+    // hostile): a foe inside the last-sight box, outside the sight, is taken and kept; one past the box is not.
+    [Test]
+    public void NpcTarget_EveryRow_TakenInsideItsLastSightBox() {
+        List<NpcMetadata> all = Rows();
+        Spawn(DevilinDistance());
+        FieldNpc[] foes = [SpawnFoe(1, Vector3.Zero), SpawnFoe(0, Vector3.Zero)];
+        int checkedRows = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            NpcMetadataDistance d = row.Distance;
+            if (row.Basic.Friendly > 1 || row.Basic.AttackGroup == 0 || d.LastSightRadius <= d.Sight + 50) {
+                continue;
+            }
+            UseRow(row);
+            FieldNpc foe = foes[row.Basic.Friendly];
+            foreach (FieldNpc other in foes) {
+                other.Position = new Vector3(-50000, 0, 0);
+            }
+            checkedRows++;
+            float corner = (d.LastSightRadius - 1) * 0.9f;
+            if (!TakesNpc(foe, new Vector3(corner, corner, 0))) {
+                failures.Add($"{row.Id} not taken at {corner} on x and y (sight {d.Sight}, last sight {d.LastSightRadius})");
+                continue;
+            }
+            Tick(600);
+            if (npc.BattleState.Target != foe) {
+                failures.Add($"{row.Id} not kept at {corner} on x and y");
+            }
+            if (TakesNpc(foe, new Vector3(d.LastSightRadius + 20, 0, 0))) {
+                failures.Add($"{row.Id} taken past the box at {d.LastSightRadius + 20}");
+            }
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {checkedRows} fight npcs with a last sight past their sight");
+        Assert.That(checkedRows, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join("; ", failures.Take(10))}");
+    }
 }
