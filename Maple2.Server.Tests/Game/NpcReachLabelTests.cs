@@ -70,7 +70,7 @@ public class NpcReachLabelTests {
         return cutOff;
     }
 
-    private static Navigation LoadMap(string block) {
+    internal static Navigation LoadMap(string block) {
         string? folder = Environment.GetEnvironmentVariable("MS2_NAVMESH_FOLDER");
         string file = Path.Combine(string.IsNullOrEmpty(folder) ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Navmeshes") : folder,
             block + ".navmesh");

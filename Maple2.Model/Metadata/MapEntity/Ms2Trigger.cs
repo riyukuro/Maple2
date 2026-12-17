@@ -10,9 +10,14 @@ public record Ms2TriggerActor(
     bool Visible)
 : Ms2Trigger(TriggerId, Visible);
 
+// Enabled is the agent's state before a trigger sets it; Position is the base of its tool cube (null in data taken
+// before agents kept their place), Scale its placement scale.
 public record Ms2TriggerAgent(
     int TriggerId,
-    bool Visible)
+    bool Visible,
+    bool Enabled = false,
+    Vector3? Position = null,
+    float Scale = 1f)
 : Ms2Trigger(TriggerId, Visible);
 
 // Rotation is the box's placement rotation; the client turns the box about Z only (TriggerObject::Contains).

@@ -368,6 +368,7 @@ public partial class FieldManager : IField {
         ItemDrop = new ItemDropManager(this);
 
         Navigation = new Navigation(metadata.XBlock);
+        Navigation.StartAgents(entities.Trigger.Agents);
 
         if (MapId is Constant.PerformanceMapId) {
             PerformanceStage = new PerformanceStageManager(this);

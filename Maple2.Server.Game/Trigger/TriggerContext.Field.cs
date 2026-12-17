@@ -177,6 +177,7 @@ public partial class TriggerContext {
             }
 
             agent.Visible = visible;
+            Field.Navigation?.SetAgent(agent.Id, agent.Metadata.Position, agent.Metadata.Scale, visible);
             Broadcast(TriggerPacket.Update(agent));
         }
     }

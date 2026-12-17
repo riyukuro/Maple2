@@ -351,7 +351,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                 };
             case IMS2TriggerAgent agent:
                 return new MapEntity(xblock, new Guid(trigger.EntityId), trigger.EntityName) {
-                    Block = new Ms2TriggerAgent(agent.TriggerObjectID, agent.IsVisible),
+                    Block = new Ms2TriggerAgent(agent.TriggerObjectID, agent.IsVisible, agent.Enabled, agent.Position, agent.Scale),
                 };
             case IMS2TriggerBlock block:
                 return null;

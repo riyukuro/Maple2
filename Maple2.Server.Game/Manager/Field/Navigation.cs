@@ -105,6 +105,10 @@ public sealed class Navigation : IDisposable {
         stepParts = null;
         walkPartCount = 0;
         stepPartCount = 0;
+        agentPolys?.Clear();
+        closedPolys = null;
+        agentParts = null;
+        agentPartCount = 0;
     }
 
     private static string MeshPath(string name) {
@@ -240,6 +244,156 @@ public sealed class Navigation : IDisposable {
             }
             return part;
         }
+    }
+
+    // Trigger agents (set_agent): an agent that is on closes the navmesh under its tool cube, one block (BlockSize *
+    // Scale) across, from its base to its top. Tria Battlefield (52000068) joins the demons' side to the guards' side
+    // only through the corridor agents 8000-8004 stand in; tria_seige turns them on when the armies spawn and off at the
+    // end of the cutscene, and retail had no npc enter battle before that (all did within 1.3 s after). The navmesh is
+    // shared by every field of the map (MeshCache), so what is closed is kept here, per field, never as poly flags.
+    // A poly is closed when its centre lies in an agent's box. One field thread asks.
+    private Dictionary<int, (Vector3 Position, float Scale)>? agentsOn;
+    private Dictionary<int, long[]>? agentPolys;
+    private HashSet<long>? closedPolys;
+    private Dictionary<long, int>? agentParts;
+    private int agentPartCount;
+
+    // The map's agents as the map data places them (Ms2TriggerAgent.Enabled), before a trigger sets one. Only the
+    // navmesh starts so: the agents' trigger objects start off as before, so what the clients are sent is unchanged.
+    public void StartAgents(IEnumerable<Ms2TriggerAgent> agents) {
+        foreach (Ms2TriggerAgent agent in agents) {
+            SetAgent(agent.TriggerId, agent.Position, agent.Scale, agent.Enabled);
+        }
+    }
+
+    public void SetAgent(int agentId, Vector3? position, float scale, bool on) {
+        if (position is not { } at) {
+            return;
+        }
+        agentsOn ??= new Dictionary<int, (Vector3 Position, float Scale)>();
+        if (on) {
+            if (agentsOn.TryGetValue(agentId, out (Vector3 Position, float Scale) was) && was == (at, scale)) {
+                return;
+            }
+            agentsOn[agentId] = (at, scale);
+            agentPolys?.Remove(agentId);
+        } else if (!agentsOn.Remove(agentId)) {
+            return;
+        }
+        closedPolys = null;
+        agentParts = null;
+        agentPartCount = 0;
+    }
+
+    public bool AgentsOn => agentsOn is { Count: > 0 };
+
+    // True when a walk joins the two polys with no agent on, and none does around the agents that are on.
+    public bool AgentsCutOff(long fromRef, long toRef) {
+        if (!AgentsOn || fromRef == toRef || fromRef == 0 || toRef == 0 || navMesh is null) {
+            return false;
+        }
+        if (WayBackPart(fromRef, false) != WayBackPart(toRef, false)) {
+            return false;
+        }
+        return AgentPart(fromRef) != AgentPart(toRef);
+    }
+
+    // The same between two npc standing places (a player's is taken as an npc's on its floor): false when either is
+    // off the mesh.
+    public bool AgentsCutOff(Vector3 fromNpc, Vector3 toNpc) {
+        if (!AgentsOn || navMesh is null) {
+            return false;
+        }
+        DtNavMeshQuery query = Crowd.GetNavMeshQuery();
+        IDtQueryFilter filter = Crowd.GetFilter(0);
+        if (query.FindNearestPoly(MeshPoint(fromNpc), AgentNavigation.NearestPolyExtents, filter, out long fromRef, out _, out _).Failed()
+            || query.FindNearestPoly(MeshPoint(toNpc), AgentNavigation.NearestPolyExtents, filter, out long toRef, out _, out _).Failed()) {
+            return false;
+        }
+        return AgentsCutOff(fromRef, toRef);
+    }
+
+    private HashSet<long> ClosedPolys() {
+        if (closedPolys is not null) {
+            return closedPolys;
+        }
+        var closed = new HashSet<long>();
+        agentPolys ??= new Dictionary<int, long[]>();
+        foreach ((int agentId, (Vector3 position, float scale)) in agentsOn!) {
+            if (!agentPolys.TryGetValue(agentId, out long[]? polys)) {
+                polys = PolysInBox(navMesh!, position, Constant.BlockSize * scale);
+                agentPolys[agentId] = polys;
+            }
+            closed.UnionWith(polys);
+        }
+        return closedPolys = closed;
+    }
+
+    // The polys whose centre lies in the cube of the given size standing on the given base point.
+    internal static long[] PolysInBox(DtNavMesh mesh, Vector3 basePoint, float size) {
+        float half = size / 2;
+        var polys = new List<long>();
+        for (int t = 0; t < mesh.GetMaxTiles(); t++) {
+            DtMeshTile tile = mesh.GetTile(t);
+            if (tile?.data?.header is null) {
+                continue;
+            }
+            long baseRef = mesh.GetPolyRefBase(tile);
+            for (int p = 0; p < tile.data.header.polyCount; p++) {
+                DtPoly poly = tile.data.polys[p];
+                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND || poly.vertCount == 0) {
+                    continue;
+                }
+                float x = 0, y = 0, z = 0;
+                for (int v = 0; v < poly.vertCount; v++) {
+                    int at = poly.verts[v] * 3;
+                    x += tile.data.verts[at];
+                    y += tile.data.verts[at + 1];
+                    z += tile.data.verts[at + 2];
+                }
+                Vector3 centre = DotRecastHelper.FromNavMeshSpace(new RcVec3f(x / poly.vertCount, y / poly.vertCount, z / poly.vertCount));
+                if (Math.Abs(centre.X - basePoint.X) <= half && Math.Abs(centre.Y - basePoint.Y) <= half
+                    && centre.Z >= basePoint.Z - half && centre.Z <= basePoint.Z + size + half) {
+                    polys.Add(baseRef | (long) p);
+                }
+            }
+        }
+        return polys.ToArray();
+    }
+
+    // The walk part of a poly around the closed polys (as WayBackPart under the walk filter); a closed poly is a part
+    // of its own. Labelled once per part; the labels go when an agent turns on or off.
+    private int AgentPart(long polyRef) {
+        HashSet<long> closed = ClosedPolys();
+        Dictionary<long, int> labels = agentParts ??= new Dictionary<long, int>();
+        if (labels.TryGetValue(polyRef, out int part)) {
+            return part;
+        }
+        part = ++agentPartCount;
+        labels[polyRef] = part;
+        IDtQueryFilter filter = walkPartFilter ??= WalkFilter();
+        if (closed.Contains(polyRef) || navMesh!.GetTileAndPolyByRef(polyRef, out DtMeshTile startTile, out DtPoly startPoly).Failed()
+            || !filter.PassFilter(polyRef, startTile, startPoly)) {
+            return part;
+        }
+        var open = new Stack<long>();
+        open.Push(polyRef);
+        while (open.Count > 0) {
+            if (navMesh.GetTileAndPolyByRef(open.Pop(), out DtMeshTile tile, out DtPoly poly).Failed()) {
+                continue;
+            }
+            for (int i = poly.firstLink; i != DtDetour.DT_NULL_LINK; i = tile.links[i].next) {
+                long next = tile.links[i].refs;
+                if (next == 0 || labels.ContainsKey(next) || closed.Contains(next)
+                    || navMesh.GetTileAndPolyByRef(next, out DtMeshTile nextTile, out DtPoly nextPoly).Failed()
+                    || !filter.PassFilter(next, nextTile, nextPoly)) {
+                    continue;
+                }
+                labels[next] = part;
+                open.Push(next);
+            }
+        }
+        return part;
     }
 
     public void Dispose() {

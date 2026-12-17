@@ -245,9 +245,11 @@ public class BattleState {
     // height in the last-sight window, whatever its sight. Retail Tria Battlefield (52000068): the demons, sight 600,
     // took guards up to 1801 away on x or y (2163 straight), 29000143 its nearest at 1265 by 1515 straight; the Devilin
     // Warrior (29000140, sight 150, last sight 4000) took a guard over 2700 away and walked to it. With no target node
-    // the nearest npc is taken (chosen here, as 29000143 did).
+    // the nearest npc is taken (chosen here, as 29000143 did). A search (acquiring) passes over an npc that an agent
+    // that is on cuts off (Navigation.AgentsCutOff): retail had no npc there enter battle while tria_seige kept its
+    // agents on, all did within 1.3 s after they went off.
     public bool ShouldTargetActor(IActor target, float radiusSquared, float heightUp, float heightDown, ref float currentBestMatch, List<(float, IActor)>? targetCandidates,
-            bool npcBox = false) {
+            bool npcBox = false, bool acquiring = false) {
         Vector3 position = actor.Position;
         // The height window is taken from the npc's floor: it stands NpcGround.Depth under the block top a player on
         // the same floor stands on (GitHub issue #26), so a sightHeightUp of 0 still sees that player.
@@ -281,6 +283,9 @@ public class BattleState {
         }
         // A battle pet fights only what stands within its battleTraceDistance of its owner.
         if (actor is FieldPet { Battles: true } battlePet && !battlePet.InBattleRange(target.Position)) {
+            return false;
+        }
+        if (boxed && acquiring && actor.Field.Navigation?.AgentsCutOff(actor.Position, target.Position) == true) {
             return false;
         }
 
@@ -604,7 +609,7 @@ public class BattleState {
                 if (!FightsNpc(npc) || !NpcTargetRules.CanTarget(npc.IsDead, invisibleFromNpc: false)) {
                     continue;
                 }
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true)) {
                     nextTarget = npc;
                 }
             }
@@ -620,7 +625,7 @@ public class BattleState {
                     continue;
                 }
 
-                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true)) {
+                if (ShouldTargetActor(npc, sightSquared, sightHeightUp, sightHeightDown, ref nextTargetDistance, candidates, npcBox: true, acquiring: true)) {
                     nextTarget = npc;
                 }
             }

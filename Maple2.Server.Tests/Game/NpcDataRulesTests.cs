@@ -6,6 +6,8 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.File.Ingest.Utils;
@@ -37,9 +39,9 @@ public class NpcDataRulesTests : TriggerTestBase {
 
     private FieldNpc npc = null!;
 
-    private FieldNpc Spawn(NpcMetadata metadata, string[]? sequences = null) {
+    private FieldNpc Spawn(NpcMetadata metadata, string[]? sequences = null, Navigation? navigation = null) {
         Start();
-        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, navigation ?? TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
         typeof(FieldManager).GetField("fieldBreakables", Any)!.SetValue(Field, new ConcurrentDictionary<string, FieldBreakable>());
@@ -675,7 +677,7 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(failures, Is.Empty, $"{failures.Count} rows: " + string.Join("; ", failures.Take(20)));
     }
 
-    // ---- Npc against npc: the last-sight box (BattleState.ShouldTargetActor).
+    // ---- Npc against npc: the last-sight box and the trigger agents (BattleState.ShouldTargetActor).
 
     private const int FoeId = 21000426;
 
@@ -733,6 +735,111 @@ public class NpcDataRulesTests : TriggerTestBase {
         near.Position = npc.Position + new Vector3(2000, 0, 0);
         Tick(600);
         Assert.That(npc.BattleState.Target, Is.SameAs(far));
+    }
+
+    // A navmesh over map x -3000..3000 (map y -4000..4000): three quads joined at x -100 and 100, the middle one the
+    // corridor an agent at the origin stands in.
+    internal static Navigation Corridor() {
+        int[] xs = [-3000, -100, 100, 3000];
+        var verts = new List<int>();
+        var polys = new List<int>();
+        for (int i = 0; i < 3; i++) {
+            int v = verts.Count / 3;
+            int c0 = xs[i] / 10 + 400, c1 = xs[i + 1] / 10 + 400;
+            verts.AddRange([c0, 0, 0, c0, 0, 800, c1, 0, 800, c1, 0, 0]);
+            // The neighbour of edge j is at nvp + j: edge 0 (the x0 side) joins the quad before, edge 2 (x1) the one after.
+            polys.AddRange([v, v + 1, v + 2, v + 3, 0xffff, 0xffff, i == 0 ? 0xffff : i - 1, 0xffff, i == 2 ? 0xffff : i + 1, 0xffff, 0xffff, 0xffff]);
+        }
+        var option = new DtNavMeshCreateParams {
+            verts = verts.ToArray(),
+            vertCount = verts.Count / 3,
+            polys = polys.ToArray(),
+            polyAreas = new int[3],
+            polyFlags = [1, 1, 1],
+            polyCount = 3,
+            nvp = 6,
+            walkableHeight = 2,
+            walkableRadius = 0.3f,
+            walkableClimb = 0.5f,
+            bmin = new RcVec3f(-40, 0, -40),
+            bmax = new RcVec3f(40, 1, 40),
+            cs = 0.1f,
+            ch = 0.1f,
+            buildBvTree = true,
+            offMeshConVerts = [],
+            offMeshConRad = [],
+            offMeshConDir = [],
+            offMeshConAreas = [],
+            offMeshConFlags = [],
+            offMeshConUserID = [],
+        };
+        return TriggerHallGameTests.MeshNavigation(option);
+    }
+
+    // An agent that is on closes the corridor under its cube: the two sides are cut off while it is on, joined again
+    // when it goes off. An agent with no place (data from before agents kept theirs) closes nothing.
+    [Test]
+    public void Agent_ClosesTheCorridorWhileOn() {
+        using Navigation navigation = Corridor();
+        Vector3 left = new(-1000, 0, 0), right = new(1000, 0, 0);
+        Assert.That(navigation.AgentsCutOff(left, right), Is.False, "no agent");
+        navigation.SetAgent(8000, null, 1, true);
+        Assert.That(navigation.AgentsOn, Is.False, "no place");
+        navigation.SetAgent(8000, Vector3.Zero, 1, true);
+        Assert.That(navigation.AgentsCutOff(left, right), Is.True, "on");
+        Assert.That(navigation.AgentsCutOff(left, left + new Vector3(-500, 300, 0)), Is.False, "same side");
+        navigation.SetAgent(8000, new Vector3(0, 0, 2000), 1, true);
+        Assert.That(navigation.AgentsCutOff(left, right), Is.False, "cube above the floor");
+        navigation.SetAgent(8000, Vector3.Zero, 1, true);
+        navigation.SetAgent(8000, Vector3.Zero, 1, false);
+        Assert.That(navigation.AgentsCutOff(left, right), Is.False, "off");
+    }
+
+    // Tria Battlefield's own navmesh (52000068_qd, read as NpcReachLabelTests does): its agents 8000-8004 (one block
+    // each, at x 3150, y 1050 to 1650) cut the demons' spawn (2001 at 900,1350) off from the guards' (1001 at 4650,1500)
+    // while they are on, and only then.
+    [Test]
+    public void Agent_TriaBattlefieldCorridor() {
+        using Navigation navigation = NpcReachLabelTests.LoadMap("52000068_qd");
+        Vector3 devilin = new(900, 1350, 2850), guard = new(4650, 1500, 2850);
+        Assert.That(navigation.AgentsCutOff(devilin, guard), Is.False, "no agent");
+        for (int i = 0; i < 5; i++) {
+            navigation.SetAgent(8000 + i, new Vector3(3150, 1050 + 150 * i, 2850), 1, true);
+        }
+        Assert.That(navigation.AgentsCutOff(devilin, guard), Is.True, "agents on");
+        for (int i = 0; i < 5; i++) {
+            navigation.SetAgent(8000 + i, new Vector3(3150, 1050 + 150 * i, 2850), 1, false);
+        }
+        Assert.That(navigation.AgentsCutOff(devilin, guard), Is.False, "agents off");
+    }
+
+    // tria_seige: the armies stand on both sides of the agents while its cutscene runs; no npc takes a foe beyond them
+    // until they go off (set_agent), then it does.
+    [Test]
+    public void NpcTarget_NotTakenAcrossAnAgentThatIsOn() {
+        Navigation navigation = Corridor();
+        Spawn(DevilinDistance(), navigation: navigation);
+        FieldNpc guard = SpawnFoe(1, new Vector3(-1000, 0, 0));
+        Assert.That(npc.Position.X, Is.EqualTo(1000).Within(1));
+        navigation.SetAgent(8000, Vector3.Zero, 1, true);
+        Assert.That(TakesNpc(guard, new Vector3(-2000, 0, 0)), Is.False, "agent on");
+        navigation.SetAgent(8000, Vector3.Zero, 1, false);
+        Assert.That(TakesNpc(guard, new Vector3(-2000, 0, 0)), Is.True, "agent off");
+    }
+
+    // The map's agents start as the map data places them (Ms2TriggerAgent.Enabled), so the field closes the corridor
+    // from its start when the map has it on.
+    [Test]
+    public void Agent_StartsAsTheMapPlacesIt() {
+        Vector3 left = new(-1000, 0, 0), right = new(1000, 0, 0);
+        using (Navigation navigation = Corridor()) {
+            navigation.StartAgents([new Ms2TriggerAgent(8000, true, Enabled: true, Position: Vector3.Zero)]);
+            Assert.That(navigation.AgentsCutOff(left, right), Is.True, "enabled");
+        }
+        using (Navigation navigation = Corridor()) {
+            navigation.StartAgents([new Ms2TriggerAgent(8000, true, Enabled: false, Position: Vector3.Zero)]);
+            Assert.That(navigation.AgentsCutOff(left, right), Is.False, "not enabled");
+        }
     }
 
     // Every npc row whose last sight reaches past its sight and that fights npcs (attack group set, friendly or
