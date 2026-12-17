@@ -545,6 +545,35 @@ public class NpcStepJumpTests : NpcCastFixture {
         Assert.That(npc.Navigation.CanStepJump, Is.True);
     }
 
+    // A friendly npc a trigger's MoveNpc walks along a path goes over the blocks by their jump links, out of battle too.
+    // GMS2 retail, Root of Darkness (52000076): Lennon (21900093, friendly 1) on the script's path 2002_AB comes down
+    // the block route with relative jumps (seq -2) at (2700,150,6899), (2550,150,6749) and (2550,0,6599). Before, the
+    // patrol shut the jump links off and the leg flew a straight line through the blocks.
+    [Test]
+    public void ScriptPathAlly_FollowsUpOneBlockStep() {
+        NpcMetadata baseMeta = AiStateTests.Npc(CasterId);
+        CasterMetadata = baseMeta with {
+            Basic = baseMeta.Basic with { Friendly = 1 },
+            Stat = new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], []),
+            Action = new NpcMetadataAction(0, 150, 300, [new NpcAction("Walk_A", 10000)], 600, ""),
+        };
+        StartCaster(Walker, EndKeys);
+        npc.BattleState.CanBattle = false;
+        typeof(BattleState).GetField("target", Any)!.SetValue(npc.BattleState, null);
+        Assert.That(npc.Navigation!.UpdatePosition(new Vector3(150, 0, -1)), Is.True);
+        npc.SetPatrolData(new MS2PatrolData("patrol-test", "PatrolTest", false, 150, false, [
+            new MS2WayPoint("w0", true, new Vector3(600, 0, 150), Vector3.Zero, "Run_A", "", 0, false),
+        ]), byScript: true);
+        Assert.That(npc.OnScriptPath, Is.True);
+        Assert.That(npc.BattleState.InBattle, Is.False);
+        Assert.That(npc.Navigation.CanStepJump, Is.True, "a script's path keeps the jump links");
+        test.TakeSent();
+
+        List<ParsedControl> controls = RunTicks(5000);
+        Assert.That(npc.Position.Z, Is.EqualTo(149f).Within(2f));
+        Assert.That(controls.Count(c => c.Seq == NpcControlPacket.ANI_JUMP_A && !c.JumpAbs), Is.EqualTo(1), "one relative jump up the step");
+    }
+
     [Test]
     public void ZeroSpeedMob_DoesNotStepJump() {
         NpcMetadata baseMeta = AiStateTests.Npc(CasterId);

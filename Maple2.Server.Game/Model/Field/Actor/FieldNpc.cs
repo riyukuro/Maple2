@@ -645,7 +645,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         // Back on a script's path: walk on along it, not back to the spawn first.
-        if (hasBeenBattling && NpcTargetRules.HoldsScriptPath(Value.Metadata.Basic.Friendly, OnScriptPath)) {
+        if (hasBeenBattling && NpcTargetRules.ResumesScriptPath(Value.Metadata.Basic.Friendly, OnScriptPath)) {
             hasBeenBattling = false;
         }
 
@@ -923,7 +923,11 @@ public class FieldNpc : Actor<Npc> {
         float baseSpeed = PatrolRules.SpeedlessBase(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed, air);
         float speed = baseSpeed > 0 ? 1 : air ? PatrolRules.AirMultiplier(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed)
             : PatrolRules.GroundMultiplier(patrolSpeed, sequence, action.WalkSpeed, action.RunSpeed);
-        patrolLegTask = fly ? MovementState.TryFlyTo(position, false, sequence, speed, lookAt: air, baseSpeed: baseSpeed)
+        // A flown leg faces the way it goes, on the ground too (a waypoint off the mesh or cut off from the npc's part of
+        // it), as a walked leg does: GMS2 retail control rows on 52000076's script path 2002_AB give the heading of the
+        // velocity (rotation 270 for velocity (-399,0,0)). Before, a ground leg kept the old heading, and on the way
+        // back along a loop the npc walked backwards.
+        patrolLegTask = fly ? MovementState.TryFlyTo(position, false, sequence, speed, lookAt: true, baseSpeed: baseSpeed)
             : MovementState.TryMoveTo(position, false, sequence, speed, baseSpeed: baseSpeed);
         return patrolLegTask;
     }
@@ -1583,7 +1587,7 @@ public class FieldNpc : Actor<Npc> {
         }
     }
 
-    // byScript: a trigger's MoveNpc set the path (NpcTargetRules.HoldsScriptPath).
+    // byScript: a trigger's MoveNpc set the path (NpcTargetRules.ResumesScriptPath).
     public void SetPatrolData(MS2PatrolData newPatrolData, bool byScript = false) {
         Patrol = newPatrolData;
         currentWaypointIndex = 0;

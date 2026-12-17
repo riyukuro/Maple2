@@ -129,13 +129,14 @@ public static class NpcTargetRules {
         return targetGone || (outOfSightOrNoBattle && !keepBattle);
     }
 
-    // A friendly npc (friendly 1 or 2) that a script walks along a path (trigger MoveNpc) keeps to the path until
-    // it ends: it takes no monster as a new target and lets go of one it has. Scripts wait on its arrival (a box's
-    // npc_detected: in the KR data 29 maps move a friendly npc where monsters spawn, 13 of them wait on its arrival), which a fight off the path would hold back or, for an ally that
-    // dies, never let come. The client walks the npc where the server's control packets put it; the fight between
-    // npcs is the server's, so this is chosen here. A monster on a script's path still fights, and a path the npc
-    // spawns with (its own patrol) does not hold it.
-    public static bool HoldsScriptPath(int ownFriendly, bool onScriptPath) => ownFriendly != 0 && onScriptPath;
+    // A friendly npc (friendly 1 or 2) that a script walks along a path (trigger MoveNpc) and that fought on the way
+    // walks on along the path after the fight, not back to its spawn first: scripts wait on its arrival (a box's
+    // npc_detected; in the KR data 29 maps move a friendly npc where monsters spawn, 13 of them wait on its arrival).
+    // It fights the monsters on the way as off the path: GMS2 retail, Root of Darkness (52000076), Lennon (21900093)
+    // on the script's path 2002_AB turns to battle 0.45 s after the script's three 24002994 are added, 300 units short
+    // of the path's end, and casts 49061011. A monster on a script's path, and an npc on the path it spawns with, go
+    // back to their spawn after a fight as before.
+    public static bool ResumesScriptPath(int ownFriendly, bool onScriptPath) => ownFriendly != 0 && onScriptPath;
 
     // A target node of type rankAssociate picks the dealer at its rank by the damage dealt to the npc. KR
     // AI_ZakumBrown.xml (CurseZakumArms, run by the body itself) comments rank="1" as the player who dealt the body

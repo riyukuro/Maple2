@@ -196,13 +196,6 @@ public class BattleState {
             LostReason = "attack turned off";
         }
 
-        bool holdsPath = actor is FieldNpc { OnScriptPath: true } && NpcTargetRules.HoldsScriptPath(actor.Value.Metadata.Basic.Friendly, true);
-        if (holdsPath && Target is FieldNpc) {
-            actor.AppendDebugMessage($"Lost target '{GetTargetName()}' (script path)\n");
-            Target = null;
-            LostReason = "script path";
-        }
-
         // Not in the middle of a skill cast or a jump: the cast's attacks go to the target, and a jump lands first.
         if (TargetId != 0 && actor.Leashes && !KeepBattle && !keepsBattle && actor.MovementState.CastTask is null
                 && !actor.MovementState.IsJumping) {
@@ -601,9 +594,9 @@ public class BattleState {
 
         // The monsters' side: a friendly npc's enemies, a monster's allies. The field keeps the monsters in Mobs
         // (Npcs holds the friendly npcs only).
-        // A friendly npc on a script's path does not leave it for a monster (NpcTargetRules.HoldsScriptPath).
-        bool holdsPath = actor is FieldNpc { OnScriptPath: true } && NpcTargetRules.HoldsScriptPath(ownFriendly, true);
-        if (friendlyType == 1 && !holdsPath) {
+        // A friendly npc on a script's path fights them too, and walks on along the path after the fight
+        // (NpcTargetRules.ResumesScriptPath).
+        if (friendlyType == 1) {
             foreach (FieldNpc npc in actor.Field.Mobs.Values) {
                 if (npc == actor || (ownFriendly != 0 && !FightsNpc(npc)) || !NpcTargetRules.CanTarget(npc.IsDead, invisibleFromNpc: false)) {
                     continue;

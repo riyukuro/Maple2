@@ -47,7 +47,11 @@ public sealed class AgentNavigation {
             if (npc.Value.Metadata.Basic.Friendly is not (0 or 1)) {
                 return false;
             }
-            if (npc.Patrol != null && !npc.BattleState.InBattle) {
+            // A patrol out of battle keeps to the ground the mesh joins, except a script's path: GMS2 retail, Root of
+            // Darkness (52000076), Lennon (21900093) on the script's path 2002_AB comes down the block route with
+            // relative jumps (seq -2) at (2700,150,6899), (2550,150,6749) and (2550,0,6599); without the jump links the
+            // leg was cut off and flew a straight line through the blocks.
+            if (npc.Patrol != null && !npc.OnScriptPath && !npc.BattleState.InBattle) {
                 return false;
             }
             if (npc.Value.Metadata.Action.WalkSpeed <= 0f && npc.Value.Metadata.Action.RunSpeed <= 0f) {

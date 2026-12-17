@@ -381,4 +381,40 @@ public class NpcWalkChainTests : NpcCastFixture {
 
         Assert.That(stands, Has.Some.GreaterThanOrEqualTo(1500), "the npc stands at the waypoint with the arrive animation");
     }
+
+    // A ground leg to a waypoint off the navmesh flies a straight line (FieldNpc.NextWaypoint); the npc faces the way it
+    // goes, as on a walked leg. GMS2 retail, Root of Darkness (52000076): Lennon's control rows on the script's path
+    // 2002_AB give the heading of the velocity (rotation 270 for velocity (-399,0,0), 214.8 for (-228,328)). Before, a
+    // ground fly leg kept the heading the npc had, so on the way back along a loop the npc walked backwards.
+    [Test]
+    public void Patrol_OffMeshGroundLegs_FaceTheWayTheyGo() {
+        StartPatrol("");
+        npc.SetPatrolData(new MS2PatrolData("uuid", "MS2PatrolData_2002_AB", false, 1, true, [
+            new MS2WayPoint("w1", true, new Vector3(1000, 3000, 0), Vector3.Zero, "Run_A", "", 0, false),
+            new MS2WayPoint("w2", true, new Vector3(1000, 0, 0), Vector3.Zero, "Run_A", "", 0, false),
+        ]), byScript: true);
+
+        Assert.That(npc.Navigation!.GoalOffMesh(new Vector3(1000, 3000, 0)), Is.True, "the waypoint is off the mesh");
+        int outward = 0, back = 0, facing = 0;
+        for (int i = 0; i < 70000 / Step; i++) {
+            Vector3 velocity = Run(Step)[0];
+            var ground = new Vector2(velocity.X, velocity.Y);
+            if (ground.LengthSquared() <= 1) {
+                continue;
+            }
+            if (velocity.Y > 0) {
+                outward++;
+            } else {
+                back++;
+            }
+            var front = new Vector2(npc.Transform.FrontAxis.X, npc.Transform.FrontAxis.Y);
+            if (Vector2.Dot(Vector2.Normalize(front), Vector2.Normalize(ground)) > 0.99f) {
+                facing++;
+            }
+        }
+
+        Assert.That(outward, Is.GreaterThan(0), "the leg out moved");
+        Assert.That(back, Is.GreaterThan(0), "the leg back moved");
+        Assert.That(facing, Is.EqualTo(outward + back), "each moving step faces its velocity");
+    }
 }
