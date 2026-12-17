@@ -14,6 +14,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Trigger.Helpers;
 using Maple2.Server.Tests.Game;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -241,6 +242,101 @@ public class InteractObjectDataTests {
             Assert.That(ids.Count, Is.GreaterThanOrEqualTo(200));
             Assert.That(maps.Count, Is.GreaterThanOrEqualTo(75));
             Assert.That(failures, Is.Empty);
+        });
+    }
+
+    // Whole-list sweep (GitHub issue #203): every object a trigger script waits on in state 0 or 2, used once on a
+    // field. One with a hide time that a script waits on in state 2 gets there after the use (Tria Battlefield's
+    // tria_seige waited for ever on 10001074-10001076, used but never hidden, so the Devilin Warrior never came);
+    // one a script waits on in state 0 stays in it a whole trigger tick. Objects with no hide time that a script
+    // waits on in state 2 get there only by a script: listed with whether a script of their map sets state 2.
+    [Test]
+    public void ScriptWaits_SeeTheStateAUseGives() {
+        (_, InteractObjectTable table) = Load();
+        string root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER")!;
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        using var dataReader = new M2dReader(Path.Combine(root, "Xml.m2d"));
+        M2dReader? playedReader = !string.IsNullOrEmpty(playedPath) && System.IO.File.Exists(playedPath) ? new M2dReader(playedPath) : null;
+        // (map, id) -> the states scripts of the map wait on; map -> the ids its scripts set to state 2.
+        var waits = new Dictionary<(string Map, int Id), SortedSet<int>>();
+        var setHidden = new Dictionary<string, HashSet<int>>();
+        int conditions = 0;
+        try {
+            var mapper = new TriggerMapper(dataReader, playedReader);
+            mapper.Process();
+            foreach (TriggerMetadata metadata in mapper.Results) {
+                string map = metadata.MapXBlock.ToLower();
+                var document = new XmlDocument();
+                document.LoadXml(metadata.Xml);
+                foreach (XmlElement node in document.SelectNodes("//condition[@name='object_interacted']")!.OfType<XmlElement>()) {
+                    conditions++;
+                    int state = int.TryParse(node.GetAttribute("state"), out int value) ? value : 0;
+                    foreach (int id in TriggerFunctionMapping.ParseIntArray(node.GetAttribute("interact_ids"))) {
+                        (waits.TryGetValue((map, id), out SortedSet<int>? states) ? states : waits[(map, id)] = []).Add(state);
+                    }
+                }
+                foreach (XmlElement node in document.SelectNodes("//action[@name='set_interact_object']")!.OfType<XmlElement>()) {
+                    if (node.GetAttribute("state") == "2") {
+                        (setHidden.TryGetValue(map, out HashSet<int>? ids) ? ids : setHidden[map] = [])
+                            .UnionWith(TriggerFunctionMapping.ParseIntArray(node.GetAttribute("trigger_ids")));
+                    }
+                }
+            }
+        } finally {
+            playedReader?.Dispose();
+        }
+
+        var session = new TestGameSession();
+        session.Start();
+        var neverHidden = new List<string>();
+        var shortNormal = new List<string>();
+        var byScript = new List<string>();
+        int hiding = 0, normalWaits = 0;
+        foreach (((string map, int id), SortedSet<int> states) in waits.OrderBy(pair => pair.Key)) {
+            if (!table.Entries.TryGetValue(id, out InteractObjectMetadata? row) || row.Type != InteractType.Mesh) {
+                continue;
+            }
+            var mesh = new Ms2InteractMesh(id, Vector3.Zero, Vector3.Zero);
+            FieldInteract interact = session.Session.Field!.AddInteract(mesh, new InteractMeshObject($"wait-{map}-{id}", mesh), row)!;
+            long before = Environment.TickCount64;
+            Assert.That(interact.React(), Is.True, $"{map}: {id}");
+            // The field updates its triggers before its objects: a trigger tick after the use sees the state the
+            // object holds until then.
+            interact.Update(before + Constant.NextStateTriggerDefaultTick - 1);
+            InteractState firstTick = interact.State;
+            if (states.Contains(0)) {
+                normalWaits++;
+                if (firstTick != InteractState.Normal) {
+                    shortNormal.Add($"{map}: {id} (hide {row.Time.Hide}) {firstTick}");
+                }
+            }
+            if (!states.Contains(2)) {
+                continue;
+            }
+            var seen = new HashSet<InteractState> { firstTick };
+            foreach (long wait in new long[] { 1000, row.Time.Hide + 1000L, row.Time.Reset + 1000L }.Where(wait => wait > 0).Order()) {
+                interact.Update(before + wait);
+                seen.Add(interact.State);
+            }
+            if (row.Time.Hide > 0) {
+                hiding++;
+                if (!seen.Contains(InteractState.Hidden)) {
+                    neverHidden.Add($"{map}: {id} (hide {row.Time.Hide}, reset {row.Time.Reset}, react count {row.ReactCount})");
+                }
+            } else if (!seen.Contains(InteractState.Hidden)) {
+                byScript.Add($"{map}: {id}{(setHidden.GetValueOrDefault(map)?.Contains(id) == true ? "" : " (no script of the map sets 2)")}");
+            }
+        }
+        TestContext.Out.WriteLine($"{conditions} object_interacted conditions, {waits.Count} waited objects; state 0 waits {normalWaits}, " +
+                                  $"state 2 waits on objects with a hide time {hiding}; state 2 waits on objects only a script hides {byScript.Count}:");
+        foreach (string line in byScript) {
+            TestContext.Out.WriteLine($"  {line}");
+        }
+        Assert.Multiple(() => {
+            Assert.That(waits.Keys, Does.Contain(("52000068_qd", 10001074)));
+            Assert.That(hiding, Is.GreaterThan(0));
+            Assert.That(neverHidden, Is.Empty, string.Join("\n", neverHidden.Take(40)));
+            Assert.That(shortNormal, Is.Empty, string.Join("\n", shortNormal.Take(40)));
         });
     }
 }

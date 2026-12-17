@@ -14,6 +14,8 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
 
     private long nextTick;
     private long reactTick;
+    // When an object used with uses left hides (0: no hide pending); its reset (nextTick) runs on from the use.
+    private long hideTick;
 
     public IInteractObject Object { get; init; }
     public InteractType Type => Value.Type;
@@ -74,10 +76,14 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
         if (reactLimit > 0) {
             SetState(InteractState.Normal);
             nextTick = reactTick + Value.Time.Reset;
+            // Used with uses left, it still hides its hide time after the use; its reset time brings it back.
+            if (InteractHideRules.HideWait(Value.Time.Hide) is var wait and > 0) {
+                hideTick = reactTick + wait;
+            }
         } else {
             if (Value.Time.Hide > 0) {
                 SetState(InteractState.Normal);
-                nextTick = reactTick + Value.Time.Hide;
+                nextTick = reactTick + InteractHideRules.HideWait(Value.Time.Hide);
             } else if (Chest == MapChestRules.Kind.None && TimeEventId == 0) {
                 // A used-up map object with no hide time stays normal: the KR scripts wait on its state 0 (02000385
                 // and 02000393 pick a character with interact 10001083-10001085, 52000071 its doors 10001103-10001105,
@@ -99,6 +105,11 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
         // An explicit state change cancels any pending reset or hide timer, even when the state is unchanged
         // (e.g. a trigger holding a recently reacted object at Normal).
         nextTick = 0;
+        hideTick = 0;
+        ChangeState(state);
+    }
+
+    private void ChangeState(InteractState state) {
         if (State == state) {
             return;
         }
@@ -117,12 +128,21 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
             return;
         }
 
+        if (hideTick != 0 && tickCount >= hideTick) {
+            hideTick = 0;
+            if (State == InteractState.Normal) {
+                ChangeState(InteractState.Hidden); // the reset timer stays
+            }
+        }
+
         if (nextTick == 0 || tickCount < nextTick) {
             return;
         }
 
-        // Checks if we should reset (resetTime > 0). An opened map treasure chest hides whatever its resetTime.
-        if (State == InteractState.Normal && MapChestRules.StateAfterWait(Chest, reactLimit, Value.Time.Reset) is { } next) {
+        // Checks if we should reset (resetTime > 0). An opened map treasure chest hides whatever its resetTime. An
+        // object hidden after a use with uses left comes back the same way.
+        if ((State == InteractState.Normal || State == InteractState.Hidden && reactLimit > 0 && Value.Time.Hide > 0)
+            && MapChestRules.StateAfterWait(Chest, reactLimit, Value.Time.Reset) is { } next) {
             SetState(next);
         }
 
