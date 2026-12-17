@@ -854,10 +854,10 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(npc.BattleState.Target, Is.SameAs(foe), "ally in battle 250 away");
     }
 
-    // A navmesh over map x -3000..3000 (map y -4000..4000): three quads joined at x -100 and 100, the middle one the
-    // corridor an agent at the origin stands in.
-    internal static Navigation Corridor() {
-        int[] xs = [-3000, -100, 100, 3000];
+    // A navmesh over map x -3000..3000 (map y -4000..4000): three quads joined at the given x (-100 and 100 by
+    // default), the middle one the corridor an agent at the origin stands in.
+    internal static Navigation Corridor(int joinLeft = -100, int joinRight = 100) {
+        int[] xs = [-3000, joinLeft, joinRight, 3000];
         var verts = new List<int>();
         var polys = new List<int>();
         for (int i = 0; i < 3; i++) {
@@ -910,6 +910,29 @@ public class NpcDataRulesTests : TriggerTestBase {
         navigation.SetAgent(8000, Vector3.Zero, 1, true);
         navigation.SetAgent(8000, Vector3.Zero, 1, false);
         Assert.That(navigation.AgentsCutOff(left, right), Is.False, "off");
+    }
+
+    // A corridor poly wider than the agent's cube (x -100 to 500, its centre 200 off the agent at the origin) is
+    // closed by the agent standing on it: the sides are cut off. So is one 120 under the agent's base (a bridge's floor
+    // under its agents). One the cube only touches is not (the corridor from x 70, the cells being 10 wide, and the
+    // agent at x -5, its cube's side at 70).
+    [Test]
+    public void Agent_ClosesAWidePolyItStandsOn() {
+        Vector3 left = new(-1000, 0, 0), right = new(1000, 0, 0);
+        using (Navigation navigation = Corridor(-100, 500)) {
+            navigation.SetAgent(8000, Vector3.Zero, 1, true);
+            Assert.That(navigation.AgentsCutOff(left, right), Is.True, "wide poly under the cube");
+            navigation.SetAgent(8000, new Vector3(0, 0, 2000), 1, true);
+            Assert.That(navigation.AgentsCutOff(left, right), Is.False, "cube above the floor");
+        }
+        using (Navigation navigation = Corridor(-100, 500)) {
+            navigation.SetAgent(8000, new Vector3(0, 0, 120), 1, true);
+            Assert.That(navigation.AgentsCutOff(left, right), Is.True, "floor 120 under the agent's base (a bridge)");
+        }
+        using (Navigation navigation = Corridor(70, 500)) {
+            navigation.SetAgent(8000, new Vector3(-5, 0, 0), 1, true);
+            Assert.That(navigation.AgentsCutOff(new Vector3(300, 0, 0), right), Is.False, "poly beside the cube");
+        }
     }
 
     // Tria Battlefield's own navmesh (52000068_qd, read as NpcReachLabelTests does): its agents 8000-8004 (one block

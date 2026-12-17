@@ -2,10 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using DotRecast.Core.Numerics;
+using DotRecast.Detour;
 using System.Xml;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Tests.Game;
+using Maple2.Tools.DotRecast;
 using Maple2.Server.Game.Trigger.Helpers;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -129,5 +136,90 @@ public class TriggerAgentDataTests {
         }
         Assert.That(battlefields.Select(script => script.Name), Has.Some.EqualTo("tria_seige").IgnoreCase);
         Assert.That(placeless, Is.Empty, string.Join("\n", placeless.Take(40)));
+    }
+
+    // The battlefield walls on their own navmeshes (MS2_NAVMESH_FOLDER): each wall, agents chained a block or so apart
+    // on one floor, closes the ground under it, so the two sides of it are cut off while it is on and joined while it
+    // is off. A wide hall poly (centre far from the agents) and a bridge's floor under its agents close too.
+    [TestCase("52000068_qd")]
+    [TestCase("52000069_qd")]
+    [TestCase("52010038_qd")]
+    [TestCase("02000349_bf")]
+    [TestCase("52000076_qd")]
+    [TestCase("02000401_bf")]
+    public void BattlefieldWalls_CutTheirSidesOff(string map) {
+        List<Ms2TriggerAgent> list = (agents!.GetValueOrDefault(map) ?? []).Where(agent => agent.Position != null).ToList();
+        Assert.That(list, Is.Not.Empty, map);
+        using Navigation navigation = NpcReachLabelTests.LoadMap(map);
+        DtNavMesh mesh = navigation.NavMesh!;
+        var failed = new List<string>();
+        foreach (List<Ms2TriggerAgent> wall in Walls(list)) {
+            Vector3[] at = wall.Select(agent => agent.Position!.Value).ToArray();
+            string name = $"{wall.Min(agent => agent.TriggerId)}-{wall.Max(agent => agent.TriggerId)} ({wall.Count})";
+            var closed = new HashSet<long>();
+            int bare = 0;
+            foreach (Ms2TriggerAgent agent in wall) {
+                long[] polys = Navigation.PolysInBox(mesh, agent.Position!.Value, Constant.BlockSize * agent.Scale);
+                bare += polys.Length == 0 ? 1 : 0;
+                closed.UnionWith(polys);
+            }
+            // Across the wall: its long side runs along x or y; the sides are probed out from its middle.
+            float minX = at.Min(p => p.X), maxX = at.Max(p => p.X), minY = at.Min(p => p.Y), maxY = at.Max(p => p.Y);
+            Vector3 middle = new((minX + maxX) / 2, (minY + maxY) / 2, at.Min(p => p.Z));
+            Vector3 across = maxX - minX >= maxY - minY ? Vector3.UnitY : Vector3.UnitX;
+            ((Vector3 At, long Ref) a, (Vector3 At, long Ref) b)? sides = Sides(navigation, closed, middle, across);
+            foreach (Ms2TriggerAgent agent in wall) {
+                navigation.SetAgent(agent.TriggerId, agent.Position, agent.Scale, true);
+            }
+            bool cutOn = sides is { } on && navigation.AgentsCutOff(on.a.At, on.b.At);
+            foreach (Ms2TriggerAgent agent in wall) {
+                navigation.SetAgent(agent.TriggerId, agent.Position, agent.Scale, false);
+            }
+            bool joinedOff = sides is { } off && navigation.WayBackPart(off.a.Ref, false) == navigation.WayBackPart(off.b.Ref, false);
+            TestContext.Out.WriteLine($"  {map} {name}: middle {middle}, {bare} agents over no ground, {closed.Count} polys closed, sides {sides?.a.At} / {sides?.b.At}, cut off when on {cutOn}, joined when off {joinedOff}");
+            if (sides is null || !cutOn || !joinedOff) {
+                failed.Add($"{map} {name}");
+            }
+        }
+        Assert.That(failed, Is.Empty, string.Join("\n", failed));
+    }
+
+    // A map's agents as walls: chained when within a block and a half on the plane and a block or two up or down.
+    private static List<List<Ms2TriggerAgent>> Walls(List<Ms2TriggerAgent> list) {
+        var walls = new List<List<Ms2TriggerAgent>>();
+        var left = new List<Ms2TriggerAgent>(list.OrderBy(agent => agent.TriggerId));
+        while (left.Count > 0) {
+            var wall = new List<Ms2TriggerAgent> { left[0] };
+            left.RemoveAt(0);
+            for (int i = 0; i < wall.Count; i++) {
+                Vector3 p = wall[i].Position!.Value;
+                List<Ms2TriggerAgent> near = left.Where(agent => Vector2.Distance(new Vector2(agent.Position!.Value.X, agent.Position.Value.Y), new Vector2(p.X, p.Y))
+                    <= 1.5f * Constant.BlockSize * Math.Max(1, Math.Max(agent.Scale, wall[i].Scale)) && Math.Abs(agent.Position.Value.Z - p.Z) <= 2 * Constant.BlockSize).ToList();
+                wall.AddRange(near);
+                left.RemoveAll(near.Contains);
+            }
+            walls.Add(wall);
+        }
+        return walls;
+    }
+
+    // The nearest ground on each side of a wall's middle, out along the given way, on a poly the wall does not close.
+    private static ((Vector3, long), (Vector3, long))? Sides(Navigation navigation, HashSet<long> closed, Vector3 middle, Vector3 across) {
+        var query = new DtNavMeshQuery(navigation.NavMesh!);
+        IDtQueryFilter filter = Navigation.WalkFilter();
+        (Vector3, long)? Side(float sign) {
+            for (float reach = 2 * Constant.BlockSize; reach <= 12 * Constant.BlockSize; reach += Constant.BlockSize / 2) {
+                Vector3 probe = middle + sign * reach * across;
+                if (query.FindNearestPoly(navigation.MeshPoint(probe), AgentNavigation.NearestPolyExtents, filter, out long polyRef, out RcVec3f nearest, out _).Succeeded()
+                    && polyRef != 0 && !closed.Contains(polyRef)) {
+                    Vector3 ground = DotRecastHelper.FromNavMeshSpace(nearest);
+                    if (Vector2.Distance(new Vector2(ground.X, ground.Y), new Vector2(probe.X, probe.Y)) < Constant.BlockSize / 2) {
+                        return (probe, polyRef);
+                    }
+                }
+            }
+            return null;
+        }
+        return Side(-1) is { } a && Side(1) is { } b ? (a, b) : null;
     }
 }

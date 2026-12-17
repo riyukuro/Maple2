@@ -329,36 +329,79 @@ public sealed class Navigation : IDisposable {
         return closedPolys = closed;
     }
 
-    // The polys whose centre lies in the cube of the given size standing on the given base point.
+    // The walkable polys under the cube of the given size standing on the given base point: those the BV tree finds
+    // in the box from a block below the base (a bridge's floor lies up to 120 under its agents) to half a block over
+    // the cube, whose ground meets the cube's square by more than a touch. A wide hall poly reaches under the cube
+    // with its centre far off, so its centre is not what counts.
     internal static long[] PolysInBox(DtNavMesh mesh, Vector3 basePoint, float size) {
         float half = size / 2;
-        var polys = new List<long>();
-        for (int t = 0; t < mesh.GetMaxTiles(); t++) {
-            DtMeshTile tile = mesh.GetTile(t);
-            if (tile?.data?.header is null) {
+        RcVec3f lo = DotRecastHelper.ToNavMeshSpace(new Vector3(basePoint.X - half, basePoint.Y - half, basePoint.Z - size));
+        RcVec3f hi = DotRecastHelper.ToNavMeshSpace(new Vector3(basePoint.X + half, basePoint.Y + half, basePoint.Z + size + half));
+        var center = new RcVec3f((lo.X + hi.X) / 2, (lo.Y + hi.Y) / 2, (lo.Z + hi.Z) / 2);
+        var extents = new RcVec3f(Math.Abs(hi.X - lo.X) / 2, Math.Abs(hi.Y - lo.Y) / 2, Math.Abs(hi.Z - lo.Z) / 2);
+        var query = new DtNavMeshQuery(mesh);
+        IDtQueryFilter filter = WalkFilter();
+        long[] found = new long[64];
+        int count;
+        while (true) {
+            if (query.QueryPolygons(center, extents, filter, found, out count, found.Length).Failed()) {
+                return [];
+            }
+            if (count < found.Length) {
+                break;
+            }
+            found = new long[found.Length * 4];
+        }
+        var polys = new List<long>(count);
+        Span<Vector2> corners = stackalloc Vector2[DtDetour.DT_VERTS_PER_POLYGON];
+        for (int i = 0; i < count; i++) {
+            if (mesh.GetTileAndPolyByRef(found[i], out DtMeshTile tile, out DtPoly poly).Failed()
+                || poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND || poly.vertCount < 3) {
                 continue;
             }
-            long baseRef = mesh.GetPolyRefBase(tile);
-            for (int p = 0; p < tile.data.header.polyCount; p++) {
-                DtPoly poly = tile.data.polys[p];
-                if (poly.GetPolyType() != DtPolyTypes.DT_POLYTYPE_GROUND || poly.vertCount == 0) {
-                    continue;
-                }
-                float x = 0, y = 0, z = 0;
-                for (int v = 0; v < poly.vertCount; v++) {
-                    int at = poly.verts[v] * 3;
-                    x += tile.data.verts[at];
-                    y += tile.data.verts[at + 1];
-                    z += tile.data.verts[at + 2];
-                }
-                Vector3 centre = DotRecastHelper.FromNavMeshSpace(new RcVec3f(x / poly.vertCount, y / poly.vertCount, z / poly.vertCount));
-                if (Math.Abs(centre.X - basePoint.X) <= half && Math.Abs(centre.Y - basePoint.Y) <= half
-                    && centre.Z >= basePoint.Z - half && centre.Z <= basePoint.Z + size + half) {
-                    polys.Add(baseRef | (long) p);
-                }
+            for (int v = 0; v < poly.vertCount; v++) {
+                int at = poly.verts[v] * 3;
+                Vector3 corner = DotRecastHelper.FromNavMeshSpace(new RcVec3f(tile.data.verts[at], tile.data.verts[at + 1], tile.data.verts[at + 2]));
+                corners[v] = new Vector2(corner.X, corner.Y);
+            }
+            if (MeetsSquare(corners[..poly.vertCount], new Vector2(basePoint.X, basePoint.Y), half - SquareTouch)) {
+                polys.Add(found[i]);
             }
         }
         return polys.ToArray();
+    }
+
+    // A poly whose ground only touches the cube's side (the floor of the next block) is not under it.
+    private const float SquareTouch = 1f;
+
+    // Whether a convex polygon and an axis-aligned square overlap (separating axes: the square's two and each edge's).
+    internal static bool MeetsSquare(ReadOnlySpan<Vector2> polygon, Vector2 centre, float half) {
+        float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+        foreach (Vector2 corner in polygon) {
+            minX = Math.Min(minX, corner.X);
+            maxX = Math.Max(maxX, corner.X);
+            minY = Math.Min(minY, corner.Y);
+            maxY = Math.Max(maxY, corner.Y);
+        }
+        if (maxX < centre.X - half || minX > centre.X + half || maxY < centre.Y - half || minY > centre.Y + half) {
+            return false;
+        }
+        for (int i = 0; i < polygon.Length; i++) {
+            Vector2 edge = polygon[(i + 1) % polygon.Length] - polygon[i];
+            var axis = new Vector2(-edge.Y, edge.X);
+            float reach = half * (Math.Abs(axis.X) + Math.Abs(axis.Y));
+            float squareAt = Vector2.Dot(axis, centre);
+            float min = float.MaxValue, max = float.MinValue;
+            foreach (Vector2 corner in polygon) {
+                float at = Vector2.Dot(axis, corner);
+                min = Math.Min(min, at);
+                max = Math.Max(max, at);
+            }
+            if (max < squareAt - reach || min > squareAt + reach) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // The walk part of a poly around the closed polys (as WayBackPart under the walk filter); a closed poly is a part
