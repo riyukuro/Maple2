@@ -76,8 +76,9 @@ public class FieldInteract : FieldEntity<InteractObjectMetadata> {
         if (reactLimit > 0) {
             SetState(InteractState.Normal);
             nextTick = reactTick + Value.Time.Reset;
-            // Used with uses left, it still hides its hide time after the use; its reset time brings it back.
-            if (InteractHideRules.HideWait(Value.Time.Hide) is var wait and > 0) {
+            // Used with uses left, it still hides its hide time after the use; its reset time brings it back. A reset
+            // due by then brings it back with no hide on the way.
+            if (InteractHideRules.HideWait(Value.Time.Hide) is var wait and > 0 && (Value.Time.Reset <= 0 || wait < Value.Time.Reset)) {
                 hideTick = reactTick + wait;
             }
         } else {
