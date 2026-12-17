@@ -33,10 +33,17 @@ public partial class FieldManager {
     }
 
     private void RemovePassageGate(FieldNpc npc) {
-        if (PassageGates.IsEmpty) {
-            return;
+        // Looked up first: most npcs removed in a gated field are not gates, and the update allocates.
+        bool isGate = false;
+        foreach (PassageGate gate in PassageGates) {
+            if (gate.Gate == npc) {
+                isGate = true;
+                break;
+            }
         }
-        ImmutableInterlocked.Update(ref passageGates, gates => gates.RemoveAll(gate => gate.Gate == npc));
+        if (isGate) {
+            ImmutableInterlocked.Update(ref passageGates, gates => gates.RemoveAll(gate => gate.Gate == npc));
+        }
     }
 
     // Where the walk of <paramref name="walker"/> from <paramref name="from"/> to <paramref name="to"/> ends with the
@@ -55,13 +62,17 @@ public partial class FieldManager {
         return fraction >= 1 ? to : Vector3.Lerp(from, to, fraction);
     }
 
-    // The living gate whose wall lies on the straight way from <paramref name="from"/> to <paramref name="to"/>, else null.
+    // The living gate whose wall the straight way from <paramref name="from"/> to <paramref name="to"/> crosses first
+    // (two gates close each Cusp lane in a line: the outer one is in the way), else null.
     public FieldNpc? GateInWay(Vector3 from, Vector3 to) {
+        FieldNpc? nearest = null;
+        float best = float.PositiveInfinity;
         foreach (PassageGate gate in PassageGates) {
-            if (!gate.Gate.IsDead && PassageGateRules.Crosses(gate.Wall, from, to)) {
-                return gate.Gate;
+            if (!gate.Gate.IsDead && PassageGateRules.CrossFraction(gate.Wall, from, to) is float t && t < best) {
+                best = t;
+                nearest = gate.Gate;
             }
         }
-        return null;
+        return nearest;
     }
 }

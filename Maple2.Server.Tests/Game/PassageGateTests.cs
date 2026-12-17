@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Caching;
+using DotRecast.Core.Numerics;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -47,12 +49,18 @@ public class PassageGateTests : TriggerTestBase {
     }
 
     // A block floor (top 900) over the test area and the gate's two pillars, from x 375 to 450 each side of x 0, y -75
-    // to 75: a passage 750 wide.
-    private void StartField() {
-        Navigation navigation = NpcGroundTests.WithCollision(NpcGroundTests.FloorAt(9.05f), NpcGroundTests.Cells(-14, 14, -14, 14, 5), [
+    // to 75: a passage 750 wide. With <paramref name="outerPillarsAtY"/>, a second pair of pillars further along the
+    // same corridor (two gates in a line, as each Cusp lane has).
+    private void StartField(float? outerPillarsAtY = null) {
+        List<FieldCollision.Box> boxes = [
             FieldCollisionTests.Box(new Vector3(-450, -75, 900), new Vector3(-375, 75, 1300)),
             FieldCollisionTests.Box(new Vector3(375, -75, 900), new Vector3(450, 75, 1300)),
-        ]);
+        ];
+        if (outerPillarsAtY is float y) {
+            boxes.Add(FieldCollisionTests.Box(new Vector3(-450, y - 75, 900), new Vector3(-375, y + 75, 1300)));
+            boxes.Add(FieldCollisionTests.Box(new Vector3(375, y - 75, 900), new Vector3(450, y + 75, 1300)));
+        }
+        Navigation navigation = NpcGroundTests.WithCollision(NpcGroundTests.FloorAt(9.05f), NpcGroundTests.Cells(-14, 14, -14, 14, 5), [.. boxes]);
         Start();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, navigation);
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
@@ -60,6 +68,8 @@ public class PassageGateTests : TriggerTestBase {
         typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
         typeof(FieldManager).GetField("<Pets>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldPet>());
         typeof(FieldManager).GetField("fieldBreakables", Any)!.SetValue(Field, new ConcurrentDictionary<string, FieldBreakable>());
+        typeof(FieldManager).GetField(nameof(FieldManager.NpcEffects), Any)!.SetValue(Field,
+            new ConcurrentDictionary<int, (string NifPath, bool IsOutline, float Scale, float RotateZ)>());
         typeof(FieldManager).GetField("<FieldInstance>k__BackingField", Any)!.SetValue(Field,
             new InstanceFieldMetadata(0, InstanceType.none, 0, false, 0, true, 0, 0, 0, 0));
         test.Register(TestGameSession.Metadata(30000071), TestGameSession.Metadata(50300014), TestGameSession.Metadata(30000084));
@@ -173,5 +183,70 @@ public class PassageGateTests : TriggerTestBase {
         Spawn(Gate(), new Vector3(0, 1000, 899), 180);
 
         Assert.That(Field.PassageGates, Is.Empty);
+    }
+
+    // Of two gates in a line, a monster outside both whose target is beyond them hits the outer gate, the one its way
+    // crosses first, whatever order the gates were spawned in. Before, it took the first gate spawned (the inner one)
+    // and set off towards it.
+    [Test]
+    public void AMonsterOutsideTwoGatesInALine_HitsTheNearerGate() {
+        StartField(outerPillarsAtY: 400);
+        Spawn(Gate(), new Vector3(0, 0, 899), 180);
+        FieldNpc outer = Spawn(Gate(), new Vector3(0, 400, 899), 180);
+        Assert.That(Field.PassageGates, Has.Length.EqualTo(2));
+        FieldNpc mob = Spawn(Mob(), new Vector3(0, 600, 899));
+        FieldNpc guard = Spawn(Guard(), new Vector3(0, -300, 899));
+
+        mob.BattleState.ForceTarget(guard);
+        mob.BattleState.Update(Field.FieldTick);
+        Assert.That(mob.BattleState.Target, Is.SameAs(outer));
+    }
+
+    // A gate taken away (its corpse removed, a trigger's DestroyMonster) takes its wall with it; a gate spawned at the
+    // same spot before the old one was removed (a repaired gate) keeps its own wall; a monster taken away takes none.
+    [Test]
+    public void ARemovedGate_TakesOnlyItsOwnWall() {
+        StartField();
+        FieldNpc old = Spawn(Gate(), new Vector3(0, 0, 899), 180);
+        FieldNpc repaired = Spawn(Gate(), new Vector3(0, 0, 899), 180);
+        FieldNpc mob = Spawn(Mob(), new Vector3(0, 500, 899));
+        Assert.That(Field.PassageGates, Has.Length.EqualTo(2));
+
+        RemoveNow(mob);
+        Assert.That(Field.PassageGates, Has.Length.EqualTo(2));
+        RemoveNow(old);
+        Assert.That(Field.PassageGates, Has.Length.EqualTo(1));
+        Assert.That(Field.PassageGates[0].Gate, Is.SameAs(repaired));
+        RemoveNow(repaired);
+        Assert.That(Field.PassageGates, Is.Empty);
+    }
+
+    // The removal RemoveNpc schedules, run now (the test field runs no scheduler).
+    private void RemoveNow(FieldNpc npc) {
+        typeof(FieldManager).GetMethod("RemoveNpcNow", Any)!.Invoke(Field, [npc.ObjectId]);
+        Assert.That(Field.Npcs.ContainsKey(npc.ObjectId) || Field.Mobs.ContainsKey(npc.ObjectId), Is.False);
+    }
+
+    // A 1-block step jump of a path over the living gate's wall is refused (the walk stops at the takeoff); once the
+    // gate breaks it is taken.
+    [Test]
+    public void AStepJumpOverALivingGate_IsRefused_ThenTakenOnceItBreaks() {
+        StartField();
+        FieldNpc gate = Spawn(Gate(), new Vector3(0, 0, 899), 180);
+        FieldNpc mob = Spawn(Mob(), new Vector3(0, 100, 899));
+        AgentNavigation navigation = mob.Navigation!;
+        navigation.currentPath = [Field.Navigation.MeshPoint(new Vector3(0, 100, 899)), Field.Navigation.MeshPoint(new Vector3(0, -100, 899))];
+        typeof(AgentNavigation).GetField("jumpIndices", Any)!.SetValue(navigation, new HashSet<int> { 0 });
+        typeof(AgentNavigation).GetField("currentPathIndex", Any)!.SetValue(navigation, 0);
+        typeof(AgentNavigation).GetField("currentPathProgress", Any)!.SetValue(navigation, 0f);
+
+        Assert.That(navigation.TryTakeStepJump(out _, out _), Is.False);
+
+        Kill(gate);
+        Assert.That(navigation.TryTakeStepJump(out Vector3 from, out Vector3 to), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(from.Y, Is.EqualTo(100).Within(5));
+            Assert.That(to.Y, Is.EqualTo(-100).Within(5));
+        });
     }
 }

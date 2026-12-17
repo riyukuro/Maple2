@@ -68,9 +68,10 @@ public class PassageGateRulesTests {
         });
     }
 
-    // A guarded object wider than the way beside it (the bridge pillar 29000402, 550 wide, by a 208 wide neck) is
-    // what the way leads to: no wall.
+    // A guarded object wider than the way beside it (the bridge pillar 29000402, 550 wide, by a 148 wide neck) is
+    // what the way leads to: no wall. The passage is measured without the wall's EndOverlap (750 here, the wall 810).
     [TestCase(150f, true)]
+    [TestCase(780f, false)]
     [TestCase(900f, false)]
     public void GateWall_OnlyWhenThePassageIsWiderThanTheBody(float bodyWidth, bool walled) {
         Assert.That(PassageGateRules.GateWall(Corridor(), new Vector3(0, 0, 899), 180, bodyWidth).HasValue, Is.EqualTo(walled));

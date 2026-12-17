@@ -40,9 +40,10 @@ public static class PassageGateRules {
     public static bool IsCandidate(string model, int friendly, bool showsHpBar, bool hasAi) =>
         friendly > 0 && model == "Dummy" && showsHpBar && !hasAi;
 
-    // The wall of a gate at <paramref name="position"/> turned by <paramref name="rotationZ"/> degrees: the passage
-    // across its side axis (cos, sin of the turn; the Cusp gates of turn 180 close a corridor along y, of turn 270 one
-    // along x), else across the other axis. Null when no solid is found on both sides within MaxHalfWidth.
+    // The wall of a gate at <paramref name="position"/> turned by <paramref name="rotationZ"/> degrees: the narrowest
+    // passage measured across its side axis (cos, sin of the turn; the Cusp gates of turn 180 close a corridor along y,
+    // of turn 270 one along x) or across the other axis, whichever is narrower. Null when no solid is found on both
+    // sides within MaxHalfWidth on either axis.
     public static Wall? FindWall(FieldCollision collision, Vector3 position, float rotationZ) {
         if (collision.IsEmpty) {
             return null;
@@ -77,11 +78,11 @@ public static class PassageGateRules {
     }
 
     // The wall of a gate whose body (its collision box, the wider side) is <paramref name="bodyWidth"/> wide: FindWall,
-    // when the passage is wider than the body. A guarded object wider than the narrow way beside it (the Sky Fortress
-    // in Crisis bridge pillar 29000402, 550 wide by a 208 wide bridge neck its monsters walk through to reach it) is
-    // what the way leads to, not a gate standing in it.
+    // when the passage (the wall without its EndOverlap at each end) is wider than the body. A guarded object wider
+    // than the narrow way beside it (the Sky Fortress in Crisis bridge pillar 29000402, 550 wide by a 148 wide bridge
+    // neck its monsters walk through to reach it) is what the way leads to, not a gate standing in it.
     public static Wall? GateWall(FieldCollision collision, Vector3 position, float rotationZ, float bodyWidth) =>
-        FindWall(collision, position, rotationZ) is { } wall && wall.Length > bodyWidth ? wall : null;
+        FindWall(collision, position, rotationZ) is { } wall && wall.Length - 2 * EndOverlap > bodyWidth ? wall : null;
 
     private static float? Reach(FieldCollision collision, Vector3 from, Vector2 direction) {
         Vector3 to = from + new Vector3(direction * MaxHalfWidth, 0);
@@ -101,16 +102,20 @@ public static class PassageGateRules {
 
     // Whether the straight line from <paramref name="from"/> to <paramref name="to"/> crosses the wall (a monster
     // whose target stands behind a gate hits the gate).
-    public static bool Crosses(Wall wall, Vector3 from, Vector3 to) {
+    public static bool Crosses(Wall wall, Vector3 from, Vector3 to) => CrossFraction(wall, from, to).HasValue;
+
+    // Where along the straight line from <paramref name="from"/> to <paramref name="to"/> (0 at from, 1 at to) it
+    // crosses the wall, else null: of two gates in a line the nearer one is crossed first.
+    public static float? CrossFraction(Wall wall, Vector3 from, Vector3 to) {
         if (!InHeight(wall, from) && !InHeight(wall, to)) {
-            return false;
+            return null;
         }
         (float d0, float d1) = (Side(wall, from), Side(wall, to));
         if (d0 * d1 > 0 || d0 == d1) {
-            return false;
+            return null;
         }
         float t = d0 / (d0 - d1);
-        return WithinEnds(wall, Vector2.Lerp(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), t), 0);
+        return WithinEnds(wall, Vector2.Lerp(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y), t), 0) ? t : null;
     }
 
     // The fraction of the walk from <paramref name="from"/> to <paramref name="to"/> one wall allows (1: it does not
