@@ -1682,8 +1682,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
     // A lap reward of a BlueMarble row's value1: <v round="5" itemID="20303095" count="10" />. The KR rows write the
     // amount as count (14 rows; none writes itemCount) and give no rank, so the item's own rank is used, as for the
-    // board's item tiles. Round 0 (no round attribute) is the reward of every lap.
-    public static BlueMarble.Round ParseBlueMarbleRound(XmlNode vNode) {
+    // board's item tiles. Round 0 (no round attribute) is the reward of every lap. ownRarity gives that rank for an
+    // item id (the board sends it: GameEventBlueMarble::vfunc_3); without it the row keeps -1.
+    public static BlueMarble.Round ParseBlueMarbleRound(XmlNode vNode, Func<int, int>? ownRarity = null) {
         if (!int.TryParse(vNode.Attributes?["round"]?.Value, out int round)) {
             round = 0;
         }
@@ -1697,7 +1698,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             RoundCount: round,
             Item: new ItemComponent(
                 ItemId: itemId,
-                Rarity: -1,
+                Rarity: ownRarity?.Invoke(itemId) ?? -1,
                 Amount: itemCount,
                 Tag: ItemTag.None));
     }
@@ -1788,7 +1789,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                     }
 
                     foreach (XmlNode vNode in roundNode.ChildNodes) {
-                        rounds.Add(ParseBlueMarbleRound(vNode));
+                        rounds.Add(ParseBlueMarbleRound(vNode, itemId =>
+                            ItemMapper.ItemMetadataById.TryGetValue(itemId, out ItemMetadata? own) ? Item.OwnRarity(own) : -1));
                     }
                 }
 

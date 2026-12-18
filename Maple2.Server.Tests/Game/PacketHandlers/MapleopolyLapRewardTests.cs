@@ -110,6 +110,31 @@ public class MapleopolyLapRewardTests {
         Assert.That(everyLap, Is.EqualTo(new BlueMarble.Round(0, new ItemComponent(20302686, -1, 1, ItemTag.None))));
     }
 
+    // With the item's rank given, the ingest writes it on the row instead of -1, so the board goes out with the rank the
+    // client's item data shows for the reward (UIBlueMarbleGameDialog::FUN_140f22bb0 binds the item data's rank).
+    [Test]
+    public void Mapleopoly_IngestWritesTheItemsOwnRank() {
+        var xml = new XmlDocument();
+        xml.LoadXml("<round><v round=\"5\" itemID=\"20303095\" count=\"10\" /></round>");
+        BlueMarble.Round fifth = ServerTableMapper.ParseBlueMarbleRound(xml.FirstChild!.ChildNodes[0]!, itemId => itemId == 20303095 ? 3 : -1);
+        Assert.That(fifth, Is.EqualTo(new BlueMarble.Round(5, new ItemComponent(20303095, 3, 10, ItemTag.None))));
+    }
+
+    // The rank the ingest writes is the one a lap reward is made at (a rank above 6 or none is the default rank 1; an
+    // item whose client rank differs takes that).
+    [TestCase(0, 0, 1)]
+    [TestCase(0, 3, 3)]
+    [TestCase(5, 0, 5)]
+    [TestCase(0, 9, 1)]
+    public void ItemOwnRarity_IsTheRankTheItemIsMadeAt(int constantId, int rank, int expected) {
+        ItemMetadata metadata = TestGameSession.Metadata(20303095);
+        metadata = metadata with {
+            Option = new ItemMetadataOption(0, default, 0, default, constantId, default, 0, 0),
+            Property = metadata.Property with { Rank = rank },
+        };
+        Assert.That(Item.OwnRarity(metadata), Is.EqualTo(expected));
+    }
+
     // Every KR and NA board starts with <v type="starting" />. Read as the start tile, a roll that ends on it (a lap
     // walked to its end) is answered with its result (kind 6) and the lap reward; read as an item tile of item 0,
     // the result request was dropped and the client kept its dice button off.

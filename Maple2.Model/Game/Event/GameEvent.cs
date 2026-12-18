@@ -103,7 +103,7 @@ public class GameEvent : IByteSerializable {
                 foreach (BlueMarble.Round round in blueMarble.Rounds) {
                     writer.WriteInt(round.RoundCount);
                     writer.WriteInt(round.Item.ItemId);
-                    writer.WriteByte((byte) round.Item.Rarity);
+                    writer.WriteByte(RarityByte(round.Item.Rarity));
                     writer.WriteInt(round.Item.Amount);
                 }
                 break;
@@ -709,11 +709,11 @@ public class GameEvent : IByteSerializable {
                 }
                 writer.WriteInt(tree.WaterLimit);
                 writer.WriteInt(tree.WaterReward.ItemId);
-                writer.WriteByte((byte) tree.WaterReward.Rarity);
+                writer.WriteByte(RarityByte(tree.WaterReward.Rarity));
                 writer.WriteInt(tree.WaterReward.Amount);
                 writer.WriteInt(tree.EmotionLimit);
                 writer.WriteInt(tree.EmotionReward.ItemId);
-                writer.WriteByte((byte) tree.EmotionReward.Rarity);
+                writer.WriteByte(RarityByte(tree.EmotionReward.Rarity));
                 writer.WriteInt(tree.EmotionReward.Amount);
                 writer.WriteInt(tree.Resources.Length);
                 foreach (TreeWatering.Resource resource in tree.Resources) {
@@ -736,6 +736,13 @@ public class GameEvent : IByteSerializable {
                 break;
         }
     }
+
+    // The rank byte of a reward the event lists carry (GameEventBlueMarble::vfunc_4 reads it into the reward's
+    // ItemEntity, whose rank starts at 1: commonfiles/commonstruct_wa.cpp:41). A rarity of -1 is the table's "the
+    // item's own rank"; the ingest writes the item's rank in its place, so a row of an older ingest is the only one
+    // that reaches here with it, and it goes out as the entity's default. (A cast of -1 threw in a build that checks
+    // overflow and wrote 255 in one that does not.)
+    public static byte RarityByte(int rarity) => rarity < 0 ? (byte) 1 : (byte) Math.Min(rarity, byte.MaxValue);
 
     // A table time as the client's unix seconds, like StartTime and EndTime.
     public static long EpochSeconds(DateTime time) {

@@ -277,6 +277,11 @@ public class Item : IByteSerializable, IByteDeserializable {
         return metadata.Property.Rank is > 0 and < 7 ? metadata.Property.Rank.Value : 1;
     }
 
+    // The rank an item is made at when its source names none: what a Mapleopoly lap reward row (rarity -1) is given
+    // and what the client's item data shows for it (UIBlueMarbleGameDialog::FUN_140f22bb0 binds the reward with the
+    // item data's rank).
+    public static int OwnRarity(ItemMetadata metadata) => ClientRarity(metadata, DefaultRarity(metadata));
+
     // The rarity the server holds a copy of the item at. The client takes its item data's nonzero rank as the
     // rarity of every copy it is sent and ignores the packet's (CItem::FUN_140523c40, commonfiles/item.cpp, from the
     // bag list, CSceneStateGame::OnItemInventory); a copy held at another rarity is shown at the rank but fails every
