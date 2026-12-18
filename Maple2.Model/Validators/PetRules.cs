@@ -107,9 +107,10 @@ public static class PetRules {
     }
 
     // Whether an item that names a pet (Property.PetId) comes before the one already held as the pet's item: the wild pet
-    // spawns and is captured as it. 75 pets are named by more than one item, a variant beside the pet's own (61000002 the
-    // Slime beside 61020002), and every one of them has an item whose id is the pet's id, the one quests and achievements
-    // ask for (90000794 asks for the captured 61000002, 94000006 for 61000153). Without one, the lowest id.
+    // spawns and is caught as it. Many pets are named by more than one item (75 on KR, 216 on NA), a variant beside the
+    // pet's own (61000002 the Slime beside 61020002), and every one of them has an item whose id is the pet's id, the one
+    // quests and achievements ask for (90000794 asks for the caught 61000002, 94000006 for 61000153). Without one, the
+    // lowest id.
     public static bool PetItemFirst(int petId, int itemId, int heldItemId) {
         if (heldItemId == petId) {
             return false;

@@ -11,6 +11,7 @@ using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Map;
+using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
 
@@ -57,8 +58,10 @@ public class PetHabitatDataTests {
             foreach (string tag in npc.Basic.SubTags) (subTags.TryGetValue(tag, out List<NpcMetadata>? list) ? list : subTags[tag] = []).Add(npc);
         }
 
-        int habitats = 0, byRow = 0, byModel = 0, extraNpcs = 0;
+        int habitats = 0, byRow = 0, byModel = 0, extraPairs = 0;
         var unbound = new List<string>();
+        var extraFields = new HashSet<int>();
+        var byModelFields = new HashSet<int>();
         foreach ((int fieldId, IReadOnlyList<int> fieldPets) in meta.FieldPets.OrderBy(entry => entry.Key)) {
             if (!maps.TryGetValue(fieldId, out MapMetadata? map) || map.Spawns.All(row => row.PetSpawnRate <= 0)) {
                 continue;
@@ -75,7 +78,8 @@ public class PetHabitatDataTests {
                     if (PetHabitatRules.PetOf(npc, row.PetIds, fieldPets, PetModel) is not { } pet) continue;
                     brought.Add(pet);
                     if (!row.PetIds.ContainsKey(npc.Id)) {
-                        extraNpcs++;
+                        extraPairs++;
+                        extraFields.Add(fieldId);
                         TestContext.Out.WriteLine($"  npc {npc.Id} of field {fieldId} row {row.Id} brings pet {pet}");
                     }
                 }
@@ -85,15 +89,56 @@ public class PetHabitatDataTests {
                 if (rowPets.Contains(pet)) byRow++;
                 else if (brought.Contains(pet)) {
                     byModel++;
+                    byModelFields.Add(fieldId);
                     TestContext.Out.WriteLine($"  by model: field {fieldId} pet {pet} ({PetModel(pet)})");
                 } else unbound.Add($"field {fieldId} pet {pet} ({PetModel(pet)})");
             }
         }
         TestContext.Out.WriteLine($"locale {locale}: {habitats} habitats on pet-rate fields, {byRow} by a petspawninfo row, " +
                                   $"{byModel} by the npc's model, {unbound.Count} by none; " +
-                                  $"{extraNpcs} row npcs bring a pet by model");
+                                  $"{extraPairs} npc-row pairs bring a pet by model, on {extraFields.Count} fields");
         foreach (string line in unbound) TestContext.Out.WriteLine($"  none: {line}");
         Assert.That(byModel, Is.GreaterThan(0));
         Assert.That(unbound, Is.Empty);
+        // A pet by model comes only on a field that needed one: a field whose habitats petspawninfo binds gains no pet.
+        Assert.That(extraFields, Is.SubsetOf(byModelFields), "fields where a row npc brings a pet by model");
+    }
+
+    // Every pet that more than one item names (Property.PetId; the Slime 61000002 beside its variant 61020002) has an
+    // item whose id is the pet's id, and the pet-to-item index TryGetPet reads (ItemMetadataStorage.IndexPetItem) keeps
+    // that item whatever the row order: the wild pet spawns and is caught as the item the pet quests ask for (90000794
+    // asks for 61000002, riyukuro/MS2Godot#210).
+    [Test]
+    public void EveryPetNamedBySeveralItems_KeepsItsOwnItem() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        MapPropertyDataTests.Load(); // the feature filter the ingest sets
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        using var xml = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        using M2dReader? played = string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath) ? null : new M2dReader(playedPath);
+        PackTables.Load(xml, locale);
+        var mapper = new ItemMapper(xml, "en", false, played);
+        mapper.Process();
+        List<ItemMetadata> petItems = mapper.Results.Where(item => item.Property.PetId > 0).ToList();
+        var forward = new Dictionary<int, ItemMetadata>();
+        var backward = new Dictionary<int, ItemMetadata>();
+        foreach (ItemMetadata item in petItems) ItemMetadataStorage.IndexPetItem(forward, item);
+        for (int i = petItems.Count - 1; i >= 0; i--) ItemMetadataStorage.IndexPetItem(backward, petItems[i]);
+
+        var groups = petItems.GroupBy(item => item.Property.PetId).Where(group => group.Count() > 1).OrderBy(group => group.Key).ToList();
+        TestContext.Out.WriteLine($"locale {locale}: {petItems.Count} pet items, {groups.Count} pets named by more than one item");
+        Assert.That(groups, Is.Not.Empty);
+        Assert.That(groups.Select(group => group.Key), Does.Contain(61000002), "the Slime is named by more than one item");
+        Assert.Multiple(() => {
+            foreach (IGrouping<int, ItemMetadata> group in groups) {
+                string items = string.Join(", ", group.Select(item => item.Id).Order());
+                Assert.That(group.Any(item => item.Id == group.Key), Is.True, $"pet {group.Key} has its own item among {items}");
+                Assert.That(forward[group.Key].Id, Is.EqualTo(group.Key), $"pet {group.Key} ({items}), rows as read");
+                Assert.That(backward[group.Key].Id, Is.EqualTo(group.Key), $"pet {group.Key} ({items}), rows reversed");
+            }
+        });
     }
 }

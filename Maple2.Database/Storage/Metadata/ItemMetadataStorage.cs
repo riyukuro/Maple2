@@ -100,11 +100,16 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
 
             foreach (ItemMetadata item in result) {
                 Cache.AddReplace(item.Id, item);
-                // A pet named by several items keeps its own (PetRules.PetItemFirst), whatever the row order.
-                if (!petToItem.TryGetValue(item.Property.PetId, out ItemMetadata? held) || PetRules.PetItemFirst(item.Property.PetId, item.Id, held.Id)) {
-                    petToItem[item.Property.PetId] = item;
-                }
+                IndexPetItem(petToItem, item);
             }
+        }
+    }
+
+    // Adds an item that names a pet (Property.PetId) to the pet-to-item index TryGetPet reads: a pet named by several
+    // items keeps its own (PetRules.PetItemFirst), whatever the row order.
+    public static void IndexPetItem(IDictionary<int, ItemMetadata> index, ItemMetadata item) {
+        if (!index.TryGetValue(item.Property.PetId, out ItemMetadata? held) || PetRules.PetItemFirst(item.Property.PetId, item.Id, held.Id)) {
+            index[item.Property.PetId] = item;
         }
     }
 }
