@@ -8,6 +8,7 @@ using Grpc.Core;
 using Grpc.Net.Client;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
@@ -61,16 +62,38 @@ const int maxRetries = 3;
 const int delayMs = 5000;
 int attempt = 0;
 
+// GAME_CHANNEL names the channel id this Game server is started for: the World server gives it that id or none.
+// Unset, the World server picks the id (the smallest free one).
+string? namedChannelEnv = Environment.GetEnvironmentVariable("GAME_CHANNEL");
+int? namedChannel = ChannelRegisterRules.NamedChannel(namedChannelEnv, overrideInstanced || Target.InstancedContent);
+if (!string.IsNullOrEmpty(namedChannelEnv) && namedChannel == null) {
+    Log.Error("GAME_CHANNEL={Value} is not a channel id for this Game server (0 for instanced content, else 1 and up)", namedChannelEnv);
+    return;
+}
+long askedSince = Environment.TickCount64;
+
 GrpcChannel channel = GrpcChannel.ForAddress(Target.GrpcWorldUri);
 var worldClient = new WorldClient(channel);
 while (attempt < maxRetries) {
     try {
-        response = worldClient.AddChannel(new AddChannelRequest {
+        var request = new AddChannelRequest {
             GameIp = Target.GameIp.ToString(),
             GrpcGameIp = Target.GrpcGameIp,
             InstancedContent = overrideInstanced || Target.InstancedContent,
             Instance = instance,
-        });
+        };
+        if (namedChannel is int named) {
+            request.Channel = named;
+        }
+        response = worldClient.AddChannel(request);
+        // The World server still gives the named id to another Game server (one that stopped while it started
+        // keeps it until its start grace ends): asked again, for a bounded time.
+        if (namedChannel != null && response.GamePort == 0 &&
+            ChannelRegisterRules.AskForNamedChannelAgain(Environment.TickCount64 - askedSince)) {
+            Log.Warning("The World server gives channel {Channel} to another Game server; asking again in {Delay} ms", namedChannel, ChannelRegisterRules.RegisterIntervalMs);
+            await Task.Delay(ChannelRegisterRules.RegisterIntervalMs);
+            continue;
+        }
         break; // Success
     } catch (RpcException e) {
         attempt++;
@@ -82,6 +105,10 @@ while (attempt < maxRetries) {
 }
 
 if (response == null || response.GamePort == 0) {
+    if (response != null && namedChannel != null) {
+        Log.Error("The World server did not give channel {Channel} to this Game server", namedChannel);
+        return;
+    }
     Log.Error("Failed to add channel to World Server. Is the World Server running?");
     return;
 }

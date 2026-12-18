@@ -36,8 +36,25 @@ public static class ChannelRegisterRules {
     // the next Game server on the same address). A channel that served is out at once; a starting one only after
     // the start grace, else a second Game server started at the same time would be given the first one's id and
     // ports.
-    public static bool UnansweredCheckEndsChannel(bool served, long pendingMs) {
-        return served || pendingMs >= StartGraceMs;
+    public static bool UnansweredCheckEndsChannel(bool served, long pendingMs, long graceMs = StartGraceMs) {
+        return served || pendingMs >= graceMs;
+    }
+
+    // The channel id a Game server is started for (GAME_CHANNEL), null when none is named: it then takes the id
+    // the World server gives it. The instanced-content channel is always 0, the others 1 and up.
+    public static int? NamedChannel(string? value, bool instancedContent) {
+        if (!int.TryParse(value, out int id) || id < 0 || instancedContent != (id == 0)) {
+            return null;
+        }
+        return id;
+    }
+
+    // A Game server started for an id that the World server still gives to another Game server asks again this
+    // long: an entry whose Game server stopped while it started is freed when its start grace ends.
+    public const long NamedChannelWaitMs = StartGraceMs + 30_000;
+
+    public static bool AskForNamedChannelAgain(long waitedMs) {
+        return waitedMs < NamedChannelWaitMs;
     }
 
     // Whether a registered channel belongs to the Game server that names it: the same process (its instance
