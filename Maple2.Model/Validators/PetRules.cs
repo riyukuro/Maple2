@@ -22,9 +22,15 @@ public static class PetRules {
     }
 
     // FieldAddPet's level: a summoned pet shows the level of its pet item (KMS2 sends 1 to 50 for the same
-    // pet as it levels), a wild pet the level of its npc row.
+    // pet as it levels), a wild pet level 1 (every wild pet in the KMS2 and GMS2 packets, whatever its npc
+    // row's level: the hungry slime's row says 50).
+    public const short WildLevel = 1;
+
     public static short FieldLevel(bool summoned, short? petLevel, short npcLevel) {
-        return summoned && petLevel is > 0 ? petLevel.Value : npcLevel;
+        if (!summoned) {
+            return WildLevel;
+        }
+        return petLevel is > 0 ? petLevel.Value : npcLevel;
     }
 
     // The rarity of a captured pet from the wild pet's taming rank (1-100, FieldAddPet): the client's own grade of

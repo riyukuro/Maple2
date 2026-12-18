@@ -67,7 +67,7 @@ public class FieldAddPetLayoutTests {
             }
             Assert.That(reader.ReadLong(), Is.EqualTo(0x1122334455667788));
             reader.ReadByte();
-            Assert.That(reader.ReadShort(), Is.EqualTo(42)); // not summoned: the npc level
+            Assert.That(reader.ReadShort(), Is.EqualTo(1)); // not summoned: level 1, not the npc level
             Assert.That(reader.ReadShort(), Is.EqualTo(4));
             reader.ReadInt();
             Assert.That(reader.ReadUnicodeString(), Is.Empty);

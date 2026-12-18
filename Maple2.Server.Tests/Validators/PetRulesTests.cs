@@ -144,12 +144,13 @@ public class PetRulesTests {
         Assert.That(held, Is.EqualTo(expected));
     }
 
-    // FieldAddPet: a summoned pet's entry carries the pet item's level, a wild pet's its npc level.
+    // FieldAddPet: a summoned pet's entry carries the pet item's level, a wild pet's level 1.
     [TestCase(true, (short) 29, (short) 1, (short) 29)]
     [TestCase(true, (short) 1, (short) 50, (short) 1)]
-    [TestCase(false, (short) 29, (short) 12, (short) 12)]
+    [TestCase(false, (short) 29, (short) 12, (short) 1)]
+    [TestCase(false, null, (short) 50, (short) 1)]
     [TestCase(true, (short) 0, (short) 12, (short) 12)]
-    public void FieldLevel_IsThePetsOwnLevelWhenSummoned(bool summoned, short petLevel, short npcLevel, short expected) {
+    public void FieldLevel_IsThePetsOwnLevelWhenSummoned(bool summoned, short? petLevel, short npcLevel, short expected) {
         Assert.That(PetRules.FieldLevel(summoned, petLevel, npcLevel), Is.EqualTo(expected));
     }
 

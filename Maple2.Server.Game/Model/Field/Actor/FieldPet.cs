@@ -95,6 +95,8 @@ public sealed class FieldPet : FieldNpc {
 
     public int SkinId { get; private set; }
 
+    // FieldAddPet's scale: a wild pet's is its npc's model scale (the KMS2 and GMS2 packets send each wild pet at its
+    // row scale, the hungry slime at 0.64); a summoned pet keeps 1, which the client reads as its skin row's scale.
     public readonly float Scale = 1f;
 
     public short TamingRank; // (0-70=green, 70-95=yellow, 95-100=red)
@@ -115,6 +117,9 @@ public sealed class FieldPet : FieldNpc {
         // Wild pets need a TamingRank.
         if (owner == null) {
             TamingRank = (short) (Random.Shared.Next(100) + 1);
+            if (npc.Metadata.Model.Scale > 0) {
+                Scale = npc.Metadata.Model.Scale;
+            }
         }
 
         // Use Badge for SkinId if equipped.

@@ -7,6 +7,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -175,6 +176,28 @@ public class SpawnPointNpcEntityTests : TriggerTestBase {
             Assert.That(Field.Npcs.Values.Where(npc => npc.Value.Id == SlimePet), Is.Empty);
             Assert.That(Sent(SendOp.FieldAddPet), Has.Count.EqualTo(1));
             Assert.That(Sent(SendOp.FieldAddNpc), Is.Empty);
+        });
+    }
+
+    // A wild pet's FieldAddPet carries its npc's model scale and level 1, as retail sends for every wild pet (the
+    // hungry slime at its row scale 0.64, never its npc level 50).
+    [Test]
+    public void WildPet_AddsAtItsModelScaleAndLevelOne() {
+        NpcMetadata slime = TriggerNpcSpawnTests.Npc(SlimePet, 0);
+        StartField(slime with { Model = slime.Model with { Scale = 0.64f }, Basic = slime.Basic with { Level = 50 } });
+        RegisterSlimePet();
+        var point = new FieldSpawnPointNpc(Field, 1000, Point(180, true, 1, (SlimePet, 1)) with { SpawnPointId = 0 });
+
+        point.SpawnOnCreate();
+
+        ByteReader add = Sent(SendOp.FieldAddPet).Single();
+        add.Skip(12 + 24); // object, skin and npc ids; position and direction
+        float scale = add.ReadFloat();
+        Assert.That(add.ReadInt(), Is.Zero, "no owner");
+        add.Skip(1 + 3 * (8 + 4) + 8 + 1); // stats, item uid, byte
+        Assert.Multiple(() => {
+            Assert.That(scale, Is.EqualTo(0.64f));
+            Assert.That(add.ReadShort(), Is.EqualTo(1));
         });
     }
 
