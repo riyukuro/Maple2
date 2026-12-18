@@ -86,6 +86,43 @@ public class WorldLinkTests {
         Assert.That(game.Announces, Is.EqualTo(0));
     }
 
+    // A Game server's grpc server stops before the rest of it: the World server ends the channel (its health check
+    // fails) while the Game server still runs. Asking for the id then would register a channel that nobody serves and
+    // that holds the id for the next Game server.
+    [Test]
+    public void AStoppingGameServerDoesNotRegisterItsChannelAgain() {
+        var world = new FakeWorld();
+        var instance = Guid.NewGuid().ToString("N");
+        int channel = world.Add(false, instance);
+        int asked = 0;
+        bool stopping = false;
+        var link = new WorldLink(channel, () => {
+            asked++;
+            return world.Register(false, channel, instance);
+        }, () => true, () => stopping);
+
+        Assert.That(link.Check(), Is.EqualTo(WorldLink.Step.Known));
+        stopping = true;
+        world.Channels.Remove(channel);
+        Assert.That(link.Check(), Is.EqualTo(WorldLink.Step.Known));
+        Assert.That(world.Channels, Is.Empty);
+        Assert.That(asked, Is.EqualTo(1));
+    }
+
+    // A Game server that is not stopping registers its channel again when the World server dropped it (a channel whose
+    // health check failed for a moment).
+    [Test]
+    public void ARunningGameServerRegistersADroppedChannelAgain() {
+        var world = new FakeWorld();
+        var instance = Guid.NewGuid().ToString("N");
+        int channel = world.Add(false, instance);
+        var link = new WorldLink(channel, () => world.Register(false, channel, instance), () => true, () => false);
+
+        world.Channels.Remove(channel);
+        Assert.That(link.Check(), Is.EqualTo(WorldLink.Step.Registered));
+        Assert.That(world.Channels.Keys, Is.EquivalentTo(new[] { channel }));
+    }
+
     [Test]
     public void ARestartedWorldGetsTheSameChannelIdAndTheSessions() {
         var world = new FakeWorld();

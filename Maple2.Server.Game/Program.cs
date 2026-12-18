@@ -147,6 +147,7 @@ builder.Services.AddHostedService<GameServer>(provider => provider.GetService<Ga
 builder.Services.AddSingleton<WorldLink>(provider => {
     var server = provider.GetRequiredService<GameServer>();
     var world = provider.GetRequiredService<WorldClient>();
+    var lifetime = provider.GetRequiredService<IHostApplicationLifetime>();
     return new WorldLink(response.GameChannel, () => {
         AddChannelResponse again = world.AddChannel(new AddChannelRequest {
             GameIp = Target.GameIp.ToString(),
@@ -156,7 +157,7 @@ builder.Services.AddSingleton<WorldLink>(provider => {
             Instance = instance,
         }, deadline: DateTime.UtcNow.AddSeconds(5));
         return (again.GameChannel, again.Known);
-    }, () => server.AnnounceSessions(world));
+    }, () => server.AnnounceSessions(world), () => lifetime.ApplicationStopping.IsCancellationRequested);
 });
 builder.Services.AddHostedService<WorldLinkService>();
 

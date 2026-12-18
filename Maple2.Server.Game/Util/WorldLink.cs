@@ -16,19 +16,27 @@ public class WorldLink {
     private readonly int channel;
     private readonly Func<(int Channel, bool Known)> register;
     private readonly Func<bool> announce;
+    private readonly Func<bool> stopping;
     private bool announceDue;
 
     public Step Last { get; private set; } = Step.Known;
 
     // register: asks the World server for this channel's id; it throws RpcException while the World is down.
     // announce: reports the sessions; false when it could not finish, it is then tried again on the next check.
-    public WorldLink(int channel, Func<(int Channel, bool Known)> register, Func<bool> announce) {
+    // stopping: true once this Game server stops. Its grpc server stops before the rest of it, so the World server ends
+    // the channel while the Game server still runs; asking for the id then would register a channel nobody serves.
+    public WorldLink(int channel, Func<(int Channel, bool Known)> register, Func<bool> announce, Func<bool>? stopping = null) {
         this.channel = channel;
         this.register = register;
         this.announce = announce;
+        this.stopping = stopping ?? (() => false);
     }
 
     public Step Check() {
+        if (stopping()) {
+            return Last;
+        }
+
         Step step;
         try {
             (int given, bool known) = register();
