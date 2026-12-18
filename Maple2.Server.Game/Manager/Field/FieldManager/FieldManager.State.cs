@@ -421,6 +421,7 @@ public partial class FieldManager {
     }
 
     public FieldPortal SpawnPortal(Portal portal, Vector3 position = default, Vector3 rotation = default) {
+        portal = PortalRules.InField(portal, MapId);
         var fieldPortal = new FieldPortal(this, NextLocalId(), portal) {
             Position = position != default ? position : portal.Position,
             Rotation = rotation != default ? rotation : portal.Rotation,
@@ -431,6 +432,7 @@ public partial class FieldManager {
     }
 
     public FieldPortal SpawnPortal(Portal portal, int roomId, Vector3 position = default, Vector3 rotation = default) {
+        portal = PortalRules.InField(portal, MapId);
         var fieldPortal = new FieldPortal(this, NextLocalId(), portal) {
             Position = position != default ? position : portal.Position,
             Rotation = rotation != default ? rotation : portal.Rotation,

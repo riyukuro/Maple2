@@ -72,6 +72,19 @@ public class PortalArrivalTests : TriggerTestBase {
         Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.InvincibleEffect));
     }
 
+    // A portal whose target field is -1 leads to a portal of its own field (the client's table exporter writes the
+    // portal's field for -1): it moves the player there, as one naming its own map does, and is not a move to map -1.
+    [Test]
+    public void OwnFieldTarget_MovesOnTheSameMap() {
+        StartSameMap(PortalActionType.Touch, 0, 25, Box);
+        FieldPortal source = Field.SpawnPortal(new Portal(3, PortalRules.OwnFieldTarget, 2, PortalType.Field, PortalActionType.Touch,
+            new Vector3(3000, 0, 0), Vector3.Zero, new Vector3(150, 150, 150), 0, 0, false, false, true));
+
+        Assert.That(source.Value.TargetMapId, Is.EqualTo(Field.MapId));
+        Assert.That(Field.UsePortal(test.Session, 3, ""), Is.True);
+        Assert.That(test.TakeSentOps(), Does.Contain(SendOp.UserMoveByPortal));
+    }
+
     // The box the client tests: centred on the position moved by the offset.
     private static bool InDestination(Portal portal, Vector3 spot) =>
         PortalRules.InBox(spot, portal.Position + portal.Offset, portal.Rotation, portal.Dimension, Vector3.Zero, 0);

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Model.Validators;
@@ -9,6 +10,14 @@ namespace Maple2.Model.Validators;
 // is half the portal's size each way, turned by its Z rotation about its position, and its centre moved by the
 // xblock's offset in world space; X and Y rotation are not read.
 public static class PortalRules {
+    // A TargetFieldSN of -1 names the portal's own field: the client's table exporter writes the field the portal is in
+    // for it (TableExporter, tableexporter.cpp:762). 02020112 (27001001) leads between its rooms by such portals, which
+    // were taken as a move to map -1 and refused.
+    public const int OwnFieldTarget = -1;
+
+    public static Portal InField(Portal portal, int mapId) =>
+        portal.TargetMapId == OwnFieldTarget ? portal with { TargetMapId = mapId } : portal;
+
     // Whether the point is in the box grown by slack each way. A portal the server spawned has no offset; the client
     // takes its box from the packet, so a box centred on the position alone is tested too.
     public static bool InBox(Vector3 point, Vector3 position, Vector3 rotation, Vector3 dimension, Vector3 offset, float slack) {
