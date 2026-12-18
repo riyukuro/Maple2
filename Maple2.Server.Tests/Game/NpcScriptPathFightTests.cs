@@ -34,7 +34,7 @@ public class NpcScriptPathFightTests : TriggerTestBase {
     private FieldNpc ally = null!;
     private FieldNpc mob = null!;
 
-    private void Spawn(float mobDistance, Navigation? navigation = null) {
+    private void Spawn(float mobDistance, Navigation? navigation = null, bool mobWalks = false) {
         Start();
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, navigation ?? TriggerHallGameTests.FlatNavigation());
         typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
@@ -54,7 +54,9 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         NpcMetadata mobData = AiStateTests.Npc(MobId);
         mobData = mobData with {
             Basic = mobData.Basic with { Friendly = 0, AttackGroup = 1, DefenseGroup = 2 },
-            Distance = new NpcMetadataDistance(0, 100, 300, 300, 100, 300, 300),
+            Stat = mobWalks ? new NpcMetadataStat(new Dictionary<BasicAttribute, long> { [BasicAttribute.Health] = 100, [BasicAttribute.MovementSpeed] = 100 }, [], [], [], [])
+                : mobData.Stat,
+            Distance = mobWalks ? new NpcMetadataDistance(0, 500, 300, 300, 500, 300, 300) : new NpcMetadataDistance(0, 100, 300, 300, 100, 300, 300),
         };
         string[] sequences = ["Idle_A", "Walk_A", "Run_A", "Attack_Idle_A"];
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.NpcTable(sequences, allyData, mobData));
@@ -90,6 +92,42 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         }
     }
 
+    private void RunMob(int ms) {
+        for (int elapsed = 0; elapsed < ms; elapsed += 100) {
+            SetTick(Field.FieldTick + 100);
+            mob.Update(Field.FieldTick);
+        }
+    }
+
+    private static NpcTask? PatrolLegTask(FieldNpc npc) => (NpcTask?) typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(npc);
+
+    // The velocities of the npc's control blocks in the packets sent (NpcControl: count, then per block its size, object
+    // id, flags, position, rotation and velocity, as NpcControlWireTests reads them).
+    private static List<Vector3> SentVelocities(IEnumerable<byte[]> packets) {
+        var velocities = new List<Vector3>();
+        foreach (byte[] raw in packets) {
+            var reader = new Maple2.PacketLib.Tools.ByteReader(raw, 0);
+            if (reader.Read<Maple2.Server.Core.Constants.SendOp>() != Maple2.Server.Core.Constants.SendOp.NpcControl) {
+                continue;
+            }
+            short count = reader.ReadShort();
+            for (int i = 0; i < count; i++) {
+                int size = (ushort) reader.ReadShort();
+                var block = new Maple2.PacketLib.Tools.ByteReader(reader.ReadBytes(size), 0);
+                _ = block.ReadInt();
+                _ = block.ReadByte();
+                _ = new Vector3(block.ReadShort(), block.ReadShort(), block.ReadShort());
+                _ = block.ReadShort();
+                velocities.Add(new Vector3(block.ReadShort(), block.ReadShort(), block.ReadShort()));
+            }
+        }
+        return velocities;
+    }
+
+    private static MS2PatrolData CutOffPath(Vector3 goal) => new("uuid-c", "MS2PatrolData_2002_C", false, 1, false, [
+        new MS2WayPoint("c1", true, goal, Vector3.Zero, "Run_A", "", 0, false),
+    ]);
+
     // Where the patrol leg on its way goes (null: no leg).
     private Vector3? LegGoal() => typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally) switch {
         MovementState.NpcMoveToTask move => move.Position,
@@ -107,10 +145,11 @@ public class NpcScriptPathFightTests : TriggerTestBase {
 
     // Two flat parts at height 0 that no path joins: map x -2000 to 1500 and 2000 to 3000, y -2000 to 2000 (navmesh
     // units are map units / 100; the map's -y is the navmesh's z).
-    private static Navigation TwoPartNavigation() {
+    // partA: part A's x range in cells of 10 map units from map x -2000 (0 to 350 = -2000 to 1500).
+    private static Navigation TwoPartNavigation(ushort partAFrom = 0, ushort partATo = 350) {
         const int none = 0xffff;
         var option = new DtNavMeshCreateParams {
-            verts = [0, 0, 0, 0, 0, 400, 350, 0, 400, 350, 0, 0, 400, 0, 0, 400, 0, 400, 500, 0, 400, 500, 0, 0],
+            verts = [partAFrom, 0, 0, partAFrom, 0, 400, partATo, 0, 400, partATo, 0, 0, 400, 0, 0, 400, 0, 400, 500, 0, 400, 500, 0, 0],
             vertCount = 8,
             polys = [0, 1, 2, 3, none, none, none, none, none, none, none, none, 4, 5, 6, 7, none, none, none, none, none, none, none, none],
             polyAreas = [0, 0],
@@ -312,5 +351,82 @@ public class NpcScriptPathFightTests : TriggerTestBase {
         Assert.That(typeof(FieldNpc).GetField("patrolLegTask", Any)!.GetValue(ally), Is.InstanceOf<MovementState.NpcFlyToTask>(), "the leg flies");
         Run(20000);
         Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(goal.X, goal.Y)), Is.LessThan(50), "at the waypoint");
+    }
+
+    // The npc stands at the edge of its part nearest the cut-off waypoint (part A ends 20 past it): a walk there would
+    // shorten the flight by less than WaypointReach, so the leg flies at once. Before, a walk of next to no length and
+    // its stop came first.
+    [Test]
+    public void FriendlyOnScriptPath_CutOffWaypoint_AtTheEdge_FliesAtOnce() {
+        Spawn(6000, TwoPartNavigation(290, 302));
+        var goal = new Vector3(2600, 0, 0);
+        ally.SetPatrolData(CutOffPath(goal), byScript: true);
+        Assert.That(ally.Navigation!.GoalCutOff(goal), Is.True, "the waypoint is on the other part");
+        Assert.That(ally.Navigation.CutOffEnd(goal) is { } edge && Vector3.Distance(edge, goal) > Vector3.Distance(ally.Position, goal) - 30,
+            Is.True, "the edge is no nearer the waypoint by WaypointReach");
+        Run(300);
+        Assert.That(PatrolLegTask(ally), Is.InstanceOf<MovementState.NpcFlyToTask>(), "the leg flies");
+        Run(20000);
+        Assert.That(Vector2.Distance(new Vector2(ally.Position.X, ally.Position.Y), new Vector2(goal.X, goal.Y)), Is.LessThan(50), "at the waypoint");
+    }
+
+    // A monster on a script path (friendly 0: after a fight it walks home, not on along the path) walks to the edge of
+    // its part toward a cut-off waypoint; it takes a friendly npc beside it as its target and the fight cuts the walk. After the fight and the
+    // walk home, the leg starts with a walk to the edge again. Before, the next leg took the old walk as done and flew
+    // the whole way from the spawn, the straight flight through whatever lay between.
+    [Test]
+    public void MonsterOnScriptPath_EdgeWalkCutByFight_WalksToTheEdgeAgain() {
+        Spawn(-2000, TwoPartNavigation(), mobWalks: true);
+        ally.Position = new Vector3(10000, 10000, 0);
+        // The foe: a friendly npc of its own (the ally's object id is the test player's too, so a target by id finds the player).
+        FieldNpc guard = Field.SpawnNpc(ally.Value.Metadata, new Vector3(10000, 10000, 0), Vector3.Zero)!;
+        Assert.That(Field.Players.ContainsKey(guard.ObjectId), Is.False);
+        var goal = new Vector3(2600, 600, 0);
+        Assert.That(mob.Navigation!.GoalCutOff(goal), Is.True, "the waypoint is on the other part");
+        mob.SetPatrolData(CutOffPath(goal), byScript: true);
+        RunMob(1000);
+        NpcTask? edgeWalk = PatrolLegTask(mob);
+        Assert.That(edgeWalk, Is.InstanceOf<MovementState.NpcMoveToTask>(), "the leg walks to the edge first");
+        Assert.That(mob.Position.X, Is.GreaterThan(-990).And.LessThan(1400), "part way along the walk");
+        guard.Position = mob.Position + new Vector3(50, 0, 0);
+        mob.BattleState.ForceTarget(guard);
+        RunMob(1000);
+        Assert.That(mob.BattleState.Target, Is.SameAs(guard), "the monster fights the npc");
+        Assert.That(mob.BattleState.InBattle, Is.True);
+        Assert.That(edgeWalk!.IsDone, Is.True, "the fight cut the walk");
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.IsDead), Any)!.SetValue(guard, true);
+        guard.Position = new Vector3(10000, 10000, 0);
+        NpcTask? nextLeg = null;
+        for (int i = 0; i < 300 && nextLeg is null; i++) {
+            RunMob(100);
+            if (PatrolLegTask(mob) is { } leg && !ReferenceEquals(leg, edgeWalk) && !mob.BattleState.InBattle) {
+                nextLeg = leg;
+            }
+        }
+        Assert.That(nextLeg, Is.Not.Null, "the leg starts again after the fight");
+        Assert.That(nextLeg, Is.InstanceOf<MovementState.NpcMoveToTask>(), "it walks to the edge again");
+    }
+
+    // The walk to the edge goes into the flight without a stop: no control block between them stands the npc still
+    // (vel 0), and the walk is not slowed down for a waypoint stop (WillStopAtPatrolWaypoint).
+    [Test]
+    public void FriendlyOnScriptPath_CutOffWaypoint_NoStopBetweenWalkAndFlight() {
+        Spawn(6000, TwoPartNavigation());
+        var goal = new Vector3(2600, 600, 0);
+        ally.SetPatrolData(CutOffPath(goal), byScript: true);
+        var velocities = new List<Vector3>();
+        bool flying = false;
+        for (int i = 0; i < 400 && !(flying && ally.Position.X > 1800); i++) {
+            Run(100);
+            velocities.AddRange(SentVelocities(test.TakeSent()));
+            if (PatrolLegTask(ally) is MovementState.NpcMoveToTask walk && ally.MovementState.IsActiveWalk(walk)) {
+                Assert.That(ally.WillStopAtPatrolWaypoint, Is.False, "the walk to the edge does not slow for a stop");
+            }
+            flying |= PatrolLegTask(ally) is MovementState.NpcFlyToTask;
+        }
+        Assert.That(flying, Is.True, "the rest is flown");
+        int firstMoving = velocities.FindIndex(v => v.LengthSquared() > 1);
+        Assert.That(firstMoving, Is.GreaterThanOrEqualTo(0), "the walk went out");
+        Assert.That(velocities.Skip(firstMoving).Where(v => v.LengthSquared() <= 1), Is.Empty, "no stop block before the flight is under way");
     }
 }

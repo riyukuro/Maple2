@@ -979,15 +979,22 @@ public class FieldNpc : Actor<Npc> {
         return patrolLegTask;
     }
 
-    // Whether the flight from the end of a walk toward the cut-off goal would run into the map's collision while the
-    // flight straight from the npc's spot would not (FieldCollision.Blocked, with the body the walks are checked with).
-    private bool EdgeFlightBlocked(Vector3 goal) {
+    // Whether a cut-off leg walks to the edge of the npc's part (edge, AgentNavigation.CutOffEnd) before it flies the
+    // rest: when the flight from the edge is shorter than the one from here by more than WaypointReach, or when it
+    // misses the map's collision the flight from here runs into (and the walk is longer than WaypointReach), but never
+    // when only the flight from the edge runs into it (FieldCollision.Blocked, with the body the walks are checked with).
+    private bool WalksToEdge(Vector3 edge, Vector3 goal) {
+        bool shorter = Vector3.Distance(edge, goal) < Vector3.Distance(Position, goal) - WaypointReach;
         FieldCollision? collision = Field.Navigation.Collision;
-        if (collision is null || Navigation!.CutOffEnd(goal) is not { } edge) {
+        if (collision is null) {
+            return shorter;
+        }
+        bool edgeHits = collision.Blocked(edge, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _);
+        bool hereHits = collision.Blocked(Position, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _);
+        if (edgeHits && !hereHits) {
             return false;
         }
-        return collision.Blocked(edge, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _)
-            && !collision.Blocked(Position, goal, AgentNavigation.WALL_RADIUS, AgentNavigation.WALL_BODY, AgentNavigation.WALL_STEP, out _);
+        return shorter || hereHits && !edgeHits && Vector3.Distance(edge, Position) > WaypointReach;
     }
 
     // The waypoint the last patrol leg went to (the one before the current), null before the first leg of a path that
@@ -1011,16 +1018,23 @@ public class FieldNpc : Actor<Npc> {
 
     private void HoldPatrolCorner() {
         if (Patrol?.WayPoints.Count > 0 && idleTask is MovementState.NpcMoveToTask or MovementState.NpcFlyToTask && idleTask.IsDone
-            && !ReferenceEquals(idleTask, cornerHeld) && WaypointBefore() is { } reached && !HasArrive(reached) && AtWaypoint(reached)) {
+            && !ReferenceEquals(idleTask, cornerHeld) && (EdgeWalkEnded() || WaypointBefore() is { } reached && !HasArrive(reached) && AtWaypoint(reached))) {
             cornerHeld = idleTask;
             MovementState.HoldStop();
         }
     }
 
-    // False only while actively walking a patrol leg to a waypoint without an arrive animation (the npc walks straight around the corner).
+    // The walk toward a cut-off waypoint ended at the edge of the npc's part: the next update flies on from there
+    // (NextWaypoint), so it holds its stop as a corner does.
+    private bool EdgeWalkEnded() => idleTask is not null && ReferenceEquals(idleTask, edgeWalkTask) && idleTask.IsDone
+        && ReferenceEquals(edgeWalkWaypoint, Patrol?.WayPoints[currentWaypointIndex]);
+
+    // False only while actively walking a patrol leg to a waypoint without an arrive animation (the npc walks straight around the corner),
+    // or to the edge a cut-off leg flies on from: that walk ends at no waypoint, and the flight follows it at once.
     internal bool WillStopAtPatrolWaypoint =>
-        Patrol is not { WayPoints.Count: > 0 } || !MovementState.IsActiveWalk(patrolLegTask)
-        || WaypointBefore() is not { } target || HasArrive(target);
+        !MovementState.IsActiveWalk(edgeWalkTask)
+        && (Patrol is not { WayPoints.Count: > 0 } || !MovementState.IsActiveWalk(patrolLegTask)
+            || WaypointBefore() is not { } target || HasArrive(target));
 
     // The leg ended at the waypoint: a walk whose path runs out at its goal ends as cancelled, not complete
     // (MovementState.Walk), so where the npc stands tells an arrival from a leg cut short.
@@ -1068,7 +1082,19 @@ public class FieldNpc : Actor<Npc> {
             // The whole leg still flies when the flight from the edge would cross the map's collision and the one from
             // here would not: 02000388_bf's MS2PatrolData_2005 and 2007 end on a ledge 300 above the edge of the npc's
             // part, whose wall the short flight up runs through, while the long one passes over it.
-            if (cutOff && !ReferenceEquals(edgeWalkWaypoint, currentWaypoint) && !EdgeFlightBlocked(currentWaypoint.Position)
+            // The flight goes on from the edge only when the walk there is the task that just ended: a fight (or a walk
+            // home) after it starts the leg from the npc's new spot again, with its own walk to the edge. The walk is
+            // taken only when the flight from its end is shorter than the one from here by more than WaypointReach: the
+            // partial path ends at the explored poly the search judged nearest, which is not always nearer than the npc
+            // (52000170_qd's basara walked 120 away from its first waypoint; on 02000422_bf the edge lies 150 below a
+            // waypoint up a step, so the flight up from it is the longer), and an npc already at its edge flies at once.
+            // A walk that only shortens the flight by that much or less is still taken when it keeps the flight out of
+            // the collision the flight from here crosses (02000230_bf's MS2PatrolData_511_11000689, 30 nearer).
+            bool edgeWalked = ReferenceEquals(edgeWalkWaypoint, currentWaypoint) && idleTask is not null && ReferenceEquals(idleTask, edgeWalkTask);
+            edgeWalkWaypoint = null;
+            edgeWalkTask = null;
+            if (cutOff && !edgeWalked && Navigation.CutOffEnd(currentWaypoint.Position) is { } edge
+                && WalksToEdge(edge, currentWaypoint.Position)
                 && PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } edgeSequence) {
                 NpcTask edgeWalk = PatrolLeg(currentWaypoint.Position, edgeSequence, fly: false, air: false);
                 if (edgeWalk.Status != NpcTaskStatus.Cancelled) {
@@ -1080,8 +1106,6 @@ public class FieldNpc : Actor<Npc> {
                     return edgeWalk;
                 }
             }
-            edgeWalkWaypoint = null;
-            edgeWalkTask = null;
             if (!offMesh) {
                 // The leg's walk makes the path itself when it starts; a failed search is seen on the next update (PathFailed).
                 if (PatrolSequence(currentWaypoint.ApproachAnimation, air: false) is { } sequence) {
