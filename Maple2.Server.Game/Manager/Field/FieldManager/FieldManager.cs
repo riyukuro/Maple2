@@ -851,8 +851,9 @@ public partial class FieldManager : IField {
             player.FallDamage(Constants.FallBoundingAddedDistance);
         }
         Vector3 back = player.LastGroundPosition.Align() + new Vector3(0, 0, 150f);
-        // No ground to return to (never reported, or not standable): the nearest safe zone instead of the zero point or
-        // no move at all. A standable last ground is used as before.
+        // The last ground follows every state sync, falls included, so a player found outside the box usually has no
+        // usable last ground (it is that same point): the nearest safe zone takes the player, else a player spawn. A last
+        // ground inside the box and on the navigation mesh is used as before.
         bool lastGroundUsable = Entities.BoundingBox.Contains(player.LastGroundPosition, 0.001f) && ValidPosition(back);
         Ms2SafeZone? zone = SafeZoneRules.FallReturnZone(Entities.SafeZones, player.LastGroundPosition, lastGroundUsable, player.Position, ValidPosition);
         if (zone != null) {
@@ -862,10 +863,26 @@ public partial class FieldManager : IField {
         // No ground and no safe zone (most maps have none): the field's player spawn. The return to the zero point did
         // not move a player who never stood on this field, who then fell for ever (riyukuro/MS2Godot#214).
         if ((player.LastGroundPosition == Vector3.Zero || !lastGroundUsable) && TryGetPlayerSpawn(-1, out FieldPlayerSpawnPoint? spawn)) {
-            player.MoveToPosition(spawn.Position, spawn.Rotation);
+            // A spawn is a data entry point, placed without a navigation mesh check as field entry does (a spawn over
+            // water, or one a little above its floor). A spawn with no floor under it inside the box goes through the
+            // mesh check, so it cannot drop the player into a new fall on every sync.
+            if (FloorInBox(spawn.Position)) {
+                player.PlaceAt(spawn.Position, spawn.Rotation);
+            } else {
+                player.MoveToPosition(spawn.Position, spawn.Rotation);
+            }
             return;
         }
         player.MoveToPosition(back, default);
+    }
+
+    // The point's column has a floor inside the bounding box: the highest floor from half a block above the point down
+    // to the box's bottom, with the floor point itself in the box.
+    private bool FloorInBox(Vector3 position) {
+        float down = position.Z - Entities.BoundingBox.Height.Min;
+        return down >= 0
+            && Navigation.Collision?.GroundAt(position.X, position.Y, position.Z, Constant.BlockSize / 2, down) is float floor
+            && Entities.BoundingBox.Contains(new Vector3(position.X, position.Y, floor), 0.001f);
     }
 
     public bool ValidPosition(Vector3 position) {

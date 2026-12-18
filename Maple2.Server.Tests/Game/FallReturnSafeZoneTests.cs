@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Metadata;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Field;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
@@ -9,9 +10,9 @@ using Maple2.Tools.Collision;
 
 namespace Maple2.Server.Tests.Game;
 
-// A player found outside the bounding box is put back on the last ground. With no ground to go back to (never
-// reported, or the point above it cannot be stood on) the nearest safe zone is the place; a last ground that can be
-// stood on keeps the old return.
+// A player found outside the bounding box is put back on the last ground when it can be stood on. With no ground to go
+// back to (never reported, or not standable; the last ground follows every sync, so after a fall it is usually the
+// out-of-box point) the nearest safe zone is the place, else a player spawn.
 public class FallReturnSafeZoneTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -74,5 +75,32 @@ public class FallReturnSafeZoneTests {
         field.EnsurePlayerPosition(player);
 
         Assert.That(player.Position, Is.EqualTo(new Vector3(-700, 500, 25)));
+    }
+
+    // A spawn off the navigation mesh (here 1000 up, over a floor at 900) is placed as field entry places it, when its
+    // column has a floor inside the box. With only a floor below the box (or none) the mesh check stays, and the
+    // player is not moved, so a spawn in the air cannot drop the player into a new fall on every sync.
+    [TestCase(5, true)]
+    [TestCase(-10, false)]
+    public void ASpawnOffTheMesh_IsPlacedOnlyOverAFloorInTheBox(int floorCell, bool placed) {
+        FieldManager field = session.Field!;
+        typeof(MapEntityMetadata).GetField("<SafeZones>k__BackingField", Any)!.SetValue(field.Entities, System.Array.Empty<Ms2SafeZone>());
+        var spawnAt = new Vector3(-700, 500, 1000);
+        var spawns = new System.Collections.Concurrent.ConcurrentDictionary<int, FieldPlayerSpawnPoint>();
+        spawns[1] = new FieldPlayerSpawnPoint(field, 1, new SpawnPointPC(1, spawnAt, new Vector3(0, 0, 90), true, true), 1);
+        typeof(FieldManager).GetField("fieldPlayerSpawnPoints", Any)!.SetValue(field, spawns);
+        var cells = new System.Collections.Generic.List<(int, int, int)>();
+        for (int x = -6; x <= -4; x++) {
+            for (int y = 2; y <= 4; y++) {
+                cells.Add((x, y, floorCell));
+            }
+        }
+        field.Navigation.Collision = new FieldCollision(cells, [], []);
+        Assert.That(field.ValidPosition(spawnAt), Is.False);
+        player.LastGroundPosition = Vector3.Zero;
+        player.Position = new Vector3(5000, 5000, 0);
+        field.EnsurePlayerPosition(player);
+
+        Assert.That(player.Position, Is.EqualTo(placed ? spawnAt + new Vector3(0, 0, 25) : new Vector3(5000, 5000, 0)));
     }
 }
