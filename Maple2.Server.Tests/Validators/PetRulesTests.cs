@@ -127,6 +127,23 @@ public class PetRulesTests {
         Assert.That(PetRules.Pacified(before, after, max), Is.EqualTo(expected));
     }
 
+    // The item a wild pet spawns as and is captured as, among the items that name the pet (Property.PetId): 75 pets have
+    // more than one (61000002 the Slime and its 61020002 variant), and 90000794 asks for the captured 61000002.
+    [TestCase(61000002, new[] { 61000002, 61020002 }, 61000002)]
+    [TestCase(61000002, new[] { 61020002, 61000002 }, 61000002)]
+    [TestCase(61000153, new[] { 61030153, 61000153, 61020153 }, 61000153)]
+    [TestCase(61000153, new[] { 61030153, 61020153 }, 61020153)]
+    [TestCase(61000005, new[] { 61000005 }, 61000005)]
+    public void PetItemFirst_KeepsThePetsOwnItemWhateverTheRowOrder(int petId, int[] rows, int expected) {
+        int? held = null;
+        foreach (int item in rows) {
+            if (held is not { } h || PetRules.PetItemFirst(petId, item, h)) {
+                held = item;
+            }
+        }
+        Assert.That(held, Is.EqualTo(expected));
+    }
+
     // FieldAddPet: a summoned pet's entry carries the pet item's level, a wild pet's its npc level.
     [TestCase(true, (short) 29, (short) 1, (short) 29)]
     [TestCase(true, (short) 1, (short) 50, (short) 1)]

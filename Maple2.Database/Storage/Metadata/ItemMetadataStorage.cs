@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Maple2.Database.Context;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
@@ -99,7 +100,10 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
 
             foreach (ItemMetadata item in result) {
                 Cache.AddReplace(item.Id, item);
-                petToItem[item.Property.PetId] = item;
+                // A pet named by several items keeps its own (PetRules.PetItemFirst), whatever the row order.
+                if (!petToItem.TryGetValue(item.Property.PetId, out ItemMetadata? held) || PetRules.PetItemFirst(item.Property.PetId, item.Id, held.Id)) {
+                    petToItem[item.Property.PetId] = item;
+                }
             }
         }
     }
