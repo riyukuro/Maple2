@@ -127,8 +127,8 @@ public class PetRulesTests {
         Assert.That(PetRules.Pacified(before, after, max), Is.EqualTo(expected));
     }
 
-    // The item a wild pet spawns as and is captured as, among the items that name the pet (Property.PetId): 75 pets have
-    // more than one (61000002 the Slime and its 61020002 variant), and 90000794 asks for the captured 61000002.
+    // The item a wild pet spawns as and is caught as, among the items that name the pet (Property.PetId): many pets have
+    // more than one (61000002 the Slime and its 61020002 variant), and 90000794 asks for the caught 61000002.
     [TestCase(61000002, new[] { 61000002, 61020002 }, 61000002)]
     [TestCase(61000002, new[] { 61020002, 61000002 }, 61000002)]
     [TestCase(61000153, new[] { 61030153, 61000153, 61020153 }, 61000153)]
