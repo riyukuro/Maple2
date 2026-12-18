@@ -68,8 +68,11 @@ public class FieldSpawnPointNpc : FieldEntity<SpawnPointNPC> {
                 if (pet == null) {
                     continue;
                 }
-                pet.SpawnPointId = SpawnId;
-                spawned.Add(pet);
+                // FieldManager.SpawnPet set its SpawnPointId. Only a spawn id 0 point keeps its own list (the others
+                // find theirs by spawn id).
+                if (SpawnId == 0) {
+                    spawned.Add(pet);
+                }
 
                 Field.Broadcast(FieldPacket.AddPet(pet));
                 Field.Broadcast(ProxyObjectPacket.AddPet(pet));
@@ -81,7 +84,9 @@ public class FieldSpawnPointNpc : FieldEntity<SpawnPointNPC> {
                 continue;
             }
             npc.SpawnPointId = SpawnId;
-            spawned.Add(npc);
+            if (SpawnId == 0) {
+                spawned.Add(npc);
+            }
 
             Field.Broadcast(FieldPacket.AddNpc(npc));
             Field.Broadcast(ProxyObjectPacket.AddNpc(npc));

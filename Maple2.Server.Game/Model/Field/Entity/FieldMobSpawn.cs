@@ -150,7 +150,9 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
         InitializeSpawns();
 
         int target = spawnedMobs.Count + spawnMobCount;
-        // Each time the group is full again the row brings the pets it is missing, up to its pet population.
+        // Each time the group is full again the row brings the pets it is missing, up to its pet population. A pet that
+        // left (tamed, say) comes back the next time a monster of the row respawns and fills the group; a row whose
+        // monsters nobody kills keeps it gone.
         int petCount = target >= Value.Population ? PetHabitatRules.PetsToBring(Value.PetSpawnRate, Value.PetPopulation, pets.Count, spawnedPets.Count) : 0;
         spawnMobCount += petCount;
 
@@ -173,9 +175,10 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
         for (int i = 0; i < petCount; i++) {
             // Any stats are computed after pet is captured since that's when rarity is determined.
             var pet = new Item(pets.Get());
+            // When the picks run short the extra pets stack on the last pick.
             FieldPet? fieldPet = Field.SpawnPet(pet, pickedSpawns[Math.Min(spawnIndex++, pickedSpawns.Count - 1)], Rotation, owner: this);
             if (fieldPet == null) {
-                return;
+                continue; // the next pet of the row is still tried
             }
 
             spawnedPets.Add(fieldPet.ObjectId);
