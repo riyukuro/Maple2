@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -199,6 +199,25 @@ public class SpawnPointNpcEntityTests : TriggerTestBase {
             Assert.That(scale, Is.EqualTo(0.64f));
             Assert.That(add.ReadShort(), Is.EqualTo(1));
         });
+    }
+
+    // A summoned pet's FieldAddPet carries its npc's model scale too (retail sends the owned hungry slime at 0.64).
+    [Test]
+    public void SummonedPet_AddsAtItsModelScale() {
+        NpcMetadata slime = TriggerNpcSpawnTests.Npc(SlimePet, 0);
+        StartField(slime with { Model = slime.Model with { Scale = 0.64f } });
+        RegisterSlimePet();
+        ItemMetadata metadata = TestGameSession.Metadata(SlimePet, type: 11, slotMax: 1);
+        var item = new Item(metadata with { Property = metadata.Property with { PetId = SlimePet } });
+
+        FieldPet? pet = Field.SpawnPet(item, new Vector3(100, 200, 900), Vector3.Zero, player: test.Session.Player);
+
+        Assert.That(pet, Is.Not.Null);
+        try {
+            Assert.That(pet!.Scale, Is.EqualTo(0.64f));
+        } finally {
+            pet!.Dispose();
+        }
     }
 
     // A caught (or otherwise gone) pet comes back on the point's next regen check, not before.
