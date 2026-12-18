@@ -749,9 +749,11 @@ public partial class FieldManager {
             spawnNpcs.Add(npc, spawnWeight);
         }
 
+        // Each npc's pet: its petspawninfo row, else the pet of its model the client lists for this field (PetHabitatRules).
         var spawnPets = new WeightedSet<ItemMetadata>();
+        IReadOnlyList<int>? fieldPets = metadata.PetSpawnRate > 0 ? TableMetadata.FieldMetaTable.FieldPets?.GetValueOrDefault(MapId) : null;
         foreach ((NpcMetadata npc, int weight) in spawnNpcs) {
-            if (!metadata.PetIds.TryGetValue(npc.Id, out int petId)) {
+            if (PetHabitatRules.PetOf(npc, metadata.PetIds, fieldPets, PetModel) is not { } petId) {
                 continue;
             }
 
@@ -775,6 +777,11 @@ public partial class FieldManager {
 
         fieldMobSpawns[fieldMobSpawn.ObjectId] = fieldMobSpawn;
         return fieldMobSpawn;
+    }
+
+    // The model of a pet's npc (PetMetadata.NpcId), null when the pet or its npc is unknown.
+    private string? PetModel(int petId) {
+        return ItemMetadata.TryGetPet(petId, out PetMetadata? pet) && NpcMetadata.TryGet(pet.NpcId, out NpcMetadata? npc) ? npc.Model.Name : null;
     }
 
     // The spawn points the field's combine spawn groups name (CombineSpawnRules.GroupSpawnIds), read on the first add.

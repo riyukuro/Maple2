@@ -3537,8 +3537,24 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 }
             }
         }
-        Console.WriteLine($"{TableNames.FIELD_METADATA}: portal targets of {results.Count} fields, fields of {npcFields.Count} npcs, indoor parents of {indoorParents.Count} fields");
-        return new FieldMetaTable(results, npcFields.ToDictionary(entry => entry.Key, entry => (IReadOnlyList<int>) entry.Value), indoorParents);
+        // <pet id><field id/></pet>: the fields a pet lives in (fieldmetatable.cpp:330-346), turned into each field's pets.
+        var fieldPets = new Dictionary<int, List<int>>();
+        foreach (XmlNode node in document?.SelectNodes("ms2/pet")?.Cast<XmlNode>() ?? []) {
+            if (node is not XmlElement pet || !int.TryParse(pet.GetAttribute("id"), out int petId)) continue;
+            foreach (XmlNode child in pet.SelectNodes("field")!) {
+                if (child is XmlElement field && int.TryParse(field.GetAttribute("id"), out int fieldId)) {
+                    if (!fieldPets.TryGetValue(fieldId, out List<int>? pets)) {
+                        fieldPets[fieldId] = pets = [];
+                    }
+                    if (!pets.Contains(petId)) {
+                        pets.Add(petId);
+                    }
+                }
+            }
+        }
+        Console.WriteLine($"{TableNames.FIELD_METADATA}: portal targets of {results.Count} fields, fields of {npcFields.Count} npcs, indoor parents of {indoorParents.Count} fields, pets of {fieldPets.Count} fields");
+        return new FieldMetaTable(results, npcFields.ToDictionary(entry => entry.Key, entry => (IReadOnlyList<int>) entry.Value), indoorParents,
+            fieldPets.ToDictionary(entry => entry.Key, entry => (IReadOnlyList<int>) entry.Value));
     }
 
     // IsElementAvailable and the locale list, as the client's maid recipe tables check each row.

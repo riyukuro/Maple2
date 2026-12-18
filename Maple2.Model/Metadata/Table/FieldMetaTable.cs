@@ -10,10 +10,14 @@ namespace Maple2.Model.Metadata;
 // indoor="0">) whose indoor portals (<portal portalIndoor!=0>), walked on through the indoor portals of the fields they
 // reach, lead to it (m_indoorClosure). The client keeps one parent per field: the last outdoor field to reach it in the
 // walk order of its fieldPortal map (a CAtlMap, AtlMapOrder), and so does this table.
+// FieldPets: <pet id><field id/></pet>, the pets each field lists as living there (the Pet Album's habitats,
+// CFieldMetaTable::GetPetFields, fieldmetatable.cpp:389-399), keyed by field, in file order. A region spawn's npc that
+// petspawninfo.xml binds no pet to brings the pet of its own model among these (PetHabitatRules).
 public record FieldMetaTable(
     IReadOnlyDictionary<int, IReadOnlyList<int>> Portals,
     IReadOnlyDictionary<int, IReadOnlyList<int>> NpcFields,
-    IReadOnlyDictionary<int, int>? IndoorParents = null) : Table {
+    IReadOnlyDictionary<int, int>? IndoorParents = null,
+    IReadOnlyDictionary<int, IReadOnlyList<int>>? FieldPets = null) : Table {
     // The end of CFieldMetaTable::Load: the fieldPortal fields in the map's walk order; from each outdoor one, the fields
     // its indoor portals reach, then theirs, until nothing new (FUN_1406fbdf0); each field reached gets the outdoor field
     // as its parent, a later one replacing an earlier (m_reverse.SetAt). fields: the fieldPortal fields in file order.
