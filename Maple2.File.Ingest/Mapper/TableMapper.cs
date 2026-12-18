@@ -2903,6 +2903,21 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 Items: rewards.ToArray()));
         }
 
+        // The rows of the played client's own table, which its room window shows (DungeonRankRewards).
+        Maple2.File.IO.Crypto.Common.PackFileEntry? entry = playedReader?.Files.FirstOrDefault(file =>
+            file.Name.Equals(DungeonRankRewards.Table, StringComparison.OrdinalIgnoreCase));
+        if (playedReader != null && entry != null) {
+            Dictionary<int, DungeonRankRewardTable.Entry> played = DungeonRankRewards.Read(playedReader.GetXmlDocument(entry),
+                row => FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(row.GetAttribute("locale")),
+                (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale));
+            int added = played.Keys.Count(id => !results.ContainsKey(id));
+            int changed = played.Count(row => results.TryGetValue(row.Key, out DungeonRankRewardTable.Entry? pack) && !pack.Items.SequenceEqual(row.Value.Items));
+            foreach ((int id, DungeonRankRewardTable.Entry row) in played) {
+                results[id] = row;
+            }
+            Console.WriteLine($"dungeon rank rewards: {played.Count} rows from the played client's table, {added} added, {changed} changed");
+        }
+
         return new DungeonRankRewardTable(results);
     }
 
