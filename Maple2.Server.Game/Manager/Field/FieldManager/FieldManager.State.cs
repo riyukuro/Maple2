@@ -162,8 +162,10 @@ public partial class FieldManager {
         session.Buffs.ResetActor(fieldPlayer);
         session.Animation.ResetActor(fieldPlayer);
 
-        // Use Portal if needed.
-        if (fieldPlayer.Position == default && Entities.Portals.TryGetValue(portalId, out Portal? portal)) {
+        // Use Portal if needed. Portal id 0 is no portal (a portal or a move without a target portal): the xblock's
+        // portals without an id are read as id 0, such as the hidden marker outside Blaknov No. 1: Cabin (2000336), and
+        // an arrival there fell for ever (riyukuro/MS2Godot#214). The original server sent the player spawn then.
+        if (fieldPlayer.Position == default && portalId > 0 && Entities.Portals.TryGetValue(portalId, out Portal? portal)) {
             fieldPlayer.Position = PortalArrival(portal);
             fieldPlayer.Rotation = portal.Rotation;
         }

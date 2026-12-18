@@ -859,6 +859,12 @@ public partial class FieldManager : IField {
             player.MoveToPosition(zone.Position, zone.Rotation);
             return;
         }
+        // No ground and no safe zone (most maps have none): the field's player spawn. The return to the zero point did
+        // not move a player who never stood on this field, who then fell for ever (riyukuro/MS2Godot#214).
+        if ((player.LastGroundPosition == Vector3.Zero || !lastGroundUsable) && TryGetPlayerSpawn(-1, out FieldPlayerSpawnPoint? spawn)) {
+            player.MoveToPosition(spawn.Position, spawn.Rotation);
+            return;
+        }
         player.MoveToPosition(back, default);
     }
 
@@ -1168,7 +1174,8 @@ public partial class FieldManager : IField {
         }
 
         if (srcPortal.TargetMapId == MapId) {
-            if (TryGetPortal(srcPortal.TargetPortalId, out FieldPortal? dstPortal)) {
+            // Target portal 0 is no portal: not a portal without an id (SpawnPlayer).
+            if (srcPortal.TargetPortalId > 0 && TryGetPortal(srcPortal.TargetPortalId, out FieldPortal? dstPortal)) {
                 Vector3 position = dstPortal.Position;
                 Vector3 rotation = dstPortal.Rotation;
 

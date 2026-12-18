@@ -58,4 +58,21 @@ public class FallReturnSafeZoneTests {
 
         Assert.That(player.Position, Is.EqualTo(new Vector3(-900, 750, 175)));
     }
+
+    // No ground and no safe zone, as in Blaknov No. 1: Cabin (2000336), entered in the air by the id 0 portal
+    // (riyukuro/MS2Godot#214): the field's player spawn. The return to the zero point left the player falling.
+    [TestCase(0f, 0f, 0f)]
+    [TestCase(9000f, 9000f, 0f)]
+    public void NoGroundAndNoSafeZone_GoesToThePlayerSpawn(float x, float y, float z) {
+        FieldManager field = session.Field!;
+        typeof(MapEntityMetadata).GetField("<SafeZones>k__BackingField", Any)!.SetValue(field.Entities, System.Array.Empty<Ms2SafeZone>());
+        var spawns = new System.Collections.Concurrent.ConcurrentDictionary<int, FieldPlayerSpawnPoint>();
+        spawns[1] = new FieldPlayerSpawnPoint(field, 1, new SpawnPointPC(1, new Vector3(-700, 500, 0), new Vector3(0, 0, 90), true, true), 1);
+        typeof(FieldManager).GetField("fieldPlayerSpawnPoints", Any)!.SetValue(field, spawns);
+        player.LastGroundPosition = new Vector3(x, y, z);
+        player.Position = new Vector3(5000, 5000, 0);
+        field.EnsurePlayerPosition(player);
+
+        Assert.That(player.Position, Is.EqualTo(new Vector3(-700, 500, 25)));
+    }
 }
