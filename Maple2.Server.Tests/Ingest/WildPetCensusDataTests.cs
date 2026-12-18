@@ -23,7 +23,7 @@ namespace Maple2.Server.Tests.Ingest;
 [NonParallelizable]
 public class WildPetCensusDataTests {
     // One way a map brings a wild pet: the pet npc, the region row (or 0 for a spawn point) and the row's numbers.
-    private record Source(int MapId, int PetNpcId, int PetId, string Path, int Row, int Population, int PetPopulation, int PetSpawnRate, bool Marked);
+    private record Source(int MapId, int PetNpcId, int PetId, string Path, int Row, int Population, int PetPopulation, int PetSpawnRate, bool Marked, int Markers = 0);
 
     // Every pet npc the retail client was seen adding as a field pet of no owner, per map (read from recorded play on both
     // the KMS and the GMS2 client). The fork has to bring each of these on that map.
@@ -69,7 +69,10 @@ public class WildPetCensusDataTests {
         [63000002] = [61000059],
     };
 
+    private static readonly List<string> MapStats = [];
+
     private static (List<Source> Sources, Dictionary<int, PetMetadata> Pets, Dictionary<int, IReadOnlyList<int>> Habitats, string Locale) Load() {
+        MapStats.Clear();
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
@@ -109,8 +112,13 @@ public class WildPetCensusDataTests {
         foreach ((int mapId, MapMetadata map) in maps.OrderBy(entry => entry.Key)) {
             census!.TryGetValue(map.XBlock.ToLowerInvariant(), out MapXBlockCensus.Map? entities);
             IReadOnlyList<int>? fieldPets = habitats.GetValueOrDefault(mapId);
+            if (map.Spawns.Any(row => row.PetSpawnRate > 0)) {
+                MapStats.Add($"{mapId}\t{map.Spawns.Count}\t{map.Spawns.Sum(row => row.Population)}\t{map.Spawns.Count(row => row.PetSpawnRate > 0)}\t" +
+                             $"{map.Spawns.Where(row => row.PetSpawnRate > 0).Sum(row => row.Population)}\t{entities?.PointNpcs.Count ?? 0}\t{entities?.Regions.Count ?? 0}");
+            }
             foreach (MapMetadataSpawn row in map.Spawns.Where(row => row.PetSpawnRate > 0)) {
-                bool marked = entities?.Regions.Any(region => region.Id == row.Id) == true;
+                int markers = entities?.Regions.Count(region => region.Id == row.Id) ?? 0;
+                bool marked = markers > 0;
                 // FieldManager.AddMobSpawn: the npcs of the row's tags that the client's rule keeps, each with its pet.
                 var seen = new HashSet<int>();
                 foreach (NpcMetadata npc in row.Tags.SelectMany(tag => mainTags.GetValueOrDefault(tag, []).Concat(subTags.GetValueOrDefault(tag, []))).Distinct()) {
@@ -118,7 +126,7 @@ public class WildPetCensusDataTests {
                     if (PetHabitatRules.PetOf(npc, row.PetIds, fieldPets, PetModel) is not { } petId || !pets.TryGetValue(petId, out PetMetadata? pet)) continue;
                     if (!seen.Add(pet.NpcId)) continue;
                     sources.Add(new Source(mapId, pet.NpcId, petId, row.PetIds.ContainsKey(npc.Id) ? "row" : "model", row.Id,
-                        row.Population, row.PetPopulation, row.PetSpawnRate, marked));
+                        row.Population, row.PetPopulation, row.PetSpawnRate, marked, markers));
                 }
             }
             if (entities != null) {
@@ -134,9 +142,12 @@ public class WildPetCensusDataTests {
     public void WildPetCensus_ListsEveryMapThatBringsAWildPet() {
         (List<Source> sources, Dictionary<int, PetMetadata> pets, Dictionary<int, IReadOnlyList<int>> habitats, string locale) = Load();
         string? output = Environment.GetEnvironmentVariable("MS2_WILDPET_CENSUS_OUT");
-        var lines = new List<string> { "map\tpetNpc\tpet\tpath\trow\tpopulation\tpetPopulation\tpetSpawnRate\tmarked" };
-        lines.AddRange(sources.Select(s => $"{s.MapId}\t{s.PetNpcId}\t{s.PetId}\t{s.Path}\t{s.Row}\t{s.Population}\t{s.PetPopulation}\t{s.PetSpawnRate}\t{s.Marked}"));
-        if (!string.IsNullOrEmpty(output)) System.IO.File.WriteAllLines(output + "." + locale + ".tsv", lines);
+        var lines = new List<string> { "map\tpetNpc\tpet\tpath\trow\tpopulation\tpetPopulation\tpetSpawnRate\tmarked\tmarkers" };
+        lines.AddRange(sources.Select(s => $"{s.MapId}\t{s.PetNpcId}\t{s.PetId}\t{s.Path}\t{s.Row}\t{s.Population}\t{s.PetPopulation}\t{s.PetSpawnRate}\t{s.Marked}\t{s.Markers}"));
+        if (!string.IsNullOrEmpty(output)) {
+            System.IO.File.WriteAllLines(output + "." + locale + ".tsv", lines);
+            System.IO.File.WriteAllLines(output + ".maps." + locale + ".tsv", MapStats.Prepend("map\trows\tpop\tpetRows\tpetPop\tpoints\tregions"));
+        }
         // The reverse: a pet no map spawns and no field lists.
         var spawned = sources.Select(s => s.PetId).ToHashSet();
         if (!string.IsNullOrEmpty(output)) {

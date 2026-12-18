@@ -27,4 +27,16 @@ public static class PetHabitatRules {
         }
         return null;
     }
+
+    // How many wild pets a row brings when its group is full again (on field entry, and after each refill): a row with
+    // a pet rate keeps its pet population in the field, so it brings the pets that are missing. The rate is no per-refill
+    // chance: where a field is seen in play (the shared fields of the KMS and GMS2 clients), a row's pets stand at
+    // 0.8 to 0.9 of the row's pet population whether its rate is 1000 or 5000 (one roll per refill gives 0.1 of it, one roll
+    // per mob 0.4), so the pets collect up to the cap and stay there until they are tamed or removed.
+    public static int PetsToBring(int petSpawnRate, int petPopulation, int petKinds, int petsAlive) {
+        if (petSpawnRate <= 0 || petKinds <= 0) {
+            return 0;
+        }
+        return Math.Max(0, petPopulation - petsAlive);
+    }
 }

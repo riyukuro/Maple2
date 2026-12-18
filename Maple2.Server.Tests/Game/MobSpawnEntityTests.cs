@@ -163,6 +163,38 @@ public class MobSpawnEntityTests : TriggerTestBase {
         Assert.That(pet.Origin, Is.Not.EqualTo(spawn.Position));
     }
 
+    // A row with a pet rate keeps its pet population in the field: the first fill brings every pet, whatever the rate
+    // (here 1 of 10000: a roll per refill almost never came), and the pets that are gone come back at the next refill.
+    [Test]
+    public void APetRow_BringsItsPetsUpToItsPetPopulation() {
+        StartField();
+        test.RegisterPet(MobId, type: 2);
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiStateTests.AiTable(new AiMetadata(Constant.PetFieldAiPath, [], [], [], [])));
+        ItemMetadata metadata = TestGameSession.Metadata(MobId, type: 11, slotMax: 1);
+        var pets = new WeightedSet<ItemMetadata>();
+        pets.Add(metadata with { Property = metadata.Property with { PetId = MobId } }, 1);
+        var row = new MapMetadataSpawn(SpawnId, 0, 0, 2, 30, [], 3, 1, new Dictionary<int, int>());
+        var spawn = new FieldMobSpawn(Field, 2000, row, mobs, pets) { Position = new Vector3(100, 200, 0) };
+
+        spawn.Update(1000);
+        Assert.That(Field.Pets, Has.Count.EqualTo(3));
+        spawn.Update(2000);
+        Assert.That(Field.Pets, Has.Count.EqualTo(3), "at the cap no more come");
+
+        int caught = Field.Pets.Keys.First();
+        Field.Pets.TryRemove(caught, out _);
+        spawn.Despawn(caught, 0);
+        FieldNpc dead = Alive()[0];
+        Field.Mobs.TryRemove(dead.ObjectId, out _);
+        long died = Environment.TickCount64;
+        spawn.Despawn(dead.ObjectId, 0);
+        spawn.Update(died + 29_000);
+        Assert.That(Field.Pets, Has.Count.EqualTo(2), "no refill yet");
+        spawn.Update(died + 30_100);
+        Assert.That(Field.Pets, Has.Count.EqualTo(3), "the missing pet comes with the group's refill");
+    }
+
     [Test]
     public void FirstUpdate_FillsThePopulation_AndAnnouncesEachMob() {
         FieldMobSpawn spawn = Spawn(3, 30);

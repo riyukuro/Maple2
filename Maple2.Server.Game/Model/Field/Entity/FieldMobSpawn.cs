@@ -19,7 +19,6 @@ namespace Maple2.Server.Game.Model;
 public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
     // How far from the point the mobs stand: the half side of the region marker's box (Ms2RegionSpawn.SpawnDistance).
     public int SpawnDistance { get; init; } = Ms2RegionSpawn.DefaultSpawnDistance;
-    private const int PET_SPAWN_RATE_TOTAL = 10000;
 
     private readonly WeightedSet<NpcMetadata> npcs;
     private readonly WeightedSet<ItemMetadata> pets;
@@ -151,12 +150,9 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
         InitializeSpawns();
 
         int target = spawnedMobs.Count + spawnMobCount;
-        // One pet roll each time the group is full again (once per refill, as before the per-mob timers).
-        bool doSpawnPet = target >= Value.Population && Random.Shared.Next(PET_SPAWN_RATE_TOTAL) < Value.PetSpawnRate;
-
-        if (doSpawnPet) {
-            ++spawnMobCount;
-        }
+        // Each time the group is full again the row brings the pets it is missing, up to its pet population.
+        int petCount = target >= Value.Population ? PetHabitatRules.PetsToBring(Value.PetSpawnRate, Value.PetPopulation, pets.Count, spawnedPets.Count) : 0;
+        spawnMobCount += petCount;
 
         List<Vector3> pickedSpawns = GetRandomSpawns(spawnMobCount);
         int spawnIndex = 0;
@@ -174,14 +170,10 @@ public class FieldMobSpawn : FieldEntity<MapMetadataSpawn> {
             Field.Broadcast(ProxyObjectPacket.AddNpc(fieldNpc));
         }
 
-        if (Value.PetSpawnRate <= 0 || pets.Count <= 0 || spawnedPets.Count >= Value.PetPopulation) {
-            return;
-        }
-
-        if (doSpawnPet) {
+        for (int i = 0; i < petCount; i++) {
             // Any stats are computed after pet is captured since that's when rarity is determined.
             var pet = new Item(pets.Get());
-            FieldPet? fieldPet = Field.SpawnPet(pet, pickedSpawns.Last(), Rotation, owner: this);
+            FieldPet? fieldPet = Field.SpawnPet(pet, pickedSpawns[Math.Min(spawnIndex++, pickedSpawns.Count - 1)], Rotation, owner: this);
             if (fieldPet == null) {
                 return;
             }
