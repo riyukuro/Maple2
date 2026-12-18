@@ -2979,10 +2979,17 @@ public class TableMapper : TypeMapper<TableMetadata> {
         if (playedReader == null || entry == null) {
             return new DungeonMissionTable(results);
         }
-        HashSet<int> buildable = PlayedClientMissions.Buildable(playedReader.GetXmlDocument(entry),
-            node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale")));
+        XmlDocument playedTable = playedReader.GetXmlDocument(entry);
+        Func<XmlElement, bool> available = node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
+        HashSet<int> buildable = PlayedClientMissions.Buildable(playedTable, available);
         Dictionary<int, DungeonMissionMetadata> kept = PlayedClientMissions.Keep(results, buildable);
         Console.WriteLine($"dungeon missions: {results.Count - kept.Count} of {results.Count} not in the played client's mission table, dropped");
+        // The missions only the played client's table has, which its rooms name (DungeonMissionValues.ClientOnly).
+        List<DungeonMissionMetadata> clientOnly = DungeonMissionValues.ClientOnly(playedTable, available, results.Keys.ToHashSet());
+        foreach (DungeonMissionMetadata mission in clientOnly) {
+            kept.Add(mission.Id, mission);
+        }
+        Console.WriteLine($"dungeon missions: {clientOnly.Count} only in the played client's mission table, added");
         return new DungeonMissionTable(kept);
     }
 

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Xml;
+using Maple2.File.Ingest.Helpers;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Metadata;
@@ -68,5 +70,38 @@ public class PlayedClientMissionsTests {
         Dictionary<int, string> kept = PlayedClientMissions.Keep(missions, new HashSet<int> { 1, 3, 9 });
         Assert.That(kept.Keys.OrderBy(id => id), Is.EqualTo(new[] { 1, 3 }));
         Assert.That(kept[3], Is.EqualTo("c"));
+    }
+
+    // A room of a newer played client names missions only that client's table has (23100003 of a 70 hard room): the
+    // ingest adds them from the played table, the first available row of an id, with the values the row gives; ids
+    // the server has, rows not available, a type the server does not run and one the client cannot build are left.
+    [Test]
+    public void ClientOnly_AddsThePlayedRowsTheServerLacks() {
+        XmlDocument table = Table("""
+            <DungeonMission id="23100003" feature="DungeonOpen70AH3" type="DeathCount" maxScore="150" applyCount="5" isPenaltyType="1" />
+            <DungeonMission id="23100001" type="LastHitNpc" value1="23200083,23200085" maxScore="300" />
+            <DungeonMission id="23100002" type="PlayTime" value1="420" value2="600" maxScore="200" locale="KR" />
+            <DungeonMission id="23100002" type="PlayTime" value1="300" value2="480" maxScore="250" />
+            <DungeonMission id="23100004" type="PlayTime" feature="Off" />
+            <DungeonMission id="23100005" type="KillNpc" value1="1" />
+            <DungeonMission id="23100006" type="NoSuchClass" />
+            <DungeonMission id="20007001" type="PlayTime" value1="420" value2="480" maxScore="290" />
+            """);
+
+        Dictionary<int, DungeonMissionMetadata> added = DungeonMissionValues.ClientOnly(table, Available, new HashSet<int> { 20007001 })
+            .ToDictionary(mission => mission.Id);
+
+        Assert.That(added.Keys.OrderBy(id => id), Is.EqualTo(new[] { 23100001, 23100002, 23100003 }));
+        Assert.Multiple(() => {
+            Assert.That(added[23100003], Is.EqualTo(added[23100003] with {
+                Type = DungeonMissionType.DeathCount, Value2 = 0, MaxScore = 150, ApplyCount = 5, IsPenaltyType = true,
+            }));
+            Assert.That(added[23100003].Value1, Is.Empty);
+            Assert.That(added[23100001].Type, Is.EqualTo(DungeonMissionType.LastHitNpc));
+            Assert.That(added[23100001].Value1, Is.EqualTo(new long[] { 23200083, 23200085 }));
+            Assert.That(added[23100001].IsPenaltyType, Is.False);
+            Assert.That(added[23100002].Value1, Is.EqualTo(new long[] { 300 }));
+            Assert.That((added[23100002].Value2, added[23100002].MaxScore), Is.EqualTo((480L, (short) 250)));
+        });
     }
 }
