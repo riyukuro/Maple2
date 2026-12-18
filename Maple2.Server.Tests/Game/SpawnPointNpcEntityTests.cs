@@ -1,14 +1,16 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -33,6 +35,9 @@ public class SpawnPointNpcEntityTests : TriggerTestBase {
         test.SetServerTable(new NpcStatFactorTable(new Dictionary<int,
             IReadOnlyDictionary<int, IReadOnlyDictionary<int, NpcStatFactorMetadata>>>()));
         typeof(FieldManager).GetField("<NpcMetadata>k__BackingField", Any)!.SetValue(Field, TriggerNpcSpawnTests.NpcTable(npcs));
+        // The storage is made without its constructor: its pet indexes start unset (no npc has a pet row).
+        typeof(ItemMetadataStorage).GetField("petLookup", Any)!.SetValue(Field.ItemMetadata, new ConcurrentMultiDictionary<int, int, PetMetadata>());
+        typeof(ItemMetadataStorage).GetField("petToItem", Any)!.SetValue(Field.ItemMetadata, new ConcurrentDictionary<int, ItemMetadata>());
         test.TakeSent();
     }
 
@@ -118,5 +123,75 @@ public class SpawnPointNpcEntityTests : TriggerTestBase {
         capped.TriggerSpawn();
         capped.TriggerSpawn();
         Assert.That(Alive(MobA), Is.EqualTo(1));
+    }
+
+    // An xblock point with no SpawnPointID is spawn id 0, which every such point of the map shares. 63000056 has three
+    // of the slime, one each with NpcCount 1: each counts only what it put up, so the one whose npc went refills on
+    // its next check while the other two stay up.
+    [Test]
+    public void PointsOfSpawnIdZero_EachRefillsOnItsOwn() {
+        StartField(TriggerNpcSpawnTests.Npc(MobA, 0));
+        FieldSpawnPointNpc[] points = Enumerable.Range(0, 3)
+            .Select(i => new FieldSpawnPointNpc(Field, 1000 + i, Point(10, true, 1, (MobA, 1)) with { SpawnPointId = 0 }))
+            .ToArray();
+        foreach (FieldSpawnPointNpc point in points) point.SpawnOnCreate();
+        int AliveAtZero() => Field.GetActorsBySpawnId(0).OfType<FieldNpc>().Count(npc => npc.Value.Id == MobA);
+        Assert.That(AliveAtZero(), Is.EqualTo(3));
+
+        FieldNpc gone = Field.GetActorsBySpawnId(0).OfType<FieldNpc>().First();
+        Field.Npcs.TryRemove(gone.ObjectId, out _);
+        Field.Mobs.TryRemove(gone.ObjectId, out _);
+        foreach (FieldSpawnPointNpc point in points) point.Update(0);
+
+        Assert.That(AliveAtZero(), Is.EqualTo(3), "the emptied point refills; the full ones add none");
+    }
+
+    private const int SlimePet = 61000002;
+
+    // The slime's pet row (npc 61000002) and its item (61000002, Property.PetId 61000002).
+    private void RegisterSlimePet() {
+        test.RegisterPet(SlimePet);
+        ItemMetadata item = TestGameSession.Metadata(SlimePet);
+        var petToItem = (ConcurrentDictionary<int, ItemMetadata>) typeof(ItemMetadataStorage).GetField("petToItem", Any)!.GetValue(Field.ItemMetadata)!;
+        petToItem[SlimePet] = item with { Property = item.Property with { PetId = SlimePet } };
+        // A wild pet runs the taming AI.
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiStateTests.AiTable(new AiMetadata(Constant.PetFieldAiPath, [], [], [], [])));
+    }
+
+    // 63000056's points name the hungry slime 61000002, an npc with a pet row: it comes as a wild pet the candy and
+    // trap skills can find (FieldAddPet), not as a monster (FieldAddNpc).
+    [Test]
+    public void PetNpcOnAPoint_ComesAsAWildPet() {
+        StartField(TriggerNpcSpawnTests.Npc(SlimePet, 0));
+        RegisterSlimePet();
+        var point = new FieldSpawnPointNpc(Field, 1000, Point(180, true, 1, (SlimePet, 1)) with { SpawnPointId = 0 });
+
+        point.SpawnOnCreate();
+
+        Assert.Multiple(() => {
+            Assert.That(Field.Pets.Values.Select(pet => (pet.Value.Id, pet.OwnerId, pet.SpawnPointId)).ToArray(), Is.EqualTo(new[] { (SlimePet, 0, 0) }));
+            Assert.That(Field.Mobs, Is.Empty);
+            Assert.That(Field.Npcs.Values.Where(npc => npc.Value.Id == SlimePet), Is.Empty);
+            Assert.That(Sent(SendOp.FieldAddPet), Has.Count.EqualTo(1));
+            Assert.That(Sent(SendOp.FieldAddNpc), Is.Empty);
+        });
+    }
+
+    // A caught (or otherwise gone) pet comes back on the point's next regen check, not before.
+    [Test]
+    public void PetNpcOnAPoint_ComesBackOnTheRegenClockAfterACatch() {
+        StartField(TriggerNpcSpawnTests.Npc(SlimePet, 0));
+        RegisterSlimePet();
+        var point = new FieldSpawnPointNpc(Field, 1000, Point(180, true, 1, (SlimePet, 1)) with { SpawnPointId = 0 });
+        point.SpawnOnCreate();
+        point.Update(0);
+        Assert.That(Field.Pets, Has.Count.EqualTo(1), "a full point adds none");
+
+        Field.RemovePet(Field.Pets.Keys.Single());
+        point.Update(179999);
+        Assert.That(Field.Pets, Is.Empty, "before the next check nothing comes");
+        point.Update(180000);
+        Assert.That(Field.Pets, Has.Count.EqualTo(1), "the next check brings a new pet");
     }
 }

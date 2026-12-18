@@ -224,22 +224,7 @@ public partial class FieldManager {
             return null;
         }
 
-        // Apply random offset if SpawnRadius is set
-        Vector3 spawnPosition = position;
-        // A random point within SpawnRadius that the npc can walk to from the spawn point (so never on top of a
-        // breakable: AgentNavigation.RandomPointNear).
-        if (spawnPointNpc?.SpawnRadius > 0) {
-            if (RandomPointNear(position, spawnPointNpc.SpawnRadius, out Vector3 randomizedPosition)) {
-                spawnPosition = randomizedPosition;
-                logger.Debug("[SpawnNpc] Applied spawn radius {Radius} to NPC {NpcId} at SpawnPoint {SpawnPointId}, moved from {Original} to {Final}",
-                    spawnPointNpc.SpawnRadius, npc.Id, spawnPointNpc.SpawnPointId, position, spawnPosition);
-            } else {
-                logger.Warning("[SpawnNpc] Spawn point {Position} is off the navmesh for NPC {NpcId}, spawn radius not applied",
-                    position, npc.Id);
-            }
-        }
-
-        spawnPosition = NpcStand(spawnPosition);
+        Vector3 spawnPosition = NpcStand(SpawnPointPosition(position, spawnPointNpc, npc.Id));
         DtCrowdAgent agent = Navigation.AddAgent(npc, spawnPosition);
 
         AnimationMetadata? animation = NpcMetadata.GetAnimation(npc.Model.Name);
@@ -373,6 +358,31 @@ public partial class FieldManager {
 
     public FieldNpc? SpawnNpc(NpcMetadata npc, SpawnPointNPC spawnPointNpc) {
         return SpawnNpc(npc, spawnPointNpc.Position, spawnPointNpc.Rotation, disableAi: false, owner: null, spawnPointNpc: spawnPointNpc);
+    }
+
+    // Where an npc of a spawn point comes: a random point within the point's SpawnRadius that the npc can walk to from
+    // the point (so never on top of a breakable: AgentNavigation.RandomPointNear), else the point itself.
+    private Vector3 SpawnPointPosition(Vector3 position, SpawnPointNPC? spawnPointNpc, int npcId) {
+        if (!(spawnPointNpc?.SpawnRadius > 0)) {
+            return position;
+        }
+        if (RandomPointNear(position, spawnPointNpc.SpawnRadius, out Vector3 randomizedPosition)) {
+            logger.Debug("[SpawnNpc] Applied spawn radius {Radius} to NPC {NpcId} at SpawnPoint {SpawnPointId}, moved from {Original} to {Final}",
+                spawnPointNpc.SpawnRadius, npcId, spawnPointNpc.SpawnPointId, position, randomizedPosition);
+            return randomizedPosition;
+        }
+        logger.Warning("[SpawnNpc] Spawn point {Position} is off the navmesh for NPC {NpcId}, spawn radius not applied", position, npcId);
+        return position;
+    }
+
+    // A wild pet a spawn point names (its npc has a pet row): it comes as a field pet, at the point's spawn radius.
+    public FieldPet? SpawnPet(Item pet, SpawnPointNPC spawnPointNpc) {
+        Vector3 position = SpawnPointPosition(spawnPointNpc.Position, spawnPointNpc, pet.Metadata.Property.PetId);
+        FieldPet? fieldPet = SpawnPet(pet, position, spawnPointNpc.Rotation);
+        if (fieldPet != null) {
+            fieldPet.SpawnPointId = spawnPointNpc.SpawnPointId;
+        }
+        return fieldPet;
     }
 
     public FieldPet? SpawnPet(Item pet, Vector3 position, Vector3 rotation, FieldMobSpawn? owner = null, FieldPlayer? player = null) {

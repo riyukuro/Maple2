@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -140,5 +140,50 @@ public class PetHabitatDataTests {
                 Assert.That(backward[group.Key].Id, Is.EqualTo(group.Key), $"pet {group.Key} ({items}), rows reversed");
             }
         });
+    }
+
+    // Every npc a map's spawn point names that has a pet row (PetMetadata.NpcId) comes as a wild pet: the point finds
+    // the pet's item (SpawnPointRules.PetItemOf over the pet-to-item index) and spawns it as a field pet. Of the
+    // points, only 63000056's three name a pet (the hungry slime 61000002, the field of pet guide quests 90000792 to
+    // 90000794); as plain npcs they fought as monsters and could not take candy. Needs MS2_DATA_FOLDER with Xml.m2d
+    // and Resource/Exported.m2d.
+    [Test]
+    public void EverySpawnPointPet_HasThePetItemItSpawnsAs() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        IReadOnlyDictionary<string, MapXBlockCensus.Map>? census = MapXBlockCensus.Maps();
+        if (census == null) {
+            Assert.Ignore("MS2_DATA_FOLDER has no Resource/Exported.m2d");
+        }
+        MapPropertyDataTests.Load(); // the feature filter the ingest sets
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        using var xml = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        using M2dReader? played = string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath) ? null : new M2dReader(playedPath);
+        var pets = new PetMapper(xml);
+        pets.Process();
+        Dictionary<int, PetMetadata> petByNpc = pets.Results.GroupBy(pet => pet.NpcId).ToDictionary(group => group.Key, group => group.First());
+        PackTables.Load(xml, locale);
+        var items = new ItemMapper(xml, "en", false, played);
+        items.Process();
+        var petToItem = new Dictionary<int, ItemMetadata>();
+        foreach (ItemMetadata item in items.Results.Where(item => item.Property.PetId > 0)) ItemMetadataStorage.IndexPetItem(petToItem, item);
+
+        var found = new List<string>();
+        Assert.Multiple(() => {
+            foreach ((string xblock, MapXBlockCensus.Map map) in census!.OrderBy(entry => entry.Key)) {
+                foreach (int npcId in map.PointNpcs.Where(petByNpc.ContainsKey)) {
+                    ItemMetadata? item = SpawnPointRules.PetItemOf(npcId, petByNpc.GetValueOrDefault, petToItem.GetValueOrDefault);
+                    found.Add($"{xblock} npc {npcId} item {item?.Id}");
+                    Assert.That(item?.Property.PetId, Is.EqualTo(petByNpc[npcId].Id), $"{xblock}: point npc {npcId} has its pet's item");
+                }
+            }
+        });
+        TestContext.Out.WriteLine($"locale {locale}: {found.Count} spawn point npcs with a pet row");
+        foreach (string line in found) TestContext.Out.WriteLine("  " + line);
+        Assert.That(found.Where(line => line.StartsWith("63000056") && line.Contains("npc 61000002 item 61000002")).Count(), Is.EqualTo(3),
+            "63000056's three hungry slime points");
     }
 }

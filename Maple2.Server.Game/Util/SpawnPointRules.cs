@@ -1,4 +1,4 @@
-using Maple2.Model.Metadata;
+﻿using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Game.Util;
 
@@ -36,5 +36,11 @@ public static class SpawnPointRules {
         }
 
         return pool.Count <= open ? pool : pool.OrderBy(_ => random.Next()).Take(open).ToList();
+    }
+
+    // The item of the wild pet a spawn point's npc is, null for an npc with no pet row (or a pet with no item). Of the
+    // KR points one map names a pet: 63000056's three points of the hungry slime 61000002 (the pet guide's field).
+    public static ItemMetadata? PetItemOf(int npcId, Func<int, PetMetadata?> petByNpc, Func<int, ItemMetadata?> itemOfPet) {
+        return petByNpc(npcId) is { } pet ? itemOfPet(pet.Id) : null;
     }
 }

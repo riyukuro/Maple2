@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,12 +16,12 @@ namespace Maple2.Server.Tests.Ingest;
 // these tests, so they share this pass and keep only what they read: the trigger box and npc spawn point ids, the region markers and the
 // safe zones as the mapper makes them, the first two bounding markers, the weapon cubes' values, the weapon cubes the
 // ingest and the server's map storage keep, the ids of the trigger cameras, actors, meshes and breakables, the
-// trigger skill blocks, the npc ids of each spawn point and each patrol's loop flag and waypoint count, and the
+// trigger skill blocks, the npc ids of each spawn point (by spawn id, and of every point) and each patrol's loop flag and waypoint count, and the
 // trigger agents as the ingest maps them.
 internal static class MapXBlockCensus {
     public record Map(HashSet<int> Boxes, HashSet<int> Spawns, List<Ms2RegionSpawn> Regions, List<Ms2SafeZone> SafeZones, List<Vector3> Corners,
         List<WeaponCube> Weapons, TriggerObjects Triggers, List<Vector3> KeptWeapons, List<TriggerSkill> Skills,
-        Dictionary<int, List<int>> SpawnNpcs, Dictionary<string, Patrol> Patrols, List<Ms2TriggerAgent> Agents);
+        Dictionary<int, List<int>> SpawnNpcs, Dictionary<string, Patrol> Patrols, List<Ms2TriggerAgent> Agents, List<int> PointNpcs);
 
     // A patrol (MS2PatrolData) by its entity name: whether it loops and how many waypoints it has.
     public record Patrol(bool IsLoop, int WayPoints);
@@ -71,7 +71,7 @@ internal static class MapXBlockCensus {
     }
 
     private static Map Census(MapEntityMapper mapper, string xblock, IEnumerable<IMapEntity> entities) {
-        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), [], [], [], [], []);
+        var map = new Map([], [], [], [], [], [], new TriggerObjects([], [], [], []), [], [], [], [], [], []);
         var weaponEntities = new List<IMapEntity>();
         var agentEntities = new List<IMapEntity>();
         foreach (var entity in entities) {
@@ -83,6 +83,9 @@ internal static class MapXBlockCensus {
                 map.Spawns.Add((int) spawn.SpawnPointID);
                 map.SpawnNpcs[(int) spawn.SpawnPointID] = spawn.NpcList.Keys
                     .Select(key => int.TryParse(key, out int npcId) ? npcId : 0).Where(npcId => npcId != 0).ToList();
+                // Every point's npcs, one entry per point: points of one spawn id (all those of id 0) overwrite each
+                // other in SpawnNpcs.
+                map.PointNpcs.AddRange(map.SpawnNpcs[(int) spawn.SpawnPointID]);
             }
             if (entity is IMS2PatrolData patrol) {
                 map.Patrols[patrol.EntityName] = new Patrol(patrol.IsLoop, patrol.WayPoints.Count);
