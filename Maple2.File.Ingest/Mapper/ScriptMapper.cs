@@ -29,7 +29,7 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
                 playedReader.Files.Where(file => PlayedClientScripts.IsNpcFile(file.Name)).Select(file => playedReader.GetXmlDocument(file)),
                 playedReader.Files.Where(file => PlayedClientScripts.IsQuestFile(file.Name)).Select(file => playedReader.GetXmlDocument(file)),
                 node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale")));
-        int changed = 0;
+        int changed = 0, added = 0;
         foreach (ScriptMetadata metadata in MapAll()) {
             if (played.Count == 0) {
                 yield return metadata;
@@ -41,11 +41,48 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
                     Contents = PlayedClientScripts.Apply(played, metadata.Type, metadata.Id, stateId, state.Contents, ref changed),
                 });
             }
+            if (metadata.Type == ScriptType.Npc && playedNpcScripts.TryGetValue(metadata.Id, out ScriptMetadata? playedScript)) {
+                added += AddPlayedGotoStates(states, playedScript.States);
+            }
             yield return metadata with { States = states };
         }
         if (played.Count > 0) {
             Console.WriteLine($"scripts: {changed} contents take the played client's choices or pages ({played.Count} contents in its scripts)");
+            Console.WriteLine($"scripts: {added} npc states only in the played client's script, added for the choices that go to them");
         }
+    }
+
+    // The played client's npc scripts as NpcScriptOf maps them (first row of an id), filled by NpcScripts.
+    private readonly Dictionary<int, ScriptMetadata> playedNpcScripts = new();
+
+    /// <summary>
+    /// Adds to an npc's states the played client's states that a choice goes to (Goto or GotoFail) and the npc's
+    /// states lack, then the ones those states' choices go to. The choices are the played client's
+    /// (PlayedClientScripts.Apply), but the states stay the data pack's: KR 11000327 (02000001_tw_tria) state 40
+    /// offers 41, 42 and 43 with gotoFail 45, and 11000016 state 40 goes to 42, while only the played client has
+    /// 42, 43 and 45. NpcScriptManager.Choices leaves out a choice whose states are missing, so the server's list
+    /// was shorter than the one the client shows and picking choice 2 or 3 ended the talk. A pack state stays as it is.
+    /// </summary>
+    /// <returns>The number of states added.</returns>
+    public static int AddPlayedGotoStates(IDictionary<int, ScriptState> states, IReadOnlyDictionary<int, ScriptState> played) {
+        int added = 0;
+        var pending = new Queue<ScriptState>(states.Values);
+        while (pending.Count > 0) {
+            ScriptState state = pending.Dequeue();
+            foreach (CinematicContent content in state.Contents) {
+                foreach (CinematicDistractor distractor in content.Distractors) {
+                    foreach (int id in distractor.Goto.Concat(distractor.GotoFail)) {
+                        if (states.ContainsKey(id) || !played.TryGetValue(id, out ScriptState? playedState)) {
+                            continue;
+                        }
+                        states.Add(id, playedState);
+                        pending.Enqueue(playedState);
+                        added++;
+                    }
+                }
+            }
+        }
+        return added;
     }
 
     private IEnumerable<ScriptMetadata> MapAll() {
@@ -116,9 +153,15 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
         bool hasPlayed = played != null && played.Files.Any(file => PlayedClientScripts.IsNpcFile(file.Name)
                                                                     && file.Name.EndsWith(PlayedNpcScriptFile, StringComparison.OrdinalIgnoreCase));
         int added = 0;
-        IEnumerable<(int Id, ScriptMetadata? Script)>? playedScripts = hasPlayed
-            ? new ScriptParser(played!, language).ParseNpcNew().Select(entry => (entry.Item1, NpcScriptOf(entry.Item1, entry.Item2, true)))
+        List<(int Id, ScriptMetadata? Script)>? playedScripts = hasPlayed
+            ? new ScriptParser(played!, language).ParseNpcNew().Select(entry => (entry.Item1, NpcScriptOf(entry.Item1, entry.Item2, true))).ToList()
             : null;
+        playedNpcScripts.Clear();
+        foreach ((int Id, ScriptMetadata? Script) entry in playedScripts ?? []) {
+            if (entry.Script != null) {
+                playedNpcScripts.TryAdd(entry.Id, entry.Script);
+            }
+        }
         // An npc the pack lists with no state that passes the filter gets no row from the pack, so the played script fills it.
         foreach ((int Id, ScriptMetadata? Script) script in PackThenPlayedScripts(
                      parser.ParseNpc().Select(entry => (entry.Item1, NpcScriptOf(entry.Item1, entry.Item2, false))).Where(entry => entry.Item2 != null),
