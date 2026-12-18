@@ -20,15 +20,28 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     private readonly M2dReader xmlReader;
     private readonly M2dReader? playedReader;
     private readonly string language;
+    // The locale's shops (shop_game_info and the beauty shops); null without the server tables, and then the pack's
+    // shopId stays (PlayedNpcShops.Select).
+    private readonly IReadOnlySet<int>? shopIds;
 
     public static Dictionary<int, NpcMetadata> NpcMetadataById { get; } = new();
 
-    public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
+    public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, IReadOnlySet<int>? shopIds = null) {
         parser = new NpcParser(xmlReader, language);
         this.xmlReader = xmlReader;
         this.playedReader = playedReader;
         this.language = language;
+        this.shopIds = shopIds;
     }
+
+    // The shops an NPC's shopId can name for the locale (the parser drops the rows of other locales): the normal shops
+    // (shop_game_info, ShopManager.Load) and the beauty shops (NpcTalkHandler.BeginTalk).
+    public static HashSet<int> ShopIds(ServerTableParser parser) =>
+        parser.ParseShopGameInfo().Select(entry => entry.Item1)
+            .Concat(parser.ParseShopBeauty().Select(entry => entry.Item1))
+            .Concat(parser.ParseShopBeautyCoupon().Select(entry => entry.Item1))
+            .Concat(parser.ParseShopBeautySpecialHair().Select(entry => entry.Item1))
+            .ToHashSet();
 
     // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs, the <combat>
     // block and the <push> row. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,
@@ -111,6 +124,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         HashSet<int>? known = null;
         // The played client's stat block of each of its NPCs (PlayedNpcStats); empty without a played client.
         Dictionary<int, Stat> playedStats = new();
+        // The played client's shop of each of its NPCs (PlayedNpcShops); empty without a played client.
+        Dictionary<int, int> playedShops = new();
         if (playedReader != null) {
             List<XmlDocument> npcFiles = playedReader.Files.Where(file => PlayedClientNpcs.IsNpcFile(file.Name))
                 .Select(file => playedReader.GetXmlDocument(file)).ToList();
@@ -119,7 +134,11 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 known = null;
             }
             playedStats = PlayedNpcStats.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
+            if (shopIds != null) {
+                playedShops = PlayedNpcShops.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
+            }
         }
+        int playedShopTaken = 0;
         int notInPlayed = 0, inPlayed = 0;
         HashSet<int> packIds = [];
         foreach ((int id, string name, NpcData data, List<EffectDummy> _) in parser.Parse()) {
@@ -130,6 +149,13 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 else inPlayed++;
             }
             NpcMetadata metadata = Build(id, name, data, notInPlayedClient, rawFields.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
+            if (shopIds != null && playedShops.TryGetValue(id, out int playedShop)) {
+                int shopId = PlayedNpcShops.Select(metadata.Basic.ShopId, playedShop, shopIds);
+                if (shopId != metadata.Basic.ShopId) {
+                    metadata = metadata with { Basic = metadata.Basic with { ShopId = shopId } };
+                    playedShopTaken++;
+                }
+            }
             NpcMetadataById[id] = metadata;
             yield return metadata;
         }
@@ -151,6 +177,9 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         if (known != null) {
             Console.WriteLine($"npcs: {notInPlayed} not in the played client's NPC data (the server does not spawn them), {inPlayed} in it");
             Console.WriteLine($"npcs: {playedOnly} only in the played client's NPC data, read from it");
+        }
+        if (playedShopTaken > 0) {
+            Console.WriteLine($"npcs: {playedShopTaken} shops taken from the played client's NPC data (the pack's shop is in no shop table)");
         }
         if (playedStats.Count > 0) {
             Console.WriteLine($"npcs: {playedStats.Count} stat blocks taken from the played client's NPC data (no hidden stat added)");
