@@ -1,4 +1,6 @@
 using System;
+using System.Xml;
+using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
@@ -39,6 +41,20 @@ public class GameEventRarityByteTests {
             new BlueMarble.Round(5, new ItemComponent(20303095, 1, 10, ItemTag.None)),
             new BlueMarble.Round(10, new ItemComponent(20303227, 4, 1, ItemTag.None)));
         Assert.That(ReadRounds(board), Is.EqualTo(new[] { (0, 40100054, (byte) 1, 5), (5, 20303095, (byte) 1, 10), (10, 20303227, (byte) 4, 1) }));
+    }
+
+    // The board reads a row's grade into the reward entity with 1 as its default (BlueMarbleEventContext::LoadRewards,
+    // ItemEntity::vfunc_2), so a row without a grade is stored at -1 and goes out as rank 1 whatever the item's own rank
+    // (the retail packets name rank 1 for 20303095 and 40100051, items of rank 3 and 4); a row with a grade sends it.
+    [TestCase("", -1, 1)]
+    [TestCase(" grade=\"0\"", -1, 1)]
+    [TestCase(" grade=\"3\"", 3, 3)]
+    public void IngestedRow_GoesOutAsItsGradeOrOne(string gradeAttribute, int stored, int wire) {
+        var xml = new XmlDocument();
+        xml.LoadXml($"<round><v round=\"5\" itemID=\"20303095\" count=\"10\"{gradeAttribute} /></round>");
+        BlueMarble.Round round = ServerTableMapper.ParseBlueMarbleRound(xml.FirstChild!.ChildNodes[0]!);
+        Assert.That(round.Item.Rarity, Is.EqualTo(stored));
+        Assert.That(ReadRounds(Board(round)), Is.EqualTo(new[] { (5, 20303095, (byte) wire, 10) }));
     }
 
     [TestCase(-1, 1)]

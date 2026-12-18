@@ -1681,10 +1681,13 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     }
 
     // A lap reward of a BlueMarble row's value1: <v round="5" itemID="20303095" count="10" />. The KR rows write the
-    // amount as count (14 rows; none writes itemCount) and give no rank, so the item's own rank is used, as for the
-    // board's item tiles. Round 0 (no round attribute) is the reward of every lap. ownRarity gives that rank for an
-    // item id (the board sends it: GameEventBlueMarble::vfunc_3); without it the row keeps -1.
-    public static BlueMarble.Round ParseBlueMarbleRound(XmlNode vNode, Func<int, int>? ownRarity = null) {
+    // amount as count (14 rows; none writes itemCount) and give no grade. The board reads each <v> into an item entity
+    // (BlueMarbleEventContext::LoadRewards, gameeventcontext.cpp:581-592) whose ItemEntity::vfunc_2 reads itemID, grade
+    // and count, and whose rank starts at 1 (commonstruct_wa.cpp:41); the event packet writes that rank
+    // (GameEventBlueMarble::vfunc_3). So a row without a grade is sent at 1, whatever the item's own rank, and is kept
+    // at -1 here ("made at the item's own rank" when claimed, as for the board's item tiles). Round 0 (no round
+    // attribute) is the reward of every lap.
+    public static BlueMarble.Round ParseBlueMarbleRound(XmlNode vNode) {
         if (!int.TryParse(vNode.Attributes?["round"]?.Value, out int round)) {
             round = 0;
         }
@@ -1698,7 +1701,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             RoundCount: round,
             Item: new ItemComponent(
                 ItemId: itemId,
-                Rarity: ownRarity?.Invoke(itemId) ?? -1,
+                Rarity: int.TryParse(vNode.Attributes?["grade"]?.Value, out int grade) && grade > 0 ? grade : -1,
                 Amount: itemCount,
                 Tag: ItemTag.None));
     }
@@ -1789,8 +1792,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                     }
 
                     foreach (XmlNode vNode in roundNode.ChildNodes) {
-                        rounds.Add(ParseBlueMarbleRound(vNode, itemId =>
-                            ItemMapper.ItemMetadataById.TryGetValue(itemId, out ItemMetadata? own) ? Item.OwnRarity(own) : -1));
+                        rounds.Add(ParseBlueMarbleRound(vNode));
                     }
                 }
 

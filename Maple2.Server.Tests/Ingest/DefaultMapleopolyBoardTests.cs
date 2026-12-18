@@ -137,6 +137,10 @@ public class DefaultMapleopolyBoardTests {
             Assert.That(data.Slots, Is.Not.Empty);
             Assert.That(table.EndedBoards?.ContainsKey(board.Id) ?? false, Is.False);
             Assert.That(table.DefaultBoardId, Is.EqualTo(board.Id));
+            // Retail sends rank 1 for every lap reward (the rows name no grade), items of rank 3 and 4 included.
+            var lapRewards = data.Rounds.Select(round => GameEvent.RarityByte(round.Item.Rarity)).ToArray();
+            Assert.That(lapRewards, Has.Length.EqualTo(14));
+            Assert.That(lapRewards, Has.All.EqualTo((byte) 1));
             if (locale == "KR") {
                 Assert.That(board.Id, Is.EqualTo(270005));
                 Assert.That(data.Rounds.Select(round => (round.RoundCount, round.Item.ItemId, round.Item.Amount)), Is.EqualTo(Retail));
