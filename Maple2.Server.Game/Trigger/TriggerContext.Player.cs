@@ -122,8 +122,8 @@ public partial class TriggerContext {
         }
 
         if (mapId == Field.MapId) {
-            // Portal 0 is no portal: not a portal without an id (FieldManager.SpawnPlayer).
-            if (portalId <= 0 || !Field.TryGetPortal(portalId, out FieldPortal? portal)) {
+            // Portal 0 is no portal (FieldManager.TryGetPortal).
+            if (!Field.TryGetPortal(portalId, out FieldPortal? portal)) {
                 return;
             }
 

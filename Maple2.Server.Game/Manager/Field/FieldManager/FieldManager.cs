@@ -996,7 +996,15 @@ public partial class FieldManager : IField {
         return player != null;
     }
 
+    // Portal id 0 is no portal: an xblock portal without an id is read as id 0, and a portal, a trigger, a quest or a
+    // script without a target portal names 0 too. Every caller gets "no such portal" for it, not the field's id-less
+    // portal (a hidden marker outside the train in Blaknov No. 1: Cabin, riyukuro/MS2Godot#214). No id-less portal
+    // in the data has a target map, so none of them is a portal a player uses.
     public bool TryGetPortal(int portalId, [NotNullWhen(true)] out FieldPortal? portal) {
+        if (portalId <= 0) {
+            portal = null;
+            return false;
+        }
         portal = fieldPortals.Values.FirstOrDefault(p => p.Value.Id == portalId);
         return portal != null;
     }
@@ -1174,8 +1182,8 @@ public partial class FieldManager : IField {
         }
 
         if (srcPortal.TargetMapId == MapId) {
-            // Target portal 0 is no portal: not a portal without an id (SpawnPlayer).
-            if (srcPortal.TargetPortalId > 0 && TryGetPortal(srcPortal.TargetPortalId, out FieldPortal? dstPortal)) {
+            // Target portal 0 is no portal (TryGetPortal).
+            if (TryGetPortal(srcPortal.TargetPortalId, out FieldPortal? dstPortal)) {
                 Vector3 position = dstPortal.Position;
                 Vector3 rotation = dstPortal.Rotation;
 

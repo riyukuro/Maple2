@@ -67,4 +67,29 @@ public class PortalIdZeroTests : TriggerTestBase {
 
         Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Not.Contain(SendOp.UserMoveByPortal));
     }
+
+    // A trigger move_to_portal with portal 0 moves no one to an id-less portal; a named portal still moves the player.
+    // Both stand on the navmesh, so the old lookup's match of the id-less one moved the player.
+    [Test]
+    public void TriggerMoveToPortal_PortalZero_DoesNotMove() {
+        Start();
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(test.Session.Player, Field);
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
+        Field.Players[test.Session.Player.ObjectId] = test.Session.Player;
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", Any)!;
+        portals.SetValue(Field, Activator.CreateInstance(portals.FieldType));
+        var named = new Vector3(100, 100, 0);
+        var idless = new Vector3(50, 60, 0);
+        Field.SpawnPortal(new Portal(1, Field.MapId, 0, PortalType.Field, PortalActionType.Interact, named, Vector3.Zero,
+            new Vector3(100, 100, 100), 0, 0, true, true, true), named);
+        Field.SpawnPortal(new Portal(0, Field.MapId, 0, PortalType.Field, PortalActionType.Interact, idless, Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, false, false, true), idless);
+        test.TakeSent();
+
+        context.MoveToPortal(0, 0, 0);
+        Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Not.Contain(SendOp.UserMoveByPortal));
+
+        context.MoveToPortal(0, 1, 0);
+        Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Contain(SendOp.UserMoveByPortal));
+    }
 }

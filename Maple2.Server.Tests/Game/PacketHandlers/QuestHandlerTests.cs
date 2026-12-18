@@ -1983,6 +1983,33 @@ public class QuestHandlerTests {
         });
     }
 
+    // A dispatch to its own map with portal 0 names no portal: the field's id-less portal (a hidden marker) does not
+    // take the player (riyukuro/MS2Godot#214).
+    [Test]
+    public void DirectAccept_InTheDispatchMap_PortalZero_DoesNotMoveToAnIdlessPortal() {
+        GameSession session = Login();
+        test.Register(Data() with { Dispatch = new QuestDispatch(QuestDispatchType.DirectAccept, 52010068, 0, 0) });
+        test.EnterMap(TestGameSession.Map(52010068));
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        portals.SetValue(session.Field, Activator.CreateInstance(portals.FieldType));
+        typeof(FieldManager).GetField("<Navigation>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Field, TriggerHallGameTests.FlatNavigation());
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Player, session.Field);
+        session.Field!.SpawnPortal(new Portal(0, 0, 0, PortalType.Field, PortalActionType.Interact, new Vector3(50, 60, 0), Vector3.Zero,
+            new Vector3(150, 150, 150), 0, 0, false, false, true));
+        test.TakeSent();
+        Vector3 before = session.Player.Position;
+
+        Accept(session);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest) && quest.State == QuestState.Started, Is.True);
+            Assert.That(SentOps(), Has.None.EqualTo(SendOp.UserMoveByPortal));
+            Assert.That(session.Player.Position, Is.EqualTo(before));
+        });
+    }
+
     // A monologue dispatch moves nothing at the start or the completion itself: only its box's answer does.
     [TestCase(QuestDispatchType.MonologueAccept)]
     [TestCase(QuestDispatchType.MonologueComplete)]

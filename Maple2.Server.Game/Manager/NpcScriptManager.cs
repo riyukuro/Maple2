@@ -531,7 +531,7 @@ public sealed class NpcScriptManager {
             session.Send(NpcTalkPacket.Cutscene(scriptFunction.MoveMapMovie, scriptFunction.MoveMapId));
         }
 
-        if (scriptFunction.PortalId > 0 && session.Field.TryGetPortal(scriptFunction.PortalId, out FieldPortal? dstPortal)) {
+        if (session.Field.TryGetPortal(scriptFunction.PortalId, out FieldPortal? dstPortal)) {
             session.Send(PortalPacket.MoveByPortal(session.Player, dstPortal));
         }
 
