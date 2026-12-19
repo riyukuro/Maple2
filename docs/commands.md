@@ -957,7 +957,7 @@ Usage: `/freecam [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `toggle` | text | `on` | Enable free cam. "on" or "off" Typed without dashes. |
+| `toggle` | text | `on` | Enable free cam. "on" or "off". Typed without dashes. |
 
 #### `/home`
 

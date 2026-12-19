@@ -152,7 +152,7 @@ public static class CommandDoc {
                 string names = string.Join(", ", o.Aliases.OrderBy(a => a.StartsWith("--") ? 0 : 1).ThenBy(a => a, StringComparer.Ordinal).Select(a => $"`{a}`"));
                 string def = ArgumentOf(o) is { HasDefaultValue: true } oa ? DefaultText(oa.GetDefaultValue()) : string.Empty;
                 string type = o.ValueType == typeof(bool) ? "flag" : TypeName(o.ValueType);
-                sb.Append($"| {names} | {type} | {(def.Length > 0 ? $"`{def}`" : string.Empty)} | {Cell(o.Description)}{(o.IsRequired ? " (required)" : string.Empty)}{(o.Aliases.Any(a => a.StartsWith('-')) ? string.Empty : " Typed without dashes.")} |\n");
+                sb.Append($"| {names} | {type} | {(def.Length > 0 ? $"`{def}`" : string.Empty)} | {OptionText(o)} |\n");
             }
         }
 
@@ -199,6 +199,17 @@ public static class CommandDoc {
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString() ?? string.Empty,
     };
+
+    // Description, then the notes the table adds; the dash-less note is its own sentence.
+    private static string OptionText(Option o) {
+        string text = Cell(o.Description).TrimEnd();
+        if (o.IsRequired) text += " (required)";
+        if (!o.Aliases.Any(a => a.StartsWith('-'))) {
+            if (text.Length > 0 && !text.EndsWith('.') && !text.EndsWith('!') && !text.EndsWith('?')) text += ".";
+            text += " Typed without dashes.";
+        }
+        return text.TrimStart();
+    }
 
     // A description may hold line breaks and a flag list; a table cell keeps it on one line.
     private static string Cell(string? text) {
