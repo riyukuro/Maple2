@@ -18,9 +18,11 @@ namespace Maple2.Server.Tests.Ingest;
 // Every NPC the played client has NPC data for (MS2_PLAYED_CLIENT_XML) is ingested with the fields the client reads
 // from its own row (CNpcData::LoadXml, commonfiles/npcdata.cpp:1446), also when the data pack has the NPC with other
 // values: level, propertyTags, kind, the skill ids, levels and probabilities, the additional effect codes and levels,
-// the five drop box lists, the drop scatter, the model kfm, the capsule, the dead extendRoomTime and the normal
-// actions and movearea; and the AI file (with its summonNpcIDs) the row names when the server pack has it.
-// A skill level or prob, or a movearea, the row does not name keeps the pack's (PlayedNpcFields).
+// the five drop box lists, the model kfm, the capsule, the dead extendRoomTime and the normal actions and movearea;
+// and the AI file (with its summonNpcIDs) the row names when the server pack has it.
+// A skill level or prob, or a movearea, the row does not name keeps the pack's (PlayedNpcFields), and so does the
+// drop scatter. A skill level the server skill table (the skill ingest's own output) lacks is not taken: every skill
+// level an NPC gets that the pack did not give it is one the server has.
 // The expected values are read straight from the played xml, with the client's defaults for an attribute left out
 // (CNpcData(), :647; Unk_NpcDrop(), :482; Unk_NpcDead(), :410). Needs MS2_DATA_FOLDER (with Xml.m2d and Server.m2d)
 // and MS2_PLAYED_CLIENT_XML: the test calls Assert.Ignore without them, so CI runs none of it.
@@ -71,6 +73,13 @@ public class PlayedNpcFieldsDataTests {
             var packMapper = new NpcMapper(xml, "en", null, null, server);
             packMapper.Process();
             Dictionary<int, NpcMetadata> packNpcs = packMapper.Results.ToDictionary(npc => npc.Id);
+            // The levels the server skill table has: what the skill ingest stores, with the played client's levels.
+            var skillMapper = new SkillMapper(xml, "en", played);
+            skillMapper.Process();
+            Dictionary<int, short[]> serverLevels = skillMapper.Results.ToDictionary(skill => skill.Id, skill => skill.Levels.Keys.Order().ToArray());
+            bool OnServer(string id, string level) =>
+                serverLevels.TryGetValue(int.Parse(id), out short[]? levels) && levels.Contains(short.Parse(level));
+            int levelsNotOnServer = 0, skillsNotOnServer = 0;
             var wrong = new SortedDictionary<string, List<string>>();
             int checkedNpcs = 0, aiChecked = 0, aiNotChecked = 0;
             foreach (NpcMetadata npc in mapper.Results.OrderBy(npc => npc.Id)) {
@@ -90,17 +99,41 @@ public class PlayedNpcFieldsDataTests {
 
                 XmlElement? skill = environment["skill"];
                 string[] skillIds = List(skill, "ids"), skillLevels = List(skill, "levels"), skillProbs = List(skill, "probs");
-                // A skill level or prob the row does not list is the pack's of the same skill; with none, the client's
-                // default (level 1, Unk_NpcSkill::GetSkill, npcdata.cpp:286; prob 0).
+                // A skill level or prob the row does not list is the pack's of the same skill (the row's n-th entry of
+                // a skill id the pack's n-th, else its last); with none, the client's default (level 1,
+                // Unk_NpcSkill::GetSkill, npcdata.cpp:286; prob 0).
                 NpcMetadataSkill.Entry? PackEntry(string id, int i) {
-                    NpcMetadataSkill.Entry[] packSkills = pack?.Skill.Entries ?? [];
-                    return i < packSkills.Length && packSkills[i].Id.ToString() == id ? packSkills[i]
-                        : packSkills.FirstOrDefault(entry => entry.Id.ToString() == id);
+                    NpcMetadataSkill.Entry[] same = (pack?.Skill.Entries ?? []).Where(entry => entry.Id.ToString() == id).ToArray();
+                    int n = skillIds.Take(i).Count(other => other == id);
+                    return same.Length == 0 ? null : same[Math.Min(n, same.Length - 1)];
                 }
-                string SkillLevel(string id, int i) => i < skillLevels.Length ? skillLevels[i] : PackEntry(id, i)?.Level.ToString() ?? "1";
+                // A level the server lacks: the pack's when the server has it, else the highest server level below,
+                // else the played one.
+                string SkillLevel(string id, int i) {
+                    NpcMetadataSkill.Entry? packEntry = PackEntry(id, i);
+                    string level = i < skillLevels.Length ? skillLevels[i] : packEntry?.Level.ToString() ?? "1";
+                    if ((packEntry == null || level != packEntry.Level.ToString()) && !OnServer(id, level)) {
+                        if (packEntry != null && OnServer(id, packEntry.Level.ToString())) return packEntry.Level.ToString();
+                        short[] below = serverLevels.GetValueOrDefault(int.Parse(id), []).Where(value => value < short.Parse(level)).ToArray();
+                        if (below.Length > 0) return below.Max().ToString();
+                    }
+                    return level;
+                }
                 string Prob(string id, int i) => i < skillProbs.Length ? skillProbs[i] : PackEntry(id, i)?.Prob.ToString() ?? "0";
                 Check("skills", string.Join(",", skillIds.Select((id, i) => $"{id}:{SkillLevel(id, i)}:{Prob(id, i)}")),
                     string.Join(",", npc.Skill.Entries.Select(entry => $"{entry.Id}:{entry.Level}:{entry.Prob}")));
+                // Every skill level the NPC gets that the pack did not give it resolves on the server (a skill the server
+                // has no level of at all is counted, not checked: no level would make that slot cast).
+                foreach (NpcMetadataSkill.Entry entry in npc.Skill.Entries) {
+                    if (pack?.Skill.Entries.Any(own => own.Id == entry.Id && own.Level == entry.Level) == true || OnServer(entry.Id.ToString(), entry.Level.ToString())) continue;
+                    if (!serverLevels.TryGetValue(entry.Id, out short[]? serverHas)) {
+                        skillsNotOnServer++;
+                    } else if (serverHas.Any(value => value <= entry.Level)) {
+                        Check("skill level the server lacks", "", $"{entry.Id} lv{entry.Level}");
+                    } else {
+                        levelsNotOnServer++;
+                    }
+                }
 
                 XmlElement? effect = environment["additionalEffect"];
                 string[] codes = List(effect, "codes"), levels = List(effect, "levels");
@@ -113,8 +146,11 @@ public class PlayedNpcFieldsDataTests {
                 Check("individual drop boxes", string.Join(",", List(drop, "individualDropBoxId")), string.Join(",", npc.DropInfo.IndividualDropBoxIds));
                 Check("global hit drop boxes", string.Join(",", List(drop, "globalHitDropBoxId")), string.Join(",", npc.DropInfo.GlobalHitDropBoxIds));
                 Check("individual hit drop boxes", string.Join(",", List(drop, "individualHitDropBoxId")), string.Join(",", npc.DropInfo.IndividualHitDropBoxIds));
-                Check("drop distance", $"{Number(drop, "dropDistanceBase", "50")}/{Number(drop, "dropDistanceRandom", "100")}",
-                    $"{Floats(npc.DropInfo.DropDistanceBase)}/{npc.DropInfo.DropDistanceRandom}");
+                // The drop scatter stays the pack's (the server reads it another way than the client).
+                if (pack != null) {
+                    Check("drop distance", $"{Floats(pack.DropInfo.DropDistanceBase)}/{pack.DropInfo.DropDistanceRandom}",
+                        $"{Floats(npc.DropInfo.DropDistanceBase)}/{npc.DropInfo.DropDistanceRandom}");
+                }
 
                 Check("model", Attribute(environment["model"], "kfm"), npc.Model.Name);
                 XmlElement? capsule = environment["capsule"];
@@ -146,6 +182,7 @@ public class PlayedNpcFieldsDataTests {
                 }
             }
             TestContext.Out.WriteLine($"{locale}: played npcs checked {checkedNpcs}, AI path checked {aiChecked} (not: {aiNotChecked}, the row names none or a file the server pack lacks)");
+            TestContext.Out.WriteLine($"{locale}: skill entries taken that the server cannot resolve: {skillsNotOnServer} of a skill it has no level of, {levelsNotOnServer} below its lowest level");
             foreach ((string field, List<string> rows) in wrong) {
                 TestContext.Out.WriteLine($"  {field}: {rows.Count} ({string.Join("; ", rows.Take(5))})");
             }

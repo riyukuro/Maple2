@@ -60,7 +60,8 @@ public class PlayedNpcFieldsTests {
             Assert.That(npc.DropInfo.IndividualDropBoxIds, Is.EqualTo(new[] { 721000112 }));
             Assert.That(npc.DropInfo.GlobalHitDropBoxIds, Is.Empty);
             Assert.That(npc.DropInfo.IndividualHitDropBoxIds, Is.EqualTo(new[] { 330001926 }));
-            Assert.That((npc.DropInfo.DropDistanceBase, npc.DropInfo.DropDistanceRandom), Is.EqualTo((200f, 10)));
+            // The drop scatter stays the pack's: the server reads it another way than the client (PlayedNpcFields).
+            Assert.That((npc.DropInfo.DropDistanceBase, npc.DropInfo.DropDistanceRandom), Is.EqualTo((50f, 100)));
             Assert.That(npc.Model.Name, Is.EqualTo("client_model"));
             Assert.That(npc.Property.Capsule, Is.EqualTo(new NpcMetadataCapsule(85, 280)));
             Assert.That(npc.Dead.ExtendRoomTime, Is.EqualTo(60000));
@@ -70,7 +71,7 @@ public class PlayedNpcFieldsTests {
             Assert.That(npc.Skill.Cooldown, Is.EqualTo(3000));
             Assert.That((counts.Npcs, counts.Level, counts.Kind, counts.PropertyTags, counts.Skills, counts.Buffs, counts.DropBoxes),
                 Is.EqualTo((1, 1, 1, 1, 1, 1, 1)));
-            Assert.That((counts.Model, counts.Capsule, counts.ExtendRoomTime, counts.Actions, counts.DropDistance), Is.EqualTo((1, 1, 1, 1, 1)));
+            Assert.That((counts.Model, counts.Capsule, counts.ExtendRoomTime, counts.Actions), Is.EqualTo((1, 1, 1, 1)));
         });
     }
 
@@ -155,6 +156,60 @@ public class PlayedNpcFieldsTests {
         // No <normal> at all: the pack's movearea too.
         NpcMetadata bare = PlayedNpcFields.Take(Pack(), client, Row(), null, counts);
         Assert.That(bare.Action.MoveArea, Is.EqualTo(Pack().Action.MoveArea));
+    }
+
+    // A played row whose list starts with another skill (the pack's entries shifted) and names no levels or probs:
+    // each skill keeps its own pack entry, not the one at the same index.
+    [Test]
+    public void Take_ShiftedListWithoutLevels_KeepsEachSkillsPackEntry() {
+        var counts = new PlayedNpcFields.Counts();
+        NpcMetadata pack = Pack() with { Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(100, 2, 10), new NpcMetadataSkill.Entry(101, 3, 20)], 3000) };
+        NpcMetadata client = Client() with {
+            Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(102, 1, 0), new NpcMetadataSkill.Entry(100, 1, 0), new NpcMetadataSkill.Entry(101, 1, 0)], 0),
+        };
+        NpcMetadata npc = PlayedNpcFields.Take(pack, client, Row("""<skill ids="102,100,101" />"""), null, counts);
+        Assert.That(npc.Skill.Entries.Select(entry => (entry.Id, entry.Level, entry.Prob)),
+            Is.EqualTo(new[] { (102, (short) 1, 0), (100, (short) 2, 10), (101, (short) 3, 20) }));
+    }
+
+    // A skill listed twice: the row's n-th entry of it keeps the pack's n-th, also when the list is shifted.
+    [Test]
+    public void Take_RepeatedSkill_KeepsThePacksNthEntry() {
+        var counts = new PlayedNpcFields.Counts();
+        NpcMetadata pack = Pack() with { Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(100, 1, 10), new NpcMetadataSkill.Entry(100, 2, 20)], 3000) };
+        NpcMetadata client = Client() with {
+            Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(101, 1, 0), new NpcMetadataSkill.Entry(100, 1, 0), new NpcMetadataSkill.Entry(100, 1, 0)], 0),
+        };
+        NpcMetadata npc = PlayedNpcFields.Take(pack, client, Row("""<skill ids="101,100,100" />"""), null, counts);
+        Assert.That(npc.Skill.Entries.Select(entry => (entry.Id, entry.Level, entry.Prob)),
+            Is.EqualTo(new[] { (101, (short) 1, 0), (100, (short) 1, 10), (100, (short) 2, 20) }));
+    }
+
+    // A played skill level the server skill table lacks would leave the AI's skill slot empty: the pack's level of
+    // the skill stays when the server has it, else the highest server level below the played one; a level the server
+    // has is taken. KR 22000324 names 60012031 at level 3, which the server skill table lacks.
+    [Test]
+    public void Take_SkillLevelTheServerLacks_KeepsAServerLevel() {
+        var counts = new PlayedNpcFields.Counts();
+        var levels = new System.Collections.Generic.Dictionary<int, short[]> { [100] = [1, 2], [101] = [1, 2], [102] = [1, 3], [103] = [5] };
+        NpcMetadata pack = Pack() with { Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(100, 1, 50)], 3000) };
+        NpcMetadata client = Client() with {
+            Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(100, 3, 50), new NpcMetadataSkill.Entry(101, 3, 20),
+                new NpcMetadataSkill.Entry(102, 3, 20), new NpcMetadataSkill.Entry(103, 3, 20)], 0),
+        };
+        XmlElement row = Row("""<skill ids="100,101,102,103" levels="3,3,3,3" probs="50,20,20,20" />""");
+        NpcMetadata npc = PlayedNpcFields.Take(pack, client, row, null, counts, levels);
+        Assert.Multiple(() => {
+            // 100: the pack's 1; 101 (not in the pack): the server's 2; 102: its own 3; 103: no server level at or
+            // below 3, the played 3 stays.
+            Assert.That(npc.Skill.Entries.Select(entry => (entry.Id, entry.Level)),
+                Is.EqualTo(new[] { (100, (short) 1), (101, (short) 2), (102, (short) 3), (103, (short) 3) }));
+            Assert.That((counts.SkillLevelsNotOnServer, counts.SkillLevelsUnresolved), Is.EqualTo((3, 1)));
+            Assert.That(counts.SkillLevelFallbacks, Is.EqualTo(new[] { "23500117 100 lv3->1", "23500117 101 lv3->2", "23500117 103 lv3 (no server level)" }));
+        });
+        // Without the table every played level is taken.
+        NpcMetadata unchecked_ = PlayedNpcFields.Take(pack, client, row, null, new PlayedNpcFields.Counts());
+        Assert.That(unchecked_.Skill.Entries.Select(entry => entry.Level), Is.EqualTo(new short[] { 3, 3, 3, 3 }));
     }
 
     [Test]

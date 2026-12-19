@@ -145,10 +145,11 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             }
         }
         // The played client's row of every NPC it has, whose level, skills, additional effects, drop boxes,
-        // propertyTags, kind, model, capsule, extendRoomTime, normal actions and drop scatter replace the pack's, its
-        // skill levels, probs and movearea where it names them, and its AI file when the server pack has it
-        // (PlayedNpcFields); empty without a played client.
+        // propertyTags, kind, model, capsule, extendRoomTime and normal actions replace the pack's, its skill levels
+        // (those the server skill table has), probs and movearea where it names them, and its AI file when the server
+        // pack has it (PlayedNpcFields); empty without a played client.
         Dictionary<int, XmlElement> playedEnvironments = playedReader != null && known != null ? PlayedEnvironments() : new();
+        Dictionary<int, short[]>? skillLevels = playedEnvironments.Count > 0 ? ServerSkillLevels.Read(xmlReader, language, playedReader) : null;
         Func<string, bool>? aiExists = serverReader != null ? path => serverReader.GetEntry($"AI/{path}") != null : null;
         var playedFields = new PlayedNpcFields.Counts();
         int playedShopTaken = 0;
@@ -164,7 +165,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             NpcMetadata metadata = Build(id, name, data, notInPlayedClient, rawFields.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
             if (playedEnvironments.TryGetValue(id, out XmlElement? playedEnvironment)) {
                 NpcMetadata client = Build(id, name, PlayedNpcData.Read(playedEnvironment), false, null, null);
-                metadata = PlayedNpcFields.Take(metadata, client, playedEnvironment, aiExists, playedFields);
+                metadata = PlayedNpcFields.Take(metadata, client, playedEnvironment, aiExists, playedFields, skillLevels);
             }
             if (shopIds != null && playedShops.TryGetValue(id, out int playedShop)) {
                 int shopId = PlayedNpcShops.Select(metadata.Basic.ShopId, playedShop, shopIds);
@@ -197,8 +198,12 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             Console.WriteLine($"npcs: {playedFields.Npcs} both have take the played client's fields; changed: level {playedFields.Level}, "
                 + $"skills {playedFields.Skills}, additional effects {playedFields.Buffs}, drop boxes {playedFields.DropBoxes}, "
                 + $"property tags {playedFields.PropertyTags}, kind {playedFields.Kind}, model {playedFields.Model}, capsule {playedFields.Capsule}, "
-                + $"extend room time {playedFields.ExtendRoomTime}, normal actions {playedFields.Actions}, drop distance {playedFields.DropDistance}; "
+                + $"extend room time {playedFields.ExtendRoomTime}, normal actions {playedFields.Actions}; "
                 + $"the pack's skill levels kept for {playedFields.LevelsKept}, skill probs for {playedFields.ProbsKept} and movearea for {playedFields.MoveAreaKept} (the played row does not name them)");
+            Console.WriteLine($"npcs: skill levels the server skill table lacks: {playedFields.SkillLevelsNotOnServer} "
+                + $"({playedFields.SkillLevelsNotOnServer - playedFields.SkillLevelsUnresolved} take the pack's or the highest server level below, "
+                + $"{playedFields.SkillLevelsUnresolved} have none and keep the played level)"
+                + (playedFields.SkillLevelFallbacks.Count > 0 ? ": " + string.Join(", ", playedFields.SkillLevelFallbacks.Take(30)) : ""));
             Console.WriteLine($"npcs: AI path of those: {playedFields.AiTaken} taken from the played client's row (the server pack has the file), "
                 + $"with its summon npc list ({playedFields.SummonIds} lists differ), {playedFields.AiMissing} kept from the pack ({(aiExists == null ? "no server pack read" : "the server pack has no such file")}"
                 + (playedFields.AiMissingPaths.Count > 0 ? ": " + string.Join(", ", playedFields.AiMissingPaths.Distinct().Order().Take(10)) : "")
