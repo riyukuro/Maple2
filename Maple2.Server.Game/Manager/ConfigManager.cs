@@ -277,7 +277,7 @@ public class ConfigManager {
 
     // A kept cooldown takes its skill's cooldown group from the metadata where groupOf finds the skill (a re-ingest
     // can move a skill to another group), else the group it was kept with.
-    public static SkillCooldown FromCache(SkillCooldownInfo cooldown, long currentTick, Func<int, short, int?>? groupOf = null) {
+    public static SkillCooldown FromCache(SkillCooldownInfo cooldown, long currentTick, Func<int, short, int?>? groupOf) {
         return new SkillCooldown(cooldown.SkillId, (short) cooldown.SkillLevel) {
             EndTick = currentTick + cooldown.MsRemaining,
             GroupId = groupOf?.Invoke(cooldown.SkillId, (short) cooldown.SkillLevel) ?? cooldown.GroupId,

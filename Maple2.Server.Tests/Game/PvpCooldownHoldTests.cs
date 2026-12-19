@@ -127,7 +127,7 @@ public class PvpCooldownHoldTests {
     private static Dictionary<int, SkillCooldown> LoginToTown(PlayerConfigLookUp lookUp, long epochSeconds, long tick) {
         (List<SkillCooldownInfo> held, bool stay) = lookUp.RetrievePvpHold(CharacterId, epochSeconds);
         var hold = new PvpCooldownHold<SkillCooldown>(ConfigManager.SettledEnd);
-        hold.Load(held.Select(info => ConfigManager.FromCache(info, tick)), cooldown => cooldown.SkillId, stay);
+        hold.Load(held.Select(info => ConfigManager.FromCache(info, tick, null)), cooldown => cooldown.SkillId, stay);
         var cooldowns = new Dictionary<int, SkillCooldown>();
         EnterMap(hold, cooldowns, MapType.None, tick);
         return cooldowns;

@@ -27,7 +27,7 @@ public class CooldownCacheGroupTests {
     public void FromCache_KeepsTheKeptGroupWithoutMetadata() {
         Assert.Multiple(() => {
             Assert.That(ConfigManager.FromCache(Kept(7), 1000, (_, _) => null).GroupId, Is.EqualTo(7));
-            Assert.That(ConfigManager.FromCache(Kept(7), 1000).GroupId, Is.EqualTo(7));
+            Assert.That(ConfigManager.FromCache(Kept(7), 1000, null).GroupId, Is.EqualTo(7));
         });
     }
 }
