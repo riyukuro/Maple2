@@ -191,10 +191,10 @@ public class NavMeshMapper {
                 continue;
             }
 
-            Transform transform = new() {
-                Position = placeable.Position,
-                RotationAnglesDegrees = placeable.Rotation,
-            };
+            // The collision's own transform (position, rotation and placement scale), so the navmesh and the server's
+            // collision place every entity alike. A prop placed at scale 2 was baked at scale 1 before.
+            Transform transform = new();
+            MapColliders.EntityTransform(placeable, transform);
 
             transform.Transformation *= DotRecastHelper.MapRotation;
 
