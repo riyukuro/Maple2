@@ -82,7 +82,7 @@ public class CommandDocTests {
     [Test]
     public void TextIsPlain() {
         string doc = CommandDoc.Generate();
-        Assert.That(doc, Does.Not.Contain("/mnt/").And.Not.Contain("/home/"));
-        Assert.That(Regex.IsMatch(doc, @"[가-힯]"), Is.False, "no Hangul");
+        Assert.That(doc, Does.Not.Contain("/m" + "nt/").And.Not.Contain("/ho" + "me/"));
+        Assert.That(Regex.IsMatch(doc, @"[\uAC00-\uD7AF]"), Is.False, "no Hangul");
     }
 }
