@@ -1,6 +1,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Microsoft.Extensions.Logging;
 
 namespace Maple2.Database.Storage;
 
@@ -16,13 +17,22 @@ public partial class GameStorage {
     }
 
     // An item stored while its options came from the server pack's option tables gets the client's (ClientItemStats.Repair).
-    // Storage built without table metadata (the database tests) leaves the item as stored.
+    // Storage built without table metadata (the database tests) leaves the item as stored. A metadata database without
+    // the client option table (ingested before it was added) gives an empty table: items then keep the options they
+    // were stored with, which is said once in the log.
     private Item RepairClientOptions(Item item) {
         if (tableMetadata?.ClientItemOptionTable is { } table) {
+            if (table.Constants.Count == 0 && item.Metadata.ClientOption != null
+                && Interlocked.Exchange(ref clientOptionTableMissingLogged, 1) == 0) {
+                logger.LogWarning("The client item option table is empty while items name client option rows; "
+                    + "items keep their stored options. Re-ingest the metadata to load the table.");
+            }
             ClientItemStats.Repair(table, item);
         }
         return item;
     }
+
+    private static int clientOptionTableMissingLogged;
 
     // An item enchanted while a basic rate was stored as 0 holds 0 for every enchant option. The options
     // are a function of the item and its enchant level, so they are rebuilt from the table: each level

@@ -13,7 +13,13 @@ namespace Maple2.Database.Storage;
 public static class ClientItemStats {
     // Whether the item's options come from the client's tables.
     public static bool Applies(ClientItemOptionTable table, Item item) {
-        return item.Metadata.ClientOption != null && table.Constants.Count != 0;
+        return Applies(table, item.Metadata);
+    }
+
+    // The same for an item's metadata (a socketed gem keeps only its item id). Such an item's special options carry the
+    // client's special ability ids, as the client reads them; ClientStatNames.TryClientSpecial gives their server stat.
+    public static bool Applies(ClientItemOptionTable table, ItemMetadata metadata) {
+        return metadata.ClientOption != null && table.Constants.Count != 0;
     }
 
     // The item's options as the client makes them: the constant options are the client's
@@ -73,9 +79,14 @@ public static class ClientItemStats {
                 changed = true;
             }
         } else if (!CouldRoll(table, item, row, random)) {
+            // The seeded roll is final: one that CouldRoll would not keep (a code whose values all roll 0) is the same
+            // roll at every load, so it changes the item once.
             var seeded = new Random(unchecked((int) item.Uid ^ (int) (item.Uid >> 32) ^ row.Code));
-            item.Stats[ItemStats.Type.Random] = Roll(table, item, row, false, () => (uint) seeded.NextInt64(0, 1L << 32));
-            changed = true;
+            ItemStats.Option rolled = Roll(table, item, row, false, () => (uint) seeded.NextInt64(0, 1L << 32));
+            if (!Same(random, rolled)) {
+                item.Stats[ItemStats.Type.Random] = rolled;
+                changed = true;
+            }
         }
         return changed;
     }

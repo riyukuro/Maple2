@@ -83,12 +83,14 @@ public static class PetEvolveRules {
     }
 
     // The evolved pet keeps its random option group and gets the constant and static groups of its new rarity
-    // (the window's preview copies group 2 into a fresh item, FUN_140ac9e20 / CopyGroup2From).
+    // (the window's preview copies group 2 into a fresh item, FUN_140ac9e20 / CopyGroup2From). A pet without random
+    // options (rarity 1 has no random code) takes the group rolled for its new rarity: the client's tooltip counts the
+    // new code's picks, and the load repair (ClientItemStats.Repair) would roll them at the next load otherwise.
     public static ItemStats? EvolvedStats(ItemStats? rolled, ItemStats? old) {
         if (rolled == null) {
             return old;
         }
-        if (old != null) {
+        if (old != null && (old[ItemStats.Type.Random].Count != 0 || rolled[ItemStats.Type.Random].Count == 0)) {
             rolled[ItemStats.Type.Random] = old[ItemStats.Type.Random];
         }
         return rolled;

@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Extensions;
+using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -339,9 +340,10 @@ public class StatsManager {
 
         // The outfit tab's items add their own stats as the equip tab's do (equipment.cpp:3009-3020 runs for
         // every layer but the second outfit layer).
+        ClientItemOptionTable clientTable = player.Session.TableMetadata.ClientItemOptionTable;
         foreach (Item item in player.Session.Item.Equips.Outfit.Values) {
             if (item.Stats != null && gives(item, 1)) {
-                AddItemStats(item.Stats);
+                AddItemStats(item.Stats, ClientItemStats.Applies(clientTable, item));
             }
         }
 
@@ -351,7 +353,7 @@ public class StatsManager {
                 continue;
             }
             if (item.Stats != null) {
-                AddItemStats(item.Stats);
+                AddItemStats(item.Stats, ClientItemStats.Applies(clientTable, item));
             }
 
             if (pvp) {
@@ -380,7 +382,8 @@ public class StatsManager {
                 for (int index = 0; index < item.Socket.UnlockSlots; index++) {
                     ItemGemstone? gem = item.Socket.Sockets[index];
                     if (gem != null && gem.Stats != null) {
-                        AddItemStats(gem.Stats);
+                        AddItemStats(gem.Stats, player.Session.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? gemMetadata)
+                            && ClientItemStats.Applies(clientTable, gemMetadata));
                     }
                 }
             }
@@ -773,7 +776,8 @@ public class StatsManager {
             return;
         }
 
-        AddItemStats(pet.Stats);
+        bool clientIds = ClientItemStats.Applies(player.Session.TableMetadata.ClientItemOptionTable, pet);
+        AddItemStats(pet.Stats, clientIds);
         if (!player.Session.ItemMetadata.TryGetPet(pet.Metadata.Property.PetId, out PetMetadata? metadata)) {
             return;
         }
@@ -783,18 +787,37 @@ public class StatsManager {
             Values[attribute].AddTotal(new BasicOption(PetRules.LevelBonus(option.Value, metadata.OptionFactor, pet.Pet.Level)));
         }
         foreach ((SpecialAttribute attribute, SpecialOption option) in constant.Special) {
-            Values[attribute].AddTotal(new SpecialOption(PetRules.LevelBonus(option.Value, metadata.OptionFactor, pet.Pet.Level)));
+            AddSpecial(attribute, PetRules.LevelBonus(option.Value, metadata.OptionFactor, pet.Pet.Level), clientIds);
         }
     }
 
-    private void AddItemStats(ItemStats stats) {
+    // clientIds: the item's options come from the client's option tables (ClientItemStats.Applies), so its special
+    // options carry the client's special ability ids, which the wire keeps.
+    private void AddItemStats(ItemStats stats, bool clientIds) {
         for (int type = 0; type < ItemStats.TYPE_COUNT; type++) {
             foreach ((BasicAttribute attribute, BasicOption option) in stats[(ItemStats.Type) type].Basic) {
                 Values[attribute].AddTotal(option);
             }
             foreach ((SpecialAttribute attribute, SpecialOption option) in stats[(ItemStats.Type) type].Special) {
-                Values[attribute].AddTotal(option);
+                AddSpecial(attribute, option.Value, clientIds);
             }
         }
+    }
+
+    // A client special ability id that the server's SpecialAttribute numbers differently (ClientStatNames.SpecialIds,
+    // the weapon attack gemstones' wapRate 6 among them) adds to its basic stats: a rate in thousandths as a rate, a
+    // value as a flat value; one without a basic stat adds nothing. Any other id is the SpecialAttribute of its number.
+    private void AddSpecial(SpecialAttribute attribute, long value, bool clientIds) {
+        if (clientIds && ClientStatNames.TryClientSpecial((int) attribute, out IReadOnlyList<BasicAttribute> basics, out bool rate)) {
+            foreach (BasicAttribute basic in basics) {
+                if (rate) {
+                    Values[basic].AddRate(value / 1000f);
+                } else {
+                    Values[basic].AddTotal(value);
+                }
+            }
+            return;
+        }
+        Values[attribute].AddTotal(value);
     }
 }

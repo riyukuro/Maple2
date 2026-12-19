@@ -88,62 +88,9 @@ public sealed class ClientSpecialAbility {
         "offensive_magicaldamage", "reduce_gameitem_socket_unlock_fee"
     ];
 
-    // The basic stats by the client's type name. Flat ones are valueType 1, rates (and abp, pen) valueType 2.
-    private static readonly Dictionary<string, BasicAttribute[]> Basic = new(StringComparer.OrdinalIgnoreCase) {
-        ["str"] = [BasicAttribute.Strength],
-        ["dex"] = [BasicAttribute.Dexterity],
-        ["int"] = [BasicAttribute.Intelligence],
-        ["luk"] = [BasicAttribute.Luck],
-        ["hp"] = [BasicAttribute.Health],
-        ["hp_rgp"] = [BasicAttribute.HpRegen],
-        ["sp"] = [BasicAttribute.Spirit],
-        ["sp_rgp"] = [BasicAttribute.SpRegen],
-        ["ep"] = [BasicAttribute.Stamina],
-        ["ep_inv"] = [BasicAttribute.StaminaRegenInterval],
-        ["asp"] = [BasicAttribute.AttackSpeed],
-        ["msp"] = [BasicAttribute.MovementSpeed],
-        ["atp"] = [BasicAttribute.Accuracy],
-        ["evp"] = [BasicAttribute.Evasion],
-        ["cap"] = [BasicAttribute.CriticalRate],
-        ["cad"] = [BasicAttribute.CriticalDamage],
-        ["car"] = [BasicAttribute.CriticalEvasion],
-        ["ndd"] = [BasicAttribute.Defense],
-        ["abp"] = [BasicAttribute.PerfectGuard],
-        ["pap"] = [BasicAttribute.PhysicalAtk],
-        ["map"] = [BasicAttribute.MagicalAtk],
-        ["par"] = [BasicAttribute.PhysicalRes],
-        ["mar"] = [BasicAttribute.MagicalRes],
-        ["pen"] = [BasicAttribute.Piercing],
-        ["rmsp"] = [BasicAttribute.MountSpeed],
-        ["bap"] = [BasicAttribute.BonusAtk],
-        ["strRate"] = [BasicAttribute.Strength],
-        ["dexRate"] = [BasicAttribute.Dexterity],
-        ["intRate"] = [BasicAttribute.Intelligence],
-        ["lukRate"] = [BasicAttribute.Luck],
-        ["hpRate"] = [BasicAttribute.Health],
-        ["hpInvRate"] = [BasicAttribute.HpRegenInterval],
-        ["spRate"] = [BasicAttribute.Spirit],
-        ["spInvRate"] = [BasicAttribute.SpRegenInterval],
-        ["epRate"] = [BasicAttribute.Stamina],
-        ["epInvRate"] = [BasicAttribute.StaminaRegenInterval],
-        ["aspRate"] = [BasicAttribute.AttackSpeed],
-        ["mspRate"] = [BasicAttribute.MovementSpeed],
-        ["rmspRate"] = [BasicAttribute.MountSpeed],
-        ["atpRate"] = [BasicAttribute.Accuracy],
-        ["evpRate"] = [BasicAttribute.Evasion],
-        ["capRate"] = [BasicAttribute.CriticalRate],
-        ["carRate"] = [BasicAttribute.CriticalEvasion],
-        ["nddRate"] = [BasicAttribute.Defense],
-        ["jmpRate"] = [BasicAttribute.JumpHeight],
-        ["papRate"] = [BasicAttribute.PhysicalAtk],
-        ["mapRate"] = [BasicAttribute.MagicalAtk],
-        ["parRate"] = [BasicAttribute.PhysicalRes],
-        ["marRate"] = [BasicAttribute.MagicalRes],
-        ["wapRate"] = [BasicAttribute.MinWeaponAtk, BasicAttribute.MaxWeaponAtk],
-        ["improve_stat_wap_u"] = [BasicAttribute.MaxWeaponAtk],
-        // Chosen here (see above).
-        ["finalAttackPower"] = [BasicAttribute.PhysicalAtk, BasicAttribute.MagicalAtk],
-    };
+    // The basic stats by the client's type name: the table StatsManager also reads for items that keep the client's
+    // special ability ids.
+    private static IReadOnlyDictionary<string, BasicAttribute[]> Basic => ClientStatNames.Basic;
 
     // The conversion types: the attribute converted from and the one it adds to.
     private static readonly Dictionary<string, (BasicAttribute Base, BasicAttribute Result)> Conversion = new(StringComparer.OrdinalIgnoreCase) {
@@ -211,6 +158,9 @@ public sealed class ClientSpecialAbility {
 
     // The basic stats a client type adds to (none for a special one).
     public static IReadOnlyList<BasicAttribute> BasicAttributes(string type) => Basic.TryGetValue(type, out BasicAttribute[]? attributes) ? attributes : [];
+
+    // The server's special attribute of a client type, where it has one.
+    public static SpecialAttribute? SpecialAttributeOf(string type) => Special.TryGetValue(type, out SpecialAttribute attribute) ? attribute : null;
 
     // Whether the client type is a rate (value type 2) or a value (1); null where the table has neither.
     public bool? Rate(string type) => valueTypes.TryGetValue(type, out int valueType) && valueType is 1 or 2 ? valueType == 2 : null;

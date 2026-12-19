@@ -99,6 +99,55 @@ public class ItemClientOptionDataTests {
         });
     }
 
+    // The client's special ability ids the option tables use mean on the server what they mean in the client: each id
+    // ClientStatNames.SpecialIds lists has the client's name and value type at that row of specialabilitystringtable,
+    // and every other id the tables use is the SpecialAttribute the ingest maps the client's name to.
+    [Test]
+    public void Kr_SpecialIdsMeanTheClientsStat() {
+        using PlayedClientData data = PlayedClientData.Open();
+        if (data.Locale != "KR") {
+            Assert.Ignore("a KR cite");
+        }
+        string[] names = Ms2.Formats.Tables.OptionNameTable.Read(ClientTableFiles.Root(data.Played, data.Xml, "specialabilitystringtable.xml")!,
+            Ms2.Formats.Tables.OptionNameTable.SpecialCount);
+        var types = new ClientSpecialAbility(data.Played, data.Xml);
+        Assert.Multiple(() => {
+            foreach ((int id, (string name, bool rate)) in ClientStatNames.SpecialIds) {
+                Assert.That(names[id], Is.EqualTo(name).IgnoreCase, $"special id {id}");
+                Assert.That(types.Rate(name), Is.EqualTo(rate), $"value type of {name}");
+            }
+        });
+
+        ClientItemOptionTable table = ClientItemOptions.Table(data.Played, data.Xml);
+        var used = new SortedDictionary<int, string>();
+        foreach (ClientItemOptionTable.ConstantRank[] ranks in table.Constants.Values) {
+            foreach (ClientItemOptionTable.ConstantRank rank in ranks) {
+                foreach (ClientItemOptionTable.ConstantValue value in rank.Values) {
+                    if (value.Stat == -1) {
+                        used[value.Special] = value.Name;
+                    }
+                }
+            }
+        }
+        foreach (ClientItemOptionTable.RandomOption random in table.Randoms.Values) {
+            foreach (ClientItemOptionTable.RandomValue value in random.Values) {
+                if (value.Stat == -1) {
+                    used[value.Special] = value.Name;
+                }
+            }
+        }
+        Assert.That(used.ContainsKey(6), Is.True, "wapRate on the weapon attack gemstones");
+        Assert.Multiple(() => {
+            foreach ((int id, string name) in used) {
+                if (ClientStatNames.SpecialIds.TryGetValue(id, out (string Name, bool Rate) entry)) {
+                    Assert.That(name, Is.EqualTo(entry.Name).IgnoreCase, $"special id {id}");
+                } else {
+                    Assert.That(ClientSpecialAbility.SpecialAttributeOf(name), Is.EqualTo((SpecialAttribute) id), $"special id {id} ({name})");
+                }
+            }
+        });
+    }
+
     [Test]
     public void Na_HasNoClientOptionTables() {
         string? folder = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
