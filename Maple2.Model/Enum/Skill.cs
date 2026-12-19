@@ -206,6 +206,10 @@ public enum CompulsionType {
     Hit = 1,
     Critical = 2,
     Interrupt = 3, // unconfirmed
+    // Carried by client skill attacks (always with 1, sometimes with 2 or 3), which load the list into a five-bit set
+    // (SkillAttackData::Load, commonfiles/skillattackdata.cpp:588-594); no reader of 4 was found in the client, so its
+    // meaning is not known. The server does not read it.
+    Unknown4 = 4,
 }
 
 public enum TargetType {
