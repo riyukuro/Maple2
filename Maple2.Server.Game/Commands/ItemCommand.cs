@@ -28,7 +28,7 @@ public class ItemCommand : GameCommand {
 
         var id = new Argument<int>("id", "Id of item to spawn.");
         var amount = new Option<int>(["--amount", "-a"], () => 1, "Amount of the item.");
-        var rarity = new Option<int>(["--rarity", "-r"], () => 0, "Rarity of the item (default: the item's own).");
+        var rarity = new Option<int>(["--rarity", "-r"], () => 0, "Rarity of the item, 1 and up (0 keeps the item's own rarity).");
         var drop = new Option<bool>(["--drop"], "Drop item instead of adding to inventory");
         var rollMax = new Option<bool>(["--roll-max"], () => false, "Max roll stats.");
         var enchant = new Option<int>(["--enchant"], () => 0, "Enchant level 0..15 (gear only).");

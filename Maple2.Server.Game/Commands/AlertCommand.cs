@@ -11,7 +11,7 @@ public class AlertCommand : GameCommand {
     public AlertCommand(GameSession session) : base(AdminPermissions.Alert, "alert", "Send alert to the entire server.") {
         this.session = session;
 
-        var message = new Argument<string[]>("message", () => [], "Message to display");
+        var message = new Argument<string[]>("message", () => [], "Message to display (cannot be empty)");
         var flag = new Option<int>(["--flag", "-f"], () => 1, $"Flags set for alert type. Possible flags are:\n"
                                                               + $"1 - Message\n" +
                                                               "4 - Alert\n" +
