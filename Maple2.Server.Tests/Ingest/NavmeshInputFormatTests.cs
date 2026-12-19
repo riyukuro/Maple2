@@ -16,7 +16,7 @@ public class NavmeshInputFormatTests {
     public void BuildSourceChangeIsSeen() {
         string[] files = ["Maple2.File.Ingest/Mapper/NavMeshMapper.cs", "Maple2.File.Ingest/Utils/DotRecast.cs",
             "Maple2.File.Ingest/Utils/NavmeshInput.cs", "Maple2.Tools/DotRecast/DotRecastHelper.cs",
-            "Maple2.Tools/VectorMath/Transform.cs"];
+            "Maple2.Tools/DotRecast/NavMeshWallTops.cs", "Maple2.Tools/VectorMath/Transform.cs"];
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (string file in files) {
             // without the BuildSources line itself (it holds this digest)
