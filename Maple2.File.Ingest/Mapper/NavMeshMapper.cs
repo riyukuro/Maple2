@@ -165,6 +165,9 @@ public class NavMeshMapper {
         mapLlids.Clear();
         fileLines.Clear(); // debug lines of one map only (they grew over every map of a full rebuild)
 
+        // bounds of every trigger mesh's baked geometry (NavMeshWallTops disables the tops of the wall-type ones)
+        List<(RcVec3f Min, RcVec3f Max)> triggerMeshBoxes = [];
+
         Stopwatch stopwatch = Stopwatch.StartNew();
         Console.WriteLine($"Parsing {xblock}...");
 
@@ -196,6 +199,7 @@ public class NavMeshMapper {
             transform.Transformation *= DotRecastHelper.MapRotation;
 
             bool isFluid = false;
+            int firstVert = verts.Count;
 
             if (entity is IPhysXWhitebox whitebox) {
                 GenerateCube(whitebox, transform, verts, tris, areas);
@@ -221,6 +225,10 @@ public class NavMeshMapper {
                         AddPhysxShape(verts, tris, areas, physXMesh, matrix, isFluid);
                     }
                 }
+            }
+
+            if (entity is IMS2TriggerMesh && verts.Count > firstVert) {
+                triggerMeshBoxes.Add(Bounds(verts, firstVert));
             }
         }
 
@@ -283,6 +291,11 @@ public class NavMeshMapper {
                 return;
             }
 
+            int wallTops = NavMeshWallTops.Disable(meshData, triggerMeshBoxes);
+            if (wallTops > 0) {
+                Console.WriteLine($"{xblock}: {wallTops} navmesh polys on top of wall-type trigger meshes disabled");
+            }
+
             step = "navmesh";
             DtNavMesh? navMesh = BuildNavMesh(meshData, DotRecastHelper.VERTS_PER_POLY);
             if (navMesh == null) {
@@ -315,6 +328,17 @@ public class NavMeshMapper {
             return;
         }
     }
+
+    private static (RcVec3f Min, RcVec3f Max) Bounds(List<float> verts, int first) {
+        var min = new RcVec3f(float.MaxValue, float.MaxValue, float.MaxValue);
+        var max = new RcVec3f(float.MinValue, float.MinValue, float.MinValue);
+        for (int i = first; i + 2 < verts.Count; i += 3) {
+            min = RcVec3f.Min(min, new RcVec3f(verts[i], verts[i + 1], verts[i + 2]));
+            max = RcVec3f.Max(max, new RcVec3f(verts[i], verts[i + 1], verts[i + 2]));
+        }
+        return (min, max);
+    }
+
     private NifDocument? GetMeshNifDocument(IMesh mesh) {
         if (string.IsNullOrEmpty(mesh.NifAsset)) {
             return null;
