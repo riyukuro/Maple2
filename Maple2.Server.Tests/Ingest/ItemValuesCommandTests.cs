@@ -38,6 +38,33 @@ public class ItemValuesCommandTests {
         }
     }
 
+    // A snapshot whose body changed after it was written is refused before any database is read.
+    [Test]
+    public void ChangedSnapshotBody_IsRefused() {
+        string dir = Path.Combine(Path.GetTempPath(), $"itemvalues-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try {
+            string body = "11300795\t{\"SlotMax\":1}\t{\"TransferType\":3}\n";
+            string md5 = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
+            string header = $"# item-values snapshot 2\t2026-01-01T00:00:00.0000000Z\t1\t{md5}\t{new string('0', 32)}\n";
+            const string nowhere = "Server=127.0.0.1;Port=1;User ID=nobody;Password=x;Database=nothing;Connection Timeout=2";
+            // The file as written passes its checks: the plan gets as far as the data db (none there).
+            string good = Path.Combine(dir, "good.tsv");
+            System.IO.File.WriteAllText(good, header + body);
+            Assert.Throws<MySqlException>(() =>
+                ItemValuesCommand.Plan(nowhere, nowhere, good, Path.Combine(dir, "good.jsonl"), false, false, new StringWriter()));
+
+            string changed = Path.Combine(dir, "changed.tsv");
+            System.IO.File.WriteAllText(changed, header + body.Replace("\"SlotMax\":1", "\"SlotMax\":2"));
+            var ex = Assert.Throws<InvalidDataException>(() =>
+                ItemValuesCommand.Plan(nowhere, nowhere, changed, Path.Combine(dir, "plan.jsonl"), false, false, new StringWriter()));
+            Assert.That(ex!.Message, Does.Contain("body md5"));
+            Assert.That(System.IO.File.Exists(Path.Combine(dir, "plan.jsonl")), Is.False);
+        } finally {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Test]
     public void UnknownOrIncompleteOptions_PrintUsage() {
         foreach (string[] args in new[] {
@@ -49,6 +76,7 @@ public class ItemValuesCommandTests {
                      ["plan", "--snapshot", "a.tsv", "--log", "b.jsonl", "extra"],
                      ["restore", "--log", "--write"],
                      ["restore", "b.jsonl"],
+                     ["restore", "--log", "b.jsonl", "--other-game-db", "x"],
                      ["unknown"],
                  }) {
             var output = new StringWriter();

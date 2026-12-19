@@ -187,6 +187,10 @@ public class ItemValuesDatabaseTests {
                 Add("stack", knight, Copy(old[Stack], 1, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, amount: 50));
                 Add("plain", knight, Copy(old[Plain], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0));
                 Shop(2, knight, Copy(old[Pants], 4, TransferFlag.LimitTrade, 1));
+                // A shop copy bound to its owner (the Item JSON's own Binding member) is left, as an item row is.
+                Shop(3, berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, itemBinding: binding));
+                // Read at its rarity (3: made tradable), not its amount (5: made bound, so it would look changed).
+                Shop(4, berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, amount: 5));
             }
             var names = uids.ToDictionary(entry => entry.Value, entry => entry.Key);
             string Name(JsonElement line) => HasShop(line)
@@ -204,7 +208,7 @@ public class ItemValuesDatabaseTests {
             Assert.That(Checksums(game), Is.EqualTo(before));
             Assert.Throws<IOException>(() => ItemValuesCommand.Plan(data, game, snapshot, dryLog, true, false, output), "a log is never overwritten");
             List<JsonElement> dry = Lines(dryLog);
-            string[] changed = ["change armor-bag", "change armor-knight", "change outfit", "change pants", "shop-change shop 1/1"];
+            string[] changed = ["change armor-bag", "change armor-knight", "change outfit", "change pants", "shop-change shop 1/1", "shop-change shop 1/4"];
             Assert.That(Changed(dry), Is.EqualTo(changed));
             (string, string)[] left = Entries(dry, "leave");
             Assert.That(left, Is.EquivalentTo(new[] {
@@ -213,6 +217,7 @@ public class ItemValuesDatabaseTests {
                 (ItemValuesPlan.Changed, "pants-traded"),
                 (ItemValuesPlan.Bound, "pants-bound"),
                 (ItemValuesPlan.Changed, "shop 1/2"),
+                (ItemValuesPlan.Bound, "shop 1/3"),
             }));
             Assert.That(Entries(dry, "logged"), Is.EquivalentTo(new[] {
                 (ItemValuesPlan.JobLimit, "armor-worn-bound"),
@@ -220,7 +225,7 @@ public class ItemValuesDatabaseTests {
             }));
             JsonElement summary = dry.Single(line => Kind(line) == "summary");
             Assert.That((summary.GetProperty("changes").GetInt32(), summary.GetProperty("shopChanges").GetInt32(), summary.GetProperty("transfer").GetInt32(),
-                summary.GetProperty("sockets").GetInt32(), summary.GetProperty("socketTransfer").GetInt32()), Is.EqualTo((5, 1, 4, 1, 1)));
+                summary.GetProperty("sockets").GetInt32(), summary.GetProperty("socketTransfer").GetInt32()), Is.EqualTo((6, 2, 5, 1, 1)));
             JsonElement header = dry.First();
             Assert.That((header.GetProperty("dataDb").GetString(), header.GetProperty("gameDb").GetString(), header.GetProperty("snapshotMd5").GetString()),
                 Is.EqualTo((DataDatabase, GameDatabase, Header(snapshot)[3])));
@@ -231,7 +236,7 @@ public class ItemValuesDatabaseTests {
             List<JsonElement> written = Lines(writeLog);
             Assert.That(Changed(written), Is.EqualTo(changed));
             JsonElement result = written.Single(line => Kind(line) == "result");
-            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 5)));
+            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 6)));
             var after = Checksums(game);
             Assert.That(after.Digest, Is.Not.EqualTo(before.Digest));
             Assert.That(after.ShopDigest, Is.Not.EqualTo(before.ShopDigest));
@@ -249,6 +254,8 @@ public class ItemValuesDatabaseTests {
             Assert.That(Column("JSON_LENGTH(Socket, '$.Sockets')", uids["outfit"]), Is.EqualTo("2"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.NoSocketTransfer')", uids["outfit"]), Is.EqualTo("true"));
             Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 1), Is.EqualTo("[24, 1]"));
+            Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 4), Is.EqualTo("[24, 1]"));
+            Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag')", 3), Is.EqualTo("14"), "the bound shop copy");
             // A second plan finds nothing more to change.
             string againLog = Path.Combine(dir, "again.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, againLog, true, false, output), Is.Zero, output.ToString());
@@ -267,6 +274,40 @@ public class ItemValuesDatabaseTests {
             System.IO.File.WriteAllLines(rolledBack, writeLines.Select(line => line.Replace("\"committed\":true", "\"committed\":false")));
             Assert.That(ItemValuesCommand.Restore(game, rolledBack, true, output), Is.EqualTo(1), output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(after));
+
+            // A log is put back only on the game db it was written on: same name and same mysql server. Item and owner
+            // ids repeat across servers, so a row matches on its id, its owner and the values the write left.
+            string serverUuid = written.First().GetProperty("serverUuid").GetString()!;
+            Assert.That(serverUuid, Is.Not.Empty);
+            string Variant(string name, Func<string, string> edit) {
+                string path = Path.Combine(dir, name);
+                System.IO.File.WriteAllLines(path, writeLines.Select(edit));
+                return path;
+            }
+            string otherName = Variant("other-name.jsonl", line => line.Replace($"\"gameDb\":\"{GameDatabase}\"", "\"gameDb\":\"other_game\""));
+            string otherServer = Variant("other-server.jsonl", line => line.Replace(serverUuid, "00000000-0000-0000-0000-000000000000"));
+            string noServer = Variant("no-server.jsonl", line => line.Replace($",\"serverUuid\":\"{serverUuid}\"", ""));
+            foreach (string path in new[] { otherName, otherServer, noServer }) {
+                var refused = new StringWriter();
+                Assert.That(ItemValuesCommand.Restore(game, path, true, refused), Is.EqualTo(1), refused.ToString());
+                Assert.That(refused.ToString(), Does.Contain("refused (--other-game-db"));
+            }
+            Assert.That(Checksums(game), Is.EqualTo(after));
+            // The armor-bag change under another owner id: --other-game-db takes the log, the row is not that owner's.
+            string armorBag = writeLines.Single(line => line.Contains("\"kind\":\"change\"") && line.Contains($"\"uid\":{uids["armor-bag"]},"));
+            string otherOwner = Path.Combine(dir, "other-owner.jsonl");
+            System.IO.File.WriteAllLines(otherOwner, [
+                writeLines.First().Replace($"\"gameDb\":\"{GameDatabase}\"", "\"gameDb\":\"other_game\""),
+                armorBag.Replace($"\"owner\":{berserker},", "\"owner\":999999,"),
+                writeLines.Last(),
+            ]);
+            Assert.That(armorBag, Does.Contain($"\"owner\":{berserker},"));
+            foreach (bool write in new[] { false, true }) {
+                var moved = new StringWriter();
+                Assert.That(ItemValuesCommand.Restore(game, otherOwner, write, moved, otherGameDb: true), Is.Zero, moved.ToString());
+                Assert.That(moved.ToString(), Does.Contain($"1 logged changes (0 shop entries), 0 {(write ? "restored" : "to restore")}, 1 changed since or gone"));
+            }
+            Assert.That(Checksums(game), Is.EqualTo(after));
             Assert.That(ItemValuesCommand.Restore(game, writeLog, false, output), Is.Zero, output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(after));
             Assert.That(ItemValuesCommand.Restore(game, writeLog, true, output), Is.Zero, output.ToString());
@@ -277,10 +318,15 @@ public class ItemValuesDatabaseTests {
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, secondLog, true, true, output), Is.Zero, output.ToString());
             Scalar($"UPDATE item SET Transfer = JSON_SET(Transfer, '$.RemainTrades', 0) WHERE Id = {uids["pants"]}");
             Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.Transfer.RemainTrades', 0) WHERE ShopId = 1 AND ShopItemId = 1");
-            Assert.That(ItemValuesCommand.Restore(game, secondLog, true, output), Is.Zero, output.ToString());
+            // Its socket changed, its transfer still the written one.
+            Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.Socket', CAST('{{\"MaxSlots\":1}}' AS JSON)) WHERE ShopId = 1 AND ShopItemId = 4");
+            var partial = new StringWriter();
+            Assert.That(ItemValuesCommand.Restore(game, secondLog, true, partial), Is.Zero, partial.ToString());
+            Assert.That(partial.ToString(), Does.Contain("6 logged changes (2 shop entries), 3 restored, 3 changed since or gone"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 0]"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[14]"));
             Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 1), Is.EqualTo("[24, 0]"));
+            Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades', '$.Socket.MaxSlots')", 4), Is.EqualTo("[24, 1, 1]"));
 
             // The fallback through the command line entry, as the ingest runs it: .env (loaded over the environment)
             // names the re-ingested data database and a game database that is not there; the options win.

@@ -48,7 +48,7 @@ public static class ItemValuesCommand {
     private static int Usage(TextWriter output) {
         output.WriteLine("usage: item-values snapshot [--data-db <name>] [--socket-db <name>] <file>");
         output.WriteLine("       item-values plan --snapshot <file> --log <file> [--sockets] [--same-data] [--write] [--data-db <name>] [--game-db <name>]");
-        output.WriteLine("       item-values restore --log <file> [--write] [--game-db <name>]");
+        output.WriteLine("       item-values restore --log <file> [--write] [--game-db <name>] [--other-game-db]");
         return 2;
     }
 
@@ -138,6 +138,7 @@ public static class ItemValuesCommand {
         using var connection = new MySqlConnection(gameConnection);
         connection.Open();
         using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+        string serverUuid = ServerUuid(connection, transaction);
         Dictionary<long, Job> jobs = ReadJobs(connection, transaction);
         Dictionary<long, string> modified = new();
         List<StoredItem> items = ReadItems(connection, transaction, write, modified);
@@ -159,6 +160,7 @@ public static class ItemValuesCommand {
                     json.WriteString("snapshotMd5", file.BodyMd5);
                     json.WriteString("dataDb", Database(dataConnection));
                     json.WriteString("gameDb", Database(gameConnection));
+                    json.WriteString("serverUuid", serverUuid);
                     json.WriteNumber("rowsDiffer", differ);
                     json.WriteString("utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
                 });
@@ -229,7 +231,7 @@ public static class ItemValuesCommand {
             foreach (ItemChange change in plan.Changes) {
                 StoredItem item = change.Item;
                 updated += item.Shop == null
-                    ? Update(connection, transaction, item.Uid, item.Transfer, item.Socket, change.NewTransfer, change.NewSocket)
+                    ? Update(connection, transaction, item.Uid, item.OwnerId, item.Transfer, item.Socket, change.NewTransfer, change.NewSocket)
                     : UpdateShop(connection, transaction, item.Shop, item.OwnerId, item.Transfer, item.Socket, change.NewTransfer, change.NewSocket);
             }
             if (updated != plan.Changes.Count) {
@@ -252,22 +254,26 @@ public static class ItemValuesCommand {
     }
 
     private static int Restore(string[] args, TextWriter output) {
-        Dictionary<string, string?>? options = Options(args, ["--log", "--game-db"], ["--write"], out List<string> rest);
+        Dictionary<string, string?>? options = Options(args, ["--log", "--game-db"], ["--write", "--other-game-db"], out List<string> rest);
         string? log = options?.GetValueOrDefault("--log");
         if (options == null || rest.Count != 0 || log == null) {
             return Usage(output);
         }
-        return Restore(ConnectionFor("GAME_DB_NAME", options.GetValueOrDefault("--game-db")), log, options.ContainsKey("--write"), output);
+        return Restore(ConnectionFor("GAME_DB_NAME", options.GetValueOrDefault("--game-db")), log, options.ContainsKey("--write"), output,
+            options.ContainsKey("--other-game-db"));
     }
 
     // Puts back the transfer and socket values of every logged change (item rows and shop entries) whose row still
     // holds what the migration wrote; a row changed since is left and counted. Only the log of a committed write is
     // taken: a dry run's log, a rolled-back write's, or a write's without a result line wrote nothing to put back.
-    public static int Restore(string gameConnection, string log, bool write, TextWriter output) {
+    // Item ids and owner ids repeat across servers, so a log is put back only on the game db it was written on (same
+    // name and same mysql server uuid); otherGameDb overrides that, for a database moved to another server.
+    public static int Restore(string gameConnection, string log, bool write, TextWriter output, bool otherGameDb = false) {
         output.WriteLine($"item-values: game db {Describe(gameConnection)}");
         var changes = new List<(ShopEntry? Shop, long Owner, long Uid, string? Transfer, string? Socket, string? NewTransfer, string? NewSocket)>();
         string? mode = null;
         string? logGame = null;
+        string? logServer = null;
         bool? committed = null;
         foreach (string line in System.IO.File.ReadLines(log)) {
             using JsonDocument document = JsonDocument.Parse(line);
@@ -277,6 +283,7 @@ public static class ItemValuesCommand {
                 case "header":
                     mode = Text(root, "mode");
                     logGame = Text(root, "gameDb");
+                    logServer = Text(root, "serverUuid");
                     break;
                 case "result":
                     committed = root.GetProperty("committed").GetBoolean() && committed != false;
@@ -296,19 +303,25 @@ public static class ItemValuesCommand {
             output.WriteLine($"item-values: {log} is not the log of a committed write ({why}); nothing to restore");
             return 1;
         }
-        if (logGame != null && logGame != Database(gameConnection)) {
-            output.WriteLine($"item-values: the log was written on game db {logGame}");
-        }
 
         using var connection = new MySqlConnection(gameConnection);
         connection.Open();
         using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+        string server = ServerUuid(connection, transaction);
+        if (logGame != Database(gameConnection) || logServer != server) {
+            string where = $"game db {logGame ?? "(none)"} on mysql server {logServer ?? "(none)"}; this is {Database(gameConnection)} on {server}";
+            if (!otherGameDb) {
+                output.WriteLine($"item-values: the log was written on {where}; refused (--other-game-db restores it here anyway)");
+                return 1;
+            }
+            output.WriteLine($"item-values: the log was written on {where}; --other-game-db given");
+        }
         int restored = 0, differ = 0;
         foreach ((ShopEntry? shop, long owner, long uid, string? transfer, string? socket, string? newTransfer, string? newSocket) in changes) {
             int rows = (write, shop) switch {
-                (true, null) => Update(connection, transaction, uid, newTransfer, newSocket, transfer, socket),
+                (true, null) => Update(connection, transaction, uid, owner, newTransfer, newSocket, transfer, socket),
                 (true, _) => UpdateShop(connection, transaction, shop, owner, newTransfer, newSocket, transfer, socket),
-                (false, null) => Matches(connection, transaction, uid, newTransfer, newSocket),
+                (false, null) => Matches(connection, transaction, uid, owner, newTransfer, newSocket),
                 (false, _) => MatchesShop(connection, transaction, shop, owner, newTransfer, newSocket),
             };
             if (rows == 1) {
@@ -331,23 +344,25 @@ public static class ItemValuesCommand {
     }
 
     // Sets the two columns where the row still holds the expected ones (JSON compared as values).
-    private static int Update(MySqlConnection connection, MySqlTransaction transaction, long uid, string? transfer, string? socket,
+    private static int Update(MySqlConnection connection, MySqlTransaction transaction, long uid, long owner, string? transfer, string? socket,
             string? newTransfer, string? newSocket) {
         using MySqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "UPDATE `item` SET `Transfer` = @newTransfer, `Socket` = @newSocket "
-                              + "WHERE `Id` = @uid AND `Transfer` <=> CAST(@transfer AS JSON) AND `Socket` <=> CAST(@socket AS JSON)";
+                              + $"WHERE {ItemMatch}";
         command.Parameters.AddWithValue("@uid", uid);
+        command.Parameters.AddWithValue("@owner", owner);
         AddValues(command, transfer, socket, newTransfer, newSocket);
         return command.ExecuteNonQuery();
     }
 
-    private static int Matches(MySqlConnection connection, MySqlTransaction transaction, long uid, string? transfer, string? socket) {
+    private static int Matches(MySqlConnection connection, MySqlTransaction transaction, long uid, long owner, string? transfer, string? socket) {
         using MySqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT COUNT(*) FROM `item` "
-                              + "WHERE `Id` = @uid AND `Transfer` <=> CAST(@transfer AS JSON) AND `Socket` <=> CAST(@socket AS JSON)";
+                              + $"WHERE {ItemMatch}";
         command.Parameters.AddWithValue("@uid", uid);
+        command.Parameters.AddWithValue("@owner", owner);
         AddValues(command, transfer, socket, null, null);
         return Convert.ToInt32(command.ExecuteScalar());
     }
@@ -375,6 +390,9 @@ public static class ItemValuesCommand {
         AddValues(command, transfer, socket, null, null);
         return Convert.ToInt32(command.ExecuteScalar());
     }
+
+    private const string ItemMatch = "`Id` = @uid AND `OwnerId` = @owner "
+                                     + "AND `Transfer` <=> CAST(@transfer AS JSON) AND `Socket` <=> CAST(@socket AS JSON)";
 
     private const string ShopMatch = "`ShopId` = @shopId AND `ShopItemId` = @shopItemId AND `OwnerId` = @owner "
                                      + "AND JSON_EXTRACT(`Item`, '$.Transfer') <=> CAST(@transfer AS JSON) AND JSON_EXTRACT(`Item`, '$.Socket') <=> CAST(@socket AS JSON)";
@@ -474,6 +492,13 @@ public static class ItemValuesCommand {
         using var context = new MetadataContext(options);
         return context.TableMetadata.AsNoTracking().FirstOrDefault(table => table.Name == TableNames.ITEM_SOCKET)?.Table as ItemSocketTable
                ?? throw new InvalidDataException($"the data database has no {TableNames.ITEM_SOCKET} table");
+    }
+
+    private static string ServerUuid(MySqlConnection connection, MySqlTransaction transaction) {
+        using MySqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT @@server_uuid";
+        return Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture) ?? "";
     }
 
     private static Dictionary<long, Job> ReadJobs(MySqlConnection connection, MySqlTransaction transaction) {
