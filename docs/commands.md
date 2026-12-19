@@ -33,7 +33,7 @@ Open your design lab room.
 
 Who can use it: Every account has the command. The server setting `DESIGN_LAB` decides who the lab takes: `gm` (the default) GameMaster accounts, `all` any character of level 10 or above, `off` nobody. A lab opens only from an ordinary field, not from a dungeon, a home, a PvP match or an instance.
 
-Usage: `/designlab <command>`
+Usage: `/designlab [command]`
 
 ##### `/designlab browse`
 
@@ -459,7 +459,7 @@ Needs the `Ban` permission.
 
 #### `/ban`
 
-Ban a player by character name. Usage: ban &lt;character&gt; [-t type] [-d days] [reason...]
+Ban a player by character name.
 
 Usage: `/ban <character> [reason...] [options]`
 
@@ -475,7 +475,7 @@ Usage: `/ban <character> [reason...] [options]`
 
 #### `/baninfo`
 
-Show all active bans for a character. Usage: baninfo &lt;character&gt;
+Show all active bans for a character.
 
 Usage: `/baninfo <character>`
 
@@ -491,7 +491,7 @@ Usage: `/banword <command>`
 
 ##### `/banword add`
 
-Add a ban word, masked with * unless --block or --replace. Usage: banword add &lt;word&gt; [--block | --replace &lt;text&gt;]
+Add a ban word, masked with * unless --block or --replace.
 
 Usage: `/banword add <word> [options]`
 
@@ -512,7 +512,7 @@ Usage: `/banword list`
 
 ##### `/banword remove`
 
-Remove a ban word by its id (banword list). Usage: banword remove &lt;id&gt;
+Remove a ban word by its id (banword list).
 
 Usage: `/banword remove <id>`
 
@@ -528,7 +528,7 @@ Usage: `/report <command>`
 
 ##### `/report ban`
 
-Ban the reported character's account (ban) and close the report. Usage: report ban &lt;id&gt; [-d days] [reason...]
+Ban the reported character's account (ban) and close the report.
 
 Usage: `/report ban <id> [reason...] [options]`
 
@@ -543,7 +543,7 @@ Usage: `/report ban <id> [reason...] [options]`
 
 ##### `/report close`
 
-Close a report. Usage: report close &lt;id&gt; [note...]
+Close a report.
 
 Usage: `/report close <id> [note...]`
 
@@ -554,18 +554,18 @@ Usage: `/report close <id> [note...]`
 
 ##### `/report list`
 
-List the newest open reports. Usage: report list [--all] [-n count] (count 1..100, default 20)
+List the newest open reports.
 
 Usage: `/report list [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--all`, `-a` | flag |  | Closed reports too. |
-| `--count`, `-n` | int | `20` | How many. |
+| `--count`, `-n` | int | `20` | How many, 1..100. |
 
 ##### `/report mute`
 
-Mute the reported character's account (restrict kind 6) and close the report. Usage: report mute &lt;id&gt; &lt;duration&gt; [reason...]
+Mute the reported character's account (restrict kind 6) and close the report.
 
 Usage: `/report mute <id> <duration> [reason...]`
 
@@ -577,7 +577,7 @@ Usage: `/report mute <id> <duration> [reason...]`
 
 ##### `/report read`
 
-Show one report. Usage: report read &lt;id&gt;
+Show one report.
 
 Usage: `/report read <id>`
 
@@ -593,7 +593,7 @@ Usage: `/restrict <command>`
 
 ##### `/restrict add`
 
-Restrict an account. Usage: restrict add &lt;character&gt; &lt;kind&gt; &lt;duration&gt; [reason...]
+Restrict an account.
 
 Usage: `/restrict add <character> <kind> <duration> [reason...]`
 
@@ -606,7 +606,7 @@ Usage: `/restrict add <character> <kind> <duration> [reason...]`
 
 ##### `/restrict extend`
 
-Lengthen or shorten a restriction. Usage: restrict extend &lt;id&gt; &lt;duration&gt; [--shorten] [reason...]
+Lengthen or shorten a restriction.
 
 Usage: `/restrict extend <id> <duration> [reason...] [options]`
 
@@ -622,7 +622,7 @@ Usage: `/restrict extend <id> <duration> [reason...] [options]`
 
 ##### `/restrict list`
 
-List an account's live restrictions. Usage: restrict list &lt;character&gt;
+List an account's live restrictions.
 
 Usage: `/restrict list <character>`
 
@@ -632,7 +632,7 @@ Usage: `/restrict list <character>`
 
 ##### `/restrict remove`
 
-Lift a restriction. Usage: restrict remove &lt;id&gt; [reason...]
+Lift a restriction.
 
 Usage: `/restrict remove <id> [reason...]`
 
@@ -643,7 +643,7 @@ Usage: `/restrict remove <id> [reason...]`
 
 #### `/unban`
 
-Remove bans by ID. Usage: unban &lt;banId&gt; [banId ...]
+Remove bans by ID.
 
 Usage: `/unban <banId> [more...]`
 
@@ -907,7 +907,7 @@ Usage: `/debug skills [enable]`
 
 Field information.
 
-Usage: `/field <command>`
+Usage: `/field [command]`
 
 ##### `/field entity`
 
@@ -957,7 +957,7 @@ Usage: `/freecam [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `toggle` | text | `on` | Enable free cam. "on" or "off" |
+| `toggle` | text | `on` | Enable free cam. "on" or "off" Typed without dashes. |
 
 #### `/home`
 
@@ -989,7 +989,7 @@ Usage: `/home level <level>`
 
 Contract an open outdoor plot on this map without paying, or 'clear' to release it.
 
-Usage: `/home plot <command> [number] [days]`
+Usage: `/home plot [command] [number] [days]`
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1530,7 +1530,7 @@ Usage: `/player job <jobcode> [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `awakening` | flag |  | Awakening job advancement. |
+| `awakening` | flag |  | Awakening job advancement. Typed without dashes. |
 
 ##### `/player level`
 
@@ -1677,8 +1677,8 @@ Usage: `/kill all [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `npc` | flag |  | Kill only npcs. |
-| `mob` | flag |  | Kill only mobs. |
+| `npc` | flag |  | Kill only npcs. Typed without dashes. |
+| `mob` | flag |  | Kill only mobs. Typed without dashes. |
 
 ##### `/kill near`
 
@@ -1875,13 +1875,15 @@ Usage: `/shutdown time <minutes>`
 
 ## Client GM command lines
 
+The client's own GM tools (the map window, the item window, hotkeys and debug buttons) send these lines. Each needs the permission named in its section below.
+
 ### Client GM lines: Warp
 
 Needs the `Warp` permission.
 
 #### `/addfield`
 
-Move to a field (the client's GM map window).
+Move to a field (the client's GM map window sends this one as an add; the server treats it as a move).
 
 Usage: `/addfield <id> [flag]`
 

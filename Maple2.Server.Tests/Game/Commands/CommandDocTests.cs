@@ -78,6 +78,15 @@ public class CommandDocTests {
         Assert.That(CommandDoc.WhoCanUse.Keys.OrderBy(n => n).ToArray(), Is.EqualTo(open));
     }
 
+    // A command with sub-commands and a handler of its own (/designlab, /field) also works bare: [command], not <command>.
+    [Test]
+    public void SubCommandIsOptionalOnlyWhereTheCommandHasAHandler() {
+        string doc = CommandDoc.Generate();
+        Assert.That(doc, Does.Contain("Usage: `/designlab [command]"));
+        Assert.That(doc, Does.Contain("Usage: `/field [command]"));
+        Assert.That(doc, Does.Contain("Usage: `/stringboard <command>`"));
+    }
+
     // No placeholder-style text: tables stay on one line per row and no line carries a local path.
     [Test]
     public void TextIsPlain() {

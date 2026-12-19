@@ -78,6 +78,7 @@ public static class CommandDoc {
         if (commands.Length == 0) return;
 
         body.Append($"\n## {title}\n");
+        if (isClient) body.Append("\nThe client's own GM tools (the map window, the item window, hotkeys and debug buttons) send these lines. Each needs the permission named in its section below.\n");
         toc.Append($"- [{title}](#{slugs.Add(title)})\n");
 
         foreach (IGrouping<AdminPermissions, GameCommand> group in commands.GroupBy(c => c.RequiredPermission).OrderBy(g => OrderOf(g.Key))) {
@@ -151,7 +152,7 @@ public static class CommandDoc {
                 string names = string.Join(", ", o.Aliases.OrderBy(a => a.StartsWith("--") ? 0 : 1).ThenBy(a => a, StringComparer.Ordinal).Select(a => $"`{a}`"));
                 string def = ArgumentOf(o) is { HasDefaultValue: true } oa ? DefaultText(oa.GetDefaultValue()) : string.Empty;
                 string type = o.ValueType == typeof(bool) ? "flag" : TypeName(o.ValueType);
-                sb.Append($"| {names} | {type} | {(def.Length > 0 ? $"`{def}`" : string.Empty)} | {Cell(o.Description)}{(o.IsRequired ? " (required)" : string.Empty)} |\n");
+                sb.Append($"| {names} | {type} | {(def.Length > 0 ? $"`{def}`" : string.Empty)} | {Cell(o.Description)}{(o.IsRequired ? " (required)" : string.Empty)}{(o.Aliases.Any(a => a.StartsWith('-')) ? string.Empty : " Typed without dashes.")} |\n");
             }
         }
 
@@ -163,7 +164,7 @@ public static class CommandDoc {
 
     private static string Usage(Command command, string path, Argument[] args, Option[] options, bool hasSubs) {
         var sb = new StringBuilder(path);
-        if (hasSubs) sb.Append(" <command>");
+        if (hasSubs) sb.Append(command.Handler != null ? " [command]" : " <command>");
         foreach (Argument a in args) {
             bool required = a.Arity.MinimumNumberOfValues > 0 && !a.HasDefaultValue;
             string name = a.Name + (a.Arity.MaximumNumberOfValues > 1 ? "..." : string.Empty);
