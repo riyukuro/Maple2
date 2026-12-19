@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Xml;
+using System.Xml.Linq;
 using M2dXmlGenerator;
 using Maple2.Database.Extensions;
 using Maple2.File.Ingest.Helpers;
@@ -39,6 +40,7 @@ using WeddingPackage = Maple2.Model.Metadata.WeddingPackage;
 using WeddingReward = Maple2.Model.Metadata.WeddingReward;
 using WeddingSkill = Maple2.Model.Metadata.WeddingSkill;
 using WeddingSkillType = Maple2.Model.Metadata.WeddingSkillType;
+using ClientTables = Ms2.Formats.Tables;
 
 namespace Maple2.File.Ingest.Mapper;
 
@@ -890,50 +892,26 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return results;
     }
 
-    // The parser has no reader for this table, so the rows are read as XML. The client keeps the rows whose
-    // locale is empty or its own (the table has no feature attribute).
+    // The played client's table/itemenchanttransform.xml (else the data pack's), read as the client's loader reads it
+    // (CItemEnchantTransformTable::LoadItemEnchantTransform, ClientTables.EnchantTransformTable). A row that stops the
+    // client's load leaves the client with no table, so the server has none either; the ingest says which row it was.
     private ItemEnchantTransformTable ParseItemEnchantTransform() {
-        var results = new List<ItemEnchantTransformTable.Entry>();
-        XmlDocument document = xmlReader.GetXmlDocument(xmlReader.GetEntry("table/itemenchanttransform.xml"));
-        XmlNodeList? nodes = document.SelectNodes("/ms2/transform");
-        if (nodes == null) {
-            return new ItemEnchantTransformTable(results);
+        ClientTables.EnchantTransformTable.Result read = ClientTables.EnchantTransformTable.Read(ClientTableFiles.Root(playedReader, xmlReader, ClientTableSource.ItemEnchantTransform), ClientTableFiles.RowPick());
+        if (!read.Loaded) {
+            Console.WriteLine($"{ClientTableSource.ItemEnchantTransform}: the client stops reading the table at transform row {read.FailedRow} (a rank, slot, item or first output of 0), so it has none; no transform is ingested.");
+            return new ItemEnchantTransformTable([]);
         }
-
-        foreach (XmlElement node in nodes.OfType<XmlElement>()) {
-            if (!FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) || !FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"))) {
-                continue;
-            }
-
-            var outputs = new List<ItemEnchantTransformTable.Output>();
-            for (int i = 1; i <= 2; i++) {
-                string id = node.GetAttribute($"output{i}Id");
-                if (string.IsNullOrEmpty(id)) {
-                    continue;
-                }
-                outputs.Add(new ItemEnchantTransformTable.Output(
-                    ItemId: int.Parse(id, CultureInfo.InvariantCulture),
-                    Rarity: int.Parse(node.GetAttribute($"output{i}Rank"), CultureInfo.InvariantCulture),
-                    Amount: int.Parse(node.GetAttribute($"output{i}Count"), CultureInfo.InvariantCulture)));
-            }
-
-            results.Add(new ItemEnchantTransformTable.Entry(
-                Rarity: int.Parse(node.GetAttribute("inputRank"), CultureInfo.InvariantCulture),
-                LimitLevel: int.Parse(node.GetAttribute("inputLimitLevel"), CultureInfo.InvariantCulture),
-                EnchantLevel: int.Parse(node.GetAttribute("inputEnchantLevel"), CultureInfo.InvariantCulture),
-                Slots: ParseIntList(node.GetAttribute("inputSlot")),
-                ItemIds: ParseIntList(node.GetAttribute("inputItemId")),
-                NeedMeso: long.Parse(node.GetAttribute("needMeso"), CultureInfo.InvariantCulture),
-                Outputs: outputs.ToArray()));
-        }
-
-        return new ItemEnchantTransformTable(results);
-
-        static int[] ParseIntList(string value) {
-            return value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(item => int.Parse(item, CultureInfo.InvariantCulture))
-                .ToArray();
-        }
+        return new ItemEnchantTransformTable(read.Rows.Select(row => new ItemEnchantTransformTable.Entry(
+            Rarity: (int) row.InputRank,
+            LimitLevel: (int) row.InputLimitLevel,
+            EnchantLevel: (int) row.InputEnchantLevel,
+            Slots: row.InputSlots.Select(slot => (int) slot).ToArray(),
+            ItemIds: row.InputItemIds.Select(id => (int) id).ToArray(),
+            NeedMeso: row.NeedMeso,
+            Outputs: row.Outputs.Select(output => new ItemEnchantTransformTable.Output(
+                ItemId: (int) output.Id,
+                Rarity: (int) output.Rank,
+                Amount: (int) output.Count)).ToArray())).ToList());
     }
 
     private JobTable ParseJobTable() {
@@ -1928,48 +1906,58 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new ItemSocketScrollTable(results);
     }
 
+    // The played client's table/itemexchangescrolltable.xml (else the data pack's), read as the client's loader reads it
+    // (CItemExchangeScrollTable::Load, ClientTables.ExchangeScrollTable): a later available row of an id replaces the
+    // earlier one, and a required item needs "id[:tag],rank,count" with an id. The client's loader skips the rank of a
+    // required item; the server keeps reading it as the item's rarity (1 when it is no number), as before.
     private ItemExchangeScrollTable ParseItemExchangeScrollTable() {
         var results = new Dictionary<int, ItemExchangeScrollMetadata>();
-        foreach ((int id, ItemExchangeScroll scroll) in parser.ParseItemExchangeScroll()) {
+        foreach ((int id, ClientTables.ExchangeScrollTable.Row row) in ClientTables.ExchangeScrollTable.Read(ClientTableFiles.Root(playedReader, xmlReader, ClientTableSource.ItemExchangeScroll), ClientTableFiles.RowPick())) {
             var requiredItems = new List<ItemComponent>();
-            foreach (ItemExchangeScroll.Item item in scroll.require.item) {
-                string[] idAndTag = item.id[0].Split(":");
-                int requiredItemId = int.Parse(idAndTag[0]);
-                string requiredItemTag = idAndTag.Length > 1 ? idAndTag[1] : string.Empty;
-                if (!short.TryParse(item.id[1], out short rarity)) {
+            foreach (ClientTables.ExchangeScrollTable.Ingredient item in row.Require) {
+                if (!short.TryParse(item.Rank, out short rarity)) {
                     rarity = 1;
                 }
-                if (!int.TryParse(item.id[2], out int amount)) {
-                    amount = 1;
-                }
                 requiredItems.Add(new ItemComponent(
-                    ItemId: requiredItemId,
-                    Tag: string.IsNullOrWhiteSpace(requiredItemTag) ? ItemTag.None : Enum.Parse<ItemTag>(requiredItemTag),
+                    ItemId: (int) item.Id,
+                    Tag: string.IsNullOrWhiteSpace(item.Tag) ? ItemTag.None : Enum.Parse<ItemTag>(item.Tag),
                     Rarity: rarity,
-                    Amount: amount));
+                    Amount: (int) item.Count));
             }
 
+            ClientTables.ExchangeScrollTable.ItemRef recipe = row.Recipe ?? default;
+            ClientTables.ExchangeScrollTable.ItemRef reward = row.Exchange ?? default;
             results.Add(id, new ItemExchangeScrollMetadata(
                 RecipeScroll: new ItemComponent(
-                    ItemId: scroll.receipe.id,
-                    Rarity: (short) scroll.receipe.rank,
-                    Amount: scroll.receipe.count,
+                    ItemId: (int) recipe.Id,
+                    Rarity: (short) recipe.Rank,
+                    Amount: recipe.Count,
                     Tag: ItemTag.None),
                 RewardItem: new ItemComponent(
-                    ItemId: scroll.exchange.id,
-                    Rarity: (short) scroll.exchange.rank,
-                    Amount: scroll.exchange.count,
+                    ItemId: (int) reward.Id,
+                    Rarity: (short) reward.Rank,
+                    Amount: reward.Count,
                     Tag: ItemTag.None),
-                TradeCountDeduction: scroll.tradableCountDeduction,
-                RequiredMeso: scroll.require.meso,
+                TradeCountDeduction: row.TradableCountDeduction,
+                RequiredMeso: row.Meso,
                 RequiredItems: requiredItems,
-                Type: ExchangeScrollType(scroll.type),
-                MaxGrade: scroll.maxGrade,
-                RequireEquip: scroll.requireEquip is { id: > 0 } equip
-                    ? new ItemComponent(ItemId: equip.id, Rarity: (short) equip.rank, Amount: equip.count, Tag: ItemTag.None)
+                Type: ExchangeScrollType(row.Type),
+                MaxGrade: row.MaxGrade,
+                RequireEquip: row.RequireEquip is { Id: > 0 } equip
+                    ? new ItemComponent(ItemId: (int) equip.Id, Rarity: (short) equip.Rank, Amount: equip.Count, Tag: ItemTag.None)
                     : null));
         }
         return new ItemExchangeScrollTable(results);
+    }
+
+    // The client's row types (Parse_14021a270): exchange 1, upgrade 2, trading 3; another name is type 0 there, which
+    // the server has no type for, so such a row is read as an exchange (chosen here).
+    public static global::Maple2.Model.Metadata.ItemExchangeScrollType ExchangeScrollType(ClientTables.ExchangeScrollTable.Kind type) {
+        return type switch {
+            ClientTables.ExchangeScrollTable.Kind.Upgrade => global::Maple2.Model.Metadata.ItemExchangeScrollType.Upgrade,
+            ClientTables.ExchangeScrollTable.Kind.Trading => global::Maple2.Model.Metadata.ItemExchangeScrollType.Trading,
+            _ => global::Maple2.Model.Metadata.ItemExchangeScrollType.Exchange,
+        };
     }
 
     // The type names the client reads for its row types (Parse_14021a270): exchange 1, upgrade 2, trading 3. The
@@ -2181,18 +2169,30 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
         return new ShopBeautyCouponTable(results);
     }
+
+    // The played client's table/gacha_info.xml (else the data pack's), read as the client's loader reads it
+    // (ItemGachaBoxTable::Load, ClientTables.GachaBoxTable): one row per random box id by the client's locale and
+    // feature pick. The client's coin amount is 1 when a row names none; a row with no coin item keeps 0 here (chosen
+    // here: a dismantle would otherwise list one of item 0, ItemDismantleHandler.GetReward).
     private GachaInfoTable ParseGachaInfoTable() {
         var results = new Dictionary<int, GachaInfoTable.Entry>();
-        foreach ((int randomBoxId, GachaInfo gachaInfo) in parser.ParseGachaInfo()) {
+        foreach ((int randomBoxId, ClientTables.GachaBoxTable.Box box) in ClientTables.GachaBoxTable.Read(ClientTableFiles.Root(playedReader, xmlReader, ClientTableSource.GachaInfo), ClientTableFiles.RowPick())) {
             results.Add(randomBoxId, new GachaInfoTable.Entry(
-                RandomBoxGroup: gachaInfo.randomBoxGroup,
-                DropBoxId: gachaInfo.individualDropBoxID,
-                ShopId: gachaInfo.shopID,
-                CoinItemId: gachaInfo.coinItemID,
-                CoinItemAmount: gachaInfo.coinItemAmount));
+                RandomBoxGroup: (byte) box.RandomBoxGroup,
+                DropBoxId: (int) box.IndividualDropBoxId,
+                ShopId: (int) box.ShopId,
+                CoinItemId: (int) box.CoinItemId,
+                CoinItemAmount: box.CoinItemId == 0 ? 0 : (int) box.CoinItemAmount));
         }
 
         return new GachaInfoTable(results);
+    }
+
+    // The client tables the server reads through ClientTables (file names under table/).
+    internal static class ClientTableSource {
+        public const string GachaInfo = "gacha_info.xml";
+        public const string ItemExchangeScroll = "itemexchangescrolltable.xml";
+        public const string ItemEnchantTransform = "itemenchanttransform.xml";
     }
 
     private FurnishingShopTable ParseFurnishingShopTable() {

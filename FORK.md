@@ -34,6 +34,16 @@ Some tables are read the way the client's own loader reads them, from the client
 
 A table read this way is the played client's file (`MS2_PLAYED_CLIENT_XML`, its region's `table/<locale>/` copy first), else the data pack's, read with the client's row pick for `LOCALE` and the feature levels (a row of the client's locale or none, with its feature on; of two rows of one key the higher feature level, then the client's locale): `Maple2.File.Ingest/Helpers/ClientTableFiles.cs`, where `Root` finds the file and `RowPick` picks the rows, so a mapper reads a table as `<Table>.Read(ClientTableFiles.Root(playedReader, xmlReader, name), ClientTableFiles.RowPick())`. Without `MS2_PLAYED_CLIENT_XML` (the GMS2 profile) the data pack's file is read. Each such table has a table cite in `Maple2.Server.Tests/Ingest`: a synthetic test (`TestPacks` writes the packs) and a test against the played client's data (`PlayedClientData` opens `MS2_DATA_FOLDER` and `MS2_PLAYED_CLIENT_XML` with the ingest's filter, and skips without them, so CI runs only the synthetic ones).
 
+The tables read this way, and what changes against the data pack's rows read before (needs a re-ingest):
+
+| Table | Client loader | What changes |
+|---|---|---|
+| `gacha_info.xml` | `ItemGachaBoxTable::Load` | One row per capsule id; a coin with no amount gives 1. A capsule with no coin item keeps a coin amount of 0 (chosen here: a dismantle would otherwise list one of item 0). With the KR client, 29 capsules the data pack lacks are added. |
+| `itemexchangescrolltable.xml` | `CItemExchangeScrollTable::Load` | A later row of a scroll id replaces the earlier one; a required item needs `id[:tag],rank,count` with an id other than 0 (the rank stays the item's rarity, as before). With the KR client, 94 scrolls the data pack lacks are added. |
+| `itemenchanttransform.xml` | `CItemEnchantTransformTable::LoadItemEnchantTransform` | Every row in order; a second output counts only with its id, rank and count. A row with a rank, slot list, item list or first output of 0 stops the client's load, so the client has no such table; the ingest then keeps none either and says which row it was. With the KR client, 30 rows the data pack lacks are added. |
+
+No row the server had changes and no id goes away (KR and NA data checked row by row), so no saved data is touched. Without `MS2_PLAYED_CLIENT_XML` (the GMS2 profile) the data pack's rows are read as before. `ClientTablesPlayedDataTests` compares each table with the played client's file field by field when `MS2_DATA_FOLDER` and `MS2_PLAYED_CLIENT_XML` are set.
+
 ## How packet layouts are checked
 
 Packet layouts are checked against the client source, not against another server. For each packet type and sub-type, a checker compares two things:
