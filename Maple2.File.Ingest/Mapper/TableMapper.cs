@@ -206,9 +206,24 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new DefaultItemsTable(common, job);
     }
 
+    // The played client lists what dismantling gives in its own table/itembreakingredient.xml: an item only the client
+    // lists is added, an item both list takes the client's ingredients (row for row by feature and locale, so the filter
+    // picks among an item's rows as before), an item only the data folder lists stays. Same locale as the data folder: the data folder's table alone.
     private ItemBreakTable ParseItemBreakIngredient() {
+        XmlDocument? client = ClientListedRows.PlayedTableForLocale(playedReader, "itembreakingredient.xml",
+            Maple2.File.Parser.Tools.Sanitizer.RemoveEmpty);
+        ItemBreakTable table = ItemBreaks(xmlReader.GetString(xmlReader.GetEntry("table/itembreakingredient.xml")), client, PackTables.Locale,
+            out ClientListedRows.Counts? counts);
+        ReportClientListed("itembreakingredient.xml", counts);
+        return table;
+    }
+
+    public static ItemBreakTable ItemBreaks(string packXml, XmlDocument? client, string packLocale, out ClientListedRows.Counts? counts) {
         var results = new Dictionary<int, IReadOnlyList<ItemBreakTable.Ingredient>>();
-        foreach ((int itemId, ItemBreakIngredient item) in parser.ParseItemBreakIngredient()) {
+        ItemBreakIngredientRoot root = ClientListedRows.Read<ItemBreakIngredientRoot>(packXml, client, "item", "ItemID",
+            Maple2.File.Parser.Tools.Sanitizer.RemoveEmpty, packLocale, out counts);
+        foreach (ItemBreakIngredient item in root.item) {
+            int itemId = item.ItemID;
             var ingredients = new List<ItemBreakTable.Ingredient>();
             if (item.IngredientItemID1 > 0 && item.IngredientCount1 > 0) {
                 ingredients.Add(new ItemBreakTable.Ingredient(item.IngredientItemID1, item.IngredientCount1));
