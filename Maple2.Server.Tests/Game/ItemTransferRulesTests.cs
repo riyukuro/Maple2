@@ -58,6 +58,13 @@ public class ItemTransferRulesTests {
     [TestCase(TransferType.Untradeable, 0, 1, 0, 0)]     // 9834
     [TestCase(TransferType.Untradeable, 1, 1, 16, 1)]    // 328
     [TestCase(TransferType.BindOnEquip, 1, 4, 24, 1)]    // 100
+    [TestCase(TransferType.BindOnEquip, 1, 1, 24, 1)]    // 397
+    [TestCase(TransferType.BindOnEquip, 0, 4, 24, 1)]    // 4 (pack rows with no trades; 11 more at rarity 5)
+    [TestCase(TransferType.BindOnEquip, 0, 1, 24, 1)]    // none recorded; CItemTransfer::ComputeRule 0x18, InitFromItem 1 trade
+    [TestCase(TransferType.BindOnTrade, 1, 1, 16, 1)]    // 424
+    [TestCase(TransferType.BindOnTrade, 1, 4, 16, 1)]    // 264
+    [TestCase(TransferType.BindOnTrade, 0, 4, 16, 1)]    // 23 (pack rows with no trades: the Absolute accessories' kind)
+    [TestCase(TransferType.BindOnTrade, 0, 1, 16, 1)]    // ComputeRule 0x10, InitFromItem 1 trade; 4 records of one id carry 16 with 0 left (a copy traded once?)
     [TestCase(TransferType.BindPet, 1, 1, 24, 1)]        // 4306
     [TestCase(TransferType.BlackMarketOnly, 0, 4, 4, 0)] // 1306
     public void NewItem_WritesTheKms2Rule(TransferType type, int tradableCount, int rarity, int rule, int count) {
@@ -70,5 +77,26 @@ public class ItemTransferRulesTests {
         Assert.That(reader.ReadInt(), Is.EqualTo(rule));
         reader.ReadBool();
         Assert.That(reader.ReadInt(), Is.EqualTo(count));
+    }
+
+    // Bind-on-equip and bind-on-trade items with no trades in their data start with one (CItemTransfer::InitFromItem,
+    // itemsocketsystemutil.cpp:2641), and trade once: the trade takes it (TradeManager), and the item no longer trades.
+    [TestCase(TransferType.BindOnEquip)]
+    [TestCase(TransferType.BindOnTrade)]
+    public void NoTradesInTheData_TradesOnce(TransferType type) {
+        Item item = ItemOf(type, 0, 4, 1);
+        Assert.That(TradeRules.IsTradeable(item.Transfer!.Flag, item.Transfer.RemainTrades, false), Is.True);
+        Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades - 1, false), Is.False);
+    }
+
+    // The other types keep the data's trades (none here).
+    [TestCase(TransferType.Tradable)]
+    [TestCase(TransferType.Untradeable)]
+    [TestCase(TransferType.BindOnLoot)]
+    [TestCase(TransferType.BindOnUse)]
+    [TestCase(TransferType.BlackMarketOnly)]
+    [TestCase(TransferType.BindPet)]
+    public void NoTradesInTheData_OtherTypesNone(TransferType type) {
+        Assert.That(ItemOf(type, 0, 4, 1).Transfer!.RemainTrades, Is.EqualTo(0));
     }
 }

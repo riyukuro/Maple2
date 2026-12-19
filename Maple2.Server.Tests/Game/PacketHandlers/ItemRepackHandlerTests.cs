@@ -43,6 +43,9 @@ public class ItemRepackHandlerTests {
         test.Start();
         scroll = test.Session.Item.Inventory.Find(ScrollItem).First();
         target = test.Session.Item.Inventory.Find(Target).First();
+        // A new bind-on-equip or bind-on-trade copy starts with one trade (CItemTransfer::InitFromItem); the
+        // scroll is for a copy that has used it.
+        target.Transfer!.RemainTrades = 0;
         test.TakeSent();
     }
 

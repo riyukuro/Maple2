@@ -66,7 +66,7 @@ public class Item : IByteSerializable, IByteDeserializable {
         GlamorForges = (short) Metadata.Limit.GlamorForgeCount;
         Appearance = CreatedAppearance(Metadata, Random.Shared);
 
-        Transfer = new ItemTransfer(TransferFlagOf(Metadata, Rarity), Metadata.Property.TradableCount);
+        Transfer = new ItemTransfer(TransferFlagOf(Metadata, Rarity), TradesOf(Metadata));
         Enchant = new ItemEnchant();
 
         ExpiryTime = GetExpiryTime();
@@ -167,10 +167,17 @@ public class Item : IByteSerializable, IByteDeserializable {
                 return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
             case TransferType.Untradeable:
                 return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
-            case TransferType.BindOnLoot:
             case TransferType.BindOnEquip:
-            case TransferType.BindOnUse:
+                // CItemTransfer::ComputeRule (itemsocketsystemutil.cpp:3097-3124) gives type 3 bind and limited trade
+                // (0x18) at every rarity. KMS2 sends every unbound bind-on-equip record so (24; rarity 1-5, builds
+                // 2497-2549), also those whose pack row has no trades (rarity 4-5, with 1 trade).
+                return TransferFlag.Bind | TransferFlag.LimitTrade;
             case TransferType.BindOnTrade:
+                // ComputeRule gives type 5 limited trade only (0x10), with no bind bit, and KMS2 sends every unbound
+                // bind-on-trade record as 16 (rarity 1-5, builds 2497-2549), also those whose pack row has no trades.
+                return TransferFlag.LimitTrade;
+            case TransferType.BindOnLoot:
+            case TransferType.BindOnUse:
             case TransferType.BindPet: // summon/enchant/reroll
                 var result = TransferFlag.Bind;
                 if (zeroTrades) {
@@ -188,6 +195,17 @@ public class Item : IByteSerializable, IByteDeserializable {
             default:
                 return TransferFlag.None;
         }
+    }
+
+    // The trades a new item of this data starts with. CItemTransfer::InitFromItem (itemsocketsystemutil.cpp:2641-2658)
+    // gives types 3 and 5 one trade (FUN_14053d800, itemdata.cpp:1026) and the other types none; a pack row's own
+    // tradableCount stands when it has one. KMS2 sends bind-on-equip and bind-on-trade items whose pack row has 0
+    // trades with 1 (rarity 4-5, builds 2504-2532).
+    public static int TradesOf(ItemMetadata metadata) {
+        if (metadata.Property.TradableCount > 0) {
+            return metadata.Property.TradableCount;
+        }
+        return metadata.Limit.TransferType is TransferType.BindOnEquip or TransferType.BindOnTrade ? 1 : 0;
     }
 
     private long GetExpiryTime() {
