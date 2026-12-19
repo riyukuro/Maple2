@@ -77,6 +77,11 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     // The played client's skills and levels as its SkillData::Load takes them (PlayedClientSkills.SelectSkills), to add
     // the levels and skills the data pack lacks (PlayedClientSkills.BuildLevel); empty without a played client.
     private readonly Dictionary<int, (System.Xml.XmlElement Skill, List<(short Value, System.Xml.XmlElement Level)> Levels)> playedSkills = [];
+    // Per field of the skill's basic and of its attacks, how many the played client's value replaced the data pack's
+    // (WithClientProperty, WithClientState, WithClientAttack): taken where the two differ, same where they agree. The
+    // data pack's skills the client lacks and the attacks of levels it lacks keep the data pack's.
+    private readonly SortedDictionary<string, (int Taken, int Same)> clientFields = new(StringComparer.Ordinal);
+    private int packOnlySkills, packOnlyLevelAttacks;
 
     // The data pack and the played client, for the skills a player's client can cast (PlayerSkillSources).
     private readonly M2dReader xmlReader;
@@ -331,47 +336,56 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             // The played client's effects of a level or attack that the data pack's rows lack (PlayedClientActionAdditionals).
             AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientNotBuffOwned);
 
+            var property = new SkillMetadataProperty(
+                Type: (SkillType) data.basic.kinds.type,
+                SubType: (SkillSubType) data.basic.kinds.subType,
+                RangeType: (RangeType) data.basic.kinds.rangeType,
+                AttackType: (AttackType) data.basic.ui.attackType,
+                Element: (Element) data.basic.kinds.element,
+                State: string.IsNullOrEmpty(data.basic.kinds.state)
+                    ? ActorState.None
+                    : Enum.GetValues<ActorState>()
+                        .FirstOrDefault(enumValue =>
+                            enumValue.GetType()
+                                .GetField(enumValue.ToString())
+                                ?.GetCustomAttribute<DescriptionAttribute>()
+                                ?.Description == data.basic.kinds.state),
+                ContinueSkill: data.basic.kinds.continueSkill,
+                SpRecoverySkill: data.basic.kinds.spRecoverySkill,
+                ImmediateActive: data.basic.kinds.immediateActive,
+                UnrideOnHit: data.basic.kinds.unrideOnHit,
+                UnrideOnUse: data.basic.kinds.unrideOnUse,
+                ReleaseObjectWeapon: data.basic.kinds.releaseObjectWeapon,
+                Emotion: data.basic.kinds.emotion,
+                SkillGroup: data.basic.kinds.groupIDs.FirstOrDefault(),
+                MaxLevel: levels.Keys.Max(),
+                MainType: client?.MainType ?? 0,
+                DisableWater: data.basic.kinds.disableWater,
+                MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level));
+        var state = new SkillMetadataState(
+                InBattle: data.basic.stateAttr.battle == 1,
+                SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,
+                UseInGameTime: data.basic.stateAttr.useInGameTime == 1,
+                IgnoreReduceCooldown: data.basic.stateAttr.ignoreReduceCooldown == 1,
+                CooldownGroupId: data.basic.stateAttr.cooldownGroupID,
+                RechargeMaxCount: client?.RechargeMaxCount ?? data.basic.stateAttr.rechargeMaxCount,
+                RechargeShared: client?.RechargeShared ?? false,
+                ClearCooldownOnPvpZone: data.basic.stateAttr.clearCooldownFromPVPZone != 0,
+                SuperArmorApplyField: data.basic.stateAttr.superArmorApplyFieldType,
+                SplashMaxCount: client?.SplashMaxCount ?? data.basic.stateAttr.splashMaxCount,
+                ChargingSkill: client?.ChargingSkill ?? false);
+            if (playedSkills.TryGetValue(id, out var playedBasic)) {
+                property = WithClientProperty(property, PlayedClientSkills.BuildProperty(playedBasic.Skill, property.MaxLevel));
+                state = WithClientState(state, PlayedClientSkills.BuildState(id, playedBasic.Skill));
+            } else if (playedSkills.Count > 0) {
+                packOnlySkills++;
+            }
+
             yield return new StoredSkillMetadata(
                 Id: id,
                 Name: name,
-                Property: new SkillMetadataProperty(
-                    Type: (SkillType) data.basic.kinds.type,
-                    SubType: (SkillSubType) data.basic.kinds.subType,
-                    RangeType: (RangeType) data.basic.kinds.rangeType,
-                    AttackType: (AttackType) data.basic.ui.attackType,
-                    Element: (Element) data.basic.kinds.element,
-                    State: string.IsNullOrEmpty(data.basic.kinds.state)
-                        ? ActorState.None
-                        : Enum.GetValues<ActorState>()
-                            .FirstOrDefault(enumValue =>
-                                enumValue.GetType()
-                                    .GetField(enumValue.ToString())
-                                    ?.GetCustomAttribute<DescriptionAttribute>()
-                                    ?.Description == data.basic.kinds.state),
-                    ContinueSkill: data.basic.kinds.continueSkill,
-                    SpRecoverySkill: data.basic.kinds.spRecoverySkill,
-                    ImmediateActive: data.basic.kinds.immediateActive,
-                    UnrideOnHit: data.basic.kinds.unrideOnHit,
-                    UnrideOnUse: data.basic.kinds.unrideOnUse,
-                    ReleaseObjectWeapon: data.basic.kinds.releaseObjectWeapon,
-                    Emotion: data.basic.kinds.emotion,
-                    SkillGroup: data.basic.kinds.groupIDs.FirstOrDefault(),
-                    MaxLevel: levels.Keys.Max(),
-                    MainType: client?.MainType ?? 0,
-                    DisableWater: data.basic.kinds.disableWater,
-                    MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level)),
-                State: new SkillMetadataState(
-                    InBattle: data.basic.stateAttr.battle == 1,
-                    SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,
-                    UseInGameTime: data.basic.stateAttr.useInGameTime == 1,
-                    IgnoreReduceCooldown: data.basic.stateAttr.ignoreReduceCooldown == 1,
-                    CooldownGroupId: data.basic.stateAttr.cooldownGroupID,
-                    RechargeMaxCount: client?.RechargeMaxCount ?? data.basic.stateAttr.rechargeMaxCount,
-                    RechargeShared: client?.RechargeShared ?? false,
-                    ClearCooldownOnPvpZone: data.basic.stateAttr.clearCooldownFromPVPZone != 0,
-                    SuperArmorApplyField: data.basic.stateAttr.superArmorApplyFieldType,
-                    SplashMaxCount: client?.SplashMaxCount ?? data.basic.stateAttr.splashMaxCount,
-                    ChargingSkill: client?.ChargingSkill ?? false),
+                Property: property,
+                State: state,
                 Levels: levels
             );
         }
@@ -443,6 +457,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             foreach ((int skill, short value, int motionIndex, int attackIndex, string ids) in linksDropped) {
                 Console.WriteLine(attackIndex < 0 ? $"  link left out: {skill} level {value} -> {ids}" : $"  link left out: {skill} level {value} motion {motionIndex} attack {attackIndex} -> {ids}");
             }
+        }
+        if (playedSkills.Count > 0) {
+            Console.WriteLine($"Skill basic and attack values given the played client's over the data pack's, per field (taken where they differ / same): {string.Join(", ", clientFields.Select(field => $"{field.Key} {field.Value.Taken}/{field.Value.Same}"))}; the data pack's kept for {packOnlySkills} skills the client lacks and {packOnlyLevelAttacks} attacks of levels the client lacks");
         }
         if (clientMotions.Count > 0) {
             Console.WriteLine($"Skill motions given the played client's sequence name, sequence speed, move distance and splash life tick over the data pack's: {clientMotionsTaken} ({motionPointMismatches} with other attack points, or another motion count in the level and another sequence, at that place, the data pack's kept)");
@@ -571,6 +588,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             && playedSkill.Levels.FirstOrDefault(entry => entry.Value == level).Level is { } clientLevel
             ? PlayedClientSkills.MotionAttacks(clientLevel, motionIndex, motions) : null;
         if (client == null) {
+            if (playedSkills.Count > 0) packOnlyLevelAttacks += pack.Count;
             points = motion.CollectAttackPoints();
             return pack.Select((attack, attackIndex) => PackAttack(id, level, motionIndex, attackIndex, attackIndex, attack)).ToArray();
         }
@@ -585,7 +603,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 continue;
             }
             if (pairs[i] != i) clientAttacksMoved++;
-            SkillMetadataAttack attack = PackAttack(id, level, motionIndex, i, pairs[i], pack[pairs[i]]);
+            SkillMetadataAttack attack = WithClientAttack(PackAttack(id, level, motionIndex, i, pairs[i], pack[pairs[i]]), client[i]);
             SkillEffectMetadata[] taken = PlayedClientSkills.WithClientSplashes(client[i], attack.Skills, out int changed);
             if (changed > 0) {
                 attack = attack with { Skills = taken };
@@ -637,6 +655,69 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         foreach (SkillEffectMetadata row in dropped) {
             linksDropped.Add((id, level, motionIndex, attackIndex, string.Join(",", row.Skills.Select(skill => $"{skill.Id}/{skill.Level}"))));
         }
+    }
+
+    // The skill's kinds and ui values the played client reads (SkillData::Load, commonfiles/skilloverlapcompare.cpp:
+    // 815-850; PlayedClientSkills.BuildProperty) over the data pack's, where the client has the skill. The client has
+    // no type, sub type, state, emotion, sp recovery or skill-level unrideOnHit; those stay the data pack's.
+    private SkillMetadataProperty WithClientProperty(SkillMetadataProperty pack, SkillMetadataProperty client) {
+        return pack with {
+            RangeType = Take("kinds rangeType", pack.RangeType, client.RangeType),
+            AttackType = Take("ui attackType", pack.AttackType, client.AttackType),
+            Element = Take("kinds element", pack.Element, client.Element),
+            ContinueSkill = Take("kinds continue", pack.ContinueSkill, client.ContinueSkill),
+            ImmediateActive = Take("kinds immediateActive", pack.ImmediateActive, client.ImmediateActive),
+            UnrideOnUse = Take("kinds unrideOnUse", pack.UnrideOnUse, client.UnrideOnUse),
+            ReleaseObjectWeapon = Take("kinds releaseObjectWeapon", pack.ReleaseObjectWeapon, client.ReleaseObjectWeapon),
+            SkillGroup = Take("kinds groupIDs", pack.SkillGroup, client.SkillGroup),
+            DisableWater = Take("kinds disableWater", pack.DisableWater, client.DisableWater),
+        };
+    }
+
+    // The skill's stateAttr values the played client reads (SkillData::Load, skilloverlapcompare.cpp:852-873;
+    // PlayedClientSkills.BuildState) over the data pack's, where the client has the skill. The recharge count and share,
+    // the region limit and the charging flag are the client's already (PlayedClientSkills.Read).
+    private SkillMetadataState WithClientState(SkillMetadataState pack, SkillMetadataState client) {
+        return pack with {
+            InBattle = Take("stateAttr battle", pack.InBattle, client.InBattle),
+            SuperArmor = Take("stateAttr superArmor", pack.SuperArmor, client.SuperArmor),
+            UseInGameTime = Take("stateAttr useInGameTime", pack.UseInGameTime, client.UseInGameTime),
+            CooldownGroupId = Take("stateAttr cooldownGroupID", pack.CooldownGroupId, client.CooldownGroupId),
+            IgnoreReduceCooldown = Take("stateAttr ignoreReduceCooldown", pack.IgnoreReduceCooldown, client.IgnoreReduceCooldown),
+            ClearCooldownOnPvpZone = Take("stateAttr clearCooldownFromPVPZone", pack.ClearCooldownOnPvpZone, client.ClearCooldownOnPvpZone),
+            SuperArmorApplyField = Take("stateAttr superArmorApplyFieldType", pack.SuperArmorApplyField, client.SuperArmorApplyField),
+        };
+    }
+
+    // A paired data pack attack (MotionAttacks: same point, same place in the client's motion) with the values the
+    // played client's attack row gives (SkillAttackData::Load, commonfiles/skillattackdata.cpp:574-600;
+    // PlayedClientSkills.BuildAttack): its point group, magic paths, hit immune break, broken offence, compulsion
+    // types, grab target, target order (direction 3, nearest first, is null), object weapon release and attack type.
+    // The target count stays as TargetCount took it (the client's 0 keeps the data pack's,
+    // PlayedClientSkills.WithTargetCount); the range, damage, arrow, push, unride, method and splash ids are taken
+    // field by field elsewhere. A cube magic path of int.MaxValue is 9000073111 as for the data pack's (90000775).
+    private SkillMetadataAttack WithClientAttack(SkillMetadataAttack pack, System.Xml.XmlElement row) {
+        SkillMetadataAttack client = PlayedClientSkills.BuildAttack(row);
+        long cubeMagicPath = client.CubeMagicPathId == int.MaxValue ? 9000073111 : client.CubeMagicPathId;
+        return pack with {
+            PointGroup = Take("attack pointGroupID", pack.PointGroup, client.PointGroup),
+            MagicPathId = Take("attack magicPathID", pack.MagicPathId, client.MagicPathId),
+            CubeMagicPathId = Take("attack cubeMagicPathID", pack.CubeMagicPathId, cubeMagicPath),
+            HitImmuneBreak = Take("attack hitImmuneBreak", pack.HitImmuneBreak, client.HitImmuneBreak),
+            BrokenOffence = Take("attack brokenOffence", pack.BrokenOffence, client.BrokenOffence),
+            CompulsionTypes = Take("attack compulsionType", pack.CompulsionTypes, pack.CompulsionTypes.SequenceEqual(client.CompulsionTypes) ? pack.CompulsionTypes : client.CompulsionTypes),
+            GrabTargetType = Take("attack grabTargetType", pack.GrabTargetType, client.GrabTargetType),
+            Direction = Take("attack direction", pack.Direction, client.Direction),
+            KeepObjectWeaponOnHit = Take("attack releaseObjectWeaponOnHit", pack.KeepObjectWeaponOnHit, client.KeepObjectWeaponOnHit),
+            AttackType = Take("attack attacktype", pack.AttackType, client.AttackType),
+        };
+    }
+
+    // The played client's value, counted per field in clientFields (a list is the same one where its items are).
+    private T Take<T>(string field, T pack, T client) {
+        (int taken, int same) = clientFields.GetValueOrDefault(field);
+        clientFields[field] = EqualityComparer<T>.Default.Equals(pack, client) ? (taken, same + 1) : (taken + 1, same);
+        return client;
     }
 
     // A data pack attack, with the played client's values of the client attack at that place in the motion

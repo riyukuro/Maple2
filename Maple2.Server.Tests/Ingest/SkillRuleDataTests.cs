@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
@@ -24,7 +25,8 @@ public class SkillRuleDataTests {
         List<(int Id, SkillData Data)> Skills,
         List<(int Id, AdditionalEffectData Data)> Effects,
         Dictionary<int, StoredSkillMetadata> Mapped,
-        Dictionary<(int Id, short Level), AdditionalEffectMetadata> MappedEffects);
+        Dictionary<(int Id, short Level), AdditionalEffectMetadata> MappedEffects,
+        HashSet<int> PlayedIds);
 
     private static Data? data;
 
@@ -60,8 +62,10 @@ public class SkillRuleDataTests {
                 language => new SkillMapper(reader, language, played));
             var effectMapper = new AdditionalEffectMapper(reader, played);
             effectMapper.Process();
+            HashSet<int> playedIds = played == null ? [] : PlayedClientSkills.SelectSkills(played.Files
+                .Where(file => PlayedClientSkills.IsSkillFile(file.Name)).Select(file => played.GetXmlDocument(file)), ClientListedRows.Available, (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale)).Keys.ToHashSet();
             data = new Data(skills, effects, mapped.ToDictionary(skill => skill.Id),
-                effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)));
+                effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)), playedIds);
         } finally {
             FeatureLocaleFilter.Features = features;
         }
@@ -97,11 +101,15 @@ public class SkillRuleDataTests {
         return triggers.SelectMany(trigger => trigger.skillID).ToHashSet();
     }
 
-    // Checks each pack attack against its stored attack: the stored value is one the pack gives at that place.
-    private static List<string> Mismatches<T>(Func<SkillAttackData, T> pack, Func<SkillMetadataAttack, T> stored, out int rows) {
+    // Checks each pack attack against its stored attack: the stored value is one the pack gives at that place. With
+    // clientWins, the skills the played client has are left to SkillClientFieldsDataTests (the client's value is stored).
+    private static List<string> Mismatches<T>(Func<SkillAttackData, T> pack, Func<SkillMetadataAttack, T> stored, out int rows, bool clientWins = false) {
         var failures = new List<string>();
         rows = 0;
         foreach (var group in PackAttacks().GroupBy(row => (row.Id, row.Level, row.Motion, row.Attack))) {
+            if (clientWins && data!.PlayedIds.Contains(group.Key.Id)) {
+                continue;
+            }
             SkillMetadataAttack? attack = Stored(group.Key.Id, group.Key.Level, group.Key.Motion, group.Key.Attack);
             if (attack == null) {
                 continue;
@@ -184,13 +192,14 @@ public class SkillRuleDataTests {
     }
 
     // releaseObjectWeaponOnHit (skillattackdata.cpp:587, 1 when not given; HitRuleTests): every attack row with 0 keeps
-    // the target's object weapon, every other row lets it go.
+    // the target's object weapon, every other row lets it go. A skill the played client has stores the client's row
+    // (SkillClientFieldsDataTests).
     [Test]
     public void EveryReleaseObjectWeaponOnHitRow_IsStored() {
         var values = PackAttacks().GroupBy(row => row.Pack.releaseObjectWeaponOnHit).ToDictionary(group => group.Key, group => group.Count());
         TestContext.Out.WriteLine("attack rows by releaseObjectWeaponOnHit: " + string.Join(", ", values.OrderBy(value => value.Key).Select(value => $"{value.Key}: {value.Value}")));
         Assert.That(values.Keys, Does.Contain(0).And.Contain(1));
-        List<string> failures = Mismatches(attack => attack.releaseObjectWeaponOnHit == 0, attack => attack.KeepObjectWeaponOnHit, out int rows);
+        List<string> failures = Mismatches(attack => attack.releaseObjectWeaponOnHit == 0, attack => attack.KeepObjectWeaponOnHit, out int rows, clientWins: true);
         Assert.That(failures, Is.Empty, $"of {rows} stored attacks");
     }
 
@@ -230,13 +239,14 @@ public class SkillRuleDataTests {
     // kinds disableWater (SkillData::Load, skilloverlapcompare.cpp:848; SkillGateWatchTests): every skill keeps it, so a
     // cast the client would refuse on water (mypc.cpp:2492) is logged with the gate switch on. A skill whose only basic
     // is under a feature this parse leaves out (10500065 under JobChange_01) is not compared; its stored value is listed.
+    // A skill the played client has stores the client's value (SkillClientFieldsDataTests).
     [Test]
     public void EveryDisableWaterSkill_IsStored() {
         var failures = new List<string>();
         var unread = new List<int>();
         int rows = 0;
         foreach (var group in data!.Skills.GroupBy(skill => skill.Id)) {
-            if (!data.Mapped.TryGetValue(group.Key, out StoredSkillMetadata? stored)) {
+            if (!data.Mapped.TryGetValue(group.Key, out StoredSkillMetadata? stored) || data.PlayedIds.Contains(group.Key)) {
                 continue;
             }
             if (group.All(skill => skill.Data.basic == null)) {

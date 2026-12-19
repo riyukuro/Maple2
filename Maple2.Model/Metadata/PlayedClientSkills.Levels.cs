@@ -40,11 +40,13 @@ public static partial class PlayedClientSkills {
     }
 
     // The skill's stateAttr (SkillData::Load, skilloverlapcompare.cpp:852-871); the recharge share as Read takes it.
+    // battle is the one that is on where the client's data does not give it (the SkillData constructor sets
+    // m_bBattle; StateSkill takes the battle stance on it, stateskill.cpp:431).
     public static SkillMetadataState BuildState(int id, XmlElement skill) {
         XmlElement? state = Child(Child(skill, "basic"), "stateAttr");
         int origin = Number(skill, "originID");
         return new SkillMetadataState(
-            InBattle: Number(state, "battle") != 0,
+            InBattle: Number(state, "battle", 1) != 0,
             SuperArmor: (SuperArmor) Number(state, "superArmor"),
             UseInGameTime: Number(state, "useInGameTime") != 0,
             CooldownGroupId: Number(state, "cooldownGroupID"),
