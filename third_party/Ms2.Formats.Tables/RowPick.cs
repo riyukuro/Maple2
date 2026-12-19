@@ -32,12 +32,13 @@ public sealed class RowPick
     public static string Locale(XElement e) => (string)e.Attribute("locale") ?? "";
     public static string Feature(XElement e) => (string)e.Attribute("feature") ?? "";
 
-    /// <summary>IsElementAvailable: the client's locale or none, and an enabled feature or none.</summary>
+    /// <summary>IsElementAvailable (0x14028f710, commonutil.cpp:1047): the client's locale or none, and an enabled feature
+    /// or none. The locale compare is exact (CString !=), so "kr" is not "KR".</summary>
     public bool Available(XElement e)
     {
         if (this == All) return true;
         string l = Locale(e), f = Feature(e);
-        return (l == "" || string.Equals(l, locale, StringComparison.OrdinalIgnoreCase)) && (f == "" || enabled(f));
+        return (l == "" || string.Equals(l, locale, StringComparison.Ordinal)) && (f == "" || enabled(f));
     }
 
     /// <summary>IsElementFeatureEnabled (0x14028f650): no feature or an enabled one, whatever the locale (FUN_14028f5d0's test).</summary>
@@ -61,9 +62,9 @@ public sealed class RowPick
         string xa = Locale(a), xb = Locale(b);
         if (xa != xb)
         {
-            // FUN_14036dfa0: the client's locale, else the empty one, else A
-            if (string.Equals(xa, locale, StringComparison.OrdinalIgnoreCase)) return a;
-            if (string.Equals(xb, locale, StringComparison.OrdinalIgnoreCase)) return b;
+            // FUN_14036dfa0: the client's locale (an exact compare), else the empty one, else A
+            if (string.Equals(xa, locale, StringComparison.Ordinal)) return a;
+            if (string.Equals(xb, locale, StringComparison.Ordinal)) return b;
             if (xa == "") return a;
             if (xb == "") return b;
         }

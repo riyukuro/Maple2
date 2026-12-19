@@ -46,13 +46,12 @@ public static class ExchangeScrollTable
         public string Feature = "", Locale = "";
     }
 
-    public static Kind ParseKind(string s) => s switch
-    {
-        "exchange" => Kind.Exchange,
-        "upgrade" => Kind.Upgrade,
-        "trading" => Kind.Trading,
-        _ => Kind.None,
-    };
+    /// <summary>Parse_14021a270 (commonenum.cpp:712): CompareNoCase, so "Exchange" is an exchange too.</summary>
+    public static Kind ParseKind(string s) =>
+        s.Equals("exchange", StringComparison.OrdinalIgnoreCase) ? Kind.Exchange
+        : s.Equals("upgrade", StringComparison.OrdinalIgnoreCase) ? Kind.Upgrade
+        : s.Equals("trading", StringComparison.OrdinalIgnoreCase) ? Kind.Trading
+        : Kind.None;
 
     /// <summary>The rows by id, in the order an id was first stored; empty when <paramref name="root"/> is null.</summary>
     public static Dictionary<int, Row> Read(XElement root, RowPick pick)
