@@ -61,8 +61,7 @@ public sealed class SpawnGround {
                 case FieldBoxColliderEntity { IsFluid: false } generated:
                     // A box of GeneratePhysXDimension standing on the entity position, turned about Z only, not scaled
                     // (CubeMapInformationService::GeneratePhysX, cubemapinformationservice_3.cpp:4307-4345).
-                    Matrix4x4 standing = Matrix4x4.CreateRotationZ(placeable.Rotation.Z * MathF.PI / 180f)
-                                         * Matrix4x4.CreateTranslation(placeable.Position);
+                    Matrix4x4 standing = MapColliders.GeneratedBoxTransform(placeable);
                     Vector3 half = 0.5f * generated.Size;
                     AddBox(entity, standing, new Vector3(-half.X, -half.Y, 0), new Vector3(half.X, half.Y, generated.Size.Z));
                     break;

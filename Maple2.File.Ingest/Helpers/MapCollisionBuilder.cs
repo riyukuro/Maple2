@@ -87,8 +87,7 @@ public sealed class MapCollisionBuilder {
                 AddBox("whitebox", tok + disabled, floorOnly, placeable.Rotation, transformation, -0.5f * whitebox.Size, 0.5f * whitebox.Size);
                 return;
             case FieldBoxColliderEntity generated: {
-                Matrix4x4 standing = Matrix4x4.CreateRotationZ(placeable.Rotation.Z * MathF.PI / 180f)
-                                     * Matrix4x4.CreateTranslation(placeable.Position);
+                Matrix4x4 standing = MapColliders.GeneratedBoxTransform(placeable);
                 Vector3 half = 0.5f * generated.Size;
                 AddBox("generated", tok + disabled, floorOnly, placeable.Rotation, standing, new Vector3(-half.X, -half.Y, 0), new Vector3(half.X, half.Y, generated.Size.Z));
                 return;

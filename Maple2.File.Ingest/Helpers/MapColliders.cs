@@ -35,6 +35,15 @@ public static class MapColliders {
     }
 
     /// <summary>
+    /// The world transform of a cube's GeneratePhysX box: the box stands on the entity position, turned about Z only and
+    /// not scaled (CubeMapInformationService::GeneratePhysX, cubemapinformationservice_3.cpp:4307-4345). The box itself
+    /// runs from -half to +half of GeneratePhysXDimension in X and Y and from 0 to its Z.
+    /// </summary>
+    public static Matrix4x4 GeneratedBoxTransform(IPlaceable placeable) {
+        return Matrix4x4.CreateRotationZ(placeable.Rotation.Z * MathF.PI / 180f) * Matrix4x4.CreateTranslation(placeable.Position);
+    }
+
+    /// <summary>
     /// The collider for <paramref name="entity"/>, or null when it makes none (breakables, disabled collision, a mesh
     /// without a known NIF). Its <c>Bounds</c> are in world space. A vibrate entity takes <paramref name="vibrateIndex"/>;
     /// the caller advances it when the result is a <see cref="FieldVibrateEntity"/>. Unknown NIF assets are reported once

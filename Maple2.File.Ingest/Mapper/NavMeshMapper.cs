@@ -30,6 +30,8 @@ public class NavMeshMapper {
     private readonly HashSet<string> xBlocks;
     private readonly NavmeshInput input;
     private bool built; // GenerateNavMesh wrote a navmesh for the map being parsed
+    private readonly bool inMemory; // Bake: the navmesh is kept in baked, no navmesh, hash or input file is read or written
+    private DtNavMesh? baked;
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
     private const long BigMapCells = 20_000_000; // cells of the heightfield from which the build collects the solid heightfield at once
@@ -114,6 +116,20 @@ public class NavMeshMapper {
 
         input = new NavmeshInput(exportedReader);
         Map(exportedReader, xBlockParser);
+    }
+
+    private NavMeshMapper(M2dReader exportedReader) {
+        xBlocks = [];
+        input = new NavmeshInput(exportedReader);
+        inMemory = true;
+    }
+
+    // Builds one map's navmesh in memory and returns it (null when the build fails), without reading or writing the
+    // navmesh, hash and input files: the tests bake maps with it and leave the stored navmeshes alone.
+    internal static DtNavMesh? Bake(string xblock, M2dReader exportedReader, XBlockParser xBlockParser) {
+        var mapper = new NavMeshMapper(exportedReader);
+        xBlockParser.ParseMap(xblock, entities => mapper.GenerateNavMesh(xblock, entities));
+        return mapper.baked;
     }
 
     private void Map(M2dReader exportedReader, XBlockParser xBlockParser) {
@@ -207,7 +223,9 @@ public class NavMeshMapper {
                 if (mapProperties.CubeType == "Fluid") {
                     isFluid = true;
                 }
-                GenerateCube(mapProperties, transform, verts, tris, areas);
+                // The GeneratePhysX box is not scaled and turns about Z only, as in the client and the server's collision.
+                var cube = new Transform { Transformation = MapColliders.GeneratedBoxTransform(placeable) * DotRecastHelper.MapRotation };
+                GenerateCube(mapProperties, cube, verts, tris, areas);
             }
 
             foreach (NiPhysXProp prop in document?.PhysXProps ?? []) {
@@ -299,6 +317,13 @@ public class NavMeshMapper {
             step = "navmesh";
             DtNavMesh? navMesh = BuildNavMesh(meshData, DotRecastHelper.VERTS_PER_POLY);
             if (navMesh == null) {
+                return;
+            }
+
+            if (inMemory) {
+                baked = navMesh;
+                built = true;
+                Console.WriteLine($"Baked navmesh for {xblock} in {stopwatch.ElapsedMilliseconds}ms");
                 return;
             }
 
