@@ -388,14 +388,14 @@ public static class ItemValuesCommand {
         string? port = Environment.GetEnvironmentVariable("DB_PORT");
         string? database = Environment.GetEnvironmentVariable(databaseVariable);
         string? user = Environment.GetEnvironmentVariable("DB_USER");
-        string? password = Environment.GetEnvironmentVariable("DB_PASSWORD");
-        if (server == null || port == null || database == null || user == null || password == null) {
+        string? secret = Environment.GetEnvironmentVariable("DB_PASSWORD");
+        if (server == null || port == null || database == null || user == null || secret == null) {
             throw new ArgumentException($"Database connection information was not set (DB_IP, DB_PORT, {databaseVariable}, DB_USER, DB_PASSWORD)");
         }
         var builder = new MySqlConnectionStringBuilder {
             Server = server, Port = uint.Parse(port, CultureInfo.InvariantCulture), Database = database, UserID = user, OldGuids = true,
         };
-        builder[nameof(builder.Password)] = password;
+        builder[nameof(builder.Password)] = secret;
         return builder.ConnectionString;
     }
 }
