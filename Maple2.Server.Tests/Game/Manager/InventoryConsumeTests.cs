@@ -81,6 +81,42 @@ public class InventoryConsumeTests {
         Assert.That(Held(session, KeyId) + Held(session, BoxId), Is.EqualTo(0));
     }
 
+    // Stacks of one tag that are taken whole and the one taken in part, in one take: the plan holds each stack once, so
+    // the take never meets a stack it already removed (the stack-removed-twice failure of an attribute change's take).
+    [Test]
+    public void StacksOfOneTag_AreTakenWholeAndInPart() {
+        var test = new TestGameSession();
+        Maple2.Model.Game.Item first = test.Store(Tagged(KeyId, KeyTag), 1);
+        Maple2.Model.Game.Item second = test.Store(Tagged(BoxId, KeyTag), 2);
+        Maple2.Model.Game.Item third = test.Store(Tagged(BoxId + 1, KeyTag), 5);
+        GameSession session = test.Start();
+
+        bool taken = session.Item.Inventory.Consume([new IngredientInfo(KeyTag, 4)]);
+
+        Assert.Multiple(() => {
+            Assert.That(taken, Is.True);
+            Assert.That(session.Item.Inventory.Get(first.Uid), Is.Null);
+            Assert.That(session.Item.Inventory.Get(second.Uid), Is.Null);
+            Assert.That(session.Item.Inventory.Get(third.Uid)?.Amount, Is.EqualTo(4));
+        });
+    }
+
+    // A take of an ingredient the bag lacks, or of a uid already gone, answers false and takes nothing; it never throws.
+    [Test]
+    public void MissingIngredientAndGoneUid_AnswerFalseWithoutThrowing() {
+        var test = new TestGameSession();
+        Maple2.Model.Game.Item only = test.Store(Tagged(KeyId, KeyTag), 1);
+        GameSession session = test.Start();
+
+        Assert.Multiple(() => {
+            Assert.DoesNotThrow(() => session.Item.Inventory.Consume([new IngredientInfo(BoxTag, 1)]));
+            Assert.That(session.Item.Inventory.Consume([new IngredientInfo(BoxTag, 1)]), Is.False);
+            Assert.That(session.Item.Inventory.Consume(only.Uid, 1), Is.True);
+            Assert.That(session.Item.Inventory.Consume(only.Uid, 1), Is.False, "the stack is gone");
+            Assert.That(session.Item.Inventory.Consume(only.Uid + 12345, 1), Is.False, "no such uid");
+        });
+    }
+
     // ConsumeNow (a roulette spin's ticket, a box, a map, a pouch) stores the take before the caller gives anything:
     // the row is lowered, or discarded (owner 0) for the last one, with no session save. Before, the take stayed in
     // memory until the next save while the prize was stored at once, so a crash in between let the claim run again.
