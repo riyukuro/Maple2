@@ -277,8 +277,25 @@ public class TableMapper : TypeMapper<TableMetadata> {
         foreach ((int targetItemId, ItemExtraction item) in parser.ParseItemExtraction()) {
             results.Add(targetItemId, new ItemExtractionTable.Entry(item.TargetItemID, item.TryCount, item.ScrollCount, item.ResultItemID));
         }
+        if (playedReader == null) {
+            return new ItemExtractionTable(results);
+        }
 
-        return new ItemExtractionTable(results);
+        // With a played client the rows are its table's (ClientTableRows.ItemExtraction): the item tooltip and the
+        // extraction dialog list only those, so the server extracts an item only where the client shows it can.
+        Dictionary<int, ItemExtractionTable.Entry> client = PlayedItemExtraction(playedReader, xmlReader, out int skipped);
+        Console.WriteLine(ClientTableRows.Compare(client, results,
+                ("TryCount", entry => entry.TryCount), ("ScrollCount", entry => entry.ScrollCount), ("ResultItemID", entry => entry.ResultItemId))
+            .Line("itemextraction") + $"; {skipped} rows with no scroll count skipped");
+        return new ItemExtractionTable(client);
+    }
+
+    // The client's extraction rows (the played client's table, else the pack's) as the server's entries; the item
+    // mapper takes its glamour forge counts from the same rows.
+    public static Dictionary<int, ItemExtractionTable.Entry> PlayedItemExtraction(M2dReader played, M2dReader pack, out int skipped) {
+        return ClientTableRows.ItemExtraction(ClientTableFiles.Root(played, pack, ClientTableRows.ItemExtractionFile), out skipped)
+            .ToDictionary(entry => entry.Key, entry => new ItemExtractionTable.Entry(entry.Value.TargetItemId, entry.Value.TryCount,
+                entry.Value.ScrollCount, entry.Value.ResultItemId));
     }
 
     // table/reactor.xml and table/reactorstate.xml (the parser has no reader for them). Several locales reuse a
@@ -1024,6 +1041,9 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var results = new Dictionary<int, InstrumentMetadata>();
+        if (playedReader != null) {
+            return PlayedInstruments(categories);
+        }
         foreach ((int id, InstrumentInfo info) in parser.ParseInstrumentInfo()) {
             if (!categories.ContainsKey(info.category)) {
                 Console.WriteLine($"Instrument {id} does not have a matching category: {info.category}");
@@ -1040,6 +1060,47 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 PercussionId: percussionId);
         }
 
+        return new InstrumentTable(results);
+    }
+
+    // With a played client the instruments and their categories are its tables' (ClientTableRows.Instruments and
+    // InstrumentCategories): the instruments it can play and the MIDI program and percussion set it plays each with.
+    // An instrument whose category the client has no row for is left out, as the pack's read leaves it out.
+    private InstrumentTable PlayedInstruments(Dictionary<int, (int MidiId, int PercussionId)> packCategories) {
+        ClientTables.RowPick pick = ClientTableFiles.RowPick();
+        Dictionary<int, ClientTableRows.InstrumentCategory> categories =
+            ClientTableRows.InstrumentCategories(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.InstrumentCategoryFile), pick);
+        Console.WriteLine(ClientTableRows.Compare<(int MidiId, int PercussionId)>(categories.ToDictionary(entry => entry.Key, entry => (entry.Value.GMId, entry.Value.PercussionId)),
+                packCategories, ("GMId", entry => entry.MidiId), ("percussionId", entry => entry.PercussionId))
+            .Line("instrumentcategoryinfo"));
+
+        var pack = new Dictionary<int, InstrumentMetadata>();
+        foreach ((int id, InstrumentInfo info) in parser.ParseInstrumentInfo()) {
+            if (packCategories.TryGetValue(info.category, out (int MidiId, int PercussionId) category)) {
+                pack[id] = new InstrumentMetadata(info.id, info.equipItemId, info.soloRelayScoreCount, info.category, category.MidiId, category.PercussionId);
+            }
+        }
+
+        var results = new Dictionary<int, InstrumentMetadata>();
+        int noCategory = 0;
+        foreach ((int id, ClientTableRows.Instrument info) in
+                 ClientTableRows.Instruments(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.InstrumentFile), pick)) {
+            if (!categories.TryGetValue(info.Category, out ClientTableRows.InstrumentCategory? category)) {
+                noCategory++;
+                continue;
+            }
+            results[id] = new InstrumentMetadata(
+                Id: id,
+                EquipId: info.EquipItemId,
+                ScoreCount: info.SoloRelayScoreCount,
+                Category: info.Category,
+                MidiId: category.GMId,
+                PercussionId: category.PercussionId);
+        }
+        Console.WriteLine(ClientTableRows.Compare(results, pack, ("equipItemId", entry => entry.EquipId),
+                ("soloRelayScoreCount", entry => entry.ScoreCount), ("category", entry => entry.Category),
+                ("GMId", entry => entry.MidiId), ("percussionId", entry => entry.PercussionId))
+            .Line("instrumentinfo") + $"; {noCategory} rows with no category row left out");
         return new InstrumentTable(results);
     }
 
@@ -1483,33 +1544,35 @@ public class TableMapper : TypeMapper<TableMetadata> {
             SocketTransfer: FeatureLocaleFilter.FeatureEnabled("ItemSocketTransfer01"));
     }
 
-    // The client keys its recipes by id from its own pack's table/masteryreceipe.xml, rows its feature and locale filter
-    // keeps (CMasteryTable::LoadReceipes). The KR Live client lists 11 recipes the data folder's pack has no row for
-    // (SkinSocket, ItemMerge and DustExchangeScroll01 rows of smithing and alchemy) and higher gathering rate counts on
-    // 31 breeding and farming rows. The played client's row wins for each id it lists; an id only the data folder's
-    // pack lists is kept (the client never sends it).
-    public static IEnumerable<(int Id, T Recipe)> PlayedRecipesFirst<T>(IEnumerable<(int Id, T Recipe)> played, IEnumerable<(int Id, T Recipe)> pack) {
-        var seen = new HashSet<int>();
-        foreach ((int id, T recipe) in played) {
-            if (seen.Add(id)) {
-                yield return (id, recipe);
-            }
+    // The client keys its recipes by id from its table/masteryreceipe.xml, the rows its feature and locale filter keeps,
+    // a later row of an id replacing an earlier one (CMasteryTable::LoadReceipes, masterytable.cpp:226). With a played
+    // client the recipes are that table's (ClientTableRows.MasteryRecipes): the KR Live client lists 11 recipes the data
+    // folder's pack has no row for (SkinSocket, ItemMerge and DustExchangeScroll01 rows of smithing and alchemy), higher
+    // gathering rate counts on 31 breeding and farming rows, and no row for 35 recipes only the pack lists, which its
+    // mastery windows never show and the server no longer crafts.
+    private MasteryRecipeTable ParseMasteryRecipe() {
+        IEnumerable<(int, MasteryRecipe)> recipes = parser.ParseMasteryRecipe();
+        if (playedReader != null) {
+            Dictionary<int, MasteryRecipeTable.Entry> pack = MasteryRecipeEntries(recipes);
+            Dictionary<int, MasteryRecipeTable.Entry> client = MasteryRecipeEntries(ClientTableRows
+                .MasteryRecipes(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.MasteryRecipeFile), ClientTableFiles.RowPick())
+                .Select(recipe => ((int) recipe.id, recipe)));
+            Console.WriteLine(ClientTableRows.Compare(client, pack, ("masteryType", entry => entry.Type),
+                    ("exceptRewardExp", entry => entry.NoRewardExp), ("requireMastery", entry => entry.RequiredMastery),
+                    ("requireMeso", entry => entry.RequiredMeso), ("requireQuest", entry => string.Join(",", entry.RequiredQuests)),
+                    ("requireLevel", entry => entry.RequiredLevel), ("rewardExp", entry => entry.RewardExp),
+                    ("rewardMastery", entry => entry.RewardMastery), ("highPropLimitCount", entry => entry.HighRateLimitCount),
+                    ("normalPropLimitCount", entry => entry.NormalRateLimitCount), ("habitatMapId", entry => string.Join(",", entry.HabitatMapId)),
+                    ("requireItem", entry => string.Join(",", entry.RequiredItems)), ("rewardItem", entry => string.Join(",", entry.RewardItems)))
+                .Line("masteryreceipe"));
+            return new MasteryRecipeTable(client);
         }
-        foreach ((int id, T recipe) in pack) {
-            if (seen.Add(id)) {
-                yield return (id, recipe);
-            }
-        }
+        return new MasteryRecipeTable(MasteryRecipeEntries(recipes));
     }
 
-    private const string MasteryRecipeFile = "table/masteryreceipe.xml";
-
-    private MasteryRecipeTable ParseMasteryRecipe() {
+    private static Dictionary<int, MasteryRecipeTable.Entry> MasteryRecipeEntries(IEnumerable<(int Id, MasteryRecipe Recipe)> recipes) {
         var results = new Dictionary<int, MasteryRecipeTable.Entry>();
-        IEnumerable<(int, MasteryRecipe)> played = playedReader != null && playedReader.Files.Any(file => file.Name == MasteryRecipeFile)
-            ? PackTables.NewParser(playedReader, language).ParseMasteryRecipe()
-            : [];
-        foreach ((int id, MasteryRecipe recipe) in PlayedRecipesFirst(played, parser.ParseMasteryRecipe())) {
+        foreach ((int id, MasteryRecipe recipe) in recipes) {
             var requiredItems = new List<ItemComponent>();
             ItemComponent? requiredItem1 = ParseMasteryIngredient(recipe.requireItem1);
             if (requiredItem1 != null) requiredItems.Add(requiredItem1);
@@ -1554,7 +1617,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
             results.Add((int) id, entry);
         }
 
-        return new MasteryRecipeTable(results);
+        return results;
     }
 
     private static ItemComponent? ParseMasteryIngredient(IReadOnlyList<string> ingredientArray) {
@@ -2297,7 +2360,28 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 MarketMinPrice: design.marketMinPrice,
                 MarketMaxPrice: design.marketMaxPrice));
         }
-        return new UgcDesignTable(results);
+        if (playedReader == null) {
+            return new UgcDesignTable(results);
+        }
+
+        // With a played client the designs are its table's (ClientTableRows.UgcDesigns): the items its design window
+        // lists, with the grade, currency and prices it shows; the price charged is the one the window or the
+        // blueprint dialog shows (ClientTableRows.CreatePrice).
+        var client = new Dictionary<int, UgcDesignTable.Entry>();
+        foreach ((int id, ClientTableRows.UgcDesign design) in
+                 ClientTableRows.UgcDesigns(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.UgcDesignFile), ClientTableFiles.RowPick())) {
+            client[id] = new UgcDesignTable.Entry(
+                ItemRarity: (short) design.ItemGrade,
+                CurrencyType: (MeretMarketCurrencyType) design.PriceType,
+                CreatePrice: ClientTableRows.CreatePrice(design, Constant.BlueprintId),
+                MarketMinPrice: design.MarketMinPrice,
+                MarketMaxPrice: design.MarketMaxPrice);
+        }
+        Console.WriteLine(ClientTableRows.Compare(client, results, ("itemGrade", entry => entry.ItemRarity),
+                ("priceType", entry => entry.CurrencyType), ("price", entry => entry.CreatePrice),
+                ("marketMinPrice", entry => entry.MarketMinPrice), ("marketMaxPrice", entry => entry.MarketMaxPrice))
+            .Line("ugcdesign"));
+        return new UgcDesignTable(client);
     }
 
     private LearningQuestTable ParseLearningQuestTable() {

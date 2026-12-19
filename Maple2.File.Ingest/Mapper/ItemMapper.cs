@@ -103,8 +103,11 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         int notInPlayed = 0, inPlayed = 0, lockTagsChanged = 0, typesChanged = 0, clientRanks = 0, clientRanksDiffer = 0, playedUnknown = 0;
         int gemIds = 0, gemIdsDiffer = 0;
 
-        Dictionary<int, int> itemExtractionTryCount = tableParser.ParseItemExtraction()
-            .ToDictionary(entry => entry.Id, entry => entry.Extraction.TryCount);
+        // An item's glamour forge count is its extraction row's try count: with a played client, of the row the server's
+        // extraction table keeps (the client's table, TableMapper.PlayedItemExtraction).
+        Dictionary<int, int> itemExtractionTryCount = playedReader != null
+            ? TableMapper.PlayedItemExtraction(playedReader, xmlReader, out _).ToDictionary(entry => entry.Key, entry => entry.Value.TryCount)
+            : tableParser.ParseItemExtraction().ToDictionary(entry => entry.Id, entry => entry.Extraction.TryCount);
 
         var itemSetBonuses = new Dictionary<int, List<int>>();
         foreach ((int id, _, SetItemInfo info) in tableParser.ParseSetItemInfo()) {
