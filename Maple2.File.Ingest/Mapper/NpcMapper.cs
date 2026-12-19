@@ -337,7 +337,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 RotateSpeed: data.speed.rotation,
                 WalkSpeed: data.speed.walk,
                 RunSpeed: data.speed.run,
-                Actions: data.normal.action.Zip(data.normal.prob, (action, prob) => new NpcAction(action, prob)).ToArray(),
+                Actions: Actions(data.normal.action, data.normal.prob),
                 MoveArea: data.normal.movearea,
                 MaidExpired: data.normal.maidExpired),
             Dead: new NpcMetadataDead(
@@ -366,6 +366,13 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         );
         return metadata;
     }
+
+    // The npc's actions with their weights. The client keeps every action when `prob` lists fewer weights and logs
+    // it (npcdata.cpp:1672-1684: the weight array is resized to the action count, the extra ints never set); a weight
+    // the row does not list is 0 here, so the action stays in the list and is picked only when every weight is 0.
+    // Zip would drop the action. No npc row has the shape (KR, NA and the played client checked).
+    internal static NpcAction[] Actions(IReadOnlyList<string> actions, IReadOnlyList<int> probs) =>
+        actions.Select((action, i) => new NpcAction(action, i < probs.Count ? probs[i] : 0)).ToArray();
 
     private static bool EnvironmentAvailable(XmlElement node) =>
         FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
