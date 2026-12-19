@@ -65,6 +65,35 @@ public class FeatureNameCaseTests {
         });
     }
 
+    // A miss looks in a copy keyed without case, built once per Enabled dictionary and kept outside the record: a
+    // lookup changes neither the table's equality nor its json, and a `with` copy answers from its own Enabled.
+    [Test]
+    public void FeatureTable_IsOn_TheFoldedCopy_LeavesTheRecordAsItWas() {
+        var enabled = new Dictionary<string, int>(StringComparer.Ordinal) { ["Event"] = 1, ["Season3"] = 3 };
+        var table = new FeatureTable(enabled);
+        var same = new FeatureTable(enabled);
+        string json = System.Text.Json.JsonSerializer.Serialize(table);
+        Assert.Multiple(() => {
+            for (int i = 0; i < 3; i++) {
+                Assert.That(table.IsOn("event"), Is.True);
+                Assert.That(table.IsOn("season3"), Is.True);
+                Assert.That(table.IsOn("Season4"), Is.False);
+            }
+            Assert.That(table, Is.EqualTo(same));
+            Assert.That(table.GetHashCode(), Is.EqualTo(same.GetHashCode()));
+            Assert.That(System.Text.Json.JsonSerializer.Serialize(table), Is.EqualTo(json));
+
+            FeatureTable other = table with { Enabled = new Dictionary<string, int> { ["Other"] = 2 } };
+            Assert.That(other.IsOn("other"), Is.True);
+            Assert.That(other.IsOn("event"), Is.False);
+            Assert.That(table.IsOn("other"), Is.False);
+
+            var keyedWithoutCase = new FeatureTable(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Event"] = 1 });
+            Assert.That(keyedWithoutCase.IsOn("EVENT"), Is.True);
+            Assert.That(keyedWithoutCase.IsOn("Season3"), Is.False);
+        });
+    }
+
     // The parser's filter takes a row by Features.ContainsKey, so the comparer carries over to every table it filters.
     [Test]
     public void TheParsersFilter_KeepsARowNamingAnOnFeatureInAnotherCase() {
