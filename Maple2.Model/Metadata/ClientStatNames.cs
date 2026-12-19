@@ -9,7 +9,10 @@ namespace Maple2.Model.Metadata;
 public static class ClientStatNames {
     // The basic stats by the client's type name. Flat ones are valueType 1, rates (and abp, pen) valueType 2.
     // finalAttackPower is chosen here: the server has no final attack stat of its own, and the data pack writes the
-    // same rows as finalpaprate and finalmaprate (70002591, 90000764).
+    // same rows as finalpaprate and finalmaprate (70002591, 90000764). defensive_damageV (id 171, valueType 1) is the
+    // physical and magic resistance value pair: the data pack writes the same rows as DefensiveProperty papDamageV and
+    // mapDamageV (10800283, Secret Art: Mark's debuff, "decreases physical and magic resistance"), and the client's
+    // values (-45 to -100 by level) equal the third value of skill 10800281's stringParam at each level.
     public static readonly IReadOnlyDictionary<string, BasicAttribute[]> Basic =
         new Dictionary<string, BasicAttribute[]>(StringComparer.OrdinalIgnoreCase) {
             ["str"] = [BasicAttribute.Strength],
@@ -64,6 +67,7 @@ public static class ClientStatNames {
             ["wapRate"] = [BasicAttribute.MinWeaponAtk, BasicAttribute.MaxWeaponAtk],
             ["improve_stat_wap_u"] = [BasicAttribute.MaxWeaponAtk],
             ["finalAttackPower"] = [BasicAttribute.PhysicalAtk, BasicAttribute.MagicalAtk],
+            ["defensive_damageV"] = [BasicAttribute.PhysicalRes, BasicAttribute.MagicalRes],
         };
 
     // The client's special ability ids (the row order of table/specialabilitystringtable.xml, the id the client reads

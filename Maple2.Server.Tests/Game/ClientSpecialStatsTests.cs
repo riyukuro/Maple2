@@ -109,6 +109,11 @@ public class ClientSpecialStatsTests {
         Assert.That(ClientStatNames.TryClientSpecial(10, out IReadOnlyList<BasicAttribute> conversion, out bool _), Is.True, "atpToBap");
         Assert.That(conversion, Is.Empty, "a conversion is no item stat");
 
+        // defensive_damageV reads the same on items as on additional effects: the resistance value pair.
+        Assert.That(ClientStatNames.TryClientSpecial(171, out IReadOnlyList<BasicAttribute> res, out bool resIsRate), Is.True, "defensive_damageV");
+        Assert.That(res, Is.EqualTo(new[] { BasicAttribute.PhysicalRes, BasicAttribute.MagicalRes }));
+        Assert.That(resIsRate, Is.False);
+
         Assert.That(ClientStatNames.TryClientSpecial(7, out IReadOnlyList<BasicAttribute> same, out bool _), Is.False, "7 means the same on both");
         Assert.That(same, Is.Empty);
     }
