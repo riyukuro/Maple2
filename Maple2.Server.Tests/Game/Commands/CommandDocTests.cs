@@ -83,6 +83,6 @@ public class CommandDocTests {
     public void TextIsPlain() {
         string doc = CommandDoc.Generate();
         Assert.That(doc, Does.Not.Contain("/m" + "nt/").And.Not.Contain("/ho" + "me/"));
-        Assert.That(Regex.IsMatch(doc, @"[\uAC00-\uD7AF]"), Is.False, "no Hangul");
+        Assert.That(doc.Any(c => c >= 0xAC00 && c <= 0xD7AF), Is.False, "no Korean text");
     }
 }
