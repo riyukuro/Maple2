@@ -1,4 +1,4 @@
 repository: https://github.com/riyukuro/MS2Godot
 path: src/Ms2.Formats/Tables
-commit: 2ddd4e1583c9c73e3127bb1b4df25392b13f2407
+commit: 87a82d0423305ff132384b20e2ede91f3d0afe40
 files: EnchantTransformTable.cs ExchangeScrollTable.cs GachaBoxTable.cs IndividualDropBoxTable.cs ItemOptionConstantTable.cs ItemOptionFormula.cs ItemOptionRandomTable.cs ItemOptionVariationTable.cs OptionNameTable.cs RowPick.cs
