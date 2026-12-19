@@ -10,6 +10,7 @@ using Grpc.Health.V1;
 using Maple2.Model.Game;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.World;
 using Maple2.Server.World.Containers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -140,19 +141,16 @@ public class ChannelStartTests {
 
     // The entry of a channel that ends goes in the same step that sets it inactive. Before, it went only when its
     // monitor ended, after the inactive handlers ran: a Game server that took that entry in between (named for its
-    // id) was given an id the World server then dropped, with no monitor.
-    [Test]
-    public async Task AChannelTakenWhileItsInactiveHandlersRun_IsKept() {
+    // id) was given an id the World server then dropped, with no monitor. Both ways a channel ends: its Game server
+    // answers "not serving", or it served and then stopped answering (a killed Game server: connection refused).
+    [TestCase(Answer.NotServing)]
+    [TestCase(Answer.ServingThenGone)]
+    public async Task AChannelTakenWhileItsInactiveHandlersRun_IsKept(Answer mode) {
         const int id = 47;
-        var answer = new FakeHealth();
-        await using WebApplication health = await StartHealth(IPAddress.Parse("127.0.0.2"), Target.BaseGrpcChannelPort + id, answer);
-
-        var lookup = new ChannelClientLookup { StartGraceMs = 0 };
-        var players = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
-        Set(players, "cache", new ConcurrentDictionary<long, PlayerInfo>());
-        Set(players, "channels", lookup);
-        Set(players, "logger", new LoggerConfiguration().CreateLogger());
-        lookup.InjectDependencies(null!, players);
+        var answer = new FakeHealth { Mode = mode };
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer);
+        ChannelClientLookup lookup = Lookup(0);
 
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -163,33 +161,84 @@ public class ChannelStartTests {
             }
         };
 
-        // The first check answers "not serving": past its (zero) grace, the channel ends and its handlers run.
-        lookup.Register("127.0.0.1", "127.0.0.2", false, id, "stopped");
-        Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+        // The checks end the channel (past its zero grace, or after it served) and its handlers run.
+        lookup.Register("127.0.0.1", grpcIp, false, id, "stopped");
+        Assert.That(entered.Wait(TimeSpan.FromSeconds(20)), Is.True);
         // The next Game server's checks get no answer for now: its channel stays pending.
         answer.Hold = true;
-        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, id, "next").channel, Is.EqualTo(id));
+        Assert.That(lookup.Register("127.0.0.1", grpcIp, false, id, "next").channel, Is.EqualTo(id));
         release.Set();
 
         await Task.Delay(1500);
         Assert.That(lookup.ValidChannel(id), Is.True);
         Assert.That(lookup.TryGetActiveEndpoint(id, out _), Is.True);
-        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, id, "next").known, Is.True);
+        Assert.That(lookup.Register("127.0.0.1", grpcIp, false, id, "next").known, Is.True);
         answer.Stop();
+    }
+
+#if !DEBUG
+    // A channel whose Game server stopped while it started ends at its grace, and its monitor ends with it. A monitor
+    // left running would check the dead address for good, and set its dropped entry active once the next Game server
+    // for that id listens there (sending that Game server the channel list and replays a second time).
+    // Release only: a Debug World keeps the entry with its monitor running.
+    [Test]
+    public async Task AChannelPastItsGrace_StopsBeingChecked() {
+        const int id = 48;
+        var answer = new FakeHealth { Mode = Answer.Gone };
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer);
+        ChannelClientLookup lookup = Lookup(0);
+
+        lookup.Register("127.0.0.1", grpcIp, false, id, "dead");
+        Assert.That(Within(10_000, () => !lookup.ValidChannel(id)), Is.True);
+        int checks = answer.Checks;
+        Assert.That(checks, Is.GreaterThan(0));
+        // Two monitor intervals (5 s in Release).
+        await Task.Delay(11_000);
+        Assert.That(answer.Checks, Is.EqualTo(checks));
+    }
+#endif
+
+    public enum Answer { NotServing, ServingThenGone, Gone }
+
+    // A gRPC address of this run: two test runs on one host (each binds the id's port) do not collide.
+    private static string RunAddress() => $"127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(0, 256)}.{Random.Shared.Next(2, 255)}";
+
+    private static ChannelClientLookup Lookup(long startGraceMs) {
+        var lookup = new ChannelClientLookup { StartGraceMs = startGraceMs };
+        var players = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
+        Set(players, "cache", new ConcurrentDictionary<long, PlayerInfo>());
+        Set(players, "channels", lookup);
+        Set(players, "logger", new LoggerConfiguration().CreateLogger());
+        // A channel that becomes active is sent the string boards and the notice banner state.
+        var world = (WorldServer) RuntimeHelpers.GetUninitializedObject(typeof(WorldServer));
+        Set(world, "memoryStringBoards", new ConcurrentDictionary<int, string>());
+        Set(world, "noticeMutex", new object());
+        lookup.InjectDependencies(world, players);
+        return lookup;
     }
 
     private sealed class FakeHealth : Health.HealthBase {
         private readonly TaskCompletionSource stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int checks;
+        public Answer Mode;
         public volatile bool Hold;
+
+        public int Checks => Volatile.Read(ref checks);
 
         public void Stop() => stop.TrySetResult();
 
         public override async Task<HealthCheckResponse> Check(HealthCheckRequest request, ServerCallContext context) {
+            int n = Interlocked.Increment(ref checks);
             if (Hold) {
                 await Task.WhenAny(stop.Task, Task.Delay(Timeout.Infinite, context.CancellationToken));
                 throw new RpcException(new Status(StatusCode.Unavailable, "stopped"));
             }
-            return new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.NotServing };
+            return Mode switch {
+                Answer.NotServing => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.NotServing },
+                Answer.ServingThenGone when n == 1 => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
+                _ => throw new RpcException(new Status(StatusCode.Unavailable, "gone")),
+            };
         }
     }
 
