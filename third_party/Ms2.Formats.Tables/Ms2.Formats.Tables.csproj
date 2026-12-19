@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The client table readers of MS2Godot's Ms2.Formats (src/Ms2.Formats/Tables), copied as they are: see SOURCE and
+         NOTICE.md. Change them in MS2Godot and copy them again with tools/ms2formats/sync-tables.sh. -->
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>disable</Nullable>
+        <LangVersion>12</LangVersion>
+        <RootNamespace>Ms2.Formats.Tables</RootNamespace>
+    </PropertyGroup>
+
+</Project>

@@ -39,6 +39,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Maple2.Server.DebugGame", "
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Maple2.Lab", "Maple2.Lab\Maple2.Lab.csproj", "{AFAA0DC0-CCB2-4530-A1CE-E2F5169FC686}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Ms2.Formats.Tables", "third_party\Ms2.Formats.Tables\Ms2.Formats.Tables.csproj", "{D17AFBF5-22DD-419B-A371-CD213757E0B7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -193,6 +195,18 @@ Global
 		{AFAA0DC0-CCB2-4530-A1CE-E2F5169FC686}.Release|x64.Build.0 = Release|Any CPU
 		{AFAA0DC0-CCB2-4530-A1CE-E2F5169FC686}.Release|x86.ActiveCfg = Release|Any CPU
 		{AFAA0DC0-CCB2-4530-A1CE-E2F5169FC686}.Release|x86.Build.0 = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|x64.Build.0 = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Debug|x86.Build.0 = Debug|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|x64.ActiveCfg = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|x64.Build.0 = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|x86.ActiveCfg = Release|Any CPU
+		{D17AFBF5-22DD-419B-A371-CD213757E0B7}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

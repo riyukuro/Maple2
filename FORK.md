@@ -28,6 +28,12 @@ The ingest (`Maple2.File.Ingest`) fills the metadata database from the folder `M
 - After pulling a commit that touches `Maple2.File.Ingest`, run the ingest again. The bullets below that say "needs a re-ingest" depend on it, and the servers stop at start when the metadata database is older than they are.
   - A commit that adds a server table (the server-table rows, such as `feature.xml`, the features turned on for the locale) is such a commit: a Release server throws `Row does not exist` at start on a metadata database ingested before it, so after the deploy run the ingest before starting the servers. A re-ingest that turns a feature off takes effect at the next server start; a quest granted under it earlier that day (a daily mission) is dropped at the daily reset and not started again.
 
+### Tables read from the client's data (Ms2.Formats)
+
+Some tables are read the way the client's own loader reads them, from the client's data, so the server holds the rows the player's client holds. The reader is the client table code of [MS2Godot](https://github.com/riyukuro/MS2Godot) (`src/Ms2.Formats/Tables`, AGPL-3.0, as this fork), a folder that uses nothing but `System.Xml.Linq`. This fork carries a copy of it as its own project, `third_party/Ms2.Formats.Tables`, so it builds on its own (no submodule, no package): `SOURCE` there names the MS2Godot commit the files come from, `NOTICE.md` the licence, and `tools/ms2formats/sync-tables.sh <MS2Godot checkout> <commit>` copies a newer commit's files in. The copied files are not edited here; a change goes to MS2Godot first.
+
+A table read this way is the played client's file (`MS2_PLAYED_CLIENT_XML`, its region's `table/<locale>/` copy first), else the data pack's, read with the client's row pick for `LOCALE` and the feature levels (a row of the client's locale or none, with its feature on; of two rows of one key the higher feature level, then the client's locale): `Maple2.File.Ingest/Helpers/ClientTableFiles.cs`, where `Root` finds the file and `RowPick` picks the rows, so a mapper reads a table as `<Table>.Read(ClientTableFiles.Root(playedReader, xmlReader, name), ClientTableFiles.RowPick())`. Without `MS2_PLAYED_CLIENT_XML` (the GMS2 profile) the data pack's file is read. Each such table has a table cite in `Maple2.Server.Tests/Ingest`: a synthetic test (`TestPacks` writes the packs) and a test against the played client's data (`PlayedClientData` opens `MS2_DATA_FOLDER` and `MS2_PLAYED_CLIENT_XML` with the ingest's filter, and skips without them, so CI runs only the synthetic ones).
+
 ## How packet layouts are checked
 
 Packet layouts are checked against the client source, not against another server. For each packet type and sub-type, a checker compares two things:
@@ -2105,5 +2111,7 @@ Published commits are not rewritten, so wrong numbers in their subjects are list
 ## Licence
 
 AGPL-3.0, as upstream. See LICENSE.
+
+`third_party/Ms2.Formats.Tables` is a copy of MS2Godot's client table readers (AGPL-3.0, the same licence; the commit is in its `SOURCE`, the notice in its `NOTICE.md`; see "Tables read from the client's data").
 
 Maple2.Lab uses the NuGet package KeraLua 1.4.11 (MIT licence, pinned by version; the package hash is recorded in Maple2.Lab.csproj), which ships Lua 5.4 native libraries (MIT licence) for linux-x64, linux-arm64, Windows and macOS. It is the only package added for it. Both MIT notices are in Maple2.Lab/THIRD-PARTY-NOTICES.md, which the build copies to the output as Maple2.Lab-THIRD-PARTY-NOTICES.md.
