@@ -161,7 +161,7 @@ public class ClientItemOptionRepairTests {
     }
 
     // Repair writes only the option groups it owns: the title and empowerment groups, the enchant, the limit break and
-    // the socketed gems (which keep their own options) are left as they are, and a second repair changes nothing.
+    // the socketed gems (RepairSockets repairs those) are left as they are, and a second repair changes nothing.
     [Test]
     public void Repair_LeavesTheOtherGroupsAndRunsOnce() {
         ClientItemOptionTable table = Table();
@@ -240,5 +240,82 @@ public class ClientItemOptionRepairTests {
         Assert.That(Special(gem.Stats!, ItemStats.Type.Constant), Is.EquivalentTo(expected));
         Assert.That(gem.Stats![ItemStats.Type.Constant].Basic, Is.Empty);
         Assert.That(ClientItemStats.Repair(table, gem), Is.False);
+    }
+
+    private static ItemMetadata GemMetadata() => TestGameSession.Metadata(Gem, type: 13, slotMax: 1) with {
+        ClientOption = new ItemMetadataClientOption(Gem, 0, 1, 0, 0, false),
+    };
+
+    // The options of a weapon attack gem socketed now: socketing copies the bag gem's options (ItemSocketHandler).
+    private static ItemStats FreshlySocketed(ClientItemOptionTable table) =>
+        ClientItemStats.Create(table, new Item(GemMetadata(), Maple2.Model.Metadata.Constant.GemstoneGrade) { Uid = 7_000_005 }, false, Draws(3))!.Clone();
+
+    // The server pack's options of the weapon attack gem: its weapon attack as a flat 5.
+    private static ItemStats ServerMadeGem() {
+        var stats = new ItemStats();
+        stats[ItemStats.Type.Constant].Basic[BasicAttribute.MinWeaponAtk] = new BasicOption(5);
+        stats[ItemStats.Type.Constant].Basic[BasicAttribute.MaxWeaponAtk] = new BasicOption(5);
+        return stats;
+    }
+
+    // A weapon attack gem socketed while its options came from the server pack holds the same options as one socketed
+    // now once repaired, so two copies of the gem add the same; a second repair, and a repair of a gem socketed now,
+    // change nothing. A gem whose data names no client option row keeps its own.
+    [Test]
+    public void AnOldSocketedGem_HoldsWhatAFreshlySocketedOneHolds() {
+        ClientItemOptionTable table = Table();
+        ItemMetadata gemMetadata = GemMetadata();
+        ItemMetadata serverGem = gemMetadata with { Id = Gem + 1, ClientOption = null };
+        ItemMetadata? Lookup(int id) => id == Gem ? gemMetadata : id == serverGem.Id ? serverGem : null;
+        ItemStats fresh = FreshlySocketed(table);
+        Assume.That(Special(fresh, ItemStats.Type.Constant), Is.EquivalentTo(new Dictionary<SpecialAttribute, int> { [WapRate] = 5 }));
+
+        ItemStats serverGemStats = ServerMadeGem();
+        var socket = new ItemSocket(3, [new ItemGemstone(Gem, stats: ServerMadeGem()), new ItemGemstone(serverGem.Id, stats: serverGemStats), null]);
+        var item = new Item(Metadata() with { ClientOption = null }, 4) { Uid = 7_000_006, Socket = socket };
+
+        Assert.That(ClientItemStats.RepairSockets(table, item, Lookup), Is.True);
+        ItemStats repaired = socket.Sockets[0]!.Stats!;
+        Assert.Multiple(() => {
+            Assert.That(Special(repaired, ItemStats.Type.Constant), Is.EquivalentTo(Special(fresh, ItemStats.Type.Constant)));
+            Assert.That(Basic(repaired, ItemStats.Type.Constant), Is.EquivalentTo(Basic(fresh, ItemStats.Type.Constant)), "no flat weapon attack");
+            Assert.That(Basic(repaired, ItemStats.Type.Random), Is.EquivalentTo(Basic(fresh, ItemStats.Type.Random)));
+            Assert.That(repaired[ItemStats.Type.Static].Count, Is.EqualTo(fresh[ItemStats.Type.Static].Count));
+            Assert.That(socket.Sockets[1]!.Stats, Is.SameAs(serverGemStats), "a gem without a client row is left");
+            Assert.That(Basic(serverGemStats, ItemStats.Type.Constant)[BasicAttribute.MinWeaponAtk], Is.EqualTo(5));
+        });
+        Assert.That(ClientItemStats.RepairSockets(table, item, Lookup), Is.False, "a repaired gem is left as it is");
+
+        var now = new Item(Metadata(), 4) { Uid = 7_000_007, Socket = new ItemSocket(1, [new ItemGemstone(Gem, stats: fresh)]) };
+        Assert.That(ClientItemStats.RepairSockets(table, now, Lookup), Is.False, "a gem socketed now is left as it is");
+        Assert.That(ClientItemStats.RepairSockets(ClientItemOptionTable.Empty, new Item(Metadata(), 4) {
+            Socket = new ItemSocket(1, [new ItemGemstone(Gem, stats: ServerMadeGem())]),
+        }, Lookup), Is.False, "nothing without the client's tables");
+    }
+
+    // The load repairs the socketed gems of a stored item, and the item's save writes them.
+    [Test]
+    public void AStoredItemsOldSocketedGem_IsRepairedAtLoad() {
+        test.Register(GemMetadata());
+        Item stored = StoreServerMade(Metadata(), new Dictionary<BasicAttribute, int>());
+        stored.Socket = new ItemSocket(1, [new ItemGemstone(Gem, stats: ServerMadeGem())]);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(test.CharacterId, [stored], []), Is.True);
+        }
+        Assume.That(Basic(Load(stored.Uid).Socket!.Sockets[0]!.Stats!, ItemStats.Type.Constant), Contains.Key(BasicAttribute.MinWeaponAtk), "empty table: stored as socketed");
+
+        test.SetTable(Table());
+        ItemStats fresh = FreshlySocketed(Table());
+        Item loaded = Load(stored.Uid);
+        ItemStats gem = loaded.Socket!.Sockets[0]!.Stats!;
+        Assert.That(Special(gem, ItemStats.Type.Constant), Is.EquivalentTo(Special(fresh, ItemStats.Type.Constant)));
+        Assert.That(gem[ItemStats.Type.Constant].Basic, Is.Empty);
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(test.CharacterId, [loaded], []), Is.True);
+        }
+        test.SetTable(ClientItemOptionTable.Empty);
+        Assert.That(Special(Load(stored.Uid).Socket!.Sockets[0]!.Stats!, ItemStats.Type.Constant), Is.EquivalentTo(Special(fresh, ItemStats.Type.Constant)),
+            "the repaired gem is written at the item's save");
     }
 }

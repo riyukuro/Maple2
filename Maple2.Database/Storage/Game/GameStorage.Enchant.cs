@@ -28,6 +28,7 @@ public partial class GameStorage {
                     + "items keep their stored options. Re-ingest the metadata to load the table.");
             }
             ClientItemStats.Repair(table, item);
+            ClientItemStats.RepairSockets(table, item, id => itemMetadata.TryGet(id, out ItemMetadata? gem) ? gem : null);
         }
         return item;
     }

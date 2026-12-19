@@ -91,6 +91,30 @@ public static class ClientItemStats {
         return changed;
     }
 
+    // The gems socketed in the item: socketing copies the bag gem's options (ItemSocketHandler), so a gem socketed
+    // before its options came from the client's tables holds the server pack's. Each gem whose data names a client
+    // option row is repaired as a bag gem of its item id is (Repair), at the rarity a gem taken out of its socket is
+    // made at (Constant.GemstoneGrade, or the client's rank), so it holds what the same gem socketed now holds. The
+    // other gems are left as they are. True when a gem was changed (it is written with the item at its next save).
+    public static bool RepairSockets(ClientItemOptionTable table, Item item, Func<int, ItemMetadata?> gemMetadata) {
+        if (item.Socket == null || table.Constants.Count == 0) {
+            return false;
+        }
+
+        bool changed = false;
+        foreach (ItemGemstone? gem in item.Socket.Sockets) {
+            if (gem == null || gemMetadata(gem.ItemId) is not { } metadata || !Applies(table, metadata)) {
+                continue;
+            }
+            var bagGem = new Item(metadata, Maple2.Model.Metadata.Constant.GemstoneGrade, initialize: false) { Stats = gem.Stats?.Clone() };
+            if (Repair(table, bagGem)) {
+                gem.Stats = bagGem.Stats;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     // The item's random options rolled again (change attributes): a locked option keeps its stat, and its value when
     // that is locked; the others are drawn from the rest of the item's code as the client's roll draws them (a locked
     // option of the armour group or the special group keeps the others of its group out). The same number of options
