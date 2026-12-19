@@ -90,6 +90,12 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             playedNames = new ItemParser(playedReader, PackTables.PlayedStringFolder(PackTables.PlayedNames(playedReader), language, "itemname.xml")).ItemNames();
             clientBoxEnvironments = PlayedEnvironments(playedBoxes.ContainsKey, available).ToDictionary(entry => entry.Id, entry => entry.Environment);
         }
+        // The played client's row of every item both it and the pack have, whose values replace the pack's
+        // (PlayedItemValues).
+        Dictionary<int, XmlElement?>? playedValueEnvironments = playedReader != null && known != null
+            ? PlayedEnvironments(known.Contains, available).ToDictionary(entry => entry.Id, entry => entry.Environment)
+            : null;
+        var playedValues = new PlayedItemValues.Counts();
         int notInPlayed = 0, inPlayed = 0, lockTagsChanged = 0, typesChanged = 0, clientRanks = 0, clientRanksDiffer = 0, playedUnknown = 0;
         int gemIds = 0, gemIdsDiffer = 0;
 
@@ -123,6 +129,13 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 ItemMetadata taken = ClientItemBoxes.ClientFields(itemMetadata, client);
                 if (taken != itemMetadata) clientFields++;
                 itemMetadata = taken;
+            }
+            if (playedValueEnvironments?.GetValueOrDefault(id) is { } valueEnvironment) {
+                // Built as a played-only item would be, for its values alone; its counts are not the ingest's.
+                var counts = (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer);
+                ItemMetadata client = Build(id, name, PlayedItemData.Read(valueEnvironment, null), true, ItemTermTags.Read(valueEnvironment));
+                (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer) = counts;
+                itemMetadata = PlayedItemValues.Take(itemMetadata, client, playedValues);
             }
             ItemMetadataById[id] = itemMetadata;
             if (known != null) {
@@ -174,6 +187,14 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             Console.WriteLine($"items: {clientBoxesGlobal + clientBoxesIndividual} item boxes open the played client's box instead of the pack's function ({clientBoxesGlobal} global, {clientBoxesIndividual} individual)");
             Console.WriteLine($"items: {repackScrollsTaken} repack scroll lists taken from the played client's item data (another list than the pack's)");
             Console.WriteLine($"items: {clientFields} of those item boxes take the played client's name, stack, category, sell prices, life or limits");
+            Console.WriteLine($"items: {playedValues.Items} items both have take the played client's values; changed: "
+                + $"sell prices {playedValues.SellPrices}, custom sell prices cleared {playedValues.CustomSellPricesCleared} "
+                + $"(sell price at some rarity {playedValues.EffectiveSellPrices}), transfer type {playedValues.TransferType}, "
+                + $"enable break {playedValues.EnableBreak}, gear score {playedValues.GearScore}, repack count {playedValues.RepackCount}, "
+                + $"repack consume count {playedValues.RepackConsumeCount}, socket id {playedValues.SocketId}, level limit {playedValues.Level}, "
+                + $"category {playedValues.Category}, gender {playedValues.Gender}, job limits {playedValues.JobLimits}, "
+                + $"disabled job limits {playedValues.DisableJobLimits}, recommended jobs {playedValues.JobRecommends}, "
+                + $"shop sell {playedValues.ShopSell}, slot max {playedValues.SlotMax}, remake disable {playedValues.RemakeDisable}");
             Console.WriteLine($"items: {clientRanks} client ranks from the played client's item data ({clientRanksDiffer} differ from the server pack's rank)");
             Console.WriteLine($"items: {gemIds} badge gem data ids from the played client's item data ({gemIdsDiffer} are not the item id)");
             Console.WriteLine($"items: {playedOnly} only in the played client's item data, read from it (by id / 1000000: "
