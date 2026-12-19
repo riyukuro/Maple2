@@ -9,19 +9,23 @@ namespace Maple2.File.Ingest.Helpers;
 // has no roll columns (weight, properJobWeight, imProperJobWeight, dropCount, dropCountProbability, grade,
 // gradeProbability, smartDropRate as a percent, dropGroupMinLevel, serverDrop, isApplySmartGenderDrop, isAnnounce,
 // isBindCharacter, disableBreak, constraintsQuest, mapDependency, rePackingLimitCountDeduction, assistBonus); those
-// come from the server pack's original KMS table (ServerDropTable.OriginalFile) and, for a group it does not have,
-// from today's table: the first available server group of the box whose available rows hold every item of the client
-// group. A client row takes the server row of its item (the n-th row of an item the n-th, else the last).
+// come from one server group of the box (Pick): the group of the same dropGroupID in the server pack's original KMS
+// table (ServerDropTable.OriginalFile), else the same id in today's table, else the first group of the box no other
+// client group took (original, then today's); each only when it is available and its available rows hold every item
+// of the client group. A client row takes the server row of its item (the n-th row of an item the n-th, else the
+// last), and every client row stays a row of its own: an item a group lists twice gives two rows, each with its own
+// weight (ServerDropTable.Rows).
 // A box is switched only when every client group has such a server group; otherwise it stays as before
 // (ClientDropBoxes) and is counted as having no retail roll data: no rate is made up. A box whose client groups repeat
 // a group id stays as before too, as the server keys a box's groups by id.
 // A switched box replaces the server table's box of its id (or is added when the server table has none), so the
 // server's rows the client does not list (today's table has later items in many monster boxes) are no longer dropped.
-// The server's table reader keeps one row per item of a group (the last), so of a client group that lists an item twice
-// the last row stays.
 public static class ClientDropRolls {
+    // NoRollData counts the kept boxes; TakenOnly those of them in which every client group has a server group with its
+    // items, but for some only groups other client groups took. OtherGroupId: switched client groups whose rolls come
+    // from a server group of another id. ClientBoxIds: the switched and added boxes.
     public sealed record Counts(int Switched, int Added, int NoRollData, int RepeatedGroupIds, int GroupsFromOriginal, int GroupsFromToday,
-        int GroupsWithoutRolls);
+        int GroupsWithoutRolls, int TakenOnly, int OtherGroupId, IReadOnlySet<int> ClientBoxIds);
 
     // One diff line: the box, the group ("" for the box line), what happened and the box or group before and after.
     public sealed record Line(int BoxId, string GroupId, string Change, string Before, string After);
@@ -40,7 +44,8 @@ public static class ClientDropRolls {
         Dictionary<string, List<XmlElement>> originalBoxes = original == null ? [] : Boxes(original);
         Dictionary<string, List<XmlElement>> todayBoxes = today == null ? [] : Boxes(today);
 
-        int switched = 0, added = 0, noRollData = 0, repeated = 0, fromOriginal = 0, fromToday = 0, withoutRolls = 0;
+        int switched = 0, added = 0, noRollData = 0, repeated = 0, fromOriginal = 0, fromToday = 0, withoutRolls = 0, takenOnly = 0, otherId = 0;
+        var clientBoxIds = new HashSet<int>();
         foreach ((int id, ClientTables.IndividualDropBoxTable.Box box) in client.Boxes) {
             string boxId = id.ToString();
             serverBoxes.TryGetValue(boxId, out List<XmlElement>? current);
@@ -50,17 +55,20 @@ public static class ClientDropRolls {
                 lines?.Add(new Line(id, "", "kept: repeated group id", before, ""));
                 continue;
             }
-            var sources = new List<Source?>();
-            foreach (ClientTables.IndividualDropBoxTable.Group group in box.Groups) {
-                sources.Add(Find(originalBoxes, "original", boxId, group, available) ?? Find(todayBoxes, "today", boxId, group, available));
-            }
+            List<Source?> sources = Pick(box, Groups(originalBoxes, "original", boxId, available), Groups(todayBoxes, "today", boxId, available),
+                out HashSet<int> taken);
             if (sources.Any(source => source == null)) {
                 noRollData++;
-                lines?.Add(new Line(id, "", "kept: no retail roll data", before, ""));
+                bool onlyTaken = taken.Count == sources.Count(source => source == null);
+                if (onlyTaken) {
+                    takenOnly++;
+                }
+                lines?.Add(new Line(id, "", onlyTaken ? "kept: only groups other client groups took hold the items" : "kept: no retail roll data", before, ""));
                 for (int i = 0; i < box.Groups.Count; i++) {
                     if (sources[i] == null) {
                         withoutRolls++;
-                        lines?.Add(new Line(id, box.Groups[i].DropGroupId.ToString(), "no retail roll data", "", Items(box.Groups[i])));
+                        lines?.Add(new Line(id, box.Groups[i].DropGroupId.ToString(), taken.Contains(i) ? "only taken groups hold the items" : "no retail roll data",
+                            "", Items(box.Groups[i])));
                     }
                 }
                 continue;
@@ -82,10 +90,13 @@ public static class ClientDropRolls {
                 } else {
                     fromToday++;
                 }
+                string sourceId = source.Group.GetAttribute("dropGroupID");
+                if (sourceId != box.Groups[i].DropGroupId.ToString()) {
+                    otherId++;
+                }
                 XmlElement group = Group(server, box.Groups[i], source);
                 newBox.AppendChild(group);
-                lines?.Add(new Line(id, box.Groups[i].DropGroupId.ToString(), $"rolls from {source.Table} group {source.Group.GetAttribute("dropGroupID")}",
-                    "", Summary([group], _ => true)));
+                lines?.Add(new Line(id, box.Groups[i].DropGroupId.ToString(), $"rolls from {source.Table} group {sourceId}", "", Summary([group], _ => true)));
             }
             if (current == null) {
                 root.AppendChild(newBox);
@@ -97,24 +108,64 @@ public static class ClientDropRolls {
                 }
                 switched++;
             }
+            clientBoxIds.Add(id);
             lines?.Add(new Line(id, "", current == null ? "added" : "switched", before, Summary(Children(newBox, "group"), _ => true)));
         }
-        return new Counts(switched, added, noRollData, repeated, fromOriginal, fromToday, withoutRolls);
+        return new Counts(switched, added, noRollData, repeated, fromOriginal, fromToday, withoutRolls, takenOnly, otherId, clientBoxIds);
     }
 
-    private static Source? Find(Dictionary<string, List<XmlElement>> boxes, string table, string boxId, ClientTables.IndividualDropBoxTable.Group group,
-            Func<XmlElement, bool> available) {
-        if (!boxes.TryGetValue(boxId, out List<XmlElement>? found)) {
-            return null;
-        }
-        var items = group.Rows.Select(row => row.ItemId.ToString()).ToHashSet();
-        foreach (XmlElement serverGroup in found.SelectMany(box => Children(box, "group")).Where(available)) {
-            List<XmlElement> rows = Children(serverGroup, "v").Where(available).ToList();
-            if (rows.Count > 0 && items.IsSubsetOf(rows.Select(row => row.GetAttribute("itemID")))) {
-                return new Source(table, serverGroup, rows);
+    // The server group each client group takes its rolls from (null: none), in two passes so that no earlier client
+    // group can take a group of the same id first:
+    // 1. the group of the same dropGroupID in the original table, else the one of the same id in today's table;
+    // 2. for a client group with neither, the first group of the box (original, then today's) no client group took.
+    // A candidate must be available, and its available rows must hold every item of the client group.
+    // Today's group of the same id comes before an original group of another id: the id is the slot the server keys,
+    // and a box's groups of other ids often hold the same items with other rolls (a 5% bonus group beside a guaranteed
+    // one, as in box 24001308, or a 50% copy of a 100% group), so a group of another id is taken only when neither
+    // table has the same id with the items. No server group is taken twice; the same id in the other table is another
+    // group. taken: the client groups left without a source only because every group with their items was taken.
+    private static List<Source?> Pick(ClientTables.IndividualDropBoxTable.Box box, List<Source> original, List<Source> today, out HashSet<int> taken) {
+        var sources = new Source?[box.Groups.Count];
+        var used = new HashSet<XmlElement>();
+        List<Source> all = [.. original, .. today];
+        for (int i = 0; i < box.Groups.Count; i++) {
+            ClientTables.IndividualDropBoxTable.Group group = box.Groups[i];
+            string groupId = group.DropGroupId.ToString();
+            sources[i] = all.FirstOrDefault(source => source.Group.GetAttribute("dropGroupID") == groupId && Holds(source, group));
+            if (sources[i] is { } source) {
+                used.Add(source.Group);
             }
         }
-        return null;
+        taken = [];
+        for (int i = 0; i < box.Groups.Count; i++) {
+            if (sources[i] != null) {
+                continue;
+            }
+            List<Source> holding = all.Where(source => Holds(source, box.Groups[i])).ToList();
+            sources[i] = holding.FirstOrDefault(source => !used.Contains(source.Group));
+            if (sources[i] is { } source) {
+                used.Add(source.Group);
+            } else if (holding.Count > 0) {
+                taken.Add(i);
+            }
+        }
+        return [.. sources];
+    }
+
+    // The box's available server groups that have available rows, in table order.
+    private static List<Source> Groups(Dictionary<string, List<XmlElement>> boxes, string table, string boxId, Func<XmlElement, bool> available) {
+        if (!boxes.TryGetValue(boxId, out List<XmlElement>? found)) {
+            return [];
+        }
+        return found.SelectMany(box => Children(box, "group")).Where(available)
+            .Select(group => new Source(table, group, Children(group, "v").Where(available).ToList()))
+            .Where(source => source.Rows.Count > 0)
+            .ToList();
+    }
+
+    private static bool Holds(Source source, ClientTables.IndividualDropBoxTable.Group group) {
+        var items = source.Rows.Select(row => row.GetAttribute("itemID")).ToHashSet();
+        return group.Rows.All(row => items.Contains(row.ItemId.ToString()));
     }
 
     // The client's group with the server group's roll columns.

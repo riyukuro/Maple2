@@ -79,6 +79,12 @@ public static class ServerDropTable {
         return document;
     }
 
+    // A group's rows for the metadata. The parser keeps one row per item of a group (the last; ResolveFeatureLocale by
+    // itemID), which is right for the server's own rows that a locale or feature row overrides. A box the client's rows
+    // built (ClientDropRolls.Counts.ClientBoxIds) has no locale or feature rows, and an item its group lists twice is
+    // two rows, each with its own weight, so it takes every row.
+    public static IEnumerable<IndividualItemDrop.Group.Item> Rows(IndividualItemDrop.Group group, bool clientRows) => clientRows ? group.__v : group.v;
+
     public static IEnumerable<(int Id, IndividualItemDrop Box)> Read(XmlReader xml) {
         var root = (IndividualItemDropRoot) Serializer.Deserialize(xml)!;
         foreach (IndividualItemDrop box in root.dropBox) {

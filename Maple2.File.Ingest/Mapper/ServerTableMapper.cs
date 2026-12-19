@@ -816,7 +816,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
             foreach (IndividualItemDrop.Group group in dropBox.group) {
                 List<IndividualDropItemTable.Item> items = [];
-                foreach (IndividualItemDrop.Group.Item item in group.v) {
+                foreach (IndividualItemDrop.Group.Item item in ServerDropTable.Rows(group, clientRolls?.ClientBoxIds.Contains(id) == true)) {
                     int minCount = item.minCount <= 0 ? 1 : item.minCount;
                     int maxCount = item.maxCount < item.minCount ? item.minCount : item.maxCount;
                     List<IndividualDropItemTable.Item.Rarity> rarities = item.gradeProbability
@@ -875,7 +875,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             results.Add(id, entries);
         }
         if (clientRolls != null) {
-            Console.WriteLine($"individualItemDrop: {clientRolls.Switched + clientRolls.Added} boxes hold the played client's groups and rows ({clientRolls.Switched} switched, {clientRolls.Added} added) with the server's rolls ({clientRolls.GroupsFromOriginal} groups from the original table, {clientRolls.GroupsFromToday} from today's); {clientRolls.NoRollData} boxes kept as they were with no retail roll data for {clientRolls.GroupsWithoutRolls} client groups, {clientRolls.RepeatedGroupIds} kept for a repeated group id");
+            Console.WriteLine($"individualItemDrop: {clientRolls.Switched + clientRolls.Added} boxes hold the played client's groups and rows ({clientRolls.Switched} switched, {clientRolls.Added} added) with the server's rolls ({clientRolls.GroupsFromOriginal} groups from the original table, {clientRolls.GroupsFromToday} from today's); {clientRolls.NoRollData} boxes kept as they were with no retail roll data for {clientRolls.GroupsWithoutRolls} client groups, {clientRolls.RepeatedGroupIds} kept for a repeated group id; {clientRolls.TakenOnly} of the kept boxes only because the groups with the items were taken, {clientRolls.OtherGroupId} switched groups take the rolls of another group id");
         }
         if (clientCounts != null) {
             Console.WriteLine($"individualItemDrop: {clientCounts.Replaced + clientCounts.Appended} boxes taken from the played client's table ({clientCounts.Replaced} replaced, {clientCounts.Appended} added); {clientCounts.GroupsAdded} client groups added to {clientCounts.Short} item boxes ({clientCounts.GroupsMatched} client groups matched a server group by rows, {clientCounts.GroupsOverlapping} shared items with one and were left out); {clientCounts.ServerGroups} groups with the server's weights, {clientCounts.ClientGroups} with the client's rows only");
