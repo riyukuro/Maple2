@@ -17,13 +17,17 @@ namespace Maple2.Server.Tests.Ingest;
 // The item-values migration end to end on a scratch MySQL server: the old rows are snapshotted, the data database is
 // made again with the new rows (as an ingest that drops it), saved copies are seeded, then a dry run (no write), a
 // write (the planned rows only, in one transaction) and a restore from the write's log, which gives the item table
-// back byte for byte (CHECKSUM TABLE and a digest of every row). A restore leaves a row changed after the write.
+// back byte for byte (CHECKSUM TABLE and a digest of every row, of the item and the personal shop entry tables). A
+// restore leaves a row changed after the write. The fallback (a snapshot of an older data database named with
+// --data-db while .env names the new one) runs through the command line entry.
 // MS2_TEST_ITEM_VALUES_DB: a connection string without a database, to a server only for this test; it makes and
-// drops the databases itemvalues_data and itemvalues_game. Without it the test calls Assert.Ignore.
+// drops the databases itemvalues_data, itemvalues_old and itemvalues_game. Without it the test calls Assert.Ignore.
 [NonParallelizable]
 public class ItemValuesDatabaseTests {
     private const string DataDatabase = "itemvalues_data";
     private const string GameDatabase = "itemvalues_game";
+    private const string OldDatabase = "itemvalues_old";
+    private const string ShopTable = "`character-shop-item-data`";
     private const int Armor = 11300795;   // bind on equip; the new row limits it to knights
     private const int Pants = 11400001;   // tradable with 2 trades -> bind on loot
     private const int Stack = 20001091;   // slot max 9999 -> 1
@@ -54,7 +58,7 @@ public class ItemValuesDatabaseTests {
         Metadata(Plain, TransferType.BindOnLoot),
     ];
 
-    private static void SeedData(string connection, IEnumerable<ItemMetadata> rows) {
+    private static void SeedData(string connection, IEnumerable<ItemMetadata> rows, byte socketSlots = 2) {
         using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options);
         context.Database.EnsureDeleted();
         context.Database.EnsureCreated();
@@ -62,7 +66,7 @@ public class ItemValuesDatabaseTests {
         context.TableMetadata.Add(new TableMetadata {
             Name = TableNames.ITEM_SOCKET,
             Table = new ItemSocketTable(new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>> {
-                [1002] = new Dictionary<int, ItemSocketMetadata> { [0] = new(2, 2) },
+                [1002] = new Dictionary<int, ItemSocketMetadata> { [0] = new(socketSlots, socketSlots) },
             }),
         });
         context.SaveChanges();
@@ -75,28 +79,42 @@ public class ItemValuesDatabaseTests {
         return item;
     }
 
-    private static (string Checksum, string Digest) Checksums(string connection) {
+    private static (string Checksum, string Digest, string ShopChecksum, string ShopDigest) Checksums(string connection) {
+        (string checksum, string digest) = Checksums(connection, "item", "Id");
+        (string shopChecksum, string shopDigest) = Checksums(connection, "character-shop-item-data", "OwnerId, ShopId, ShopItemId");
+        return (checksum, digest, shopChecksum, shopDigest);
+    }
+
+    private static (string Checksum, string Digest) Checksums(string connection, string table, string order) {
         using var db = new MySqlConnection(connection);
         db.Open();
         string checksum;
-        using (var command = new MySqlCommand("CHECKSUM TABLE item EXTENDED", db))
+        using (var command = new MySqlCommand($"CHECKSUM TABLE `{table}` EXTENDED", db))
         using (MySqlDataReader reader = command.ExecuteReader()) {
             reader.Read();
             checksum = reader.GetValue(1).ToString()!;
         }
         // Every column of every row, as the server prints it.
         string columns;
-        using (var names = new MySqlCommand("SELECT GROUP_CONCAT(CONCAT('COALESCE(HEX(`', COLUMN_NAME, '`), ''-'')') ORDER BY ORDINAL_POSITION) "
-                   + "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'item'", db)) {
+        using (var names = new MySqlCommand($"SELECT GROUP_CONCAT(CONCAT('COALESCE(HEX(`', COLUMN_NAME, '`), ''-'')') ORDER BY ORDINAL_POSITION) "
+                   + $"FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{table}'", db)) {
             columns = names.ExecuteScalar()!.ToString()!;
         }
         new MySqlCommand("SET SESSION group_concat_max_len = 67108864", db).ExecuteNonQuery();
-        using var digest = new MySqlCommand($"SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', {columns}) ORDER BY Id SEPARATOR ';')) FROM item", db);
+        using var digest = new MySqlCommand($"SELECT MD5(GROUP_CONCAT(CONCAT_WS('|', {columns}) ORDER BY {order} SEPARATOR ';')) FROM `{table}`", db);
         return (checksum, digest.ExecuteScalar()!.ToString()!);
     }
 
     private static List<JsonElement> Lines(string path) =>
         System.IO.File.ReadAllLines(path).Select(line => JsonDocument.Parse(line).RootElement.Clone()).ToList();
+
+    private static string Kind(JsonElement line) => line.GetProperty("kind").GetString()!;
+
+    private static bool HasShop(JsonElement line) => line.TryGetProperty("shopId", out _);
+
+    private static string Body(string snapshot) => string.Join("\n", System.IO.File.ReadLines(snapshot).Skip(1));
+
+    private static string[] Header(string snapshot) => System.IO.File.ReadLines(snapshot).First().Split('\t');
 
     [Test]
     public void SnapshotPlanWriteRestore() {
@@ -106,8 +124,11 @@ public class ItemValuesDatabaseTests {
         }
         string data = $"{server};Database={DataDatabase};oldguids=true";
         string game = $"{server};Database={GameDatabase};oldguids=true";
+        string oldData = $"{server};Database={OldDatabase};oldguids=true";
         string dir = Path.Combine(Path.GetTempPath(), $"itemvalues-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
+        string[] variables = ["DB_IP", "DB_PORT", "DB_USER", "DB_PASSWORD", "DATA_DB_NAME", "GAME_DB_NAME"];
+        Dictionary<string, string?> saved = variables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
         var output = new StringWriter();
         try {
             // Before the re-ingest: the old rows, snapshotted to a file.
@@ -120,7 +141,6 @@ public class ItemValuesDatabaseTests {
 
             Dictionary<int, ItemMetadata> old = OldRows.ToDictionary(row => row.Id);
             long berserker, knight;
-            var expected = new Dictionary<string, string>(); // name -> outcome
             var uids = new Dictionary<string, long>();
             using (var context = new Ms2Context(new DbContextOptionsBuilder().UseMySql(game, ServerVersion.AutoDetect(game)).Options)) {
                 context.Database.EnsureDeleted();
@@ -146,12 +166,19 @@ public class ItemValuesDatabaseTests {
                     context.SaveChanges();
                     uids[name] = model.Id;
                 }
+                void Shop(int shopItemId, long owner, Item item) {
+                    context.Add(new Maple2.Database.Model.Shop.CharacterShopItemData {
+                        ShopId = 1, ShopItemId = shopItemId, OwnerId = owner, StockPurchased = 1, Item = item!,
+                    });
+                    context.SaveChanges();
+                }
                 var binding = new ItemBinding(berserker, "berserker");
                 // Changed: as the old rule made them.
                 Add("armor-bag", berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0));
                 Add("armor-knight", knight, Copy(old[Armor], 4, TransferFlag.Bind, 0, group: ItemGroup.Gear));
                 Add("pants", knight, Copy(old[Pants], 4, TransferFlag.LimitTrade, 2));
                 Add("outfit", knight, Copy(old[Outfit], 3, TransferFlag.None, 0));
+                Shop(1, berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0));
                 // Left.
                 Add("armor-worn-bound", berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, group: ItemGroup.Gear, binding: binding));
                 Add("armor-traded", berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade, 0));
@@ -159,8 +186,17 @@ public class ItemValuesDatabaseTests {
                 Add("pants-bound", berserker, Copy(old[Pants], 4, TransferFlag.LimitTrade, 2, itemBinding: binding));
                 Add("stack", knight, Copy(old[Stack], 1, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, amount: 50));
                 Add("plain", knight, Copy(old[Plain], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0));
+                Shop(2, knight, Copy(old[Pants], 4, TransferFlag.LimitTrade, 1));
             }
-            (string Checksum, string Digest) before = Checksums(game);
+            var names = uids.ToDictionary(entry => entry.Value, entry => entry.Key);
+            string Name(JsonElement line) => HasShop(line)
+                ? $"shop {line.GetProperty("shopId").GetInt32()}/{line.GetProperty("shopItemId").GetInt32()}"
+                : names[line.GetProperty("uid").GetInt64()];
+            (string, string)[] Entries(List<JsonElement> lines, string kind) => lines.Where(line => Kind(line) == kind)
+                .Select(line => (line.GetProperty("reason").GetString()!, Name(line))).ToArray();
+            string[] Changed(List<JsonElement> lines) => lines.Where(line => Kind(line) is "change" or "shop-change")
+                .Select(line => $"{Kind(line)} {Name(line)}").Order().ToArray();
+            var before = Checksums(game);
 
             // Dry run: the log, nothing written.
             string dryLog = Path.Combine(dir, "dry.jsonl");
@@ -168,75 +204,151 @@ public class ItemValuesDatabaseTests {
             Assert.That(Checksums(game), Is.EqualTo(before));
             Assert.Throws<IOException>(() => ItemValuesCommand.Plan(data, game, snapshot, dryLog, true, false, output), "a log is never overwritten");
             List<JsonElement> dry = Lines(dryLog);
-            long[] Changed(List<JsonElement> lines) => lines.Where(line => line.GetProperty("kind").GetString() == "change")
-                .Select(line => line.GetProperty("uid").GetInt64()).Order().ToArray();
-            var changed = new[] { "armor-bag", "armor-knight", "pants", "outfit" }.Select(name => uids[name]).Order().ToArray();
+            string[] changed = ["change armor-bag", "change armor-knight", "change outfit", "change pants", "shop-change shop 1/1"];
             Assert.That(Changed(dry), Is.EqualTo(changed));
-            var left = dry.Where(line => line.GetProperty("kind").GetString() == "leave")
-                .Select(line => (line.GetProperty("reason").GetString(), line.GetProperty("uid").GetInt64())).OrderBy(entry => entry.Item2).ToArray();
+            (string, string)[] left = Entries(dry, "leave");
             Assert.That(left, Is.EquivalentTo(new[] {
-                (ItemValuesPlan.JobLimit, uids["armor-worn-bound"]),
-                (ItemValuesPlan.Bound, uids["armor-worn-bound"]),
-                (ItemValuesPlan.Changed, uids["armor-traded"]),
-                (ItemValuesPlan.Changed, uids["pants-traded"]),
-                (ItemValuesPlan.Bound, uids["pants-bound"]),
-                (ItemValuesPlan.OverCap, uids["stack"]),
+                (ItemValuesPlan.Bound, "armor-worn-bound"),
+                (ItemValuesPlan.Changed, "armor-traded"),
+                (ItemValuesPlan.Changed, "pants-traded"),
+                (ItemValuesPlan.Bound, "pants-bound"),
+                (ItemValuesPlan.Changed, "shop 1/2"),
             }));
-            Assert.That(dry.Any(line => line.GetProperty("kind").GetString() == "change" && line.GetProperty("uid").GetInt64() == uids["plain"]), Is.False);
+            Assert.That(Entries(dry, "logged"), Is.EquivalentTo(new[] {
+                (ItemValuesPlan.JobLimit, "armor-worn-bound"),
+                (ItemValuesPlan.OverCap, "stack"),
+            }));
+            JsonElement summary = dry.Single(line => Kind(line) == "summary");
+            Assert.That((summary.GetProperty("changes").GetInt32(), summary.GetProperty("shopChanges").GetInt32(), summary.GetProperty("transfer").GetInt32(),
+                summary.GetProperty("sockets").GetInt32(), summary.GetProperty("socketTransfer").GetInt32()), Is.EqualTo((5, 1, 4, 1, 1)));
+            JsonElement header = dry.First();
+            Assert.That((header.GetProperty("dataDb").GetString(), header.GetProperty("gameDb").GetString(), header.GetProperty("snapshotMd5").GetString()),
+                Is.EqualTo((DataDatabase, GameDatabase, Header(snapshot)[3])));
 
             // Write: the same rows, committed.
             string writeLog = Path.Combine(dir, "write.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, writeLog, true, true, output), Is.Zero, output.ToString());
             List<JsonElement> written = Lines(writeLog);
             Assert.That(Changed(written), Is.EqualTo(changed));
-            JsonElement result = written.Single(line => line.GetProperty("kind").GetString() == "result");
-            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 4)));
-            (string Checksum, string Digest) after = Checksums(game);
+            JsonElement result = written.Single(line => Kind(line) == "result");
+            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 5)));
+            var after = Checksums(game);
             Assert.That(after.Digest, Is.Not.EqualTo(before.Digest));
-            using (var db = new MySqlConnection(game)) {
+            Assert.That(after.ShopDigest, Is.Not.EqualTo(before.ShopDigest));
+            string Scalar(string sql) {
+                using var db = new MySqlConnection(game);
                 db.Open();
-                string Column(string column, long uid) =>
-                    new MySqlCommand($"SELECT {column} FROM item WHERE Id = {uid}", db).ExecuteScalar()?.ToString() ?? "NULL";
-                Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[24, 1]"));
-                Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-knight"]), Is.EqualTo("[24, 1]"));
-                Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 2]"));
-                Assert.That(Column("JSON_EXTRACT(Socket, '$.MaxSlots')", uids["outfit"]), Is.EqualTo("2"));
-                Assert.That(Column("JSON_LENGTH(Socket, '$.Sockets')", uids["outfit"]), Is.EqualTo("2"));
-                Assert.That(Column("JSON_EXTRACT(Transfer, '$.NoSocketTransfer')", uids["outfit"]), Is.EqualTo("true"));
+                return new MySqlCommand(sql, db).ExecuteScalar()?.ToString() ?? "NULL";
             }
+            string Column(string column, long uid) => Scalar($"SELECT {column} FROM item WHERE Id = {uid}");
+            string ShopColumn(string column, int shopItemId) => Scalar($"SELECT {column} FROM {ShopTable} WHERE ShopId = 1 AND ShopItemId = {shopItemId}");
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[24, 1]"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-knight"]), Is.EqualTo("[24, 1]"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 2]"));
+            Assert.That(Column("JSON_EXTRACT(Socket, '$.MaxSlots')", uids["outfit"]), Is.EqualTo("2"));
+            Assert.That(Column("JSON_LENGTH(Socket, '$.Sockets')", uids["outfit"]), Is.EqualTo("2"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.NoSocketTransfer')", uids["outfit"]), Is.EqualTo("true"));
+            Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 1), Is.EqualTo("[24, 1]"));
             // A second plan finds nothing more to change.
             string againLog = Path.Combine(dir, "again.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, againLog, true, false, output), Is.Zero, output.ToString());
             Assert.That(Changed(Lines(againLog)), Is.Empty);
-            Assert.That(Lines(againLog).Count(line => line.GetProperty("kind").GetString() == "leave"), Is.EqualTo(left.Length), "the copies written are not logged again");
+            Assert.That(Entries(Lines(againLog), "leave"), Is.EquivalentTo(left), "the copies written are not logged again");
 
-            // Restore: a dry run's log is refused (it wrote nothing), a dry run writes nothing, the write gives every row
-            // back byte for byte.
+            // Restore: a dry run's log, a rolled-back write's and a write's without its result line are refused (they
+            // wrote nothing or are not known to have); a dry run writes nothing; the write gives every row back byte
+            // for byte.
             Assert.That(ItemValuesCommand.Restore(game, dryLog, true, output), Is.EqualTo(1), output.ToString());
+            string[] writeLines = System.IO.File.ReadAllLines(writeLog);
+            string noResult = Path.Combine(dir, "no-result.jsonl");
+            System.IO.File.WriteAllLines(noResult, writeLines.Where(line => !line.Contains("\"kind\":\"result\"")));
+            Assert.That(ItemValuesCommand.Restore(game, noResult, true, output), Is.EqualTo(1), output.ToString());
+            string rolledBack = Path.Combine(dir, "rolled-back.jsonl");
+            System.IO.File.WriteAllLines(rolledBack, writeLines.Select(line => line.Replace("\"committed\":true", "\"committed\":false")));
+            Assert.That(ItemValuesCommand.Restore(game, rolledBack, true, output), Is.EqualTo(1), output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(after));
             Assert.That(ItemValuesCommand.Restore(game, writeLog, false, output), Is.Zero, output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(after));
             Assert.That(ItemValuesCommand.Restore(game, writeLog, true, output), Is.Zero, output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(before));
 
-            // A row the game changed after the write is not restored over.
+            // A row or shop entry the game changed after the write is not restored over.
             string secondLog = Path.Combine(dir, "second.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, secondLog, true, true, output), Is.Zero, output.ToString());
-            using (var db = new MySqlConnection(game)) {
-                db.Open();
-                new MySqlCommand($"UPDATE item SET Transfer = JSON_SET(Transfer, '$.RemainTrades', 0) WHERE Id = {uids["pants"]}", db).ExecuteNonQuery();
-            }
+            Scalar($"UPDATE item SET Transfer = JSON_SET(Transfer, '$.RemainTrades', 0) WHERE Id = {uids["pants"]}");
+            Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.Transfer.RemainTrades', 0) WHERE ShopId = 1 AND ShopItemId = 1");
             Assert.That(ItemValuesCommand.Restore(game, secondLog, true, output), Is.Zero, output.ToString());
-            using (var db = new MySqlConnection(game)) {
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 0]"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[14]"));
+            Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 1), Is.EqualTo("[24, 0]"));
+
+            // The fallback through the command line entry, as the ingest runs it: .env (loaded over the environment)
+            // names the re-ingested data database and a game database that is not there; the options win.
+            var connection = new MySqlConnectionStringBuilder(server);
+            string dotenv = Path.Combine(dir, ".env");
+            System.IO.File.WriteAllLines(dotenv, [
+                $"DB_IP={connection.Server}", $"DB_PORT={connection.Port}", $"DB_USER={connection.UserID}", $"DB_PASSWORD={connection.Password}",
+                $"DATA_DB_NAME={DataDatabase}", "GAME_DB_NAME=itemvalues_not_there",
+            ]);
+            Maple2.Tools.DotEnv.Load(dotenv);
+            // An older data database from a dump of the item table alone: the itemsocket table comes from --socket-db.
+            SeedData(oldData, OldRows);
+            using (var db = new MySqlConnection(oldData)) {
                 db.Open();
-                Assert.That(new MySqlCommand($"SELECT JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades') FROM item WHERE Id = {uids["pants"]}", db).ExecuteScalar(),
-                    Is.EqualTo("[24, 0]"));
-                Assert.That(new MySqlCommand($"SELECT JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades') FROM item WHERE Id = {uids["armor-bag"]}", db).ExecuteScalar(),
-                    Is.EqualTo("[14]"));
+                new MySqlCommand("DROP TABLE `table`", db).ExecuteNonQuery();
             }
+            string oldSnapshot = Path.Combine(dir, "old.tsv");
+            var cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["snapshot", "--data-db", OldDatabase, oldSnapshot], cli), Is.EqualTo(1), cli.ToString());
+            Assert.That(System.IO.File.Exists(oldSnapshot), Is.False);
+            cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["snapshot", "--data-db", OldDatabase, "--socket-db", DataDatabase, oldSnapshot], cli),
+                Is.Zero, cli.ToString());
+            Assert.That(cli.ToString(), Does.StartWith($"item-values: data db {OldDatabase} @ {connection.Server}:{connection.Port}, itemsocket table from {DataDatabase}"));
+            Assert.That(Body(oldSnapshot), Is.EqualTo(Body(snapshot)));
+            Assert.That(Header(oldSnapshot)[3..], Is.EqualTo(Header(snapshot)[3..]), "body and itemsocket md5");
+            // Without --data-db the snapshot is of the re-ingested data: the plan refuses it unless --same-data.
+            string newSnapshot = Path.Combine(dir, "new.tsv");
+            cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["snapshot", newSnapshot], cli), Is.Zero, cli.ToString());
+            Assert.That(cli.ToString(), Does.StartWith($"item-values: data db {DataDatabase} @"));
+            string sameLog = Path.Combine(dir, "same.jsonl");
+            cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["plan", "--snapshot", newSnapshot, "--log", sameLog, "--game-db", GameDatabase], cli),
+                Is.EqualTo(1), cli.ToString());
+            Assert.That(cli.ToString(), Does.Contain("0 item rows differ"));
+            Assert.That(System.IO.File.Exists(sameLog), Is.False);
+            cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["plan", "--snapshot", newSnapshot, "--log", sameLog, "--game-db", GameDatabase, "--same-data"], cli),
+                Is.Zero, cli.ToString());
+            // The old snapshot plans against .env's data database and the named game database.
+            string cliLog = Path.Combine(dir, "cli.jsonl");
+            cli = new StringWriter();
+            Assert.That(ItemValuesCommand.Run(["plan", "--snapshot", oldSnapshot, "--log", cliLog, "--sockets", "--game-db", GameDatabase], cli),
+                Is.Zero, cli.ToString());
+            Assert.That(cli.ToString(), Does.StartWith($"item-values: data db {DataDatabase} @ {connection.Server}:{connection.Port}, game db {GameDatabase} @"));
+            Assert.That(cli.ToString(), Does.Contain("4 item rows differ"));
+            Assert.That(Changed(Lines(cliLog)), Is.EqualTo(new[] { "change armor-bag", "change armor-knight", "change outfit" }), "the rows the partial restore put back");
+
+            // The itemsocket table is not the snapshot's: --sockets refuses, without it the plan runs.
+            SeedData(data, NewRows, socketSlots: 3);
+            string socketLog = Path.Combine(dir, "socket.jsonl");
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, socketLog, true, false, output), Is.EqualTo(1), output.ToString());
+            Assert.That(System.IO.File.Exists(socketLog), Is.False);
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, socketLog, false, false, output), Is.Zero, output.ToString());
             TestContext.Out.WriteLine(output.ToString());
-            TestContext.Out.WriteLine($"checksum before {before.Checksum} {before.Digest}, after write {after.Checksum} {after.Digest}");
+            TestContext.Out.WriteLine($"checksum before {before}, after write {after}");
         } finally {
+            foreach ((string name, string? value) in saved) {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+            try {
+                using var db = new MySqlConnection(server);
+                db.Open();
+                new MySqlCommand($"DROP DATABASE IF EXISTS {OldDatabase}", db).ExecuteNonQuery();
+            } catch (MySqlException) {
+                // The server is gone; nothing to drop.
+            }
             Directory.Delete(dir, true);
         }
     }

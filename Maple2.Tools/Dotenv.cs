@@ -5,8 +5,11 @@ namespace Maple2.Tools;
 
 public static class DotEnv {
     public static void Load() {
-        string dotenv = Path.Combine(Paths.SOLUTION_DIR, ".env");
+        Load(Path.Combine(Paths.SOLUTION_DIR, ".env"));
+    }
 
+    // Sets every KEY=value line of the file as an environment variable, over the value already set.
+    public static void Load(string dotenv) {
         if (!File.Exists(dotenv)) {
             Console.WriteLine($"No .env file found at path: {dotenv}");
             return;

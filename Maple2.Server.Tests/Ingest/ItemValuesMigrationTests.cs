@@ -141,9 +141,10 @@ public class ItemValuesMigrationTests {
         Assert.That(plan.Checked, Is.EqualTo(2));
     }
 
-    // A stack above a lowered slot max (9999 -> 1) is left and logged; one within it is not logged.
+    // A stack above a lowered slot max (9999 -> 1) is logged; one within it is not logged. Neither is left: the
+    // transfer rule did not change, so neither is changed either.
     [Test]
-    public void OverCapStack_IsLeftAndLogged() {
+    public void OverCapStack_IsLogged() {
         ItemValueRow old = Row(TransferType.BindOnLoot, slotMax: 9999, itemType: 0);
         ItemValueRow now = Row(TransferType.BindOnLoot, slotMax: 1, itemType: 0);
         ItemValuesPlan.Result plan = Plan(old, now, 20001091, [
@@ -151,14 +152,28 @@ public class ItemValuesMigrationTests {
             Copy(2, 20001091, 1, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0), amount: 1),
         ]);
         Assert.That(plan.Changes, Is.Empty);
-        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.OverCap));
-        Assert.That(plan.Left.Single().Item.Uid, Is.EqualTo(1));
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Logged.Single().Reason, Is.EqualTo(ItemValuesPlan.OverCap));
+        Assert.That(plan.Logged.Single().Item.Uid, Is.EqualTo(1));
     }
 
-    // A Barbaric piece limited to knights by the new row, worn by a berserker, is left and logged; worn by a knight or
-    // kept in a bag it is not logged.
+    // A logged copy is still changed when its transfer rule changed: it is counted once in the changes and once in
+    // the logged-only group, never as left.
     [Test]
-    public void WornByAJobTheNewLimitRefuses_IsLeftAndLogged() {
+    public void OverCapStackOfAChangedRule_IsChangedAndLogged() {
+        ItemValueRow old = Row(TransferType.Tradable, trades: 2, slotMax: 9999, itemType: 0);
+        ItemValueRow now = Row(TransferType.BindOnLoot, trades: 2, slotMax: 1, itemType: 0);
+        ItemValuesPlan.Result plan = Plan(old, now, 20001091, [Copy(1, 20001091, 4, Transfer(TransferFlag.LimitTrade, 2), amount: 50)]);
+        Assert.That(plan.Changes.Single().Item.Uid, Is.EqualTo(1));
+        Assert.That(plan.Changes.Single().TransferChanged, Is.True);
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Logged.Single().Reason, Is.EqualTo(ItemValuesPlan.OverCap));
+    }
+
+    // A Barbaric piece limited to knights by the new row, worn by a berserker, is logged; worn by a knight or kept in a
+    // bag it is not logged.
+    [Test]
+    public void WornByAJobTheNewLimitRefuses_IsLogged() {
         ItemValueRow old = Row(TransferType.BindOnLoot);
         ItemValueRow now = Row(TransferType.BindOnLoot, jobs: [JobCode.Knight]);
         string transfer = Transfer(TransferFlag.Bind, 0, new DbBinding(7, "Owner"));
@@ -168,8 +183,9 @@ public class ItemValuesMigrationTests {
             Copy(3, Armor, 3, transfer, group: ItemGroup.Default, owner: 7),
         ], jobs: new Dictionary<long, Job> { [7] = Job.Berserker, [8] = Job.KnightII });
         Assert.That(plan.Changes, Is.Empty);
-        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.JobLimit));
-        Assert.That(plan.Left.Single().Item.Uid, Is.EqualTo(1));
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Logged.Single().Reason, Is.EqualTo(ItemValuesPlan.JobLimit));
+        Assert.That(plan.Logged.Single().Item.Uid, Is.EqualTo(1));
     }
 
     // With --sockets: an outfit whose socket id changed (0 -> 1002, 2 of 2 open) and whose copy has no socket gets the
@@ -188,7 +204,8 @@ public class ItemValuesMigrationTests {
         ItemValuesPlan.Result plan = Plan(old, now, Outfit, items, sockets: true);
         ItemChange change = plan.Changes.Single();
         Assert.That(change.Item.Uid, Is.EqualTo(1));
-        Assert.That(change.SocketChanged && change.TransferChanged, Is.True);
+        // The no-socket-transfer bit changes with the sockets; the flag and trades do not, so it is no transfer change.
+        Assert.That((change.SocketChanged, change.SocketTransferChanged, change.TransferChanged), Is.EqualTo((true, true, false)));
         DbSocket socket = JsonSerializer.Deserialize<DbSocket>(change.NewSocket!, PropertyBuilderExtensions.Options)!;
         Assert.That((socket.MaxSlots, socket.Sockets.Length, socket.Sockets.All(gem => gem == null)), Is.EqualTo(((byte) 2, 2, true)));
         DbTransfer written = Read(change.NewTransfer);
@@ -216,7 +233,8 @@ public class ItemValuesMigrationTests {
         ItemValuesPlan.Result plan = ItemValuesPlan.Build(old, old, Sockets, [Copy(1, Armor, 3, Transfer(TransferFlag.Bind, 0), socket: socket)],
             new Dictionary<long, Job>(), false);
         Assert.That(plan.Changes, Is.Empty);
-        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketedGem));
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Logged.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketedGem));
     }
 
     // The old rule is the one Item.TransferFlagOf had: every type but 3 and 5 is made as the new rule makes it.

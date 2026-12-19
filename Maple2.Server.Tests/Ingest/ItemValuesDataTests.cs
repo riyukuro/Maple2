@@ -70,6 +70,12 @@ public class ItemValuesDataTests {
             ItemSocketTable sockets = new TableMapper(reader, "en", played, null, locale).ParseItemSocketTable();
             Assert.That(now.Keys, Is.EquivalentTo(old.Keys));
 
+            // The rows item-values plan counts as differing (the snapshot's property and limit text against the data's).
+            string Text(ItemValueRow row) => JsonSerializer.Serialize(row.Property, PropertyBuilderExtensions.Options) + "\t"
+                + JsonSerializer.Serialize(row.Limit, PropertyBuilderExtensions.Options);
+            int rowsDiffer = now.Keys.Count(id => Text(old[id]) != Text(now[id]));
+            TestContext.Out.WriteLine($"{locale}: {rowsDiffer} item rows differ in property or limit");
+            Assert.That(rowsDiffer, hasPlayed ? Is.GreaterThan(0) : Is.Zero);
             int[] ruleChanged = now.Keys.Where(id => ItemValuesPlan.TransferRuleChanged(id, old[id], now[id])).Order().ToArray();
             int[] bindRule = ruleChanged.Where(id => old[id].Limit.TransferType == now[id].Limit.TransferType
                 && old[id].Property.TradableCount == now[id].Property.TradableCount && old[id].Limit.TradeMaxRarity == now[id].Limit.TradeMaxRarity).ToArray();
@@ -98,7 +104,8 @@ public class ItemValuesDataTests {
                 + $"rows of type 3/5 {bindTypes.Length}); socket id changed {socketIds.Length}; slot max lowered {slotMax.Length} ({string.Join(",", slotMax)}); "
                 + $"job limit narrowed {jobLimit.Length}; copies {copies.Count}: changed {plan.Changes.Count}, left {plan.Left.Count}; "
                 + $"with sockets changed {withSockets.Changes.Count} (sockets {withSockets.Changes.Count(change => change.SocketChanged)}), "
-                + $"left {string.Join(", ", withSockets.Left.GroupBy(left => left.Reason).Select(group => $"{group.Key} {group.Count()}"))}");
+                + $"left {string.Join(", ", withSockets.Left.GroupBy(left => left.Reason).Select(group => $"{group.Key} {group.Count()}"))}; "
+                + $"logged only {string.Join(", ", withSockets.Logged.GroupBy(logged => logged.Reason).Select(group => $"{group.Key} {group.Count()}"))}");
 
             Assert.Multiple(() => {
                 // Every copy as the old rule made it takes the new rule's values; no copy of an unchanged rule is looked at.

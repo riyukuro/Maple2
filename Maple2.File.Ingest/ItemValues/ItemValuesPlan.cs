@@ -14,15 +14,21 @@ namespace Maple2.File.Ingest.ItemValues;
 // The item data values an item copy is made with, of one ingest: the row's property and limit blocks.
 public sealed record ItemValueRow(ItemMetadataProperty Property, ItemMetadataLimit Limit);
 
-// A saved item copy as the game database holds it: the JSON columns as stored text (null for SQL NULL).
+// A saved item copy as the game database holds it: the JSON columns as stored text (null for SQL NULL). Shop: the
+// personal shop entry whose Item column holds the copy (character-shop-item-data), null for a row of the item table.
 public sealed record StoredItem(long Uid, int ItemId, long OwnerId, int Rarity, ItemGroup Group, int Amount,
-    string? Transfer, string? Socket, string? Binding);
+    string? Transfer, string? Socket, string? Binding, ShopEntry? Shop = null);
 
-// A copy the migration rewrites: its stored and its new transfer and socket columns.
+// The key of a personal shop entry (with the copy's OwnerId).
+public sealed record ShopEntry(int ShopId, int ShopItemId);
+
+// A copy the migration rewrites: its stored and its new transfer and socket columns. TransferChanged: the flag or
+// trades change; SocketTransferChanged: only the no-socket-transfer bit of the transfer block changes, with the sockets.
 public sealed record ItemChange(StoredItem Item, TransferFlag Flag, int Trades, TransferFlag NewFlag, int NewTrades,
-    string? NewTransfer, string? NewSocket, bool TransferChanged, bool SocketChanged);
+    string? NewTransfer, string? NewSocket, bool TransferChanged, bool SocketChanged, bool SocketTransferChanged);
 
-// A copy the migration leaves as it is and logs, with the reason.
+// A copy the migration leaves as it is (Result.Left), or a copy it only notes (Result.Logged: over-cap, job-limit,
+// socketed-gem; the copy may still be changed), with the reason.
 public sealed record ItemLeft(string Reason, StoredItem Item, string Detail);
 
 // The saved-item migration of the played-client item values (FORK.md, item values): which copies of the items whose
@@ -45,6 +51,7 @@ public static class ItemValuesPlan {
     public sealed class Result {
         public readonly List<ItemChange> Changes = [];
         public readonly List<ItemLeft> Left = [];
+        public readonly List<ItemLeft> Logged = [];
         public int Checked;
     }
 
@@ -174,7 +181,7 @@ public static class ItemValuesPlan {
             // Gems in a socket keep their own transfer block; they are not rewritten.
             foreach (DbGemstone? gem in socket?.Sockets ?? []) {
                 if (gem != null && RuleChanged(gem.ItemId)) {
-                    result.Left.Add(new ItemLeft(SocketedGem, item, $"gem {gem.ItemId}"));
+                    result.Logged.Add(new ItemLeft(SocketedGem, item, $"gem {gem.ItemId}"));
                 }
             }
             if (!old.TryGetValue(item.ItemId, out ItemValueRow? before) || !now.TryGetValue(item.ItemId, out ItemValueRow? after)) {
@@ -182,12 +189,12 @@ public static class ItemValuesPlan {
             }
 
             if (after.Property.SlotMax < before.Property.SlotMax && item.Amount > after.Property.SlotMax) {
-                result.Left.Add(new ItemLeft(OverCap, item, $"amount {item.Amount}, slot max {before.Property.SlotMax} -> {after.Property.SlotMax}"));
+                result.Logged.Add(new ItemLeft(OverCap, item, $"amount {item.Amount}, slot max {before.Property.SlotMax} -> {after.Property.SlotMax}"));
             }
             if (item.Group is ItemGroup.Gear or ItemGroup.Outfit or ItemGroup.Outfit2 && ownerJobs.TryGetValue(item.OwnerId, out Job job)) {
                 JobCode code = job.Code();
                 if (JobAllowed(before.Limit, code) && !JobAllowed(after.Limit, code)) {
-                    result.Left.Add(new ItemLeft(JobLimit, item, $"worn by {job}, limit {string.Join(",", after.Limit.JobLimits)}"));
+                    result.Logged.Add(new ItemLeft(JobLimit, item, $"worn by {job}, limit {string.Join(",", after.Limit.JobLimits)}"));
                 }
             }
 
@@ -216,6 +223,7 @@ public static class ItemValuesPlan {
             }
 
             bool socketDone = false;
+            bool socketTransferDone = false;
             DbSocket? newSocket = socket;
             if (sockets && before.Property.SocketId != after.Property.SocketId) {
                 SocketShape oldShape = SocketShapeOf(item.ItemId, before, item.Rarity, table);
@@ -237,6 +245,7 @@ public static class ItemValuesPlan {
                         if (current != null && oldSocketTransfer != newSocketTransfer && current.NoSocketTransfer == !oldSocketTransfer
                             && current.Binding == null && IsNull(item.Binding)) {
                             newTransfer = current with { NoSocketTransfer = !newSocketTransfer };
+                            socketTransferDone = true;
                         }
                     }
                 }
@@ -245,12 +254,11 @@ public static class ItemValuesPlan {
             if (!transferDone && !socketDone) {
                 continue;
             }
-            bool transferColumn = !ReferenceEquals(newTransfer, transfer);
             result.Changes.Add(new ItemChange(item, stored.Flag, stored.Trades,
                 transferDone ? made.Flag : stored.Flag, transferDone ? made.Trades : stored.Trades,
-                transferColumn ? JsonSerializer.Serialize(newTransfer, PropertyBuilderExtensions.Options) : item.Transfer,
+                transferDone || socketTransferDone ? JsonSerializer.Serialize(newTransfer, PropertyBuilderExtensions.Options) : item.Transfer,
                 socketDone ? (newSocket == null ? null : JsonSerializer.Serialize(newSocket, PropertyBuilderExtensions.Options)) : item.Socket,
-                transferColumn, socketDone));
+                transferDone, socketDone, socketTransferDone));
         }
         return result;
     }
