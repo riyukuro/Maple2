@@ -1,0 +1,232 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using Maple2.Database.Extensions;
+using Maple2.File.Ingest.ItemValues;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using DbBinding = Maple2.Database.Model.ItemBinding;
+using DbSocket = Maple2.Database.Model.ItemSocket;
+using DbTransfer = Maple2.Database.Model.ItemTransfer;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// Which saved copies the item-values migration rewrites (ItemValuesPlan): a copy that still holds the transfer flag and
+// trades the old row made it with, unbound, takes what the new row makes; a bound, traded or otherwise changed copy and
+// a copy of an item whose rule did not change are left; stacks over a lowered slot max and worn items the new job limit
+// refuses are left and logged.
+public class ItemValuesMigrationTests {
+    private const int Armor = 11300795; // a Barbaric piece (bind on equip on KR)
+    private const int Outfit = 11400689;
+    private const int Earring = 11200001;
+    private const int Gem = 40100001;
+
+    private static readonly ItemSocketTable Sockets = new(new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>> {
+        [1002] = new Dictionary<int, ItemSocketMetadata> { [0] = new(2, 2) },
+        [9001] = new Dictionary<int, ItemSocketMetadata> { [0] = new(2, 0) },
+    });
+
+    private static ItemValueRow Row(TransferType type, int trades = 0, int tradeMaxRarity = 4, int socketId = 0, int slotMax = 1,
+            int itemType = 1, JobCode[]? jobs = null) {
+        var property = new ItemMetadataProperty(false, 0, slotMax, itemType, 0, string.Empty, string.Empty, ItemTag.None, 0, 0, 0, 0, 0, trades,
+            0, 0, 0, [], false, socketId, false, [], [], [], 0, 0);
+        var limit = new ItemMetadataLimit(Gender.All, 0, type, tradeMaxRarity, true, true, true, true, true, false, false, 0, jobs ?? [], []);
+        return new ItemValueRow(property, limit);
+    }
+
+    private static string Transfer(TransferFlag flag, int trades, DbBinding? binding = null, int repack = 0, bool noSocketTransfer = false) =>
+        JsonSerializer.Serialize(new DbTransfer(flag, trades, repack, binding, noSocketTransfer), PropertyBuilderExtensions.Options);
+
+    private static StoredItem Copy(long uid, int itemId, int rarity, string? transfer, string? socket = null, string? binding = null,
+            int amount = 1, ItemGroup group = ItemGroup.Default, long owner = 1) =>
+        new(uid, itemId, owner, rarity, group, amount, transfer, socket, binding);
+
+    private static ItemValuesPlan.Result Plan(ItemValueRow old, ItemValueRow now, int itemId, StoredItem[] items, bool sockets = false,
+            Dictionary<long, Job>? jobs = null) =>
+        ItemValuesPlan.Build(new Dictionary<int, ItemValueRow> { [itemId] = old }, new Dictionary<int, ItemValueRow> { [itemId] = now },
+            Sockets, items, jobs ?? new Dictionary<long, Job>(), sockets);
+
+    private static DbTransfer Read(string? json) => JsonSerializer.Deserialize<DbTransfer>(json!, PropertyBuilderExtensions.Options)!;
+
+    // A bind-on-equip row with no trades, the same before and after the re-ingest (NA): the old rule made a rarity-3 copy
+    // bind, trade and split (8|4|2) with 0 trades; the new one makes bind and limited trade (8|16) with 1 trade.
+    [Test]
+    public void BindOnEquip_CopyAsMade_TakesTheNewRule() {
+        ItemValueRow row = Row(TransferType.BindOnEquip);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 3, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, repack: 2))]);
+        Assert.That(plan.Changes, Has.Count.EqualTo(1));
+        Assert.That(plan.Left, Is.Empty);
+        ItemChange change = plan.Changes[0];
+        Assert.That((change.NewFlag, change.NewTrades), Is.EqualTo((TransferFlag.Bind | TransferFlag.LimitTrade, 1)));
+        DbTransfer written = Read(change.NewTransfer);
+        Assert.That((written.Flag, written.RemainTrades, written.RepackageCount, written.Binding), Is.EqualTo((TransferFlag.Bind | TransferFlag.LimitTrade, 1, 2, (DbBinding?) null)));
+        Assert.That(change.TransferChanged && !change.SocketChanged, Is.True);
+        Assert.That(change.NewSocket, Is.Null);
+    }
+
+    // Bind-on-trade: limited trade only (16) with 1 trade.
+    [Test]
+    public void BindOnTrade_CopyAsMade_TakesTheNewRule() {
+        ItemValueRow row = Row(TransferType.BindOnTrade);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.Bind, 0))]);
+        Assert.That(plan.Changes.Single().NewFlag, Is.EqualTo(TransferFlag.LimitTrade));
+        Assert.That(plan.Changes.Single().NewTrades, Is.EqualTo(1));
+    }
+
+    // A copy bound to a character (its transfer block's binding, or the item's own) is left.
+    [Test]
+    public void BoundCopy_IsLeft() {
+        ItemValueRow row = Row(TransferType.BindOnEquip);
+        string asMade = Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [
+            Copy(1, Armor, 3, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, new DbBinding(7, "Owner"))),
+            Copy(2, Armor, 3, asMade, binding: JsonSerializer.Serialize(new DbBinding(7, "Owner"), PropertyBuilderExtensions.Options)),
+        ]);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left.Select(left => (left.Reason, left.Item.Uid)), Is.EqualTo(new[] { (ItemValuesPlan.Bound, 1L), (ItemValuesPlan.Bound, 2L) }));
+    }
+
+    // The transfer type of the row changed with the re-ingest (tradable with 2 trades -> bind on loot, rarity 4 of
+    // trade rarity 4: 16 -> 8|16). A copy that used a trade, or holds another flag, is left; the copy as made changes.
+    [Test]
+    public void TradedOrChangedCopy_IsLeft() {
+        ItemValueRow old = Row(TransferType.Tradable, trades: 2);
+        ItemValueRow now = Row(TransferType.BindOnLoot, trades: 2);
+        ItemValuesPlan.Result plan = Plan(old, now, Armor, [
+            Copy(1, Armor, 4, Transfer(TransferFlag.LimitTrade, 1)),
+            Copy(2, Armor, 4, Transfer(TransferFlag.LimitTrade | TransferFlag.Split, 2)),
+            Copy(3, Armor, 4, Transfer(TransferFlag.LimitTrade, 2)),
+        ]);
+        Assert.That(plan.Left.Select(left => (left.Reason, left.Item.Uid)),
+            Is.EqualTo(new[] { (ItemValuesPlan.Changed, 1L), (ItemValuesPlan.Changed, 2L) }));
+        Assert.That(plan.Changes.Single().Item.Uid, Is.EqualTo(3));
+        Assert.That((plan.Changes[0].NewFlag, plan.Changes[0].NewTrades), Is.EqualTo((TransferFlag.Bind | TransferFlag.LimitTrade, 2)));
+    }
+
+    // The old rule is judged at the copy's rarity: a rarity-4 bind-on-equip copy with no trades was made 8 (no trade
+    // bits at or past the trade rarity), so a copy holding the rarity-3 flag is left.
+    [Test]
+    public void OldRule_IsJudgedAtTheCopysRarity() {
+        ItemValueRow row = Row(TransferType.BindOnEquip);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [
+            Copy(1, Armor, 4, Transfer(TransferFlag.Bind, 0)),
+            Copy(2, Armor, 4, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0)),
+        ]);
+        Assert.That(plan.Changes.Single().Item.Uid, Is.EqualTo(1));
+        Assert.That(plan.Left.Single().Item.Uid, Is.EqualTo(2));
+    }
+
+    // A copy that already holds what the new row makes (written by a run before, or made since) is not logged; nor
+    // are sockets as the new row makes them.
+    [Test]
+    public void CopyAlreadyNew_IsNotLogged() {
+        ItemValueRow old = Row(TransferType.BindOnEquip, socketId: 0);
+        ItemValueRow now = Row(TransferType.BindOnEquip, socketId: 1002);
+        string opened = JsonSerializer.Serialize(new DbSocket(2, new Maple2.Database.Model.ItemGemstone[2]), PropertyBuilderExtensions.Options);
+        ItemValuesPlan.Result plan = Plan(old, now, Outfit, [Copy(1, Outfit, 3, Transfer(TransferFlag.Bind | TransferFlag.LimitTrade, 1), socket: opened)], sockets: true);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left, Is.Empty);
+    }
+
+    // A row whose rule makes the same flag and trades before and after: its copies are not looked at.
+    [Test]
+    public void UnchangedRule_IsNotTouched() {
+        ItemValueRow row = Row(TransferType.BindOnLoot, trades: 0);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [
+            Copy(1, Armor, 3, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0)),
+            Copy(2, Armor, 3, Transfer(TransferFlag.None, 5)),
+        ]);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Checked, Is.EqualTo(2));
+    }
+
+    // A stack above a lowered slot max (9999 -> 1) is left and logged; one within it is not logged.
+    [Test]
+    public void OverCapStack_IsLeftAndLogged() {
+        ItemValueRow old = Row(TransferType.BindOnLoot, slotMax: 9999, itemType: 0);
+        ItemValueRow now = Row(TransferType.BindOnLoot, slotMax: 1, itemType: 0);
+        ItemValuesPlan.Result plan = Plan(old, now, 20001091, [
+            Copy(1, 20001091, 1, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0), amount: 50),
+            Copy(2, 20001091, 1, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0), amount: 1),
+        ]);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.OverCap));
+        Assert.That(plan.Left.Single().Item.Uid, Is.EqualTo(1));
+    }
+
+    // A Barbaric piece limited to knights by the new row, worn by a berserker, is left and logged; worn by a knight or
+    // kept in a bag it is not logged.
+    [Test]
+    public void WornByAJobTheNewLimitRefuses_IsLeftAndLogged() {
+        ItemValueRow old = Row(TransferType.BindOnLoot);
+        ItemValueRow now = Row(TransferType.BindOnLoot, jobs: [JobCode.Knight]);
+        string transfer = Transfer(TransferFlag.Bind, 0, new DbBinding(7, "Owner"));
+        ItemValuesPlan.Result plan = Plan(old, now, Armor, [
+            Copy(1, Armor, 3, transfer, group: ItemGroup.Gear, owner: 7),
+            Copy(2, Armor, 3, transfer, group: ItemGroup.Gear, owner: 8),
+            Copy(3, Armor, 3, transfer, group: ItemGroup.Default, owner: 7),
+        ], jobs: new Dictionary<long, Job> { [7] = Job.Berserker, [8] = Job.KnightII });
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.JobLimit));
+        Assert.That(plan.Left.Single().Item.Uid, Is.EqualTo(1));
+    }
+
+    // With --sockets: an outfit whose socket id changed (0 -> 1002, 2 of 2 open) and whose copy has no socket gets the
+    // new row's sockets, and the socket transfer the new row gives (1002: none); a copy with sockets is left. Without
+    // the switch the sockets are not looked at.
+    [Test]
+    public void SocketIdChanged_UntouchedCopyGetsTheNewSockets() {
+        ItemValueRow old = Row(TransferType.BindOnLoot, socketId: 0);
+        ItemValueRow now = Row(TransferType.BindOnLoot, socketId: 1002);
+        string transfer = Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0);
+        string opened = JsonSerializer.Serialize(new DbSocket(2, new Maple2.Database.Model.ItemGemstone[1]), PropertyBuilderExtensions.Options);
+        StoredItem[] items = [Copy(1, Outfit, 3, transfer), Copy(2, Outfit, 3, transfer, socket: opened)];
+
+        Assert.That(Plan(old, now, Outfit, items).Changes, Is.Empty);
+
+        ItemValuesPlan.Result plan = Plan(old, now, Outfit, items, sockets: true);
+        ItemChange change = plan.Changes.Single();
+        Assert.That(change.Item.Uid, Is.EqualTo(1));
+        Assert.That(change.SocketChanged && change.TransferChanged, Is.True);
+        DbSocket socket = JsonSerializer.Deserialize<DbSocket>(change.NewSocket!, PropertyBuilderExtensions.Options)!;
+        Assert.That((socket.MaxSlots, socket.Sockets.Length, socket.Sockets.All(gem => gem == null)), Is.EqualTo(((byte) 2, 2, true)));
+        DbTransfer written = Read(change.NewTransfer);
+        Assert.That((written.Flag, written.RemainTrades, written.NoSocketTransfer), Is.EqualTo((TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, true)));
+        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketUsed));
+    }
+
+    // An earring without a socket id got a random open count; such a copy is left and logged.
+    [Test]
+    public void RandomSockets_AreLeftAndLogged() {
+        ItemValueRow old = Row(TransferType.BindOnLoot, socketId: 0);
+        ItemValueRow now = Row(TransferType.BindOnLoot, socketId: 9001);
+        ItemValuesPlan.Result plan = Plan(old, now, Earring, [Copy(1, Earring, 4, Transfer(TransferFlag.Bind, 0))], sockets: true);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketRandom));
+    }
+
+    // A gem of a changed rule set in a socket keeps its own transfer block; it is logged.
+    [Test]
+    public void SocketedGemOfAChangedRule_IsLogged() {
+        ItemValueRow armor = Row(TransferType.BindOnLoot);
+        ItemValueRow gem = Row(TransferType.BindOnEquip, itemType: 0);
+        var old = new Dictionary<int, ItemValueRow> { [Armor] = armor, [Gem] = gem };
+        string socket = $"{{\"MaxSlots\":3,\"Sockets\":[{{\"ItemId\":{Gem}}},null]}}";
+        ItemValuesPlan.Result plan = ItemValuesPlan.Build(old, old, Sockets, [Copy(1, Armor, 3, Transfer(TransferFlag.Bind, 0), socket: socket)],
+            new Dictionary<long, Job>(), false);
+        Assert.That(plan.Changes, Is.Empty);
+        Assert.That(plan.Left.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketedGem));
+    }
+
+    // The old rule is the one Item.TransferFlagOf had: every type but 3 and 5 is made as the new rule makes it.
+    [Test]
+    public void OldRule_DiffersOnlyForBindOnEquipAndBindOnTrade(
+            [Values] TransferType type, [Values(0, 1)] int trades, [Values(1, 4, 6)] int rarity) {
+        ItemValueRow row = Row(type, trades);
+        bool differs = ItemValuesPlan.OldTransferOf(row, rarity) != ItemValuesPlan.NewTransferOf(Armor, row, rarity);
+        if (type is not (TransferType.BindOnEquip or TransferType.BindOnTrade)) {
+            Assert.That(differs, Is.False);
+        }
+    }
+}

@@ -29,6 +29,10 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
 
     public static Dictionary<int, ItemMetadata> ItemMetadataById { get; } = new();
 
+    // Off: the played client's item values are not taken over the pack's (PlayedItemValues), as before they were;
+    // the rows the saved-item migration tests compare against (ItemValuesDataTests).
+    internal bool PlayedValues { get; init; } = true;
+
     // serverReader: the server pack (Server.m2d), for the TermTag table's term ends; none without it.
     public ItemMapper(M2dReader xmlReader, string language, bool newXml, M2dReader? playedReader = null, IReadOnlySet<int>? globalBoxes = null,
                       M2dReader? serverReader = null) {
@@ -92,7 +96,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         }
         // The played client's row of every item both it and the pack have, whose values replace the pack's
         // (PlayedItemValues).
-        Dictionary<int, XmlElement?>? playedValueEnvironments = playedReader != null && known != null
+        Dictionary<int, XmlElement?>? playedValueEnvironments = PlayedValues && playedReader != null && known != null
             ? PlayedEnvironments(known.Contains, available).ToDictionary(entry => entry.Id, entry => entry.Environment)
             : null;
         var playedValues = new PlayedItemValues.Counts();

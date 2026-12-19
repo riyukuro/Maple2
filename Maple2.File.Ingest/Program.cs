@@ -42,6 +42,11 @@ CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = new Cultu
 
 DotEnv.Load();
 
+// The saved-item migration of the played-client item values (ItemValuesCommand), not an ingest.
+if (args.Length > 0 && args[0] == Maple2.File.Ingest.ItemValues.ItemValuesCommand.Name) {
+    Environment.Exit(Maple2.File.Ingest.ItemValues.ItemValuesCommand.Run(args[1..], Console.Out));
+}
+
 string? languageEnv = Environment.GetEnvironmentVariable("LANGUAGE");
 if (languageEnv == null) {
     throw new ArgumentException("LANGUAGE environment variable was not set");

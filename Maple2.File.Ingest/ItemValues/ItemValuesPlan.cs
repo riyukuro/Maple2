@@ -1,0 +1,278 @@
+using System.Text.Json;
+using Maple2.Database.Extensions;
+using Maple2.Model;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+using DbGemstone = Maple2.Database.Model.ItemGemstone;
+using DbSocket = Maple2.Database.Model.ItemSocket;
+using DbTransfer = Maple2.Database.Model.ItemTransfer;
+
+namespace Maple2.File.Ingest.ItemValues;
+
+// The item data values an item copy is made with, of one ingest: the row's property and limit blocks.
+public sealed record ItemValueRow(ItemMetadataProperty Property, ItemMetadataLimit Limit);
+
+// A saved item copy as the game database holds it: the JSON columns as stored text (null for SQL NULL).
+public sealed record StoredItem(long Uid, int ItemId, long OwnerId, int Rarity, ItemGroup Group, int Amount,
+    string? Transfer, string? Socket, string? Binding);
+
+// A copy the migration rewrites: its stored and its new transfer and socket columns.
+public sealed record ItemChange(StoredItem Item, TransferFlag Flag, int Trades, TransferFlag NewFlag, int NewTrades,
+    string? NewTransfer, string? NewSocket, bool TransferChanged, bool SocketChanged);
+
+// A copy the migration leaves as it is and logs, with the reason.
+public sealed record ItemLeft(string Reason, StoredItem Item, string Detail);
+
+// The saved-item migration of the played-client item values (FORK.md, item values): which copies of the items whose
+// transfer rule, trades or sockets changed with the re-ingest still hold what the old row made them with, and what
+// the new row makes. A copy is made with its transfer flag, trades and sockets (Item constructor,
+// ItemStatsCalculator.CreateSockets) and keeps them, so copies made before the re-ingest keep the old ones.
+public static class ItemValuesPlan {
+    // Rarities an item is made at (0 none, 1-6).
+    private const int MaxRarity = 6;
+
+    public const string Bound = "bound";
+    public const string Changed = "changed";
+    public const string NoTransfer = "no-transfer";
+    public const string SocketUsed = "socket-used";
+    public const string SocketRandom = "socket-random";
+    public const string OverCap = "over-cap";
+    public const string JobLimit = "job-limit";
+    public const string SocketedGem = "socketed-gem";
+
+    public sealed class Result {
+        public readonly List<ItemChange> Changes = [];
+        public readonly List<ItemLeft> Left = [];
+        public int Checked;
+    }
+
+    // The transfer flag the server made a copy with before the bind-on-equip and bind-on-trade rule followed the
+    // client: Item.TransferFlagOf with types 3 and 5 taking the bind-on-loot branch.
+    public static TransferFlag OldTransferFlagOf(ItemValueRow row, int rarity) {
+        bool zeroTrades = row.Property.TradableCount <= 0;
+        bool belowRarity = rarity < row.Limit.TradeMaxRarity;
+        switch (row.Limit.TransferType) {
+            case TransferType.Tradable:
+                if (belowRarity) {
+                    return TransferFlag.Trade | TransferFlag.Split;
+                }
+                return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
+            case TransferType.Untradeable:
+                return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
+            case TransferType.BindOnLoot:
+            case TransferType.BindOnEquip:
+            case TransferType.BindOnUse:
+            case TransferType.BindOnTrade:
+            case TransferType.BindPet:
+                var result = TransferFlag.Bind;
+                if (zeroTrades) {
+                    if (belowRarity) {
+                        result |= TransferFlag.Trade | TransferFlag.Split;
+                    }
+                } else {
+                    result |= TransferFlag.LimitTrade;
+                }
+                return result;
+            case TransferType.BlackMarketOnly:
+                return TransferFlag.Trade;
+            default:
+                return TransferFlag.None;
+        }
+    }
+
+    // The trades the server made a copy with before: the row's tradableCount.
+    public static int OldTradesOf(ItemValueRow row) => row.Property.TradableCount;
+
+    // The flag and trades a copy is made with now (Item.TransferFlagOf, Item.TradesOf).
+    public static (TransferFlag Flag, int Trades) NewTransferOf(int itemId, ItemValueRow row, int rarity) {
+        ItemMetadata metadata = MetadataOf(itemId, row);
+        return (Item.TransferFlagOf(metadata, rarity), Item.TradesOf(metadata));
+    }
+
+    public static (TransferFlag Flag, int Trades) OldTransferOf(ItemValueRow row, int rarity) =>
+        (OldTransferFlagOf(row, rarity), OldTradesOf(row));
+
+    // Whether the old and the new row make a copy with another flag or trades at some rarity.
+    public static bool TransferRuleChanged(int itemId, ItemValueRow old, ItemValueRow now) {
+        for (int rarity = 0; rarity <= MaxRarity; rarity++) {
+            if (OldTransferOf(old, rarity) != NewTransferOf(itemId, now, rarity)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The sockets a copy is made with (ItemStatsCalculator.CreateSockets with the item's own socket id): none, the
+    // itemsocket row's max and initial open count, or, for an earring, necklace or ring without a socket id, a random
+    // open count (not known afterwards).
+    public readonly record struct SocketShape(bool Random, bool None, byte MaxSlots, byte OpenSlots) {
+        public static readonly SocketShape NoSockets = new(false, true, 0, 0);
+        public override string ToString() => Random ? "random" : None ? "none" : $"{OpenSlots}/{MaxSlots}";
+    }
+
+    public static SocketShape SocketShapeOf(int itemId, ItemValueRow row, int rarity, ItemSocketTable table) {
+        if (row.Property.Type != 1) {
+            return SocketShape.NoSockets;
+        }
+        int socketId = row.Property.SocketId;
+        if (socketId != 0) {
+            ItemSocketMetadata? socket = SocketRow(table, socketId, rarity);
+            return socket == null ? SocketShape.NoSockets
+                : new SocketShape(false, false, socket.MaxCount, Math.Min(socket.InitialCount, socket.MaxCount));
+        }
+        var type = new ItemType(itemId);
+        return type.IsEarring || type.IsNecklace || type.IsRing ? new SocketShape(true, false, 0, 0) : SocketShape.NoSockets;
+    }
+
+    // The socket transfer a copy is made with (ItemStatsCalculator.SocketTransferAtCreation with the item's own id).
+    public static bool SocketTransferOf(ItemValueRow row, int rarity, ItemSocketTable table) {
+        int socketId = row.Property.SocketId;
+        ItemSocketMetadata? socket = socketId == 0 ? null : SocketRow(table, socketId, rarity);
+        return ItemSocketRules.TableAllowsTransfer(socketId, socket?.MaxCount, socket?.InitialCount);
+    }
+
+    private static ItemSocketMetadata? SocketRow(ItemSocketTable table, int socketId, int rarity) {
+        if (table.Entries.TryGetValue(socketId, out IReadOnlyDictionary<int, ItemSocketMetadata>? rows)) {
+            if (rows.TryGetValue(rarity, out ItemSocketMetadata? row) || rows.TryGetValue(0, out row)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    // ItemUseHandler.JobAllowed (ItemLimit::IsJobAllowed): whether the limit lets the job wear the item.
+    public static bool JobAllowed(ItemMetadataLimit limit, JobCode job) {
+        if (job == JobCode.None || limit.DisableJobLimits?.Contains(job) == true) {
+            return false;
+        }
+        if (job == JobCode.Newbie) {
+            job = JobCode.Knight;
+        }
+        return limit.JobLimits.Length == 0 || limit.JobLimits.Any(entry => entry is JobCode.None or JobCode.Newbie || entry == job);
+    }
+
+    // The plan for every stored copy. old: the rows before the re-ingest (the snapshot); now: the rows after it.
+    // ownerJobs: the job of each character (for worn items). sockets: also give new sockets.
+    public static Result Build(IReadOnlyDictionary<int, ItemValueRow> old, IReadOnlyDictionary<int, ItemValueRow> now,
+            ItemSocketTable table, IEnumerable<StoredItem> items, IReadOnlyDictionary<long, Job> ownerJobs, bool sockets) {
+        var result = new Result();
+        var transferChanged = new Dictionary<int, bool>();
+        bool RuleChanged(int itemId) {
+            if (!transferChanged.TryGetValue(itemId, out bool changed)) {
+                changed = old.TryGetValue(itemId, out ItemValueRow? before) && now.TryGetValue(itemId, out ItemValueRow? after)
+                    && TransferRuleChanged(itemId, before, after);
+                transferChanged[itemId] = changed;
+            }
+            return changed;
+        }
+
+        foreach (StoredItem item in items) {
+            result.Checked++;
+            DbSocket? socket = IsNull(item.Socket) ? null : JsonSerializer.Deserialize<DbSocket>(item.Socket!, PropertyBuilderExtensions.Options);
+            // Gems in a socket keep their own transfer block; they are not rewritten.
+            foreach (DbGemstone? gem in socket?.Sockets ?? []) {
+                if (gem != null && RuleChanged(gem.ItemId)) {
+                    result.Left.Add(new ItemLeft(SocketedGem, item, $"gem {gem.ItemId}"));
+                }
+            }
+            if (!old.TryGetValue(item.ItemId, out ItemValueRow? before) || !now.TryGetValue(item.ItemId, out ItemValueRow? after)) {
+                continue;
+            }
+
+            if (after.Property.SlotMax < before.Property.SlotMax && item.Amount > after.Property.SlotMax) {
+                result.Left.Add(new ItemLeft(OverCap, item, $"amount {item.Amount}, slot max {before.Property.SlotMax} -> {after.Property.SlotMax}"));
+            }
+            if (item.Group is ItemGroup.Gear or ItemGroup.Outfit or ItemGroup.Outfit2 && ownerJobs.TryGetValue(item.OwnerId, out Job job)) {
+                JobCode code = job.Code();
+                if (JobAllowed(before.Limit, code) && !JobAllowed(after.Limit, code)) {
+                    result.Left.Add(new ItemLeft(JobLimit, item, $"worn by {job}, limit {string.Join(",", after.Limit.JobLimits)}"));
+                }
+            }
+
+            DbTransfer? transfer = IsNull(item.Transfer) ? null : JsonSerializer.Deserialize<DbTransfer>(item.Transfer!, PropertyBuilderExtensions.Options);
+            DbTransfer? newTransfer = transfer;
+            (TransferFlag Flag, int Trades) stored = transfer == null ? default : (transfer.Flag, transfer.RemainTrades);
+            (TransferFlag Flag, int Trades) made = stored;
+            bool transferDone = false;
+            if (RuleChanged(item.ItemId)) {
+                (TransferFlag Flag, int Trades) oldMade = OldTransferOf(before, item.Rarity);
+                made = NewTransferOf(item.ItemId, after, item.Rarity);
+                if (oldMade != made) {
+                    if (transfer == null) {
+                        result.Left.Add(new ItemLeft(NoTransfer, item, "no transfer block"));
+                    } else if (stored == made) {
+                        // Already as the new row makes it (a run before, or made since): nothing to do.
+                    } else if (transfer.Binding != null || !IsNull(item.Binding)) {
+                        result.Left.Add(new ItemLeft(Bound, item, $"flag {(int) stored.Flag}, trades {stored.Trades}"));
+                    } else if (stored != oldMade) {
+                        result.Left.Add(new ItemLeft(Changed, item, $"flag {(int) stored.Flag}, trades {stored.Trades}; old row made {(int) oldMade.Flag}, {oldMade.Trades}"));
+                    } else {
+                        newTransfer = transfer with { Flag = made.Flag, RemainTrades = made.Trades };
+                        transferDone = true;
+                    }
+                }
+            }
+
+            bool socketDone = false;
+            DbSocket? newSocket = socket;
+            if (sockets && before.Property.SocketId != after.Property.SocketId) {
+                SocketShape oldShape = SocketShapeOf(item.ItemId, before, item.Rarity, table);
+                SocketShape newShape = SocketShapeOf(item.ItemId, after, item.Rarity, table);
+                if (oldShape != newShape) {
+                    if (!oldShape.Random && !newShape.Random && AsMade(socket, newShape)) {
+                        // Already as the new row makes it.
+                    } else if (oldShape.Random || newShape.Random) {
+                        result.Left.Add(new ItemLeft(SocketRandom, item, $"sockets {oldShape} -> {newShape}"));
+                    } else if (!AsMade(socket, oldShape)) {
+                        result.Left.Add(new ItemLeft(SocketUsed, item, $"stored {Describe(socket)}, old row made {oldShape}"));
+                    } else {
+                        newSocket = newShape.None ? null : new DbSocket(newShape.MaxSlots, new DbGemstone[newShape.OpenSlots]);
+                        socketDone = true;
+                        // The socket transfer the row gives a new copy, when the copy still has the old row's.
+                        bool oldSocketTransfer = SocketTransferOf(before, item.Rarity, table);
+                        bool newSocketTransfer = SocketTransferOf(after, item.Rarity, table);
+                        DbTransfer? current = newTransfer;
+                        if (current != null && oldSocketTransfer != newSocketTransfer && current.NoSocketTransfer == !oldSocketTransfer
+                            && current.Binding == null && IsNull(item.Binding)) {
+                            newTransfer = current with { NoSocketTransfer = !newSocketTransfer };
+                        }
+                    }
+                }
+            }
+
+            if (!transferDone && !socketDone) {
+                continue;
+            }
+            bool transferColumn = !ReferenceEquals(newTransfer, transfer);
+            result.Changes.Add(new ItemChange(item, stored.Flag, stored.Trades,
+                transferDone ? made.Flag : stored.Flag, transferDone ? made.Trades : stored.Trades,
+                transferColumn ? JsonSerializer.Serialize(newTransfer, PropertyBuilderExtensions.Options) : item.Transfer,
+                socketDone ? (newSocket == null ? null : JsonSerializer.Serialize(newSocket, PropertyBuilderExtensions.Options)) : item.Socket,
+                transferColumn, socketDone));
+        }
+        return result;
+    }
+
+    // Whether stored sockets are as the row made them: none, or the row's slots, none opened since and no gem in one.
+    public static bool AsMade(string? stored, SocketShape shape) =>
+        AsMade(IsNull(stored) ? null : JsonSerializer.Deserialize<DbSocket>(stored!, PropertyBuilderExtensions.Options), shape);
+
+    private static bool AsMade(DbSocket? socket, SocketShape shape) {
+        if (shape.None) {
+            return socket == null;
+        }
+        return socket != null && socket.MaxSlots == shape.MaxSlots && socket.Sockets.Length == shape.OpenSlots
+               && socket.Sockets.All(gem => gem == null);
+    }
+
+    private static string Describe(DbSocket? socket) =>
+        socket == null ? "none" : $"{socket.Sockets.Length}/{socket.MaxSlots}, gems {socket.Sockets.Count(gem => gem != null)}";
+
+    public static bool IsNull(string? json) => json == null || json == "null";
+
+    private static ItemMetadata MetadataOf(int itemId, ItemValueRow row) =>
+        new(itemId, null, [], string.Empty, [], new ItemMetadataLife(0, 0), row.Property, new ItemMetadataCustomize(0, 0), row.Limit,
+            null, null, [], null, null, null, null);
+}

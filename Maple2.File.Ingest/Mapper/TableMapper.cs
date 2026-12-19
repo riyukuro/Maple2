@@ -1462,7 +1462,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new LapenshardUpgradeTable(results);
     }
 
-    private ItemSocketTable ParseItemSocketTable() {
+    internal ItemSocketTable ParseItemSocketTable() {
         var results = new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>>();
         IEnumerable<IGrouping<int, ItemSocket>> groups = parser.ParseItemSocket()
             .Select(entry => entry.Socket)
