@@ -623,8 +623,9 @@ public class PlayedTakeOverTests {
         });
     }
 
-    // A level whose client <Status> writes healRecoveryHPRate, itemRecoveryHPRate and deathResistanceHP (KR 90001002:
-    // recovery -0.9) on a pack row with none of them: the level takes all three.
+    // A level whose client <Status> writes healRecoveryHPRate, itemRecoveryHPRate and deathResistanceHP on a pack row
+    // with none of them: the level takes all three (KR 90001002 has the two recovery rates; deathResistanceHP is added
+    // here).
     [Test]
     public void TakesTheClientsRecoveryRatesAndDeathResistance() {
         (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(90001002);
