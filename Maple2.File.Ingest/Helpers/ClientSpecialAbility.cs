@@ -34,7 +34,11 @@ namespace Maple2.File.Ingest.Helpers;
 // - cap_ignore_limit, cad_ignore_limit and cap_ignore_limit_extra (ids 202, 203, 205): the special stats of the same
 //   ids, which the client adds after the clamps of its crit rate and crit damage functions;
 // - aevp and reduce_do_heal_hp (ids 204 and 206, valueType 2): the TrueEvasion and HealDoneReduction special rates;
-// The rest (defensive_damageV, ...) has no server stat; Add returns false and counts it in Unmapped.
+// - defensive_damageV (id 171, valueType 1): the PhysicalRes and MagicalRes values. The data pack writes the same
+//   rows as DefensiveProperty papDamageV and mapDamageV (10800283, Secret Art: Mark's debuff, whose text says it
+//   "decreases physical and magic resistance"), read the same way (AdditionalEffectMapper.Convert): the rule is the
+//   server's, as for the pack's rows;
+// The rest has no server stat; Add returns false and counts it in Unmapped.
 public sealed class ClientSpecialAbility {
     // The stats an additional effect level adds, as AdditionalEffectMetadataStatus holds them.
     public sealed class Stats {
@@ -192,6 +196,11 @@ public sealed class ClientSpecialAbility {
         }
         if (string.Equals(type, "defensive_magicaldamage", StringComparison.OrdinalIgnoreCase) && rate) {
             stats.MagicalDamageTakenRate += scaled;
+            return true;
+        }
+        if (string.Equals(type, "defensive_damageV", StringComparison.OrdinalIgnoreCase) && !rate) {
+            stats.Values[BasicAttribute.PhysicalRes] = stats.Values.GetValueOrDefault(BasicAttribute.PhysicalRes) + value;
+            stats.Values[BasicAttribute.MagicalRes] = stats.Values.GetValueOrDefault(BasicAttribute.MagicalRes) + value;
             return true;
         }
         if (Conversion.TryGetValue(type, out (BasicAttribute Base, BasicAttribute Result) conversion)) {

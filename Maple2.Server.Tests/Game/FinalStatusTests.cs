@@ -29,6 +29,7 @@ public class FinalStatusTests {
           <key id="205" option="cap_ignore_limit_extra" valueType="2" />
           <key id="206" option="reduce_do_heal_hp" valueType="2" />
           <key id="171" option="defensive_damageV" valueType="1" />
+          <key id="999" option="shownOnly" valueType="1" />
           <key id="195" option="pap" valueType="1" />
           <key id="196" option="map" valueType="1" />
           <key id="199" option="pen" valueType="2" />
@@ -88,9 +89,9 @@ public class FinalStatusTests {
     public void CountsTypesWithoutAServerStat() {
         ClientSpecialAbility specialAbility = SpecialAbility();
         var stats = new ClientSpecialAbility.Stats();
-        Assert.That(specialAbility.Add(stats, "defensive_damageV", -45), Is.False);
+        Assert.That(specialAbility.Add(stats, "shownOnly", -45), Is.False);
         Assert.That(specialAbility.Add(stats, "notAType", 100), Is.False);
-        Assert.That(specialAbility.Unmapped, Is.EqualTo(new Dictionary<string, int> { ["defensive_damageV"] = 1, ["notAType"] = 1 }));
+        Assert.That(specialAbility.Unmapped, Is.EqualTo(new Dictionary<string, int> { ["shownOnly"] = 1, ["notAType"] = 1 }));
         Assert.That(stats.Rates, Is.Empty);
     }
 

@@ -110,6 +110,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         // Levels with parts that differ but a child the ingest does not read, kept the pack's whole.
         var held = new List<string>();
         var heldBy = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        // The status fields a level both have keeps from the pack (PlayedAdditionalRows.ClientStatus), with its levels.
+        var statusKeptBy = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         // The pack's names the client has no name for, kept on the played levels (PlayedAdditionalRows.KeepPackOnly),
         // and the pack's names neither on the list nor written by a played row.
         var keptBy = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -127,8 +129,9 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 if (played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Rows.ContainsKey(data.BasicProperty.level)) {
                     short level = data.BasicProperty.level;
                     shared.TryAdd((id, level), metadata);
-                    // The played level's parts in place of the pack's (PlayedAdditionalRows.TakeOver); the status and
-                    // final stats stay the pack's (Build with the pack's Status adds no final stats again).
+                    // The played level's parts in place of the pack's (PlayedAdditionalRows.TakeOver), its status the
+                    // client's (PlayedAdditionalRows.ClientStatus) on the pack's (Build with the pack's Status adds no
+                    // final stats again).
                     var unread = new List<string>();
                     var kept = new HashSet<string>(StringComparer.Ordinal);
                     var unlisted = new HashSet<string>(StringComparer.Ordinal);
@@ -141,8 +144,15 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                         unlistedBy[name] = unlistedBy.GetValueOrDefault(name) + 1;
                     }
                     var taken = new List<string>();
-                    metadata = PlayedAdditionalRows.TakeOver(metadata, mapped, unread, entry.Rows[level], packRow, taken, out IReadOnlyList<string> holding,
-                        abilities, entry.SpecialAbilities.GetValueOrDefault(level), finals?.Get(id, level) != null);
+                    var statusKept = new List<string>();
+                    metadata = PlayedAdditionalRows.TakeOver(metadata, mapped, unread, entry.Rows[level], taken, out IReadOnlyList<string> holding,
+                        abilities, entry.SpecialAbilities.GetValueOrDefault(level), statusKept);
+                    if (holding.Count == 0) {
+                        foreach (string field in statusKept) {
+                            List<string> levels = statusKeptBy.TryGetValue(field, out List<string>? found) ? found : statusKeptBy[field] = [];
+                            levels.Add($"{id} {level}");
+                        }
+                    }
                     if (taken.Count > 0 && holding.Count > 0) {
                         held.Add($"{id} {level} ({string.Join(" ", holding)})");
                         foreach (string child in holding) {
@@ -170,6 +180,9 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                           $"({string.Join(", ", takenParts.Select(pair => $"{pair.Key} {pair.Value}"))})");
         Console.WriteLine($"Additional effect levels both data sets have kept the pack's for a played child not read: {held.Count} " +
                           $"({string.Join(", ", heldBy.Select(pair => $"{pair.Key} {pair.Value}"))}): {string.Join("; ", held)}");
+        Console.WriteLine($"Additional effect status fields kept from the pack on the levels both data sets have (levels; Stats: the client's level writes " +
+                          $"no stat, Resistances.<stat>: a resistance the client does not read): " +
+                          $"{(statusKeptBy.Count == 0 ? "none" : string.Join("; ", statusKeptBy.Select(pair => $"{pair.Key} {pair.Value.Count}: {string.Join(", ", pair.Value)}")))}");
         if (abilities != null) {
             Console.WriteLine($"Played SpecialAbility types without a server stat (rows): " +
                               $"{(abilities.Unmapped.Count == 0 ? "none" : string.Join(", ", abilities.Unmapped.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {pair.Value}")))}");
@@ -273,6 +286,13 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
             PlayedClientAdditionalEffects.Entry entry = played[id];
             AdditionalEffectData data = PlayedOnly(entry, level);
             AdditionalEffectMetadata mapped = Build(id, data, SkillUseDisableMask(id, level, 0));
+            // The stats are the level's <SpecialAbility> rows, as for an effect only the client has (Own); without
+            // them every played level with stats compared as a miss.
+            if (abilities != null && entry.SpecialAbilities.TryGetValue(level, out Dictionary<string, int>? rows)) {
+                mapped = mapped with {
+                    Status = PlayedAdditionalRows.WithStats(mapped.Status, PlayedAdditionalRows.SpecialAbilityStats(abilities, rows, new List<string>())),
+                };
+            }
             Dictionary<string, string> mine = PlayedAdditionalRows.Parts(mapped);
             Dictionary<string, string> theirs = PlayedAdditionalRows.Parts(pack);
             Dictionary<string, string>? client = legacy.TryGetValue((id, level), out AdditionalEffectMetadata? legacyRow) ? PlayedAdditionalRows.Parts(legacyRow) : null;

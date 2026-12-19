@@ -88,7 +88,7 @@ public class PlayedTakeOverTests {
               <Basic durationTick="60000" />
               <SpecialAbility>
                 <v type="offensive_physicaldamage" value="30" />
-                <v type="defensive_damageV" value="100" />
+                <v type="noServerStat" value="100" />
                 <v type="notInTheTable" value="5" />
               </SpecialAbility>
             </level>
@@ -128,8 +128,24 @@ public class PlayedTakeOverTests {
             <level level="1">
               <Basic durationTick="60000" />
               <SpecialAbility>
-                <v type="defensive_damageV" value="100" />
+                <v type="noServerStat" value="100" />
               </SpecialAbility>
+            </level>
+          </additional>
+          <additional id="10800283" mainType="2" isDebuff="1" skillGroupType="1">
+            <level level="1" feature="JobChange_02" stringParam="45">
+              <Basic durationTick="5000" casterIndividualEffect="1" />
+              <Motion abnormalImmuneBreak="5" />
+              <SpecialAbility>
+                <v type="defensive_damageV" value="-45" />
+              </SpecialAbility>
+            </level>
+          </additional>
+          <additional id="10600173" mainType="2" skillGroupType="1">
+            <level level="1">
+              <Basic durationTick="1500" />
+              <Offensive hitImmuneBreak="5" />
+              <Defensive invincible="2" />
             </level>
           </additional>
           <additional id="10300201">
@@ -141,6 +157,7 @@ public class PlayedTakeOverTests {
           <additional id="10300202">
             <level level="1">
               <Basic durationTick="2000" />
+              <Status resCadR="0.15" />
             </level>
           </additional>
           <additional id="10300203">
@@ -223,6 +240,16 @@ public class PlayedTakeOverTests {
               <StatusProperty><SpecialAbility firedamagerate="0.01" /></StatusProperty>
             </level>
             """,
+        [10800283] = """
+            <level><BasicProperty level="1" buffType="2" buffSubType="4" durationTick="5000" casterIndividualEffect="1" skillGroupType="1" />
+              <MotionProperty abnormalImmuneBreak="5" />
+              <DefensiveProperty papDamageV="-60" mapDamageV="-60" />
+            </level>
+            """,
+        [10600173] = """
+            <level><BasicProperty level="1" buffType="1" buffSubType="4" durationTick="1500" skillGroupType="1" />
+            </level>
+            """,
         [10300201] = """
             <level><BasicProperty level="1" durationTick="1000" />
               <StatusProperty deathResistanceHP="true" healRecoveryHPRate="0.5" />
@@ -230,7 +257,7 @@ public class PlayedTakeOverTests {
             """,
         [10300202] = """
             <level><BasicProperty level="1" durationTick="1000" />
-              <StatusProperty resWapR="0.2" />
+              <StatusProperty resWapR="0.2" resCadR="0.3" />
             </level>
             """,
         [10300203] = """
@@ -256,6 +283,7 @@ public class PlayedTakeOverTests {
           <key id="177" option="offensive_physicaldamage" valueType="2" />
           <key id="204" option="aevp" valueType="2" />
           <key id="205" option="cap_ignore_limit_extra" valueType="2" />
+          <key id="998" option="noServerStat" valueType="1" />
           <key id="999" option="noValueType" valueType="0" />
         </ms2>
         """));
@@ -390,9 +418,9 @@ public class PlayedTakeOverTests {
     // the client's SpecialAbility table, its SpecialAbility is not read, so the level stays the pack's whole.
     [Test]
     public void KeepsALevelWholeWhileAPlayedChildIsNotRead() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800211);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800211);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding);
         Assert.Multiple(() => {
             Assert.That(holding, Is.EqualTo(new[] { "SpecialAbility" }));
             Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Shield" }));
@@ -405,9 +433,9 @@ public class PlayedTakeOverTests {
     // Ion Cannon: the client's row has only children the ingest reads and no shield, so the shield goes.
     [Test]
     public void TakesALevelWithOnlyReadChildren() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10600212);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10600212);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding);
         Assert.Multiple(() => {
             Assert.That(holding, Is.Empty);
             Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Shield" }));
@@ -445,15 +473,15 @@ public class PlayedTakeOverTests {
     }
 
     // The client's <Status> has an evasion compulsion event the pack's StatusProperty lacks: the level takes it with
-    // the client's timing (before: held whole on "Status", no compulsion).
+    // the client's timing (before the status takeover too: held whole on "Status", no compulsion).
     [Test]
     public void TakesThePlayedCompulsion() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10700193);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10700193);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding);
         Assert.Multiple(() => {
             Assert.That(holding, Is.Empty);
-            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Compulsion" }));
+            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Status.Compulsion" }));
             Assert.That(pack.Status.Compulsion, Is.Null);
             Assert.That(metadata.Status.Compulsion!.Type, Is.EqualTo(BuffCompulsionEventType.EvasionChanceOverride));
             Assert.That(metadata.Status.Compulsion.Rate, Is.EqualTo(1f));
@@ -467,13 +495,13 @@ public class PlayedTakeOverTests {
     // gives +0.28 critical rate past the cap for the client's 12 s (before: held whole on "Status", always critical).
     [Test]
     public void ThePacksCompulsionDoesNotSurviveTheTakeover() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800041);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800041);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
             Table, Abilities(10800041));
         Assert.Multiple(() => {
             Assert.That(holding, Is.Empty);
-            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "SpecialAbility", "Compulsion" }));
+            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Status.SpecialRates", "Status.Compulsion" }));
             Assert.That(pack.Status.Compulsion!.Type, Is.EqualTo(BuffCompulsionEventType.CritChanceOverride));
             Assert.That(pack.Status.Compulsion.Rate, Is.EqualTo(1f));
             Assert.That(metadata.Status.Compulsion, Is.Null);
@@ -486,13 +514,13 @@ public class PlayedTakeOverTests {
     // with its 60 s and no shield.
     [Test]
     public void TakesTheClientsSpecialAbility() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800211);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800211);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
             Table, Abilities(10800211));
         Assert.Multiple(() => {
             Assert.That(holding, Is.Empty);
-            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Shield", "SpecialAbility" }));
+            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Shield", "Status.SpecialRates" }));
             Assert.That(pack.Status.SpecialRates[Maple2.Model.Enum.SpecialAttribute.DarkDamage], Is.EqualTo(0.1f));
             Assert.That(metadata.Status.SpecialRates.Keys, Is.EqualTo(new[] { Maple2.Model.Enum.SpecialAttribute.OffensivePhysicalDamage }));
             Assert.That(metadata.Status.SpecialRates[Maple2.Model.Enum.SpecialAttribute.OffensivePhysicalDamage], Is.EqualTo(0.03f));
@@ -501,55 +529,99 @@ public class PlayedTakeOverTests {
         });
     }
 
-    // A type the client keeps with no server stat (defensive_damageV) holds the level; one the table lacks the client drops.
+    // A type the client keeps with no server stat (made up: none of the KR rows has one) holds the level; one the
+    // table lacks the client drops.
     [Test]
     public void KeepsALevelWholeWhileASpecialAbilityTypeHasNoStat() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800212);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800212);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
             Table, Abilities(10800212));
         var unmapped = new List<string>();
         PlayedAdditionalRows.SpecialAbilityStats(Table, Abilities(10800212), unmapped);
         Assert.Multiple(() => {
-            Assert.That(unmapped, Is.EqualTo(new[] { "defensive_damageV" }));
+            Assert.That(unmapped, Is.EqualTo(new[] { "noServerStat" }));
             Assert.That(holding, Is.EqualTo(new[] { "SpecialAbility" }));
             Assert.That(metadata, Is.SameAs(pack));
         });
     }
 
-    // The pack's level has stats and the client's none: the level stays the pack's whole.
+    // The pack's level has stats and the client's none: the stats stay the pack's (kept "Stats", the server's own
+    // stats the client has no row for), the rest of the level is the client's (before: held whole on
+    // "SpecialAbility.Pack", the pack's 12 s).
     [Test]
-    public void KeepsALevelWholeWhileOnlyThePackHasStats() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800213);
+    public void KeepsThePacksStatsWhereTheClientHasNone() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800213);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
-            Table, Abilities(10800213));
+        var kept = new List<string>();
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
+            Table, Abilities(10800213), kept);
         Assert.Multiple(() => {
-            Assert.That(holding, Is.EqualTo(new[] { "SpecialAbility.Pack" }));
-            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "SpecialAbility" }));
-            Assert.That(metadata, Is.SameAs(pack));
+            Assert.That(holding, Is.Empty);
+            Assert.That(kept, Is.EqualTo(new[] { "Stats" }));
+            Assert.That(taken, Is.EqualTo(new[] { "Basic" }));
+            Assert.That(metadata.Status.SpecialRates[SpecialAttribute.DarkDamage], Is.EqualTo(0.1f));
+            Assert.That(metadata.Property.DurationTick, Is.EqualTo(60000));
         });
     }
 
-    // A level with final stats whose client stats differ stays the pack's whole.
+    // Secret Art: Mark's debuff (KR 10800283 level 1): the pack's DefensiveProperty papDamageV and mapDamageV -60,
+    // the client's defensive_damageV -45. The level takes the client's -45 physical and magic resistance (before:
+    // defensive_damageV had no stat and held the level whole, -60).
     [Test]
-    public void KeepsALevelWholeWhileItHasFinalStats() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800211);
+    public void TakesTheClientsResistanceDebuff() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800283);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
-            Table, Abilities(10800211), finalRows: true);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
+            Table, Abilities(10800283));
         Assert.Multiple(() => {
-            Assert.That(holding, Is.EqualTo(new[] { "SpecialAbility.FinalStatus" }));
-            Assert.That(metadata, Is.SameAs(pack));
+            Assert.That(holding, Is.Empty);
+            Assert.That(taken, Is.EqualTo(new[] { "Status.Values" }));
+            Assert.That(pack.Status.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-60));
+            Assert.That(metadata.Status.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-45));
+            Assert.That(metadata.Status.Values[BasicAttribute.MagicalRes], Is.EqualTo(-45));
+        });
+    }
+
+    // defensive_damageV (valueType 1) is the physical and magic resistance value, as the pack's papDamageV and
+    // mapDamageV (AdditionalEffectMapper.Convert); before, it had no server stat.
+    [Test]
+    public void TheDefensiveDamageTypeIsTheResistances() {
+        var unmapped = new List<string>();
+        ClientSpecialAbility.Stats stats = PlayedAdditionalRows.SpecialAbilityStats(Table, new Dictionary<string, int> { ["defensive_damageV"] = -45 }, unmapped);
+        Assert.Multiple(() => {
+            Assert.That(unmapped, Is.Empty);
+            Assert.That(stats.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-45));
+            Assert.That(stats.Values[BasicAttribute.MagicalRes], Is.EqualTo(-45));
+            Assert.That(stats.Rates, Is.Empty);
+        });
+    }
+
+    // The client's <Offensive hitImmuneBreak> and <Defensive invincible> (made up on a level whose pack row has
+    // neither): the level takes both, invincible 2 with its reflect (before: held whole on "Defensive" and
+    // "Offensive").
+    [Test]
+    public void TakesTheClientsImmuneBreakAndInvincible() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10600173);
+        var taken = new List<string>();
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
+            Table, Abilities(10600173));
+        Assert.Multiple(() => {
+            Assert.That(holding, Is.Empty);
+            Assert.That(taken, Is.EquivalentTo(new[] { "Status.ImmuneBreak", "Status.Invincible", "Status.InvincibleReflect" }));
+            Assert.That(pack.Status.Invincible, Is.False);
+            Assert.That(metadata.Status.ImmuneBreak, Is.EqualTo(5));
+            Assert.That(metadata.Status.Invincible, Is.True);
+            Assert.That(metadata.Status.InvincibleReflect, Is.True);
         });
     }
 
     // The client's fireDamage 10 is the pack's firedamagerate 0.01: the stats stay the pack's, the duration is taken.
     [Test]
     public void KeepsTheStatsWhereTheyAreTheSame() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10800214);
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10800214);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding,
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
             Table, Abilities(10800214));
         Assert.Multiple(() => {
             Assert.That(holding, Is.Empty);
@@ -560,7 +632,8 @@ public class PlayedTakeOverTests {
     }
 
     // A level both have keeps the pack's StatusProperty whole: the client's <Status> (evasion compulsion type 2, which
-    // the pack's level lacks) is not written over it, as Build takes the pack's status and TakeOver the compulsion.
+    // the pack's level lacks) is not written over it, as Build takes the pack's status and TakeOver puts the client's
+    // fields on it (ClientStatus).
     // A guard of ToPack's StatusProperty with FromPack: before both, ToPack wrote no StatusProperty and Keep copied the
     // pack's (pack-only), so the old code gives the same row and this test passes on it.
     [Test]
@@ -579,7 +652,7 @@ public class PlayedTakeOverTests {
     public void TakesALevelWhoseStatusIsThePacks() {
         (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10300201);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding);
         Assert.Multiple(() => {
             Assert.That(packRow["StatusProperty"]!.GetAttribute("deathResistanceHP"), Is.EqualTo("true"));
             Assert.That(holding, Is.Empty);
@@ -589,20 +662,30 @@ public class PlayedTakeOverTests {
         });
     }
 
-    // The pack's StatusProperty has a resistance the client's level, with no <Status>, lacks: the level holds; one the
-    // client does not read (resAspR) does not hold it.
+    // The client's <Status> resistances in place of the pack's: the client's resCadR 0.15 for the pack's 0.3, and the
+    // pack's resWapR, which the client's level lacks, gone (before: held whole on "Status"). One the client does not
+    // read (resAspR) stays the pack's (kept "Resistances.AttackSpeed").
     [Test]
-    public void KeepsALevelWholeWhileOnlyThePackHasAStatus() {
-        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, XmlElement packRow) = LevelsWithRow(10300202);
+    public void TakesTheClientsResistances() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10300202);
         var taken = new List<string>();
-        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, packRow, taken, out IReadOnlyList<string> holding);
-        (AdditionalEffectMetadata aspPack, AdditionalEffectMetadata aspMapped, List<string> aspUnread, XmlElement aspRow, XmlElement aspPackRow) = LevelsWithRow(10300203);
-        AdditionalEffectMetadata asp = PlayedAdditionalRows.TakeOver(aspPack, aspMapped, aspUnread, aspRow, aspPackRow, new List<string>(), out IReadOnlyList<string> aspHolding);
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding);
+        (AdditionalEffectMetadata aspPack, AdditionalEffectMetadata aspMapped, List<string> aspUnread, XmlElement aspRow, _) = LevelsWithRow(10300203);
+        var aspTaken = new List<string>();
+        var aspKept = new List<string>();
+        AdditionalEffectMetadata asp = PlayedAdditionalRows.TakeOver(aspPack, aspMapped, aspUnread, aspRow, aspTaken, out IReadOnlyList<string> aspHolding,
+            kept: aspKept);
         Assert.Multiple(() => {
-            Assert.That(holding, Is.EqualTo(new[] { "Status" }));
-            Assert.That(metadata, Is.SameAs(pack));
+            Assert.That(holding, Is.Empty);
+            Assert.That(taken, Is.EquivalentTo(new[] { "Basic", "Status.Resistances" }));
+            Assert.That(pack.Status.Resistances.Keys, Is.EquivalentTo(new[] { BasicAttribute.MaxWeaponAtk, BasicAttribute.CriticalDamage }));
+            Assert.That(metadata.Status.Resistances.Keys, Is.EqualTo(new[] { BasicAttribute.CriticalDamage }));
+            Assert.That(metadata.Status.Resistances[BasicAttribute.CriticalDamage], Is.EqualTo(0.15f));
             Assert.That(aspHolding, Is.Empty);
+            Assert.That(aspTaken, Is.EqualTo(new[] { "Basic" }));
+            Assert.That(aspKept, Is.EqualTo(new[] { "Resistances.AttackSpeed" }));
             Assert.That(asp.Property.DurationTick, Is.EqualTo(2000));
+            Assert.That(asp.Status.Resistances[BasicAttribute.AttackSpeed], Is.EqualTo(0.2f));
         });
     }
 
@@ -661,7 +744,7 @@ public class PlayedTakeOverTests {
         });
     }
 
-    // A conversion the pack has too holds nothing and keeps the pack's status; one the pack lacks is taken.
+    // A conversion the pack has too changes no field and holds nothing; one the pack lacks is taken.
     [Test]
     public void AConversionLikeThePacksHoldsNothing() {
         AdditionalEffectMetadataStatus status = PlayedAdditionalRows.WithStats(Levels(10800213).Pack.Status, new ClientSpecialAbility.Stats());
@@ -669,13 +752,15 @@ public class PlayedTakeOverTests {
             Conversion = new AdditionalEffectMetadataStatus.StatConversion(Maple2.Model.Enum.BasicAttribute.Strength, Maple2.Model.Enum.BasicAttribute.Intelligence, 0.7f),
         };
         var abilities = new Dictionary<string, int> { ["strToInt"] = 700 };
-        string? same = PlayedAdditionalRows.SpecialAbility(Table, abilities, pack, false, out AdditionalEffectMetadataStatus? unchanged);
-        string? taken = PlayedAdditionalRows.SpecialAbility(Table, abilities, status, false, out AdditionalEffectMetadataStatus? converted);
+        XmlElement row = Xml("<level />").DocumentElement!;
+        var holding = new List<string>();
+        AdditionalEffectMetadataStatus unchanged = PlayedAdditionalRows.ClientStatus(pack, row, Table, abilities, holding, new List<string>());
+        AdditionalEffectMetadataStatus converted = PlayedAdditionalRows.ClientStatus(status, row, Table, abilities, holding, new List<string>());
         Assert.Multiple(() => {
-            Assert.That(same, Is.Null);
-            Assert.That(unchanged, Is.Null);
-            Assert.That(taken, Is.Null);
-            Assert.That(converted!.Conversion, Is.EqualTo(pack.Conversion));
+            Assert.That(holding, Is.Empty);
+            Assert.That(PlayedAdditionalRows.StatusFields(pack, unchanged), Is.Empty);
+            Assert.That(PlayedAdditionalRows.StatusFields(status, converted), Is.EqualTo(new[] { "Conversion" }));
+            Assert.That(converted.Conversion, Is.EqualTo(pack.Conversion));
         });
     }
 
@@ -725,7 +810,20 @@ public class PlayedTakeOverTests {
         });
     }
 
-    // One with another type that has no server stat (defensive_damageV) is left out.
+    // One whose only type is defensive_damageV is taken over with it as the resistances (before: left out on
+    // "SpecialAbility", as the type had no server stat).
+    [Test]
+    public void APlayedOnlyEffectWithTheDefensiveDamageTypeIsTakenOver() {
+        (List<AdditionalEffectMetadata>? levels, List<string> unread) = Own(10800283);
+        Assert.Multiple(() => {
+            Assert.That(unread, Is.Empty);
+            Assert.That(levels, Has.Count.EqualTo(1));
+            Assert.That(levels![0].Status.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-45));
+            Assert.That(levels[0].Status.Values[BasicAttribute.MagicalRes], Is.EqualTo(-45));
+        });
+    }
+
+    // One with another type that has no server stat (made up) is left out.
     [Test]
     public void APlayedOnlyEffectWithATypeWithoutAStatIsLeftOut() {
         (List<AdditionalEffectMetadata>? levels, List<string> unread) = Own(10800217);
@@ -736,7 +834,7 @@ public class PlayedTakeOverTests {
     }
 
     // The skill ingest keeps a use of a played-only effect the effect ingest takes over with its <SpecialAbility>
-    // (10800215, KR 10800211's row) and still drops one of an effect left out (10800217, defensive_damageV); before,
+    // (10800215, KR 10800211's row) and still drops one of an effect left out (10800217, a type with no stat); before,
     // "SpecialAbility" stayed unread there and the use of 10800215 was dropped.
     [Test]
     public void TheSkillIngestKeepsAPlayedOnlyEffectWithItsSpecialAbility() {

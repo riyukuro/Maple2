@@ -34,9 +34,9 @@ public static class PlayedAdditionalRows {
     // MesoGuard) or reads from the played rows elsewhere. Out: <Skill>, as the pack's nonTargetActive (39 of 867
     // shared levels) is no attribute of the client's row, so a level both have keeps the pack's (KeptFromPack); an
     // effect only the client has takes it (Unread), as the server reads nonTargetActive only for an npc attack's
-    // splash, never an effect's (Buff.ApplySplash). <SpecialAbility>, not mapped. <Status> is out too, as on a
-    // level both have the pack's status stays (KeptFromPack), but an effect only the client has takes it (Unread): its
-    // stat rows (231 KR levels) are the pack's on every level both have, its compulsion event the one TakeOver takes.
+    // splash, never an effect's (Buff.ApplySplash). <SpecialAbility>, not mapped. <Status> is out too, as a level
+    // both have takes the client's status by field (TakeOver, ClientStatus), and an effect only the client has takes
+    // it (Unread).
     public static readonly IReadOnlySet<string> Gated = new HashSet<string> {
         "Basic", "Motion", "Condition", "Additional", "CancelEffect", "ImmuneEffect", "ResetSkillCoolDownTime",
         "ModifyEffectDuration", "ModifyOverlapCount", "Recovery", "Exp", "DotDamage", "DotBuff", "Consume", "Reflect", "Shield", "Ridee",
@@ -100,7 +100,7 @@ public static class PlayedAdditionalRows {
     // The parts the ingest takes over on a level both data sets have (AdditionalEffectMapper.Map): what the played
     // client loads is its <additional> row (SkillDataTableCli::LoadAdditionalFile, skilldatatablecli.cpp:354), the
     // pack's rows (and the client's own legacy additionaleffect/ files, never read) are older. Out: Skill (the splash
-    // skills), Status and the final stats, kept from the pack.
+    // skills) and the final stats, kept from the pack; the status, taken by field (ClientStatus).
     public static readonly IReadOnlyList<string> TakenOver = [
         "Basic", "Motion", "Exp", "Ridee", "Condition", "Additional", "CancelEffect", "ImmuneEffect", "ResetSkillCoolDownTime",
         "ModifyEffectDuration", "Recovery", "DotDamage", "DotBuff", "Shield", "Reflect", "Consume", "ModifyOverlapCount",
@@ -116,25 +116,24 @@ public static class PlayedAdditionalRows {
     }
 
     // The children of a played level the takeover leaves to the pack by design: the splash skills and the final
-    // stats (which the final-stat ingest reads from the client's FinalStatus itself). The status stays the pack's
-    // too, but its compulsion event is the client's (TakeOver), and a played <Status> that differs from the pack's
-    // StatusProperty on another attribute holds the level (Holding).
-    public static readonly IReadOnlySet<string> KeptFromPack = new HashSet<string> { "Skill", "Status", "FinalStatus" };
+    // stats (which the final-stat ingest reads from the client's FinalStatus itself).
+    public static readonly IReadOnlySet<string> KeptFromPack = new HashSet<string> { "Skill", "FinalStatus" };
 
-    // The children of a played level the ingest does not read and the pack does not keep (Offensive, Defensive,
-    // Spread, ...; SpecialAbility where it is not read, readsSpecialAbility, SpecialAbility below): the client runs them with the rest
-    // of the row, so the row is taken whole or not at all. A <Status> holds where it and the pack's StatusProperty
-    // (packRow, the pack's level as its serializer writes it) differ on an attribute other than the compulsion event
-    // (StatusDiffers; the client's compulsion event is taken instead, TakeOver); a level without one holds where the
-    // pack's StatusProperty sets an attribute the client's <Status> has (the client's level has none of it).
-    public static IReadOnlyList<string> Holding(XmlElement row, XmlElement? packRow = null, bool readsSpecialAbility = false) {
-        IEnumerable<string> holding = row.ChildNodes.OfType<XmlElement>()
-            .Where(child => !Gated.Contains(child.Name) && !(readsSpecialAbility && child.Name == "SpecialAbility") && (!KeptFromPack.Contains(child.Name) || child.Name == "Status" && StatusDiffers(child, packRow)))
-            .Select(child => child.Name);
-        if (row["Status"] == null && StatusDiffers(null, packRow)) {
-            holding = holding.Append("Status");
-        }
-        return holding.Distinct().Order(StringComparer.Ordinal).ToList();
+    // The children of a played level the client's status is read from (ClientStatus); <SpecialAbility> only where the
+    // client's SpecialAbility table is given.
+    private static readonly IReadOnlySet<string> StatusRows = new HashSet<string> { "Status", "Offensive", "Defensive" };
+
+    // The children of a played level the ingest does not read and the pack does not keep (Spread, ...; SpecialAbility
+    // where it is not read, readsSpecialAbility): the client runs them with the rest of the row, so the row is taken
+    // whole or not at all.
+    public static IReadOnlyList<string> Holding(XmlElement row, bool readsSpecialAbility = false) {
+        return row.ChildNodes.OfType<XmlElement>()
+            .Where(child => !Gated.Contains(child.Name) && !KeptFromPack.Contains(child.Name) && !StatusRows.Contains(child.Name)
+                            && !(readsSpecialAbility && child.Name == "SpecialAbility"))
+            .Select(child => child.Name)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
 
     // The attributes of the client's <Status> (AdditionalData::LoadLevel, additionalactionadditional.cpp:1211-1225);
@@ -145,26 +144,23 @@ public static class PlayedAdditionalRows {
         "compulsionEventTypes", "compulsionEventRate", "compulsionEventSkillCodes",
     };
 
+    // The client's <Status> resistances and the server's attribute of each (AdditionalEffectMapper.Convert); the
+    // pack's resAspR (AttackSpeed) the client does not read.
+    private static readonly IReadOnlyList<(string Name, BasicAttribute Attribute)> Resistances = [
+        ("resWapR", BasicAttribute.MaxWeaponAtk), ("resBapR", BasicAttribute.BonusAtk), ("resCadR", BasicAttribute.CriticalDamage),
+        ("resAtpR", BasicAttribute.Accuracy), ("resEvpR", BasicAttribute.Evasion), ("resPenR", BasicAttribute.Piercing),
+    ];
+
+    // The attributes of the client's <Offensive> and <Defensive> (AdditionalData::LoadLevel): the immune break and
+    // invincible, as the pack's OffensiveProperty hitImmuneBreak and DefensiveProperty invincible.
+    private const string ImmuneBreakRead = "hitImmuneBreak";
+    private const string InvincibleRead = "invincible";
+
     // The attributes of the client's <Skill> (AdditionalActionSkill::Load, additionalactionadditional.cpp:670-683);
     // the pack's splashSkill has them under the same names.
     public static readonly IReadOnlySet<string> SkillRead = new HashSet<string>(StringComparer.Ordinal) {
         "skillID", "level", "linkSkillID", "delay", "removeDelay", "interval", "immediateActive", "fireCount", "useDirection", "chainDistance",
     };
-
-    // The compulsion event's attributes of a <Status>: the client's replaces the pack's (Compulsion, TakeOver).
-    private static readonly IReadOnlySet<string> CompulsionRead = new HashSet<string>(StringComparer.Ordinal) {
-        "compulsionEventTypes", "compulsionEventRate", "compulsionEventSkillCodes",
-    };
-
-    // Whether a played <Status> (null for none) and the pack's StatusProperty differ: on an attribute the played row
-    // has, or on one the client reads (StatusRead) the pack's has; the compulsion event aside (CompulsionRead).
-    private static bool StatusDiffers(XmlElement? status, XmlElement? packRow) {
-        XmlElement? pack = packRow?["StatusProperty"];
-        IEnumerable<string> names = (status?.Attributes.OfType<XmlAttribute>().Select(attribute => attribute.Name) ?? [])
-            .Concat(pack?.Attributes.OfType<XmlAttribute>().Select(attribute => attribute.Name).Where(StatusRead.Contains) ?? [])
-            .Where(name => !CompulsionRead.Contains(name));
-        return names.Any(name => !Numbers(status?.GetAttribute(name) ?? "").SequenceEqual(Numbers(pack?.GetAttribute(name) ?? "")));
-    }
 
     // The compulsion event of a played level's <Status> (null for none) as the client reads it
     // (additionalactionadditional.cpp:1223-1225: one type, one rate, 0 where absent, the skill codes): null for the
@@ -187,50 +183,123 @@ public static class PlayedAdditionalRows {
         return a.Type == b.Type && Same(a.Rate, b.Rate) && a.SkillIds.SequenceEqual(b.SkillIds);
     }
 
-    // A list as the pack's parser reads it ("1,2", "0.1", "true"): numbers and flags (true 1, false 0) by value, other
-    // text as it is; 0 for an empty list's lone value.
-    private static IEnumerable<string> Numbers(string list) {
-        string[] values = Split(list).Select(Value).ToArray();
-        return values.Length == 1 && values[0] == "0" ? [] : values;
-    }
-
-    private static string Value(string value) {
-        if (bool.TryParse(value, out bool flag)) {
-            return flag ? "1" : "0";
-        }
-        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
-            ? number.ToString("R", CultureInfo.InvariantCulture) : value;
-    }
-
     // TakeOver for a level whose played row is row: a level with a holding child stays the pack's whole until that
-    // child is read (Shadow Stance 10800211 would lose its shield and last 60 s without the client's +30 physical
-    // damage). taken still gets the parts that differ; holding gets the children that held them back. With the
-    // client's SpecialAbility table (table; abilities, the level's <SpecialAbility> rows), its stats are read too
-    // (SpecialAbility): "SpecialAbility" is taken where they differ from the pack's, or holds the level. The client's
-    // compulsion event (Compulsion, none for a level without one) replaces the pack's: "Compulsion" is taken where they
-    // differ (the client's 10800041 has none and is cap_ignore_limit_extra only, the pack's a critical compulsion 1).
+    // child is read. taken still gets the parts that differ; holding gets the children that held them back. The
+    // level's status is the client's (ClientStatus, with the client's SpecialAbility table, table, and the level's
+    // <SpecialAbility> rows, abilities): taken gets "Status.<field>" for each field of it that differs from the pack's
+    // (StatusFields), kept (where given) each field the pack's stays on and why (ClientStatus).
     public static AdditionalEffectMetadata TakeOver(AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, IEnumerable<string> unread, XmlElement row,
-                                                    XmlElement? packRow, ICollection<string> taken, out IReadOnlyList<string> holding,
-                                                    ClientSpecialAbility? table = null, IReadOnlyDictionary<string, int>? abilities = null, bool finalRows = false) {
-        var hold = Holding(row, packRow, table != null).ToList();
+                                                    ICollection<string> taken, out IReadOnlyList<string> holding,
+                                                    ClientSpecialAbility? table = null, IReadOnlyDictionary<string, int>? abilities = null,
+                                                    ICollection<string>? kept = null) {
+        var hold = Holding(row, table != null).ToList();
         AdditionalEffectMetadata metadata = TakeOver(pack, mapped, unread, taken);
-        if (table != null) {
-            string? reason = SpecialAbility(table, abilities, pack.Status, finalRows, out AdditionalEffectMetadataStatus? status);
-            if (status != null) {
-                taken.Add("SpecialAbility");
-                metadata = metadata with { Status = status };
+        AdditionalEffectMetadataStatus status = ClientStatus(pack.Status, row, table, abilities, hold, kept ?? new List<string>());
+        List<string> fields = StatusFields(pack.Status, status).ToList();
+        if (fields.Count > 0) {
+            foreach (string field in fields) {
+                taken.Add("Status." + field);
             }
-            if (reason != null) {
-                hold.Add(reason);
-            }
-        }
-        AdditionalEffectMetadataStatus.CompulsionEvent? compulsion = Compulsion(row["Status"]);
-        if (!Same(compulsion, metadata.Status.Compulsion)) {
-            taken.Add("Compulsion");
-            metadata = metadata with { Status = metadata.Status with { Compulsion = compulsion } };
+            metadata = metadata with { Status = status };
         }
         holding = hold.Distinct().Order(StringComparer.Ordinal).ToList();
         return holding.Count > 0 ? pack : metadata;
+    }
+
+    // The status of a played level as the client loads it (AdditionalData::LoadLevel), on the pack's (pack: the
+    // level's status as Build makes it, final stats added) for what the client has no row for:
+    // - the stats (values, rates, special values and rates, damage taken rates, conversion): the level's
+    //   <SpecialAbility> rows (SpecialAbilityStats; final stats too, which the client writes as its SpecialAbility
+    //   rows). A type the client keeps that has no server stat holds the level ("SpecialAbility"). Where the
+    //   client's level writes no stat and the pack's has stats, the pack's stay (kept "Stats"): what they are
+    //   (SP regen, survival kill exp, socket unlock chance, evasion on an evade compulsion) is the server's own.
+    //   Without a table the pack's stay and a <SpecialAbility> holds (Holding);
+    // - the resistances: the client's <Status res*R> (Resistances), the pack's AttackSpeed one (resAspR, which the
+    //   client does not read) kept ("Resistances.AttackSpeed");
+    // - deathResistanceHP, itemRecoveryHPRate, healRecoveryHPRate and the compulsion event: the client's <Status>;
+    // - the immune break: the client's <Offensive hitImmuneBreak>; invincible (and the reflect, invincible 2): the
+    //   client's <Defensive invincible>.
+    // None of a child the level does not have. An attribute of <Status>, <Offensive> or <Defensive> the client does
+    // not read holds the level ("<child>.<attribute>").
+    public static AdditionalEffectMetadataStatus ClientStatus(AdditionalEffectMetadataStatus pack, XmlElement row, ClientSpecialAbility? table,
+                                                              IReadOnlyDictionary<string, int>? abilities, ICollection<string> holding, ICollection<string> kept) {
+        AdditionalEffectMetadataStatus status = pack;
+        if (table != null) {
+            var unmapped = new List<string>();
+            ClientSpecialAbility.Stats stats = SpecialAbilityStats(table, abilities, unmapped);
+            if (unmapped.Count > 0) {
+                holding.Add("SpecialAbility");
+            }
+            if (Empty(stats) && !EmptyStats(pack)) {
+                kept.Add("Stats");
+            } else {
+                status = WithStats(status, stats);
+            }
+        }
+        XmlElement? own = row["Status"];
+        XmlElement? offensive = row["Offensive"];
+        XmlElement? defensive = row["Defensive"];
+        foreach ((XmlElement? child, Func<string, bool> read) in new (XmlElement?, Func<string, bool>)[] {
+                     (own, StatusRead.Contains), (offensive, name => name == ImmuneBreakRead), (defensive, name => name == InvincibleRead),
+                 }) {
+            foreach (XmlAttribute attribute in child?.Attributes.OfType<XmlAttribute>() ?? []) {
+                if (!read(attribute.Name)) {
+                    holding.Add(child!.Name + "." + attribute.Name);
+                }
+            }
+        }
+        var resistances = pack.Resistances.Where(pair => Resistances.All(resistance => resistance.Attribute != pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (resistances.Count > 0) {
+            kept.Add("Resistances." + string.Join(",", resistances.Keys.Order()));
+        }
+        foreach ((string name, BasicAttribute attribute) in Resistances) {
+            float value = Float(own, name);
+            if (!Same(value, 0)) {
+                resistances[attribute] = value;
+            }
+        }
+        int invincible = Int(defensive, InvincibleRead);
+        return status with {
+            Resistances = resistances,
+            DeathResistanceHp = Int(own, "deathResistanceHP") != 0,
+            ItemRecoveryRate = Float(own, "itemRecoveryHPRate"),
+            HealRecoveryRate = Float(own, "healRecoveryHPRate"),
+            Compulsion = Compulsion(own),
+            ImmuneBreak = Int(offensive, ImmuneBreakRead),
+            Invincible = invincible != 0,
+            InvincibleReflect = invincible == 2,
+        };
+    }
+
+    // An attribute's number (the first of a list), 0 where absent; "true" and "false" as 1 and 0.
+    private static float Float(XmlElement? element, string name) {
+        string value = Split(element?.GetAttribute(name) ?? "").FirstOrDefault() ?? "";
+        if (bool.TryParse(value, out bool flag)) {
+            return flag ? 1 : 0;
+        }
+        return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number) ? number : 0;
+    }
+
+    private static int Int(XmlElement? element, string name) => (int) Float(element, name);
+
+    // The fields of a status (AdditionalEffectMetadataStatus) that differ between two, by name.
+    public static IEnumerable<string> StatusFields(AdditionalEffectMetadataStatus a, AdditionalEffectMetadataStatus b) {
+        if (!Same(NonZero(a.Values), NonZero(b.Values))) yield return nameof(a.Values);
+        if (!Same(NonZero(a.Rates), NonZero(b.Rates))) yield return nameof(a.Rates);
+        if (!Same(NonZero(a.SpecialValues), NonZero(b.SpecialValues))) yield return nameof(a.SpecialValues);
+        if (!Same(NonZero(a.SpecialRates), NonZero(b.SpecialRates))) yield return nameof(a.SpecialRates);
+        if (!Same(NonZero(a.Resistances), NonZero(b.Resistances))) yield return nameof(a.Resistances);
+        if (a.DeathResistanceHp != b.DeathResistanceHp) yield return nameof(a.DeathResistanceHp);
+        if (!Same(a.Compulsion, b.Compulsion)) yield return nameof(a.Compulsion);
+        if (!Same(a.Conversion, b.Conversion)) yield return nameof(a.Conversion);
+        if (a.ImmuneBreak != b.ImmuneBreak) yield return nameof(a.ImmuneBreak);
+        if (a.Invincible != b.Invincible) yield return nameof(a.Invincible);
+        if (a.InvincibleReflect != b.InvincibleReflect) yield return nameof(a.InvincibleReflect);
+        if (!Same(a.PhysicalDamageTakenRate, b.PhysicalDamageTakenRate)) yield return nameof(a.PhysicalDamageTakenRate);
+        if (!Same(a.MagicalDamageTakenRate, b.MagicalDamageTakenRate)) yield return nameof(a.MagicalDamageTakenRate);
+        if (!Same(a.ItemRecoveryRate, b.ItemRecoveryRate)) yield return nameof(a.ItemRecoveryRate);
+        if (!Same(a.HealRecoveryRate, b.HealRecoveryRate)) yield return nameof(a.HealRecoveryRate);
     }
 
     // The stats of a played level's <SpecialAbility> rows (abilities, type to value; none for none). The client
@@ -245,32 +314,6 @@ public static class PlayedAdditionalRows {
             }
         }
         return stats;
-    }
-
-    // The client's <SpecialAbility> against the pack's stats (pack: the level's status as Build makes it, final stats
-    // added): status gets the pack's with the client's stats in place of its own (values, rates, special values and
-    // rates, damage taken rates, conversion; the resistances, compulsion, recovery rates, immune break and
-    // invincible stay the pack's), null where they are the same. The reason a level holds instead, else null:
-    // - "SpecialAbility": a type the client keeps that has no server stat;
-    // - "SpecialAbility.FinalStatus": the level has final stats (finalRows), which the client writes as its
-    //   SpecialAbility rows, not in one way (AdditionalEffectMapper.Status);
-    // - "SpecialAbility.Pack": the pack has stats and the client's level none.
-    public static string? SpecialAbility(ClientSpecialAbility table, IReadOnlyDictionary<string, int>? abilities, AdditionalEffectMetadataStatus pack, bool finalRows,
-                                         out AdditionalEffectMetadataStatus? status) {
-        var unmapped = new List<string>();
-        ClientSpecialAbility.Stats client = SpecialAbilityStats(table, abilities, unmapped);
-        status = null;
-        if (SameStats(client, pack)) {
-            return unmapped.Count > 0 ? "SpecialAbility" : null;
-        }
-        status = WithStats(pack, client);
-        if (unmapped.Count > 0) {
-            return "SpecialAbility";
-        }
-        if (finalRows) {
-            return "SpecialAbility.FinalStatus";
-        }
-        return Empty(client) ? "SpecialAbility.Pack" : null;
     }
 
     // The status with the client's stats in place of its own.
@@ -291,11 +334,11 @@ public static class PlayedAdditionalRows {
                && Same(stats.PhysicalDamageTakenRate, 0) && Same(stats.MagicalDamageTakenRate, 0) && stats.Conversion == null;
     }
 
-    private static bool SameStats(ClientSpecialAbility.Stats client, AdditionalEffectMetadataStatus pack) {
-        return Same(client.Values, pack.Values) && Same(client.Rates, pack.Rates) && Same(client.SpecialValues, pack.SpecialValues)
-               && Same(client.SpecialRates, pack.SpecialRates)
-               && Same(client.PhysicalDamageTakenRate, pack.PhysicalDamageTakenRate) && Same(client.MagicalDamageTakenRate, pack.MagicalDamageTakenRate)
-               && Same(client.Conversion, pack.Conversion);
+    // Whether a status has no stat (Empty's fields).
+    private static bool EmptyStats(AdditionalEffectMetadataStatus status) {
+        return NonZero(status.Values).Count == 0 && NonZero(status.Rates).Count == 0 && NonZero(status.SpecialValues).Count == 0
+               && NonZero(status.SpecialRates).Count == 0 && Same(status.PhysicalDamageTakenRate, 0) && Same(status.MagicalDamageTakenRate, 0)
+               && status.Conversion == null;
     }
 
     private static bool Same(AdditionalEffectMetadataStatus.StatConversion? a, AdditionalEffectMetadataStatus.StatConversion? b) {
@@ -654,7 +697,7 @@ public static class PlayedAdditionalRows {
     };
 
     // The pack's elements a played row writes (ToPack) that a level both have keeps from the pack whole, in place of
-    // the played row's: the status (Build takes the pack's level's; TakeOver its compulsion event from the client).
+    // the played row's: the status (Build takes the pack's level's; TakeOver puts the client's fields on it, ClientStatus).
     public static readonly IReadOnlySet<string> FromPack = new HashSet<string>(StringComparer.Ordinal) { "StatusProperty/" };
 
     // What the client has no name for keeps the pack's value: each attribute and element of the pack's row (pack,
