@@ -185,6 +185,25 @@ public class PlayedNpcFieldsTests {
             Is.EqualTo(new[] { (101, (short) 1, 0), (100, (short) 1, 10), (100, (short) 2, 20) }));
     }
 
+    // The server skill table as SkillMapper builds it: a pack skill with a basic has all its levels plus the played
+    // levels of 1 and up; a played-only skill has its played levels of 1 and up; a pack skill with no basic is skipped,
+    // and so are its played levels, since the pack has the id.
+    [Test]
+    public void ServerSkillLevels_PackSkillWithNoBasic_GetsNoPlayedLevels() {
+        var pack = new (int Id, bool HasBasic, System.Collections.Generic.IEnumerable<short> Levels)[] {
+            (100, true, new short[] { 1, 2 }), (200, false, new short[] { 1 }),
+        };
+        var played = new (int Id, System.Collections.Generic.IEnumerable<short> Levels)[] {
+            (100, new short[] { 0, 3 }), (200, new short[] { 1, 2 }), (300, new short[] { 0, 1, 4 }), (400, new short[] { 0 }),
+        };
+        var levels = ServerSkillLevels.Merge(pack, played);
+        Assert.Multiple(() => {
+            Assert.That(levels.Keys.Order(), Is.EqualTo(new[] { 100, 300 }));
+            Assert.That(levels[100], Is.EqualTo(new short[] { 1, 2, 3 }));
+            Assert.That(levels[300], Is.EqualTo(new short[] { 1, 4 }));
+        });
+    }
+
     // A played skill level the server skill table lacks would leave the AI's skill slot empty: the pack's level of
     // the skill stays when the server has it, else the highest server level below the played one; a level the server
     // has is taken. KR 22000324 names 60012031 at level 3, which the server skill table lacks.
