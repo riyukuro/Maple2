@@ -253,14 +253,14 @@ public class ConfigManager {
     public void SetCacheSkillCooldowns(IList<SkillCooldownInfo> cooldowns, long currentTick) {
         lock (skillCooldowns) {
             foreach (SkillCooldownInfo cooldown in cooldowns) {
-                skillCooldowns[cooldown.SkillId] = FromCache(cooldown, currentTick);
+                skillCooldowns[cooldown.SkillId] = FromCache(cooldown, currentTick, CooldownGroupOf);
             }
         }
     }
 
     // The PvP-zone hold the cache kept; none after a World restart (an empty list, no stay).
     public void SetCachePvpHold(IList<SkillCooldownInfo> held, bool stay, long currentTick) {
-        PvpHold.Load(held.Select(cooldown => FromCache(cooldown, currentTick)), cooldown => cooldown.SkillId, stay);
+        PvpHold.Load(held.Select(cooldown => FromCache(cooldown, currentTick, CooldownGroupOf)), cooldown => cooldown.SkillId, stay);
         pvpCastHold.Load([], cast => cast.SkillId, stay);
     }
 
@@ -271,10 +271,16 @@ public class ConfigManager {
     // The tick a last cast stops holding back the next one at (its cooldown from the cast, at most).
     public static long CastHoldEnd(SkillCastRules.LastCast cast, long tick) => cast.ServerTick + cast.CooldownMs;
 
-    public static SkillCooldown FromCache(SkillCooldownInfo cooldown, long currentTick) {
+    // The cooldown group of a skill level as the metadata gives it now, if the metadata has the level.
+    private int? CooldownGroupOf(int skillId, short level) =>
+        session.SkillMetadata.TryGet(skillId, level, out SkillMetadata? skill) ? skill.State.CooldownGroupId : null;
+
+    // A kept cooldown takes its skill's cooldown group from the metadata where groupOf finds the skill (a re-ingest
+    // can move a skill to another group), else the group it was kept with.
+    public static SkillCooldown FromCache(SkillCooldownInfo cooldown, long currentTick, Func<int, short, int?>? groupOf = null) {
         return new SkillCooldown(cooldown.SkillId, (short) cooldown.SkillLevel) {
             EndTick = currentTick + cooldown.MsRemaining,
-            GroupId = cooldown.GroupId,
+            GroupId = groupOf?.Invoke(cooldown.SkillId, (short) cooldown.SkillLevel) ?? cooldown.GroupId,
             Charges = cooldown.Charges,
             RechargeMs = cooldown.RechargeMs,
         };
