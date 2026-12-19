@@ -78,9 +78,9 @@ public class ClientListedRowsTests {
     public void Add_KeepsTheListedRoomsOnly() {
         (ClientListedRows.Counts counts, Dictionary<int, DungeonRoom> rooms) = Run();
         Assert.Multiple(() => {
-            Assert.That(rooms.Keys.Order(), Is.EqualTo(new[] { 1, 2, 5, 7 }));
-            Assert.That((counts.Ids, counts.Kept, counts.Added, counts.Dropped), Is.EqualTo((6, 1, 2, 3)));
-            Assert.That(counts.AddedIds, Is.EqualTo(new[] { "2", "5" }));
+            Assert.That(rooms.Keys.Order(), Is.EqualTo(new[] { 1, 2, 5, 6, 7 }));
+            Assert.That((counts.Ids, counts.Kept, counts.Added, counts.Dropped), Is.EqualTo((6, 1, 3, 2)));
+            Assert.That(counts.AddedIds, Is.EqualTo(new[] { "2", "5", "6" }));
             Assert.That(counts.ClientOnlyIds, Is.EqualTo(new[] { "7" }));
         });
     }
@@ -139,6 +139,51 @@ public class ClientListedRowsTests {
             Assert.That(rooms[5].dungeonLevel, Is.EqualTo(55));
             Assert.That(rooms[5].playType, Is.EqualTo(DungeonPlayType.limitReward));
             Assert.That(counts.PackValues, Does.Contain("5.playType"));
+        });
+    }
+
+    // The pack has 6 for another region only: the room is made from the client row alone, as one only the client has.
+    [Test]
+    public void Add_RoomThePackHasForAnotherRegionOnly() {
+        (_, Dictionary<int, DungeonRoom> rooms) = Run();
+        Assert.Multiple(() => {
+            Assert.That(rooms[6].dungeonLevel, Is.EqualTo(60));
+            Assert.That(rooms[6].Feature, Is.EqualTo("Season1"));
+            Assert.That(rooms[6].Locale, Is.EqualTo("KR"));
+        });
+    }
+
+    // An id listed twice: the client keeps the last row, so the last pack row of the same feature and locale takes it;
+    // with as many pack rows as client rows, row n takes row n.
+    [Test]
+    public void Add_TwiceListedRoomTakesTheClientsLastRow() {
+        XmlDocument server = Doc("""
+            <ms2>
+              <dungeonRoom dungeonRoomID="9" feature="Season1" dungeonLevel="10" groupType="normal" locale="KR" />
+              <dungeonRoom dungeonRoomID="10" feature="Season1" dungeonLevel="20" groupType="normal" locale="KR" />
+              <dungeonRoom dungeonRoomID="10" feature="Season1" dungeonLevel="20" groupType="normal" locale="KR" />
+              <dungeonRoom dungeonRoomID="11" feature="Season1" dungeonLevel="30" groupType="normal" locale="KR" />
+              <dungeonRoom dungeonRoomID="11" feature="Season1" dungeonLevel="30" groupType="normal" locale="KR" />
+            </ms2>
+            """);
+        XmlDocument client = Doc("""
+            <ms2>
+              <dungeonRoom dungeonRoomID="9" feature="Season1" dungeonLevel="11" locale="KR" />
+              <dungeonRoom dungeonRoomID="9" feature="Season1" dungeonLevel="12" locale="KR" />
+              <dungeonRoom dungeonRoomID="10" feature="Season1" dungeonLevel="21" locale="KR" />
+              <dungeonRoom dungeonRoomID="10" feature="Season1" dungeonLevel="22" locale="KR" />
+              <dungeonRoom dungeonRoomID="10" feature="Season1" dungeonLevel="23" locale="KR" />
+              <dungeonRoom dungeonRoomID="11" feature="Season1" dungeonLevel="31" locale="KR" />
+              <dungeonRoom dungeonRoomID="11" feature="Season1" dungeonLevel="32" locale="KR" />
+            </ms2>
+            """);
+        ClientListedRows.Add(server, client, "dungeonRoom", "dungeonRoomID", "KR", "NA", ClientListedRows.Available, ClientListedRows.RowReads(RoomSerializer));
+        string[] Levels(string id) => server.DocumentElement!.ChildNodes.OfType<XmlElement>()
+            .Where(row => row.GetAttribute("dungeonRoomID") == id).Select(row => row.GetAttribute("dungeonLevel")).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(Levels("9"), Is.EqualTo(new[] { "12" }));
+            Assert.That(Levels("10"), Is.EqualTo(new[] { "21", "23" }));
+            Assert.That(Levels("11"), Is.EqualTo(new[] { "31", "32" }));
         });
     }
 }

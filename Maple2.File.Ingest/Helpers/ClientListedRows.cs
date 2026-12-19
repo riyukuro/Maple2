@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Serialization;
 using M2dXmlGenerator;
@@ -96,11 +97,14 @@ public static class ClientListedRows {
             object read = serializer.Deserialize(reader)!;
             using var writer = new StringWriter(CultureInfo.InvariantCulture);
             serializer.Serialize(writer, read);
-            return writer.ToString();
+            // -0 reads as 0 (a direction written -0,1,0 points the same way as 0,1,0).
+            return NegativeZero.Replace(writer.ToString(), "${zero}");
         } catch (InvalidOperationException) {
             return null;
         }
     };
+
+    private static readonly Regex NegativeZero = new(@"(?<![\w.])-(?<zero>0(?:\.0+)?)(?![\w.])", RegexOptions.Compiled);
 
     // A numeric id reads as its number (the NA pack writes some ids with leading zeros: magicpath.xml 00400001, which
     // the client lists as 400001).
@@ -122,7 +126,8 @@ public static class ClientListedRows {
     // Adds to the server document's root one row for each id that has no available row while the client document
     // lists it in an available row. The added row is the last row of the id tagged with the pack's region, with the
     // client row's attributes over it (its feature too, or none when the client row has none), locale set to the
-    // locale, and the client row's child elements in place of its own when the client row has any. A client value
+    // locale, and the client row's child elements in place of its own when the client row has any; with no row for the
+    // pack's region, from the client row alone. A client value
     // the parser cannot read (parses false) is left at the pack's value and named in PackValues. A kept id's available
     // rows take the client's values the same way, row for row by feature and locale (the client row's feature and
     // locale aside, so the filter's pick stays). An id
@@ -162,27 +167,40 @@ public static class ClientListedRows {
                     // Row for row: the n-th pack row of a feature and locale takes the n-th client row of the same feature
                     // and locale (else that pair's last, else the client's last row of the id), so feature twins stay
                     // twins and the filter's pick reads the client's values for the same pick.
+                    // The last pack row of a pair takes the pair's last client row: of an id listed twice the client
+                    // keeps the last.
+                    List<XmlElement> availableRows = rows.Where(available).ToList();
                     var seen = new Dictionary<string, int>();
-                    foreach (XmlElement row in rows.Where(available).ToList()) {
+                    foreach (XmlElement row in availableRows) {
                         string variant = Variant(row);
                         int n = seen.GetValueOrDefault(variant);
                         seen[variant] = n + 1;
                         List<XmlElement> same = listedRows[id].Where(clientRow => Variant(clientRow) == variant).ToList();
-                        XmlElement source = same.Count == 0 ? listedRow : same[Math.Min(n, same.Count - 1)];
+                        bool lastOfPair = n == availableRows.Count(other => Variant(other) == variant) - 1;
+                        XmlElement source = same.Count == 0 ? listedRow : same[lastOfPair ? same.Count - 1 : Math.Min(n, same.Count - 1)];
                         Overlay(row, source, id, false, parses, reading, packValues, changed);
                     }
                 }
                 continue;
             }
-            XmlElement? pack = rows.LastOrDefault(row => string.Equals(row.GetAttribute("locale"), packLocale, StringComparison.OrdinalIgnoreCase));
-            if (pack == null || !listed.TryGetValue(id, out XmlElement? clientRow)) {
+            if (!listed.TryGetValue(id, out XmlElement? clientRow)) {
                 continue;
             }
-            var merged = (XmlElement) pack.CloneNode(true);
-            merged.RemoveAttribute("feature");
-            merged.SetAttribute("locale", locale);
-            Overlay(merged, clientRow, id, true, parses, null, packValues, null);
-            if (!available(merged) || !parses(merged)) {
+            XmlElement? pack = rows.LastOrDefault(row => string.Equals(row.GetAttribute("locale"), packLocale, StringComparison.OrdinalIgnoreCase));
+            XmlElement? merged;
+            if (pack == null) {
+                // The pack has the id for other regions only: from the client row alone, as an id only the client has.
+                merged = FromClient(server, clientRow, rowTag, key, id, locale, available, parses, packValues);
+            } else {
+                merged = (XmlElement) pack.CloneNode(true);
+                merged.RemoveAttribute("feature");
+                merged.SetAttribute("locale", locale);
+                Overlay(merged, clientRow, id, true, parses, null, packValues, null);
+                if (!available(merged) || !parses(merged)) {
+                    merged = null;
+                }
+            }
+            if (merged == null) {
                 continue;
             }
             root.AppendChild(merged);
@@ -193,17 +211,24 @@ public static class ClientListedRows {
             if (groups.ContainsKey(id)) {
                 continue;
             }
-            XmlElement row = server.CreateElement(rowTag);
-            row.SetAttribute(key, id);
-            row.SetAttribute("locale", locale);
-            Overlay(row, clientRow, id, true, parses, null, packValues, null);
-            if (!available(row) || !parses(row)) {
+            XmlElement? row = FromClient(server, clientRow, rowTag, key, id, locale, available, parses, packValues);
+            if (row == null) {
                 continue;
             }
             root.AppendChild(row);
             clientOnly.Add(id);
         }
         return new Counts(groups.Count, kept, added.Count, groups.Count - kept - added.Count, added, packValues, changed, clientOnly);
+    }
+
+    // A row made from the client row alone, its unreadable values left out (null when it is not available or cannot be read).
+    private static XmlElement? FromClient(XmlDocument server, XmlElement clientRow, string rowTag, string key, string id, string locale,
+            Func<XmlElement, bool> available, Func<XmlElement, bool> parses, List<string> packValues) {
+        XmlElement row = server.CreateElement(rowTag);
+        row.SetAttribute(key, id);
+        row.SetAttribute("locale", locale);
+        Overlay(row, clientRow, id, true, parses, null, packValues, null);
+        return available(row) && parses(row) ? row : null;
     }
 
     private static string Variant(XmlElement row) =>

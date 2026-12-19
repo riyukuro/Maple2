@@ -30,7 +30,7 @@ public class MagicPathClientRowsTests {
     }
 
     // 5101 is listed twice; the parser's clean-up reads ldestroyTime as destroyTime. 5001 is written with leading zeros
-    // (as the NA pack writes some ids); 5003 reads the same as the client's row, written differently.
+    // (as the NA pack writes some ids); 5003 reads the same as the client's row, written differently (-0 reads as 0).
     private const string Pack = """
         <ms2>
           <type id="005001">
@@ -61,7 +61,7 @@ public class MagicPathClientRowsTests {
             <move fireOffsetPosition="15,15,30" delayTime="0.3" vel="400" distance="450" destroyTime="0.1" lookAtType="1" />
           </type>
           <type id="5003">
-            <move vel="300" />
+            <move vel="300" direction="-0,1,0" />
           </type>
           <type id="5009">
             <move fireOffsetPosition="0,0,120" vel="1300" distance="350" destroyTime="0.5" controlValue0="0,0.4,130" />

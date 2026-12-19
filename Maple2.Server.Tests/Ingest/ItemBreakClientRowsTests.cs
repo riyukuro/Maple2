@@ -35,11 +35,12 @@ public class ItemBreakClientRowsTests {
           <item ItemID="13140036" IngredientItemID1="40300100" IngredientCount1="1" />
           <item ItemID="40220121" IngredientItemID1="40300001" IngredientCount1="20" feature="" />
           <item ItemID="40220121" IngredientItemID1="40300003" IngredientCount1="10" feature="" />
+          <item ItemID="13140054" IngredientItemID1="40300100" IngredientCount1="2" locale="CN" />
         </ms2>
         """;
 
     // Empty values are no values (the parser drops them first); 11301380's feature is off. 40220121 is listed twice in
-    // both copies, alike: row for row, nothing changes.
+    // both copies, alike: row for row, nothing changes. The pack has 13140054 for another region only.
     private const string Client = """
         <ms2>
           <item ItemID="40200001" IngredientItemID1="40300001" IngredientCount1="20" feature="" />
@@ -48,6 +49,7 @@ public class ItemBreakClientRowsTests {
           <item ItemID="11301380" IngredientItemID1="40300001" IngredientCount1="5" feature="BreakOff01" />
           <item ItemID="40220121" IngredientItemID1="40300001" IngredientCount1="20" feature="" />
           <item ItemID="40220121" IngredientItemID1="40300003" IngredientCount1="10" feature="" />
+          <item ItemID="13140054" IngredientItemID1="40300100" IngredientCount1="3" feature="" />
         </ms2>
         """;
 
@@ -64,8 +66,11 @@ public class ItemBreakClientRowsTests {
     public void ItemBreaks_AddsTheItemsOnlyTheClientLists() {
         ItemBreakTable table = TableMapper.ItemBreaks(Pack, Doc(Client), "NA", out ClientListedRows.Counts? counts);
         Assert.Multiple(() => {
-            Assert.That(table.Entries.Keys, Is.EquivalentTo(new[] { 40200001, 13140036, 11301379, 40220121 }));
+            Assert.That(table.Entries.Keys, Is.EquivalentTo(new[] { 40200001, 13140036, 11301379, 40220121, 13140054 }));
             Assert.That(counts?.ClientOnlyIds, Is.EqualTo(new[] { "11301379" }));
+            // The pack's row is for another region only: the client's row alone.
+            Assert.That(counts?.AddedIds, Is.EqualTo(new[] { "13140054" }));
+            Assert.That(Ingredients(table, 13140054), Is.EqualTo(new[] { (40300100, 3) }));
             Assert.That(Ingredients(table, 11301379), Is.EqualTo(new[] { (40300001, 5) }));
         });
     }
