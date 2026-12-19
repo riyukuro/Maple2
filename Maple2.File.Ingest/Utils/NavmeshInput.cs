@@ -28,11 +28,11 @@ namespace Maple2.File.Ingest.Utils;
 // anyway). A map without a stored key (such as every map the first time this runs) is built again once.
 public sealed class NavmeshInput {
     // Bump when NavMeshMapper builds something different from the same input.
-    private const string Format = "navmesh-input 3";
+    private const string Format = "navmesh-input 4";
 
     // SHA256 of the navmesh build sources (NavmeshInputFormatTests); when that test says they changed, bump Format if
     // the built navmesh can differ, then set this to the value the test prints.
-    public const string BuildSources = "7b903e408c6d18f790637be676379ca8a9be455dfe18aa1f30da2b906100c00a";
+    public const string BuildSources = "01194d50f16e4678f69071ba36e04962ada123e4e173a7fef9a33745a7cd814f";
 
     private readonly M2dReader reader;
     private readonly Dictionary<string, PackFileEntry> xBlockEntries;
