@@ -75,6 +75,11 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
                         if (states.ContainsKey(id) || !played.TryGetValue(id, out ScriptState? playedState)) {
                             continue;
                         }
+                        // Only a plain talk state: a job, select or randomPick state would change which state
+                        // NpcTalkUtil.GetInitialScriptType opens the talk with.
+                        if (!IsPlainTalkState(playedState)) {
+                            continue;
+                        }
                         states.Add(id, playedState);
                         pending.Enqueue(playedState);
                         added++;
@@ -84,6 +89,9 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
         }
         return added;
     }
+
+    /// <summary>A &lt;script&gt; state without randomPick: what <see cref="AddPlayedGotoStates"/> may add.</summary>
+    public static bool IsPlainTalkState(ScriptState state) => state.Type == ScriptStateType.Script && !state.Pick;
 
     private IEnumerable<ScriptMetadata> MapAll() {
         foreach ((int _, ScriptMetadata metadata) in NpcScripts()) {

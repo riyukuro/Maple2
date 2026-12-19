@@ -52,6 +52,25 @@ public class NpcScriptPlayedGotoStatesTests {
         });
     }
 
+    // Only a plain talk state is added: a played job, select or randomPick state would change the state the talk opens
+    // with (NpcTalkUtil.GetInitialScriptType), so a choice to one stays left out.
+    [Test]
+    public void AddsOnlyPlainTalkStates() {
+        var states = new Dictionary<int, ScriptState> {
+            [40] = State(40, Page(new CinematicDistractor([41], []), new CinematicDistractor([42], []), new CinematicDistractor([43], []), new CinematicDistractor([44], []))),
+        };
+        var played = new Dictionary<int, ScriptState> {
+            [41] = new(41, ScriptStateType.Job, false, null, [Page()]),
+            [42] = new(42, ScriptStateType.Select, false, null, [Page()]),
+            [43] = new(43, ScriptStateType.Script, true, null, [Page()]),
+            [44] = State(44, Page()),
+        };
+        Assert.Multiple(() => {
+            Assert.That(ScriptMapper.AddPlayedGotoStates(states, played), Is.EqualTo(1));
+            Assert.That(states.Keys.Order(), Is.EqualTo(new[] { 40, 44 }));
+        });
+    }
+
     [Test]
     public void WithNothingMissing_AddsNothing() {
         var states = new Dictionary<int, ScriptState> { [40] = State(40, Page(new CinematicDistractor([41], [99]))), [41] = State(41, Page()) };
@@ -59,7 +78,8 @@ public class NpcScriptPlayedGotoStatesTests {
         Assert.That(states.Keys.Order(), Is.EqualTo(new[] { 40, 41 }));
     }
 
-    private sealed record Data(string Locale, Dictionary<int, ScriptMetadata> Scripts, Dictionary<int, HashSet<int>> PlayedKept);
+    private sealed record Data(string Locale, Dictionary<int, ScriptMetadata> Scripts, Dictionary<int, Dictionary<int, bool>> PlayedKept,
+        List<(int NpcId, int StateId)> Added);
     private static Data? data;
 
     // Needs MS2_DATA_FOLDER (with Xml.m2d) and MS2_PLAYED_CLIENT_XML: Assert.Ignore without them, so CI runs none of it.
@@ -91,49 +111,73 @@ public class NpcScriptPlayedGotoStatesTests {
             IReadOnlyList<ScriptMetadata> scripts = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedPath,
                 language => new ScriptMapper(reader, language, played));
             // The state ids the played client keeps per npc (first <npc> row of an id): a <select>, <job> or <script>
-            // that passes the filter, less a <script> with randomPick 1 and no content (talkscript.cpp:708).
-            var kept = new Dictionary<int, HashSet<int>>();
+            // that passes the filter, less a <script> with randomPick 1 and no content (talkscript.cpp:708); true for
+            // a plain talk state (a <script> without randomPick 1).
+            var kept = new Dictionary<int, Dictionary<int, bool>>();
             foreach (var file in played.Files.Where(file => PlayedClientScripts.IsNpcFile(file.Name)
                          && file.Name.EndsWith(ScriptMapper.PlayedNpcScriptFile, StringComparison.OrdinalIgnoreCase))) {
                 foreach (XmlElement npc in played.GetXmlDocument(file).DocumentElement!.ChildNodes.OfType<XmlElement>().Where(node => node.Name == "npc")) {
-                    HashSet<int> ids = npc.ChildNodes.OfType<XmlElement>()
+                    Dictionary<int, bool> ids = npc.ChildNodes.OfType<XmlElement>()
                         .Where(node => node.Name is "select" or "job" or "script"
                                        && FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"))
                                        && !(node.Name == "script" && node.GetAttribute("randomPick") == "1" && !node.ChildNodes.OfType<XmlElement>().Any(child => child.Name == "content")))
-                        .Select(node => int.Parse(node.GetAttribute("id"))).ToHashSet();
+                        .GroupBy(node => int.Parse(node.GetAttribute("id")))
+                        .ToDictionary(group => group.Key, group => group.First() is { Name: "script" } node && node.GetAttribute("randomPick") != "1");
                     if (ids.Count > 0) {
                         kept.TryAdd(int.Parse(npc.GetAttribute("id")), ids);
                     }
                 }
             }
-            data = new Data(locale, scripts.Where(script => script.Type == ScriptType.Npc).ToDictionary(script => script.Id), kept);
+            Dictionary<int, ScriptMetadata> npcScripts = scripts.Where(script => script.Type == ScriptType.Npc).ToDictionary(script => script.Id);
+            // The states a row has only from the played client while the pack scripts the npc (first pack row of an
+            // id): the ones AddPlayedGotoStates added.
+            var packStates = new Dictionary<int, HashSet<int>>();
+            foreach ((int npcId, Maple2.File.Parser.Xml.Script.NpcScript script) in new Maple2.File.Parser.ScriptParser(reader, "en").ParseNpc()) {
+                var ids = new HashSet<int>(script.select.Select(state => state.id).Concat(script.script.Select(state => state.id)));
+                if (script.job != null) {
+                    ids.Add(script.job.id);
+                }
+                packStates.TryAdd(npcId, ids);
+            }
+            List<(int NpcId, int StateId)> added = npcScripts
+                .Where(entry => packStates.TryGetValue(entry.Key, out HashSet<int>? ids) && ids.Count > 0)
+                .SelectMany(entry => entry.Value.States.Keys.Where(stateId => !packStates[entry.Key].Contains(stateId)).Select(stateId => (entry.Key, stateId)))
+                .ToList();
+            data = new Data(locale, npcScripts, kept, added);
             return data;
         } finally {
             FeatureLocaleFilter.Features = features;
         }
     }
 
-    // Whole list: no choice of any npc script row goes (goto or gotoFail) to a state the played client keeps for that
-    // npc while the row lacks it.
+    // Whole list: no choice of any npc script row goes (goto or gotoFail) to a plain talk state the played client keeps
+    // for that npc while the row lacks it, and every state the row has only from the played client is a plain talk
+    // state (AddPlayedGotoStates adds no job, select or randomPick state). A choice to a played job, select or
+    // randomPick state the row lacks is listed, not failed.
     [Test]
     public void EveryChoice_GoesToAStateTheRowHas_WhenThePlayedClientKeepsIt() {
         Data loaded = Load();
         var missing = new List<string>();
+        var notPlain = new List<string>();
         int choices = 0;
         foreach ((int id, ScriptMetadata script) in loaded.Scripts.OrderBy(entry => entry.Key)) {
-            HashSet<int> keptIds = loaded.PlayedKept.GetValueOrDefault(id) ?? [];
+            Dictionary<int, bool> keptIds = loaded.PlayedKept.GetValueOrDefault(id) ?? [];
             foreach ((int stateId, ScriptState state) in script.States.OrderBy(entry => entry.Key)) {
                 foreach (CinematicDistractor distractor in state.Contents.SelectMany(content => content.Distractors)) {
                     choices++;
-                    foreach (int target in distractor.Goto.Concat(distractor.GotoFail).Where(target => keptIds.Contains(target) && !script.States.ContainsKey(target))) {
-                        missing.Add($"npc {id} state {stateId} -> {target}");
+                    foreach (int target in distractor.Goto.Concat(distractor.GotoFail).Where(target => keptIds.ContainsKey(target) && !script.States.ContainsKey(target))) {
+                        (keptIds[target] ? missing : notPlain).Add($"npc {id} state {stateId} -> {target}");
                     }
                 }
             }
         }
-        TestContext.Out.WriteLine($"{loaded.Locale}: {loaded.Scripts.Count} npc scripts, {choices} choices, {missing.Count} going to a played client state the row lacks");
+        TestContext.Out.WriteLine($"{loaded.Locale}: {loaded.Scripts.Count} npc scripts, {choices} choices, {missing.Count} going to a played client state the row lacks, {notPlain.Count} to a played job, select or randomPick state the row lacks:");
+        notPlain.ForEach(line => TestContext.Out.WriteLine("  " + line));
+        TestContext.Out.WriteLine($"{loaded.Added.Count} states added from the played client: {string.Join(", ", loaded.Added.Take(20).Select(added => $"{added.NpcId}/{added.StateId}"))}");
         Assert.That(choices, Is.Not.Zero);
         Assert.That(missing, Is.Empty, string.Join("\n", missing.Take(50)));
+        Assert.That(loaded.Added.Where(added => !ScriptMapper.IsPlainTalkState(loaded.Scripts[added.NpcId].States[added.StateId])),
+            Is.Empty, "an added state that is not a plain talk state");
     }
 
     [Test]
