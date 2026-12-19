@@ -2999,12 +2999,11 @@ public class TableMapper : TypeMapper<TableMetadata> {
         HashSet<int> buildable = PlayedClientMissions.Buildable(playedTable, available);
         Dictionary<int, DungeonMissionMetadata> kept = PlayedClientMissions.Keep(results, buildable);
         Console.WriteLine($"dungeon missions: {results.Count - kept.Count} of {results.Count} not in the played client's mission table, dropped");
-        // The missions only the played client's table has, which its rooms name (DungeonMissionValues.ClientOnly).
-        List<DungeonMissionMetadata> clientOnly = DungeonMissionValues.ClientOnly(playedTable, available, results.Keys.ToHashSet());
-        foreach (DungeonMissionMetadata mission in clientOnly) {
-            kept.Add(mission.Id, mission);
-        }
-        Console.WriteLine($"dungeon missions: {clientOnly.Count} only in the played client's mission table, added");
+        // The played client's rows over the kept ones: the values it scores by, and the missions only its table has,
+        // which its rooms name (DungeonMissionValues.Merge).
+        Dictionary<int, DungeonMissionMetadata> playedRows = DungeonMissionValues.Rows(playedTable, available);
+        (int added, int changed) = DungeonMissionValues.Merge(kept, playedRows);
+        Console.WriteLine($"dungeon missions: {playedRows.Count} rows from the played client's table, {added} added, {changed} changed");
         return new DungeonMissionTable(kept);
     }
 

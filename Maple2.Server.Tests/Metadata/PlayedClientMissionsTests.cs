@@ -104,4 +104,33 @@ public class PlayedClientMissionsTests {
             Assert.That((added[23100002].Value2, added[23100002].MaxScore), Is.EqualTo((480L, (short) 250)));
         });
     }
+
+    // A mission both tables have takes the played row's values, which the client scores and shows (KR 20007004: the
+    // pack's maxScore 900 of applyCount 1, the played table's 960 of 6); a played type the server does not run
+    // (KillNpc) keeps the server's row; a missing applyCount and an applyCount of 1 count as the same.
+    [Test]
+    public void Merge_SharedIdsTakeThePlayedValues() {
+        XmlDocument table = Table("""
+            <DungeonMission id="20007004" type="DeathCount" maxScore="960" applyCount="6" isPenaltyType="1" />
+            <DungeonMission id="20007005" type="KillNpc" value1="1" maxScore="500" />
+            <DungeonMission id="20007006" type="PlayTime" value1="300" value2="480" maxScore="250" />
+            <DungeonMission id="23100003" type="DeathCount" maxScore="150" applyCount="5" />
+            """);
+        var missions = new Dictionary<int, DungeonMissionMetadata> {
+            [20007004] = new(20007004, DungeonMissionType.DeathCount, [], 0, 900, 1, true),
+            [20007005] = new(20007005, DungeonMissionType.PlayTime, [300], 480, 200, 0, false),
+            [20007006] = new(20007006, DungeonMissionType.PlayTime, [300], 480, 250, 1, false),
+        };
+        DungeonMissionMetadata pack20007005 = missions[20007005];
+
+        (int added, int changed) = DungeonMissionValues.Merge(missions, DungeonMissionValues.Rows(table, Available));
+
+        Assert.Multiple(() => {
+            Assert.That((added, changed), Is.EqualTo((1, 1)));
+            Assert.That((missions[20007004].MaxScore, missions[20007004].ApplyCount), Is.EqualTo(((short) 960, (short) 6)));
+            Assert.That(missions[20007005], Is.SameAs(pack20007005));
+            Assert.That(missions[20007006].MaxScore, Is.EqualTo((short) 250));
+            Assert.That(missions[23100003].MaxScore, Is.EqualTo((short) 150));
+        });
+    }
 }
