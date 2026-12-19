@@ -1,7 +1,22 @@
 using System;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
+using Grpc.Core;
+using Grpc.Health.V1;
+using Maple2.Model.Game;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.World.Containers;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Serilog;
 
 namespace Maple2.Server.Tests.World;
 
@@ -70,8 +85,9 @@ public class ChannelStartTests {
             return channel == 3;
         }), Is.True);
         Assert.That(known, Is.False);
-        // The same id stays the next one's: its own check is known.
-        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, 3, "next").known, Is.True);
+        // The same id stays the next one's. With a zero grace its own entry ends at its first check as well (nothing
+        // listens here), so its next check may register the id again rather than find it known.
+        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, 3, "next").channel, Is.EqualTo(3));
     }
 
     // The entry itself goes: its monitor ends (a Release build ends the monitor of a channel that went inactive;
@@ -104,6 +120,93 @@ public class ChannelStartTests {
         Assert.That(late.Register("127.0.0.3", "127.0.0.2", false, 6, "elsewhere").channel, Is.EqualTo(-1));
 #endif
     }
+
+    // A Game server that is slow to start (longer than the grace) keeps its id while it checks its link: each
+    // check of the same Game server starts its grace again. At the scale 1 s = 15 s: grace 120 s, a check at
+    // 105 s, still pending at 180 s. Monitor checks run every 5 s in Release (one at 150 s, past the first grace,
+    // the next at 225 s, past the second) and every second in Debug.
+    [Test]
+    public void ASlowGameServerThatChecksItsLink_KeepsItsStartingChannel() {
+        var lookup = new ChannelClientLookup { StartGraceMs = 8000 };
+        lookup.Register("127.0.0.1", "127.0.0.2", false, 7, "slow");
+        Thread.Sleep(7000);
+        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, 7, "slow"), Is.EqualTo(((ushort) (Target.BaseGamePort + 7), Target.BaseGrpcChannelPort + 7, 7, true)));
+        Thread.Sleep(5000);
+        // Pending: present and not inactive.
+        Assert.That(lookup.TryGetActiveEndpoint(7, out _), Is.True);
+        // Another Game server named for the id is still refused.
+        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, 7, "next").channel, Is.EqualTo(-1));
+    }
+
+    // The entry of a channel that ends goes in the same step that sets it inactive. Before, it went only when its
+    // monitor ended, after the inactive handlers ran: a Game server that took that entry in between (named for its
+    // id) was given an id the World server then dropped, with no monitor.
+    [Test]
+    public async Task AChannelTakenWhileItsInactiveHandlersRun_IsKept() {
+        const int id = 47;
+        var answer = new FakeHealth();
+        await using WebApplication health = await StartHealth(IPAddress.Parse("127.0.0.2"), Target.BaseGrpcChannelPort + id, answer);
+
+        var lookup = new ChannelClientLookup { StartGraceMs = 0 };
+        var players = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
+        Set(players, "cache", new ConcurrentDictionary<long, PlayerInfo>());
+        Set(players, "channels", lookup);
+        Set(players, "logger", new LoggerConfiguration().CreateLogger());
+        lookup.InjectDependencies(null!, players);
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        lookup.ChannelInactive += channel => {
+            if (channel == id) {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+            }
+        };
+
+        // The first check answers "not serving": past its (zero) grace, the channel ends and its handlers run.
+        lookup.Register("127.0.0.1", "127.0.0.2", false, id, "stopped");
+        Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+        // The next Game server's checks get no answer for now: its channel stays pending.
+        answer.Hold = true;
+        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, id, "next").channel, Is.EqualTo(id));
+        release.Set();
+
+        await Task.Delay(1500);
+        Assert.That(lookup.ValidChannel(id), Is.True);
+        Assert.That(lookup.TryGetActiveEndpoint(id, out _), Is.True);
+        Assert.That(lookup.Register("127.0.0.1", "127.0.0.2", false, id, "next").known, Is.True);
+        answer.Stop();
+    }
+
+    private sealed class FakeHealth : Health.HealthBase {
+        private readonly TaskCompletionSource stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public volatile bool Hold;
+
+        public void Stop() => stop.TrySetResult();
+
+        public override async Task<HealthCheckResponse> Check(HealthCheckRequest request, ServerCallContext context) {
+            if (Hold) {
+                await Task.WhenAny(stop.Task, Task.Delay(Timeout.Infinite, context.CancellationToken));
+                throw new RpcException(new Status(StatusCode.Unavailable, "stopped"));
+            }
+            return new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.NotServing };
+        }
+    }
+
+    private static async Task<WebApplication> StartHealth(IPAddress address, int port, FakeHealth service) {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(options => options.Listen(address, port, listen => listen.Protocols = HttpProtocols.Http2));
+        builder.Services.AddGrpc();
+        builder.Services.AddSingleton(service);
+        WebApplication app = builder.Build();
+        app.MapGrpcService<FakeHealth>();
+        await app.StartAsync();
+        return app;
+    }
+
+    private static void Set(object target, string name, object value) =>
+        target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
 
     private static bool Within(int ms, Func<bool> condition) {
         long end = Environment.TickCount64 + ms;

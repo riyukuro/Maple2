@@ -78,6 +78,12 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                     existing.Pending();
                     return (existing.GamePort, existing.GrpcPort, existing.Id, false);
                 }
+                // A Game server that is still starting registers again every few seconds (until its host has
+                // started, then through WorldLink): each register starts its grace again, so a slow start keeps its
+                // id and only one that stopped answering loses it.
+                if (existing.Status == ChannelStatus.Pending) {
+                    existing.Pending();
+                }
                 return (existing.GamePort, existing.GrpcPort, existing.Id, true);
             }
 
@@ -231,7 +237,7 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                         }
                         break;
                     default:
-                        if (SetStatusIf(channel, ch => ch.Status is ChannelStatus.Active || ch.Status is ChannelStatus.Pending && ch.StartOver(StartGraceMs), ChannelStatus.Inactive)) {
+                        if (EndIf(channel, ch => ch.Status is ChannelStatus.Active || ch.Status is ChannelStatus.Pending && ch.StartOver(StartGraceMs))) {
                             Inactive(channel);
                             logger.Information("Channel {Channel} has become inactive due to {Status}", channel.Id, response.Status);
 #if !DEBUG
@@ -258,6 +264,11 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                     } else if (channel.Status is not ChannelStatus.Pending) {
                         channel.Status = ChannelStatus.Inactive;
                     }
+#if !DEBUG
+                    if (wasActive || startOver) {
+                        Remove(channel);
+                    }
+#endif
                 }
                 if (wasActive) {
                     logger.Information("Channel {Channel} has become inactive", channel.Id);
@@ -267,6 +278,7 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                     // served and stopped does: else its entry stays until the World server restarts.
                     logger.Information("Channel {Channel} did not answer within its start grace", channel.Id);
                 }
+                // A Debug build keeps the entry inactive with its monitor running (see EndIf).
 #if !DEBUG
                 if (wasActive || startOver) {
                     await cancellationTokenSource.CancelAsync();
@@ -282,7 +294,12 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
             }
         } while (!cancellationToken.IsCancellationRequested);
         logger.Warning("End monitoring game channel: {Channel} for {EndPoint}", channel.Id, channel.Endpoint);
-        // This entry only: a new one registered under the same id since is kept.
+        // Already removed when it went inactive (Release); kept as a safety. This entry only: a new one registered
+        // under the same id since is kept.
+        Remove(channel);
+    }
+
+    private void Remove(Channel channel) {
         channels.TryRemove(new KeyValuePair<int, Channel>(channel.Id, channel));
     }
 
@@ -311,7 +328,25 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         }
     }
 
-    // The status is already set (SetStatusIf); these tell the rest of the World server.
+    // Sets a channel inactive when it is to end. A Release build removes its entry in the same step, so neither
+    // taker hands this entry, whose monitor ends, to a new Game server: a new one for the id gets an entry and a
+    // monitor of its own. A Debug build keeps the entry (inactive, monitor running) for a Game server that comes
+    // back on the same address; a Game server on another address cannot take that id until the World server
+    // restarts.
+    private bool EndIf(Channel channel, Func<Channel, bool> when) {
+        lock (registerLock) {
+            if (!when(channel)) {
+                return false;
+            }
+            channel.Status = ChannelStatus.Inactive;
+#if !DEBUG
+            Remove(channel);
+#endif
+            return true;
+        }
+    }
+
+    // The status is already set (SetStatusIf, EndIf); these tell the rest of the World server.
     private void Inactive(Channel channel) {
         try {
             ChannelInactive?.Invoke(channel.Id);

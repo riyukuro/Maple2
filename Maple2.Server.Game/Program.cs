@@ -67,7 +67,9 @@ int attempt = 0;
 string? namedChannelEnv = Environment.GetEnvironmentVariable("GAME_CHANNEL");
 int? namedChannel = ChannelRegisterRules.NamedChannel(namedChannelEnv, overrideInstanced || Target.InstancedContent);
 if (!string.IsNullOrEmpty(namedChannelEnv) && namedChannel == null) {
-    Log.Error("GAME_CHANNEL={Value} is not a channel id for this Game server (0 for instanced content, else 1 and up)", namedChannelEnv);
+    // A non-zero exit code: a supervisor that restarts a failed server does not read it as a clean stop.
+    Environment.ExitCode = 2;
+    Log.Error("GAME_CHANNEL={Value} is not a channel id for this Game server (0 for instanced content, else 1 and up); exit code {Code}", namedChannelEnv, Environment.ExitCode);
     return;
 }
 long askedSince = Environment.TickCount64;
@@ -106,12 +108,37 @@ while (attempt < maxRetries) {
 
 if (response == null || response.GamePort == 0) {
     if (response != null && namedChannel != null) {
-        Log.Error("The World server did not give channel {Channel} to this Game server", namedChannel);
+        Environment.ExitCode = 3;
+        Log.Error("The World server did not give channel {Channel} to this Game server; exit code {Code}", namedChannel, Environment.ExitCode);
         return;
     }
     Log.Error("Failed to add channel to World Server. Is the World Server running?");
     return;
 }
+
+// The World server ends a pending channel whose Game server does not answer within its start grace. Until this
+// host has started (WorldLinkService registers from then on), the Game server registers again every few seconds:
+// each register starts that grace again, so a slow start keeps its id.
+int startChannel = response.GameChannel;
+int startRegistering = 0;
+var startRegister = new System.Threading.Timer(_ => {
+    if (Interlocked.Exchange(ref startRegistering, 1) == 1) {
+        return;
+    }
+    try {
+        worldClient.AddChannel(new AddChannelRequest {
+            GameIp = Target.GameIp.ToString(),
+            GrpcGameIp = Target.GrpcGameIp,
+            InstancedContent = overrideInstanced || Target.InstancedContent,
+            Channel = startChannel,
+            Instance = instance,
+        }, deadline: DateTime.UtcNow.AddSeconds(5));
+    } catch (RpcException) {
+        // WorldLinkService handles a World server that does not answer, once the host runs.
+    } finally {
+        Volatile.Write(ref startRegistering, 0);
+    }
+}, null, ChannelRegisterRules.RegisterIntervalMs, ChannelRegisterRules.RegisterIntervalMs);
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseKestrel(options => {
@@ -215,6 +242,8 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
 });
 
 WebApplication app = builder.Build();
+app.Lifetime.ApplicationStarted.Register(() => startRegister.Dispose());
+app.Lifetime.ApplicationStopping.Register(() => startRegister.Dispose());
 // Map data from an ingest of another layout stops here instead of being misread.
 app.Services.GetRequiredService<MapDataStorage>().CheckFormat();
 app.UseRouting();
