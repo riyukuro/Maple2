@@ -318,6 +318,14 @@ UpdateDatabase(metadataContext, mapEntityMapper);
 // client lacks, or whose script moves the player to one, is left out (PlayedClientQuestGuard).
 QuestMapper.PlayedClientGuard? questGuard = playedReader == null ? null
     : QuestMapper.PlayedClientGuard.From(mapMapper.Results.Select(map => (map.Id, map.XBlock, map.Property.NotInPlayedClient)), mapEntityMapper.Results, serverTableMapper.Results);
+// A SpawnNpc game event whose region spawn its field lacks puts no npc there (EventNpcRegions); listed, not changed.
+List<string> eventNpcGaps = EventNpcRegions.Missing(mapMapper.Results.Select(map => (map.Id, map.XBlock)), mapEntityMapper.Results, serverTableMapper.Results);
+if (eventNpcGaps.Count > 0) {
+    Console.WriteLine($"Warning: {eventNpcGaps.Count} SpawnNpc game events name a region spawn their field lacks; their npc never stands there:".ColorYellow());
+    foreach (string gap in eventNpcGaps) {
+        Console.WriteLine("  " + gap);
+    }
+}
 // The entities are many; nothing after this reads them from the mapper.
 mapEntityMapper = null;
 UpdateDatabase(metadataContext, new QuestMapper(xmlReader, language, playedReader, questGuard));
