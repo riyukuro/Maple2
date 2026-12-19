@@ -35,6 +35,7 @@ using MergeOption = Maple2.File.Parser.Xml.Table.Server.MergeOption;
 using ScriptEventType = Maple2.Model.Enum.ScriptEventType;
 using ScriptType = Maple2.Model.Enum.ScriptType;
 using TimeEventType = Maple2.File.Parser.Enum.TimeEventType;
+using ClientTables = Ms2.Formats.Tables;
 
 namespace Maple2.File.Ingest.Mapper;
 
@@ -805,8 +806,11 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         // The boxes item use opens: only they are taken from the client's table when the server's rows cover fewer groups.
         HashSet<string>? itemBoxes = clientTable == null ? null : ItemBoxDropIds.Collect(clientReader, playedReader,
             parser.ParseGlobalDropItemBox().Select(entry => entry.Id).ToHashSet());
+        // The client's boxes as its own loader reads them: what each box holds, with the server's roll columns (ClientDropRolls).
+        ClientTables.IndividualDropBoxTable.Result? clientBoxes = clientTable == null ? null
+            : ClientTables.IndividualDropBoxTable.Read(ClientTableFiles.Root(playedReader, null, "individualitemdrop_final.xml"), ClientTableFiles.RowPick());
         IEnumerable<(int Id, IndividualItemDrop Box)> dropBoxes = ServerDropTable.Read(xmlReader, dropFile, clientTable, out ClientDropBoxes.Counts? clientCounts,
-            itemBoxes == null ? null : itemBoxes.Contains);
+            out ClientDropRolls.Counts? clientRolls, itemBoxes == null ? null : itemBoxes.Contains, clientBoxes);
         foreach ((int id, IndividualItemDrop dropBox) in dropBoxes) {
             var entries = new Dictionary<int, IndividualDropItemTable.Entry>();
 
@@ -869,6 +873,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             }
 
             results.Add(id, entries);
+        }
+        if (clientRolls != null) {
+            Console.WriteLine($"individualItemDrop: {clientRolls.Switched + clientRolls.Added} boxes hold the played client's groups and rows ({clientRolls.Switched} switched, {clientRolls.Added} added) with the server's rolls ({clientRolls.GroupsFromOriginal} groups from the original table, {clientRolls.GroupsFromToday} from today's); {clientRolls.NoRollData} boxes kept as they were with no retail roll data for {clientRolls.GroupsWithoutRolls} client groups, {clientRolls.RepeatedGroupIds} kept for a repeated group id");
         }
         if (clientCounts != null) {
             Console.WriteLine($"individualItemDrop: {clientCounts.Replaced + clientCounts.Appended} boxes taken from the played client's table ({clientCounts.Replaced} replaced, {clientCounts.Appended} added); {clientCounts.GroupsAdded} client groups added to {clientCounts.Short} item boxes ({clientCounts.GroupsMatched} client groups matched a server group by rows, {clientCounts.GroupsOverlapping} shared items with one and were left out); {clientCounts.ServerGroups} groups with the server's weights, {clientCounts.ClientGroups} with the client's rows only");
