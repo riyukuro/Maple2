@@ -1,4 +1,5 @@
-﻿using System.Xml;
+﻿using System.Globalization;
+using System.Xml;
 using System.Xml.Serialization;
 using M2dXmlGenerator;
 using Maple2.File.IO;
@@ -32,23 +33,49 @@ public static class ClientListedRows {
         return entry == null ? null : playedReader.GetXmlDocument(entry);
     }
 
+    // As above, its text cleaned up as the parser cleans up the pack's (sanitize), so both copies read alike.
+    public static XmlDocument? PlayedTable(M2dReader? playedReader, string locale, string name, Func<string, string> sanitize) {
+        XmlDocument? played = PlayedTable(playedReader, locale, name);
+        if (played == null) {
+            return null;
+        }
+        var doc = new XmlDocument();
+        doc.LoadXml(sanitize(played.OuterXml));
+        return doc;
+    }
+
+    // The played client's copy for LOCALE over the pack's region, or none when the two are the same region.
+    public static XmlDocument? PlayedTableForLocale(M2dReader? playedReader, string name, Func<string, string> sanitize) {
+        return string.Equals(FeatureLocaleFilter.Locale, PackTables.Locale, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : PlayedTable(playedReader, FeatureLocaleFilter.Locale, name, sanitize);
+    }
+
     // The data pack's table/<pack region>/<name> (else table/<name>) with the client-listed rows added, read with the
     // parser's root type T; rows come back as the parser's filter resolves them. The read is the parser's own
     // (parser 2.3.7: ParseChapterBook first drops empty attributes, Sanitizer.RemoveEmpty; ParseDungeonRoom does not).
     public static T Read<T>(M2dReader xmlReader, M2dReader? playedReader, string name, string rowTag, string key, bool removeEmpty, out Counts? counts) where T : class {
+        return Read<T>(xmlReader, playedReader, name, rowTag, key, removeEmpty ? Sanitizer.RemoveEmpty : xml => xml, out counts);
+    }
+
+    // As above, with the parser's own clean-up of the pack's text (sanitize: what its Parse method runs before reading).
+    public static T Read<T>(M2dReader xmlReader, M2dReader? playedReader, string name, string rowTag, string key, Func<string, string> sanitize, out Counts? counts) where T : class {
         string regional = $"table/{PackTables.Locale.ToLowerInvariant()}/{name}";
         PackFileEntry entry = xmlReader.Files.FirstOrDefault(file => file.Name == regional)
                               ?? xmlReader.Files.First(file => file.Name == $"table/{name}");
+        XmlDocument? client = PlayedTableForLocale(playedReader, name, sanitize);
+        return Read<T>(xmlReader.GetString(entry), client, rowTag, key, sanitize, PackTables.Locale, out counts);
+    }
+
+    // The pack's text of a table, cleaned up as the parser does, with the client document's listed rows added (Add, for
+    // LOCALE over the pack's region packLocale); no client document reads the pack's rows alone.
+    public static T Read<T>(string packXml, XmlDocument? client, string rowTag, string key, Func<string, string> sanitize, string packLocale, out Counts? counts) where T : class {
         var serializer = new XmlSerializer(typeof(T));
         var server = new XmlDocument();
-        string xml = xmlReader.GetString(entry);
-        server.LoadXml(removeEmpty ? Sanitizer.RemoveEmpty(xml) : xml);
+        server.LoadXml(sanitize(packXml));
         counts = null;
-        XmlDocument? client = string.Equals(FeatureLocaleFilter.Locale, PackTables.Locale, StringComparison.OrdinalIgnoreCase)
-            ? null
-            : PlayedTable(playedReader, FeatureLocaleFilter.Locale, name);
         if (client != null) {
-            counts = Add(server, client, rowTag, key, FeatureLocaleFilter.Locale, PackTables.Locale, Available, RowReads(serializer));
+            counts = Add(server, client, rowTag, key, FeatureLocaleFilter.Locale, packLocale, Available, RowReads(serializer), RowReading(serializer));
         }
         using var reader = new XmlNodeReader(server);
         return (T) serializer.Deserialize(reader)!;
@@ -58,6 +85,27 @@ public static class ClientListedRows {
 
     // Whether a row alone reads with the root's serializer (an attribute value the parser cannot read throws).
     public static Func<XmlElement, bool> RowReads(XmlSerializer serializer) => row => Parses(serializer, row);
+
+    // What the parser reads from a row alone, written back out (null when it cannot read it): two rows that read the same
+    // values read alike, however their text is written (400 or 400.0, a default left out or written).
+    public static Func<XmlElement, string?> RowReading(XmlSerializer serializer) => row => {
+        try {
+            var doc = new XmlDocument();
+            doc.LoadXml("<ms2>" + row.OuterXml + "</ms2>");
+            using var reader = new XmlNodeReader(doc);
+            object read = serializer.Deserialize(reader)!;
+            using var writer = new StringWriter(CultureInfo.InvariantCulture);
+            serializer.Serialize(writer, read);
+            return writer.ToString();
+        } catch (InvalidOperationException) {
+            return null;
+        }
+    };
+
+    // A numeric id reads as its number (the NA pack writes some ids with leading zeros: magicpath.xml 00400001, which
+    // the client lists as 400001).
+    private static string KeyOf(string raw) =>
+        long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long id) ? id.ToString(CultureInfo.InvariantCulture) : raw;
 
     private static bool Parses(XmlSerializer serializer, XmlElement row) {
         try {
@@ -77,13 +125,15 @@ public static class ClientListedRows {
     // locale, and the client row's child elements in place of its own when the client row has any. A client value
     // the parser cannot read (parses false) is left at the pack's value and named in PackValues. A kept id's available
     // rows take the client row's values the same way (its feature and locale aside, so the filter's pick stays). An id
-    // with no row in the pack at all is added from the client row alone, its unreadable values left out.
+    // with no row in the pack at all is added from the client row alone, its unreadable values left out. Ids match by
+    // number when numeric. reading (when given): a kept row counts as changed only where what the parser reads of it
+    // changed, not where only the text differs.
     public static Counts Add(XmlDocument server, XmlDocument client, string rowTag, string key, string locale, string packLocale,
-            Func<XmlElement, bool> available, Func<XmlElement, bool> parses) {
+            Func<XmlElement, bool> available, Func<XmlElement, bool> parses, Func<XmlElement, string?>? reading = null) {
         XmlElement root = server.DocumentElement!;
         var groups = new Dictionary<string, List<XmlElement>>();
         foreach (XmlElement row in root.ChildNodes.OfType<XmlElement>().Where(row => row.Name == rowTag)) {
-            string id = row.GetAttribute(key);
+            string id = KeyOf(row.GetAttribute(key));
             if (!groups.TryGetValue(id, out List<XmlElement>? rows)) {
                 groups[id] = rows = [];
             }
@@ -91,7 +141,7 @@ public static class ClientListedRows {
         }
         var listed = new Dictionary<string, XmlElement>();
         foreach (XmlElement row in client.DocumentElement!.ChildNodes.OfType<XmlElement>().Where(row => row.Name == rowTag && available(row))) {
-            listed[row.GetAttribute(key)] = row;
+            listed[KeyOf(row.GetAttribute(key))] = row;
         }
 
         int kept = 0;
@@ -103,7 +153,7 @@ public static class ClientListedRows {
                 kept++;
                 if (listed.TryGetValue(id, out XmlElement? listedRow)) {
                     foreach (XmlElement row in rows.Where(available).ToList()) {
-                        Overlay(row, listedRow, id, false, parses, packValues, changed);
+                        Overlay(row, listedRow, id, false, parses, reading, packValues, changed);
                     }
                 }
                 continue;
@@ -115,7 +165,7 @@ public static class ClientListedRows {
             var merged = (XmlElement) pack.CloneNode(true);
             merged.RemoveAttribute("feature");
             merged.SetAttribute("locale", locale);
-            Overlay(merged, clientRow, id, true, parses, packValues, null);
+            Overlay(merged, clientRow, id, true, parses, null, packValues, null);
             if (!available(merged) || !parses(merged)) {
                 continue;
             }
@@ -130,7 +180,7 @@ public static class ClientListedRows {
             XmlElement row = server.CreateElement(rowTag);
             row.SetAttribute(key, id);
             row.SetAttribute("locale", locale);
-            Overlay(row, clientRow, id, true, parses, packValues, null);
+            Overlay(row, clientRow, id, true, parses, null, packValues, null);
             if (!available(row) || !parses(row)) {
                 continue;
             }
@@ -142,8 +192,20 @@ public static class ClientListedRows {
 
     // Puts the client row's child elements (when it has any) and each attribute it sets over the row; a value the
     // parser cannot read keeps the row's own and is named in packValues. withFeature: the client's feature as well.
+    // changed (when given) names each value that changed, by what reading gives when given, else by the text.
     private static void Overlay(XmlElement row, XmlElement clientRow, string id, bool withFeature, Func<XmlElement, bool> parses,
-            List<string> packValues, List<string>? changed) {
+            Func<XmlElement, string?>? reading, List<string> packValues, List<string>? changed) {
+        string? read = changed != null ? reading?.Invoke(row) : null;
+        // Whether what the row reads changed since the last check (by its text when no reading is given).
+        bool ReadChanged(string? textBefore, string? textAfter) {
+            if (reading == null) {
+                return textBefore != textAfter;
+            }
+            string? now = reading(row);
+            bool differs = now != read;
+            read = now;
+            return differs;
+        }
         if (clientRow.ChildNodes.OfType<XmlElement>().Any()) {
             string beforeChildren = string.Concat(row.ChildNodes.OfType<XmlElement>().Select(child => child.OuterXml));
             foreach (XmlElement child in row.ChildNodes.OfType<XmlElement>().ToList()) {
@@ -152,7 +214,7 @@ public static class ClientListedRows {
             foreach (XmlElement child in clientRow.ChildNodes.OfType<XmlElement>()) {
                 row.AppendChild(row.OwnerDocument.ImportNode(child, true));
             }
-            if (changed != null && beforeChildren != string.Concat(row.ChildNodes.OfType<XmlElement>().Select(child => child.OuterXml))) {
+            if (changed != null && ReadChanged(beforeChildren, string.Concat(row.ChildNodes.OfType<XmlElement>().Select(child => child.OuterXml)))) {
                 changed.Add($"{id}.<children>");
             }
         }
@@ -167,7 +229,9 @@ public static class ClientListedRows {
             }
             row.SetAttribute(attribute.Name, attribute.Value);
             if (parses(row)) {
-                changed?.Add($"{id}.{attribute.Name} {before ?? "none"}->{attribute.Value}");
+                if (changed != null && ReadChanged(before, attribute.Value)) {
+                    changed.Add($"{id}.{attribute.Name} {before ?? "none"}->{attribute.Value}");
+                }
                 continue;
             }
             if (before == null) {

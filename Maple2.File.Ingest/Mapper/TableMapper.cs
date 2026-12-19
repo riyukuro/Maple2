@@ -964,9 +964,23 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new JobTable(results);
     }
 
+    // The client reads its own table/magicpath.xml (CMagicData::LoadMagicPath, client/ms2/magicdata.cpp:307; a listed id
+    // twice keeps the last). Under LOCALE over another region's pack, the played client's paths are read over the pack's:
+    // a path only the client has is added (projectile and summon moves its skills name), a path both have takes the
+    // client's moves, and a path only the pack has stays.
     private MagicPathTable ParseMagicPath() {
+        XmlDocument? client = ClientListedRows.PlayedTableForLocale(playedReader, "magicpath.xml", Maple2.File.Parser.Tools.Sanitizer.SanitizeMagicPath);
+        MagicPathTable table = MagicPaths(xmlReader.GetString(xmlReader.GetEntry("table/magicpath.xml")), client, PackTables.Locale, out ClientListedRows.Counts? counts);
+        ReportClientListed("magicpath.xml", counts);
+        return table;
+    }
+
+    public static MagicPathTable MagicPaths(string packXml, XmlDocument? client, string packLocale, out ClientListedRows.Counts? counts) {
+        Maple2.File.Parser.Xml.Table.MagicPath root = ClientListedRows.Read<Maple2.File.Parser.Xml.Table.MagicPath>(packXml, client, "type", "id",
+            Maple2.File.Parser.Tools.Sanitizer.SanitizeMagicPath, packLocale, out counts);
         var results = new Dictionary<long, IReadOnlyList<MagicPath>>();
-        foreach ((long id, MagicType type) in parser.ParseMagicPath()) {
+        foreach (MagicType type in root.type) {
+            long id = type.id;
             // Dropping duplicates for now (60073021, 50000303, 5009, 5101)
             if (results.ContainsKey(id)) {
                 continue;
