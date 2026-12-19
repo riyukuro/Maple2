@@ -189,7 +189,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             Console.WriteLine($"items: {clientFields} of those item boxes take the played client's name, stack, category, sell prices, life or limits");
             Console.WriteLine($"items: {playedValues.Items} items both have take the played client's values; changed: "
                 + $"sell prices {playedValues.SellPrices}, custom sell prices cleared {playedValues.CustomSellPricesCleared} "
-                + $"(sell price at some rarity {playedValues.EffectiveSellPrices}), transfer type {playedValues.TransferType}, "
+                + $"(sell price at some rarity {playedValues.EffectiveSellPrices}), transfer type {playedValues.TransferType} (pack black-market-only or pet type kept {playedValues.TransferTypeKept}), "
                 + $"enable break {playedValues.EnableBreak}, gear score {playedValues.GearScore}, repack count {playedValues.RepackCount}, "
                 + $"repack consume count {playedValues.RepackConsumeCount}, socket id {playedValues.SocketId}, level limit {playedValues.Level}, "
                 + $"category {playedValues.Category}, gender {playedValues.Gender}, job limits {playedValues.JobLimits}, "

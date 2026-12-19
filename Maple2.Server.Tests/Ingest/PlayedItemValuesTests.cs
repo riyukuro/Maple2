@@ -86,4 +86,14 @@ public class PlayedItemValuesTests {
         Assert.That(PlayedItemValues.ListPrice(taken, 5), Is.EqualTo(PlayedItemValues.ListPrice(pack, 5)));
         Assert.That((counts.SellPrices, counts.CustomSellPricesCleared, counts.EffectiveSellPrices), Is.EqualTo((1, 1, 1)));
     }
+
+    // A pack row of BlackMarketOnly (31000163) or BindPet (61000168) keeps its type: the client's rule gives 6 and 7 no
+    // meaning (CItemTransfer::ComputeRule 0), the server lists 6 on the black market and binds 7 at a pet summon.
+    [TestCase(TransferType.BlackMarketOnly, TransferType.Tradable)]
+    [TestCase(TransferType.BindPet, TransferType.BindOnEquip)]
+    public void Take_BlackMarketAndPetTypesStay(TransferType packType, TransferType clientType) {
+        var counts = new PlayedItemValues.Counts();
+        ItemMetadata taken = PlayedItemValues.Take(Item([10], [], packType), Item([10], [], clientType), counts);
+        Assert.That((taken.Limit.TransferType, counts.TransferType, counts.TransferTypeKept), Is.EqualTo((packType, 0, 1)));
+    }
 }

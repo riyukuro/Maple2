@@ -11,7 +11,9 @@ namespace Maple2.File.Ingest.Helpers;
 //   played reader repeats it, PlayedItemData). Server: Shop.SellPrice, the onyx of ItemDismantleHandler;
 // - transfer type: transferType, or globalTransferType under the GlobalTransferType feature (ItemLimit::Load,
 //   :574-577), the same numbering as TransferType. Server: Item.TransferFlagOf at creation, the equip, pickup,
-//   trade, black market and fitting checks;
+//   trade, black market and fitting checks. A pack row of BlackMarketOnly (6) or BindPet (7) keeps its type: the
+//   client's own rule has no meaning for them (CItemTransfer::ComputeRule gives both 0, itemsocketsystemutil.cpp:
+//   3097-3124), while the server lists 6 on the black market and binds 7 at a pet summon, enchant or reroll;
 // - enableBreak (:579): ItemDismantleHandler; gearScore (:1137): StatsManager; rePackingLimitCount and
 //   rePackingItemConsumeCount, or their global ones under the feature (:1140-1145): ItemRepackHandler;
 //   socketDataId (:1157): ItemStatsCalculator.CreateSockets at creation; levelLimit (:573): enchant, shop and
@@ -24,7 +26,7 @@ public static class PlayedItemValues {
     public sealed class Counts {
         public int Items, SellPrices, CustomSellPricesCleared, EffectiveSellPrices, TransferType, EnableBreak, GearScore,
             RepackCount, RepackConsumeCount, SocketId, Level, Category, Gender, JobLimits, DisableJobLimits, JobRecommends, ShopSell, SlotMax,
-            RemakeDisable;
+            RemakeDisable, TransferTypeKept;
     }
 
     public static ItemMetadata Take(ItemMetadata pack, ItemMetadata client, Counts counts) {
@@ -48,7 +50,7 @@ public static class PlayedItemValues {
             },
             Limit = packLimit with {
                 Level = clientLimit.Level,
-                TransferType = clientLimit.TransferType,
+                TransferType = packLimit.TransferType is TransferType.BlackMarketOnly or TransferType.BindPet ? packLimit.TransferType : clientLimit.TransferType,
                 EnableBreak = clientLimit.EnableBreak,
                 ShopSell = clientLimit.ShopSell,
                 Gender = clientLimit.Gender,
@@ -79,6 +81,7 @@ public static class PlayedItemValues {
         if (takenLimit.ShopSell != packLimit.ShopSell) counts.ShopSell++;
         if (takenLimit.Level != packLimit.Level) counts.Level++;
         if (takenLimit.TransferType != packLimit.TransferType) counts.TransferType++;
+        else if (clientLimit.TransferType != packLimit.TransferType) counts.TransferTypeKept++;
         if (takenLimit.EnableBreak != packLimit.EnableBreak) counts.EnableBreak++;
         if (takenLimit.Gender != packLimit.Gender) counts.Gender++;
         if (takenLimit.JobLimits != packLimit.JobLimits) counts.JobLimits++;

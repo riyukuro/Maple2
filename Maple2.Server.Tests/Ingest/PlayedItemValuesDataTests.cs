@@ -93,7 +93,11 @@ public class PlayedItemValuesDataTests {
                 string Rarities(long[] prices) => string.Join(",", Enumerable.Range(0, Math.Max(6, prices.Length)).Select(index => index < prices.Length ? prices[index] : 0));
                 Check("sell prices", Rarities(sell), Rarities(item.Property.SellPrices));
                 Check("custom sell prices", "", string.Join(",", item.Property.CustomSellPrices.Where(price => price > 0)));
-                Check("transfer type", ((TransferType) Global(limit, "transferType", "globalTransferType", 0)).ToString(), item.Limit.TransferType.ToString());
+                // A pack row of BlackMarketOnly or BindPet keeps its type (PlayedItemValues.Take): the client's rule has
+                // no meaning for 6 and 7, so the ingested row is the pack's there.
+                var clientTransfer = (TransferType) Global(limit, "transferType", "globalTransferType", 0);
+                Check("transfer type", (item.Limit.TransferType is TransferType.BlackMarketOnly or TransferType.BindPet ? item.Limit.TransferType : clientTransfer).ToString(),
+                    item.Limit.TransferType.ToString());
                 Check("enable break", (Int(limit, "enableBreak", 0) != 0).ToString(), item.Limit.EnableBreak.ToString());
                 Check("gear score", Int(property, "gearScore", 0).ToString(), item.Property.GearScore.ToString());
                 Check("repack count", Global(property, "rePackingLimitCount", "globalRePackingLimitCount", 0).ToString(), item.Property.RepackCount.ToString());
@@ -135,6 +139,9 @@ public class PlayedItemValuesDataTests {
                     Assert.That(byId[15400274].Limit.JobRecommends, Is.EqualTo(new[] { JobCode.RuneBlader }));
                     Assert.That(byId[15500514].Limit.JobRecommends, Is.EqualTo(new[] { JobCode.Striker }));
                     Assert.That((byId[13100034].Limit.TransferType, byId[13100034].Property.GearScore), Is.EqualTo((TransferType.BindOnTrade, 42)));
+                    // The pack's BlackMarketOnly and BindPet stay where the client has another type (Tradable, BindOnEquip).
+                    Assert.That(byId[31000163].Limit.TransferType, Is.EqualTo(TransferType.BlackMarketOnly));
+                    Assert.That(byId[61000168].Limit.TransferType, Is.EqualTo(TransferType.BindPet));
                 }
             });
         } finally {
