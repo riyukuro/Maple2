@@ -362,7 +362,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 MainType: client?.MainType ?? 0,
                 DisableWater: data.basic.kinds.disableWater,
                 MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level));
-        var state = new SkillMetadataState(
+            var state = new SkillMetadataState(
                 InBattle: data.basic.stateAttr.battle == 1,
                 SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,
                 UseInGameTime: data.basic.stateAttr.useInGameTime == 1,
