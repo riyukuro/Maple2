@@ -96,6 +96,9 @@ public sealed class ItemStatsCalculator {
     ];
 
     public ItemStats? GetStats(Item item, bool rollMax = false) {
+        if (ClientItemStats.Create(TableMetadata.ClientItemOptionTable, item, rollMax, NextRandom) is { } clientStats) {
+            return clientStats;
+        }
         if (item.Metadata.Option == null) {
             return null;
         }
@@ -122,26 +125,12 @@ public sealed class ItemStatsCalculator {
         return stats;
     }
 
-    // The job the item's option values are scaled for, as the client picks it (ItemOptionValueRef::GetRecommendedJob,
-    // commonfiles/itemoptiondata_2.cpp): the lowest recommended job that is not 0 or 1 (the beginner), else 0. The
-    // job limit is not read: a weapon with no job limit can still recommend one job (15400118 recommends 90).
-    public static int RecommendedJob(ItemMetadataLimit limit) {
-        int job = 0;
-        foreach (JobCode code in limit.JobRecommends) {
-            int value = (int) code;
-            if (value is 0 or 1) {
-                continue;
-            }
-            if (job == 0 || value < job) {
-                job = value;
-            }
-        }
-        return job;
-    }
+    private static uint NextRandom() => (uint) Random.Shared.NextInt64(0, 1L << 32);
 
-    // Whether the item recommends more than one job (the client's recommendJobs set has more than one entry), which
-    // gives job 100 the intelligence of the mage jobs.
-    public static bool RecommendsManyJobs(ItemMetadataLimit limit) => limit.JobRecommends.Distinct().Count() > 1;
+    // The client's recommended job and many-jobs test (ClientItemStats).
+    public static int RecommendedJob(ItemMetadataLimit limit) => ClientItemStats.RecommendedJob(limit);
+
+    public static bool RecommendsManyJobs(ItemMetadataLimit limit) => ClientItemStats.RecommendsManyJobs(limit);
 
     public ItemSocket? GetSockets(Item item, int socketId = 0) {
         return CreateSockets(item.Metadata, item.Type, item.Rarity, TableMetadata.ItemSocketTable, socketId);
@@ -207,6 +196,9 @@ public sealed class ItemStatsCalculator {
     }
 
     public bool UpdateRandomOption(ref Item item, params LockOption[] presets) {
+        if (ClientItemStats.Applies(TableMetadata.ClientItemOptionTable, item)) {
+            return ClientUpdateRandomOption(item, presets);
+        }
         if (item.Metadata.Option == null || item.Stats == null) {
             return false;
         }
@@ -247,6 +239,9 @@ public sealed class ItemStatsCalculator {
     }
 
     public bool UpdateFixedOption(ref Item item, params LockOption[] presets) {
+        if (ClientItemStats.Applies(TableMetadata.ClientItemOptionTable, item)) {
+            return ClientUpdateFixedOption(item, presets);
+        }
         if (item.Metadata.Option == null || item.Stats == null) {
             return false;
         }
@@ -285,6 +280,24 @@ public sealed class ItemStatsCalculator {
 
         // Update item with result.
         item.Stats[ItemStats.Type.Random] = fixedOption;
+        return true;
+    }
+
+    // Change attributes on an item whose options come from the client's tables: its random options rolled again from
+    // its code (ClientItemStats.Reroll: locked options kept), or their values rolled again (RerollValues).
+    private bool ClientUpdateRandomOption(Item item, LockOption[] presets) {
+        return SetClientRandom(item, current => ClientItemStats.Reroll(TableMetadata.ClientItemOptionTable, item, current, presets, NextRandom));
+    }
+
+    private bool ClientUpdateFixedOption(Item item, LockOption[] presets) {
+        return SetClientRandom(item, current => ClientItemStats.RerollValues(TableMetadata.ClientItemOptionTable, item, current, presets, NextRandom));
+    }
+
+    private static bool SetClientRandom(Item item, Func<ItemStats.Option, ItemStats.Option?> roll) {
+        if (item.Stats == null || item.Stats[ItemStats.Type.Random].Count == 0 || roll(item.Stats[ItemStats.Type.Random]) is not { } rolled) {
+            return false;
+        }
+        item.Stats[ItemStats.Type.Random] = rolled;
         return true;
     }
 

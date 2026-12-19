@@ -75,6 +75,10 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 playedRepackScrolls = ItemRepacking.Played(itemFiles, available, FeatureLocaleFilter.FeatureEnabled("GlobalTransferType"));
             }
         }
+        // The option fields the client reads of each item (ClientItemOptions): the played client's item data, else the
+        // data pack's.
+        Dictionary<int, ItemMetadataClientOption> clientOptions = ClientItemOptions.Read(playedReader ?? xmlReader, available);
+        Console.WriteLine($"client item options: {clientOptions.Count} items ({(playedReader != null ? "the played client's" : "the data pack's")})");
         int clientBoxesGlobal = 0, clientBoxesIndividual = 0, clientFields = 0, repackScrollsTaken = 0;
         // The items whose box the played client names (ClientItemBoxes): the release client reuses some of those
         // ids for another item (20301431 is a weapon box there, a mini-game ticket in the pack), so the fields the
@@ -450,7 +454,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 Housing: housing,
                 Install: install,
                 Decal: decal,
-                Cap: cap
+                Cap: cap,
+                ClientOption: clientOptions.GetValueOrDefault(id)
             );
 
             if (playedTypes != null && playedTypes.TryGetValue(id, out (int Type, int SubType) playedType)) {

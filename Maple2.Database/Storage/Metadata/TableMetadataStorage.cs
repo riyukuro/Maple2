@@ -89,6 +89,7 @@ public class TableMetadataStorage {
     private readonly Lazy<ItemOptionStaticTable> itemOptionStaticTable;
     private readonly Lazy<ItemOptionPickTable> itemOptionPickTable;
     private readonly Lazy<ItemVariationTable> itemVariationTable;
+    private readonly Lazy<ClientItemOptionTable> clientItemOptionTable;
     private readonly Lazy<ItemEquipVariationTable> accVariationTable;
     private readonly Lazy<ItemEquipVariationTable> armorVariationTable;
     private readonly Lazy<ItemEquipVariationTable> petVariationTable;
@@ -184,6 +185,7 @@ public class TableMetadataStorage {
     public ItemOptionStaticTable ItemOptionStaticTable => itemOptionStaticTable.Value;
     public ItemOptionPickTable ItemOptionPickTable => itemOptionPickTable.Value;
     public ItemVariationTable ItemVariationTable => itemVariationTable.Value;
+    public ClientItemOptionTable ClientItemOptionTable => clientItemOptionTable.Value;
     public ItemEquipVariationTable AccessoryVariationTable => accVariationTable.Value;
     public ItemEquipVariationTable ArmorVariationTable => armorVariationTable.Value;
     public ItemEquipVariationTable PetVariationTable => petVariationTable.Value;
@@ -262,6 +264,7 @@ public class TableMetadataStorage {
         itemOptionStaticTable = Retrieve<ItemOptionStaticTable>(context, TableNames.ITEM_OPTION_STATIC);
         itemOptionPickTable = Retrieve<ItemOptionPickTable>(context, TableNames.ITEM_OPTION_PICK);
         itemVariationTable = Retrieve<ItemVariationTable>(context, TableNames.ITEM_OPTION_VARIATION);
+        clientItemOptionTable = Retrieve(context, TableNames.CLIENT_ITEM_OPTION, ClientItemOptionTable.Empty);
         accVariationTable = Retrieve<ItemEquipVariationTable>(context, TableNames.ITEM_OPTION_VARIATION_ACC);
         armorVariationTable = Retrieve<ItemEquipVariationTable>(context, TableNames.ITEM_OPTION_VARIATION_ARMOR);
         petVariationTable = Retrieve<ItemEquipVariationTable>(context, TableNames.ITEM_OPTION_VARIATION_PET);

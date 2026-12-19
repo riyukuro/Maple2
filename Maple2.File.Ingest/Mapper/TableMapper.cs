@@ -157,6 +157,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.ITEM_OPTION_STATIC, Table = ParseItemOptionStatic() };
         yield return new TableMetadata { Name = TableNames.ITEM_OPTION_PICK, Table = ParseItemOptionPick() };
         yield return new TableMetadata { Name = TableNames.ITEM_OPTION_VARIATION, Table = ParseItemVariation() };
+        yield return new TableMetadata { Name = TableNames.CLIENT_ITEM_OPTION, Table = ClientItemOptions.Table(playedReader, xmlReader) };
 
         foreach ((string type, ItemEquipVariationTable table) in ParseItemEquipVariation()) {
             yield return new TableMetadata { Name = TableNames.ItemOptionVariationTableNames[type], Table = table };

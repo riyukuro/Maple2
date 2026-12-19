@@ -100,7 +100,7 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
                 return;
             }
 
-            if (changeItem.Metadata.Option == null) { // This should be impossible, but check again to make linter happy.
+            if (changeItem.Metadata.Option == null && !ClientItemStats.Applies(TableMetadata.ClientItemOptionTable, changeItem)) { // This should be impossible, but check again to make linter happy.
                 Refuse(session, ChangeAttributesScrollError.s_itemremake_scroll_error_impossible_item, itemUid);
                 return;
             }
@@ -246,6 +246,10 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
         if (error != ChangeAttributesScrollError.none) {
             return error;
         }
+        if (ClientItemStats.Applies(TableMetadata.ClientItemOptionTable, item)) {
+            // An item whose options come from the client's tables: its options are checked against its client code.
+            return OptionsFit(item, ClientItemStats.InCode(TableMetadata.ClientItemOptionTable, item, item.Stats?[ItemStats.Type.Random] ?? new ItemStats.Option()));
+        }
         ItemOption? random = null;
         if (item.Metadata.Option != null) {
             // Chosen here: a table the data lacks (KR has no 61000003 or 61000004) falls back to the item's RandomId.
@@ -299,11 +303,20 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             return ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_stat;
         }
         ItemStats.Option option = item.Stats[ItemStats.Type.Random];
+        return OptionsFit(item, option.Basic.Keys.All(basic => random.Entries.Any(entry => entry.BasicAttribute == basic))
+            && option.Special.Keys.All(special => random.Entries.Any(entry => entry.SpecialAttribute == special)));
+    }
+
+    // The rest of the test, once whether every option is in the item's table is known (inTable).
+    internal static ChangeAttributesScrollError OptionsFit(Item item, bool inTable) {
+        if (item.Stats == null) {
+            return ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_stat;
+        }
+        ItemStats.Option option = item.Stats[ItemStats.Type.Random];
         if (option.Basic.Count == 0 && option.Special.Count == 0) {
             return ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_stat;
         }
-        if (option.Basic.Keys.Any(basic => !random.Entries.Any(entry => entry.BasicAttribute == basic))
-            || option.Special.Keys.Any(special => !random.Entries.Any(entry => entry.SpecialAttribute == special))) {
+        if (!inTable) {
             return ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_stat;
         }
         if (item.Type.IsArmor && option.Basic.Keys.Count(ExclusiveBasics.Contains) + option.Special.Keys.Count(ExclusiveSpecials.Contains) > 1) {

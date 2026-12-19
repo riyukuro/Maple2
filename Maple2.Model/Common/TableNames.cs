@@ -80,6 +80,8 @@ public static class TableNames {
     public const string ITEM_OPTION_PICK = "itemoptionpick.xml";
     public const string ITEM_OPTION_VARIATION = "itemoptionvariation.xml";
     public const string ITEM_OPTION_VARIATION_ACC = "itemoptionvariation_acc.xml";
+    // The client's option tables (ClientItemOptionTable); not a file name of the data.
+    public const string CLIENT_ITEM_OPTION = "client-itemoption";
     public const string ITEM_OPTION_VARIATION_ARMOR = "itemoptionvariation_armor.xml";
     public const string ITEM_OPTION_VARIATION_PET = "itemoptionvariation_pet.xml";
     public const string ITEM_OPTION_VARIATION_WEAPON = "itemoptionvariation_weapon.xml";

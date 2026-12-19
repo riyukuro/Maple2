@@ -48,6 +48,7 @@ public class TableMetadata {
 [JsonDerivedType(typeof(ItemOptionStaticTable), typeDiscriminator: "itemoptionstatic")]
 [JsonDerivedType(typeof(ItemOptionPickTable), typeDiscriminator: "itemoptionpick")]
 [JsonDerivedType(typeof(ItemVariationTable), typeDiscriminator: "itemvariation")]
+[JsonDerivedType(typeof(ClientItemOptionTable), typeDiscriminator: "clientitemoption")]
 [JsonDerivedType(typeof(ItemEquipVariationTable), typeDiscriminator: "itemequipvariation")]
 [JsonDerivedType(typeof(EnchantScrollTable), typeDiscriminator: "enchantscroll")]
 [JsonDerivedType(typeof(ItemRemakeScrollTable), typeDiscriminator: "itemremakescroll")]

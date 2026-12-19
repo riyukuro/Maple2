@@ -28,6 +28,7 @@
     <ItemGroup>
         <ProjectReference Include="..\Maple2.Model\Maple2.Model.csproj" />
         <ProjectReference Include="..\Maple2.Tools\Maple2.Tools.csproj" />
+        <ProjectReference Include="..\third_party\Ms2.Formats.Tables\Ms2.Formats.Tables.csproj" />
     </ItemGroup>
 
 </Project>

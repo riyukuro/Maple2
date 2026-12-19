@@ -755,7 +755,7 @@ public partial class GameStorage {
                 return null;
             }
 
-            return game.TryGetItemMetadata(model.ItemId, out ItemMetadata? metadata) ? game.RepairEnchant(model.Convert(metadata)) : null;
+            return game.TryGetItemMetadata(model.ItemId, out ItemMetadata? metadata) ? game.RepairClientOptions(game.RepairEnchant(model.Convert(metadata))) : null;
         }
     }
 }

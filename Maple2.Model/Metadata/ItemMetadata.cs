@@ -21,7 +21,8 @@ public record ItemMetadata(
     ItemMetadataHousing? Housing,
     ItemMetadataInstall? Install,
     ItemMetadataDecal? Decal = null,
-    ItemMetadataCap? Cap = null) : ISearchResult;
+    ItemMetadataCap? Cap = null,
+    ItemMetadataClientOption? ClientOption = null) : ISearchResult;
 
 public record ItemMetadataLife(
     long ExpirationDuration,
@@ -146,6 +147,20 @@ public record ItemMetadataOption(
     ItemOptionMakeType ConstantType,
     int LevelFactor,
     int PickId);
+
+// The option fields the client reads of the item (ClientItemOptions): its constantID and randomID codes of the client's
+// item option tables (ClientItemOptionTable), the option level the item formula takes (OptionLevelFactor, else
+// OptionLevel: CItemData's effective level factor), the equip subtype and whether the item is a pet (the random code
+// of a pet comes from its rarity). Null when the data has no client item options for it.
+public record ItemMetadataClientOption(
+    int ConstantId,
+    int RandomId,
+    int OptionLevel,
+    int OptionLevelFactor,
+    int EquipSubtype,
+    bool Pet) {
+    public int LevelFactor => OptionLevelFactor == 0 ? OptionLevel : OptionLevelFactor;
+}
 
 public record ItemMetadataMusic(
     int PlayCount,

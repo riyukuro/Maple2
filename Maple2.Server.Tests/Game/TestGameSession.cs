@@ -144,6 +144,8 @@ public sealed class TestGameSession {
         SetTable(GuildRankNameTable.Empty);
         // The mentoring caps and coins: KMS2's file.
         SetTable(MentoringConfigTable.Kms2);
+        // No client item option tables (the GMS2 profile) until a test sets them: items take the server pack's options.
+        SetTable(ClientItemOptionTable.Empty);
         // No portal has a table quest mask until a test sets one.
         SetTable(QuestMaskPortalTable.Empty);
         SetTable(new UgcCubeCategoryTable(new Dictionary<int, int>()));

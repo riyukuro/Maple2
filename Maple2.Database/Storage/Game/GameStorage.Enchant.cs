@@ -15,6 +15,15 @@ public partial class GameStorage {
         return item;
     }
 
+    // An item stored while its options came from the server pack's option tables gets the client's (ClientItemStats.Repair).
+    // Storage built without table metadata (the database tests) leaves the item as stored.
+    private Item RepairClientOptions(Item item) {
+        if (tableMetadata?.ClientItemOptionTable is { } table) {
+            ClientItemStats.Repair(table, item);
+        }
+        return item;
+    }
+
     // An item enchanted while a basic rate was stored as 0 holds 0 for every enchant option. The options
     // are a function of the item and its enchant level, so they are rebuilt from the table: each level
     // adds rate * 1000, the int the client reads as a rate.
