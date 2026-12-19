@@ -25,14 +25,22 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         this.guard = guard;
     }
 
-    // The data pack's quests, then the quests of the played client's table that the pack does not have (PlayedQuests).
+    // The data pack's quests, each replaced by the row of the played client's quest table when that table has the quest
+    // (PlayedOverPack), then the quests of that table the pack lacks (PlayedQuests). The client reads only the table
+    // (QuestDataTable::LoadQuestData, questdata.cpp:1800; CQuestData::Load, :1278-1512, reads every field this mapper
+    // maps from it), so its row is the quest the client shows: the pack row is kept only for a quest the table lacks.
+    // The name stays the pack's where it has one (the table's names come from the client's string files).
+    // compare(pack, table) gets both rows of every quest the table replaces.
     // Restored KR client at Live (409 features on): 225 of the client's quests are not in the pack, 70000025 (the
     // level 70 guide quest of ExtendLevel80, autoStart) among them; the client lists it at every field entry
     // (Quest 8) and the server never had it. 89 of them have a quest file, 136 are only in the table.
-    private IEnumerable<(int Id, string Name, QuestData Data)> Quests(HashSet<int>? known, Action playedOnly) {
+    private IEnumerable<(int Id, string Name, QuestData Data)> Quests(HashSet<int>? known, Action playedOnly, Action<QuestData, QuestData> compare) {
         M2dReader? played = playedReader;
-        return PackThenPlayed(parser.Parse(), played == null ? null : () => PlayedQuests(played),
-            quest => quest.Id, known, playedOnly);
+        return PlayedOverPack(parser.Parse(), played == null ? null : () => PlayedQuests(played),
+            quest => quest.Id, known, (pack, table) => {
+                compare(pack.Data, table.Data);
+                return (table.Id, string.IsNullOrEmpty(pack.Name) ? table.Name : pack.Name, table.Data);
+            }, playedOnly);
     }
 
     // The played client's quests: the rows of its quest table (QuestTable, questdata/questdata.xml, the only quest data
@@ -136,6 +144,99 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         }
     }
 
+    // The pack's entries, each one whose id is in known replaced by merge(pack entry, played entry) of the played entry
+    // with that id, then the played entries whose id is in known and not in the pack (each id once, the first played
+    // entry of an id wins). Without known or played: the pack's entries as they are.
+    public static IEnumerable<T> PlayedOverPack<T>(IEnumerable<T> pack, Func<IEnumerable<T>>? played, Func<T, int> id,
+            ISet<int>? known, Func<T, T, T> merge, Action? playedOnly = null) {
+        if (known == null || played == null) {
+            foreach (T entry in pack) {
+                yield return entry;
+            }
+            yield break;
+        }
+        var playedById = new Dictionary<int, T>();
+        var order = new List<int>();
+        foreach (T entry in played()) {
+            if (known.Contains(id(entry)) && playedById.TryAdd(id(entry), entry)) {
+                order.Add(id(entry));
+            }
+        }
+        var packIds = new HashSet<int>();
+        foreach (T entry in pack) {
+            if (!packIds.Add(id(entry))) {
+                continue;
+            }
+            yield return playedById.TryGetValue(id(entry), out T? row) ? merge(entry, row) : entry;
+        }
+        foreach (int playedId in order) {
+            if (!packIds.Contains(playedId)) {
+                playedOnly?.Invoke();
+                yield return playedById[playedId];
+            }
+        }
+    }
+
+    // Every quest field this mapper maps, as text, so that the pack row and the table row of one quest can be compared:
+    // the ingest log counts, per field, the quests whose table value (the one taken) differs from the pack's.
+    public static readonly IReadOnlyList<(string Field, Func<QuestData, string> Value)> Fields = [
+        ("exp", quest => $"{quest.completeReward.exp}"),
+        ("money", quest => $"{quest.completeReward.money}"),
+        ("relative exp/meso", quest => $"{quest.completeReward.relativeExp}/{quest.completeReward.relativeMeso}"),
+        ("other complete reward", quest => {
+            Reward reward = quest.completeReward;
+            return $"{reward.guildFund}/{reward.guildExp}/{reward.guildCoin}/{reward.karma}/{reward.lu}/{reward.menteeCoin}/{reward.missionPoint}/{reward.useMainFamePoint}/{reward.weddingExp}";
+        }),
+        ("complete reward items", quest => RewardItems(quest.completeReward)),
+        ("accept reward items", quest => RewardItems(quest.acceptReward)),
+        ("account", quest => $"{quest.basic.account}"),
+        ("standardLevel", quest => $"{quest.basic.standardLevel}"),
+        ("require level", quest => $"{quest.require.level}/{quest.require.maxLevel}"),
+        ("require job", quest => Join(quest.require.job)),
+        ("require quest", quest => $"{Join(quest.require.quest)}|{Join(quest.require.selectableQuest)}"),
+        ("other require", quest => {
+            Require require = quest.require;
+            return $"{require.achievement}/{require.achievementGrade}/{Join(require.unreqAchievement)}/{require.gearScore}/{require.groupID}/" +
+                   $"{require.alliance}/{require.fameGrade}/{require.masteryType}/{require.masteryGrade}/{Join(require.unrequireGroup)}/" +
+                   $"{Join(require.unrequire)}/{Join(require.progressQuest)}/{require.guildNpcLevel}/{Join(require.dayOfWeek)}/{require.dungeon}/" +
+                   $"{require.unrequireDungeon}/{require.enterDungeon}/{Join(require.dungeonBeginner)}/{Join(require.subJob)}/{require.mentor}/{require.mentee}";
+        }),
+        ("conditions", quest => string.Join(";", quest.condition.Select(condition =>
+            $"{condition.type}:{(condition.value == 0 ? 1 : condition.value)}:{Join(condition.code)}:{Join(condition.target)}:{condition.partyCount}:{condition.guildPartyCount}"))),
+        ("start npc", quest => $"{quest.start?.npc ?? 0}"),
+        ("complete npc", quest => $"{quest.complete?.npc ?? 0}"),
+        ("complete maps", quest => Join(quest.complete?.map)),
+        ("other basic", quest => {
+            Basic basic = quest.basic;
+            return $"{basic.chapterID}/{basic.questType}/{basic.autoStart}/{basic.disableGiveup}/{basic.exceptChapterClear}/{basic.eventTag}/{basic.locking}/" +
+                   $"{basic.usePostbox}/{basic.useReEntryHiddenMap}/{basic.repeatable}/{basic.usePeriod}/{basic.alliance}/{basic.rank}/{Join(basic.property)}";
+        }),
+        ("progress maps", quest => Join(quest.progressMap.progressMap)),
+        ("guide", quest => $"{quest.guide?.guideType}/{quest.guide?.guideGroup}/{quest.guide?.guideMinLevel}/{quest.guide?.guideMaxLevel}"),
+        ("remote accept/complete", quest => $"{quest.remoteAccept.useRemote}/{quest.remoteAccept.requireField}/" +
+                                            $"{quest.remoteComplete.useRemote}/{quest.remoteComplete.requireField}/{quest.remoteComplete.requireDungeonClear}"),
+        ("go to npc/dungeon", quest => $"{quest.gotoNpc.enable}/{quest.gotoNpc.gotoField}/{quest.gotoNpc.gotoPortal}/" +
+                                       $"{quest.gotoDungeon.state}/{quest.gotoDungeon.gotoDungeon}/{quest.gotoDungeon.gotoInstanceID}"),
+        ("dispatch", quest => quest.dispatch == null ? string.Empty : $"{quest.dispatch.type}/{quest.dispatch.field}/{quest.dispatch.portal}/{quest.dispatch.script}"),
+        ("mentoring", quest => quest.mentoringMission == null || string.IsNullOrEmpty(quest.mentoringMission.mentoringIcon) ? string.Empty
+            : $"{quest.mentoringMission.openingDay}/{quest.mentoringMission.mentoringSeason}"),
+        ("summon portal", quest => $"{quest.summonPortal.fieldID}/{quest.summonPortal.portalID}"),
+        ("event mission", quest => quest.eventMission.@event ?? string.Empty),
+    ];
+
+    // The fields (Fields) whose value differs between two rows of one quest.
+    public static IEnumerable<string> Differences(QuestData pack, QuestData table) =>
+        Fields.Where(field => field.Value(pack) != field.Value(table)).Select(field => field.Field);
+
+    // The items the server gives (Convert): those given to every job, then those given to the jobs they suit.
+    private static string RewardItems(Reward reward) {
+        QuestMetadataReward converted = Convert(reward);
+        return $"{string.Join(",", converted.EssentialItem.Select(item => $"{item.Id}/{item.Rarity}/{item.Amount}"))}|" +
+               $"{string.Join(",", converted.EssentialJobItem.Select(item => $"{item.Id}/{item.Rarity}/{item.Amount}"))}";
+    }
+
+    private static string Join<T>(IEnumerable<T>? values) => values == null ? string.Empty : string.Join(",", values);
+
     protected override IEnumerable<QuestMetadata> Map() {
         // The quests of the played client's quest table (PlayedClientQuests); null without a played client or when
         // its pack has no quest table, and then no quest is marked.
@@ -158,8 +259,15 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                 playedNpcs = null;
             }
         }
-        int notInPlayed = 0, inPlayed = 0, npcChanged = 0, playedOnly = 0, requireChanged = 0;
-        List<(int Id, string Name, QuestData Data)> quests = Quests(known, () => playedOnly++).ToList();
+        int notInPlayed = 0, inPlayed = 0, npcChanged = 0, playedOnly = 0, requireChanged = 0, fromTable = 0;
+        // Per field, the quests whose table value differs from the pack's (the table's is taken).
+        Dictionary<string, int> tableDiffers = Fields.ToDictionary(field => field.Field, _ => 0);
+        List<(int Id, string Name, QuestData Data)> quests = Quests(known, () => playedOnly++, (pack, table) => {
+            fromTable++;
+            foreach (string field in Differences(pack, table)) {
+                tableDiffers[field]++;
+            }
+        }).ToList();
         // The quests the played client cannot finish (PlayedClientQuestGuard), judged by the npcs and requires the
         // quest gets below: the played table's where it has the quest, else the quest file's.
         IReadOnlyDictionary<int, string> leftOut = guard?.LeftOut(quests.Select(quest => {
@@ -307,6 +415,9 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         }
         if (known != null) {
             Console.WriteLine($"quests: {notInPlayed} not in the played client's quest table (the server neither starts, offers nor sends them), {inPlayed} in it, {npcChanged} with the start or complete npc of that table, {requireChanged} with a require of that table that differs from the quest file's, {playedOnly} from the played client's quest table");
+            Console.WriteLine($"quests: {fromTable} read from the played client's quest table over the pack's quest file; quests whose table value differs from the pack's, per field: " +
+                              string.Join(", ", tableDiffers.Select(pair => $"{pair.Key} {pair.Value}")) +
+                              "; the pack row is kept only for quests the table lacks (its tabIndex, notify, navigation, complete fieldID and accept reward money/exp are never mapped)");
         }
     }
 

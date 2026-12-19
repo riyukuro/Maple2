@@ -16,14 +16,17 @@ namespace Maple2.Server.Tests.Ingest;
 
 // Every quest the ingest maps from the data pack (with the played client's quest table when MS2_PLAYED_CLIENT_XML names
 // one) keeps the quest xml's basic exceptChapterClear (CQuestData m_2f, questdata.cpp:1286) and remoteComplete
-// requireDungeonClear (m_32c.m_8, questdata.cpp:1506), as the quest's own file (or the played table's row for a quest
-// the pack lacks) gives them. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d): the test calls
+// requireDungeonClear (m_32c.m_8, questdata.cpp:1506), as the played table's row gives them (the client reads only
+// that table), or the quest's own file for a quest the table lacks. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d): the test calls
 // Assert.Ignore without it, so CI runs none of it.
 [NonParallelizable]
 public class QuestFieldIngestDataTests {
     private sealed record Raw(bool ExceptChapterClear, bool RequireDungeonClear);
 
-    private static (List<QuestMetadata> Quests, Dictionary<int, Raw> Raw, Dictionary<int, (int Start, int Complete)>? Npcs) Load() {
+    // Rows: the played table's rows the client keeps (feature on), by id, with the complete reward items it keeps
+    // (code/rank/count, read while the played client's features are on); null without a played table.
+    private static (List<QuestMetadata> Quests, Dictionary<int, Raw> Raw, Dictionary<int, (int Start, int Complete)>? Npcs,
+        Dictionary<int, (XmlElement Row, string Items)>? Rows) Load() {
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
@@ -46,31 +49,38 @@ public class QuestFieldIngestDataTests {
             IReadOnlyList<QuestMetadata> quests = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), played == null ? null : playedPath,
                 language => new QuestMapper(reader, language, played));
 
-            // The raw values: the played table's rows first, then the pack's quest files, which win (the mapper takes
-            // a played row only for a quest the pack lacks).
+            // The raw values: the pack's quest files, then the played table's rows the client keeps, which win (the
+            // mapper takes the table's row for every quest the table has).
             var raw = new Dictionary<int, Raw>();
             Dictionary<int, (int Start, int Complete)>? npcs = null;
-            PackFileEntry? table = played?.Files.FirstOrDefault(file =>
-                string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
-            if (table != null) {
-                // Read here and not through PlayedClientQuests.Npcs, which the mapper uses: the test must not share
-                // the reading it checks. A row the client keeps is one whose feature is on (IsElementFeatureEnabled).
-                npcs = new Dictionary<int, (int Start, int Complete)>();
-                foreach (XmlElement row in played!.GetXmlDocument(table).DocumentElement?.SelectNodes("quest")?.OfType<XmlElement>() ?? []) {
-                    if (int.TryParse(row.GetAttribute("id"), out int id)) {
-                        raw[id] = Read(row);
-                        if (id != 0 && FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature"))) {
-                            npcs[id] = (NpcOf(row, "start"), NpcOf(row, "complete"));
-                        }
-                    }
-                }
-            }
+            Dictionary<int, (XmlElement Row, string Items)>? rows = null;
             foreach (PackFileEntry file in reader.Files.Where(file => file.Name.StartsWith("quest/", StringComparison.OrdinalIgnoreCase))) {
                 if (int.TryParse(Path.GetFileNameWithoutExtension(file.Name), out int id) && reader.GetXmlDocument(file).DocumentElement is { } element) {
                     raw[id] = Read(element);
                 }
             }
-            return (quests.ToList(), raw, npcs);
+            PackFileEntry? table = played?.Files.FirstOrDefault(file =>
+                string.Equals(file.Name, PlayedClientQuests.QuestTable, StringComparison.OrdinalIgnoreCase));
+            if (table != null) {
+                // Read here and not through PlayedClientQuests.Npcs or the mapper's table reader: the test must not
+                // share the reading it checks. A row the client keeps is one whose feature is on (IsElementFeatureEnabled).
+                npcs = new Dictionary<int, (int Start, int Complete)>();
+                rows = new Dictionary<int, (XmlElement Row, string Items)>();
+                foreach (XmlElement row in played!.GetXmlDocument(table).DocumentElement?.SelectNodes("quest")?.OfType<XmlElement>() ?? []) {
+                    if (int.TryParse(row.GetAttribute("id"), out int id)) {
+                        if (id != 0 && FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature"))) {
+                            raw[id] = Read(row);
+                            npcs[id] = (NpcOf(row, "start"), NpcOf(row, "complete"));
+                            rows.TryAdd(id, (row, string.Join(",", (row["completeReward"]?.SelectNodes("v")?.OfType<XmlElement>() ?? [])
+                                .Where(item => FeatureLocaleFilter.FeatureEnabled(item.GetAttribute("feature")))
+                                .Select(item => $"{Int(item, "code")}/{(item.HasAttribute("rank") ? Int(item, "rank") : 1)}/{Int(item, "count")}"))));
+                        } else {
+                            raw.TryAdd(id, Read(row));
+                        }
+                    }
+                }
+            }
+            return (quests.ToList(), raw, npcs, rows);
         } finally {
             FeatureLocaleFilter.Features = features;
             played?.Dispose();
@@ -90,7 +100,7 @@ public class QuestFieldIngestDataTests {
 
     [Test]
     public void EveryQuest_KeepsExceptChapterClearAndRequireDungeonClear() {
-        (List<QuestMetadata> quests, Dictionary<int, Raw> raw, _) = Load();
+        (List<QuestMetadata> quests, Dictionary<int, Raw> raw, _, _) = Load();
         var wrongExcept = new List<int>();
         var wrongDungeon = new List<int>();
         int excepted = 0, dungeon = 0, checkedRows = 0;
@@ -124,7 +134,7 @@ public class QuestFieldIngestDataTests {
     // Needs MS2_PLAYED_CLIENT_XML too.
     [Test]
     public void EveryQuestOfThePlayedTable_HasItsStartAndCompleteNpc() {
-        (List<QuestMetadata> quests, _, Dictionary<int, (int Start, int Complete)>? npcs) = Load();
+        (List<QuestMetadata> quests, _, Dictionary<int, (int Start, int Complete)>? npcs, _) = Load();
         if (npcs == null) {
             Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to a played client's Xml.m2d with a quest table");
         }
@@ -147,4 +157,65 @@ public class QuestFieldIngestDataTests {
             Assert.That((pinned?.Basic.StartNpc, pinned?.Basic.CompleteNpc), Is.EqualTo(((int?) 11004778, (int?) 11000074)));
         });
     }
+    // The values of every quest the played client's table keeps are the table's (CQuestData::Load, questdata.cpp:1278-1512,
+    // the only quest data the client loads, QuestDataTable::LoadQuestData :1800), not the pack quest file's: the complete
+    // reward's exp, money and items, account, standardLevel, the required level, jobs and quests, and the conditions.
+    // The pack gave many quests a placeholder exp, e.g. 40002772 (LapentaFrontierQuest) 2067175 where the table has
+    // 9485626, and 745 quests account 2 where the table has 1. Needs MS2_PLAYED_CLIENT_XML too.
+    [Test]
+    public void EveryQuestOfThePlayedTable_TakesTheTableValues() {
+        (List<QuestMetadata> quests, _, _, Dictionary<int, (XmlElement Row, string Items)>? rows) = Load();
+        if (rows == null) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to a played client's Xml.m2d with a quest table");
+        }
+        Dictionary<int, QuestMetadata> mapped = quests.GroupBy(quest => quest.Id).ToDictionary(group => group.Key, group => group.First());
+        var wrong = new Dictionary<string, List<string>>();
+        void Check<T>(string field, int id, T actual, T expected) {
+            if (!EqualityComparer<T>.Default.Equals(actual, expected)) {
+                if (!wrong.TryGetValue(field, out List<string>? list)) {
+                    wrong[field] = list = [];
+                }
+                list.Add($"{id}: {actual} for {expected}");
+            }
+        }
+        int checkedRows = 0;
+        foreach ((int id, (XmlElement row, string items)) in rows!) {
+            if (!mapped.TryGetValue(id, out QuestMetadata? quest)) {
+                continue; // left out as not playable (the npc test above lists rows the mapper drops)
+            }
+            checkedRows++;
+            XmlElement? reward = row["completeReward"];
+            Check("exp", id, quest.CompleteReward.Exp, Int(reward, "exp"));
+            Check("money", id, quest.CompleteReward.Meso, Int(reward, "money"));
+            Check("complete reward items", id, Items(quest.CompleteReward.EssentialItem) + "|" + Items(quest.CompleteReward.EssentialJobItem),
+                "|" + items);
+            Check("account", id, quest.Basic.Account, Int(row["basic"], "account"));
+            Check("standardLevel", id, quest.Basic.StandardLevel, Int(row["basic"], "standardLevel"));
+            XmlElement? require = row["require"];
+            Check("require level", id, (int) quest.Require.Level, Int(require, "level"));
+            Check("require job", id, string.Join(",", quest.Require.Job.Select(job => (int) job)), List(require, "job"));
+            Check("require quest", id, string.Join(",", quest.Require.Quest), List(require, "quest"));
+            Check("conditions", id, string.Join(";", quest.Conditions.Select(condition => $"{condition.Type}:{condition.Value}")),
+                string.Join(";", (row.SelectNodes("condition")?.OfType<XmlElement>() ?? []).Select(condition =>
+                    $"{Enum.Parse<Maple2.Model.Enum.ConditionType>(condition.GetAttribute("type"), true)}:{Math.Max(1, Int(condition, "value"))}")));
+        }
+        TestContext.Progress.WriteLine($"table rows kept {rows!.Count}, checked {checkedRows}, " +
+                                       $"differ: {string.Join(", ", wrong.Select(pair => $"{pair.Key} {pair.Value.Count}"))}");
+        Assert.Multiple(() => {
+            Assert.That(checkedRows, Is.GreaterThan(0));
+            Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Select(pair => $"{pair.Key}: {string.Join("; ", pair.Value.Take(10))}")));
+            Assert.That(mapped.TryGetValue(40002772, out QuestMetadata? pinned), Is.True, "quest 40002772 is not mapped");
+            Assert.That(pinned?.CompleteReward.Exp, Is.EqualTo(9485626));
+        });
+    }
+
+    private static int Int(XmlElement? element, string attribute) =>
+        element != null && int.TryParse(element.GetAttribute(attribute), out int value) ? value : 0;
+
+    private static string List(XmlElement? element, string attribute) =>
+        string.Join(",", (element?.GetAttribute(attribute) ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(int.Parse));
+
+    private static string Items(IEnumerable<QuestMetadataReward.Item> items) =>
+        string.Join(",", items.Select(item => $"{item.Id}/{item.Rarity}/{item.Amount}"));
 }

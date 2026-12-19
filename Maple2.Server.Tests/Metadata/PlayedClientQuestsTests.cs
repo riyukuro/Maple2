@@ -197,6 +197,48 @@ public class PlayedClientQuestsTests {
         });
     }
 
+    // A quest both the pack and the played client's table have takes the table's row (the client reads only the table,
+    // questdata.cpp:1800): the pack gave 40002772 the placeholder exp 2067175 where the table has 9485626. A pack quest
+    // the table lacks stays the pack's, a table quest the pack lacks is added after the pack, an id is mapped once, and
+    // without a table the pack is mapped as it is.
+    [Test]
+    public void Ingest_TakesTheTableRowOverThePacksForAQuestBothHave() {
+        var pack = new[] { (40002772, "pack"), (100, "pack"), (40002772, "pack again") };
+        var played = new[] { (40002772, "table"), (70000025, "table"), (5, "table") };
+        var merged = new System.Collections.Generic.List<(string, string)>();
+        int playedOnly = 0;
+
+        var quests = Maple2.File.Ingest.Mapper.QuestMapper.PlayedOverPack(pack, () => played, quest => quest.Item1,
+            new System.Collections.Generic.HashSet<int> { 40002772, 70000025 }, (packRow, tableRow) => {
+                merged.Add((packRow.Item2, tableRow.Item2));
+                return tableRow;
+            }, () => playedOnly++).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(quests, Is.EqualTo(new[] { (40002772, "table"), (100, "pack"), (70000025, "table") }));
+            Assert.That(merged, Is.EqualTo(new[] { ("pack", "table") }));
+            Assert.That(playedOnly, Is.EqualTo(1));
+            Assert.That(Maple2.File.Ingest.Mapper.QuestMapper.PlayedOverPack(pack, () => played, quest => quest.Item1, null,
+                (_, tableRow) => tableRow), Is.EqualTo(pack));
+        });
+    }
+
+    // The ingest log counts, per field, the quests whose table value differs from the pack's.
+    [Test]
+    public void Differences_NameTheFieldsWhoseTableValueDiffers() {
+        var pack = new Maple2.File.Parser.Xml.Quest.QuestData();
+        pack.completeReward.exp = 2067175;
+        pack.basic.account = 2;
+        var table = new Maple2.File.Parser.Xml.Quest.QuestData();
+        table.completeReward.exp = 9485626;
+        table.basic.account = 2;
+
+        Assert.Multiple(() => {
+            Assert.That(Maple2.File.Ingest.Mapper.QuestMapper.Differences(pack, table), Is.EqualTo(new[] { "exp" }));
+            Assert.That(Maple2.File.Ingest.Mapper.QuestMapper.Differences(table, table), Is.Empty);
+        });
+    }
+
     // The played client's quests are the rows of its quest table whose feature is on, then its quest files for the ids
     // the table lacks: a newer client keeps some quests only in the table (the restored KR client: 10003449, the main
     // quest after 10003448, has no quest file), and the ingest used to drop them. The client reads only the table, so a
