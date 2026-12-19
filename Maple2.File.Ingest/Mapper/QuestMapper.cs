@@ -165,6 +165,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         var packIds = new HashSet<int>();
         foreach (T entry in pack) {
             if (!packIds.Add(id(entry))) {
+                // A duplicate pack id is skipped (the first wins); without played data every pack entry is kept.
                 continue;
             }
             yield return playedById.TryGetValue(id(entry), out T? row) ? merge(entry, row) : entry;
