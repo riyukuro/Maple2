@@ -5,6 +5,7 @@ using System.Xml;
 using M2dXmlGenerator;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Common;
@@ -19,6 +20,9 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     private readonly NpcParser parser;
     private readonly M2dReader xmlReader;
     private readonly M2dReader? playedReader;
+    // The server pack (Server.m2d), for whether an AI file the played client names exists; none without it, and then
+    // the pack's AI path stays (PlayedNpcFields).
+    private readonly M2dReader? serverReader;
     private readonly string language;
     // The locale's shops (shop_game_info and the beauty shops); null without the server tables, and then the pack's
     // shopId stays (PlayedNpcShops.Select).
@@ -26,10 +30,12 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
 
     public static Dictionary<int, NpcMetadata> NpcMetadataById { get; } = new();
 
-    public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, IReadOnlySet<int>? shopIds = null) {
+    public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, IReadOnlySet<int>? shopIds = null,
+                     M2dReader? serverReader = null) {
         parser = new NpcParser(xmlReader, language);
         this.xmlReader = xmlReader;
         this.playedReader = playedReader;
+        this.serverReader = serverReader;
         this.language = language;
         this.shopIds = shopIds;
     }
@@ -138,6 +144,13 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 playedShops = PlayedNpcShops.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
             }
         }
+        // The played client's row of every NPC it has, whose level, skills, additional effects, drop boxes,
+        // propertyTags, kind, model, capsule, extendRoomTime, normal actions and drop scatter replace the pack's, its
+        // skill levels, probs and movearea where it names them, and its AI file when the server pack has it
+        // (PlayedNpcFields); empty without a played client.
+        Dictionary<int, XmlElement> playedEnvironments = playedReader != null && known != null ? PlayedEnvironments() : new();
+        Func<string, bool>? aiExists = serverReader != null ? path => serverReader.GetEntry($"AI/{path}") != null : null;
+        var playedFields = new PlayedNpcFields.Counts();
         int playedShopTaken = 0;
         int notInPlayed = 0, inPlayed = 0;
         HashSet<int> packIds = [];
@@ -149,6 +162,10 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 else inPlayed++;
             }
             NpcMetadata metadata = Build(id, name, data, notInPlayedClient, rawFields.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
+            if (playedEnvironments.TryGetValue(id, out XmlElement? playedEnvironment)) {
+                NpcMetadata client = Build(id, name, PlayedNpcData.Read(playedEnvironment), false, null, null);
+                metadata = PlayedNpcFields.Take(metadata, client, playedEnvironment, aiExists, playedFields);
+            }
             if (shopIds != null && playedShops.TryGetValue(id, out int playedShop)) {
                 int shopId = PlayedNpcShops.Select(metadata.Basic.ShopId, playedShop, shopIds);
                 if (shopId != metadata.Basic.ShopId) {
@@ -165,7 +182,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         int playedOnly = 0;
         if (playedReader != null && known != null) {
             Dictionary<int, string> playedNames = new NpcParser(playedReader, PackTables.PlayedStringFolder(PackTables.PlayedNames(playedReader), language, "npcname.xml")).ParseNpcNames();
-            foreach ((int id, XmlElement environment) in PlayedOnlyEnvironments(packIds)) {
+            foreach ((int id, XmlElement environment) in playedEnvironments.Where(entry => !packIds.Contains(entry.Key)).OrderBy(entry => entry.Key)) {
                 NpcData data = PlayedNpcData.Read(environment);
                 NpcMetadata metadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, false,
                     ParseRawFields(environment.OuterXml), playedStats.GetValueOrDefault(id));
@@ -177,6 +194,15 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         if (known != null) {
             Console.WriteLine($"npcs: {notInPlayed} not in the played client's NPC data (the server does not spawn them), {inPlayed} in it");
             Console.WriteLine($"npcs: {playedOnly} only in the played client's NPC data, read from it");
+            Console.WriteLine($"npcs: {playedFields.Npcs} both have take the played client's fields; changed: level {playedFields.Level}, "
+                + $"skills {playedFields.Skills}, additional effects {playedFields.Buffs}, drop boxes {playedFields.DropBoxes}, "
+                + $"property tags {playedFields.PropertyTags}, kind {playedFields.Kind}, model {playedFields.Model}, capsule {playedFields.Capsule}, "
+                + $"extend room time {playedFields.ExtendRoomTime}, normal actions {playedFields.Actions}, drop distance {playedFields.DropDistance}; "
+                + $"the pack's skill levels kept for {playedFields.LevelsKept}, skill probs for {playedFields.ProbsKept} and movearea for {playedFields.MoveAreaKept} (the played row does not name them)");
+            Console.WriteLine($"npcs: AI path of those: {playedFields.AiTaken} taken from the played client's row (the server pack has the file), "
+                + $"with its summon npc list ({playedFields.SummonIds} lists differ), {playedFields.AiMissing} kept from the pack ({(aiExists == null ? "no server pack read" : "the server pack has no such file")}"
+                + (playedFields.AiMissingPaths.Count > 0 ? ": " + string.Join(", ", playedFields.AiMissingPaths.Distinct().Order().Take(10)) : "")
+                + $"), {playedFields.AiNone} kept from the pack (the played row names none)");
         }
         if (playedShopTaken > 0) {
             Console.WriteLine($"npcs: {playedShopTaken} shops taken from the played client's NPC data (the pack's shop is in no shop table)");
@@ -186,17 +212,17 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         }
     }
 
-    // The <environment> the played client keeps of each of its NPCs that the data folder's pack lacks. When a file
-    // holds an id twice the later one is kept, as NpcDataTableCli::Load does.
-    private IEnumerable<(int Id, XmlElement Environment)> PlayedOnlyEnvironments(HashSet<int> packIds) {
-        var result = new SortedDictionary<int, XmlElement>();
+    // The <environment> the played client keeps of each of its NPCs. When a file holds an id twice the later one is
+    // kept, as NpcDataTableCli::Load does.
+    private Dictionary<int, XmlElement> PlayedEnvironments() {
+        var result = new Dictionary<int, XmlElement>();
         foreach (PackFileEntry file in playedReader!.Files.Where(file => PlayedClientNpcs.IsNpcFile(file.Name))) {
             XmlNodeList? npcs = playedReader.GetXmlDocument(file).DocumentElement?.SelectNodes("npc");
             if (npcs == null) {
                 continue;
             }
             foreach (XmlElement npc in npcs.OfType<XmlElement>()) {
-                if (!int.TryParse(npc.GetAttribute("id"), out int id) || id == 0 || packIds.Contains(id)) {
+                if (!int.TryParse(npc.GetAttribute("id"), out int id) || id == 0) {
                     continue;
                 }
                 XmlElement? environment = PlayedNpcStats.SelectEnvironment(npc, EnvironmentAvailable,
@@ -206,7 +232,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 }
             }
         }
-        return result.Select(entry => (entry.Key, entry.Value));
+        return result;
     }
 
     private static NpcMetadata Build(int id, string name, NpcData data, bool notInPlayedClient, RawFields? raw, Stat? playedStat) {

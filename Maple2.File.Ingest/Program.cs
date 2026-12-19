@@ -284,7 +284,7 @@ HashSet<int> globalDropBoxes = new Maple2.File.Parser.ServerTableParser(serverRe
 UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playedReader, globalDropBoxes, serverReader));
 // The locale's shops, for the NPCs whose pack shop is in no shop table (PlayedNpcShops.Select).
 HashSet<int> shopIds = NpcMapper.ShopIds(new Maple2.File.Parser.ServerTableParser(serverReader));
-UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds));
+UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader));
 
 var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents);
 UpdateDatabase(metadataContext, serverTableMapper);

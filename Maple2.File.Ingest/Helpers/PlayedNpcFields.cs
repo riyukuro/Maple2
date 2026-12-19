@@ -1,0 +1,188 @@
+using System.Xml;
+using Maple2.Model.Metadata;
+
+namespace Maple2.File.Ingest.Helpers;
+
+/// <summary>
+/// The fields of an NPC that both the played client and the data pack have, taken from the played client's npcdata
+/// row over the pack's npc/&lt;id&gt;.xml. Each one is read by the client's NPC loader (CNpcData::LoadXml,
+/// commonfiles/npcdata.cpp): level (:1458), propertyTags (:1500), the skill ids, levels and probabilities
+/// (:1564-1569), the additional effect codes and levels (:1571-1577) and the five drop box lists (:1694-1699).
+/// The other fields the server reads that still differ in the data are taken too: kind (:1452), the model kfm
+/// (:1519), the capsule (:1638-1643), the dead extendRoomTime (:1650-1659), the normal actions and movearea
+/// (:1668-1685) and the drop scatter dropDistanceBase and dropDistanceRandom (:1703-1704).
+/// The skill cooldown is the server's alone (the client reads no coolDown) and stays the pack's. The skill probs and
+/// the normal movearea the client reads (:1569, :1683) but never uses (only CNpcData's compare, :272, :475), and the
+/// skill levels it reads (:1568) only through Unk_NpcSkill::GetSkill (:286), which no decompiled client code calls.
+/// The played rows leave them out unevenly (KR: 3,603 skill rows name probs and no levels, 2,205 levels and no
+/// probs, 918 name levels that are all 1), so a missing one is no client value: the client's default (level 1,
+/// prob 0, movearea 200) would replace the pack's server values (2,323 KR npcs would lose their skill weights, 32
+/// would cast level 1 skills the pack gives at level 2 or more, and 2,701, mostly town npcs with movearea 0, would
+/// wander). They are taken only where the played row names them: a skill whose level or prob the row does not list
+/// keeps the pack's for the same skill, and an npc whose row names no movearea the pack's movearea.
+/// The AI file is the server's alone too: the client reads no aiInfo, but its rows still name the AI the NPC was
+/// shipped with. That path is taken only when the server pack has the file (AI/&lt;path&gt;), and with it the row's
+/// summonNpcIDs, the list the file's summon nodes index (AiPathRules); a row that names none, or names a file the
+/// server pack lacks, keeps the pack's path and list.
+/// </summary>
+public static class PlayedNpcFields {
+    public class Counts {
+        public int Npcs;
+        public int Level;
+        public int PropertyTags;
+        public int Skills;
+        public int Buffs;
+        public int DropBoxes;
+        public int Kind;
+        public int Model;
+        public int Capsule;
+        public int ExtendRoomTime;
+        public int Actions;
+        public int DropDistance;
+        // The played row's AI path differs from the pack's and the server pack has the file: taken.
+        public int AiTaken;
+        // The played row's AI path differs from the pack's, but the server pack has no such file: the pack's is kept.
+        public int AiMissing;
+        // The played row names no AI: the pack's is kept.
+        public int AiNone;
+        // The summonNpcIDs taken with a played AI path that differ from the pack's.
+        public int SummonIds;
+        // The played row names a skill's prob (level) or the movearea not: the pack's is kept.
+        public int ProbsKept;
+        public int LevelsKept;
+        public int MoveAreaKept;
+        public readonly List<string> AiMissingPaths = [];
+    }
+
+    /// <summary>The aiInfo path the played row itself names (no default filled in); empty when it names none.</summary>
+    public static string RawAiPath(XmlElement environment) => environment["aiInfo"]?.GetAttribute("path").Trim() ?? string.Empty;
+
+    /// <param name="pack">The NPC as built from the data pack.</param>
+    /// <param name="client">The same NPC as built from the played client's row (PlayedNpcData.Read).</param>
+    /// <param name="environment">The played row (the &lt;environment&gt; the client keeps).</param>
+    /// <param name="aiExists">Whether the server pack has AI/&lt;path&gt;; null without the server pack, and then
+    /// no path is taken.</param>
+    public static NpcMetadata Take(NpcMetadata pack, NpcMetadata client, XmlElement environment,
+                                   Func<string, bool>? aiExists, Counts counts) {
+        counts.Npcs++;
+        string playedAiPath = RawAiPath(environment);
+        int[]? playedSummonIds = Mapper.NpcMapper.ParseSummonNpcIds(environment.OuterXml);
+        NpcMetadataSkill.Entry[] skills = client.Skill.Entries;
+        int levelsListed = Listed(environment["skill"], "levels"), probsListed = Listed(environment["skill"], "probs");
+        if (skills.Length > levelsListed) {
+            counts.LevelsKept++;
+        }
+        if (skills.Length > probsListed) {
+            counts.ProbsKept++;
+        }
+        NpcMetadataSkill.Entry[] filled = skills.Select((entry, i) => {
+            NpcMetadataSkill.Entry? packEntry = PackEntry(pack.Skill.Entries, entry.Id, i);
+            return entry with {
+                Level = i < levelsListed ? entry.Level : packEntry?.Level ?? entry.Level,
+                Prob = i < probsListed ? entry.Prob : packEntry?.Prob ?? entry.Prob,
+            };
+        }).ToArray();
+        if (!filled.SequenceEqual(skills)) {
+            skills = filled;
+        }
+        int moveArea = client.Action.MoveArea;
+        if (environment["normal"]?.HasAttribute("movearea") != true) {
+            counts.MoveAreaKept++;
+            moveArea = pack.Action.MoveArea;
+        }
+        NpcMetadataBasic basic = pack.Basic;
+        if (basic.Level != client.Basic.Level) {
+            counts.Level++;
+        }
+        if (!(basic.PropertyTags ?? []).SequenceEqual(client.Basic.PropertyTags ?? [])) {
+            counts.PropertyTags++;
+        }
+        if (!SameSkills(pack.Skill.Entries, skills)) {
+            counts.Skills++;
+        }
+        if (!pack.Property.Buffs.SequenceEqual(client.Property.Buffs)) {
+            counts.Buffs++;
+        }
+        NpcMetadataDropInfo drop = pack.DropInfo;
+        NpcMetadataDropInfo clientDrop = client.DropInfo;
+        if (!drop.GlobalDropBoxIds.SequenceEqual(clientDrop.GlobalDropBoxIds)
+            || !drop.DeadGlobalDropBoxIds.SequenceEqual(clientDrop.DeadGlobalDropBoxIds)
+            || !drop.IndividualDropBoxIds.SequenceEqual(clientDrop.IndividualDropBoxIds)
+            || !drop.GlobalHitDropBoxIds.SequenceEqual(clientDrop.GlobalHitDropBoxIds)
+            || !drop.IndividualHitDropBoxIds.SequenceEqual(clientDrop.IndividualHitDropBoxIds)) {
+            counts.DropBoxes++;
+        }
+
+        if (pack.Basic.Kind != client.Basic.Kind) {
+            counts.Kind++;
+        }
+        if (pack.Model.Name != client.Model.Name) {
+            counts.Model++;
+        }
+        if (pack.Property.Capsule != client.Property.Capsule) {
+            counts.Capsule++;
+        }
+        if (pack.Dead.ExtendRoomTime != client.Dead.ExtendRoomTime) {
+            counts.ExtendRoomTime++;
+        }
+        if (!pack.Action.Actions.SequenceEqual(client.Action.Actions) || pack.Action.MoveArea != moveArea) {
+            counts.Actions++;
+        }
+        if (drop.DropDistanceBase != clientDrop.DropDistanceBase || drop.DropDistanceRandom != clientDrop.DropDistanceRandom) {
+            counts.DropDistance++;
+        }
+
+        string aiPath = pack.AiPath;
+        int[]? summonIds = basic.SummonNpcIds;
+        if (string.IsNullOrEmpty(playedAiPath)) {
+            counts.AiNone++;
+        } else if (aiExists != null && aiExists(playedAiPath)) {
+            if (playedAiPath != aiPath) {
+                counts.AiTaken++;
+            }
+            if (!(summonIds ?? []).SequenceEqual(playedSummonIds ?? [])) {
+                counts.SummonIds++;
+                summonIds = playedSummonIds;
+            }
+            aiPath = playedAiPath;
+        } else if (playedAiPath != aiPath) {
+            counts.AiMissing++;
+            counts.AiMissingPaths.Add(playedAiPath);
+        }
+
+        return pack with {
+            AiPath = aiPath,
+            Model = pack.Model with { Name = client.Model.Name },
+            Basic = basic with {
+                Kind = client.Basic.Kind,
+                Level = client.Basic.Level,
+                PropertyTags = client.Basic.PropertyTags,
+                SummonNpcIds = summonIds,
+            },
+            Skill = pack.Skill with { Entries = skills },
+            Property = pack.Property with { Buffs = client.Property.Buffs, Capsule = client.Property.Capsule },
+            Dead = pack.Dead with { ExtendRoomTime = client.Dead.ExtendRoomTime },
+            Action = pack.Action with { Actions = client.Action.Actions, MoveArea = moveArea },
+            DropInfo = drop with {
+                DropDistanceBase = clientDrop.DropDistanceBase,
+                DropDistanceRandom = clientDrop.DropDistanceRandom,
+                GlobalDropBoxIds = clientDrop.GlobalDropBoxIds,
+                DeadGlobalDropBoxIds = clientDrop.DeadGlobalDropBoxIds,
+                IndividualDropBoxIds = clientDrop.IndividualDropBoxIds,
+                GlobalHitDropBoxIds = clientDrop.GlobalHitDropBoxIds,
+                IndividualHitDropBoxIds = clientDrop.IndividualHitDropBoxIds,
+            },
+        };
+    }
+
+    // The pack's entry at index i when the pack lists the same skill there, else its first entry of that skill.
+    private static NpcMetadataSkill.Entry? PackEntry(NpcMetadataSkill.Entry[] pack, int id, int i) =>
+        i < pack.Length && pack[i].Id == id ? pack[i] : pack.FirstOrDefault(entry => entry.Id == id);
+
+    // The number of values a comma list attribute names (as the client splits it; 0 when it is missing).
+    private static int Listed(XmlElement? element, string name) =>
+        element?.GetAttribute(name).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length ?? 0;
+
+    private static bool SameSkills(NpcMetadataSkill.Entry[] a, NpcMetadataSkill.Entry[] b) =>
+        a.Length == b.Length && a.Zip(b).All(pair => pair.First == pair.Second);
+}

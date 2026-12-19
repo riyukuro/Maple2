@@ -15,7 +15,8 @@ namespace Maple2.File.Ingest.Utils;
 /// CNpcData() (npcdata.cpp:647) has kind 0, level 1, class 1, customExp -1, lookAtMyPCWhenTalking and useTalkMotion 1
 /// and speeds 0; Unk_NpcDead() (npcdata.cpp:410) time, revival, count, lifeTime and extendRoomTime 0. LoadXml sets
 /// movearea 200 when &lt;normal&gt; has none (npcdata.cpp:1685, XmlGetAttr is nonzero for a missing attribute) and
-/// Idle_A with movearea 200 when there is no &lt;normal&gt; (npcdata.cpp:1688), as the parser's Normal does. For &lt;distance&gt; the values are the ones the data folder's pack
+/// Idle_A with movearea 200 when there is no &lt;normal&gt; (npcdata.cpp:1688), as the parser's Normal does.
+/// Unk_NpcDrop() (npcdata.cpp:482) has dropDistanceBase 50 and dropDistanceRandom 100. For &lt;distance&gt; the values are the ones the data folder's pack
 /// holds wherever the played file leaves the attribute out (sightHeightUP 200, sightHeightDown 50, the rest 0).
 /// </summary>
 public static class PlayedNpcData {
@@ -40,6 +41,8 @@ public static class PlayedNpcData {
         ("dead", "lifeTime", "0"),
         ("dead", "extendRoomTime", "0"),
         ("normal", "movearea", "200"),
+        ("dropiteminfo", "dropDistanceBase", "50"),
+        ("dropiteminfo", "dropDistanceRandom", "100"),
         ("distance", "avoid", "0"),
         ("distance", "sight", "0"),
         ("distance", "sightHeightUP", "200"),
