@@ -23,7 +23,9 @@ namespace Maple2.Server.Tests.Ingest;
 // place (the target count: the client's where it is not 0, PlayedClientSkills.WithTargetCount). Without a played
 // client the stored values are the data pack's. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d), LOCALE
 // and MS2_FEATURE_ENV as the ingest takes them, and MS2_PLAYED_CLIENT_XML for the client side: Assert.Ignore without
-// the data pack, so CI runs none of it.
+// the data pack, so CI runs none of it. It reads the client's values with the same readers the mapper uses
+// (PlayedClientSkills), so it cannot catch a wrong reader default; those defaults are pinned against the client's
+// SkillData constructor in PlayedClientSkillDefaultsTests.
 [NonParallelizable]
 public class SkillClientFieldsDataTests {
     private sealed record Data(
