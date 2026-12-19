@@ -11,7 +11,7 @@ namespace Maple2.Model.Validators;
 // xblock's offset in world space; X and Y rotation are not read.
 public static class PortalRules {
     // A TargetFieldSN of -1 names the portal's own field: the client's table exporter writes the field the portal is in
-    // for it (TableExporter, tableexporter.cpp:762). 02020112 (27001001) leads between its rooms by such portals, which
+    // for it (TableExporter, tableexporter.cpp:763). 02020112 (27001001) leads between its rooms by such portals, which
     // were taken as a move to map -1 and refused.
     public const int OwnFieldTarget = -1;
 

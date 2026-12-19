@@ -20,7 +20,9 @@ public static class PlayedClientMissions {
         "LastHitNpc", "LimitUserCount", "PlayTime", "Trigger", "UseEp", "UseInteractObject", "UseSkill", "UseSp",
     };
 
-    // The ids the client builds. available is the row filter (feature and locale).
+    // The ids the client builds. available is the row filter (feature and locale). The client's Load also drops a row
+    // whose applyCount is set to 0 or less or whose maxScore is not a multiple of it (dungeonmissiondata.cpp); not repeated
+    // here, no played row has one.
     public static HashSet<int> Buildable(XmlDocument missionTable, Func<XmlElement, bool> available) {
         var types = new Dictionary<uint, string>();
         XmlNodeList? rows = missionTable.SelectNodes("ms2/DungeonMission");

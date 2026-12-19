@@ -2911,7 +2911,10 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 row => FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(row.GetAttribute("locale")),
                 (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale));
             int added = played.Keys.Count(id => !results.ContainsKey(id));
-            int changed = played.Count(row => results.TryGetValue(row.Key, out DungeonRankRewardTable.Entry? pack) && !pack.Items.SequenceEqual(row.Value.Items));
+            // By rank: the played items come out sorted by rank, the pack's in document order.
+            static IEnumerable<DungeonRankRewardTable.Entry.Item> ByRank(DungeonRankRewardTable.Entry entry) =>
+                entry.Items.OrderBy(item => item.Rank).ThenBy(item => item.ItemId).ThenBy(item => item.SystemMailId);
+            int changed = played.Count(row => results.TryGetValue(row.Key, out DungeonRankRewardTable.Entry? pack) && !ByRank(pack).SequenceEqual(ByRank(row.Value)));
             foreach ((int id, DungeonRankRewardTable.Entry row) in played) {
                 results[id] = row;
             }
