@@ -15,9 +15,10 @@ public class FeatureTableIngestTests {
         Assert.Multiple(() => {
             Assert.That(table.Enabled, Is.EqualTo(new Dictionary<string, int> { ["FeatureA"] = 3, ["FeatureB"] = 20 }));
             Assert.That(table.IsOn("FeatureA"), Is.True);
-            // A name feature.xml lacks, or one above the setting (not in the filter), is off; names keep their case.
+            // A name feature.xml lacks, or one above the setting (not in the filter), is off; a name in another case
+            // is the same feature, as the client's map is keyed without case (CStringElementTraitsI).
             Assert.That(table.IsOn("FeatureC"), Is.False);
-            Assert.That(table.IsOn("featurea"), Is.False);
+            Assert.That(table.IsOn("featurea"), Is.True);
         });
     }
 

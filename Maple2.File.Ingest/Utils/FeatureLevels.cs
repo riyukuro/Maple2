@@ -20,9 +20,17 @@ public static class FeatureLevels {
     public const string FeatureTable = "table/feature.xml";
     public const string FeatureSettingTable = "table/feature_setting.xml";
 
+    /// <summary>
+    /// How the client compares feature names: CFeatureManager keeps the levels in a map keyed without case
+    /// (m_nameLevels, CStringElementTraitsI; commonfiles/featuremanager.h:112), so a row naming "event" or "season3"
+    /// gets the level of the table's Event or Season3. The parser's filter looks a row's feature up with ContainsKey,
+    /// so the dictionaries below take this comparer.
+    /// </summary>
+    public static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
+
     /// <summary>The parser's enabled features without the ones the client skips.</summary>
     public static Dictionary<string, int> ClientEnabled(IReadOnlyDictionary<string, int> parserEnabled) =>
-        parserEnabled.Where(entry => entry.Value > 0).ToDictionary(entry => entry.Key, entry => entry.Value);
+        parserEnabled.Where(entry => entry.Value > 0).ToDictionary(entry => entry.Key, entry => entry.Value, NameComparer);
 
     /// <summary>Applies the client's rule to the parser's filter; run after Filter.Load.</summary>
     public static void Apply() {
@@ -56,7 +64,7 @@ public static class FeatureLevels {
                 break;
             }
         }
-        var enabled = new Dictionary<string, int>();
+        var enabled = new Dictionary<string, int>(NameComparer);
         foreach (XmlElement element in Children(feature, "feature")) {
             int featureLevel = Level(element, locale);
             if (featureLevel != 0 && featureLevel <= level) {

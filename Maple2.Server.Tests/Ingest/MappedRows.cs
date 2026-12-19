@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using M2dXmlGenerator;
 using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -41,8 +42,11 @@ internal static class MappedRows {
         return rows.AsReadOnly();
     }
 
+    // The comparer is part of the state: the filter looks names up through it (a row naming "event" is on with
+    // FeatureLevels' comparer, off with an exact one), so the same levels under another comparer map other rows.
     private static string FilterState() =>
-        FeatureLocaleFilter.Locale + "|" + string.Join(',', FeatureLocaleFilter.Features
+        FeatureLocaleFilter.Locale + "|" + (FeatureLocaleFilter.Features.Comparer.Equals(FeatureLevels.NameComparer) ? "names without case" : "exact names")
+        + "|" + string.Join(',', FeatureLocaleFilter.Features
             .OrderBy(feature => feature.Key, StringComparer.Ordinal)
             .Select(feature => $"{feature.Key}={feature.Value}"));
 }
