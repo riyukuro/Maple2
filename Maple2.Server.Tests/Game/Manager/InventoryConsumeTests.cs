@@ -81,8 +81,29 @@ public class InventoryConsumeTests {
         Assert.That(Held(session, KeyId) + Held(session, BoxId), Is.EqualTo(0));
     }
 
-    // Stacks of one tag that are taken whole and the one taken in part, in one take: the plan holds each stack once, so
-    // the take never meets a stack it already removed (the stack-removed-twice failure of an attribute change's take).
+    // Pins the sum over split entries: two entries of one tag (1 + 3) over stacks of 1, 2 and 5 take 4 in all, the first
+    // two stacks whole and the third in part. The old index threw on the second entry; a last-entry-wins count would take
+    // 3 and leave the third stack at 5.
+    [Test]
+    public void TwoEntriesOfOneTag_SpanStacksTakenWholeAndInPart() {
+        var test = new TestGameSession();
+        Maple2.Model.Game.Item first = test.Store(Tagged(KeyId, KeyTag), 1);
+        Maple2.Model.Game.Item second = test.Store(Tagged(BoxId, KeyTag), 2);
+        Maple2.Model.Game.Item third = test.Store(Tagged(BoxId + 1, KeyTag), 5);
+        GameSession session = test.Start();
+
+        bool taken = session.Item.Inventory.Consume([new IngredientInfo(KeyTag, 1), new IngredientInfo(KeyTag, 3)]);
+
+        Assert.Multiple(() => {
+            Assert.That(taken, Is.True);
+            Assert.That(session.Item.Inventory.Get(first.Uid), Is.Null);
+            Assert.That(session.Item.Inventory.Get(second.Uid), Is.Null);
+            Assert.That(session.Item.Inventory.Get(third.Uid)?.Amount, Is.EqualTo(4));
+        });
+    }
+
+    // Pins that each stack is planned once: a take that removes two stacks whole and shrinks a third never meets a stack
+    // it already removed (a plan that listed a stack twice removed it twice and failed the take).
     [Test]
     public void StacksOfOneTag_AreTakenWholeAndInPart() {
         var test = new TestGameSession();
@@ -101,7 +122,8 @@ public class InventoryConsumeTests {
         });
     }
 
-    // A take of an ingredient the bag lacks, or of a uid already gone, answers false and takes nothing; it never throws.
+    // Pins the false answers: a take of an ingredient the bag lacks, or of a uid already gone, answers false and takes
+    // nothing; it never throws.
     [Test]
     public void MissingIngredientAndGoneUid_AnswerFalseWithoutThrowing() {
         var test = new TestGameSession();

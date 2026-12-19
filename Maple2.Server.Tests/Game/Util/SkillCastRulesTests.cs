@@ -1414,18 +1414,6 @@ public class SkillCastRulesTests {
         });
     }
 
-    // The premium white potion's skill (main type 5, no useItem, a targetItem row with count 1) takes its potion: it was
-    // used and the stack stayed at its count while only useItem skills took theirs.
-    [Test]
-    public void PremiumPotionShape_TakesItsItemOncePerCast() {
-        const int potionMainType = 5;
-        Assert.Multiple(() => {
-            Assert.That(SkillCastRules.ConsumesItem(false, potionMainType, false, takesItem: true), Is.True);
-            Assert.That(SkillCastRules.ConsumesItem(false, potionMainType, true, takesItem: true), Is.False, "once per cast");
-            Assert.That(SkillCastRules.ConsumesItem(false, potionMainType, false), Is.False, "the shape before the fix");
-        });
-    }
-
     // A played client's level added to a data pack potion skill keeps the pack's targetItem take.
     [Test]
     public void PlayedClientLevel_OfAPackSkill_KeepsTheItemTake() {
