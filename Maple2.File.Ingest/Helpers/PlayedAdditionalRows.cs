@@ -116,7 +116,9 @@ public static class PlayedAdditionalRows {
     }
 
     // The children of a played level the takeover leaves to the pack by design: the splash skills and the final
-    // stats (which the final-stat ingest reads from the client's FinalStatus itself).
+    // stats (which the final-stat ingest reads from the client's FinalStatus itself). No KR client <additional> row
+    // writes a <FinalStatus> (its final stats are SpecialAbility rows), so FinalStatus guards later data: a row that
+    // writes one is not read twice.
     public static readonly IReadOnlySet<string> KeptFromPack = new HashSet<string> { "Skill", "FinalStatus" };
 
     // The children of a played level the client's status is read from (ClientStatus); <SpecialAbility> only where the
@@ -187,14 +189,22 @@ public static class PlayedAdditionalRows {
     // child is read. taken still gets the parts that differ; holding gets the children that held them back. The
     // level's status is the client's (ClientStatus, with the client's SpecialAbility table, table, and the level's
     // <SpecialAbility> rows, abilities): taken gets "Status.<field>" for each field of it that differs from the pack's
-    // (StatusFields), kept (where given) each field the pack's stays on and why (ClientStatus).
+    // (StatusFields), kept (where given) each field the pack's stays on and why (ClientStatus). An effect of HeldStatus
+    // keeps the pack's status whole (kept "Status"); its other parts are taken as for any level.
     public static AdditionalEffectMetadata TakeOver(AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, IEnumerable<string> unread, XmlElement row,
                                                     ICollection<string> taken, out IReadOnlyList<string> holding,
                                                     ClientSpecialAbility? table = null, IReadOnlyDictionary<string, int>? abilities = null,
                                                     ICollection<string>? kept = null) {
         var hold = Holding(row, table != null).ToList();
         AdditionalEffectMetadata metadata = TakeOver(pack, mapped, unread, taken);
-        AdditionalEffectMetadataStatus status = ClientStatus(pack.Status, row, table, abilities, hold, kept ?? new List<string>());
+        kept ??= new List<string>();
+        AdditionalEffectMetadataStatus status;
+        if (HeldStatus.ContainsKey(pack.Id)) {
+            status = pack.Status;
+            kept.Add("Status");
+        } else {
+            status = ClientStatus(pack.Status, row, table, abilities, hold, kept);
+        }
         List<string> fields = StatusFields(pack.Status, status).ToList();
         if (fields.Count > 0) {
             foreach (string field in fields) {
@@ -206,13 +216,24 @@ public static class PlayedAdditionalRows {
         return holding.Count > 0 ? pack : metadata;
     }
 
+    // The effects whose status keeps the pack's whole on the levels both data sets have (TakeOver, before ClientStatus),
+    // with the reason. The client never runs a compulsion event (it loads and compares it only), so where the client's
+    // <Status> and the pack's are two designs, the one the skill's tooltip shows stays.
+    public static readonly IReadOnlyDictionary<int, string> HeldStatus = new Dictionary<int, string> {
+        // The thief's second job-change buff (1.5 s): the client's <Status> is an evade compulsion (rate 0.6 to 1.0 by
+        // level; 1.0 misses every hit) with no stat, the pack's is evasion (16 per level) with no compulsion, and the
+        // skill's tooltip gives evasion and knockback immunity, no sure evade.
+        [10700281] = "client compulsion and pack evasion are different designs; the tooltip gives the evasion",
+    };
+
     // The status of a played level as the client loads it (AdditionalData::LoadLevel), on the pack's (pack: the
     // level's status as Build makes it, final stats added) for what the client has no row for:
     // - the stats (values, rates, special values and rates, damage taken rates, conversion): the level's
     //   <SpecialAbility> rows (SpecialAbilityStats; final stats too, which the client writes as its SpecialAbility
     //   rows). A type the client keeps that has no server stat holds the level ("SpecialAbility"). Where the
-    //   client's level writes no stat and the pack's has stats, the pack's stay (kept "Stats"): what they are
-    //   (SP regen, survival kill exp, socket unlock chance, evasion on an evade compulsion) is the server's own.
+    //   client's level writes no stat and the pack's has stats, the pack's stay (kept "Stats"), so the server does not
+    //   lose a stat the effect gives: SP regen (10600221, 70000135), survival kill exp, socket unlock chance, and the
+    //   accuracy rate of 50001654 (-0.18: its tooltip and stringParam give 18 %; the client's level writes no stat).
     //   Without a table the pack's stay and a <SpecialAbility> holds (Holding);
     // - the resistances: the client's <Status res*R> (Resistances), the pack's AttackSpeed one (resAspR, which the
     //   client does not read) kept ("Resistances.AttackSpeed");

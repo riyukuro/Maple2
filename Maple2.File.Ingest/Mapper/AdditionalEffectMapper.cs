@@ -181,7 +181,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         Console.WriteLine($"Additional effect levels both data sets have kept the pack's for a played child not read: {held.Count} " +
                           $"({string.Join(", ", heldBy.Select(pair => $"{pair.Key} {pair.Value}"))}): {string.Join("; ", held)}");
         Console.WriteLine($"Additional effect status fields kept from the pack on the levels both data sets have (levels; Stats: the client's level writes " +
-                          $"no stat, Resistances.<stat>: a resistance the client does not read): " +
+                          $"no stat, Resistances.<stat>: a resistance the client does not read, Status: PlayedAdditionalRows.HeldStatus): " +
                           $"{(statusKeptBy.Count == 0 ? "none" : string.Join("; ", statusKeptBy.Select(pair => $"{pair.Key} {pair.Value.Count}: {string.Join(", ", pair.Value)}")))}");
         if (abilities != null) {
             Console.WriteLine($"Played SpecialAbility types without a server stat (rows): " +
@@ -625,8 +625,10 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         }
 
         // DefensiveProperty papDamageV / mapDamageV: the holder's physical and magical resistance values. KR has them on
-        // 10800283 only (Secret Art: Mark's 3-hit debuff, -60 at each level), whose text says it "decreases physical
-        // and magic resistance" for 5 s. The client's <Defensive> reads only invincible, so the rule is the server's.
+        // 10800283 only (Secret Art: Mark's 3-hit debuff), whose text says it "decreases physical and magic resistance"
+        // for 5 s. The client writes the same values as its SpecialAbility defensive_damageV rows (ClientSpecialAbility),
+        // -45 to -100 by level (-5 a level, the third value of skill 10800281's stringParam), which the played takeover
+        // uses; the pack's -60 at each level stays only where no played client is read.
         AddValue(values, BasicAttribute.PhysicalRes, (long) defensive.papDamageV);
         AddValue(values, BasicAttribute.MagicalRes, (long) defensive.mapDamageV);
 

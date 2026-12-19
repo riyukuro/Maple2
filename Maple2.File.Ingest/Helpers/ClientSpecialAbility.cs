@@ -36,8 +36,8 @@ namespace Maple2.File.Ingest.Helpers;
 // - aevp and reduce_do_heal_hp (ids 204 and 206, valueType 2): the TrueEvasion and HealDoneReduction special rates;
 // - defensive_damageV (id 171, valueType 1): the PhysicalRes and MagicalRes values. The data pack writes the same
 //   rows as DefensiveProperty papDamageV and mapDamageV (10800283, Secret Art: Mark's debuff, whose text says it
-//   "decreases physical and magic resistance"), read the same way (AdditionalEffectMapper.Convert): the rule is the
-//   server's, as for the pack's rows;
+//   "decreases physical and magic resistance"), read the same way (AdditionalEffectMapper.Convert). The client's
+//   values, -45 to -100 by level, equal the third value of skill 10800281's stringParam at each level;
 // The rest has no server stat; Add returns false and counts it in Unmapped.
 public sealed class ClientSpecialAbility {
     // The stats an additional effect level adds, as AdditionalEffectMetadataStatus holds them.

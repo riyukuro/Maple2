@@ -165,6 +165,18 @@ public class PlayedTakeOverTests {
               <Basic durationTick="2000" />
             </level>
           </additional>
+          <additional id="10700281" skillGroupType="1">
+            <level level="1" feature="JobChange_02">
+              <Basic durationTick="1500" clearEffectFromPVPZone="1" />
+              <Status compulsionEventTypes="2" compulsionEventRate="1" />
+            </level>
+          </additional>
+          <additional id="90001002">
+            <level level="1">
+              <Basic durationTick="1000" />
+              <Status healRecoveryHPRate="-0.9" itemRecoveryHPRate="-0.9" deathResistanceHP="1" />
+            </level>
+          </additional>
           <additional id="61100120">
             <level level="1">
               <Basic durationTick="1000" />
@@ -263,6 +275,15 @@ public class PlayedTakeOverTests {
         [10300203] = """
             <level><BasicProperty level="1" durationTick="1000" />
               <StatusProperty resAspR="0.2" />
+            </level>
+            """,
+        [10700281] = """
+            <level><BasicProperty level="1" buffSubType="2" durationTick="1500" clearEffectFromPVPZone="1" skillGroupType="1" />
+              <StatusProperty><Stat evpvalue="80" /></StatusProperty>
+            </level>
+            """,
+        [90001002] = """
+            <level><BasicProperty level="1" durationTick="1000" />
             </level>
             """,
         [61100120] = """
@@ -580,6 +601,44 @@ public class PlayedTakeOverTests {
             Assert.That(pack.Status.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-60));
             Assert.That(metadata.Status.Values[BasicAttribute.PhysicalRes], Is.EqualTo(-45));
             Assert.That(metadata.Status.Values[BasicAttribute.MagicalRes], Is.EqualTo(-45));
+        });
+    }
+
+    // The thief's second job-change buff (KR 10700281 level 5, here as level 1): the client's <Status> is an evade
+    // compulsion of 1 (every hit missed) with no stat, the pack's is evasion 80 (16 a level) with no compulsion. The
+    // status is held at the pack's (PlayedAdditionalRows.HeldStatus): no compulsion, evasion 80.
+    [Test]
+    public void TheJobChangeEvasionBuffKeepsThePacksStatus() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(10700281);
+        var taken = new List<string>();
+        var kept = new List<string>();
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
+            Table, Abilities(10700281), kept);
+        Assert.Multiple(() => {
+            Assert.That(holding, Is.Empty);
+            Assert.That(kept, Is.EqualTo(new[] { "Status" }));
+            Assert.That(taken.Where(part => part.StartsWith("Status.")), Is.Empty);
+            Assert.That(metadata.Status.Compulsion, Is.Null);
+            Assert.That(metadata.Status.Values[BasicAttribute.Evasion], Is.EqualTo(80));
+        });
+    }
+
+    // A level whose client <Status> writes healRecoveryHPRate, itemRecoveryHPRate and deathResistanceHP (KR 90001002:
+    // recovery -0.9) on a pack row with none of them: the level takes all three.
+    [Test]
+    public void TakesTheClientsRecoveryRatesAndDeathResistance() {
+        (AdditionalEffectMetadata pack, AdditionalEffectMetadata mapped, List<string> unread, XmlElement row, _) = LevelsWithRow(90001002);
+        var taken = new List<string>();
+        AdditionalEffectMetadata metadata = PlayedAdditionalRows.TakeOver(pack, mapped, unread, row, taken, out IReadOnlyList<string> holding,
+            Table, Abilities(90001002));
+        Assert.Multiple(() => {
+            Assert.That(holding, Is.Empty);
+            Assert.That(taken, Is.EquivalentTo(new[] { "Status.HealRecoveryRate", "Status.ItemRecoveryRate", "Status.DeathResistanceHp" }));
+            Assert.That(pack.Status.HealRecoveryRate, Is.EqualTo(0f));
+            Assert.That(pack.Status.DeathResistanceHp, Is.False);
+            Assert.That(metadata.Status.HealRecoveryRate, Is.EqualTo(-0.9f));
+            Assert.That(metadata.Status.ItemRecoveryRate, Is.EqualTo(-0.9f));
+            Assert.That(metadata.Status.DeathResistanceHp, Is.True);
         });
     }
 
