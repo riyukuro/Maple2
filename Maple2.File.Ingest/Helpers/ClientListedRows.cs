@@ -124,7 +124,8 @@ public static class ClientListedRows {
     // client row's attributes over it (its feature too, or none when the client row has none), locale set to the
     // locale, and the client row's child elements in place of its own when the client row has any. A client value
     // the parser cannot read (parses false) is left at the pack's value and named in PackValues. A kept id's available
-    // rows take the client row's values the same way (its feature and locale aside, so the filter's pick stays). An id
+    // rows take the client's values the same way, row for row by feature and locale (the client row's feature and
+    // locale aside, so the filter's pick stays). An id
     // with no row in the pack at all is added from the client row alone, its unreadable values left out. Ids match by
     // number when numeric. reading (when given): a kept row counts as changed only where what the parser reads of it
     // changed, not where only the text differs.
@@ -140,8 +141,14 @@ public static class ClientListedRows {
             rows.Add(row);
         }
         var listed = new Dictionary<string, XmlElement>();
+        var listedRows = new Dictionary<string, List<XmlElement>>();
         foreach (XmlElement row in client.DocumentElement!.ChildNodes.OfType<XmlElement>().Where(row => row.Name == rowTag && available(row))) {
-            listed[KeyOf(row.GetAttribute(key))] = row;
+            string id = KeyOf(row.GetAttribute(key));
+            listed[id] = row;
+            if (!listedRows.TryGetValue(id, out List<XmlElement>? rows)) {
+                listedRows[id] = rows = [];
+            }
+            rows.Add(row);
         }
 
         int kept = 0;
@@ -152,8 +159,17 @@ public static class ClientListedRows {
             if (rows.Any(available)) {
                 kept++;
                 if (listed.TryGetValue(id, out XmlElement? listedRow)) {
+                    // Row for row: the n-th pack row of a feature and locale takes the n-th client row of the same feature
+                    // and locale (else that pair's last, else the client's last row of the id), so feature twins stay
+                    // twins and the filter's pick reads the client's values for the same pick.
+                    var seen = new Dictionary<string, int>();
                     foreach (XmlElement row in rows.Where(available).ToList()) {
-                        Overlay(row, listedRow, id, false, parses, reading, packValues, changed);
+                        string variant = Variant(row);
+                        int n = seen.GetValueOrDefault(variant);
+                        seen[variant] = n + 1;
+                        List<XmlElement> same = listedRows[id].Where(clientRow => Variant(clientRow) == variant).ToList();
+                        XmlElement source = same.Count == 0 ? listedRow : same[Math.Min(n, same.Count - 1)];
+                        Overlay(row, source, id, false, parses, reading, packValues, changed);
                     }
                 }
                 continue;
@@ -189,6 +205,9 @@ public static class ClientListedRows {
         }
         return new Counts(groups.Count, kept, added.Count, groups.Count - kept - added.Count, added, packValues, changed, clientOnly);
     }
+
+    private static string Variant(XmlElement row) =>
+        row.GetAttribute("feature") + "|" + row.GetAttribute("locale").ToUpperInvariant();
 
     // Puts the client row's child elements (when it has any) and each attribute it sets over the row; a value the
     // parser cannot read keeps the row's own and is named in packValues. withFeature: the client's feature as well.

@@ -1817,10 +1817,25 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new FishingRodTable(results);
     }
 
+    // The played client lists its enchant scrolls in its own table/enchantscroll.xml: a scroll only the client lists is
+    // added (the server's Server/enchantScroll.xml already has its rates), a scroll both list takes the client's values
+    // (row for row by feature and locale, so the filter picks among a scroll's rows as before), a scroll only the data
+    // folder lists stays. Same locale as
+    // the data folder: the data folder's table alone.
     private EnchantScrollTable ParseEnchantScrollTable() {
+        XmlDocument? client = ClientListedRows.PlayedTableForLocale(playedReader, "enchantscroll.xml", xml => xml);
+        EnchantScrollTable table = EnchantScrolls(xmlReader.GetString(xmlReader.GetEntry("table/enchantscroll.xml")), client, PackTables.Locale,
+            ServerEnchantScroll.Read(serverReader), out ClientListedRows.Counts? counts);
+        ReportClientListed("enchantscroll.xml", counts);
+        return table;
+    }
+
+    public static EnchantScrollTable EnchantScrolls(string packXml, XmlDocument? client, string packLocale,
+            Dictionary<int, ServerEnchantScroll.Entry> serverRows, out ClientListedRows.Counts? counts) {
         var results = new Dictionary<int, EnchantScrollMetadata>();
-        Dictionary<int, ServerEnchantScroll.Entry> serverRows = ServerEnchantScroll.Read(serverReader);
-        foreach ((int id, EnchantScroll scroll) in parser.ParseEnchantScroll()) {
+        EnchantScrollRoot root = ClientListedRows.Read<EnchantScrollRoot>(packXml, client, "scroll", "id", xml => xml, packLocale, out counts);
+        foreach (EnchantScroll scroll in root.scroll) {
+            int id = scroll.id;
             int[] enchants = scroll.grade.ToArray();
             Array.Sort(enchants); // Just in case
             ServerEnchantScroll.Entry? serverRow = serverRows.TryGetValue(id, out ServerEnchantScroll.Entry row) ? row : null;
