@@ -108,6 +108,8 @@ public class TriggerFieldDropTests {
         var tables = Bare<TableMetadataStorage>();
         var sockets = new ItemSocketTable(new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>>());
         Set<TableMetadataStorage>(tables, "itemSocketTable", new Lazy<ItemSocketTable>(() => sockets));
+        // The server always has this table: TableMetadataStorage falls back to the empty one when the row is absent.
+        Set<TableMetadataStorage>(tables, "clientItemOptionTable", new Lazy<ClientItemOptionTable>(() => ClientItemOptionTable.Empty));
         var stats = Bare<ItemStatsCalculator>();
         Set<ItemStatsCalculator>(stats, "<TableMetadata>k__BackingField", tables);
         Set<FieldManager>(field, "<ItemStatsCalc>k__BackingField", stats);
