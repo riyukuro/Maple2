@@ -50,7 +50,7 @@ public class MoveFieldCommand : GameCommand {
 
 // "/AddField <id>" from the GM map window. Handled as a move to the field.
 public class AddFieldCommand : MoveFieldCommand {
-    public AddFieldCommand(GameSession session, MapMetadataStorage mapStorage) : base(session, mapStorage, "addfield", "Move to a field (the client's GM map window).") { }
+    public AddFieldCommand(GameSession session, MapMetadataStorage mapStorage) : base(session, mapStorage, "addfield", "Move to a field (the client's GM map window sends this one as an add; the server treats it as a move).") { }
 }
 
 // "/ClearInven" from the GM item window: empties every inventory tab. Worn items stay, and so does the

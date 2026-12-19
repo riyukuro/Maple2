@@ -59,7 +59,7 @@ public class RestrictCommand : GameCommand {
     private class AddSubcommand : Command {
         private readonly GameSession session;
 
-        public AddSubcommand(GameSession session) : base("add", "Restrict an account. Usage: restrict add <character> <kind> <duration> [reason...]") {
+        public AddSubcommand(GameSession session) : base("add", "Restrict an account.") {
             this.session = session;
 
             var character = new Argument<string>("character", "Target character name.");
@@ -125,7 +125,7 @@ public class RestrictCommand : GameCommand {
     private class RemoveSubcommand : Command {
         private readonly GameSession session;
 
-        public RemoveSubcommand(GameSession session) : base("remove", "Lift a restriction. Usage: restrict remove <id> [reason...]") {
+        public RemoveSubcommand(GameSession session) : base("remove", "Lift a restriction.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Restriction id (restrict list).");
@@ -154,7 +154,7 @@ public class RestrictCommand : GameCommand {
     private class ExtendSubcommand : Command {
         private readonly GameSession session;
 
-        public ExtendSubcommand(GameSession session) : base("extend", "Lengthen or shorten a restriction. Usage: restrict extend <id> <duration> [--shorten] [reason...]") {
+        public ExtendSubcommand(GameSession session) : base("extend", "Lengthen or shorten a restriction.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Restriction id (restrict list).");
@@ -209,7 +209,7 @@ public class RestrictCommand : GameCommand {
     private class ListSubcommand : Command {
         private readonly GameSession session;
 
-        public ListSubcommand(GameSession session) : base("list", "List an account's live restrictions. Usage: restrict list <character>") {
+        public ListSubcommand(GameSession session) : base("list", "List an account's live restrictions.") {
             this.session = session;
 
             var character = new Argument<string>("character", "Target character name.");

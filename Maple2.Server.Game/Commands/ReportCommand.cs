@@ -35,11 +35,11 @@ public class ReportCommand : GameCommand {
     private class ListSubcommand : Command {
         private readonly GameSession session;
 
-        public ListSubcommand(GameSession session) : base("list", $"List the newest open reports. Usage: report list [--all] [-n count] (count 1..{MaxCount}, default {DefaultCount})") {
+        public ListSubcommand(GameSession session) : base("list", "List the newest open reports.") {
             this.session = session;
 
             var all = new Option<bool>(["--all", "-a"], "Closed reports too.");
-            var count = new Option<int>(["--count", "-n"], () => DefaultCount, "How many.");
+            var count = new Option<int>(["--count", "-n"], () => DefaultCount, $"How many, 1..{MaxCount}.");
             AddOption(all);
             AddOption(count);
             this.SetHandler<InvocationContext, bool, int>(Handle, all, count);
@@ -67,7 +67,7 @@ public class ReportCommand : GameCommand {
     private class ReadSubcommand : Command {
         private readonly GameSession session;
 
-        public ReadSubcommand(GameSession session) : base("read", "Show one report. Usage: report read <id>") {
+        public ReadSubcommand(GameSession session) : base("read", "Show one report.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Report id (report list).");
@@ -97,7 +97,7 @@ public class ReportCommand : GameCommand {
     private class CloseSubcommand : Command {
         private readonly GameSession session;
 
-        public CloseSubcommand(GameSession session) : base("close", "Close a report. Usage: report close <id> [note...]") {
+        public CloseSubcommand(GameSession session) : base("close", "Close a report.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Report id (report list).");
@@ -153,7 +153,7 @@ public class ReportCommand : GameCommand {
     private class MuteSubcommand : Command {
         private readonly GameSession session;
 
-        public MuteSubcommand(GameSession session) : base("mute", "Mute the reported character's account (restrict kind 6) and close the report. Usage: report mute <id> <duration> [reason...]") {
+        public MuteSubcommand(GameSession session) : base("mute", "Mute the reported character's account (restrict kind 6) and close the report.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Report id (report list).");
@@ -192,7 +192,7 @@ public class ReportCommand : GameCommand {
     private class BanSubcommand : Command {
         private readonly GameSession session;
 
-        public BanSubcommand(GameSession session) : base("ban", "Ban the reported character's account (ban) and close the report. Usage: report ban <id> [-d days] [reason...]") {
+        public BanSubcommand(GameSession session) : base("ban", "Ban the reported character's account (ban) and close the report.") {
             this.session = session;
 
             var id = new Argument<long>("id", "Report id (report list).");

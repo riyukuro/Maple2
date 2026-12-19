@@ -13,7 +13,7 @@ namespace Maple2.Server.Game.Commands;
 public class BanCommand : GameCommand {
     private readonly GameSession session;
 
-    public BanCommand(GameSession session) : base(AdminPermissions.Ban, "ban", "Ban a player by character name. Usage: ban <character> [-t type] [-d days] [reason...]") {
+    public BanCommand(GameSession session) : base(AdminPermissions.Ban, "ban", "Ban a player by character name.") {
         this.session = session;
 
         var characterArg = new Argument<string>("character", description: "Target character name.");
@@ -154,7 +154,7 @@ public class BanCommand : GameCommand {
 
 public class BanInfoCommand : GameCommand {
     private readonly GameSession session;
-    public BanInfoCommand(GameSession session) : base(AdminPermissions.Ban, "baninfo", "Show all active bans for a character. Usage: baninfo <character>") {
+    public BanInfoCommand(GameSession session) : base(AdminPermissions.Ban, "baninfo", "Show all active bans for a character.") {
         this.session = session;
         var characterArg = new Argument<string>("character", description: "Target character name.");
         AddArgument(characterArg);
@@ -202,7 +202,7 @@ public class BanInfoCommand : GameCommand {
 
 public class UnbanCommand : GameCommand {
     private readonly GameSession session;
-    public UnbanCommand(GameSession session) : base(AdminPermissions.Ban, "unban", "Remove bans by ID. Usage: unban <banId> [banId ...]") {
+    public UnbanCommand(GameSession session) : base(AdminPermissions.Ban, "unban", "Remove bans by ID.") {
         this.session = session;
         var firstId = new Argument<long>("banId", description: "Ban ID to remove (see baninfo)");
         var moreIds = new Argument<long[]>("more", () => [], "Optional additional ban IDs.");

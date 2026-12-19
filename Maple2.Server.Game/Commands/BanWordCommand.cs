@@ -66,7 +66,7 @@ public class BanWordCommand : GameCommand {
     private class AddSubcommand : Command {
         private readonly GameSession session;
 
-        public AddSubcommand(GameSession session) : base("add", "Add a ban word, masked with * unless --block or --replace. Usage: banword add <word> [--block | --replace <text>]") {
+        public AddSubcommand(GameSession session) : base("add", "Add a ban word, masked with * unless --block or --replace.") {
             this.session = session;
 
             var word = new Argument<string>("word", "The word (a phrase in quotes).");
@@ -109,7 +109,7 @@ public class BanWordCommand : GameCommand {
     private class RemoveSubcommand : Command {
         private readonly GameSession session;
 
-        public RemoveSubcommand(GameSession session) : base("remove", "Remove a ban word by its id (banword list). Usage: banword remove <id>") {
+        public RemoveSubcommand(GameSession session) : base("remove", "Remove a ban word by its id (banword list).") {
             this.session = session;
 
             var id = new Argument<int>("id", "The word's id.");
