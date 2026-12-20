@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Xml;
+using System.Xml.Serialization;
 using M2dXmlGenerator;
 using Maple2.File.Ingest;
 using Maple2.File.Ingest.Helpers;
@@ -11,12 +13,13 @@ using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Tools;
+using Maple2.File.Parser.Xml.Table.Server;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
 
 // ServerRegionTables: the server pack's region files (table/Server/<region>/) are read from the LOCALE folder first,
-// then NA; the OX quiz set is the KMS one on a KR ingest in Korean only.
+// then NA; the OX quiz set is the KMS one on a KR ingest, in Korean (LANGUAGE kr) or in the fork's English text (en).
 public class ServerRegionTablesTests {
     private string root = "";
 
@@ -105,22 +108,75 @@ public class ServerRegionTablesTests {
     }
 
     [Test]
-    public void OxQuiz_KmsSetOnKrInKoreanOnly() {
+    public void OxQuiz_KmsSetOnKrInKoreanOrEnglish() {
         using M2dReader reader = Pack(("table/Server/OxQuiz.xml", Quiz(1, 9)), ("table/Server/OxQuiz_KR.xml", Quiz(2, 1)));
         var parser = new ServerTableParser(reader);
         int[] Ids(string locale, string language) => ServerRegionTables.OxQuiz(reader, parser, locale, language).Select(q => q.Id).ToArray();
         Assert.Multiple(() => {
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "kr"), Is.EqualTo(ServerRegionTables.OxQuizKrFile));
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "en"), Is.EqualTo(ServerRegionTables.OxQuizEnFile));
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "de"), Is.EqualTo(ServerRegionTables.OxQuizFile));
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "NA", "en"), Is.EqualTo(ServerRegionTables.OxQuizFile));
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "NA", "kr"), Is.EqualTo(ServerRegionTables.OxQuizFile));
             Assert.That(Ids("KR", "kr"), Is.EqualTo(new[] { 2 }));
-            Assert.That(Ids("KR", "en"), Is.EqualTo(new[] { 1 }));
+            Assert.That(Ids("KR", "de"), Is.EqualTo(new[] { 1 }));
             Assert.That(Ids("NA", "kr"), Is.EqualTo(new[] { 1 }));
             Assert.That(Ids("NA", "en"), Is.EqualTo(parser.ParseOxQuiz().Select(q => q.Id)));
+            // the English KMS text is checked against the pack's KMS file: a pack whose set is not the one the text was
+            // written for is refused (this pack has one question, the text has 2132)
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.OxQuiz(reader, parser, "KR", "en"));
         });
     }
 
     [Test]
     public void OxQuiz_NoKmsSet_English() {
         using M2dReader reader = Pack(("table/Server/OxQuiz.xml", Quiz(1, 9)));
-        Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "kr"), Is.EqualTo(ServerRegionTables.OxQuizFile));
+        Assert.Multiple(() => {
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "kr"), Is.EqualTo(ServerRegionTables.OxQuizFile));
+            Assert.That(ServerRegionTables.OxQuizPath(reader, "KR", "en"), Is.EqualTo(ServerRegionTables.OxQuizFile));
+        });
+    }
+
+    internal static List<OxQuiz> Rows(string xml) {
+        var root = (OxQuizRoot) new XmlSerializer(typeof(OxQuizRoot)).Deserialize(new StringReader(xml))!;
+        return root.OxQuiz;
+    }
+
+    internal static string Row(int id, int level, int answer, string text = "q") =>
+        $"<OxQuiz quizID=\"{id}\" categoryID=\"1\" categoryStr=\"c\" quizStr=\"{text}\" level=\"{level}\" answer=\"{answer}\" answerStr=\"{(text.Length > 0 ? "a" : "")}\" />";
+
+    private static List<OxQuiz> Set(params string[] rows) => Rows("<ms2>" + string.Concat(rows) + "</ms2>");
+
+    // The check of the English rows against the KMS ones: it takes the same set and refuses a dropped row, a flipped
+    // answer, a wrong level, an extra or repeated id and an empty text.
+    [Test]
+    public void OxQuizEnglish_CheckAgainstKmsSet() {
+        List<OxQuiz> kms = Set(Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1));
+        Assert.Multiple(() => {
+            Assert.DoesNotThrow(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(3, 5, 1), Row(1, 1, 1), Row(2, 3, 0))), "the same rows in another order");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 2 has no English row"), "dropped row");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 0), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 1 answers"), "flipped answer");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 4, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 2 is level 4"), "wrong level");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1), Row(4, 1, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 4 is in the English rows"), "extra row");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("appears twice"), "repeated row");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1, ""))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("no English text"), "empty text");
+        });
+    }
+
+    // The embedded text needs no data: 2132 rows, each id once, levels 1-5, English category names, and no Korean
+    // (Hangul or Hanja) anywhere.
+    [Test]
+    public void OxQuizEnglish_EmbeddedFile() {
+        string xml = ServerRegionTables.ReadOxQuizEn();
+        List<OxQuiz> rows = Rows(xml);
+        Assert.Multiple(() => {
+            Assert.That(rows, Has.Count.EqualTo(2132));
+            Assert.That(rows.Select(r => r.quizID).Distinct().Count(), Is.EqualTo(rows.Count));
+            Assert.That(rows.Select(r => r.level).Distinct().Order(), Is.EqualTo(new[] { 1, 2, 3, 4, 5 }));
+            Assert.That(rows.Select(r => r.categoryStr).Distinct().Order(), Is.EqualTo(new[] { "Culture and Art", "General Knowledge", "History", "IT", "MapleStory 2", "Math", "Science", "Society" }));
+            Assert.That(rows.Where(r => string.IsNullOrWhiteSpace(r.quizStr) || string.IsNullOrWhiteSpace(r.answerStr)), Is.Empty);
+            Assert.That(Regex.IsMatch(xml, @"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]"), Is.False, "Korean text in the English file");
+        });
     }
 
     // Only a name in the region folder counts; a file whose name merely ends the same does not.
@@ -189,6 +245,39 @@ public class ServerRegionTablesDataTests {
             Assert.That(table.Entries.Values.Select(entry => entry.Level).Distinct().Order(), Is.EqualTo(new[] { 1, 2, 3, 4, 5 }));
         });
     }
+
+    // The KMS data: every question of OxQuiz_KR has exactly one English row, with the same level and answer, and an
+    // ingest with LANGUAGE en builds the table from them.
+    [Test]
+    public void OxQuiz_KrInEnglish_KmsSet() {
+        using RegionData data = RegionData.Open();
+        if (data.Locale != "KR") {
+            Assert.Ignore("the KMS OX set is read on a KR ingest only");
+        }
+        var mapper = new ServerTableMapper(data.Server, data.Xml, data.Played, language: "en");
+        var table = (OxQuizTable) typeof(ServerTableMapper).GetMethod("ParseOxQuizTable", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(mapper, null)!;
+        List<OxQuiz> kms = ServerRegionTablesTests.Rows(data.Server.GetString(data.Server.Files.First(entry => entry.Name == "table/Server/OxQuiz_KR.xml")));
+        List<OxQuiz> english = ServerRegionTablesTests.Rows(ServerRegionTables.ReadOxQuizEn());
+        Assert.Multiple(() => {
+            Assert.That(kms, Has.Count.EqualTo(2132));
+            Assert.That(english.Select(r => r.quizID).Order(), Is.EqualTo(kms.Select(r => r.quizID).Order()), "each KMS id has exactly one English row");
+            Assert.That(english.Select(r => r.quizID).Distinct().Count(), Is.EqualTo(english.Count));
+            foreach (OxQuiz row in kms) {
+                OxQuiz en = english.Single(r => r.quizID == row.quizID);
+                Assert.That((en.level, en.answer), Is.EqualTo((row.level, row.answer)), $"id {row.quizID}");
+            }
+            Assert.That(table.Entries.Keys.Order(), Is.EqualTo(kms.Select(r => r.quizID).Order()));
+            Assert.That(table.Entries.Values.All(entry => !Regex.IsMatch(entry.Question + entry.Answer + entry.Category, @"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")), Is.True, "Korean text in an English ingest");
+            // the same three mutations the check refuses on this set: a dropped row, a flipped answer, a wrong level
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms, english.Skip(1).ToList()));
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Flip(r) : r).ToList(), english));
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Relevel(r) : r).ToList(), english));
+        });
+    }
+
+    private static OxQuiz Flip(OxQuiz row) => ServerRegionTablesTests.Rows($"<ms2>{ServerRegionTablesTests.Row(row.quizID, row.level, row.answer ? 0 : 1)}</ms2>").Single();
+
+    private static OxQuiz Relevel(OxQuiz row) => ServerRegionTablesTests.Rows($"<ms2>{ServerRegionTablesTests.Row(row.quizID, row.level % 5 + 1, row.answer ? 1 : 0)}</ms2>").Single();
 
     // MS2_DATA_FOLDER's packs with the ingest's filter (PlayedClientData without the played client: it is optional here).
     private sealed class RegionData : System.IDisposable {

@@ -37,6 +37,11 @@
     </ItemGroup>
 
     <ItemGroup>
+      <!-- The fork's English text of the KMS OX quiz set (ServerRegionTables.OxQuizEnFile). -->
+      <EmbeddedResource Include="ServerData/OxQuiz_EN.xml" LogicalName="ServerData/OxQuiz_EN.xml" />
+    </ItemGroup>
+
+    <ItemGroup>
       <None Update="Utils/ai_translate.csv">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>
