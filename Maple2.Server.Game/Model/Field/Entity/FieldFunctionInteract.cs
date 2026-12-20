@@ -30,16 +30,40 @@ public class FieldFunctionInteract : FieldEntity<FunctionCubeMetadata> {
             if (InteractCube.Metadata.ControlType is InteractCubeControlType.Notice or InteractCubeControlType.FunctionUI) {
                 return;
             }
-            if (InteractCube.State is InteractCubeState.Available or InteractCubeState.None) {
-                return;
-            }
-
             if (tickCount < NextUpdateTick) {
                 return;
             }
 
-            InteractCube.State = InteractCubeState.Available;
+            // A gathering cube (farm, breeding) taken by its use gives itself back as available once its time is up.
+            if (InteractCube.Metadata.ControlType is InteractCubeControlType.Farming or InteractCubeControlType.Breeding) {
+                if (InteractCube.State is InteractCubeState.Available or InteractCubeState.None) {
+                    return;
+                }
+                InteractCube.State = InteractCubeState.Available;
+                Field.Broadcast(FunctionCubePacket.UpdateFunctionCube(InteractCube));
+                return;
+            }
+
+            // Every other cube changes on its own only along its AutoStateChange pair (from the first state to the
+            // second, 1 to 0 on every timed switch). The official server sends one update per use and no other, so a
+            // cube without a pair stays in the state its use gave it: a placed door opened by a use stayed open there,
+            // and here went on to state 2 on the next tick, which put its box solid again at once.
+            if (Value.AutoStateChange.Length != 2 || (int) InteractCube.State != Value.AutoStateChange[0]) {
+                return;
+            }
+
+            InteractCube.State = (InteractCubeState) Value.AutoStateChange[1];
+            if (InteractCube.State == Value.DefaultState) {
+                InteractCube.InteractingCharacterId = 0;
+            }
             Field.Broadcast(FunctionCubePacket.UpdateFunctionCube(InteractCube));
+        }
+    }
+
+    // A use that took the cube to a new state starts the time of its change.
+    public void StateSet() {
+        lock (InteractCube) {
+            NextUpdateTick = Field.FieldTick + Value.AutoStateChangeTime;
         }
     }
 

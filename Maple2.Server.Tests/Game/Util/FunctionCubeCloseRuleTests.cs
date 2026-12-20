@@ -28,6 +28,13 @@ public class FunctionCubeCloseRuleTests {
         Assert.That(FunctionCubeCloseRule.Releases(InteractCubeControlType.Ride, InteractCubeState.InUse, InteractCubeState.None, 5, 5), Is.True);
     }
 
+    // A ride of the data starts at 1 and is held in 2.
+    [Test]
+    public void ARideThatStartsAtOneIsReleasedFromTwo() {
+        Assert.That(FunctionCubeCloseRule.Releases(InteractCubeControlType.Ride, InteractCubeState.Available, InteractCubeState.InUse, 5, 5), Is.True);
+        Assert.That(FunctionCubeCloseRule.Releases(InteractCubeControlType.Ride, InteractCubeState.InUse, InteractCubeState.InUse, 5, 5), Is.False);
+    }
+
     [Test]
     public void SwitchAndLifeSkillCubesStay() {
         Assert.That(FunctionCubeCloseRule.Releases(InteractCubeControlType.Switch, InteractCubeState.InUse, InteractCubeState.Available, 5, 5), Is.False);

@@ -22,7 +22,7 @@ public class FunctionCubeLayoutTests {
         cube.State = state;
         cube.Nurturing = nurturing;
         typeof(InteractCube).GetField(nameof(InteractCube.Metadata))!.SetValue(cube, new FunctionCubeMetadata(0, 0,
-            ConfigurableCubeType.None, state, nurturing is null ? InteractCubeControlType.None : InteractCubeControlType.Nurturing, [], 0, null));
+            ConfigurableCubeType.None, InteractCubeState.None, nurturing is null ? InteractCubeControlType.None : InteractCubeControlType.Nurturing, [], 0, null));
         return cube;
     }
 

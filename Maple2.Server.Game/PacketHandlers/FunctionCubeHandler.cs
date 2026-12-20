@@ -155,10 +155,12 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 }
                 break;
             default:
-                // A cube another player holds in use stays theirs. A FunctionUI cube is taken to its second state, not
-                // to 1: its default state is 1, which read as taken refused every use of a bank cube.
-                InteractCubeState taken = FunctionCubeUseRule.TakenState(fieldInteract.Value.ControlType);
-                if (fieldInteract.InteractCube.State == taken && fieldInteract.InteractCube.InteractingCharacterId != session.CharacterId) {
+                // A cube another player holds in use stays theirs. A cube's taken state depends on its default state: a
+                // FunctionUI cube or a ride starts at 1 and is taken to 2, so its default state never reads as taken. A
+                // switch has no holder: it is the field's, and anyone turns it on and off.
+                bool isSwitch = fieldInteract.Value.ControlType == InteractCubeControlType.Switch;
+                InteractCubeState taken = FunctionCubeUseRule.TakenState(fieldInteract.Value.ControlType, fieldInteract.InteractCube.Metadata.DefaultState);
+                if (!isSwitch && fieldInteract.InteractCube.State == taken && fieldInteract.InteractCube.InteractingCharacterId != session.CharacterId) {
                     return;
                 }
                 bool isInDefaultState = fieldInteract.InteractCube.State == fieldInteract.InteractCube.Metadata.DefaultState;
@@ -172,7 +174,7 @@ public class FunctionCubeHandler : FieldPacketHandler {
                     return;
                 }
                 long tick = Environment.TickCount64;
-                if (fieldInteract.Value.ControlType == InteractCubeControlType.Switch) {
+                if (isSwitch) {
                     // A switch has no sitting state on the client, so no second request follows.
                 } else if (isInDefaultState) {
                     // The client's second request for a seat it just left is not a new sit-down.
@@ -183,7 +185,8 @@ public class FunctionCubeHandler : FieldPacketHandler {
                     session.SeatRelease.Released(interactId, tick);
                 }
                 fieldInteract.InteractCube.State = isInDefaultState ? taken : fieldInteract.InteractCube.Metadata.DefaultState;
-                fieldInteract.InteractCube.InteractingCharacterId = isInDefaultState ? session.CharacterId : 0;
+                fieldInteract.InteractCube.InteractingCharacterId = isInDefaultState && !isSwitch ? session.CharacterId : 0;
+                fieldInteract.StateSet();
                 session.Field?.Broadcast(FunctionCubePacket.UpdateFunctionCube(fieldInteract.InteractCube));
                 session.Field?.Broadcast(FunctionCubePacket.UseFurniture(session.CharacterId, fieldInteract.InteractCube));
                 // A FunctionUI cube taken into use opens its window (CFunctionCubeObject::OpenSubKindDialog); a storage

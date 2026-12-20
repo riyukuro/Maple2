@@ -14,7 +14,7 @@ public static class FunctionCubeCloseRule {
                 return false; // no dialog; a switch keeps its state
         }
 
-        InteractCubeState taken = FunctionCubeUseRule.TakenState(type);
+        InteractCubeState taken = FunctionCubeUseRule.TakenState(type, defaultState);
         return state == taken && defaultState != taken && holderId != 0 && holderId == closerId;
     }
 }

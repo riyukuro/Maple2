@@ -60,7 +60,7 @@ public static class FunctionCubePacket {
         pWriter.Write<Command>(Command.Furniture);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(interactCube.Id);
-        pWriter.WriteBool(FunctionCubeUseRule.IsTaken(interactCube.Metadata.ControlType, interactCube.State));
+        pWriter.WriteBool(FunctionCubeUseRule.IsTaken(interactCube.Metadata.ControlType, interactCube.State, interactCube.Metadata.DefaultState));
         return pWriter;
     }
 
