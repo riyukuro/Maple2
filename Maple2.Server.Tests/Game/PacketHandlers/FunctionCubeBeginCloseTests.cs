@@ -40,9 +40,10 @@ public class FunctionCubeBeginCloseTests {
     }
 
     private FieldFunctionInteract Cube(sbyte x, InteractCubeControlType type, float distance = 0,
-                                       InteractCubeState defaultState = InteractCubeState.Available) {
+                                       InteractCubeState defaultState = InteractCubeState.Available,
+                                       int[]? change = null, int changeTime = 0) {
         var cube = new InteractCube(new Vector3B(x, (sbyte) 0, (sbyte) 0), new FunctionCubeMetadata(50400000 + x, 0, ConfigurableCubeType.None,
-            defaultState, type, [], 0, null));
+            defaultState, type, change ?? [], changeTime, null));
         FieldFunctionInteract interact = test.AddFunctionCube(cube);
         interact.Position = session.Player.Position + new Vector3(distance, 0, 0);
         return interact;
@@ -183,6 +184,85 @@ public class FunctionCubeBeginCloseTests {
         Assert.That(UseFlag(sent[1]), Is.False);
     }
 
+    // A ride of the data (50600001-07) starts at 1: a use sits the player in state 2 with the flag set, the next use
+    // gets them up to 1 with the flag clear. Taken to 1 it refused every use.
+    [Test]
+    public void ARideThatStartsAtOne_SeatsAndReleases() {
+        Start();
+        FieldFunctionInteract ride = Cube(12, InteractCubeControlType.Ride, defaultState: InteractCubeState.InUse);
+        test.TakeSent();
+        ride.Update(long.MaxValue);
+        Assert.That(ride.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+
+        Use(ride);
+        Assert.That(ride.InteractCube.State, Is.EqualTo(InteractCubeState.Available));
+        Assert.That(ride.InteractCube.InteractingCharacterId, Is.EqualTo(session.CharacterId));
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).ToList();
+        Assert.That(sent, Has.Count.EqualTo(2));
+        Assert.That(UseFlag(sent[1]), Is.True);
+
+        Use(ride);
+        Assert.That(ride.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+        Assert.That(ride.InteractCube.InteractingCharacterId, Is.EqualTo(0));
+        sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).ToList();
+        Assert.That(sent, Has.Count.EqualTo(2));
+        Assert.That(UseFlag(sent[1]), Is.False);
+    }
+
+    // OpenWeb 90000001 starts at 1 as well: a use goes through.
+    [Test]
+    public void AnOpenWebCubeThatStartsAtOne_TakesAUse() {
+        Start();
+        FieldFunctionInteract web = Cube(13, InteractCubeControlType.OpenWeb, defaultState: InteractCubeState.InUse);
+        test.TakeSent();
+
+        Use(web);
+
+        Assert.That(web.InteractCube.State, Is.EqualTo(InteractCubeState.Available));
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.EqualTo(2));
+    }
+
+    // The jump, targeted jump and music inhibitors (50400078/79/80/93/94/95/126) are switches that start at 1 (Off_ is
+    // the zero sequence, On_ the first): a use turns them to 0 and the next back to 1, however late the field updates.
+    [Test]
+    public void AnInhibitorThatStartsAtOne_TogglesOneZeroOne() {
+        Start();
+        FieldFunctionInteract inhibitor = Cube(14, InteractCubeControlType.Switch, defaultState: InteractCubeState.InUse);
+        test.TakeSent();
+        inhibitor.Update(long.MaxValue);
+        Assert.That(inhibitor.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+
+        Use(inhibitor);
+        Assert.That(inhibitor.InteractCube.State, Is.EqualTo(InteractCubeState.None));
+        inhibitor.Update(long.MaxValue);
+        Assert.That(inhibitor.InteractCube.State, Is.EqualTo(InteractCubeState.None));
+
+        Use(inhibitor);
+        Assert.That(inhibitor.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.EqualTo(4));
+    }
+
+    // A switch has no holder: a use leaves InteractingCharacterId at 0, and a switch another player turned on is turned
+    // off by this one (a lamp a visitor lit stays lit for the owner until the field is disposed otherwise).
+    [Test]
+    public void ASwitch_OnePlayerTurnsItOn_AnotherTurnsItOff() {
+        Start();
+        FieldFunctionInteract lamp = Cube(15, InteractCubeControlType.Switch, defaultState: InteractCubeState.None);
+        test.TakeSent();
+
+        Use(lamp);
+        Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+        Assert.That(lamp.InteractCube.InteractingCharacterId, Is.EqualTo(0));
+
+        // Nobody holds it, so any player's next use passes the holder check, whoever turned it on: the use of a player
+        // that is not the one in InteractingCharacterId (a holder left by an older state) turns it off too.
+        lamp.InteractCube.InteractingCharacterId = session.CharacterId + 1;
+        Use(lamp);
+
+        Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.None));
+        Assert.That(lamp.InteractCube.InteractingCharacterId, Is.EqualTo(0));
+    }
+
     // A seat (default 0) is still taken to 1 with the flag set.
     [Test]
     public void Use_OfASeat_TakesItToOne() {
@@ -215,5 +295,46 @@ public class FunctionCubeBeginCloseTests {
 
         Assert.That(store.InteractCube.State, Is.EqualTo(InteractCubeState.Available));
         Assert.That(store.InteractCube.InteractingCharacterId, Is.EqualTo(session.CharacterId));
+    }
+
+    // A placed door (a switch of default state 0 with no AutoStateChange) used from the action key goes to 1 and stays
+    // there on the field's updates, however late; its next use closes it. The official server sends one update per use.
+    [Test]
+    public void ADoorUse_StaysOpenOnTheFieldsUpdates_UntilItIsUsedAgain() {
+        Start();
+        FieldFunctionInteract door = Cube(5, InteractCubeControlType.Switch, defaultState: InteractCubeState.None);
+        test.TakeSent();
+
+        Use(door);
+        Assert.That(door.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+        test.TakeSent();
+
+        door.Update(long.MaxValue);
+        Assert.That(door.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.Empty);
+
+        Use(door);
+        Assert.That(door.InteractCube.State, Is.EqualTo(InteractCubeState.None));
+    }
+
+    // A timed switch (1 to 0 over its time) used from the action key goes back to 0 once its time has passed.
+    [Test]
+    public void ATimedSwitchUse_GoesBackToItsDefaultStateAfterItsTime() {
+        Start();
+        FieldFunctionInteract lamp = Cube(6, InteractCubeControlType.Switch, defaultState: InteractCubeState.None, change: [1, 0], changeTime: 3000);
+        test.TakeSent();
+        // The cube was made a while before its use: its time counts from the use, not from the placing.
+        typeof(Maple2.Server.Game.Manager.Field.FieldManager).GetField("<FieldTick>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Field!, session.Field!.FieldTick + 60_000);
+        Use(lamp);
+        long used = session.Field!.FieldTick;
+        test.TakeSent();
+
+        lamp.Update(used + 2999);
+        Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.InUse));
+
+        lamp.Update(used + 3000);
+        Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.None));
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.EqualTo(1));
     }
 }
