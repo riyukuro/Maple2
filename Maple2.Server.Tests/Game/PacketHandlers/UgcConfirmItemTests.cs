@@ -59,7 +59,7 @@ public class UgcConfirmItemTests {
     public void FullBagAndFailedMail_KeepsTheRowAndLogs() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -101,7 +101,7 @@ public class UgcConfirmItemTests {
     public void FailedItemWrite_GivesTheFeeBack() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -143,7 +143,7 @@ public class UgcConfirmItemTests {
     public void Confirm_StoresTheFee() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -170,7 +170,7 @@ public class UgcConfirmItemTests {
         const int coupon = 20300581;
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         ItemMetadata metadata = TestGameSession.Metadata(coupon, slotMax: 999);
@@ -195,7 +195,7 @@ public class UgcConfirmItemTests {
     public void ItemDesign_89020013_90000560_TheKindOfTheDesign() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -274,7 +274,7 @@ public class UgcConfirmItemTests {
     public void NoStagedDesign_GivesTheFeeBack() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -302,7 +302,7 @@ public class UgcConfirmItemTests {
     public void FurnishingNotTaken_GivesTheFeeBack() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Furniture] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0),
+            [Furniture] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Furniture, slotMax: 100) with {
             Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false),

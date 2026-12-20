@@ -1065,7 +1065,9 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     // With a played client the instruments and their categories are its tables' (ClientTableRows.Instruments and
     // InstrumentCategories): the instruments it can play and the MIDI program and percussion set it plays each with.
-    // An instrument whose category the client has no row for is left out, as the pack's read leaves it out.
+    // LoadInstruments keeps an instrument whose category has no row (the category is looked up only when it plays), so
+    // it is kept here with MIDI program and percussion set 0 and counted (the server reads only its category and the
+    // percussion set, 0 when there is none). The pack's read, unchanged, leaves such a row out.
     private InstrumentTable PlayedInstruments(Dictionary<int, (int MidiId, int PercussionId)> packCategories) {
         ClientTables.RowPick pick = ClientTableFiles.RowPick();
         Dictionary<int, ClientTableRows.InstrumentCategory> categories =
@@ -1081,26 +1083,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
             }
         }
 
-        var results = new Dictionary<int, InstrumentMetadata>();
-        int noCategory = 0;
-        foreach ((int id, ClientTableRows.Instrument info) in
-                 ClientTableRows.Instruments(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.InstrumentFile), pick)) {
-            if (!categories.TryGetValue(info.Category, out ClientTableRows.InstrumentCategory? category)) {
-                noCategory++;
-                continue;
-            }
-            results[id] = new InstrumentMetadata(
-                Id: id,
-                EquipId: info.EquipItemId,
-                ScoreCount: info.SoloRelayScoreCount,
-                Category: info.Category,
-                MidiId: category.GMId,
-                PercussionId: category.PercussionId);
-        }
+        Dictionary<int, InstrumentMetadata> results = ClientTableRows.InstrumentEntries(
+            ClientTableRows.Instruments(ClientTableFiles.Root(playedReader, xmlReader, ClientTableRows.InstrumentFile), pick), categories, out int noCategory);
         Console.WriteLine(ClientTableRows.Compare(results, pack, ("equipItemId", entry => entry.EquipId),
                 ("soloRelayScoreCount", entry => entry.ScoreCount), ("category", entry => entry.Category),
                 ("GMId", entry => entry.MidiId), ("percussionId", entry => entry.PercussionId))
-            .Line("instrumentinfo") + $"; {noCategory} rows with no category row left out");
+            .Line("instrumentinfo") + $"; {noCategory} rows with no category row (kept, MIDI program and percussion 0)");
         return new InstrumentTable(results);
     }
 
@@ -2358,7 +2346,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 CurrencyType: (MeretMarketCurrencyType) design.priceType,
                 CreatePrice: design.salePrice < design.price ? design.salePrice : design.price,
                 MarketMinPrice: design.marketMinPrice,
-                MarketMaxPrice: design.marketMaxPrice));
+                MarketMaxPrice: design.marketMaxPrice,
+                Visible: design.visible));
         }
         if (playedReader == null) {
             return new UgcDesignTable(results);
@@ -2375,11 +2364,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 CurrencyType: (MeretMarketCurrencyType) design.PriceType,
                 CreatePrice: ClientTableRows.CreatePrice(design, Constant.BlueprintId),
                 MarketMinPrice: design.MarketMinPrice,
-                MarketMaxPrice: design.MarketMaxPrice);
+                MarketMaxPrice: design.MarketMaxPrice,
+                Visible: design.Visible);
         }
         Console.WriteLine(ClientTableRows.Compare(client, results, ("itemGrade", entry => entry.ItemRarity),
                 ("priceType", entry => entry.CurrencyType), ("price", entry => entry.CreatePrice),
-                ("marketMinPrice", entry => entry.MarketMinPrice), ("marketMaxPrice", entry => entry.MarketMaxPrice))
+                ("marketMinPrice", entry => entry.MarketMinPrice), ("marketMaxPrice", entry => entry.MarketMaxPrice), ("visible", entry => entry.Visible))
             .Line("ugcdesign"));
         return new UgcDesignTable(client);
     }

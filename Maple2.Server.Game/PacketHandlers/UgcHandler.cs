@@ -201,7 +201,9 @@ public class UgcHandler : FieldPacketHandler {
         long cost = packet.ReadLong();
         bool useVoucher = packet.ReadBool();
 
-        if (!TableMetadata.UgcDesignTable.Entries.TryGetValue(itemId, out UgcDesignTable.Entry? ugcMetadata)) {
+        // The design window lists only the visible rows (UIUGCItemEditDialog, uiugcitemeditdialog.cpp:1234), so a
+        // hidden row's item (the blueprint 35200000, which its own dialog makes) is never a new design from the client.
+        if (!TableMetadata.UgcDesignTable.Entries.TryGetValue(itemId, out UgcDesignTable.Entry? ugcMetadata) || !ugcMetadata.Visible) {
             return UgcError.Refused;
         }
 

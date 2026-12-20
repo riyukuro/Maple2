@@ -2,6 +2,7 @@ using System.Xml.Linq;
 using System.Xml.Serialization;
 using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Table;
+using Maple2.Model.Metadata;
 using ClientTables = Ms2.Formats.Tables;
 
 namespace Maple2.File.Ingest.Helpers;
@@ -45,7 +46,11 @@ public static class ClientTableRows {
     // 1 merets, 2 red merets, 3 red merets else merets, any other meso), as the server's currency type reads it.
     // MarketMaxPrice is the file's value: 0 there stands for the constant UGCShopSellMaxPrice (Parse), which the
     // server's price range already takes for 0 (UgcMarketRules.PriceRange).
-    public sealed record UgcDesign(int ItemId, int ItemGrade, int PriceType, long Price, long SalePrice, long MarketMinPrice, long MarketMaxPrice);
+    // Visible is the row's "visible" (0 when it has none, the CUGCDesignData constructor's value): the design window
+    // lists only visible rows (UIUGCItemEditDialog, uiugcitemeditdialog.cpp:1234), so an item of a hidden row is
+    // never offered as a new design.
+    public sealed record UgcDesign(int ItemId, int ItemGrade, int PriceType, long Price, long SalePrice, long MarketMinPrice, long MarketMaxPrice,
+        bool Visible);
 
     // CUGCDesignTable::Reload (ugcdesigntable.cpp, 0x14089e630) and CUGCDesignData::Parse (0x14089e270): the
     // available <list> rows (IsElementAvailable; its IsLocaleInList test passes every row that one keeps), keyed by
@@ -61,7 +66,7 @@ public static class ClientTableRows {
                 continue;
             }
             results[itemId] = new UgcDesign(itemId, Int(row, "itemGrade"), Int(row, "priceType"), Long(row, "price"),
-                Long(row, "salePrice"), Long(row, "marketMinPrice"), Long(row, "marketMaxPrice"));
+                Long(row, "salePrice"), Long(row, "marketMinPrice"), Long(row, "marketMaxPrice"), Int(row, "visible") != 0);
         }
         return results;
     }
@@ -99,6 +104,27 @@ public static class ClientTableRows {
         foreach (XElement row in root.Elements("category").Where(pick.Available)) {
             int id = Int(row, "id");
             results[id] = new InstrumentCategory(id, Int(row, "GMId"), Int(row, "percussionId"));
+        }
+        return results;
+    }
+
+    // Every instrument row with its category's MIDI program and percussion: LoadInstruments keeps a row whose
+    // category has no row, and that one plays with 0 for both. noCategory counts them.
+    public static Dictionary<int, InstrumentMetadata> InstrumentEntries(IReadOnlyDictionary<int, Instrument> instruments,
+            IReadOnlyDictionary<int, InstrumentCategory> categories, out int noCategory) {
+        var results = new Dictionary<int, InstrumentMetadata>();
+        noCategory = 0;
+        foreach ((int id, Instrument info) in instruments) {
+            if (!categories.TryGetValue(info.Category, out InstrumentCategory? category)) {
+                noCategory++;
+            }
+            results[id] = new InstrumentMetadata(
+                Id: id,
+                EquipId: info.EquipItemId,
+                ScoreCount: info.SoloRelayScoreCount,
+                Category: info.Category,
+                MidiId: category?.GMId ?? 0,
+                PercussionId: category?.PercussionId ?? 0);
         }
         return results;
     }

@@ -38,7 +38,7 @@ public class MeretMarketPremiumTests {
         test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.limited_bundle_buy, [1], codes: [Package]),
             TestGameSession.Trophy(OtherTrophy, ConditionType.limited_bundle_buy, [1], codes: [OtherPackage]));
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(ItemId, slotMax: 1000), TestGameSession.Metadata(Design, EquipSlot.CP, slotMax: 1));
         test.Start();

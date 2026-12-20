@@ -25,7 +25,7 @@ public class HomeCreateBlueprintTests {
         test.SetTable(new UgcHousingPointRewardTable(new Dictionary<int, UgcHousingPointRewardTable.Entry>()));
         test.SetTable(new MasteryUgcHousingTable(new Dictionary<int, MasteryUgcHousingTable.Entry> { [1] = new(1, 0, 0) }));
         test.SetTable(new UgcDesignTable(design
-            ? new Dictionary<int, UgcDesignTable.Entry> { [Constant.BlueprintId] = new(1, MeretMarketCurrencyType.Meret, Price, 0, 0) }
+            ? new Dictionary<int, UgcDesignTable.Entry> { [Constant.BlueprintId] = new(1, MeretMarketCurrencyType.Meret, Price, 0, 0, false) }
             : new Dictionary<int, UgcDesignTable.Entry>()));
         test.Register(TestGameSession.Metadata(Constant.BlueprintId, type: 22));
         test.Start();

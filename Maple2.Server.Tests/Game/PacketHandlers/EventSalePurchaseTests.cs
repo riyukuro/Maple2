@@ -289,7 +289,7 @@ public class EventSalePurchaseTests {
 
     private GameSession StartWithDesign(MeretMarketCurrencyType currency) {
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, currency, 390, 0, 0),
+            [Design] = new(1, currency, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();

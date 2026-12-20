@@ -212,7 +212,7 @@ public class BagFullRewardTests {
     private GameSession StartBlueprint() {
         GameSession session = Start(TestGameSession.Metadata(Constant.BlueprintId, type: 22, slotMax: 1));
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Constant.BlueprintId] = new(1, MeretMarketCurrencyType.Meret, 300, 0, 0),
+            [Constant.BlueprintId] = new(1, MeretMarketCurrencyType.Meret, 300, 0, 0, false),
         }));
         test.EnterHome();
         session.Currency.Meret = 1000;

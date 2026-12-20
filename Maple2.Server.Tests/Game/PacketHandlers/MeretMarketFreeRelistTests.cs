@@ -223,7 +223,7 @@ public class MeretMarketFreeRelistTests {
     public void PaidRelistClearsTheKind() {
         Start(DateTime.Now.AddDays(3).ToEpochSeconds());
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 100, 10000),
+            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 100, 10000, true),
         }));
         Stop(listing);
         test.TakeSent();

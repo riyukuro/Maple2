@@ -36,7 +36,7 @@ public class MeretMarketListTests {
                        long listedDesign = 0, long endTime = 0, bool registrable = true) {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 100, 10000),
+            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 100, 10000, true),
         }));
         // Without |categories| the table has only the premium section.
         test.SetTable(new MeretMarketCategoryTable(new Dictionary<int, IReadOnlyDictionary<int, MeretMarketCategoryTable.Tab>> {

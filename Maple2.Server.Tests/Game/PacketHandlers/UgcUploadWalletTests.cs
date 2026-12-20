@@ -37,9 +37,9 @@ public class UgcUploadWalletTests {
         World = null!,
     };
 
-    private GameSession Start(byte priceType, long meret, long red) {
+    private GameSession Start(byte priceType, long meret, long red, bool visible = true) {
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, (MeretMarketCurrencyType) priceType, (int) Price, 0, 0),
+            [Design] = new(1, (MeretMarketCurrencyType) priceType, (int) Price, 0, 0, visible),
         }));
         test.Register(TestGameSession.Metadata(Design, EquipSlot.CL));
         GameSession session = test.Start();
@@ -146,6 +146,20 @@ public class UgcUploadWalletTests {
         AssertRefusedWith(StringCode.s_err_lack_merat_red);
         Assert.That(session.Currency.Meret, Is.EqualTo(1000));
         Assert.That(session.Currency.GameMeret, Is.EqualTo(Price - 1));
+    }
+
+    // A hidden design row (visible 0) is not in the design window's list, so its item is refused as a design the
+    // server does not have, with nothing charged. Before, any row of the table was made.
+    [Test]
+    public void HiddenDesign_IsRefused_AndTakesNothing() {
+        GameSession session = Start(1, meret: 1000, red: 1000, visible: false);
+
+        Handler(session).Handle(session, Upload());
+
+        byte[] error = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.Ugc);
+        Assert.That(error.Skip(2).ToArray(), Is.EqualTo(new byte[] { 0, 1, (byte) UgcError.Refused }));
+        Assert.That((session.Currency.Meret, session.Currency.GameMeret), Is.EqualTo((1000L, 1000L)));
+        Assert.That(session.StagedUgcItem, Is.Null);
     }
 
     [Test]

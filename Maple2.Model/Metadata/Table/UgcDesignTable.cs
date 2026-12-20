@@ -8,6 +8,7 @@ public record UgcDesignTable(IReadOnlyDictionary<int, UgcDesignTable.Entry> Entr
         MeretMarketCurrencyType CurrencyType,
         long CreatePrice,
         long MarketMinPrice,
-        long MarketMaxPrice);
+        long MarketMaxPrice,
+        bool Visible);
 }
 

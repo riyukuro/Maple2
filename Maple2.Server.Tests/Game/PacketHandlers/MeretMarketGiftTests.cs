@@ -40,7 +40,7 @@ public class MeretMarketGiftTests {
         receiverName = receiverTest.StoredCharacter().Name;
 
         buyerTest.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
-            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 0, 0),
+            [Design] = new(1, MeretMarketCurrencyType.Meret, 390, 0, 0, true),
         }));
         buyerTest.Register(TestGameSession.Metadata(Design, EquipSlot.CP, slotMax: 1));
         buyerTest.Start();
