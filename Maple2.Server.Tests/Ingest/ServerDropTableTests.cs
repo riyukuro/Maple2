@@ -121,6 +121,24 @@ public class ServerDropTableTests {
         });
     }
 
+    // A box id listed twice in either table has no single box to take (the reader keys boxes by id): the ingest stops
+    // and neither table is changed.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void OriginalBase_RepeatedBoxId_Throws(bool inOriginal) {
+        const string repeated = """<dropBox dropBoxID="330000001"><group dropGroupID="1"><v itemID="20000099" weight="1" /></group></dropBox></ms2>""";
+        XmlDocument today = Document(inOriginal ? Today : Today.Replace("</ms2>", repeated)),
+            original = Document(inOriginal ? Original.Replace("</ms2>", repeated) : Original);
+        string before = today.OuterXml;
+
+        var error = Assert.Throws<InvalidDataException>(() => ServerDropTable.OriginalBase(today, original));
+
+        Assert.Multiple(() => {
+            Assert.That(error!.Message, Does.Contain("330000001").And.Contain(inOriginal ? ServerDropTable.OriginalFile : ServerDropTable.TodayFile));
+            Assert.That(today.OuterXml, Is.EqualTo(before));
+        });
+    }
+
     // The switch is on the played path only (a client table given) and only when today's table is read: without the
     // played client (an NA ingest) and with MS2_ORIGINAL_DROP_TABLE=1 the read is as before.
     [Test]

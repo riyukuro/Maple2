@@ -57,13 +57,15 @@ public class ServerRegionTablesTests {
 
     [Test]
     public void GameEvent_LocaleFolderFirst() {
-        using M2dReader reader = Pack(("table/Server/KR/GameEvent.xml", Events(2)), ("table/Server/NA/GameEvent.xml", Events(1)));
+        using M2dReader reader = Pack(("table/Server/KR/GameEvent.xml", Events(2)), ("table/Server/NA/GameEvent.xml", Events(1)),
+            ("table/Server/CN/GameEvent.xml", Events(3)));
         var parser = new ServerTableParser(reader);
         Assert.Multiple(() => {
             Assert.That(ServerRegionTables.GameEvents(reader, parser, "KR").Select(e => e.Id), Is.EqualTo(new[] { 2 }));
             Assert.That(ServerRegionTables.GameEvents(reader, parser, "NA").Select(e => e.Id), Is.EqualTo(new[] { 1 }));
-            // no CN folder: NA
+            // only the KR folder is read: another locale reads NA, though the pack has its folder
             Assert.That(ServerRegionTables.GameEvents(reader, parser, "CN").Select(e => e.Id), Is.EqualTo(new[] { 1 }));
+            Assert.That(ServerRegionTables.RegionPath(reader, "CN", ServerRegionTables.GameEventFile), Is.EqualTo("table/Server/NA/GameEvent.xml"));
         });
     }
 

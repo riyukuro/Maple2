@@ -31,10 +31,12 @@ public static class ServerRegionTables {
     private static readonly XmlSerializer ShopBeautySerializer = new(typeof(ShopBeautyRoot));
     private static readonly XmlSerializer OxQuizSerializer = new(typeof(OxQuizRoot));
 
-    // The region file to read: table/Server/<locale>/<name> when the pack has it, else the NA one.
+    // The region file to read: on a KR ingest table/Server/KR/<name> when the pack has it, else (and on every other
+    // locale) the NA one, as before. Only the KR copies were compared with the NA ones (the KMS server's own tables);
+    // the pack's other region folders (CN and so on) are not read.
     public static string RegionPath(M2dReader reader, string locale, string name) {
-        string path = $"table/Server/{locale}/{name}";
-        if (!string.IsNullOrEmpty(locale) && Find(reader, path) != null) {
+        string path = $"table/Server/KR/{name}";
+        if (locale == "KR" && Find(reader, path) != null) {
             return path;
         }
         return NaPath(name);

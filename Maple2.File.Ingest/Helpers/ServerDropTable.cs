@@ -47,8 +47,9 @@ public static class ServerDropTable {
     // The same read with the played client's boxes (clientBoxes, read by the client's own reader): first each box
     // whose groups all have a server group with their items takes the client's groups and rows with that server
     // group's roll columns (ClientDropRolls, from the original table, else today's); then the boxes the server's table
-    // has no available row for are taken from the client's copy (ClientDropBoxes). counts and rolls are null without
-    // a client table.
+    // has no available row for are taken from the client's copy, and each item box the client lists holds the client's
+    // groups: from the box in place, the original's or today's box, else the client's own groups (ClientDropBoxes).
+    // counts and rolls are null without a client table.
     public static IEnumerable<(int Id, IndividualItemDrop Box)> Read(M2dReader reader, string file, XmlDocument? client, out ClientDropBoxes.Counts? counts,
             Func<string, bool>? itemBox = null, ClientTables.IndividualDropBoxTable.Result? clientBoxes = null) {
         return Read(reader, file, client, out counts, out ClientDropRolls.Counts? _, itemBox, clientBoxes);
@@ -71,13 +72,17 @@ public static class ServerDropTable {
             return Read(reader, file);
         }
         XmlDocument server = Document(reader, file) ?? throw new FileNotFoundException($"The server pack has no {file}");
-        if (file == TodayFile && Document(reader, OriginalFile) is { } original) {
+        XmlDocument? original = Document(reader, OriginalFile), today = Document(reader, TodayFile);
+        if (file == TodayFile && original != null) {
             drops = OriginalBase(server, original);
         }
         if (clientBoxes != null) {
-            rolls = ClientDropRolls.Switch(server, Document(reader, OriginalFile), Document(reader, TodayFile), clientBoxes, ClientListedRows.Available, lines);
+            rolls = ClientDropRolls.Switch(server, original, today, clientBoxes, ClientListedRows.Available, lines);
         }
-        counts = ClientDropBoxes.Add(server, client, ClientListedRows.Available, itemBox);
+        // The bases an item box the client lists may take its box from: the original, then today's (MS2_ORIGINAL_DROP_TABLE=1
+        // reads the original only).
+        List<XmlDocument> bases = file == TodayFile ? new[] { original, today }.OfType<XmlDocument>().ToList() : [original!];
+        counts = ClientDropBoxes.Add(server, client, ClientListedRows.Available, itemBox, bases);
         return Read(new XmlNodeReader(server)).ToList();
     }
 
@@ -89,46 +94,43 @@ public static class ServerDropTable {
     // The drop base on the played path (a KR ingest with MS2_PLAYED_CLIENT_XML): each box of today's table that the
     // original KMS table (OriginalFile) also has takes the original's box, groups, rows and rolls, in today's place;
     // a box only the original has is added; a box the original lacks keeps today's rows. The client's boxes and rolls
-    // (ClientDropRolls, ClientDropBoxes) then go on top as before. Changes today in place.
+    // (ClientDropRolls, ClientDropBoxes) then go on top: an item box the client lists holds what its dialog shows, from
+    // whichever table's box matches it, else from the client. Changes today in place.
     public static BaseCounts OriginalBase(XmlDocument today, XmlDocument original) {
         XmlElement root = today.DocumentElement!;
-        var originalBoxes = new Dictionary<string, List<XmlElement>>();
-        foreach (XmlElement box in DropBoxes(original.DocumentElement!)) {
-            string id = box.GetAttribute("dropBoxID");
-            if (!originalBoxes.TryGetValue(id, out List<XmlElement>? list)) {
-                originalBoxes[id] = list = [];
-            }
-            list.Add(box);
-        }
-        var placed = new HashSet<string>();
+        Dictionary<string, XmlElement> originalBoxes = ById(original, OriginalFile);
+        ById(today, TodayFile);
         var kept = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        int keptToday = 0;
+        int keptToday = 0, fromOriginal = 0;
         foreach (XmlElement box in DropBoxes(root).ToList()) {
             string id = box.GetAttribute("dropBoxID");
-            if (!originalBoxes.TryGetValue(id, out List<XmlElement>? boxes)) {
+            if (!originalBoxes.Remove(id, out XmlElement? originalBox)) {
                 keptToday++;
                 string family = id.Length > 2 ? id[..2] + new string('x', id.Length - 2) : id;
                 kept[family] = kept.GetValueOrDefault(family) + 1;
                 continue;
             }
-            if (placed.Add(id)) {
-                foreach (XmlElement originalBox in boxes) {
-                    root.InsertBefore(today.ImportNode(originalBox, true), box);
-                }
-            }
-            root.RemoveChild(box);
+            root.ReplaceChild(today.ImportNode(originalBox, true), box);
+            fromOriginal++;
         }
-        int originalOnly = 0;
-        foreach ((string id, List<XmlElement> boxes) in originalBoxes) {
-            if (placed.Contains(id)) {
-                continue;
-            }
-            originalOnly++;
-            foreach (XmlElement originalBox in boxes) {
-                root.AppendChild(today.ImportNode(originalBox, true));
+        // The boxes only the original has, in its order.
+        foreach (XmlElement originalBox in DropBoxes(original.DocumentElement!).Where(box => originalBoxes.ContainsKey(box.GetAttribute("dropBoxID")))) {
+            root.AppendChild(today.ImportNode(originalBox, true));
+        }
+        return new BaseCounts(fromOriginal + originalBoxes.Count, originalBoxes.Count, keptToday, kept.Select(pair => (pair.Key, pair.Value)).ToList());
+    }
+
+    // The table's boxes by id. The reader keys boxes by id, so an id listed twice has no single meaning: it stops the
+    // ingest (neither server table has one).
+    private static Dictionary<string, XmlElement> ById(XmlDocument document, string file) {
+        var boxes = new Dictionary<string, XmlElement>();
+        foreach (XmlElement box in DropBoxes(document.DocumentElement!)) {
+            string id = box.GetAttribute("dropBoxID");
+            if (!boxes.TryAdd(id, box)) {
+                throw new InvalidDataException($"{file} lists dropBox {id} twice");
             }
         }
-        return new BaseCounts(placed.Count + originalOnly, originalOnly, keptToday, kept.Select(pair => (pair.Key, pair.Value)).ToList());
+        return boxes;
     }
 
     private static IEnumerable<XmlElement> DropBoxes(XmlElement root) => root.ChildNodes.OfType<XmlElement>().Where(element => element.Name == "dropBox");

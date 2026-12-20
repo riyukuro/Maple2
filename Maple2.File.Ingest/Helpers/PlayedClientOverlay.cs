@@ -77,12 +77,14 @@ public static class PlayedClientOverlay {
     // given (case kept): the server data set (ServerDataSet) packed back in the server pack's order with its names,
     // so the readers, which sort the entries by index and match names by case, find the same entries in the same
     // order. The reader places each file header at index - 1, so the indices cannot skip the pack's left-out files.
-    public static Counts CreateInOrder(IReadOnlyList<NamedFile> files, string outM2d) {
-        return Write(PackVersion.NS2F, null, [], null, new Dictionary<string, string>(), outM2d, files);
+    // read gives a file's bytes (default: the file as it is), so a caller can check the bytes it packs.
+    public static Counts CreateInOrder(IReadOnlyList<NamedFile> files, string outM2d, Func<NamedFile, byte[]>? read = null) {
+        return Write(PackVersion.NS2F, null, [], null, new Dictionary<string, string>(), outM2d, files, read);
     }
 
     private static Counts Write(PackVersion version, IPackStream? stream, List<PackFileEntry> entries, FileStream? packData,
-                                IReadOnlyDictionary<string, string> overlay, string outM2d, IReadOnlyList<NamedFile>? named = null) {
+                                IReadOnlyDictionary<string, string> overlay, string outM2d, IReadOnlyList<NamedFile>? named = null,
+                                Func<NamedFile, byte[]>? read = null) {
         string outM2h = Path.ChangeExtension(outM2d, ".m2h");
         var packNames = new HashSet<string>(entries.Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase);
         Encryption addFlag = entries.Count > 0 ? entries[0].FileHeader.BufferFlag : Encryption.Aes | Encryption.Zlib;
@@ -138,7 +140,7 @@ public static class PlayedClientOverlay {
             added.Add(name.ToLowerInvariant());
         }
         foreach (NamedFile file in named ?? []) {
-            IPackFileHeader header = Encoded(nextIndex, addFlag, System.IO.File.ReadAllBytes(file.Path), out byte[] encoded);
+            IPackFileHeader header = Encoded(nextIndex, addFlag, read?.Invoke(file) ?? System.IO.File.ReadAllBytes(file.Path), out byte[] encoded);
             Emit(header, nextIndex, null, file.Name, encoded);
             nextIndex++;
             added.Add(file.Name);

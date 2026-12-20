@@ -27,8 +27,9 @@ public class ClientDropBoxesTests {
     // 1 has a KR row; 2 has NA rows that match the client's; 3 has NA rows that differ from the client's in group 2;
     // 4 has CN rows only and the client none for KR; 5 is not in the server table; 6 is an item box with an NA group and
     // two KR groups, one with a drop chance holding the client's group 2 under id 3 and one the client lacks, where the
-    // client lists three KR groups (the adventure bonus box 330001968 shape); 7 has as many KR groups as the client; 8 is box 6's shape that no item opens
-    // (a monster box); 9 is an item box whose KR group has 2 of the client group's 3 rows (330001417); 10 has NA rows with
+    // client lists three KR groups (the adventure bonus box 330001968 shape); 7 has as many KR groups as the client (not
+    // an item box); 8 is box 6's shape that no item opens (a monster box); 9 is an item box whose KR group has 2 of the
+    // client group's 3 rows and no group for the client's group 1 (330001417); 10 has NA rows with
     // other counts than the client's (the prestige reward box 330002623 shape).
     private const string Server = """
         <ms2>
@@ -248,33 +249,87 @@ public class ClientDropBoxesTests {
         Assert.Multiple(() => {
             Assert.That(boxes[4].group, Is.Empty);
             Assert.That(boxes[5].group.Single().v.Single().itemID, Is.EqualTo(50000001));
-            Assert.That(counts, Is.EqualTo(new ClientDropBoxes.Counts(3, 1, 5, 6, 2, 3, 1, 1)));
+            Assert.That(counts, Is.EqualTo(new ClientDropBoxes.Counts(5, 1, 6, 7, 0, 0, 2)));
         });
     }
 
-    // An item box whose KR rows cover fewer groups than the client's KR rows gets the client's KR groups that no server
-    // group holds, matched by rows, not by id: the server's group 3 is the client's group 2 (kept with its drop
-    // chance), the client's group 1 takes the place of the server's NA group 1, and the client's group 3 gets a free
-    // id, as the server's group 3 is taken. The server's group 5, which the client lacks, stays; the CN group and the
-    // CN row are left out. Each stack once. Before, the box gave 60000002 x3 alone.
+    // An item box whose KR groups are not the client's (box 6: the server has 60000002 and 60000005, the client lists
+    // 60000001, 60000002 and 60000003) becomes the client's groups, with nothing of the server's added: 60000005, which
+    // the dialog does not show, goes. The client's group 2 takes the rolls of the server's group 3, which holds its item
+    // under another id (its 0.5% drop chance and weight); the CN group and the CN row are left out. Before, the client's
+    // groups were added beside the server's, and the box gave 60000005 too.
     [Test]
-    public void ItemBox_FewerAvailableGroupsThanTheClient_AddsTheClientGroups() {
+    public void ItemBox_OtherGroupsThanTheClient_TakesTheClientGroups() {
         List<IndividualItemDrop.Group> groups = Read(out _)[6].group.Where(group => group.v.Count > 0).ToList();
         Assert.Multiple(() => {
             Assert.That(groups.Select(group => (group.dropGroupID, group.v.Select(v => (v.itemID, v.minCount)).Single())),
-                Is.EqualTo(new[] { (1, (60000001, 1)), (3, (60000002, 3)), (5, (60000005, 1)), (6, (60000003, 53)) }));
+                Is.EqualTo(new[] { (1, (60000001, 1)), (2, (60000002, 3)), (3, (60000003, 53)) }));
             Assert.That(groups[1].dropCount, Is.EqualTo(new[] { 0, 1 }));
             Assert.That(groups[1].v.Single().weight, Is.EqualTo(10000));
+            Assert.That(groups[0].v.Single().weight, Is.EqualTo(0));
         });
     }
 
-    // A client group that shares items with a kept server group is another version of it: the server's group, with its
-    // weights, stays alone (no second pick of 90000001); the client's other group is added.
+    // A server group holding only some of a client group's items gives it no rolls (a weight-0 row beside weighted
+    // ones would never drop): box 9's group 2 is the client's three items at an equal chance, and the client's group 1
+    // is there too. Before, the server's two-item group stayed alone and the third item never dropped.
     [Test]
-    public void ItemBox_ClientGroupSharingItems_KeepsTheServerGroupAlone() {
+    public void ItemBox_ServerGroupWithPartOfTheItems_TakesTheClientGroup() {
         List<IndividualItemDrop.Group> groups = Read(out _)[9].group.Where(group => group.v.Count > 0).ToList();
         Assert.That(groups.Select(group => (group.dropGroupID, group.v.Select(v => (v.itemID, v.weight)).ToArray())),
-            Is.EqualTo(new[] { (2, new[] { (90000001, 60), (90000002, 40) }), (1, new[] { (90000009, 0) }) }));
+            Is.EqualTo(new[] { (1, new[] { (90000009, 0) }), (2, new[] { (90000001, 0), (90000002, 0), (90000003, 0) }) }));
+    }
+
+    private const string Placed = """
+        <ms2>
+          <dropBox dropBoxID="11" comment="placed">
+            <group dropGroupID="1"><v itemID="11000001" weight="3" /><v itemID="11000002" weight="3" /></group>
+          </dropBox>
+          <dropBox dropBoxID="12" comment="placed">
+            <group dropGroupID="1"><v itemID="12000001" weight="3" /></group>
+          </dropBox>
+        </ms2>
+        """;
+
+    private const string Base = """
+        <ms2>
+          <dropBox dropBoxID="11" comment="base">
+            <group dropGroupID="7" dropCount="2"><v itemID="11000002" weight="9" /></group>
+            <group dropGroupID="8"><v itemID="11000001" weight="1" /></group>
+          </dropBox>
+          <dropBox dropBoxID="12" comment="base">
+            <group dropGroupID="2"><v itemID="12000001" weight="5" /></group>
+          </dropBox>
+        </ms2>
+        """;
+
+    private const string BaseClient = """
+        <ms2>
+          <dropBox dropBoxID="11">
+            <group dropGroupID="1"><v itemID="11000001" /></group>
+            <group dropGroupID="2"><v itemID="11000002" /></group>
+          </dropBox>
+          <dropBox dropBoxID="12">
+            <group dropGroupID="1"><v itemID="12000001" /></group>
+          </dropBox>
+        </ms2>
+        """;
+
+    // An item box the client lists takes the box of the first base whose groups hold the client's item sets, with that
+    // base's group ids and rolls (box 11: one group of two items in place, two groups of one in the base and the
+    // client). A box in place that already holds them stays, though a base matches too (box 12).
+    [Test]
+    public void ItemBox_BaseMatchingTheClient_TakesTheBaseBox() {
+        XmlDocument server = Doc(Placed);
+        ClientDropBoxes.Counts counts = ClientDropBoxes.Add(server, Doc(BaseClient), ClientListedRows.Available, _ => true, [Doc(Base)]);
+        Dictionary<int, IndividualItemDrop> boxes = ServerDropTable.Read(new XmlNodeReader(server)).ToDictionary(box => box.Id, box => box.Box);
+        Assert.Multiple(() => {
+            Assert.That(boxes[11].comment, Is.EqualTo("base"));
+            Assert.That(boxes[11].group.Select(group => (group.dropGroupID, group.v.Single().itemID, group.v.Single().weight)),
+                Is.EqualTo(new[] { (7, 11000002, 9), (8, 11000001, 1) }));
+            Assert.That(boxes[12].comment, Is.EqualTo("placed"));
+            Assert.That(counts, Is.EqualTo(new ClientDropBoxes.Counts(0, 0, 0, 0, 1, 1, 0)));
+        });
     }
 
     // A box taken from the client's copy drops the client's counts, read as the client reads them (minCount 1 when

@@ -132,6 +132,8 @@ public class ServerDataSetTests {
         // a pack whose file is not the manifest's
         List<ServerDataSet.Entry> other = manifest.Select((entry, i) => i == 1 ? entry with { Sha256 = new string('0', 64) } : entry).ToList();
         Assert.Throws<InvalidDataException>(() => ServerDataSet.Extract(reader, other, dir));
+        // every file is checked before any is written: the first file, which is the manifest's, is not written either
+        Assert.That(Directory.Exists(dir), Is.False);
         // a file already there that is not the manifest's is kept
         string ox = Path.Combine(dir, "table", "Server", "OxQuiz.xml");
         Directory.CreateDirectory(Path.GetDirectoryName(ox)!);
@@ -152,6 +154,34 @@ public class ServerDataSetTests {
         Assert.Throws<InvalidDataException>(() => ServerDataSet.ReadManifest(path));
         System.IO.File.WriteAllText(path, "AI/a.xml\t12\n");
         Assert.Throws<InvalidDataException>(() => ServerDataSet.ReadManifest(path));
+    }
+
+    // A manifest name is a path inside the set: a name that leaves it (.., rooted, backslash, empty) stops the read, and
+    // the sha256 is lower-case hex. Describe takes the same names.
+    [TestCase("../x.xml")]
+    [TestCase("/x.xml")]
+    [TestCase("AI/../../x.xml")]
+    [TestCase("AI\\x.xml")]
+    [TestCase("AI//x.xml")]
+    [TestCase("./x.xml")]
+    public void Manifest_NameOutsideTheSet_Refused(string name) {
+        string path = Path.Combine(root, "manifest.tsv");
+        System.IO.File.WriteAllText(path, $"{name}\t12\t{new string('a', 64)}\n");
+        Assert.Throws<InvalidDataException>(() => ServerDataSet.ReadManifest(path));
+        using var reader = new M2dReader(SourcePack());
+        Assert.Throws<InvalidDataException>(() => ServerDataSet.Describe(reader, [name]));
+        Assert.That(System.IO.File.Exists(Path.Combine(root, "x.xml")), Is.False);
+    }
+
+    [Test]
+    public void Manifest_UpperCaseOrNonHexSha_Refused() {
+        string path = Path.Combine(root, "manifest.tsv");
+        System.IO.File.WriteAllText(path, $"AI/a.xml\t12\t{new string('A', 64)}\n");
+        Assert.Throws<InvalidDataException>(() => ServerDataSet.ReadManifest(path));
+        System.IO.File.WriteAllText(path, $"AI/a.xml\t12\t{new string('g', 64)}\n");
+        Assert.Throws<InvalidDataException>(() => ServerDataSet.ReadManifest(path));
+        System.IO.File.WriteAllText(path, $"AI/a.xml\t12\t{new string('a', 64)}\n");
+        Assert.That(ServerDataSet.ReadManifest(path).Single().Name, Is.EqualTo("AI/a.xml"));
     }
 
     [Test]

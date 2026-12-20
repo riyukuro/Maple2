@@ -50,9 +50,10 @@ public static class ServerDataSet {
             }
             string[] fields = line.Split('\t');
             if (fields.Length != 3 || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out long bytes)
-                || fields[2].Length != 64) {
-                throw new InvalidDataException($"{path}: not a manifest line (name, bytes, sha256): {line}");
+                || !IsSha256(fields[2])) {
+                throw new InvalidDataException($"{path}: not a manifest line (name, bytes, lower-case sha256): {line}");
             }
+            CheckName(fields[0]);
             if (!names.Add(fields[0])) {
                 throw new InvalidDataException($"{path}: {fields[0]} is listed twice (names are compared without case)");
             }
@@ -74,6 +75,9 @@ public static class ServerDataSet {
     // The manifest entries of the named files, in the pack's order. Every name must be in the pack, as written.
     public static IReadOnlyList<Entry> Describe(M2dReader reader, IEnumerable<string> names) {
         var wanted = new HashSet<string>(names, StringComparer.Ordinal);
+        foreach (string name in wanted) {
+            CheckName(name);
+        }
         var entries = new List<Entry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (PackFileEntry file in reader.Files) {
@@ -93,20 +97,23 @@ public static class ServerDataSet {
     }
 
     // Writes the manifest's files from the pack into dir. A file already there must be the manifest's; the
-    // pack's bytes must be the manifest's too (another pack version stops here). Returns the files written.
+    // pack's bytes must be the manifest's too (another pack version stops here). Every file is checked before the
+    // first is written, so a pack that is not the manifest's writes nothing; each file is written as name.partial and
+    // then renamed, so a stopped run leaves no short file under a manifest name. Returns the files written.
     public static int Extract(M2dReader reader, IReadOnlyList<Entry> manifest, string dir) {
         var files = new Dictionary<string, PackFileEntry>(StringComparer.Ordinal);
         foreach (PackFileEntry file in reader.Files) {
             files.TryAdd(file.Name, file);
         }
-        int written = 0;
+        var pending = new List<(string Path, byte[] Data)>();
         foreach (Entry entry in manifest) {
             if (!files.TryGetValue(entry.Name, out PackFileEntry? file)) {
                 throw new FileNotFoundException($"The pack has no {entry.Name}");
             }
             byte[] data = reader.GetBytes(file);
-            if (data.Length != entry.Bytes || Sha256(data) != entry.Sha256) {
-                throw new InvalidDataException($"{entry.Name}: the pack's file is not the manifest's ({data.Length} bytes, sha256 {Sha256(data)})");
+            string? problem = Check(data, entry);
+            if (problem != null) {
+                throw new InvalidDataException($"{entry.Name}: the pack's file is not the manifest's ({problem})");
             }
             string path = FilePath(dir, entry.Name);
             if (System.IO.File.Exists(path)) {
@@ -115,11 +122,15 @@ public static class ServerDataSet {
                 }
                 continue;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            System.IO.File.WriteAllBytes(path, data);
-            written++;
+            pending.Add((path, data));
         }
-        return written;
+        foreach ((string path, byte[] data) in pending) {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string partial = path + ".partial";
+            System.IO.File.WriteAllBytes(partial, data);
+            System.IO.File.Move(partial, path);
+        }
+        return pending.Count;
     }
 
     // What is wrong with the set in dir: missing, changed and extra files. Empty: the set is the manifest's.
@@ -150,7 +161,15 @@ public static class ServerDataSet {
             throw new InvalidDataException($"{Option}: {dir} is not the manifest's set ({problems.Count} problems): " +
                                            string.Join("; ", problems.Take(10)) + (problems.Count > 10 ? "; ..." : ""));
         }
-        PlayedClientOverlay.CreateInOrder(manifest.Select(entry => new PlayedClientOverlay.NamedFile(entry.Name, FilePath(dir, entry.Name))).ToList(), outM2d);
+        // Each file is checked again as it is packed, on the bytes that go into the pack: a file changed after Verify
+        // stops the ingest too.
+        var entries = manifest.ToDictionary(entry => entry.Name, StringComparer.Ordinal);
+        PlayedClientOverlay.CreateInOrder(manifest.Select(entry => new PlayedClientOverlay.NamedFile(entry.Name, FilePath(dir, entry.Name))).ToList(), outM2d,
+            file => {
+                byte[] data = System.IO.File.ReadAllBytes(file.Path);
+                string? problem = Check(data, entries[file.Name]);
+                return problem == null ? data : throw new InvalidDataException($"{Option}: {file.Name} changed while it was packed ({problem})");
+            });
         return manifest.Count;
     }
 
@@ -202,10 +221,10 @@ public static class ServerDataSet {
     }
 
     private static string? Check(string path, Entry entry) {
-        if (!System.IO.File.Exists(path)) {
-            return "missing";
-        }
-        byte[] data = System.IO.File.ReadAllBytes(path);
+        return System.IO.File.Exists(path) ? Check(System.IO.File.ReadAllBytes(path), entry) : "missing";
+    }
+
+    private static string? Check(byte[] data, Entry entry) {
         if (data.Length != entry.Bytes) {
             return $"{data.Length} bytes, manifest {entry.Bytes}";
         }
@@ -213,9 +232,27 @@ public static class ServerDataSet {
         return sha == entry.Sha256 ? null : $"sha256 {sha}, manifest {entry.Sha256}";
     }
 
-    private static string FilePath(string dir, string name) {
-        return Path.Combine(dir, name.Replace('/', Path.DirectorySeparatorChar));
+    // A manifest name is a relative path with / between its parts: not empty, not rooted, no backslash, and no empty,
+    // . or .. part, so it names a file inside the set's directory.
+    private static void CheckName(string name) {
+        if (name.Length == 0 || name.StartsWith('/') || name.Contains('\\') || Path.IsPathRooted(name)
+            || name.Split('/').Any(part => part is "" or "." or "..")) {
+            throw new InvalidDataException($"'{name}' is not a server data file name (a relative path with / between its parts)");
+        }
     }
+
+    // The file's path in dir. A name outside dir (CheckName lets none through) stops here too.
+    private static string FilePath(string dir, string name) {
+        CheckName(name);
+        string root = Path.GetFullPath(dir);
+        string path = Path.GetFullPath(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)));
+        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) {
+            throw new InvalidDataException($"'{name}' is outside {dir}");
+        }
+        return path;
+    }
+
+    private static bool IsSha256(string text) => text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static string Sha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 }
