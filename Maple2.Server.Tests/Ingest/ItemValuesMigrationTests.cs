@@ -277,11 +277,13 @@ public class ItemValuesMigrationTests {
         Assert.That((plan.Changes.Single().NewFlag, plan.Changes.Single().NewTrades), Is.EqualTo((TransferFlag.Trade | TransferFlag.Split, 0)));
     }
 
-    // A deduction scroll of the old server left a copy with 0 trades and no trade bit and its sockets unlocked (sockets
-    // 3, 1 open as made): the copy stays and is logged; a copy with the socket as made is the old row's own shape.
+    // A deduction scroll of the old server left a copy with 0 trades and no trade bit (0, or 2 when it cleared the
+    // trade bit of 6) and its sockets unlocked (sockets 3, 1 open as made), and a used-up copy holds 16 with 0: all
+    // take 6 and keep the 0, as a copy scrolled now is tradeable; the socket does not matter.
     [TestCase(TransferFlag.None, 0)]
     [TestCase(TransferFlag.LimitTrade, 0)]
-    public void Tradable_SocketUnlockedCopyWithNoTrades_IsLeft(TransferFlag stored, int dataTrades) {
+    [TestCase(TransferFlag.Split, 0)]
+    public void Tradable_SocketUnlockedCopyWithNoTrades_BecomesTradeable(TransferFlag stored, int dataTrades) {
         ItemValueRow row = Row(TransferType.Tradable, trades: dataTrades, socketId: 1003);
         string unlocked = JsonSerializer.Serialize(new DbSocket(3, new Maple2.Database.Model.ItemGemstone[2]), PropertyBuilderExtensions.Options);
         string asMade = JsonSerializer.Serialize(new DbSocket(3, new Maple2.Database.Model.ItemGemstone[1]), PropertyBuilderExtensions.Options);
@@ -289,9 +291,12 @@ public class ItemValuesMigrationTests {
             Copy(1, Armor, 4, Transfer(stored, 0), socket: unlocked),
             Copy(2, Armor, 4, Transfer(stored, 0), socket: asMade),
         ]);
-        Assert.That(plan.Changes.Select(change => change.Item.Uid), Is.EqualTo(new long[] { 2 }));
-        ItemLeft left = plan.Left.Single();
-        Assert.That((left.Item.Uid, left.Reason), Is.EqualTo((1L, ItemValuesPlan.Changed)));
+        Assert.That(plan.Left, Is.Empty);
+        Assert.That(plan.Changes.Select(change => change.Item.Uid), Is.EqualTo(new long[] { 1, 2 }));
+        foreach (ItemChange change in plan.Changes) {
+            DbTransfer written = Read(change.NewTransfer);
+            Assert.That((written.Flag, written.RemainTrades), Is.EqualTo((TransferFlag.Trade | TransferFlag.Split, 0)));
+        }
     }
 
     // An untradeable row (type 1) with trades in its data was made 16 and sent that; the client's rule is 0 at any
