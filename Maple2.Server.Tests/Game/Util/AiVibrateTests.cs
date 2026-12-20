@@ -50,6 +50,35 @@ public class AiVibrateTests {
         });
     }
 
+    private static FieldVibrateEntity Pillar(int defence, int brokenTick, int resetTimer) =>
+        Rock("pillar", 0) with { BreakDefense = defence, BreakTick = brokenTick, ResetTimer = resetTimer };
+
+    // A breaking hit keeps the object broken for its brokenTick, then its resetTimer: the official server sends it
+    // nothing before brokenTick + resetTimer (no 3000 ms floor: brokenTick 500 with resetTimer 10500 is sent again from 11000 ms).
+    [TestCase(6000, 12000, ExpectedResult = 18000)]
+    [TestCase(11000, 0, ExpectedResult = 11000)]
+    [TestCase(500, 10500, ExpectedResult = 11000)]
+    [TestCase(1000, 0, ExpectedResult = 1000)]
+    public long BreakingHitKeepsTheObjectBroken(int brokenTick, int resetTimer) {
+        AiVibrate vibrate = Field();
+        FieldVibrateEntity pillar = Pillar(80, brokenTick, resetTimer);
+        vibrate.Hit(pillar, 95, 1000);
+        long broken = 0;
+        for (long tick = 1000; vibrate.IsBroken("pillar", tick); tick++) {
+            broken++;
+        }
+        return broken;
+    }
+
+    // An offence not above the defence only shakes the object, and one with no brokenTick never breaks.
+    [TestCase(80, 6000)]
+    [TestCase(20, 0)]
+    public void HitThatDoesNotBreakKeepsNothing(int defence, int brokenTick) {
+        AiVibrate vibrate = Field();
+        vibrate.Hit(Pillar(defence, brokenTick, 1000), 80, 1000);
+        Assert.That(vibrate.IsBroken("pillar", 1000), Is.False);
+    }
+
     // The map data keeps the hideGroupId after the break fields.
     [Test]
     public void MapDataKeepsTheGroup() {

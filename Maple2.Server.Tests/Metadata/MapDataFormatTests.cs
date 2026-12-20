@@ -37,7 +37,7 @@ public class MapDataFormatTests {
     public void VibrateMaterialReads() {
         var tree = new FieldVibrateEntity(new FieldEntityId(1, 2, "tree"), Vector3.Zero, Vector3.Zero, 1,
             new BoundingBox3(), BreakDefense: 99, BreakTick: 0, VibrateIndex: 0, MaterialTag: "wood",
-            ShapeDimensions: new Vector3(150, 300, 450));
+            ShapeDimensions: new Vector3(150, 300, 450), ResetTimer: 99999000);
         var structure = new FieldAccelerationStructure();
         structure.AddEntities(new Dictionary<Vector3S, List<FieldEntity>>(), new Vector3S(short.MaxValue, 0, 0),
             new Vector3S(0, 0, 0), [tree], 1);
@@ -48,7 +48,44 @@ public class MapDataFormatTests {
         Assert.Multiple(() => {
             Assert.That(read.GetVibrateEntity("tree")?.MaterialTag, Is.EqualTo("wood"));
             Assert.That(read.GetVibrateEntity("tree")?.ShapeDimensions, Is.EqualTo(new Vector3(150, 300, 450)), "the client's hit box");
+            Assert.That(read.GetVibrateEntity("tree")?.ResetTimer, Is.EqualTo(99999000), "how long it stays broken");
         });
+    }
+
+    // A version 6 blob (the last ingest's: no ResetTimer) still reads, its vibrate objects with no reset timer, so
+    // the server runs on that data DB until the next ingest.
+    [Test]
+    public void Version6VibrateReadsWithNoResetTimer() {
+        const int mark = 0x5A5A5A7A;
+        var tree = new FieldVibrateEntity(new FieldEntityId(1, 2, "tree"), Vector3.Zero, Vector3.Zero, 1,
+            new BoundingBox3(), BreakDefense: 99, BreakTick: 6000, VibrateIndex: 0, MaterialTag: "wood",
+            ShapeDimensions: new Vector3(150, 300, 450), ResetTimer: mark);
+        var structure = new FieldAccelerationStructure();
+        structure.AddEntities(new Dictionary<Vector3S, List<FieldEntity>>(), new Vector3S(short.MaxValue, 0, 0),
+            new Vector3S(0, 0, 0), [tree], 1);
+        var writer = new ByteWriter();
+        writer.WriteClass(structure);
+        List<byte> blob = writer.ToArray().ToList();
+        int at = blob.ToArray().AsSpan().IndexOf(BitConverter.GetBytes(mark));
+        Assert.That(at, Is.GreaterThan(8));
+        blob.RemoveRange(at, 4);
+        byte[] old = blob.ToArray();
+        BitConverter.GetBytes(6).CopyTo(old, 4);
+
+        var reader = new ByteReader(old, 0);
+        var read = reader.ReadClassWithNew<FieldAccelerationStructure>();
+        Assert.Multiple(() => {
+            Assert.That(read.GetVibrateEntity("tree")?.ResetTimer, Is.EqualTo(0));
+            Assert.That(read.GetVibrateEntity("tree")?.ShapeDimensions, Is.EqualTo(new Vector3(150, 300, 450)));
+            Assert.That(reader.Position, Is.EqualTo(old.Length));
+        });
+    }
+
+    [Test]
+    public void Version5Stops() {
+        byte[] blob = Blob();
+        BitConverter.GetBytes(5).CopyTo(blob, 4);
+        Assert.Throws<InvalidOperationException>(() => FieldAccelerationStructure.ReadFormat(new ByteReader(blob, 0)));
     }
 
     // A box collider keeps the client's PhysX group through the map data: the line of sight tests only groups 0 and 9.

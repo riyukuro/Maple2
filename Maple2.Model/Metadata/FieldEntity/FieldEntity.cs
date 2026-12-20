@@ -52,7 +52,10 @@ public record FieldVibrateEntity(
     string MaterialTag = "",
     // The object's ShapeDimensions: the client's hit box for it (worldservice_1.cpp:6830-6864), x and z each way, y
     // ahead of its position; none (zero) and the client never hits it.
-    Vector3 ShapeDimensions = default) : FieldEntity(Id, Position, Rotation, Scale, Bounds);
+    Vector3 ShapeDimensions = default,
+    // The map's resetTimer (ms): after its broken time a broken object stays down this long before it stands again
+    // (CEntityVibrator::Update, entityvibrator.cpp:229-300); the server sends it nothing before brokenTick + resetTimer.
+    int ResetTimer = 0) : FieldEntity(Id, Position, Rotation, Scale, Bounds);
 
 public record FieldSpawnTile(
     FieldEntityId Id,

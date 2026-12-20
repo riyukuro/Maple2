@@ -322,6 +322,46 @@ public class NpcVibrateTests : NpcCastFixture {
         Assert.That(Names(packets[0], "passed"), Is.True);
     }
 
+    // The attack point at the tick: the npc's attack area at its place, as SkillState sends it; the Vibrates it sent.
+    private int AttackAt(SkillMetadata skill, long tick) {
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+        SkillRecord cast = CastOf(skill);
+        Assert.That(cast.TrySetAttackPoint(0), Is.True);
+        Field.VibrateAttack(cast, cast.Attack.GetPrism(npc.Position, npc.Rotation.Z));
+        return Sent(SendOp.Vibrate, out _);
+    }
+
+    // An attack that breaks an object (offence 95 above its defence 80, brokenTick 6000, resetTimer 4000) sends it
+    // nothing more until it stands again, max(6000, 3000) + 4000 ms later: the client holds it that long
+    // (CEntityVibrator::Update) and the official server sent a broken object no second Vibrate inside that window
+    // (KMS 2525 official server packet logs). Before, every attack point that met the broken object sent it one again.
+    [Test]
+    public void NpcAttack_SendsNothingToABrokenObjectUntilItStands() {
+        SkillMetadata skill = Breaking(50100748, 95);
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(Object("pillar", npc.Position, new Vector3(150, 150, 300)) with { ResetTimer = 4000 });
+        long start = Field.FieldTick;
+        Assert.Multiple(() => {
+            Assert.That(AttackAt(skill, start), Is.EqualTo(1), "breaks it");
+            Assert.That(AttackAt(skill, start + 9999), Is.EqualTo(0), "still broken");
+            Assert.That(AttackAt(skill, start + 10000), Is.EqualTo(1), "stands again");
+            Assert.That(AttackAt(skill, start + 10001), Is.EqualTo(0), "broken again by that one");
+        });
+    }
+
+    // An attack whose offence is not above the object's defence only shakes it: the next one is sent too.
+    [Test]
+    public void NpcAttackThatShakes_IsSentAgain() {
+        SkillMetadata skill = Breaking(50100748, 80);
+        StartCaster(Rig, Keys, skill);
+        PlaceObjects(Object("pillar", npc.Position, new Vector3(150, 150, 300)));
+        long start = Field.FieldTick;
+        Assert.Multiple(() => {
+            Assert.That(AttackAt(skill, start), Is.EqualTo(1));
+            Assert.That(AttackAt(skill, start + 1), Is.EqualTo(1));
+        });
+    }
+
     // An attack's check allocates nothing when the map has no objects, when the range has no shape and when its
     // area meets none of the map's objects (the shapes are made once per map).
     [Test]

@@ -63,7 +63,7 @@ public class VibrateHandler : FieldPacketHandler {
         // The tick and position after these fields are the player's, not the attack's: the record keeps its own.
         FieldVibrateEntity? vibrate = session.Field.AccelerationStructure?.GetVibrateEntity(entityId);
         VibrateRules.Refusal refusal = VibrateRules.Check(vibrate != null, session.Field.Vibrate.IsHidden(entityId),
-            skillId == record.SkillId && level == record.Level,
+            session.Field.Vibrate.IsBroken(entityId, session.Field.FieldTick), skillId == record.SkillId && level == record.Level,
             () => record.Vibrates.Take(attackPoint, entityId, record.Hits.PointAttacks(attackPoint)));
         if (refusal != VibrateRules.Refusal.None) {
             Logger.Debug("Vibrate {EntityId} refused ({Refusal}): skill {SkillId} level {Level} point {AttackPoint}: {Record}",
@@ -99,8 +99,8 @@ public class VibrateHandler : FieldPacketHandler {
     // object (FieldSkill.TakeVibrate).
     private void HandleRegion(GameSession session, FieldManager field, string entityId, int skillId, short level, byte motionPoint, byte attackPoint) {
         FieldVibrateEntity? vibrate = field.AccelerationStructure?.GetVibrateEntity(entityId);
-        if (vibrate == null || field.Vibrate.IsHidden(entityId)) {
-            Logger.Debug("Vibrate {EntityId} refused: no shown object for region skill {SkillId} level {Level}", entityId, skillId, level);
+        if (vibrate == null || field.Vibrate.IsHidden(entityId) || field.Vibrate.IsBroken(entityId, field.FieldTick)) {
+            Logger.Debug("Vibrate {EntityId} refused: no shown, standing object for region skill {SkillId} level {Level}", entityId, skillId, level);
             return;
         }
         foreach (FieldSkill region in field.FieldSkillsOf(session.Player, skillId, level)) {
@@ -136,9 +136,9 @@ public class VibrateHandler : FieldPacketHandler {
     }
 
     private static void Take(GameSession session, FieldVibrateEntity vibrate, string entityId, DamageRecord damage) {
-        if (vibrate.BreakDefense < damage.AttackMetadata.BrokenOffence) {
-            //TODO: Keep a record of when the vibrate was broken.
-        }
+        // A breaking hit keeps the object broken: no tag of anyone's and no npc attack sends it a Vibrate until it
+        // stands again (AiVibrate).
+        session.Field?.Vibrate.Hit(vibrate, damage.AttackMetadata.BrokenOffence, session.Field.FieldTick);
 
         if (!string.IsNullOrEmpty(vibrate.MaterialTag)) {
             // Each hit counts with the object's material (70400059 "Hit a tree 20 times": code "wood").

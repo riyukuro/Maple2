@@ -112,7 +112,8 @@ public static class MapColliders {
                         VibrateIndex: vibrateIndex,
                         HideGroupId: vibrate.hideGroupId,
                         MaterialTag: vibrate.materialTag ?? string.Empty,
-                        ShapeDimensions: vibrate.ShapeDimensions);
+                        ShapeDimensions: vibrate.ShapeDimensions,
+                        ResetTimer: vibrate.resetTimer);
 
                     return fieldEntity;
                 }

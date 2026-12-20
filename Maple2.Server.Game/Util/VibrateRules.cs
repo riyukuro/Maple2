@@ -21,17 +21,21 @@ public static class VibrateRules {
         None,
         NoObject, // no vibrate object of the field has the id
         Hidden, // the object's group is hidden
+        Broken, // the object is broken: the client skips a busy vibrator's tags (FUN_1411cd550, worldservice_1.cpp:9172)
         OtherSkill, // the skill id or level is not the cast's
         Spent, // the object already had one packet for each tag the attack point declared
     }
 
     // take: counts the packet against the cast's budget; called only when nothing else refuses it.
-    public static Refusal Check(bool known, bool hidden, bool sameSkill, Func<bool> take) {
+    public static Refusal Check(bool known, bool hidden, bool broken, bool sameSkill, Func<bool> take) {
         if (!known) {
             return Refusal.NoObject;
         }
         if (hidden) {
             return Refusal.Hidden;
+        }
+        if (broken) {
+            return Refusal.Broken;
         }
         if (!sameSkill) {
             return Refusal.OtherSkill;

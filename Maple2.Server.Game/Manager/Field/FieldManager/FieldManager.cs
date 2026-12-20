@@ -1429,7 +1429,8 @@ public partial class FieldManager : IField {
     // client sends Vibrate only for its own player's tags (CMagic::FUN_141462490 adds a tag only for MyPC or the
     // rider of its ridee, magicdata.cpp:1592-1624), so an npc's are the server's to send: the official server sends
     // one packet per object the attack's box meets, at the caster's position, at the attack point (Pamokan's
-    // 50100869 in Ignicore, 02000317). Whether the object breaks is the client's (its defence against the offence).
+    // 50100869 in Ignicore, 02000317). Whether the object breaks is the client's (its defence against the offence); a
+    // broken one is sent nothing until it stands again (TakesVibrate).
     public void VibrateAttack(SkillRecord cast, in Maple2.Tools.Collision.Prism area) {
         if (cast.Attack.Range.Type == SkillRegion.None || BreakingShapes(cast.Attack) is not { Length: > 0 } shapes) {
             return;
@@ -1438,7 +1439,7 @@ public partial class FieldManager : IField {
         var bounded = new VibrateRules.Area(area);
         Vector3 position = cast.Caster.Position;
         for (int i = 0; i < shapes.Length; i++) {
-            if (VibrateRules.Meets(shapes[i], bounded) && !Vibrate.IsHidden(vibrates[i].Id.Id)) {
+            if (VibrateRules.Meets(shapes[i], bounded) && TakesVibrate(vibrates[i], cast.Attack.BrokenOffence)) {
                 Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, cast, position));
             }
         }
@@ -1455,7 +1456,8 @@ public partial class FieldManager : IField {
         var bounded = new VibrateRules.Area(box);
         Vector3 position = shot.Caster.Position;
         for (int i = 0; i < shapes.Length; i++) {
-            if (VibrateRules.Meets(shapes[i], bounded) && !Vibrate.IsHidden(vibrates[i].Id.Id) && (sent ??= []).Add(i)) {
+            if (VibrateRules.Meets(shapes[i], bounded) && sent?.Contains(i) != true && TakesVibrate(vibrates[i], shot.Attack.BrokenOffence)) {
+                (sent ??= []).Add(i);
                 Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, shot, position));
             }
         }
@@ -1479,10 +1481,20 @@ public partial class FieldManager : IField {
             }
         }
         for (int i = 0; i < shapes.Length; i++) {
-            if (met[i] && !Vibrate.IsHidden(vibrates[i].Id.Id)) {
+            if (met[i] && TakesVibrate(vibrates[i], damage.AttackMetadata.BrokenOffence)) {
                 Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, damage));
             }
         }
+    }
+
+    // Whether the server sends the object a Vibrate now: it is shown and not broken (AiVibrate.IsBroken; the official
+    // server sends a broken object nothing until it stands again). The one it sends records the break, if it breaks it.
+    private bool TakesVibrate(FieldVibrateEntity vibrate, int offence) {
+        if (Vibrate.IsHidden(vibrate.Id.Id) || Vibrate.IsBroken(vibrate.Id.Id, FieldTick)) {
+            return false;
+        }
+        Vibrate.Hit(vibrate, offence, FieldTick);
+        return true;
     }
 
     // The map's vibrate object shapes when the attack breaks (BrokenOffence above 0) and the map has any.

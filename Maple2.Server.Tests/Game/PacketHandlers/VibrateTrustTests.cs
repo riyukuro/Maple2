@@ -46,11 +46,12 @@ public class VibrateTrustTests {
 
     // A field with a tree, a rock of hidden group 1 and a big tree (ShapeDimensions 1000 each way); a cast whose
     // attack point 0 has no packet yet.
-    private static Scene Start() {
+    private static Scene Start(int offence = 0) {
         var test = new TestGameSession();
         test.Start();
         FieldManager field = test.Session.Field!;
-        FieldVibrateEntity[] entities = [Entity("tree", 0), Entity("rock", 1, hideGroup: 1), Entity("bigtree", 2, shape: new Vector3(1000, 1000, 1000))];
+        FieldVibrateEntity[] entities = [Entity("tree", 0), Entity("rock", 1, hideGroup: 1), Entity("bigtree", 2, shape: new Vector3(1000, 1000, 1000)),
+            Entity("pillar", 3) with { BreakDefense = 50, BreakTick = 6000 }];
         var structure = new FieldAccelerationStructure();
         structure.AddEntities(new Dictionary<Vector3S, List<FieldEntity>>(), new Vector3S(short.MaxValue, 0, 0),
             new Vector3S(0, 0, 0), entities.ToList<FieldEntity>(), entities.Length);
@@ -60,7 +61,7 @@ public class VibrateTrustTests {
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
             CompulsionTypes = [],
             Damage = (SkillMetadataDamage) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataDamage)),
-            Range = Box, Arrow = NoArrow,
+            Range = Box, Arrow = NoArrow, BrokenOffence = offence,
         };
         var motion = new SkillMetadataMotion(null!, [attack], new Dictionary<string, byte>());
         var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with {
@@ -145,6 +146,25 @@ public class VibrateTrustTests {
             Assert.That(Vibrate(scene, "rock"), Is.EqualTo(0));
             scene.Test.Session.Field!.Vibrate.Show(1);
             Assert.That(Vibrate(scene, "rock"), Is.EqualTo(1), "shown again");
+        });
+    }
+
+    // A tag that breaks the pillar (offence 95 above its defence 50, brokenTick 6000) keeps it broken: the attack's
+    // second tag is refused until it stands again, as the client skips a busy vibrator's tags. Before, the server
+    // relayed a Vibrate for every tag that named it.
+    [Test]
+    public void ABrokenObjectIsRefusedUntilItStands() {
+        Scene scene = Start(offence: 95);
+        AttackPoint(scene, tags: 2);
+        FieldManager field = scene.Test.Session.Field!;
+        long tick = field.FieldTick;
+        Assert.Multiple(() => {
+            Assert.That(Vibrate(scene, "pillar"), Is.EqualTo(1), "breaks it");
+            Assert.That(Vibrate(scene, "pillar"), Is.EqualTo(0), "broken: refused though a tag is left");
+            Assert.That(field.Vibrate.IsBroken("pillar", tick + 5999), Is.True);
+            Assert.That(field.Vibrate.IsBroken("pillar", tick + 6000), Is.False);
+            Assert.That(Vibrate(scene, "tree"), Is.EqualTo(1), "a tree its defence holds only shakes");
+            Assert.That(Vibrate(scene, "tree"), Is.EqualTo(1), "and is shaken by the next tag too");
         });
     }
 

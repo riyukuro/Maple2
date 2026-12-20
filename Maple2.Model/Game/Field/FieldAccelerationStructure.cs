@@ -673,23 +673,30 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
     // The map-data blob begins with this marker and FormatVersion, so a blob of another layout stops with a message
     // instead of being misread. Read as the old layout's grid size, the marker gives negative X and Y, which no map has.
     // Version 1 was the unmarked layout; 2 added the vibrate entities' HideGroupId, 3 their MaterialTag,
-    // 4 their ShapeDimensions, 5 the box colliders' CollisionGroup, 6 the npc world collision (FieldCollision) at the end.
+    // 4 their ShapeDimensions, 5 the box colliders' CollisionGroup, 6 the npc world collision (FieldCollision) at the end,
+    // 7 the vibrate entities' ResetTimer. Version 6 is still read, its vibrate objects with no reset timer, so a data
+    // DB from the last ingest keeps working until the next one.
     public const int FormatMarker = unchecked((int) 0x8D41F2A0);
-    public const int FormatVersion = 6;
+    public const int FormatVersion = 7;
+    public const int OldestReadVersion = 6;
+
+    // The version of the blob being read: ReadEntity reads the fields that version has.
+    private int readVersion = FormatVersion;
 
     /// <summary>The map's solid world for npcs: floors and walls (block grid + tree), built at ingest.</summary>
     public FieldCollision Collision { get; set; } = new();
 
-    /// <summary>Reads the marker and version; a blob without them or of another version throws.</summary>
-    public static void ReadFormat(IByteReader reader) {
+    /// <summary>Reads the marker and version; a blob without them or of a version this server does not read throws.</summary>
+    public static int ReadFormat(IByteReader reader) {
         int marker = reader.ReadInt();
         if (marker != FormatMarker) {
             throw new InvalidOperationException($"Map data has no format marker (format 1, this server reads {FormatVersion}). Rerun Ingest!");
         }
         int version = reader.ReadInt();
-        if (version != FormatVersion) {
+        if (version < OldestReadVersion || version > FormatVersion) {
             throw new InvalidOperationException($"Map data is format {version}, this server reads {FormatVersion}. Rerun Ingest!");
         }
+        return version;
     }
 
     public void WriteTo(IByteWriter writer) {
@@ -843,6 +850,7 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
                 writer.WriteFloat(vibrateEntity.ShapeDimensions.X);
                 writer.WriteFloat(vibrateEntity.ShapeDimensions.Y);
                 writer.WriteFloat(vibrateEntity.ShapeDimensions.Z);
+                writer.WriteInt(vibrateEntity.ResetTimer);
                 break;
             case FieldSpawnTile spawnTile:
                 break;
@@ -880,7 +888,7 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
 
     public void ReadFrom(IByteReader reader) {
         hasFluids = null;
-        ReadFormat(reader);
+        readVersion = ReadFormat(reader);
         GridSize = reader.Read<Vector3S>();
         MinIndex = reader.Read<Vector3S>();
         MaxIndex = MinIndex + GridSize - new Vector3S(1, 1, 1);
@@ -1003,7 +1011,8 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
                     BreakTick: reader.ReadInt(),
                     HideGroupId: reader.ReadInt(),
                     MaterialTag: reader.ReadString(),
-                    ShapeDimensions: new Vector3(reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()));
+                    ShapeDimensions: new Vector3(reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()),
+                    ResetTimer: readVersion >= 7 ? reader.ReadInt() : 0);
             case FieldEntityType.SpawnTile:
                 return new FieldSpawnTile(
                     Id: id,
