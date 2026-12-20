@@ -327,6 +327,25 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(needsTarget ? Player.ObjectId : 0));
     }
 
+    // The arrow's target is one the attack's range takes (StateSkill::PickAttackTargets names the targets of its range
+    // search): the npc's battle target past the range is not named, so the shot flies its path without homing. KMS2 and
+    // GMS2 packets of npc casts agree: Schatten's eight shots (KR 49500008 level 2, a range of no size) name none in 12
+    // casts, the cannon's (KR 49286001, a box 900 deep) none in 70. The fireball's range is 1,400; the player stands
+    // at 700 or 2,000.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AHostileRecordNamesItsTargetOnlyWhenTheRangeTakesIt(bool inRange) {
+        Paths(Path(2000, 1400) with { FireOffset = new Vector3(-100, 240, 300) });
+        Player.Position = new Vector3(0, inRange ? 700 : 2000, 0);
+        SkillRecord cast = Cast(Attack(distance: 1400) with { MagicPathId = PathId, Arrow = Fireball });
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(inRange ? Player.ObjectId : 0));
+    }
+
     // A straight flying path with the wave's box is swept (NpcProjectileRules.Swept): the attack range at the npc
     // takes no hit, and the shot hits the player it passes, 1,000 ahead and past the range of 300, once.
     [Test]

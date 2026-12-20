@@ -85,7 +85,12 @@ public class SkillState {
                     IActor? pathTarget = targetIndex >= 0 ? attackTargets[targetIndex] : null;
                     int targetId = 0;
 
-                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.NonTarget) && pathTarget != null) {
+                    // The record names a target the attack's range takes (StateSkill::PickAttackTargets names those
+                    // of its range search): the battle target past the range is not named, and the shot flies its path.
+                    // A target count may leave the battle target out of the taken ones though the range holds it, so
+                    // the area itself is tested too.
+                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.NonTarget) && pathTarget != null
+                        && (onFriends || resolvedTargets.Contains(pathTarget) || attackPrism.Intersects(SkillUtils.HitShape(pathTarget)))) {
                         targetId = pathTarget.ObjectId;
                     }
 

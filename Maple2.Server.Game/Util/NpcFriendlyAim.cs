@@ -29,8 +29,9 @@ public static class NpcFriendlyAim {
     // client's casts give an arrow with nonTarget 1 one record without a target (StateSkill::PickAttackTargets,
     // stateskill.cpp:2571 and 2642, through SkillArrow::IsNonTargetOne), so such a shot (KR 60300006, 35003503:
     // piercing waves) flies its whole path. KMS2 and GMS2 packets of npc casts agree: no record of the 935 nonTarget 1
-    // arrow attacks in them names a target, overlap or not, and those of nonTarget 0 name theirs, overlap or not
-    // (Pyrros Fard's fireball, KR 50100788, which the client then flies down at the target: riyukuro/MS2Godot#231).
+    // arrow attacks in them names a target, overlap or not, and those of nonTarget 0 name theirs when the range takes
+    // it, overlap or not (Pyrros Fard's fireball, KR 50100788, which the client then flies down at the target:
+    // riyukuro/MS2Godot#231). The caster tests the range (SkillState.SkillCastAttack).
     public static bool NamesTarget(SkillTargetType nonTarget) => nonTarget != SkillTargetType.Owner;
 
     // The friends an attack on friends is aimed at: those its range takes, but never the caster itself, which an
