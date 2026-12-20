@@ -444,6 +444,42 @@ public class NpcVibrateTests : NpcCastFixture {
         Assert.That(Named(packets, "before", "past"), Is.EqualTo(new[] { "before" }));
     }
 
+    // A cast that can break no object flies no tags: on a map without objects, and for an attack without a broken
+    // offence, the curved shot schedules no flight (the cast with an object to break schedules one more task).
+    [Test]
+    public void CurvedShotThatCanBreakNothing_FliesNoTags() {
+        SkillMetadata Curved(int id, int offence) {
+            SkillMetadata skill = Breaking(id, offence, Cylinder(300));
+            SkillMetadataMotion motion = skill.Data.Motions[0];
+            return skill with {
+                Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { MagicPathId = PathId, Arrow = Wave }] }] },
+            };
+        }
+        SkillMetadata breaks = Curved(50100869, 80);
+        SkillMetadata shakesNot = Curved(50100868, 0);
+        StartCaster(Rig, Keys, breaks, shakesNot);
+        var bend = new Vector3(0, 0.5f, 500);
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> {
+            [PathId] = [Path(1000, 2000) with { ControlValue0 = bend, ControlValue1 = bend }],
+        }));
+
+        int Scheduled(SkillMetadata skill) {
+            SkillRecord cast = CastOf(skill);
+            cast.Direction = new Vector3(-1, 0, 0);
+            Field.Scheduler.Clear();
+            npc.SkillState.SkillCastAttack(cast, 0, []);
+            int count = Field.Scheduler.Count;
+            Field.Scheduler.Clear();
+            return count;
+        }
+
+        PlaceObjects(Object("far", npc.Position + new Vector3(5000, 3000, 0), new Vector3(100, 100, 100)));
+        int breaking = Scheduled(breaks);
+        Assert.That(Scheduled(shakesNot), Is.EqualTo(breaking - 1), "no broken offence");
+        PlaceObjects();
+        Assert.That(Scheduled(breaks), Is.EqualTo(breaking - 1), "a map without objects");
+    }
+
     // The attack point at the tick: the npc's attack area at its place, as SkillState sends it; the Vibrates it sent.
     private int AttackAt(SkillMetadata skill, long tick) {
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);

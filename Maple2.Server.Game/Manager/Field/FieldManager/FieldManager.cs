@@ -1499,6 +1499,10 @@ public partial class FieldManager : IField {
         return true;
     }
 
+    // Whether the attack can break any of the map's vibrate objects: it breaks (BrokenOffence above 0) and the map
+    // has objects.
+    public bool BreaksAny(SkillMetadataAttack attack) => BreakingShapes(attack) is { Length: > 0 };
+
     // The map's vibrate object shapes when the attack breaks (BrokenOffence above 0) and the map has any.
     private VibrateRules.ObjectShape[]? BreakingShapes(SkillMetadataAttack attack) {
         if (attack.BrokenOffence <= 0 || AccelerationStructure is not { } structure || structure.VibrateEntities.IsEmpty) {

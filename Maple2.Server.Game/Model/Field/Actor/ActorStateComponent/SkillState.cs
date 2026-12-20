@@ -64,13 +64,14 @@ public class SkillState {
         // shot's are those its box passes on its flight (Fire), not the area at the caster. A flying shot that is not
         // swept keeps its hit at the caster, and its box also tags the objects it passes on its flight (FlyTags):
         // the official server sends those from along the flight, a curved one's too (GMS2 50000222 over its arc).
-        // Each object is sent once a cast.
-        HashSet<int>? tagged = flies && !swept ? [] : null;
+        // Each object is sent once a cast. A cast that can break no object (no broken offence, or a map without
+        // objects) flies no tags at all.
+        HashSet<int>? tagged = flies && !swept && actor.Field.BreaksAny(attack) ? [] : null;
         if (!swept) {
             actor.Field.VibrateAttack(cast, attackPrism, tagged);
         }
         var shots = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
-        var tagFlights = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
+        List<(MagicPath Path, IActor? Homing, Vector3 Direction)>? tagFlights = null;
 
         // A Range or Chain arrow bounces on from every first hit (BounceChain, as the client builds it for its own
         // casts; an npc's the server builds). Each object's chain is built once per cast, so the chain a path's
@@ -133,7 +134,7 @@ public class SkillState {
                         // homes on it and ends there, as a swept shot's (Fire), whether or not its record names it (an
                         // arrow whose nonTarget is 1 names none, yet its shot ends at its hit).
                         bool hits = pathTarget != null && (targetId != 0 || resolvedTargets.Contains(pathTarget));
-                        tagFlights.Add((path, hits ? pathTarget : null,
+                        (tagFlights ??= []).Add((path, hits ? pathTarget : null,
                             cast.Direction.LengthSquared() > 1e-6f ? cast.Direction : actor.Transform.FrontAxis));
                     }
                 }
@@ -159,8 +160,10 @@ public class SkillState {
         foreach ((MagicPath path, IActor? homing, Vector3 direction) in shots) {
             Fire(cast, path, homing, direction, chain);
         }
-        foreach ((MagicPath path, IActor? homing, Vector3 direction) in tagFlights) {
-            FlyTags(cast, path, homing, direction, tagged!);
+        if (tagFlights != null) {
+            foreach ((MagicPath path, IActor? homing, Vector3 direction) in tagFlights) {
+                FlyTags(cast, path, homing, direction, tagged!);
+            }
         }
 
         // A swept shot hits what it passes (Fire), not the attack range at the caster.
