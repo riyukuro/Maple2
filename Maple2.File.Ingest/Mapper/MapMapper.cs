@@ -16,6 +16,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
     internal static readonly int[] FeatureOffInstanceMaps = [62900000];
 
     private readonly M2dReader xmlReader;
+    private readonly M2dReader? playedReader;
     private readonly TableParser spawnParser;
     private readonly MapParser parser;
     // The played client's own field table, spawn tags and names (MS2_PLAYED_CLIENT_XML); null without one.
@@ -29,6 +30,16 @@ public class MapMapper : TypeMapper<MapMetadata> {
     // Per metadata field: the maps whose data pack value differs from the played client's row (the client's is taken),
     // and the first few of them as "id pack->client" for the ingest log.
     private readonly SortedDictionary<string, (int Count, List<string> Examples)> playedFieldDiffs = new(StringComparer.Ordinal);
+
+    // Per map, the entrance buff ids left out because the server has no additional effect for them (HasEffect); empty
+    // without a played client.
+    public Dictionary<int, int[]> DroppedEntranceBuffs { get; } = [];
+    // The data pack's additional effect ids and the effects only the played client has that the effect ingest takes
+    // over (HasEffect), read at the first entrance buff the pack lacks.
+    private HashSet<int>? packEffects;
+    private Dictionary<int, PlayedClientAdditionalEffects.Entry>? playedEffects;
+    private Helpers.ClientSpecialAbility? playedAbilities;
+    private Helpers.FinalStatusRows? finals;
 
     // Maps the played client cannot load (MS2_PLAYED_CLIENT_XML); empty when the option is not set.
     private readonly HashSet<int> notInPlayedClient = [];
@@ -49,6 +60,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
 
     public MapMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
         this.xmlReader = xmlReader;
+        this.playedReader = playedReader;
         spawnParser = PackTables.NewParser(xmlReader, language);
         parser = new MapParser(xmlReader, language);
 
@@ -133,11 +145,13 @@ public class MapMapper : TypeMapper<MapMetadata> {
             Console.WriteLine($"maps: {marked} marked as not in the played client (entry refused)");
             Console.WriteLine($"maps: {playedOnly} only in the played client's field table, read from it");
             Console.WriteLine($"maps with a skillUseDisable list: {lists} ({packLists} in the data pack, {changedLists} taken from the played client)");
-            Console.WriteLine($"map fields: {readFromPlayed} data pack maps read from the played client's field table row; per field, the maps whose pack value differs (the client's is taken):");
+            Console.WriteLine($"map fields: {readFromPlayed - playedOnly} data pack maps read from the played client's field table row (and the {playedOnly} only in it); per field, the maps whose pack value differs (the client's is taken):");
             foreach ((string field, (int count, List<string> examples)) in playedFieldDiffs) {
                 Console.WriteLine($"  {field}: {count} ({string.Join(", ", examples)})");
             }
             Console.WriteLine($"map fields kept from the data pack (no played row has them, only the server acts on them): {string.Join(", ", PackOnlyFields)}");
+            Console.WriteLine($"map entrance buffs left out, no additional effect the server has: {DroppedEntranceBuffs.Values.Sum(ids => ids.Length)} in {DroppedEntranceBuffs.Count} maps" +
+                              string.Concat(DroppedEntranceBuffs.OrderBy(entry => entry.Key).Take(8).Select(entry => $" {entry.Key}=[{string.Join(",", entry.Value)}]")));
         }
         if (playedSpawnParser != null) {
             Console.WriteLine($"map spawn tags from the played client's table: {spawns.Values.Sum(list => list.Count)} in {spawns.Count} maps");
@@ -282,7 +296,33 @@ public class MapMapper : TypeMapper<MapMetadata> {
             CountFieldDiffs(Create(id, name, pack, lacking, disableSkills, useEp, useRidee, cameraHAngle, spawns), metadata);
         }
         survivalMaps += HasSurvival(data.survival) ? 1 : 0;
+        // With a played client, an entrance buff the server has no additional effect for is left out: BuffManager.EnterField
+        // would log it as an invalid buff on every entry and add nothing.
+        if (playedReader != null && metadata.EntranceBuffs.Any(buff => !HasEffect(buff.Id))) {
+            DroppedEntranceBuffs[id] = metadata.EntranceBuffs.Where(buff => !HasEffect(buff.Id)).Select(buff => buff.Id).ToArray();
+            metadata = metadata with { EntranceBuffs = metadata.EntranceBuffs.Where(buff => HasEffect(buff.Id)).ToArray() };
+        }
         return metadata;
+    }
+
+    // Whether the server has an additional effect of this id: the data pack's additionaleffect/<id>.xml, or an effect only
+    // the played client has (its additional/<nnn>.xml) that the effect ingest takes over (SkillMapper.PlayedOnlyTakenOver,
+    // the rule AdditionalEffectMapper applies). 90001209, the entrance buff of the DarkTear maps 2000537 to 2000545,
+    // is one: the pack's folder ends at 90001208.
+    private bool HasEffect(int id) {
+        packEffects ??= xmlReader.Files.Select(file => file.Name)
+            .Where(name => name.StartsWith("additionaleffect/", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .Select(name => int.TryParse(name["additionaleffect/".Length..^".xml".Length], out int effectId) ? effectId : 0)
+            .Where(effectId => effectId != 0).ToHashSet();
+        if (packEffects.Contains(id) || playedReader == null) {
+            return packEffects.Contains(id);
+        }
+        playedEffects ??= PlayedClientAdditionalEffects.Read(playedReader.Files.Where(file => PlayedClientAdditionalEffects.IsAdditionalFile(file.Name))
+            .Select(file => playedReader.GetXmlDocument(file)), Helpers.ClientListedRows.Available);
+        playedAbilities ??= new Helpers.ClientSpecialAbility(playedReader, xmlReader);
+        finals ??= new Helpers.FinalStatusRows(xmlReader);
+        return playedEffects.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry)
+               && SkillMapper.PlayedOnlyTakenOver(id, entry, playedAbilities, finals);
     }
 
     private static MapMetadata Create(int id, string name, MapData data, bool lacking, int[] disableSkills, bool useEp, bool useRidee, float cameraHAngle,

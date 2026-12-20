@@ -87,7 +87,7 @@ public class MapRideDataTests {
     // limits are those of the row the ingest reads: the played client's where it has the map (MapMapper.PlayedRow), else
     // the pack's.
     [Test]
-    public void ClientRideOff_StaysOffAndOtherLimitsAreThePacks() {
+    public void ClientRideOff_StaysOffAndOtherLimitsAreTheRowsRead() {
         Dictionary<int, bool> client = ClientFlags();
         (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
         int[] off = client.Where(entry => !entry.Value && maps.ContainsKey(entry.Key)).Select(entry => entry.Key).Order().ToArray();

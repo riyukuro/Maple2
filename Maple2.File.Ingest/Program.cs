@@ -108,6 +108,16 @@ if (playedExportedPath != null && playedXmlPath == null) {
 if (playedExportedPath != null && !File.Exists(playedExportedPath)) {
     throw new FileNotFoundException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option} is set, but there is no file at path: {playedExportedPath}");
 }
+if (playedExportedPath != null) {
+    // An Exported pack holds the xblocks and the flat types they name; anything else (a Xml.m2d, another pack) is refused
+    // before the database is touched.
+    using var playedExportedCheck = new M2dReader(playedExportedPath);
+    foreach (string folder in new[] { "xblock/", "flat/" }) {
+        if (!playedExportedCheck.Files.Any(file => file.Name.StartsWith(folder))) {
+            throw new ArgumentException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option} is not an Exported pack: no {folder} entries in {playedExportedPath}");
+        }
+    }
+}
 
 // Optional: read the server pack's original (KMS) drop table instead of today's (ServerDropTable).
 bool originalDropTable = Maple2.File.Ingest.Helpers.ServerDropTable.UseOriginal(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.ServerDropTable.Option));
@@ -353,8 +363,13 @@ if (playedExportedPath != null) {
     // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
     using var packExportedReader = new M2dReader(exportedPath);
     var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader));
-    Maple2.File.Ingest.Helpers.PlayedXBlocks.Report(Maple2.File.Ingest.Helpers.PlayedXBlocks.Diff(
-        packExportedReader, packXBlockParser, exportedReader, xBlockParser, mapMapper.Results.Select(map => map.XBlock)));
+    Maple2.File.Ingest.Helpers.PlayedXBlocks.Census census = Maple2.File.Ingest.Helpers.PlayedXBlocks.Diff(
+        packExportedReader, packXBlockParser, exportedReader, xBlockParser, mapMapper.Results.Select(map => map.XBlock));
+    Maple2.File.Ingest.Helpers.PlayedXBlocks.Report(census);
+    if (census.PackOnly > 0) {
+        // A map xblock only the data pack has would lose its entities and navmesh; the played pack is not the one the maps name.
+        throw new InvalidOperationException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option}: {census.PackOnly} map xblocks are only in the data pack; the played pack does not match the played field table");
+    }
 }
 
 MapEntityMapper? mapEntityMapper = new MapEntityMapper(metadataContext, xBlockParser, serverReader);

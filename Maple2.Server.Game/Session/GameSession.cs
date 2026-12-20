@@ -924,8 +924,14 @@ public sealed partial class GameSession : Core.Network.Session {
 
         // A field with enterAdminLevel above 0 takes GM accounts only, whatever the way in (portal, taxi,
         // command, login into a saved field). The client only tests it for the taxi, in fielddatacli.cpp.
-        if (MapMetadata.TryGet(mapId, out MapMetadata? target)
-            && !FieldEntryRules.AdminFieldAllowed(target.Limit.EnterAdminLevel, GmCheck.IsGm(Player.Value.Account.AdminPermissions))) {
+        // A map id with no metadata (a map the ingest left out, or a wrong id) is refused here, with nothing sent: the
+        // caller answers the refused move (s_move_err_default) and keeps the character where it was.
+        if (!MapMetadata.TryGet(mapId, out MapMetadata? target)) {
+            Logger.Debug("Character:{CharacterId} field change to Map:{MapId} refused, the map has no metadata", CharacterId, mapId);
+            newField = null;
+            return false;
+        }
+        if (!FieldEntryRules.AdminFieldAllowed(target.Limit.EnterAdminLevel, GmCheck.IsGm(Player.Value.Account.AdminPermissions))) {
             Send(NoticePacket.MessageBox(StringCode.s_field_limit_admin));
             newField = null;
             return false;

@@ -38,8 +38,9 @@ public static class PlayedXBlocks {
     // different bytes, different bytes with the same mapped entities (props the server maps nowhere, such as the navmesh
     // PhysX whiteboxes, or a new save order), and the xblocks only one pack has. Per entity kind (the MapEntity block type):
     // the entities only the played pack has (added), only the data pack has (removed) and those whose block differs
-    // (changed). LostSpawnIds: the spawn point ids (npc, pc, event, region and interact spawns, which the map spawn tags
-    // and the server's combine spawn tables name) of an xblock that the played pack no longer has.
+    // (changed). LostSpawnIds: the ids of an xblock that the played pack no longer has (SpawnIds: npc, pc and event spawn
+    // points and region spawns, which the map spawn tags and the server's combine spawn tables name; interact objects
+    // and breakables, which the triggers name).
     // packParser and playedParser read pack and played.
     public static Census Diff(M2dReader pack, XBlockParser packParser, M2dReader played, XBlockParser playedParser, IEnumerable<string> usedXBlocks) {
         Dictionary<string, PackFileEntry> packFiles = XBlockFiles(pack);
@@ -118,17 +119,18 @@ public static class PlayedXBlocks {
         Console.WriteLine($"{Option}: spawn point ids the played pack no longer has: {census.LostSpawnIds.Count}{(census.LostSpawnIds.Count == 0 ? "" : " (" + string.Join(", ", census.LostSpawnIds.Take(12)) + ")")}");
     }
 
-    // The spawn point id an entity carries: npc, pc and event spawn points, region spawns and interact objects.
+    // The id an entity carries that other data names: the spawn point id of an npc, pc or event spawn point, the id of a
+    // region spawn, the interact id of an interact object and the id of a breakable; none for other blocks or id 0.
     internal static IEnumerable<int> SpawnIds(MapBlock block) {
-        if (block is Ms2RegionSpawn region) {
-            yield return region.Id;
-            yield break;
-        }
-        foreach (string name in new[] { "SpawnPointId", "SpawnId" }) {
-            if (block.GetType().GetProperty(name)?.GetValue(block) is int id && id != 0) {
-                yield return id;
-            }
-        }
+        int id = block switch {
+            Ms2RegionSpawn region => region.Id,
+            SpawnPoint spawn => spawn.SpawnPointId,
+            InteractObject interact => interact.InteractId,
+            Breakable breakable => breakable.Id,
+            BreakableActor actor => actor.Id,
+            _ => 0,
+        };
+        return id != 0 ? [id] : [];
     }
 
     internal static Dictionary<Guid, MapEntity> Entities(XBlockParser parser, MapEntityMapper mapper, string xblock) {

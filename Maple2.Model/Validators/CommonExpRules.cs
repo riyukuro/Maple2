@@ -62,7 +62,7 @@ public static class CommonExpRules {
     }
 
     // The field's level, but never above the character's. A field with no level (0: the played client's field table has no
-    // drop/@maplevel on 109 KR rows, read as 0 by the client, commonfiles/fielddata.cpp:725) gives the character's, as an
+    // drop/@maplevel on some KR rows, read as 0 by the client, commonfiles/fielddata.cpp:725) gives the character's, as an
     // object at mapLevel there does (InteractRules.SourceLevel); chosen here, the exp table has no level 0 row.
     public static int FieldLevel(int fieldLevel, int characterLevel) {
         return fieldLevel <= 0 || fieldLevel > characterLevel ? characterLevel : fieldLevel;

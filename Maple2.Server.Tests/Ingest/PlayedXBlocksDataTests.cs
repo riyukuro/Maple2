@@ -83,8 +83,21 @@ public class PlayedXBlocksDataTests {
         });
     }
 
-    [Test]
-    public void SpawnIds_ReadEveryIdBearingBlock() {
-        Assert.That(PlayedXBlocks.SpawnIds(new Ms2RegionSpawn(7, false, default, default)), Is.EqualTo(new[] { 7 }));
+    // Every block type whose id other data names: region spawns and spawn points (spawn tags, combine spawn), interact
+    // objects and breakables (triggers); other blocks and id 0 carry none.
+    private static IEnumerable<TestCaseData> IdBearingBlocks() {
+        yield return new TestCaseData(new Ms2RegionSpawn(7, false, default, default), new[] { 7 }).SetName("RegionSpawn");
+        yield return new TestCaseData(new SpawnPointNPC("npc", 11, default, default, true, true, 0, [], 0, null), new[] { 11 }).SetName("SpawnPointNPC");
+        yield return new TestCaseData(new SpawnPointPC(12, default, default, true, true), new[] { 12 }).SetName("SpawnPointPC");
+        yield return new TestCaseData(new Ms2InteractActor(13, default, default), new[] { 13 }).SetName("InteractActor");
+        yield return new TestCaseData(new Breakable(true, 14, 0, 0, 0, 0, default, default), new[] { 14 }).SetName("Breakable");
+        yield return new TestCaseData(new BreakableActor(true, 15, 0, 0, 0, default, default), new[] { 15 }).SetName("BreakableActor");
+        yield return new TestCaseData(new Ms2InteractActor(0, default, default), Array.Empty<int>()).SetName("IdZero");
+        yield return new TestCaseData(new ObjectWeapon([1], 0, 0, default, default), Array.Empty<int>()).SetName("NoIdBlock");
+    }
+
+    [TestCaseSource(nameof(IdBearingBlocks))]
+    public void SpawnIds_ReadEveryIdBearingBlock(MapBlock block, int[] ids) {
+        Assert.That(PlayedXBlocks.SpawnIds(block), Is.EqualTo(ids));
     }
 }

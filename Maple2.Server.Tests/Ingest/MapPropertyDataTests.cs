@@ -31,6 +31,8 @@ public class MapPropertyDataTests {
     // (MapMapper.PlayedRow), else the data pack's map file. Also read by MapRideDataTests.
     internal static Dictionary<int, MapData> Sources => sources;
     private static Dictionary<int, MapData> sources = [];
+    // Per map, the entrance buff ids the ingest left out for lack of a server effect (MapMapper.DroppedEntranceBuffs).
+    internal static Dictionary<int, int[]> DroppedEntranceBuffs { get; private set; } = [];
 
     // Also read by FeatureOffInstanceMapDataTests.
     internal static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
@@ -49,12 +51,28 @@ public class MapPropertyDataTests {
         using M2dReader? played = string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath) ? null : new M2dReader(playedPath);
         Filter.Load(reader, locale, env);
         FeatureLevels.Apply();
+        // The ingest reads every row at the played client's feature levels when it has one (Program.cs, KR Live 78
+        // against the data folder's 56); the levels go back to the data folder's once the rows are read.
+        var dataFeatures = FeatureLocaleFilter.Features;
+        if (played != null && FeatureLevels.PlayedEnabled(played, locale, env, out int playedLevel) is { } playedFeatures && playedLevel > 0) {
+            FeatureLocaleFilter.Features = playedFeatures;
+        }
+        try {
+            loaded = Read(reader, played);
+        } finally {
+            FeatureLocaleFilter.Features = dataFeatures;
+        }
+        return loaded.Value;
+    }
+
+    private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Read(M2dReader reader, M2dReader? played) {
         var rows = new Dictionary<int, MapData>();
         foreach ((int id, string _, MapData data) in new MapParser(reader, "en").Parse()) {
             rows[id] = data;
         }
         var mapper = new MapMapper(reader, "en", played);
         mapper.Process();
+        DroppedEntranceBuffs = mapper.DroppedEntranceBuffs;
         Maple2.File.IO.Crypto.Common.PackFileEntry? fieldEntry = played?.Files.FirstOrDefault(file => file.Name == PlayedClientMaps.FieldTable);
         System.Xml.XmlDocument? fieldTable = played != null && fieldEntry != null ? played.GetXmlDocument(fieldEntry) : null;
         Func<System.Xml.XmlElement, System.Xml.XmlElement, System.Xml.XmlElement> select =
@@ -63,8 +81,7 @@ public class MapPropertyDataTests {
         PlayedEnvironments = fieldTable != null ? PlayedClientMaps.Environments(fieldTable, ClientListedRows.Available, select) : [];
         sources = rows.ToDictionary(row => row.Key,
             row => PlayedEnvironments.TryGetValue(row.Key, out System.Xml.XmlElement? environment) ? MapMapper.PlayedRow(environment, row.Value) : row.Value);
-        loaded = (rows, mapper.Results.ToDictionary(map => map.Id));
-        return loaded.Value;
+        return (rows, mapper.Results.ToDictionary(map => map.Id));
     }
 
     // Every map with a requireQuest in the data pack (02000424 and 02000425 need quests 60110005 and 60110035): the

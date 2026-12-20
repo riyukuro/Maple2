@@ -8,6 +8,7 @@ using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.IO;
 using Maple2.File.Parser.Xml.Map;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -17,8 +18,9 @@ namespace Maple2.Server.Tests.Ingest;
 // CFieldData::vfunc_1 (commonfiles/fielddata.cpp:652-750) and CFieldDataCli::vfunc_1 (client/ms2/fielddatacli.cpp:227-230)
 // read it, an absent or non-numeric value keeping the default of CFieldData::CFieldData (fielddata.cpp:543-559). Before,
 // the data pack's map file gave these (02000424: enterMinLevel 0, the client 50; 00000001: map level 1, the client none;
-// 66000002: limitContent 8, the client 1032). Needs the data env of MapPropertyDataTests; Assert.Ignore without the
-// played client's pack.
+// 66000002: limitContent 8, the client 1032). The rows are read at the played client's feature levels, as the ingest
+// reads them (MapPropertyDataTests.Load). Needs the data env of MapPropertyDataTests; Assert.Ignore without the played
+// client's pack.
 [NonParallelizable]
 public class PlayedMapFieldsDataTests {
     private sealed record Field(string Name, string Element, string Attribute, double Default, Func<MapMetadata, double> Ingested);
@@ -65,6 +67,7 @@ public class PlayedMapFieldsDataTests {
         new("RecallOtherUserProhibit", "cashCall", "RecallOtherUserProhibit", 0, map => Flag(!map.CashCall.Recall)),
         new("fallDamage", "ui", "fallDamage", 1, map => Flag(map.Limit.FallDamage)),
         new("usePet", "ui", "usePet", 1, map => Flag(map.Limit.Pet)),
+        new("indoorType", "indoor", "type", 0, map => map.Property.IndoorType),
     ];
 
     // Every played row's fields as the client reads them equal the ingested map's: the played-vs-ingested diff is 0.
@@ -89,9 +92,11 @@ public class PlayedMapFieldsDataTests {
                     Add(diffs, field.Name, $"{id} {ingested.ToString(CultureInfo.InvariantCulture)} (client {client.ToString(CultureInfo.InvariantCulture)})");
                 }
             }
+            // Less the ids the server has no effect for (MapMapper.DroppedEntranceBuffs, checked in DarkTear_TakesTheClientsRow).
             string buffs = string.Join(",", map.EntranceBuffs.Select(buff => $"{buff.Id}:{buff.Level}"));
-            if (buffs != ClientBuffs(environment)) {
-                Add(diffs, "enteranceBuffIDs", $"{id} {buffs} (client {ClientBuffs(environment)})");
+            string clientBuffs = ClientBuffs(environment, MapPropertyDataTests.DroppedEntranceBuffs.GetValueOrDefault(id, []));
+            if (buffs != clientBuffs) {
+                Add(diffs, "enteranceBuffIDs", $"{id} {buffs} (client {clientBuffs})");
             }
             string xblock = (Child(environment, "xblock")?.GetAttribute("name") ?? "").ToLowerInvariant();
             if (xblock != map.XBlock) {
@@ -106,8 +111,8 @@ public class PlayedMapFieldsDataTests {
         Assert.That(diffs.Keys, Is.Empty, "ingested map fields that differ from the played client's row");
     }
 
-    // The maps without a level in the played client's row (109 on KR, the test fields 1-27 and 9051-9073 among them, where
-    // the data pack had 1) are ingested at level 0, as the client reads them (fielddata.cpp:725); exp and breakable drops
+    // The maps without a level in the played client's row (the test fields 1-27 and 9051-9073 among them, where the data
+    // pack had 1, and the DarkTear hunting maps 2000537 to 2000545, where it had 60) are ingested at level 0, as the client reads them (fielddata.cpp:725); exp and breakable drops
     // there take the character's level (CommonExpRules.FieldLevel, InteractRules.SourceLevel).
     [Test]
     public void PlayedRowWithoutMapLevel_IsLevelZero() {
@@ -125,18 +130,68 @@ public class PlayedMapFieldsDataTests {
         Assert.That(none.Where(id => maps[id].Drop.Level != 0), Is.Empty);
     }
 
+    // The DarkTear maps (02000537: feature level 72 in the played client, 99 in the data pack, so only the played
+    // client's levels select this environment) take the client's row: Kritias, region 15, no map level, and the
+    // entrance buff 90001209 at level 1, an effect only the played client has (additional/900.xml) that the effect ingest
+    // takes over, so it is kept. Before (the data folder's levels): Victoria Island, region 3, level 60, no buff.
+    [Test]
+    public void DarkTear_TakesTheClientsRow() {
+        (_, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
+        if (MapPropertyDataTests.PlayedEnvironments.Count == 0) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to a pack with table/fielddata.xml");
+        }
+        Assert.That(maps.TryGetValue(2000537, out MapMetadata? map), Is.True, "02000537 is ingested");
+        Assert.Multiple(() => {
+            Assert.That(map!.Property.Continent, Is.EqualTo(Continent.Kritias));
+            Assert.That((int) map.Property.Region, Is.EqualTo(15));
+            Assert.That(map.Drop.Level, Is.EqualTo(0));
+            Assert.That(map.EntranceBuffs, Is.EqualTo(new[] { new MapEntranceBuff(90001209, 1) }));
+            Assert.That(MapPropertyDataTests.DroppedEntranceBuffs.ContainsKey(2000537), Is.False);
+        });
+        TestContext.Out.WriteLine($"entrance buffs left out: {MapPropertyDataTests.DroppedEntranceBuffs.Values.Sum(ids => ids.Length)} " +
+                                  $"({string.Join(", ", MapPropertyDataTests.DroppedEntranceBuffs.Select(entry => $"{entry.Key}=[{string.Join(",", entry.Value)}]"))})");
+    }
+
+    // The fields no played row carries (MapMapper.PackOnlyFields) keep the data pack's values on every map read from a
+    // played row: the global drop boxes (on more than 600 KR maps, the hunting maps' field drops), the drop rank,
+    // useTimeEvent and the survival element.
+    [Test]
+    public void PlayedRow_KeepsThePackOnlyFields() {
+        (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = MapPropertyDataTests.Load();
+        Dictionary<int, XmlElement> environments = MapPropertyDataTests.PlayedEnvironments;
+        if (environments.Count == 0) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to a pack with table/fielddata.xml");
+        }
+        Assert.That(MapMapper.PackOnlyFields, Is.EqualTo(new[] { "Drop.DropRank", "Drop.GlobalDropBoxId", "Property.UseTimeEvent", "Property.Survival" }),
+            "every pack-only field is compared below");
+        int[] ids = environments.Keys.Where(id => rows.ContainsKey(id) && maps.ContainsKey(id)).Order().ToArray();
+        int dropMaps = ids.Count(id => maps[id].Drop.GlobalDropBoxId.Length > 0);
+        TestContext.Out.WriteLine($"played rows of data pack maps: {ids.Length}, with global drop boxes: {dropMaps}");
+        Assert.Multiple(() => {
+            foreach (int id in ids) {
+                MapData pack = rows[id];
+                MapMetadata map = maps[id];
+                Assert.That(map.Drop.GlobalDropBoxId, Is.EqualTo(pack.drop.globalDropBoxID ?? []), $"{id} globalDropBoxID");
+                Assert.That(map.Drop.DropRank, Is.EqualTo(pack.drop.droprank), $"{id} droprank");
+                Assert.That(map.Property.UseTimeEvent, Is.EqualTo(pack.property.useTimeEvent), $"{id} useTimeEvent");
+                Assert.That(map.Property.Survival?.UserDrop, Is.EqualTo(MapMapper.HasSurvival(pack.survival) ? pack.survival.userDrop : null), $"{id} survival");
+            }
+            Assert.That(dropMaps, Is.GreaterThan(600), "maps with global drop boxes");
+        });
+    }
+
     // A client QueryIntAttribute / QueryFloatAttribute: the attribute's number, else the default.
     private static double ClientValue(XmlElement environment, string element, string attribute, double fallback) {
         string raw = Child(environment, element)?.GetAttribute(attribute) ?? "";
         return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : fallback;
     }
 
-    // enteranceBuffIDs with enteranceBuffLevels, paired in order (fielddata.cpp:712-713).
-    private static string ClientBuffs(XmlElement environment) {
+    // enteranceBuffIDs with enteranceBuffLevels, paired in order (fielddata.cpp:712-713), less the ids left out.
+    private static string ClientBuffs(XmlElement environment, int[] leftOut) {
         XmlElement? property = Child(environment, "property");
         int[] ids = Numbers(property?.GetAttribute("enteranceBuffIDs"));
         int[] levels = Numbers(property?.GetAttribute("enteranceBuffLevels"));
-        return string.Join(",", ids.Zip(levels, (id, level) => $"{id}:{level}"));
+        return string.Join(",", ids.Zip(levels, (id, level) => (id, level)).Where(buff => !leftOut.Contains(buff.id)).Select(buff => $"{buff.id}:{buff.level}"));
     }
 
     private static int[] Numbers(string? list) =>
