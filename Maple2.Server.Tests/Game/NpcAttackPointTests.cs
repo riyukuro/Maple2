@@ -346,6 +346,40 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(inRange ? Player.ObjectId : 0));
     }
 
+    // A target count can leave the battle target out of the actors the range search takes though the range holds it:
+    // with a count of 1, another player at 300 is taken first and the player at 700 is not. The record still names the
+    // battle target, as the range holds it (the area itself is tested, SkillUtils.HitShape).
+    [Test]
+    public void AHostileRecordNamesItsTargetWhenTheCountLeavesItOut() {
+        FieldPlayer nearer = AddPlayer(Player.ObjectId + 1, new Vector3(0, 300, 0));
+        Paths(Path(2000, 1400) with { FireOffset = new Vector3(-100, 240, 300) });
+        Player.Position = new Vector3(0, 700, 0);
+        SkillRecord cast = Cast(Attack(targetCount: 1, distance: 1400) with { MagicPathId = PathId, Arrow = Fireball });
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        Assert.That(cast.Targets.Keys, Is.EqualTo(new[] { nearer.ObjectId }), "the count takes the nearer player only");
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(Player.ObjectId));
+    }
+
+    // Another player in the mob's field at a position, set up as the test player is.
+    private FieldPlayer AddPlayer(int objectId, Vector3 position) {
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        FieldPlayer player = other.Session.Player;
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(player, objectId);
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(player, Field);
+        typeof(Actor<Player>).GetField("DamageDealers", Any)!.SetValue(player, new ConcurrentDictionary<int, DamageRecordTarget>());
+        typeof(FieldPlayer).GetField("healthSync", Any)!.SetValue(player, new HealthSyncClock());
+        typeof(FieldPlayer).GetField("regenClock", Any)!.SetValue(player, new RegenClock());
+        other.Session.Field = Field;
+        player.Position = position;
+        Field.Players[objectId] = player;
+        return player;
+    }
+
     // A straight flying path with the wave's box is swept (NpcProjectileRules.Swept): the attack range at the npc
     // takes no hit, and the shot hits the player it passes, 1,000 ahead and past the range of 300, once.
     [Test]
