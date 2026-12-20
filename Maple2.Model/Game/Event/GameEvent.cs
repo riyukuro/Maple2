@@ -89,13 +89,13 @@ public class GameEvent : IByteSerializable {
                 break;
             case TrafficOptimizer trafficOptimizer:
                 writer.WriteInt(Id);
-                writer.WriteInt(trafficOptimizer.GuideObjectSyncInterval);
-                writer.WriteInt(trafficOptimizer.RideSyncInterval);
-                writer.WriteInt(100);
-                writer.WriteInt();
-                writer.WriteInt(trafficOptimizer.LinearMovementInterval);
-                writer.WriteInt(trafficOptimizer.UserSyncInterval);
-                writer.WriteInt(100);
+                writer.WriteInt(trafficOptimizer.GuideObjectSyncInterval); // guide objects
+                writer.WriteInt(trafficOptimizer.RideSyncInterval); // mount standing
+                writer.WriteInt(100); // mount moving
+                writer.WriteInt(); // map type part, limited map types
+                writer.WriteInt(trafficOptimizer.LinearMovementInterval); // map type part, other map types
+                writer.WriteInt(trafficOptimizer.UserSyncInterval); // player standing
+                writer.WriteInt(100); // player moving
                 break;
             case BlueMarble blueMarble:
                 writer.WriteInt(Id);

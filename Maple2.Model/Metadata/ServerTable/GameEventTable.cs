@@ -45,11 +45,19 @@ public record StringBoardLink(
 public record MeretMarketNotice(
     string Text) : GameEventData;
 
+// The record limits (ms) the client reads from the event (GameEventTrafficOptimizerCli): RideSyncInterval is the
+// mount's while it stands, UserSyncInterval the player's own while it stands, LinearMovementInterval the part of the
+// map's type for the map types other than the limited ones, GuideObjectSyncInterval the guide objects'.
 public record TrafficOptimizer(
     int RideSyncInterval,
     int UserSyncInterval,
     int LinearMovementInterval,
-    int GuideObjectSyncInterval) : GameEventData;
+    int GuideObjectSyncInterval) : GameEventData {
+    // The values every KMS2 and GMS2 TrafficOptimizer event carries: guide 300, mount 300 standing and 100 moving,
+    // map type part 0 for both kinds of map, player 300 standing and 100 moving.
+    public static readonly TrafficOptimizer Retail = new(RideSyncInterval: 300, UserSyncInterval: 300,
+        LinearMovementInterval: 0, GuideObjectSyncInterval: 300);
+}
 
 public record LobbyMap(
     int MapId) : GameEventData;

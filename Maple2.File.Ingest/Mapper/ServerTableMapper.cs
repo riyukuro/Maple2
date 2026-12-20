@@ -1831,12 +1831,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                 return new StringBoardLink(
                     Link: value1);
             case GameEventType.TrafficOptimizer:
-                // values are hardcoded seeing as these are not shown in the table.
-                return new TrafficOptimizer(
-                    RideSyncInterval: 100,
-                    UserSyncInterval: 100,
-                    LinearMovementInterval: 100,
-                    GuideObjectSyncInterval: 100);
+                // the table holds no values: the retail server's are used
+                return TrafficOptimizer.Retail;
             case GameEventType.LobbyMap:
                 return new LobbyMap(
                     MapId: int.TryParse(value1, out int lobbyMapId) ? lobbyMapId : 0);
