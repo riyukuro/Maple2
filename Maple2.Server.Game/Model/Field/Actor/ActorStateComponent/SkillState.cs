@@ -259,7 +259,7 @@ public class SkillState {
             Vector3 travel = next - from;
             Vector3 facing = travel.LengthSquared() > 1e-6f ? Vector3.Normalize(travel) : forward;
             List<IActor> found = field.GetStepTargets(actor, NpcProjectileRules.QueryBox(box), attack.Range,
-                target => !excluded.Contains(target.ObjectId) && box.Intersects(SkillUtils.HitShape(target)),
+                target => !excluded.Contains(target.ObjectId) && NpcProjectileRules.StepTouches(box, target),
                 NpcProjectileRules.StepSort(attack, from, facing));
             foreach (IActor target in found) {
                 hitActors[target.ObjectId] = target;

@@ -30,6 +30,10 @@ public record RideMetadataSpeed(
 // physic where the row leaves an attribute or the element out). While a player rides, its hit box is the ride's
 // (PCBase::vfunc_26, pcbase.cpp:969-974), set from this box (Ridee::vfunc_10, ridee.cpp:454-458). A ride without
 // one (built by hand) leaves the rider the PC box.
-public record RideMetadataCollision(float Width, float Height, float Depth, bool Physic) {
+// Scale is the ride's <basic scale> (1 where the row leaves it out, ridingtable.cpp:248, :351). The ride takes it as
+// its scale (Ridee init SetScaleAC, ridee.cpp:434; GameObject::vfunc_9 SetScale, gameobject.cpp:240), and the box is
+// posed at it (GameObject::vfunc_50 passes GetScale(), gameobject.cpp:1031-1039, and CBoxCollision::vfunc_3 scales the
+// bounds and the centre), so the box the client tests is the size here times Scale.
+public record RideMetadataCollision(float Width, float Height, float Depth, bool Physic, float Scale = 1f) {
     public static readonly RideMetadataCollision Default = new(100f, 100f, 100f, false);
 }

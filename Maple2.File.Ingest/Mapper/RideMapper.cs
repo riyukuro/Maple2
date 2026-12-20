@@ -13,10 +13,12 @@ namespace Maple2.File.Ingest.Mapper;
 // the pack's rides as they are.
 public class RideMapper : TypeMapper<RideMetadata> {
     private readonly RidingParser parser;
+    private readonly M2dReader xmlReader;
     private readonly M2dReader? playedReader;
 
     public RideMapper(M2dReader xmlReader, M2dReader? playedReader = null) {
         parser = new RidingParser(xmlReader);
+        this.xmlReader = xmlReader;
         this.playedReader = playedReader;
     }
 
@@ -36,7 +38,7 @@ public class RideMapper : TypeMapper<RideMetadata> {
             Console.WriteLine($"rides: {counts.Rides} both have take the played client's fields; changed: model {counts.Model}, type {counts.Type}, "
                 + $"skill set {counts.SkillSetId}, summon time {counts.SummonTime}, dash stamina {counts.RunXStamina}, swim {counts.EnableSwim}, "
                 + $"fall damage down {counts.FallDamageDown}, passengers {counts.Passengers}, pick up {counts.DisablePickUp}, speeds {counts.Speed}, "
-                + $"stats {counts.Stats}, collision {counts.Collision}");
+                + $"stats {counts.Stats}, collision {counts.Collision}, scale {counts.Scale}");
             Console.WriteLine($"rides: {playedOnly} only in the played client's riding data, read from it; {packOnly} only in the pack, kept from it"
                 + (packOnly > 0 ? ": " + string.Join(", ", packIds.Where(id => !played.ContainsKey(id)).Order().Take(10)) : ""));
         }
@@ -49,6 +51,7 @@ public class RideMapper : TypeMapper<RideMetadata> {
             passengers[id] = data.Count;
         }
 
+        Dictionary<int, float> scales = PlayedRides.Scales(xmlReader);
         foreach ((int id, Riding data) in parser.Parse()) {
             packIds.Add(id);
             yield return new RideMetadata(
@@ -71,7 +74,9 @@ public class RideMapper : TypeMapper<RideMetadata> {
                 Stats: data.stat.ToDictionary(),
                 // Every pack row names width, height and depth (the parser cannot tell one left out from 0), and physic
                 // where it is true, so these are the values the client reads (RideeData::Collision, ridingtable.cpp:422-434).
-                Collision: new RideMetadataCollision(data.collision.width, data.collision.height, data.collision.depth, data.collision.physic)
+                // The scale is the row's <basic scale>, read from the file (the parser has no field for it).
+                Collision: new RideMetadataCollision(data.collision.width, data.collision.height, data.collision.depth, data.collision.physic,
+                    scales.GetValueOrDefault(id, 1f))
             );
         }
     }

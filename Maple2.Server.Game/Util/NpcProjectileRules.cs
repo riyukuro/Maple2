@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Model;
 using Maple2.Tools.Collision;
 using Maple2.Tools.Extensions;
 
@@ -176,22 +177,29 @@ public static class NpcProjectileRules {
     }
 
     // A player's hit box: the client's default PC box, 70 by 70 around the position and 150 high
-    // (PC::SetDefaultBoundingBox, size (70, 35, 150), offset (0, 35, 0)). It does not turn with the player here.
+    // (PC::SetDefaultBoundingBox, size (70, 35, 150), offset (0, 35, 0)).
     // While the player rides, its box is the ride's (PCBase::vfunc_26, pcbase.cpp:969-974), which Ridee::vfunc_10
     // (ridee.cpp:454-458) sets the same way from the ride's <collision>: size (width, depth / 2, height), offset
-    // (0, depth / 2, 0), so width by depth around the position and height high.
+    // (0, depth / 2, 0), so width by depth around the position and height high, times the ride's scale.
+    // The client poses the box at the object's position, rotation and scale (GameObject::vfunc_50,
+    // gameobject.cpp:1031-1039, CBoxCollision::vfunc_3): its width runs across the facing and its depth along it, so
+    // the box turns with yaw (the facing in degrees, the actor's Rotation.Z). vfunc_51's lift of the position
+    // (m_unk_108) is 0 for a ride and a PC, so the box stands on the position.
     public const float PlayerWidth = 70f;
     public const float PlayerHeight = 150f;
 
-    public static Prism PlayerBox(Vector3 position, RideMetadataCollision? ride = null) {
+    public static Prism PlayerBox(Vector3 position, float yaw, RideMetadataCollision? ride = null) {
         var center = new Vector2(position.X, position.Y);
         return ride == null
-            ? new Prism(new Rectangle(center, PlayerWidth, PlayerWidth, 0), position.Z, PlayerHeight)
-            : new Prism(new Rectangle(center, ride.Width, ride.Depth, 0), position.Z, ride.Height);
+            ? new Prism(new Rectangle(center, PlayerWidth, PlayerWidth, yaw), position.Z, PlayerHeight)
+            : new Prism(new Rectangle(center, ride.Width * ride.Scale, ride.Depth * ride.Scale, yaw), position.Z, ride.Height * ride.Scale);
     }
 
     // The height of a player's hit box (PlayerBox).
-    public static float PlayerBoxHeight(RideMetadataCollision? ride = null) => ride?.Height ?? PlayerHeight;
+    public static float PlayerBoxHeight(RideMetadataCollision? ride = null) => ride == null ? PlayerHeight : ride.Height * ride.Scale;
+
+    // Whether a shot's step box touches a target's hit box (SkillState's step targets).
+    public static bool StepTouches(Prism box, IActor target) => box.Intersects(SkillUtils.HitShape(target));
 
     // The box widened so a pool query against the server's shapes (a player's is 100 high) finds every actor whose
     // hit box the box can touch. The pool is filtered by each actor's hit box (SkillUtils.Filter, HitShape), the

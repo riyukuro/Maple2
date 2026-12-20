@@ -54,8 +54,9 @@ public class PlayedRidesTests {
             Assert.That(metadata.Basic.DisablePickUp, Is.False);
             Assert.That(metadata.Basic.Passengers, Is.EqualTo(0));
             Assert.That(metadata.Stats, Is.Empty);
-            // RideeData::Collision::Collision: 100 by 100 by 100, no physic.
+            // RideeData::Collision::Collision: 100 by 100 by 100, no physic; RideeData::Basic scale 1.
             Assert.That(metadata.Collision, Is.EqualTo(new RideMetadataCollision(100f, 100f, 100f, false)));
+            Assert.That(metadata.Collision!.Scale, Is.EqualTo(1f));
             Assert.That(ride.Nif, Is.Empty);
         });
     }
@@ -66,7 +67,7 @@ public class PlayedRidesTests {
             <riding>
               <basic id="99910051" type="battle" nif="ride_nif" kfm="99910051_R_Golem" skillSetID="99910050" rideSummonCastTime="0.08"
                      walkSpeed="2" runSpeed="5.25" runXSpeed="7" swimSpeed="1.5" enableSwim="1" runXConsumeEp="15"
-                     fallDamageDown="30" disablePickUp="1" />
+                     fallDamageDown="30" disablePickUp="1" scale="2.3" />
               <collision width="160" height="350" physic="1" />
               <stat hp="5000" pap="120" />
               <passengers>
@@ -95,7 +96,8 @@ public class PlayedRidesTests {
                 [BasicAttribute.PhysicalAtk] = 120,
             }));
             // Each box attribute the row leaves out is 100 (depth here).
-            Assert.That(metadata.Collision, Is.EqualTo(new RideMetadataCollision(160f, 350f, 100f, true)));
+            // The box is posed at the ride's <basic scale>.
+            Assert.That(metadata.Collision, Is.EqualTo(new RideMetadataCollision(160f, 350f, 100f, true, 2.3f)));
         });
     }
 
@@ -149,13 +151,15 @@ public class PlayedRidesTests {
             <riding><basic kfm="k" walkSpeed="1" /><passengers /></riding>
             """).Metadata;
         PlayedRides.Ride played = Read("""
-            <riding><basic kfm="k" runSpeed="5" /><stat hp="10" /><passengers><passenger passengerid="0" /></passengers></riding>
+            <riding><basic kfm="k" runSpeed="5" scale="1.5" /><stat hp="10" /><passengers><passenger passengerid="0" /></passengers></riding>
             """);
         var counts = new PlayedRides.Counts();
         RideMetadata merged = PlayedRides.Merge(pack, played, counts);
         Assert.Multiple(() => {
             Assert.That(merged, Is.SameAs(played.Metadata));
+            // The box's size is the same; only its scale changed.
             Assert.That(counts.Collision, Is.EqualTo(0));
+            Assert.That(counts.Scale, Is.EqualTo(1));
             Assert.That(counts.Passengers, Is.EqualTo(1));
             Assert.That(counts.Speed, Is.EqualTo(1));
             Assert.That(counts.Stats, Is.EqualTo(1));

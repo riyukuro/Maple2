@@ -54,6 +54,7 @@ public static class PlayedRides {
         public int Speed;
         public int Stats;
         public int Collision;
+        public int Scale;
     }
 
     // A played ride and its nif (:350), the prop model a hide-and-seek object ride turns its rider into
@@ -121,7 +122,8 @@ public static class PlayedRides {
         float Box(string name) => float.TryParse(box?.GetAttribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 100f;
         bool physic = box?.GetAttribute("physic") is { Length: > 0 } physicText
             && (bool.TryParse(physicText, out bool flag) ? flag : int.TryParse(physicText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number != 0);
-        var collision = new RideMetadataCollision(Width: Box("width"), Height: Box("height"), Depth: Box("depth"), Physic: physic);
+        var collision = new RideMetadataCollision(Width: Box("width"), Height: Box("height"), Depth: Box("depth"), Physic: physic,
+            Scale: Scale(riding));
 
         IReadOnlyDictionary<BasicAttribute, long> stats = new Dictionary<BasicAttribute, long>();
         if (riding.SelectSingleNode("stat") is XmlElement stat) {
@@ -166,8 +168,33 @@ public static class PlayedRides {
         if (pack.Basic.DisablePickUp != ride.Basic.DisablePickUp) counts.DisablePickUp++;
         if (pack.Speed != ride.Speed) counts.Speed++;
         if (!SameStats(pack.Stats, ride.Stats)) counts.Stats++;
-        if (pack.Collision != ride.Collision) counts.Collision++;
+        if (pack.Collision is { } packBox && ride.Collision is { } box ? packBox with { Scale = 1f } != box with { Scale = 1f }
+                : pack.Collision != ride.Collision) counts.Collision++;
+        if ((pack.Collision?.Scale ?? 1f) != (ride.Collision?.Scale ?? 1f)) counts.Scale++;
         return ride;
+    }
+
+    // A <riding> row's <basic scale>, 1 where the row leaves it out (ridingtable.cpp:248, :351).
+    public static float Scale(XmlElement riding) =>
+        float.TryParse((riding.SelectSingleNode("basic") as XmlElement)?.GetAttribute("scale"), NumberStyles.Float, CultureInfo.InvariantCulture,
+            out float scale) ? scale : 1f;
+
+    // Each ride's <basic scale> of a pack's riding/<id>.xml by id, from its last available row (the last row when none
+    // is). The pack's parser does not read the attribute; every row of a ride names the same scale.
+    public static Dictionary<int, float> Scales(M2dReader reader) {
+        var result = new Dictionary<int, float>();
+        foreach (PackFileEntry file in reader.Files) {
+            Match match = RideFile.Match(file.Name);
+            if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id)) {
+                continue;
+            }
+            XmlDocument document = reader.GetXmlDocument(file);
+            XmlElement? row = Last(document) ?? document.SelectNodes("ms2/riding")!.OfType<XmlElement>().LastOrDefault();
+            if (row != null) {
+                result[id] = Scale(row);
+            }
+        }
+        return result;
     }
 
     public static bool SameStats(IReadOnlyDictionary<BasicAttribute, long> a, IReadOnlyDictionary<BasicAttribute, long> b) =>

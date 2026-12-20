@@ -97,7 +97,7 @@ public class NpcProjectileRulesTests {
         SkillMetadataArrow arrow = Wave() with { CollisionAdd = new Vector3(0, -25, 20) };
         Prism box = NpcProjectileRules.SweepBox(new Vector3(0, 0, 130), new Vector3(0, 50, 130), Vector3.UnitY, arrow);
         Assert.That(box.Intersects(Player(0, 40)), Is.False);
-        Assert.That(box.Intersects(NpcProjectileRules.PlayerBox(new Vector3(0, 40, 0))), Is.True);
+        Assert.That(box.Intersects(NpcProjectileRules.PlayerBox(new Vector3(0, 40, 0), 0)), Is.True);
         // The query box finds the player's server shape for every box that can touch its hit box.
         Assert.That(NpcProjectileRules.QueryBox(box).Intersects(Player(0, 40)), Is.True);
     }

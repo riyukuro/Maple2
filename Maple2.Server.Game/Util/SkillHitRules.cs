@@ -4,6 +4,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Game.Model;
 using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
 
@@ -265,6 +266,10 @@ public static class SkillHitRules {
         }
         return d > 180 ? 360 - d : d;
     }
+
+    // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
+    // hit outside it is refused as Outside.
+    public static bool Reaches(Prism area, IActor actor) => area.Intersects(SkillUtils.HitShape(actor));
 
     // A region's area as the client searches it (FUN_141464d00): the attack's range at the owner's position, turned
     // to its facing, grown by TargetMargin on every side. reach: the cast's key move reach (SkillUtils.KeyMoveReach),

@@ -94,8 +94,14 @@ public static class SkillUtils {
     // edge of the trap's cube (GitHub issue #160).
     // A riding player's box is the ride's (NpcProjectileRules.PlayerBox). Every hit test of a player goes through
     // here: attack areas (Filter, SkillHandler), npc areas and npc shots.
-    public static IPrism HitShape(IActor entity) =>
-        entity is FieldPlayer player ? NpcProjectileRules.PlayerBox(player.Position, RideBox(player)) : entity.Shape;
+    public static IPrism HitShape(IActor entity) {
+        if (entity is not FieldPlayer player) {
+            return entity.Shape;
+        }
+        RideMetadataCollision? box = RideBox(player);
+        FieldPlayer holder = box == null ? player : RideHolder(player);
+        return NpcProjectileRules.PlayerBox(holder.Position, holder.Rotation.Z, box);
+    }
 
     // The height of an actor's hit box (HitShape); a shot aims at its middle.
     public static float HitHeight(IActor entity) =>
@@ -104,6 +110,15 @@ public static class SkillUtils {
     // The box of the ride a player is on, a passenger's the owner's ride (the client's GetRidee); null when it rides
     // none. Field reads only, so a hit test allocates nothing for it.
     public static RideMetadataCollision? RideBox(FieldPlayer player) => player.Session.Ride?.Ride?.Metadata.Collision;
+
+    // The player where the ride a player is on stands: the ride is posed at its owner, so a passenger's box is the
+    // owner's ride where the owner is, turned as the owner faces (the client poses the ridee's box at the ridee,
+    // GameObject::vfunc_50). The player itself when it owns the ride or the owner is not on its field.
+    public static FieldPlayer RideHolder(FieldPlayer player) {
+        Ride? ride = player.Session.Ride?.Ride;
+        return ride != null && ride.OwnerId != player.ObjectId && player.Session.Field?.TryGetPlayer(ride.OwnerId, out FieldPlayer? owner) == true
+            ? owner : player;
+    }
 
     public static IEnumerable<T> Filter<T>(this Prism prism, IEnumerable<T> entities, int limit = 10) where T : IActor {
         HashSet<int> addedActorObjectIds = [];

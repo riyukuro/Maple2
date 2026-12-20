@@ -1552,6 +1552,9 @@ public partial class FieldManager {
         }
     }
 
+    // Whether a splash's areas touch the caster's own hit box (SkillUtils.HitShape: a rider's is the ride's box).
+    public static bool AreaHasCaster(Prism[] prisms, IActor caster) => prisms.Any(prism => prism.Intersects(SkillUtils.HitShape(caster)));
+
     public IEnumerable<IActor> GetTargets(IActor caster, Prism[] prisms, SkillMetadataRange range, int targetCount, ICollection<IActor>? ignore = null, TargetSort? sort = null) {
         if (targetCount <= 0) {
             return [];
@@ -1561,7 +1564,7 @@ public partial class FieldManager {
         ICollection<IActor> poolIgnore = ignore != null ? [.. ignore, caster] : [caster];
 
         bool takesCaster = TakesCaster(caster, range) && (!ServerTableMetadata.FeatureTable.IsOn(SplashIncludeCasterFeature)
-            || prisms.Any(prism => prism.Intersects(SkillUtils.HitShape(caster))));
+            || AreaHasCaster(prisms, caster));
         switch (takesCaster ? range.IncludeCaster : IncludeCasterType.Exclude) {
             case IncludeCasterType.Priority: {
                     // Caster guaranteed as first target; pool fills remaining slots

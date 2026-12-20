@@ -103,7 +103,7 @@ public class PlayedRidesDataTests {
 
             var failures = new List<string>();
             var unread = new HashSet<string>();
-            int statValues = 0, widerThanPc = 0;
+            int statValues = 0, widerThanPc = 0, scaled = 0, notSquare = 0;
             foreach ((int id, XmlElement row) in rows.OrderBy(entry => entry.Key)) {
                 if (!rides.TryGetValue(id, out RideMetadata? ride)) {
                     failures.Add($"{id}: not ingested");
@@ -135,7 +135,11 @@ public class PlayedRidesDataTests {
                 var box = (XmlElement?) row.SelectSingleNode("collision");
                 float Box(string name) => box?.GetAttribute(name) is { Length: > 0 } text ? float.Parse(text, CultureInfo.InvariantCulture) : 100f;
                 string physicText = box?.GetAttribute("physic") ?? "";
-                var collision = new RideMetadataCollision(Box("width"), Box("height"), Box("depth"), physicText == "true" || physicText == "1");
+                // The box is posed at the ride's <basic scale>, 1 where the row leaves it out (ridingtable.cpp:248, :351).
+                float scale = F("scale", 1f);
+                if (scale != 1f) scaled++;
+                if (Box("width") != Box("depth")) notSquare++;
+                var collision = new RideMetadataCollision(Box("width"), Box("height"), Box("depth"), physicText == "true" || physicText == "1", scale);
                 if (collision.Width > NpcProjectileRules.PlayerWidth || collision.Depth > NpcProjectileRules.PlayerWidth) widerThanPc++;
 
                 void Check(string field, object expected, object actual) {
@@ -164,6 +168,19 @@ public class PlayedRidesDataTests {
                 if (!rides.TryGetValue(id, out RideMetadata? ride) || ride.Model != pack.Model || ride.Basic != pack.Basic || ride.Speed != pack.Speed
                         || ride.Collision != pack.Collision || !PlayedRides.SameStats(ride.Stats, pack.Stats)) {
                     failures.Add($"{id}: the pack's ride (the played client has none) is not kept as it is");
+                }
+            }
+            // The pack path reads each ride's <basic scale> from its file (the pack's parser has no field for it).
+            int packScaled = 0;
+            foreach (PackFileEntry file in xml.Files) {
+                Match match = fileName.Match(file.Name);
+                if (!match.Success || !packRides.TryGetValue(int.Parse(match.Groups[1].Value), out RideMetadata? pack)) continue;
+                float[] scales = xml.GetXmlDocument(file).SelectNodes("ms2/riding")!.OfType<XmlElement>()
+                    .Select(PlayedRides.Scale).Distinct().ToArray();
+                if (scales.Length != 1) continue;
+                if (scales[0] != 1f) packScaled++;
+                if (pack.Collision?.Scale != scales[0]) {
+                    failures.Add($"pack ride {pack.Id}: scale {pack.Collision?.Scale}, the file {scales[0]}");
                 }
             }
 
@@ -199,7 +216,9 @@ public class PlayedRidesDataTests {
             }
             TestContext.Out.WriteLine($"rides checked: {rows.Count} played, {packRides.Count} pack, {items.Results.Count(item => item.Property.Ride != 0)} items name a ride, "
                 + $"{objects} hide-and-seek object entries, {playedNifs} ride nifs from the played client, {statValues} stat values, "
-                + $"{widerThanPc} ride boxes wider than the PC box, stat names the client does not read: {string.Join(", ", unread.Order())}");
+                + $"{widerThanPc} ride boxes wider than the PC box, {notSquare} not square, {scaled} scaled rides ({packScaled} in the pack), stat names the client does not read: {string.Join(", ", unread.Order())}");
+            // A scaled, non-square played ride: 21000052 is 140 wide, 190 deep and 130 high, posed at scale 1.5.
+            Assert.That(rides.GetValueOrDefault(21000052)?.Collision, Is.EqualTo(new RideMetadataCollision(140f, 130f, 190f, false, 1.5f)), "21000052");
             Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(40)));
         } finally {
             FeatureLocaleFilter.Features = features;
