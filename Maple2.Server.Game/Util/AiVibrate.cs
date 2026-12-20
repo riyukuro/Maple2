@@ -18,6 +18,9 @@ namespace Maple2.Server.Game.Util;
 /// resetTimer of 1.2M ms or more is sent a second Vibrate, and the others are sent one again only after it
 /// (GMS2 brokenTick 500 and resetTimer 10500: 1221 sends again, the earliest at 10829 ms, 294 of them before
 /// 13500 ms, so the server has no 3000 ms floor).
+/// Hiding or showing an object ends its broken state: the client's HideVibrate (WorldService::FUN_141bc92e0,
+/// worldservice_1.cpp:5067-5078) restores the rest pose of the object's vibrator and replaces it with a held fall,
+/// and ShowVibrate (FUN_141bc9480, then FUN_1411cdd90) releases the hold, so the object drops onto its place standing.
 /// </summary>
 public class AiVibrate {
     private readonly Dictionary<string, int> groups = new();
@@ -55,18 +58,24 @@ public class AiVibrate {
         }
     }
 
-    /// <summary>Shows the group's hidden objects; returns the ones to send ShowVibrate for.</summary>
+    /// <summary>Shows the group's hidden objects, standing; returns the ones to send ShowVibrate for.</summary>
     public List<string> Show(int groupId) {
         List<string> ids = groups.Where(entry => entry.Value == groupId && !shown.Contains(entry.Key))
             .Select(entry => entry.Key).ToList();
         shown.UnionWith(ids);
+        foreach (string id in ids) {
+            brokenUntil.Remove(id);
+        }
         return ids;
     }
 
-    /// <summary>Hides every shown object; returns the ones to send HideVibrate for.</summary>
+    /// <summary>Hides every shown object, no longer broken; returns the ones to send HideVibrate for.</summary>
     public List<string> HideAll() {
         List<string> ids = shown.ToList();
         shown.Clear();
+        foreach (string id in ids) {
+            brokenUntil.Remove(id);
+        }
         return ids;
     }
 }

@@ -79,6 +79,44 @@ public class AiVibrateTests {
         Assert.That(vibrate.IsBroken("pillar", 1000), Is.False);
     }
 
+    private static FieldVibrateEntity Breakable(FieldVibrateEntity rock) =>
+        rock with { BreakDefense = 80, BreakTick = 6000, ResetTimer = 4000 };
+
+    // Hiding an object ends its broken state, as the client's HideVibrate restores its rest pose and holds it: once
+    // shown again it stands and takes a Vibrate at once. An object that was not shown (no group, or still hidden) is
+    // not hidden again and stays broken.
+    [Test]
+    public void HideAllEndsTheBrokenStateOfTheShownOnes() {
+        AiVibrate vibrate = Field();
+        vibrate.Show(1);
+        vibrate.Hit(Breakable(Rock("a1", 1)), 95, 1000);
+        vibrate.Hit(Breakable(Rock("plain", 0)), 95, 1000);
+        vibrate.Hit(Breakable(Rock("b1", 2)), 95, 1000);
+        Assert.That(vibrate.IsBroken("a1", 1000), Is.True);
+        vibrate.HideAll();
+        Assert.Multiple(() => {
+            Assert.That(vibrate.IsBroken("a1", 1000), Is.False, "hidden");
+            Assert.That(vibrate.IsBroken("plain", 1000), Is.True, "no group");
+            Assert.That(vibrate.IsBroken("b1", 1000), Is.True, "still hidden");
+        });
+        vibrate.Show(1);
+        Assert.That(vibrate.IsBroken("a1", 1000), Is.False, "shown again");
+    }
+
+    // Showing an object ends its broken state, as the client's ShowVibrate drops it onto its place standing; the
+    // objects of other groups keep theirs.
+    [Test]
+    public void ShowEndsTheBrokenStateOfTheGroup() {
+        AiVibrate vibrate = Field();
+        vibrate.Hit(Breakable(Rock("a1", 1)), 95, 1000);
+        vibrate.Hit(Breakable(Rock("b1", 2)), 95, 1000);
+        vibrate.Show(1);
+        Assert.Multiple(() => {
+            Assert.That(vibrate.IsBroken("a1", 1000), Is.False, "shown");
+            Assert.That(vibrate.IsBroken("b1", 1000), Is.True, "another group");
+        });
+    }
+
     // The map data keeps the hideGroupId after the break fields.
     [Test]
     public void MapDataKeepsTheGroup() {
