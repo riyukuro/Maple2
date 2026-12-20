@@ -402,9 +402,10 @@ public class ItemValuesDatabaseTests {
     }
 
     // The glamour forge counts the played client's extraction table gives items that had none: the copies holding 0
-    // (item rows, and shop copies whose Item JSON has no GlamorForges member or 0) take the new count, logged per item
-    // id in the dry run; copies holding more, of an item whose count went or stayed, are left. The write's log puts
-    // both tables back byte for byte, and a copy extracted from after the write is not put back.
+    // take the new count (item rows wherever they are kept: the bag, worn, the account's storage, a mail; and personal
+    // shop copies whose Item JSON has no GlamorForges member or 0), logged per item id in the dry run. A copy holding
+    // more, and the copies of an item whose count went or stayed, are left. A second plan finds nothing; the write's
+    // log puts both tables back byte for byte, and a copy changed after the write is not put back.
     [Test]
     public void GlamorForges_PlanWriteRestore() {
         string? server = Environment.GetEnvironmentVariable("MS2_TEST_ITEM_VALUES_DB");
@@ -445,10 +446,14 @@ public class ItemValuesDatabaseTests {
                 context.Add(model);
                 context.SaveChanges();
                 long owner = model.Id;
-                Item Copy(int id, short glamorForges) => new Item(old[id], 1, 1) { GlamorForges = glamorForges };
-                void Add(string name, Item item) {
+                Maple2.Database.Model.Mail mail = new Mail { ReceiverId = owner, Title = "glamor" }!;
+                context.Add(mail);
+                context.SaveChanges();
+                Item Copy(int id, short glamorForges, ItemGroup group = ItemGroup.Default) =>
+                    new Item(old[id], 1, 1) { GlamorForges = glamorForges, Group = group };
+                void Add(string name, Item item, long? itemOwner = null) {
                     Maple2.Database.Model.Item row = item!;
-                    row.OwnerId = owner;
+                    row.OwnerId = itemOwner ?? owner;
                     context.Add(row);
                     context.SaveChanges();
                     uids[name] = row.Id;
@@ -464,6 +469,10 @@ public class ItemValuesDatabaseTests {
                 Add("gained-holding-2", Copy(gained, 2));
                 Add("lost", Copy(lost, 1));
                 Add("kept-used", Copy(kept, 0));
+                // The other places an item row is kept: worn (the character's gear), the account's storage and a mail.
+                Add("worn", Copy(gained, 0, ItemGroup.Gear));
+                Add("storage", Copy(gained, 0), account.Id);
+                Add("mail", Copy(gained, 0), mail.Id);
                 Shop(1, Copy(gained, 0));
                 Shop(2, Copy(gained, 0));
                 Shop(3, Copy(gained, 3));
@@ -484,7 +493,7 @@ public class ItemValuesDatabaseTests {
                                 + $" -> {line.GetProperty("newGlamorForges").GetInt32()}").Order().ToArray();
             string Counts() => Scalar("SELECT GROUP_CONCAT(GlamorForges ORDER BY Id) FROM item") + " / "
                                + Scalar($"SELECT GROUP_CONCAT(COALESCE(JSON_EXTRACT(Item, '$.GlamorForges'), '-') ORDER BY ShopItemId) FROM {ShopTable}");
-            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / -,0,3"));
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0,0,0,0 / -,0,3"));
             var before = Checksums(game);
 
             // Dry run: the gained item with its copies, nothing written.
@@ -492,25 +501,25 @@ public class ItemValuesDatabaseTests {
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, dryLog, false, false, output), Is.Zero, output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(before));
             List<JsonElement> dry = Lines(dryLog);
-            string[] changed = ["gained 0 -> 1", "gained-2 0 -> 1", "shop 1 - -> 1", "shop 2 0 -> 1"];
+            string[] changed = ["gained 0 -> 1", "gained-2 0 -> 1", "mail 0 -> 1", "shop 1 - -> 1", "shop 2 0 -> 1", "storage 0 -> 1", "worn 0 -> 1"];
             Assert.That(Glamor(dry), Is.EqualTo(changed));
             JsonElement id = dry.Single(line => Kind(line) == "glamor-id");
             Assert.That((id.GetProperty("itemId").GetInt32(), id.GetProperty("glamorForges").GetInt32(), id.GetProperty("newGlamorForges").GetInt32(),
-                id.GetProperty("copies").GetInt32(), id.GetProperty("shopCopies").GetInt32()), Is.EqualTo((gained, 0, 1, 4, 2)));
+                id.GetProperty("copies").GetInt32(), id.GetProperty("shopCopies").GetInt32()), Is.EqualTo((gained, 0, 1, 7, 2)));
             Assert.That(dry.First().GetProperty("glamorIds").GetInt32(), Is.EqualTo(1));
             JsonElement summary = dry.Single(line => Kind(line) == "summary");
             Assert.That((summary.GetProperty("changes").GetInt32(), summary.GetProperty("glamor").GetInt32(), summary.GetProperty("shopGlamor").GetInt32()),
-                Is.EqualTo((0, 4, 2)));
-            Assert.That(output.ToString(), Does.Contain($"item-values: glamour forges of {gained}: 0 -> 1, 4 copies (2 shop entries)"));
+                Is.EqualTo((0, 7, 2)));
+            Assert.That(output.ToString(), Does.Contain($"item-values: glamour forges of {gained}: 0 -> 1, 7 copies (2 shop entries)"));
 
-            // Write: the four copies, committed; a second plan finds none.
+            // Write: the seven copies, committed; a second plan finds none.
             string writeLog = Path.Combine(dir, "write.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, writeLog, false, true, output), Is.Zero, output.ToString());
             List<JsonElement> written = Lines(writeLog);
             Assert.That(Glamor(written), Is.EqualTo(changed));
             JsonElement result = written.Single(line => Kind(line) == "result");
-            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 4)));
-            Assert.That(Counts(), Is.EqualTo("1,1,2,1,0 / 1,1,3"));
+            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 7)));
+            Assert.That(Counts(), Is.EqualTo("1,1,2,1,0,1,1,1 / 1,1,3"));
             var after = Checksums(game);
             string againLog = Path.Combine(dir, "again.jsonl");
             Assert.That(ItemValuesCommand.Plan(data, game, snapshot, againLog, false, false, output), Is.Zero, output.ToString());
@@ -520,11 +529,11 @@ public class ItemValuesDatabaseTests {
             // removed again).
             var restoreDry = new StringWriter();
             Assert.That(ItemValuesCommand.Restore(game, writeLog, false, restoreDry), Is.Zero, restoreDry.ToString());
-            Assert.That(restoreDry.ToString(), Does.Contain("4 logged glamour forge counts (2 shop entries), 4 to restore, 0 changed since or gone"));
+            Assert.That(restoreDry.ToString(), Does.Contain("7 logged glamour forge counts (2 shop entries), 7 to restore, 0 changed since or gone"));
             Assert.That(Checksums(game), Is.EqualTo(after));
             Assert.That(ItemValuesCommand.Restore(game, writeLog, true, output), Is.Zero, output.ToString());
             Assert.That(Checksums(game), Is.EqualTo(before));
-            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / -,0,3"));
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0,0,0,0 / -,0,3"));
 
             // A copy extracted from after the write (1 -> 0) and a shop copy changed after it are not put back.
             string secondLog = Path.Combine(dir, "second.jsonl");
@@ -533,8 +542,8 @@ public class ItemValuesDatabaseTests {
             Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.GlamorForges', 0) WHERE ShopItemId = 1");
             var partial = new StringWriter();
             Assert.That(ItemValuesCommand.Restore(game, secondLog, true, partial), Is.Zero, partial.ToString());
-            Assert.That(partial.ToString(), Does.Contain("4 logged glamour forge counts (2 shop entries), 2 restored, 2 changed since or gone"));
-            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / 0,0,3"));
+            Assert.That(partial.ToString(), Does.Contain("7 logged glamour forge counts (2 shop entries), 5 restored, 2 changed since or gone"));
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0,0,0,0 / 0,0,3"));
             TestContext.Out.WriteLine(output.ToString());
         } finally {
             Directory.Delete(dir, true);
