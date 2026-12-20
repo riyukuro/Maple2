@@ -224,6 +224,9 @@ public static class TrophyPointsCommand {
         List<StoredTrophy> trophies = ReadTrophies(connection, transaction, write);
         Dictionary<long, StoredConfig> configs = ReadConfigs(connection, transaction, write, trophies.Select(trophy => trophy.OwnerId));
         Result plan = Build(trophies, configs, reachedBefore, ClaimGrades(metadata!));
+        // Each granted character's row version as the database holds it (locked with a write): restore compares it as
+        // stored, so neither side's time zone comes into it. The write leaves the character row alone.
+        Dictionary<long, string> saved = ReadCharacterSaves(connection, transaction, write, plan.Grants.Select(grant => grant.CharacterId));
         int stat = plan.Grants.Sum(grant => grant.Stat);
         int skill = plan.Grants.Sum(grant => grant.Skill);
 
@@ -241,8 +244,8 @@ public static class TrophyPointsCommand {
                         json.WriteNumber("reachedBefore", reachedBefore.Value);
                     }
                     json.WriteString("utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
-                    // The database's clock in this transaction (epoch seconds): restore leaves a character saved after
-                    // it, and takes a log with no result line when the done flag was set after it.
+                    // The database's clock in this transaction (epoch seconds): restore takes a log with no result
+                    // line when the done flag was set at or after it.
                     json.WriteNumber("writtenAt", writtenAt);
                 });
                 foreach (Grant grant in plan.Grants) {
@@ -257,6 +260,7 @@ public static class TrophyPointsCommand {
                         json.WriteString("skillPoint", grant.SkillPoint);
                         json.WriteString("newSkillPoint", grant.NewSkillPoint);
                         json.WriteString("lastModified", grant.LastModified);
+                        json.WriteString("characterSaved", saved.GetValueOrDefault(grant.CharacterId));
                     });
                 }
                 foreach (Left entry in plan.Left) {
@@ -338,24 +342,37 @@ public static class TrophyPointsCommand {
 
     // Puts back the point columns (and the row's LastModified) of every logged grant whose row still holds what the
     // write left and whose character was not saved since the write (character.LastModified, the row version the
-    // session save moves): a character that played may have spent the points (in StatAllocation or its skill tabs,
+    // session save moves, still the one the grant line logged; a grant line without it counts as saved): a character that played may have spent the points (in StatAllocation or its skill tabs,
     // which the point columns do not show), and taking them back would leave more spent than held (the server then
     // resets the whole stat allocation). Such a character, or a row changed since, is left and counted. The done flag
     // is removed only when every grant was put back: with one left, a new plan would give that character its points
     // twice. Only the log of a committed write is taken, and only on the game db it was written on (same name and
     // mysql server uuid); otherGameDb overrides that. A write log with no result line (the tool stopped between the
     // commit and that line) is taken when the done flag is in server-info, set at or after the log's writtenAt.
-    public static int Restore(string gameConnection, string log, bool write, TextWriter output, bool otherGameDb = false) {
+    // sessionZone: the session's time zone (an offset, "+00:00"); null takes this host's, as the game server's own
+    // connections do. Nothing the restore compares depends on it.
+    public static int Restore(string gameConnection, string log, bool write, TextWriter output, bool otherGameDb = false, string? sessionZone = null) {
         output.WriteLine($"trophy-points: game db {Describe(gameConnection)}");
-        var grants = new List<(long Character, string? StatPoints, string? SkillPoint, string NewStatPoints, string NewSkillPoint, string LastModified)>();
+        var grants = new List<(long Character, string? StatPoints, string? SkillPoint, string NewStatPoints, string NewSkillPoint, string LastModified,
+            string? CharacterSaved)>();
         string? mode = null;
         string? logGame = null;
         string? logServer = null;
         bool? committed = null;
         decimal? writtenAt = null;
+        int number = 0;
         foreach (string line in System.IO.File.ReadLines(log)) {
-            using JsonDocument document = JsonDocument.Parse(line);
-            JsonElement root = document.RootElement;
+            number++;
+            JsonDocument document;
+            try {
+                document = JsonDocument.Parse(line);
+            } catch (JsonException) {
+                // A line cut short (the tool stopped in the middle of an append) or not JSON: not this tool's log as written.
+                output.WriteLine($"trophy-points: {log}: truncated line {number}; nothing restored");
+                return 1;
+            }
+            using JsonDocument parsed = document;
+            JsonElement root = parsed.RootElement;
             switch (root.GetProperty("kind").GetString()) {
                 case "header":
                     mode = Text(root, "mode");
@@ -368,7 +385,7 @@ public static class TrophyPointsCommand {
                     break;
                 case "grant":
                     grants.Add((root.GetProperty("character").GetInt64(), Text(root, "statPoints"), Text(root, "skillPoint"),
-                        Text(root, "newStatPoints")!, Text(root, "newSkillPoint")!, Text(root, "lastModified")!));
+                        Text(root, "newStatPoints")!, Text(root, "newSkillPoint")!, Text(root, "lastModified")!, Text(root, "characterSaved")));
                     break;
             }
         }
@@ -378,7 +395,7 @@ public static class TrophyPointsCommand {
             return 1;
         }
 
-        using MySqlConnection connection = OpenGame(gameConnection);
+        using MySqlConnection connection = OpenGame(gameConnection, sessionZone);
         using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
         string server = ServerUuid(connection, transaction);
         if (logGame != Database(gameConnection) || logServer != server) {
@@ -401,8 +418,8 @@ public static class TrophyPointsCommand {
             output.WriteLine($"trophy-points: {log} has no result line; {DoneKey} was set after its write began, so the write committed");
         }
         int restored = 0, differ = 0, played = 0;
-        foreach ((long character, string? statPoints, string? skillPoint, string newStatPoints, string newSkillPoint, string lastModified) in grants) {
-            if (SavedSince(connection, transaction, write, character, writtenAt.Value)) {
+        foreach ((long character, string? statPoints, string? skillPoint, string newStatPoints, string newSkillPoint, string lastModified, string? characterSaved) in grants) {
+            if (SavedSince(connection, transaction, write, character, characterSaved)) {
                 played++;
                 continue;
             }
@@ -487,14 +504,14 @@ public static class TrophyPointsCommand {
         return value is null or DBNull ? null : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
     }
 
-    // The game db in the game server's session zone (LocalTimeZoneInterceptor: its UTC offset now), so a time the
-    // database fills here (the config row's ON UPDATE) and a character's LastModified the server's saves filled are
-    // read and written in the same zone.
-    private static MySqlConnection OpenGame(string gameConnection) {
+    // The game db in the game server's session zone (LocalTimeZoneInterceptor: its UTC offset now), so the config row's
+    // LastModified the write moves (ON UPDATE CURRENT_TIMESTAMP) is in the zone the server's own writes use.
+    private static MySqlConnection OpenGame(string gameConnection, string? sessionZone = null) {
         var connection = new MySqlConnection(gameConnection);
         connection.Open();
         using MySqlCommand zone = connection.CreateCommand();
-        zone.CommandText = $"SET time_zone = '{LocalTimeZoneInterceptor.Offset(DateTime.UtcNow)}'";
+        zone.CommandText = "SET time_zone = @zone";
+        zone.Parameters.AddWithValue("@zone", sessionZone ?? LocalTimeZoneInterceptor.Offset(DateTime.UtcNow));
         zone.ExecuteNonQuery();
         return connection;
     }
@@ -508,16 +525,41 @@ public static class TrophyPointsCommand {
     }
 
     // Whether the character's row was saved after the write; locked with the write. Its LastModified is a datetime(6)
-    // the database sets on every save (ON UPDATE CURRENT_TIMESTAMP(6)) in the game server's session zone, the one
-    // OpenGame sets, so UNIX_TIMESTAMP reads it as the instant it was.
-    private static bool SavedSince(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate, long character, decimal writtenAt) {
+    // the database sets on every save (ON UPDATE CURRENT_TIMESTAMP(6)); the write logged it as stored, and any other
+    // value now is a save since. Compared as stored, so no session zone (the server's or this tool's, or a DST change
+    // between) reads into it. A grant line without it (none logged) counts as saved. A gone character is not saved
+    // since: its config row no longer matches either, and it is counted as gone.
+    private static bool SavedSince(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate, long character, string? logged) {
+        if (logged == null) {
+            return true;
+        }
         using MySqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT UNIX_TIMESTAMP(`LastModified`) > @writtenAt FROM `character` WHERE `Id` = @character" + (forUpdate ? " FOR UPDATE" : "");
+        command.CommandText = "SELECT NOT (`LastModified` <=> CAST(@logged AS DATETIME(6))) FROM `character` WHERE `Id` = @character" + (forUpdate ? " FOR UPDATE" : "");
         command.Parameters.AddWithValue("@character", character);
-        command.Parameters.AddWithValue("@writtenAt", writtenAt);
+        command.Parameters.AddWithValue("@logged", logged);
         object? value = command.ExecuteScalar();
         return value is not (null or DBNull) && Convert.ToInt64(value, CultureInfo.InvariantCulture) == 1;
+    }
+
+    // The characters' LastModified as stored (a datetime(6), written out with every digit).
+    private static Dictionary<long, string> ReadCharacterSaves(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate, IEnumerable<long> characters) {
+        var saves = new Dictionary<long, string>();
+        foreach (long[] chunk in characters.Chunk(500)) {
+            using MySqlCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
+            string[] names = chunk.Select((_, i) => $"@c{i}").ToArray();
+            command.CommandText = "SELECT `Id`, DATE_FORMAT(`LastModified`, '%Y-%m-%d %H:%i:%s.%f') "
+                                  + $"FROM `character` WHERE `Id` IN ({string.Join(", ", names)})" + (forUpdate ? " FOR UPDATE" : "");
+            for (int i = 0; i < chunk.Length; i++) {
+                command.Parameters.AddWithValue(names[i], chunk[i]);
+            }
+            using MySqlDataReader reader = command.ExecuteReader();
+            while (reader.Read()) {
+                saves[reader.GetInt64(0)] = reader.GetString(1);
+            }
+        }
+        return saves;
     }
 
     private static List<StoredTrophy> ReadTrophies(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate) {
