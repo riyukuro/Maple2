@@ -224,38 +224,6 @@ public class PlayedClientItemsTests {
         });
     }
 
-    private static IndividualItemDropTable.Entry ClientRow(params int[] ids) =>
-        new(ItemIds: ids, SmartGender: false, SmartDropRate: 0, Rarity: null, EnchantLevel: 0, ReduceTradeCount: false,
-            ReduceRepackLimit: false, Bind: false, MinCount: 1, MaxCount: 1);
-
-    [Test]
-    public void ClientBoxes_DropUnknownRowsAndEmptiedGroupsAndBoxes() {
-        var known = new HashSet<int> { 10, 11 };
-        var boxes = new Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> {
-            [1] = new() {
-                [0] = [ClientRow(10), ClientRow(90)],
-                [1] = [ClientRow(91)],
-            },
-            [2] = new() {
-                [0] = [ClientRow(10, 92)],
-            },
-            [3] = new() {
-                [2] = [ClientRow(11, 10)],
-            },
-        };
-
-        Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> kept = PlayedClientItems.Keep(boxes, known, out PlayedClientItems.Count count, out int boxesDropped);
-
-        Assert.Multiple(() => {
-            Assert.That(kept.Keys.OrderBy(id => id), Is.EqualTo(new[] { 1, 3 }));
-            Assert.That(kept[1].Keys, Is.EqualTo(new byte[] { 0 }));
-            Assert.That(kept[1][0].Select(row => row.ItemIds[0]), Is.EqualTo(new[] { 10 }));
-            Assert.That(kept[3][2].Single().ItemIds, Is.EqualTo(new[] { 11, 10 }));
-            Assert.That(count, Is.EqualTo(new PlayedClientItems.Count(Dropped: 3, Kept: 2)));
-            Assert.That(boxesDropped, Is.EqualTo(1));
-        });
-    }
-
     // A shop row goes when its item or its payment item is unknown; payment item 0 names none.
     [Test]
     public void ShopItems_NeedTheItemAndThePaymentItem() {

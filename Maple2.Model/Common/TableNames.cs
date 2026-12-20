@@ -29,7 +29,6 @@ public static class TableNames {
     public const string MASTERYT_DIFFERENTIAL_FACTOR = "masterydifferentialfactor.xml";
     public const string GUILD = "guild*.xml";
     public const string VIP = "vip*.xml";
-    public const string INDIVIDUAL_ITEM_DROP = "individualitemdrop*.xml";
     public const string COLOR_PALETTE = "colorpalette.xml";
     public const string MERET_MARKET_CATEGORY = "meretmarketcategory.xml";
     public const string SHOP_BEAUTY_COUPON = "shop_beautycoupon.xml";

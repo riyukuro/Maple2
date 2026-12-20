@@ -234,32 +234,6 @@ public static class PlayedClientItems {
         return results;
     }
 
-    // The client's drop tables (Xml.m2d table/individualitemdrop*.xml and their region copies), the same way.
-    public static Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> Keep(
-            IReadOnlyDictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> boxes, IReadOnlySet<int> known, out Count count, out int boxesDropped) {
-        var results = new Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>>();
-        int dropped = 0, kept = 0;
-        boxesDropped = 0;
-        foreach ((int boxId, Dictionary<byte, IList<IndividualItemDropTable.Entry>> groups) in boxes) {
-            var keptGroups = new Dictionary<byte, IList<IndividualItemDropTable.Entry>>();
-            foreach ((byte groupId, IList<IndividualItemDropTable.Entry> rows) in groups) {
-                List<IndividualItemDropTable.Entry> keptRows = rows.Where(row => Known(row.ItemIds, known)).ToList();
-                dropped += rows.Count - keptRows.Count;
-                kept += keptRows.Count;
-                if (keptRows.Count > 0) {
-                    keptGroups.Add(groupId, keptRows);
-                }
-            }
-            if (keptGroups.Count > 0) {
-                results.Add(boxId, keptGroups);
-            } else {
-                boxesDropped++;
-            }
-        }
-        count = new Count(dropped, kept);
-        return results;
-    }
-
     // An NPC shop row (Server.m2d shop_game) is kept when its item and its payment item (paymentItemID, 0 = paid
     // otherwise) are known. The client reads each sold item of the shop list into a CItem
     // (CNpcShopProductCli::ReadPacket, client/ms2/npcshopproductbase.cpp:139) and goes on to CItem::ReadFromStream
