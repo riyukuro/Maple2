@@ -116,8 +116,10 @@ public static class ServerRegionTables {
         return text.ReadToEnd();
     }
 
+    private static int LineBreaks(string? text) => text == null ? 0 : text.Split("\\n").Length - 1;
+
     // The English rows must be the KMS set one to one: every id of the pack's file once, no other id, and the same
-    // level and answer on each. A pack whose set changed (a new or removed question, a changed answer or level) is
+    // level, answer, category and line breaks on each. A pack whose set changed (a new or removed question, a changed answer or level) is
     // refused rather than served with text that no longer fits it.
     public static void CheckOxQuizEnglish(IReadOnlyCollection<OxQuiz> kms, IReadOnlyCollection<OxQuiz> english) {
         var problems = new List<string>();
@@ -142,6 +144,14 @@ public static class ServerRegionTables {
             }
             if (en.answer != row.answer) {
                 problems.Add($"id {row.quizID} answers {en.answer} in English and {row.answer} in the KMS set");
+            }
+            if (en.categoryID != row.categoryID) {
+                problems.Add($"id {row.quizID} is category {en.categoryID} in English and {row.categoryID} in the KMS set");
+            }
+            // The client's quiz dialog turns a literal \n in the text into a line break, so the English text keeps the
+            // line breaks of the KMS text, count for count.
+            if (LineBreaks(en.quizStr) != LineBreaks(row.quizStr) || LineBreaks(en.answerStr) != LineBreaks(row.answerStr)) {
+                problems.Add($"id {row.quizID} has {LineBreaks(en.quizStr)} and {LineBreaks(en.answerStr)} line breaks (question, answer) in English and {LineBreaks(row.quizStr)} and {LineBreaks(row.answerStr)} in the KMS set");
             }
         }
         foreach (int id in byId.Keys.Where(id => !seen.Contains(id))) {

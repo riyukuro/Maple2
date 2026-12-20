@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Xml;
+using System.Xml.Linq;
 using System.Xml.Serialization;
 using M2dXmlGenerator;
 using Maple2.File.Ingest;
@@ -141,8 +142,8 @@ public class ServerRegionTablesTests {
         return root.OxQuiz;
     }
 
-    internal static string Row(int id, int level, int answer, string text = "q") =>
-        $"<OxQuiz quizID=\"{id}\" categoryID=\"1\" categoryStr=\"c\" quizStr=\"{text}\" level=\"{level}\" answer=\"{answer}\" answerStr=\"{(text.Length > 0 ? "a" : "")}\" />";
+    internal static string Row(int id, int level, int answer, string text = "q", int category = 1, string? answerText = null) =>
+        $"<OxQuiz quizID=\"{id}\" categoryID=\"{category}\" categoryStr=\"c\" quizStr=\"{text}\" level=\"{level}\" answer=\"{answer}\" answerStr=\"{answerText ?? (text.Length > 0 ? "a" : "")}\" />";
 
     // Hangul (jamo, compatibility jamo, syllables) or Han characters, by code point range.
     internal static bool HasKorean(string text) => text.Any(c => c is >= (char) 0x1100 and <= (char) 0x11ff or >= (char) 0x3130 and <= (char) 0x318f or >= (char) 0xac00 and <= (char) 0xd7af or >= (char) 0x4e00 and <= (char) 0x9fff);
@@ -162,6 +163,12 @@ public class ServerRegionTablesTests {
             Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1), Row(4, 1, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 4 is in the English rows"), "extra row");
             Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("appears twice"), "repeated row");
             Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 3, 0), Row(3, 5, 1, ""))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("no English text"), "empty text");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1), Row(2, 3, 0, category: 2), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 2 is category 2 in English and 1 in the KMS set"), "wrong category");
+            List<OxQuiz> broken = Set(Row(1, 1, 1, "one\\ntwo", answerText: "x\\ny"), Row(2, 3, 0), Row(3, 5, 1));
+            Assert.DoesNotThrow(() => ServerRegionTables.CheckOxQuizEnglish(broken, Set(Row(1, 1, 1, "un\\ndeux", answerText: "a\\nb"), Row(2, 3, 0), Row(3, 5, 1))), "the same line breaks");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(broken, Set(Row(1, 1, 1, "one two", answerText: "x\\ny"), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 1 has 0 and 1 line breaks"), "question line break lost");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(broken, Set(Row(1, 1, 1, "one\\ntwo", answerText: "x y"), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 1 has 1 and 0 line breaks"), "answer line break lost");
+            Assert.That(() => ServerRegionTables.CheckOxQuizEnglish(kms, Set(Row(1, 1, 1, "a\\nb"), Row(2, 3, 0), Row(3, 5, 1))), Throws.TypeOf<InvalidDataException>().With.Message.Contains("id 1 has 1 and 0 line breaks"), "line break added");
         });
     }
 
@@ -266,7 +273,8 @@ public class ServerRegionTablesDataTests {
             Assert.That(english.Select(r => r.quizID).Distinct().Count(), Is.EqualTo(english.Count));
             foreach (OxQuiz row in kms) {
                 OxQuiz en = english.Single(r => r.quizID == row.quizID);
-                Assert.That((en.level, en.answer), Is.EqualTo((row.level, row.answer)), $"id {row.quizID}");
+                Assert.That((en.level, en.answer, en.categoryID), Is.EqualTo((row.level, row.answer, row.categoryID)), $"id {row.quizID}");
+                Assert.That((LineBreaks(en.quizStr), LineBreaks(en.answerStr)), Is.EqualTo((LineBreaks(row.quizStr), LineBreaks(row.answerStr))), $"line breaks of id {row.quizID}");
             }
             Assert.That(table.Entries.Keys.Order(), Is.EqualTo(kms.Select(r => r.quizID).Order()));
             Assert.That(table.Entries.Values.Any(entry => ServerRegionTablesTests.HasKorean(entry.Question + entry.Answer + entry.Category)), Is.False, "Korean text in an English ingest");
@@ -274,12 +282,29 @@ public class ServerRegionTablesDataTests {
             Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms, english.Skip(1).ToList()));
             Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Flip(r) : r).ToList(), english));
             Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Relevel(r) : r).ToList(), english));
+            // and the category and the line breaks: the first KMS row with a line break loses it in English
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Recategory(r) : r).ToList(), english));
+            OxQuiz withBreak = kms.First(r => LineBreaks(r.quizStr) + LineBreaks(r.answerStr) > 0);
+            Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms, english.Select(r => r.quizID == withBreak.quizID ? Unbroken(r) : r).ToList()));
         });
     }
 
-    private static OxQuiz Flip(OxQuiz row) => ServerRegionTablesTests.Rows($"<ms2>{ServerRegionTablesTests.Row(row.quizID, row.level, row.answer ? 0 : 1)}</ms2>").Single();
+    private static int LineBreaks(string text) => text.Split("\\n").Length - 1;
 
-    private static OxQuiz Relevel(OxQuiz row) => ServerRegionTablesTests.Rows($"<ms2>{ServerRegionTablesTests.Row(row.quizID, row.level % 5 + 1, row.answer ? 1 : 0)}</ms2>").Single();
+    // A copy of a row with one field changed; every other field keeps its value, so a mutation trips only its own check.
+    private static OxQuiz With(OxQuiz row, int? level = null, bool? answer = null, int? category = null, string? quizStr = null, string? answerStr = null) =>
+        ServerRegionTablesTests.Rows("<ms2>" + new XElement("OxQuiz",
+            new XAttribute("quizID", row.quizID), new XAttribute("categoryID", category ?? row.categoryID), new XAttribute("categoryStr", row.categoryStr),
+            new XAttribute("quizStr", quizStr ?? row.quizStr), new XAttribute("level", level ?? row.level), new XAttribute("answer", (answer ?? row.answer) ? 1 : 0),
+            new XAttribute("answerStr", answerStr ?? row.answerStr)) + "</ms2>").Single();
+
+    private static OxQuiz Flip(OxQuiz row) => With(row, answer: !row.answer);
+
+    private static OxQuiz Relevel(OxQuiz row) => With(row, level: row.level % 5 + 1);
+
+    private static OxQuiz Recategory(OxQuiz row) => With(row, category: row.categoryID + 1);
+
+    private static OxQuiz Unbroken(OxQuiz row) => With(row, quizStr: row.quizStr.Replace("\\n", " "), answerStr: row.answerStr.Replace("\\n", " "));
 
     // MS2_DATA_FOLDER's packs with the ingest's filter (PlayedClientData without the played client: it is optional here).
     private sealed class RegionData : System.IDisposable {
