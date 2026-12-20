@@ -161,6 +161,31 @@ public static class NpcProjectileRules {
         return new Vector2(current.X - start.X, current.Y - start.Y).Length() >= path.Distance;
     }
 
+    // The control point of the client's curve from start to end (CMagic::FUN_14145d9d0, magicdata.cpp:712): start +
+    // dir·y·length + right·x + up·z for the control value between controlValue0 and controlValue1 (the client draws it
+    // between the two, seeded by the cast; their middle here, chosen here), dir the unit start-to-end and right and up
+    // the client's frame (FUN_1414614d0: right = -dir × z, up = right × -dir, so up is z for a level line). Null when
+    // the client flies straight: no side or up part (the client's curve flag), a catmullrom path (it bends through
+    // its own points) or no length.
+    public static Vector3? Curve(Vector3 start, Vector3 end, MagicPath path) {
+        Vector3 value = (path.ControlValue0 + path.ControlValue1) / 2;
+        Vector3 line = end - start;
+        float length = line.Length();
+        if (path.CatmullRom || value.X == 0 && value.Z == 0 || length < 1e-3f) {
+            return null;
+        }
+        Vector3 dir = line / length;
+        Vector3 right = MathF.Abs(dir.Z) > 1 - 1e-6f ? new Vector3(-MathF.Sign(dir.Z), 0, 0) : Vector3.Normalize(Vector3.Cross(-dir, Vector3.UnitZ));
+        Vector3 up = Vector3.Normalize(Vector3.Cross(right, -dir));
+        return start + dir * value.Y * length + right * value.X + up * value.Z;
+    }
+
+    // The quadratic Bezier the client flies a curve on (magicdata.cpp:1094).
+    public static Vector3 Bezier(Vector3 start, Vector3 control, Vector3 end, float t) {
+        float s = 1 - t;
+        return s * s * start + 2 * s * t * control + t * t * end;
+    }
+
     // The box the shot sweeps from one position to the next. A step that does not move faces the forward.
     public static Prism SweepBox(Vector3 from, Vector3 to, Vector3 forward, SkillMetadataArrow arrow) {
         var travel = new Vector2(to.X - from.X, to.Y - from.Y);
@@ -234,9 +259,13 @@ public static class NpcProjectileRules {
         private readonly MagicPath path;
         private readonly bool homes;
         private readonly long lifeMs;
+        private readonly Vector3? control;
+        private readonly float curveMs;
         private Vector3 goal;
 
-        // end: where a shot without a target flies; a homing shot flies to the point Next is given.
+        // end: where a shot without a target flies; a homing shot flies to the point Next is given. A curved path
+        // (Curve) flies its Bezier to the end in the time its line takes at its velocity, as the client's
+        // (FUN_14145d9d0 sets that total time); a homing one bends toward each new point.
         public Flight(Vector3 start, Vector3 end, MagicPath path, bool homes) {
             this.start = start;
             this.path = path;
@@ -244,6 +273,8 @@ public static class NpcProjectileRules {
             goal = end;
             Position = start;
             lifeMs = path.LifeTime > 0 ? (long) Math.Round(path.LifeTime * 1000) : long.MaxValue;
+            control = path.Velocity > 0 ? Curve(start, end, path) : null;
+            curveMs = control != null ? Vector3.Distance(start, end) / path.Velocity * 1000 : 0;
         }
 
         public Vector3 Position { get; private set; }
@@ -268,7 +299,9 @@ public static class NpcProjectileRules {
             }
 
             Vector3 from = Position;
-            (Vector3 next, bool arrived) = Move(from, goal, path.Velocity, (float) Step.TotalSeconds);
+            (Vector3 next, bool arrived) = control is Vector3 bend
+                ? ElapsedMs >= curveMs ? (goal, true) : (Bezier(start, bend, goal, ElapsedMs / curveMs), false)
+                : Move(from, goal, path.Velocity, (float) Step.TotalSeconds);
             if (homes && PastDistance(start, next, path)) {
                 arrived = true;
             }

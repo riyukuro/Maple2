@@ -1430,8 +1430,9 @@ public partial class FieldManager : IField {
     // rider of its ridee, magicdata.cpp:1592-1624), so an npc's are the server's to send: the official server sends
     // one packet per object the attack's box meets, at the caster's position, at the attack point (Pamokan's
     // 50100869 in Ignicore, 02000317). Whether the object breaks is the client's (its defence against the offence); a
-    // broken one is sent nothing until it stands again (TakesVibrate).
-    public void VibrateAttack(SkillRecord cast, in Maple2.Tools.Collision.Prism area) {
+    // broken one is sent nothing until it stands again (TakesVibrate). sent, when given, keeps the objects sent to, so
+    // the cast's flying shots (VibrateSweep) send them nothing more.
+    public void VibrateAttack(SkillRecord cast, in Maple2.Tools.Collision.Prism area, HashSet<int>? sent = null) {
         if (cast.Attack.Range.Type == SkillRegion.None || BreakingShapes(cast.Attack) is not { Length: > 0 } shapes) {
             return;
         }
@@ -1440,6 +1441,7 @@ public partial class FieldManager : IField {
         Vector3 position = cast.Caster.Position;
         for (int i = 0; i < shapes.Length; i++) {
             if (VibrateRules.Meets(shapes[i], bounded) && TakesVibrate(vibrates[i], cast.Attack.BrokenOffence)) {
+                sent?.Add(i);
                 Broadcast(VibratePacket.Attack(vibrates[i].Id.Id, cast, position));
             }
         }

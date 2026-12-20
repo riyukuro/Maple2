@@ -61,11 +61,16 @@ public class SkillState {
         // The attack's shots are swept when every path of it flies and sweeps (NpcProjectileRules.Swept).
         bool swept = flies && NpcProjectileRules.Swept(attack.Arrow, paths!);
         // The vibrate objects the area meets, whether or not it hit an actor (FieldManager.VibrateAttack); a swept
-        // shot's are those its box passes on its flight (Fire), not the area at the caster.
+        // shot's are those its box passes on its flight (Fire), not the area at the caster. A flying shot that is not
+        // swept keeps its hit at the caster, and its box also tags the objects it passes on its flight (FlyTags):
+        // the official server sends those from along the flight, a curved one's too (GMS2 50000222 over its arc).
+        // Each object is sent once a cast.
+        HashSet<int>? tagged = flies && !swept ? [] : null;
         if (!swept) {
-            actor.Field.VibrateAttack(cast, attackPrism);
+            actor.Field.VibrateAttack(cast, attackPrism, tagged);
         }
         var shots = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
+        var tagFlights = new List<(MagicPath Path, Vector3 Direction)>();
 
         // A Range or Chain arrow bounces on from every first hit (BounceChain, as the client builds it for its own
         // casts; an npc's the server builds). Each object's chain is built once per cast, so the chain a path's
@@ -123,6 +128,9 @@ public class SkillState {
                     // The shot flies in the direction this path's target packet sent.
                     if (swept) {
                         shots.Add((path, targetId != 0 ? pathTarget : null, cast.Direction));
+                    } else if (tagged != null && NpcSplashRules.Flies(path)) {
+                        // Without a target the shot flies where the caster faces.
+                        tagFlights.Add((path, cast.Direction.LengthSquared() > 1e-6f ? cast.Direction : actor.Transform.FrontAxis));
                     }
                 }
             }
@@ -146,6 +154,9 @@ public class SkillState {
 
         foreach ((MagicPath path, IActor? homing, Vector3 direction) in shots) {
             Fire(cast, path, homing, direction, chain);
+        }
+        foreach ((MagicPath path, Vector3 direction) in tagFlights) {
+            FlyTags(cast, path, direction, tagged!);
         }
 
         // A swept shot hits what it passes (Fire), not the attack range at the caster.
@@ -289,6 +300,30 @@ public class SkillState {
         }
 
         // The shot spawns at the delay and first moves one step later.
+        field.Scheduler.Schedule(Tick, NpcProjectileRules.Delay(path) + NpcProjectileRules.Step);
+    }
+
+    // The flight of a shot that is not swept (its hit stays at the caster): its arrow box sends Vibrate to the
+    // objects it passes, one step at a time as a swept shot's (Fire), along its curve when the path has one
+    // (NpcProjectileRules.Flight), and skips those the cast already sent (tagged).
+    private void FlyTags(SkillRecord cast, MagicPath path, Vector3 direction, HashSet<int> tagged) {
+        FieldManager field = actor.Field;
+        SkillMetadataArrow arrow = cast.Attack.Arrow;
+        Vector3 forward = NpcProjectileRules.Forward(direction, path);
+        Vector3 start = NpcProjectileRules.Start(actor.Position, forward, path);
+        var flight = new NpcProjectileRules.Flight(start, NpcProjectileRules.End(start, forward, path), path, false);
+
+        void Tick() {
+            if (flight.Next(null) is not { } step) {
+                return;
+            }
+            HashSet<int>? sent = tagged;
+            field.VibrateSweep(cast, NpcProjectileRules.SweepBox(step.From, step.To, forward, arrow), ref sent);
+            if (!flight.Ended) {
+                field.Scheduler.Schedule(Tick, NpcProjectileRules.Step);
+            }
+        }
+
         field.Scheduler.Schedule(Tick, NpcProjectileRules.Delay(path) + NpcProjectileRules.Step);
     }
 

@@ -225,6 +225,34 @@ public class NpcProjectileRulesTests {
         Assert.That(flight.ElapsedMs, Is.EqualTo(100));
     }
 
+    // A path with a control value flies the client's curve: the Bezier through start + 0.5 of the line + 100 up,
+    // over the time its line takes at its velocity (1000 at 2000 = 500 ms, five steps).
+    [Test]
+    public void ACurvedPathFliesItsBezierInTheTimeOfItsLine() {
+        var bend = new Vector3(0, 0.5f, 100);
+        var flight = new NpcProjectileRules.Flight(default, new Vector3(0, 1000, 0), Path(velocity: 2000, control0: bend) with { ControlValue1 = bend }, homes: false);
+        var first = flight.Next(null)!.Value;
+        Assert.That(first.To.Y, Is.EqualTo(200).Within(1e-2));
+        Assert.That(first.To.Z, Is.EqualTo(32).Within(1e-2));
+        flight.Next(null);
+        var middle = flight.Next(null)!.Value;
+        Assert.That(middle.To.Y, Is.EqualTo(600).Within(1e-2));
+        Assert.That(middle.To.Z, Is.EqualTo(48).Within(1e-2));
+        flight.Next(null);
+        var last = flight.Next(null)!.Value;
+        Assert.That(last.To, Is.EqualTo(new Vector3(0, 1000, 0)));
+        Assert.That(last.Arrived, Is.True);
+    }
+
+    // The client bends only for a side or up part (its curve flag); a control value along the line alone flies straight.
+    [Test]
+    public void AControlValueAlongTheLineAloneFliesStraight() {
+        Assert.That(NpcProjectileRules.Curve(default, new Vector3(0, 1000, 0), Path(control0: new Vector3(0, 0.5f, 0))), Is.Null);
+        Vector3? side = NpcProjectileRules.Curve(default, new Vector3(0, 1000, 0), Path(control0: new Vector3(100, 0, 0)));
+        // right = -dir x z: (-1, 0, 0) for a line along y.
+        Assert.That(side, Is.EqualTo(new Vector3(-50, 0, 0)));
+    }
+
     [Test]
     public void TheLifeTimeEndsTheFlightWithoutAHitTest() {
         var flight = new NpcProjectileRules.Flight(default, new Vector3(0, 10000, 0), Path(velocity: 500) with { LifeTime = 0.3f }, homes: false);

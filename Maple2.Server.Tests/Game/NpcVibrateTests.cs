@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -321,6 +321,58 @@ public class NpcVibrateTests : NpcCastFixture {
         Assert.That(packets, Has.Count.EqualTo(1));
         Assert.That(Names(packets[0], "passed"), Is.True);
     }
+
+    // A shot that is not swept (its path bends) still sends the area at the caster when the cast fires, and its flight
+    // tags the objects its arrow box meets along the client's curve, each object once per cast: the official server
+    // sent Vibrates for such shots from points along their arc (GMS2 50000222), not only from the caster. The offence
+    // only shakes (80, not above the defence 80), so no broken window holds the object beside the caster: the cast's
+    // own set keeps its flight from sending it again.
+    private void CurvedShot(bool withDirection) {
+        SkillMetadata skill = Breaking(50100869, 80, Cylinder(300));
+        SkillMetadataMotion motion = skill.Data.Motions[0];
+        skill = skill with {
+            Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { MagicPathId = PathId, Arrow = Wave }] }] },
+        };
+        StartCaster(Rig, Keys, skill);
+        // Up 500 at the middle of the line: the shot is 330 up halfway, 80 at both ends.
+        var bend = new Vector3(0, 0.5f, 500);
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> {
+            [PathId] = [Path(1000, 2000) with { ControlValue0 = bend, ControlValue1 = bend }],
+        }));
+        Vector3 at = npc.Position;
+        PlaceObjects(
+            Object("beside", at + new Vector3(-200, 0, 0), new Vector3(100, 100, 600)),
+            Object("arc", at + new Vector3(-500, 0, 300), new Vector3(100, 100, 100)));
+        SkillRecord cast = CastOf(skill);
+        if (withDirection) {
+            cast.Direction = new Vector3(-1, 0, 0);
+        } else {
+            npc.Rotation = new Vector3(0, 0, 270);
+        }
+        test.TakeSent();
+
+        npc.SkillState.SkillCastAttack(cast, 0, []);
+        Assert.That(Sent(SendOp.Vibrate, out List<byte[]> fired), Is.EqualTo(1), "the area at the caster");
+        Assert.That(Names(fired[0], "beside"), Is.True);
+
+        var packets = new List<byte[]>();
+        long until = Environment.TickCount64 + 1000;
+        while (Environment.TickCount64 < until) {
+            Field.Scheduler.InvokeAll();
+            Sent(SendOp.Vibrate, out List<byte[]> sent);
+            packets.AddRange(sent);
+            System.Threading.Thread.Sleep(10);
+        }
+        Assert.That(packets, Has.Count.EqualTo(1), "the flight sends the object beside the caster nothing more");
+        Assert.That(Names(packets[0], "arc"), Is.True);
+    }
+
+    [Test]
+    public void CurvedShot_TagsObjectsAlongItsArcOnce() => CurvedShot(withDirection: true);
+
+    // A cast without a direction (no target) flies along the caster's facing (270: forward (-1, 0)).
+    [Test]
+    public void CurvedShotWithoutADirection_FliesAlongTheCastersFacing() => CurvedShot(withDirection: false);
 
     // The attack point at the tick: the npc's attack area at its place, as SkillState sends it; the Vibrates it sent.
     private int AttackAt(SkillMetadata skill, long tick) {
