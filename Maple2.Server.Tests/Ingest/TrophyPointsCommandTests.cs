@@ -14,6 +14,9 @@ public class TrophyPointsCommandTests {
 
     private static StoredConfig Config(long character, string? stat = null, string? skill = null) => new(character, stat, skill, "2026-12-01 00:00:00.000000");
 
+    // 21210001's claim grade: grade 3's title.
+    private static readonly IReadOnlySet<int> Claim3 = new HashSet<int> { 3 };
+
     // RewardGrade is the next grade the server rewards: a grade below it was already rewarded (with the pack's rows,
     // nothing at 1, 4 and 5); one at or above it is still due and the server gives it from the new rows.
     [Test]
@@ -25,19 +28,51 @@ public class TrophyPointsCommandTests {
             Trophy(4, 5, (1, 100), (2, 100), (3, 100), (4, 900)),             // grade 4 after the cut-off
             Trophy(5, 2, (1, 100)),                                            // no config row
             Trophy(6, 1),                                                      // nothing reached
+            Trophy(7, 2, (1, 500)),                                            // reached at the cut-off second: left
         ];
-        var configs = new Dictionary<long, StoredConfig> { [1] = Config(1), [2] = Config(2), [3] = Config(3), [4] = Config(4), [6] = Config(6) };
+        var configs = new Dictionary<long, StoredConfig> { [1] = Config(1), [2] = Config(2), [3] = Config(3), [4] = Config(4), [6] = Config(6), [7] = Config(7) };
 
-        Result result = Build(trophies, configs, reachedBefore: 500);
+        Result result = Build(trophies, configs, reachedBefore: null, Claim3);
 
         Assert.Multiple(() => {
             Assert.That(result.Grants.Select(grant => (grant.CharacterId, string.Join(",", grant.Grades), grant.Stat, grant.Skill)),
-                Is.EqualTo(new[] { (1L, "1,4,5", 4, 2), (2L, "1", 2, 0), (4L, "1", 2, 0) }));
+                Is.EqualTo(new[] { (1L, "1,4,5", 4, 2), (2L, "1", 2, 0), (4L, "1,4", 4, 0), (7L, "1", 2, 0) }));
             Assert.That(result.Left.Select(left => (left.OwnerId, left.Reason, string.Join(",", left.Grades))), Is.EqualTo(new[] {
-                (2L, "reward-pending", "4"), (3L, "reward-pending", "1"), (4L, "reached-after-cutoff", "4"), (5L, "no-config", "1"),
+                (2L, "reward-pending", "4"), (3L, "reward-pending", "1"), (5L, "no-config", "1"),
             }));
         });
-        Assert.That(Build(trophies, configs, reachedBefore: null).Grants.Single(grant => grant.CharacterId == 4).Grades, Is.EqualTo(new[] { 1, 4 }));
+
+        // With a cut-off, grades 4 and 5 lie behind grade 3's claim: when it came is not stored, so they are left.
+        Result cut = Build(trophies, configs, reachedBefore: 500, Claim3);
+        Assert.Multiple(() => {
+            Assert.That(cut.Grants.Select(grant => (grant.CharacterId, string.Join(",", grant.Grades), grant.Stat, grant.Skill)),
+                Is.EqualTo(new[] { (1L, "1", 2, 0), (2L, "1", 2, 0), (4L, "1", 2, 0) }));
+            Assert.That(cut.Left.Select(left => (left.OwnerId, left.Reason, string.Join(",", left.Grades))), Is.EqualTo(new[] {
+                (1L, "reward-time-unknown", "4,5"), (2L, "reward-pending", "4"), (3L, "reward-pending", "1"),
+                (4L, "reached-after-cutoff", "4"), (5L, "no-config", "1"), (7L, "reached-after-cutoff", "1"),
+            }));
+        });
+    }
+
+    // The re-check's case: grades 1-5 all reached before the cut-off and every reward given (reward grade 6). The
+    // player may have claimed grade 3's title after the servers started on the new rows, and then grades 4 and 5 came
+    // from those rows: with a cut-off only grade 1 (nothing to claim below it) is given; without one, all three.
+    [Test]
+    public void Build_LeavesGradesBehindAClaimWithACutoff() {
+        StoredTrophy[] trophies = [Trophy(1, 6, (1, 100), (2, 100), (3, 100), (4, 100), (5, 100))];
+        var configs = new Dictionary<long, StoredConfig> { [1] = Config(1) };
+
+        Result cut = Build(trophies, configs, reachedBefore: 500, Claim3);
+        Result all = Build(trophies, configs, reachedBefore: null, Claim3);
+
+        Assert.Multiple(() => {
+            Assert.That(cut.Grants.Single().Grades, Is.EqualTo(new[] { 1 }));
+            Assert.That(cut.Left.Select(left => (left.Reason, string.Join(",", left.Grades))), Is.EqualTo(new[] { ("reward-time-unknown", "4,5") }));
+            Assert.That(all.Grants.Single().Grades, Is.EqualTo(new[] { 1, 4, 5 }));
+            Assert.That(all.Left, Is.Empty);
+            // With no claim grade below them (no item or title), a cut-off leaves nothing unknown.
+            Assert.That(Build(trophies, configs, reachedBefore: 500, new HashSet<int>()).Grants.Single().Grades, Is.EqualTo(new[] { 1, 4, 5 }));
+        });
     }
 
     // As ConfigManager.AddStatPoint and AddSkillPoint (rank 0: 21210001 grade 5's subJobLevel 0) add them, and the session
@@ -72,6 +107,16 @@ public class TrophyPointsCommandTests {
             grades[grade] = new AchievementMetadataGrade(grade, new ConditionMetadata(ConditionType.npc, 1000, null, null), reward);
         }
         return new AchievementMetadata(TrophyId, "", accountWide, AchievementCategory.Combat, [], grades);
+    }
+
+    [Test]
+    public void ClaimGrades_AreTheItemAndTitleGrades() {
+        AchievementMetadata trophy = Metadata(false, new AchievementMetadataReward(AchievementRewardType.skillpoint, 0, 2, 1));
+        var grades = trophy.Grades.ToDictionary(entry => entry.Key, entry => entry.Value);
+        grades[2] = grades[2] with { Reward = new AchievementMetadataReward(AchievementRewardType.item, 1, 1, 1) };
+        grades[3] = grades[3] with { Reward = new AchievementMetadataReward(AchievementRewardType.title, 1, 1, 1) };
+        Assert.That(ClaimGrades(trophy with { Grades = grades }).Order(), Is.EqualTo(new[] { 2, 3 }));
+        Assert.That(ClaimGrades(trophy), Is.Empty);
     }
 
     // Only a data database with the played client's rows gives anything back.

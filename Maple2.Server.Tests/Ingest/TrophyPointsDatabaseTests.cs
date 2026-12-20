@@ -16,8 +16,9 @@ namespace Maple2.Server.Tests.Ingest;
 // The trophy-points back-grant end to end on a scratch MySQL server: a data database with the played client's 21210001,
 // a game database with characters past its grades, then a dry run (nothing written), a write (the points and the done
 // flag in one transaction), a second plan (changes nothing), a restore from the write's log (the config and
-// server-info tables back byte for byte: CHECKSUM TABLE and a digest of every column), and a restore that leaves a
-// row changed after the write and so keeps the flag.
+// server-info tables back byte for byte: CHECKSUM TABLE and a digest of every column), a restore of a write log the
+// tool was stopped before ending (no result line), and a restore that leaves a character saved after the write and a
+// row changed after it, and so keeps the flag.
 // MS2_TEST_TROPHY_POINTS_DB: a connection string without a database, to a server only for this test; it makes and
 // drops the databases trophypoints_data and trophypoints_game. Without it the test calls Assert.Ignore.
 [NonParallelizable]
@@ -31,6 +32,7 @@ public class TrophyPointsDatabaseTests {
             AchievementMetadataReward? reward = grade switch {
                 1 or 4 => new AchievementMetadataReward(AchievementRewardType.statpoint, 0, 2, 1),
                 5 => new AchievementMetadataReward(AchievementRewardType.skillpoint, 0, 2, 1),
+                3 => new AchievementMetadataReward(AchievementRewardType.title, 1, 1, 1),    // as KR Live's grade 3: a claim
                 _ => null,
             };
             grades[grade] = new AchievementMetadataGrade(grade, new ConditionMetadata(ConditionType.npc, grade * 1000, null, null), reward);
@@ -109,8 +111,10 @@ public class TrophyPointsDatabaseTests {
                 context.SaveChanges();
             }
 
-            long all, first, pending, none;
-            using (var context = new Ms2Context(new DbContextOptionsBuilder().UseMySql(game, ServerVersion.AutoDetect(game)).Options)) {
+            long all, first, again, pending, none;
+            // The game server's context: its connections take the server's zone, so the rows' LastModified are as its saves fill them.
+            using (var context = new Ms2Context(new DbContextOptionsBuilder().UseMySql(game, ServerVersion.AutoDetect(game))
+                       .AddInterceptors(LocalTimeZoneInterceptor.Instance).Options)) {
                 context.Database.EnsureDeleted();
                 context.Database.EnsureCreated();
                 Maple2.Database.Model.Account account = new Account { Username = "trophypoints" }!;
@@ -137,6 +141,7 @@ public class TrophyPointsDatabaseTests {
                 all = Character("all", 7, 6, new Dictionary<AttributePointSource, int> { [AttributePointSource.Trophy] = 12, [AttributePointSource.Quest] = 3 },
                     [new Maple2.Database.Model.SkillPoint { Source = SkillPointSource.Trophy, Points = 4 }]);
                 first = Character("first", 3, 2, new Dictionary<AttributePointSource, int> { [AttributePointSource.Quest] = 1 }, null);
+                again = Character("again", 3, 2, new Dictionary<AttributePointSource, int> { [AttributePointSource.Quest] = 2 }, null);
                 pending = Character("pending", 1, 1, null, null);
                 none = Character("none", 0, 0, null, null);
             }
@@ -146,10 +151,20 @@ public class TrophyPointsDatabaseTests {
             string before = State(game);
             string dry = Path.Combine(dir, "dry.jsonl");
             Assert.That(TrophyPointsCommand.Plan(data, game, dry, false, output), Is.Zero, output.ToString());
-            Assert.That(output.ToString(), Does.Contain("3 characters hold 21210001, 2 to change: 6 stat points and 2 skill points (grade 1: 2, grade 4: 1, grade 5: 1)"));
+            Assert.That(output.ToString(), Does.Contain("4 characters hold 21210001, 3 to change: 8 stat points and 2 skill points (grade 1: 3, grade 4: 1, grade 5: 1)"));
             Assert.That(output.ToString(), Does.Contain("left: reward-pending 1"));
             Assert.That(State(game), Is.EqualTo(before), "a dry run writes nothing");
             Assert.Throws<IOException>(() => TrophyPointsCommand.Plan(data, game, dry, false, output), "a log is never overwritten");
+            Flush();
+            // With a cut-off, all's grades 4 and 5 lie behind grade 3's claim (a title): left, listed in the log.
+            string cut = Path.Combine(dir, "cut.jsonl");
+            Assert.That(TrophyPointsCommand.Plan(data, game, cut, false, output, reachedBefore: 2_000_000_000), Is.Zero, output.ToString());
+            Assert.That(output.ToString(), Does.Contain("3 to change: 6 stat points and 0 skill points (grade 1: 3, grade 4: 0, grade 5: 0)")
+                .And.Contain("left: reward-pending 1, reward-time-unknown 1").And.Contain("reward-time-unknown: 1 characters"));
+            JsonElement unknown = Lines(cut).Single(line => line.GetProperty("kind").GetString() == "leave" && line.GetProperty("reason").GetString() == "reward-time-unknown");
+            Assert.That((unknown.GetProperty("owner").GetInt64(), string.Join(",", unknown.GetProperty("grades").EnumerateArray().Select(grade => grade.GetInt32()))),
+                Is.EqualTo((all, "4,5")));
+            Assert.That(State(game), Is.EqualTo(before));
 
             // The write.
             string write = Path.Combine(dir, "write.jsonl");
@@ -177,22 +192,56 @@ public class TrophyPointsDatabaseTests {
             Assert.That(TrophyPointsCommand.Restore(game, dry, true, output), Is.EqualTo(1));
             Flush();
             Assert.That(TrophyPointsCommand.Restore(game, write, false, output), Is.Zero, output.ToString());
-            Assert.That(output.ToString(), Does.Contain("2 logged grants, 2 to restore, 0 changed since"));
+            Assert.That(output.ToString(), Does.Contain("3 logged grants, 3 to restore, 0 played since (left), 0 changed since"));
             Assert.That(State(game), Is.EqualTo(afterWrite));
             Flush();
             Assert.That(TrophyPointsCommand.Restore(game, write, true, output), Is.Zero, output.ToString());
-            Assert.That(output.ToString(), Does.Contain("2 restored, 0 changed since or gone (left); TrophyPoints21210001 removed"));
+            Assert.That(output.ToString(), Does.Contain("3 restored, 0 played since (left), 0 changed since or gone (left); TrophyPoints21210001 removed"));
             Assert.That(State(game), Is.EqualTo(before), "restored byte for byte");
 
-            // Written again, a row changed after the write is left by the restore, and the flag stays.
+            // Stopped between the commit and the result line: the log has none. With the flag set after the log's
+            // writtenAt the write committed, and restore takes it; without the flag, or with one set before it, not.
+            string killed = Path.Combine(dir, "killed.jsonl");
+            Assert.That(TrophyPointsCommand.Plan(data, game, killed, true, output), Is.Zero, output.ToString());
+            List<string> killedLines = System.IO.File.ReadAllLines(killed).ToList();
+            Assert.That(killedLines.Last(), Does.Contain("\"kind\":\"result\""));
+            System.IO.File.WriteAllLines(killed, killedLines.SkipLast(1));
+            string early = Path.Combine(dir, "early.jsonl");
+            decimal killedAt = Lines(killed)[0].GetProperty("writtenAt").GetDecimal();
+            System.IO.File.WriteAllLines(early, killedLines.SkipLast(1).Select((line, i) => i == 0
+                ? line.Replace($"\"writtenAt\":{killedAt.ToString(System.Globalization.CultureInfo.InvariantCulture)}", $"\"writtenAt\":{(killedAt + 100_000).ToString(System.Globalization.CultureInfo.InvariantCulture)}")
+                : line));
+            Assert.That(System.IO.File.ReadLines(early).First(), Does.Not.Contain(killedAt.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            Flush();
+            Assert.That(TrophyPointsCommand.Restore(game, early, true, output), Is.EqualTo(1));
+            Assert.That(output.ToString(), Does.Contain("no result line and TrophyPoints21210001 is set before the log's write began"));
+            Flush();
+            Assert.That(TrophyPointsCommand.Restore(game, killed, true, output), Is.Zero, output.ToString());
+            Assert.That(output.ToString(), Does.Contain("has no result line; TrophyPoints21210001 was set after its write began")
+                .And.Contain("3 restored, 0 played since (left), 0 changed since or gone (left); TrophyPoints21210001 removed"));
+            Assert.That(State(game), Is.EqualTo(before), "restored byte for byte");
+            Flush();
+            Assert.That(TrophyPointsCommand.Restore(game, killed, false, output), Is.EqualTo(1));
+            Assert.That(output.ToString(), Does.Contain("no result line and TrophyPoints21210001 is not in server-info"));
+
+            // Written again: a character saved after the write (it played; it may have spent the points, which the
+            // point columns do not show) and a row changed after it are left by the restore, and the flag stays.
             string second = Path.Combine(dir, "second.jsonl");
+            Flush();
             Assert.That(TrophyPointsCommand.Plan(data, game, second, true, output), Is.Zero, output.ToString());
+            // As the server's save fills it: ON UPDATE in the server's session zone (LocalTimeZoneInterceptor).
+            Execute(game, $"SET time_zone = '{LocalTimeZoneInterceptor.Offset(DateTime.UtcNow)}'; "
+                          + $"UPDATE `character` SET `LastModified` = CURRENT_TIMESTAMP(6) + INTERVAL 1 SECOND WHERE `Id` = {all}");
             Execute(game, $"UPDATE `character-config` SET `StatPoints` = JSON_SET(`StatPoints`, '$.Quest', 9) WHERE `CharacterId` = {first}");
             Flush();
+            Assert.That(TrophyPointsCommand.Restore(game, second, false, output), Is.Zero, output.ToString());
+            Assert.That(output.ToString(), Does.Contain("3 logged grants, 1 to restore, 1 played since (left), 1 changed since or gone (left)").And.Contain("kept"));
+            Flush();
             Assert.That(TrophyPointsCommand.Restore(game, second, true, output), Is.Zero, output.ToString());
-            Assert.That(output.ToString(), Does.Contain("1 restored, 1 changed since or gone (left)").And.Contain("kept"));
+            Assert.That(output.ToString(), Does.Contain("3 logged grants, 1 restored, 1 played since (left), 1 changed since or gone (left)").And.Contain("kept"));
+            Assert.That(Trophy(Points(game, all).Stat!), Is.EqualTo(16), "a character that played keeps its points");
             Assert.That(Trophy(Points(game, first).Stat!), Is.EqualTo(2));
-            Assert.That(Trophy(Points(game, all).Stat!), Is.EqualTo(12));
+            Assert.That(JsonDocument.Parse(Points(game, again).Stat!).RootElement.TryGetProperty("Trophy", out _), Is.False, "the untouched one is restored");
             Flush();
             Assert.That(TrophyPointsCommand.Plan(data, game, Path.Combine(dir, "third.jsonl"), true, output), Is.Zero, output.ToString());
             Assert.That(output.ToString(), Does.Contain("already given"));

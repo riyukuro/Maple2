@@ -69,18 +69,30 @@ public static class TrophyPointsCommand {
         return 2;
     }
 
+    // The grades whose reward waits for the player's claim (GiveReward gives an item or a title only on ClaimReward),
+    // so the reward grade stops there until the player claims it; 21210001's grade 3 (a title).
+    public static IReadOnlySet<int> ClaimGrades(AchievementMetadata trophy) =>
+        trophy.Grades.Where(grade => grade.Value.Reward?.Type is AchievementRewardType.item or AchievementRewardType.title)
+            .Select(grade => grade.Key).ToHashSet();
+
     // The grants: for each owner of the trophy, the grades of NewPoints it finished whose reward the server already
     // passed (below the reward grade: RewardDue gave or skipped it with the pack's rows). A finished grade at or above
     // the reward grade is left: the server gives it from the current rows when the reward grade reaches it. With
-    // reachedBefore, a grade finished at or after that time (the grade's stored time, epoch seconds) is left too: the
-    // servers ran on the new rows then and gave it.
-    public static Result Build(IEnumerable<StoredTrophy> trophies, IReadOnlyDictionary<long, StoredConfig> configs, long? reachedBefore) {
+    // reachedBefore (the servers already ran on the new rows from that time):
+    // - a grade finished at or after that time (the grade's stored time, epoch seconds) is left: it was given from the
+    //   new rows;
+    // - a grade with a claim grade below it is left as reward-time-unknown: its reward came when the player claimed
+    //   that grade, which may have been after the start (from the new rows), and the database keeps no claim time.
+    //   The log lists them for a review by hand.
+    public static Result Build(IEnumerable<StoredTrophy> trophies, IReadOnlyDictionary<long, StoredConfig> configs, long? reachedBefore,
+            IReadOnlySet<int> claimGrades) {
         var grants = new List<Grant>();
         var left = new List<Left>();
         foreach (StoredTrophy trophy in trophies.OrderBy(trophy => trophy.OwnerId)) {
             var due = new List<(int Grade, AchievementRewardType Type, int Value)>();
             var pending = new List<int>();
             var late = new List<int>();
+            var unknown = new List<int>();
             foreach ((int grade, AchievementRewardType type, int value) in NewPoints) {
                 if (!trophy.Grades.TryGetValue(grade, out long reached)) {
                     continue;
@@ -89,6 +101,8 @@ public static class TrophyPointsCommand {
                     pending.Add(grade);
                 } else if (reachedBefore != null && reached >= reachedBefore) {
                     late.Add(grade);
+                } else if (reachedBefore != null && claimGrades.Any(claim => claim < grade)) {
+                    unknown.Add(grade);
                 } else {
                     due.Add((grade, type, value));
                 }
@@ -98,6 +112,9 @@ public static class TrophyPointsCommand {
             }
             if (late.Count > 0) {
                 left.Add(new Left(trophy.OwnerId, "reached-after-cutoff", late.ToArray()));
+            }
+            if (unknown.Count > 0) {
+                left.Add(new Left(trophy.OwnerId, "reward-time-unknown", unknown.ToArray()));
             }
             if (due.Count == 0) {
                 continue;
@@ -194,11 +211,11 @@ public static class TrophyPointsCommand {
             return 1;
         }
 
-        using var connection = new MySqlConnection(gameConnection);
-        connection.Open();
+        using MySqlConnection connection = OpenGame(gameConnection);
         using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
         string serverUuid = ServerUuid(connection, transaction);
         string? done = DoneAt(connection, transaction, write);
+        decimal writtenAt = Now(connection, transaction);
         if (done != null) {
             transaction.Rollback();
             output.WriteLine($"trophy-points: already given ({DoneKey} in server-info, {done}); 0 characters to change, nothing written");
@@ -206,7 +223,7 @@ public static class TrophyPointsCommand {
         }
         List<StoredTrophy> trophies = ReadTrophies(connection, transaction, write);
         Dictionary<long, StoredConfig> configs = ReadConfigs(connection, transaction, write, trophies.Select(trophy => trophy.OwnerId));
-        Result plan = Build(trophies, configs, reachedBefore);
+        Result plan = Build(trophies, configs, reachedBefore, ClaimGrades(metadata!));
         int stat = plan.Grants.Sum(grant => grant.Stat);
         int skill = plan.Grants.Sum(grant => grant.Skill);
 
@@ -224,6 +241,9 @@ public static class TrophyPointsCommand {
                         json.WriteNumber("reachedBefore", reachedBefore.Value);
                     }
                     json.WriteString("utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                    // The database's clock in this transaction (epoch seconds): restore leaves a character saved after
+                    // it, and takes a log with no result line when the done flag was set after it.
+                    json.WriteNumber("writtenAt", writtenAt);
                 });
                 foreach (Grant grant in plan.Grants) {
                     WriteLine(writer, json => {
@@ -264,6 +284,11 @@ public static class TrophyPointsCommand {
         output.WriteLine($"trophy-points: {trophies.Count} characters hold {TrophyId}, {plan.Grants.Count} to change: {stat} stat points and {skill} skill points "
                          + $"({string.Join(", ", NewPoints.Select(point => $"grade {point.Grade}: {plan.Grants.Count(grant => grant.Grades.Contains(point.Grade))}"))})");
         output.WriteLine($"trophy-points: left: {(plan.Left.Count == 0 ? "none" : string.Join(", ", plan.Left.GroupBy(entry => entry.Reason).OrderBy(group => group.Key).Select(group => $"{group.Key} {group.Count()}")))}");
+        List<Left> unknownLeft = plan.Left.Where(entry => entry.Reason == "reward-time-unknown").ToList();
+        if (unknownLeft.Count > 0) {
+            output.WriteLine($"trophy-points: reward-time-unknown: {unknownLeft.Count} characters with a grade whose reward came with a claim of a grade "
+                             + "below it, maybe after the start; not given, check them by hand (the log's leave lines)");
+        }
         output.WriteLine($"trophy-points: log {log}");
         if (!write) {
             transaction.Rollback();
@@ -312,10 +337,14 @@ public static class TrophyPointsCommand {
     }
 
     // Puts back the point columns (and the row's LastModified) of every logged grant whose row still holds what the
-    // write left; a row changed since (the character played, or got points another way) is left and counted. The
-    // done flag is removed only when every grant was put back: with one left, a new plan would give that character
-    // its points twice. Only the log of a committed write is taken, and only on the game db it was written on (same
-    // name and mysql server uuid); otherGameDb overrides that.
+    // write left and whose character was not saved since the write (character.LastModified, the row version the
+    // session save moves): a character that played may have spent the points (in StatAllocation or its skill tabs,
+    // which the point columns do not show), and taking them back would leave more spent than held (the server then
+    // resets the whole stat allocation). Such a character, or a row changed since, is left and counted. The done flag
+    // is removed only when every grant was put back: with one left, a new plan would give that character its points
+    // twice. Only the log of a committed write is taken, and only on the game db it was written on (same name and
+    // mysql server uuid); otherGameDb overrides that. A write log with no result line (the tool stopped between the
+    // commit and that line) is taken when the done flag is in server-info, set at or after the log's writtenAt.
     public static int Restore(string gameConnection, string log, bool write, TextWriter output, bool otherGameDb = false) {
         output.WriteLine($"trophy-points: game db {Describe(gameConnection)}");
         var grants = new List<(long Character, string? StatPoints, string? SkillPoint, string NewStatPoints, string NewSkillPoint, string LastModified)>();
@@ -323,6 +352,7 @@ public static class TrophyPointsCommand {
         string? logGame = null;
         string? logServer = null;
         bool? committed = null;
+        decimal? writtenAt = null;
         foreach (string line in System.IO.File.ReadLines(log)) {
             using JsonDocument document = JsonDocument.Parse(line);
             JsonElement root = document.RootElement;
@@ -331,6 +361,7 @@ public static class TrophyPointsCommand {
                     mode = Text(root, "mode");
                     logGame = Text(root, "gameDb");
                     logServer = Text(root, "serverUuid");
+                    writtenAt = root.TryGetProperty("writtenAt", out JsonElement at) && at.ValueKind == JsonValueKind.Number ? at.GetDecimal() : null;
                     break;
                 case "result":
                     committed = root.GetProperty("committed").GetBoolean() && committed != false;
@@ -341,14 +372,13 @@ public static class TrophyPointsCommand {
                     break;
             }
         }
-        if (mode != "write" || committed != true) {
-            string why = mode != "write" ? mode ?? "no header" : committed == null ? "no result line" : "not committed";
+        if (mode != "write" || committed == false || writtenAt == null) {
+            string why = mode != "write" ? mode ?? "no header" : committed == false ? "not committed" : "no writtenAt in the header";
             output.WriteLine($"trophy-points: {log} is not the log of a committed write ({why}); nothing to restore");
             return 1;
         }
 
-        using var connection = new MySqlConnection(gameConnection);
-        connection.Open();
+        using MySqlConnection connection = OpenGame(gameConnection);
         using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
         string server = ServerUuid(connection, transaction);
         if (logGame != Database(gameConnection) || logServer != server) {
@@ -359,8 +389,23 @@ public static class TrophyPointsCommand {
             }
             output.WriteLine($"trophy-points: the log was written on {where}; --other-game-db given");
         }
-        int restored = 0, differ = 0;
+        if (committed == null) {
+            // Killed between the commit and the result line: the done flag says whether the write committed.
+            decimal? flagAt = DoneAtEpoch(connection, transaction, write);
+            if (flagAt == null || flagAt < writtenAt) {
+                transaction.Rollback();
+                string flag = flagAt == null ? "not in server-info" : "set before the log's write began";
+                output.WriteLine($"trophy-points: {log} has no result line and {DoneKey} is {flag}; not committed, nothing to restore");
+                return 1;
+            }
+            output.WriteLine($"trophy-points: {log} has no result line; {DoneKey} was set after its write began, so the write committed");
+        }
+        int restored = 0, differ = 0, played = 0;
         foreach ((long character, string? statPoints, string? skillPoint, string newStatPoints, string newSkillPoint, string lastModified) in grants) {
+            if (SavedSince(connection, transaction, write, character, writtenAt.Value)) {
+                played++;
+                continue;
+            }
             int rows = write
                 ? SetPoints(connection, transaction, character, newStatPoints, newSkillPoint, statPoints, skillPoint, lastModified)
                 : MatchesPoints(connection, transaction, character, newStatPoints, newSkillPoint);
@@ -370,7 +415,7 @@ public static class TrophyPointsCommand {
                 differ++;
             }
         }
-        bool clearFlag = differ == 0;
+        bool clearFlag = differ == 0 && played == 0;
         if (write && clearFlag) {
             using MySqlCommand flag = connection.CreateCommand();
             flag.Transaction = transaction;
@@ -383,7 +428,7 @@ public static class TrophyPointsCommand {
         } else {
             transaction.Rollback();
         }
-        output.WriteLine($"trophy-points: {grants.Count} logged grants, {restored} {(write ? "restored" : "to restore")}, {differ} changed since or gone (left); "
+        output.WriteLine($"trophy-points: {grants.Count} logged grants, {restored} {(write ? "restored" : "to restore")}, {played} played since (left), {differ} changed since or gone (left); "
                          + $"{DoneKey} {(clearFlag ? write ? "removed" : "to remove" : "kept (a grant is left, so a new plan must not give it again)")}");
         if (!write) {
             output.WriteLine("trophy-points: dry run, nothing written (--write writes)");
@@ -429,6 +474,50 @@ public static class TrophyPointsCommand {
         command.CommandText = "SELECT DATE_FORMAT(`LastModified`, '%Y-%m-%d %H:%i:%s UTC') FROM `server-info` WHERE `Key` = @key" + (forUpdate ? " FOR UPDATE" : "");
         command.Parameters.AddWithValue("@key", DoneKey);
         return command.ExecuteScalar() as string;
+    }
+
+    // The flag's time as epoch seconds (LastModified holds UTC_TIMESTAMP, so counted from the epoch as UTC).
+    private static decimal? DoneAtEpoch(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate) {
+        using MySqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', `LastModified`) / 1000000 FROM `server-info` WHERE `Key` = @key"
+                              + (forUpdate ? " FOR UPDATE" : "");
+        command.Parameters.AddWithValue("@key", DoneKey);
+        object? value = command.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    }
+
+    // The game db in the game server's session zone (LocalTimeZoneInterceptor: its UTC offset now), so a time the
+    // database fills here (the config row's ON UPDATE) and a character's LastModified the server's saves filled are
+    // read and written in the same zone.
+    private static MySqlConnection OpenGame(string gameConnection) {
+        var connection = new MySqlConnection(gameConnection);
+        connection.Open();
+        using MySqlCommand zone = connection.CreateCommand();
+        zone.CommandText = $"SET time_zone = '{LocalTimeZoneInterceptor.Offset(DateTime.UtcNow)}'";
+        zone.ExecuteNonQuery();
+        return connection;
+    }
+
+    // The database's clock now, epoch seconds (UNIX_TIMESTAMP of NOW(6)).
+    private static decimal Now(MySqlConnection connection, MySqlTransaction transaction) {
+        using MySqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT UNIX_TIMESTAMP(NOW(6))";
+        return Convert.ToDecimal(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    // Whether the character's row was saved after the write; locked with the write. Its LastModified is a datetime(6)
+    // the database sets on every save (ON UPDATE CURRENT_TIMESTAMP(6)) in the game server's session zone, the one
+    // OpenGame sets, so UNIX_TIMESTAMP reads it as the instant it was.
+    private static bool SavedSince(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate, long character, decimal writtenAt) {
+        using MySqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT UNIX_TIMESTAMP(`LastModified`) > @writtenAt FROM `character` WHERE `Id` = @character" + (forUpdate ? " FOR UPDATE" : "");
+        command.Parameters.AddWithValue("@character", character);
+        command.Parameters.AddWithValue("@writtenAt", writtenAt);
+        object? value = command.ExecuteScalar();
+        return value is not (null or DBNull) && Convert.ToInt64(value, CultureInfo.InvariantCulture) == 1;
     }
 
     private static List<StoredTrophy> ReadTrophies(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate) {
