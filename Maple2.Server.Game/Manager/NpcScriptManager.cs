@@ -511,8 +511,8 @@ public sealed class NpcScriptManager {
         // The items handed in count for item_collect_script_function (code: the item, count: its amount): KR's
         // trophy 22200019 counts the Blue Fragments of Darkness (30000181) npc 11000327 takes by its scripts 41-43
         // (1, 10 and 100 of them).
-        foreach ((int itemId, int amount) in HandedInItems(scriptFunction.CollectItems)) {
-            session.ConditionUpdate(ConditionType.item_collect_script_function, counter: amount, codeLong: itemId);
+        foreach ((ConditionType type, long counter, long code) in HandInConditions(scriptFunction.CollectItems)) {
+            session.ConditionUpdate(type, counter: counter, codeLong: code);
         }
 
         // NpcTalk packets have to be sent first before any movement, items, etc
@@ -633,6 +633,12 @@ public sealed class NpcScriptManager {
     // The items a script function's price hands in: its collected items but the meso items (90000001-90000003, mesos).
     public static IEnumerable<(int ItemId, int Amount)> HandedInItems(IEnumerable<ItemComponent> collect) {
         return collect.Where(item => item.ItemId is not (>= 90000001 and <= 90000003) && item.Amount > 0).Select(item => (item.ItemId, item.Amount));
+    }
+
+    // The condition updates a hand-in raises: item_collect_script_function per item handed in, its amount the count
+    // (22200019's goals 1 to 1000 count every fragment: script 43 takes 100 at once).
+    public static IEnumerable<(ConditionType Type, long Counter, long Code)> HandInConditions(IEnumerable<ItemComponent> collect) {
+        return HandedInItems(collect).Select(item => (ConditionType.item_collect_script_function, (long) item.Amount, (long) item.ItemId));
     }
 
     // Takes a script function's price: collectMeso plus the collected meso items (90000001-90000003, whose amount is
