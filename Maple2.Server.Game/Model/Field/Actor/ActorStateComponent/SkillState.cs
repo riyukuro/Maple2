@@ -70,7 +70,7 @@ public class SkillState {
             actor.Field.VibrateAttack(cast, attackPrism, tagged);
         }
         var shots = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
-        var tagFlights = new List<(MagicPath Path, Vector3 Direction)>();
+        var tagFlights = new List<(MagicPath Path, IActor? Homing, Vector3 Direction)>();
 
         // A Range or Chain arrow bounces on from every first hit (BounceChain, as the client builds it for its own
         // casts; an npc's the server builds). Each object's chain is built once per cast, so the chain a path's
@@ -129,8 +129,10 @@ public class SkillState {
                     if (swept) {
                         shots.Add((path, targetId != 0 ? pathTarget : null, cast.Direction));
                     } else if (tagged != null && NpcSplashRules.Flies(path)) {
-                        // Without a target the shot flies where the caster faces.
-                        tagFlights.Add((path, cast.Direction.LengthSquared() > 1e-6f ? cast.Direction : actor.Transform.FrontAxis));
+                        // Without a target the shot flies where the caster faces. A path whose record names its target
+                        // homes on it and ends there, as a swept shot's (Fire).
+                        tagFlights.Add((path, targetId != 0 ? pathTarget : null,
+                            cast.Direction.LengthSquared() > 1e-6f ? cast.Direction : actor.Transform.FrontAxis));
                     }
                 }
             }
@@ -155,8 +157,8 @@ public class SkillState {
         foreach ((MagicPath path, IActor? homing, Vector3 direction) in shots) {
             Fire(cast, path, homing, direction, chain);
         }
-        foreach ((MagicPath path, Vector3 direction) in tagFlights) {
-            FlyTags(cast, path, direction, tagged!);
+        foreach ((MagicPath path, IActor? homing, Vector3 direction) in tagFlights) {
+            FlyTags(cast, path, homing, direction, tagged!);
         }
 
         // A swept shot hits what it passes (Fire), not the attack range at the caster.
@@ -305,16 +307,29 @@ public class SkillState {
 
     // The flight of a shot that is not swept (its hit stays at the caster): its arrow box sends Vibrate to the
     // objects it passes, one step at a time as a swept shot's (Fire), along its curve when the path has one
-    // (NpcProjectileRules.Flight), and skips those the cast already sent (tagged).
-    private void FlyTags(SkillRecord cast, MagicPath path, Vector3 direction, HashSet<int> tagged) {
+    // (NpcProjectileRules.Flight), and skips those the cast already sent (tagged). A shot whose record names its
+    // target (homing) flies to the target's aim point, followed each step, and ends there, as a swept one's (Fire):
+    // the official server sends nothing past it (GMS2 50000222: each shot's objects end at its hit point).
+    private void FlyTags(SkillRecord cast, MagicPath path, IActor? homing, Vector3 direction, HashSet<int> tagged) {
         FieldManager field = actor.Field;
         SkillMetadataArrow arrow = cast.Attack.Arrow;
         Vector3 forward = NpcProjectileRules.Forward(direction, path);
         Vector3 start = NpcProjectileRules.Start(actor.Position, forward, path);
-        var flight = new NpcProjectileRules.Flight(start, NpcProjectileRules.End(start, forward, path), path, false);
+        Vector3 end = homing != null
+            ? NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing))
+            : NpcProjectileRules.End(start, forward, path);
+        var flight = new NpcProjectileRules.Flight(start, end, path, homing != null);
 
         void Tick() {
-            if (flight.Next(null) is not { } step) {
+            Vector3? aim = null;
+            if (homing != null) {
+                if (homing.IsDead) {
+                    homing = null;
+                } else {
+                    aim = NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing));
+                }
+            }
+            if (flight.Next(aim) is not { } step) {
                 return;
             }
             HashSet<int>? sent = tagged;

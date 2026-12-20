@@ -403,6 +403,45 @@ public class NpcVibrateTests : NpcCastFixture {
     [Test]
     public void CurvedShotWithoutADirection_FliesAlongTheCastersFacing() => CurvedShot(withDirection: false);
 
+    // A curved shot whose record names its target (an overlap arrow) flies to the target and ends there, as a swept
+    // one does: it tags the object on its arc before the target, never the one past it that its full distance would
+    // reach. The official server sent nothing past a shot's hit point (GMS2 50000222 on 52000068: each shot's
+    // objects end at its hit point); before, the flight ran the path's whole distance along the caster's facing.
+    [Test]
+    public void CurvedShotAtATarget_EndsAtTheTarget() {
+        SkillMetadata skill = Breaking(50100869, 80, Cylinder(300));
+        SkillMetadataMotion motion = skill.Data.Motions[0];
+        skill = skill with {
+            Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { MagicPathId = PathId, Arrow = Wave }] }] },
+        };
+        StartCaster(Rig, Keys, skill);
+        var bend = new Vector3(0, 0.5f, 500);
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> {
+            [PathId] = [Path(1000, 2000) with { ControlValue0 = bend, ControlValue1 = bend }],
+        }));
+        Vector3 at = npc.Position;
+        test.Session.Player.Position = at + new Vector3(-600, 0, 0);
+        PlaceObjects(
+            Object("before", at + new Vector3(-450, 0, 250), new Vector3(100, 100, 100)),
+            Object("past", at + new Vector3(-900, 0, 0), new Vector3(100, 100, 300)));
+        SkillRecord cast = CastOf(skill);
+        cast.Direction = new Vector3(-1, 0, 0);
+        test.TakeSent();
+
+        npc.SkillState.SkillCastAttack(cast, 0, [test.Session.Player]);
+        Assert.That(Sent(SendOp.Vibrate, out _), Is.EqualTo(0), "nothing at the caster");
+
+        var packets = new List<byte[]>();
+        long until = Environment.TickCount64 + 1000;
+        while (Environment.TickCount64 < until) {
+            Field.Scheduler.InvokeAll();
+            Sent(SendOp.Vibrate, out List<byte[]> sent);
+            packets.AddRange(sent);
+            System.Threading.Thread.Sleep(10);
+        }
+        Assert.That(Named(packets, "before", "past"), Is.EqualTo(new[] { "before" }));
+    }
+
     // The attack point at the tick: the npc's attack area at its place, as SkillState sends it; the Vibrates it sent.
     private int AttackAt(SkillMetadata skill, long tick) {
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
