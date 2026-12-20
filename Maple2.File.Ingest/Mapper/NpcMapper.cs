@@ -369,8 +369,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
 
     // The npc's actions with their weights. The client keeps every action when `prob` lists fewer weights and logs
     // it (npcdata.cpp:1672-1684: the weight array is resized to the action count, the extra ints never set); a weight
-    // the row does not list is 0 here, so the action stays in the list and is picked only when every weight is 0.
-    // Zip would drop the action. No npc row has the shape (KR, NA and the played client checked).
+    // the row does not list is 0 here, so the action stays in the list and is never rolled (WeightedSet returns the
+    // first action when every weight is 0). Zip would drop the action. No npc row has the shape (KR, NA and the played client checked).
     internal static NpcAction[] Actions(IReadOnlyList<string> actions, IReadOnlyList<int> probs) =>
         actions.Select((action, i) => new NpcAction(action, i < probs.Count ? probs[i] : 0)).ToArray();
 

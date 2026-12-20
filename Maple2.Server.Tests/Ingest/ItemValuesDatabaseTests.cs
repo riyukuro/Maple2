@@ -33,6 +33,8 @@ public class ItemValuesDatabaseTests {
     private const int Stack = 20001091;   // slot max 9999 -> 1
     private const int Outfit = 11500001;  // untradeable; socket id 0 -> 1002
     private const int Plain = 11600001;   // bind on loot, unchanged
+    private const int Ring = 11200777;    // tradable with 1 trade, the same row before and after (the rule changed: 4 at any count)
+    private const int Cuff = 11200778;    // untradeable with 1 trade in its data (the rule changed: 0 at any count)
 
     private static ItemMetadata Metadata(int id, TransferType type, int trades = 0, int slotMax = 1, int socketId = 0, JobCode[]? jobs = null,
             int glamorForges = 0) {
@@ -49,6 +51,8 @@ public class ItemValuesDatabaseTests {
         Metadata(Stack, TransferType.BindOnLoot, slotMax: 9999),
         Metadata(Outfit, TransferType.Untradeable),
         Metadata(Plain, TransferType.BindOnLoot),
+        Metadata(Ring, TransferType.Tradable, trades: 1),
+        Metadata(Cuff, TransferType.Untradeable, trades: 1),
     ];
 
     private static ItemMetadata[] NewRows => [
@@ -57,6 +61,8 @@ public class ItemValuesDatabaseTests {
         Metadata(Stack, TransferType.BindOnLoot, slotMax: 1),
         Metadata(Outfit, TransferType.Untradeable, socketId: 1002),
         Metadata(Plain, TransferType.BindOnLoot),
+        Metadata(Ring, TransferType.Tradable, trades: 1),
+        Metadata(Cuff, TransferType.Untradeable, trades: 1),
     ];
 
     private static void SeedData(string connection, IEnumerable<ItemMetadata> rows, byte socketSlots = 2) {
@@ -179,6 +185,10 @@ public class ItemValuesDatabaseTests {
                 Add("armor-knight", knight, Copy(old[Armor], 4, TransferFlag.Bind, 0, group: ItemGroup.Gear));
                 Add("pants", knight, Copy(old[Pants], 4, TransferFlag.LimitTrade, 2));
                 Add("outfit", knight, Copy(old[Outfit], 3, TransferFlag.None, 0));
+                // A tradable ring as made (16, 1 trade) and used up (16, 0), and an untradeable cuff as made (16, 1).
+                Add("ring", knight, Copy(old[Ring], 4, TransferFlag.LimitTrade, 1));
+                Add("ring-used", knight, Copy(old[Ring], 4, TransferFlag.LimitTrade, 0));
+                Add("cuff", knight, Copy(old[Cuff], 4, TransferFlag.LimitTrade, 1));
                 Shop(1, berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0));
                 // Left.
                 Add("armor-worn-bound", berserker, Copy(old[Armor], 3, TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, group: ItemGroup.Gear, binding: binding));
@@ -209,7 +219,7 @@ public class ItemValuesDatabaseTests {
             Assert.That(Checksums(game), Is.EqualTo(before));
             Assert.Throws<IOException>(() => ItemValuesCommand.Plan(data, game, snapshot, dryLog, true, false, output), "a log is never overwritten");
             List<JsonElement> dry = Lines(dryLog);
-            string[] changed = ["change armor-bag", "change armor-knight", "change outfit", "change pants", "shop-change shop 1/1", "shop-change shop 1/4"];
+            string[] changed = ["change armor-bag", "change armor-knight", "change cuff", "change outfit", "change pants", "change ring", "change ring-used", "shop-change shop 1/1", "shop-change shop 1/4"];
             Assert.That(Changed(dry), Is.EqualTo(changed));
             (string, string)[] left = Entries(dry, "leave");
             Assert.That(left, Is.EquivalentTo(new[] {
@@ -226,7 +236,7 @@ public class ItemValuesDatabaseTests {
             }));
             JsonElement summary = dry.Single(line => Kind(line) == "summary");
             Assert.That((summary.GetProperty("changes").GetInt32(), summary.GetProperty("shopChanges").GetInt32(), summary.GetProperty("transfer").GetInt32(),
-                summary.GetProperty("sockets").GetInt32(), summary.GetProperty("socketTransfer").GetInt32()), Is.EqualTo((6, 2, 5, 1, 1)));
+                summary.GetProperty("sockets").GetInt32(), summary.GetProperty("socketTransfer").GetInt32()), Is.EqualTo((9, 2, 8, 1, 1)));
             JsonElement header = dry.First();
             Assert.That((header.GetProperty("dataDb").GetString(), header.GetProperty("gameDb").GetString(), header.GetProperty("snapshotMd5").GetString()),
                 Is.EqualTo((DataDatabase, GameDatabase, Header(snapshot)[3])));
@@ -237,7 +247,7 @@ public class ItemValuesDatabaseTests {
             List<JsonElement> written = Lines(writeLog);
             Assert.That(Changed(written), Is.EqualTo(changed));
             JsonElement result = written.Single(line => Kind(line) == "result");
-            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 6)));
+            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 9)));
             var after = Checksums(game);
             Assert.That(after.Digest, Is.Not.EqualTo(before.Digest));
             Assert.That(after.ShopDigest, Is.Not.EqualTo(before.ShopDigest));
@@ -252,6 +262,12 @@ public class ItemValuesDatabaseTests {
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[24, 1]"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-knight"]), Is.EqualTo("[24, 1]"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 2]"));
+            // The remaining trades are left out of the stored JSON at 0, so only the flag is read for the used-up ring.
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag')", uids["ring"]), Is.EqualTo("6"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.RemainTrades')", uids["ring"]), Is.EqualTo("1"));
+            Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag')", uids["ring-used"]), Is.EqualTo("6"));
+            // A flag of 0 is left out of the stored JSON too.
+            Assert.That(Column("COALESCE(JSON_EXTRACT(Transfer, '$.Flag'), 0)", uids["cuff"]), Is.EqualTo("0"));
             Assert.That(Column("JSON_EXTRACT(Socket, '$.MaxSlots')", uids["outfit"]), Is.EqualTo("2"));
             Assert.That(Column("JSON_LENGTH(Socket, '$.Sockets')", uids["outfit"]), Is.EqualTo("2"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.NoSocketTransfer')", uids["outfit"]), Is.EqualTo("true"));
@@ -324,7 +340,7 @@ public class ItemValuesDatabaseTests {
             Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.Socket', CAST('{{\"MaxSlots\":1}}' AS JSON)) WHERE ShopId = 1 AND ShopItemId = 4");
             var partial = new StringWriter();
             Assert.That(ItemValuesCommand.Restore(game, secondLog, true, partial), Is.Zero, partial.ToString());
-            Assert.That(partial.ToString(), Does.Contain("6 logged changes (2 shop entries), 3 restored, 3 changed since or gone"));
+            Assert.That(partial.ToString(), Does.Contain("9 logged changes (2 shop entries), 6 restored, 3 changed since or gone"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["pants"]), Is.EqualTo("[24, 0]"));
             Assert.That(Column("JSON_EXTRACT(Transfer, '$.Flag', '$.RemainTrades')", uids["armor-bag"]), Is.EqualTo("[14]"));
             Assert.That(ShopColumn("JSON_EXTRACT(Item, '$.Transfer.Flag', '$.Transfer.RemainTrades')", 1), Is.EqualTo("[24, 0]"));
@@ -376,7 +392,7 @@ public class ItemValuesDatabaseTests {
                 Is.Zero, cli.ToString());
             Assert.That(cli.ToString(), Does.StartWith($"item-values: data db {DataDatabase} @ {connection.Server}:{connection.Port}, game db {GameDatabase} @"));
             Assert.That(cli.ToString(), Does.Contain("4 item rows differ"));
-            Assert.That(Changed(Lines(cliLog)), Is.EqualTo(new[] { "change armor-bag", "change armor-knight", "change outfit" }), "the rows the partial restore put back");
+            Assert.That(Changed(Lines(cliLog)), Is.EqualTo(new[] { "change armor-bag", "change armor-knight", "change cuff", "change outfit", "change ring", "change ring-used" }), "the rows the partial restore put back");
 
             // The itemsocket table is not the snapshot's: --sockets refuses, without it the plan runs.
             SeedData(data, NewRows, socketSlots: 3);

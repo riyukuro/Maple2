@@ -215,14 +215,22 @@ public static class ItemValuesPlan {
                 if (oldMade != made) {
                     if (transfer == null) {
                         result.Left.Add(new ItemLeft(NoTransfer, item, "no transfer block"));
-                    } else if (stored == made) {
-                        // Already as the new row makes it (a run before, or made since): nothing to do.
+                    } else if (stored == made || after.Limit.TransferType == TransferType.Tradable && stored.Flag == made.Flag) {
+                        // Already as the new row makes it (a run before, or made since): nothing to do. A tradable
+                        // copy keeps whatever count it holds, the wire sends 4 at any count.
                     } else if (transfer.Binding != null || !IsNull(item.Binding)) {
                         result.Left.Add(new ItemLeft(Bound, item, $"flag {(int) stored.Flag}, trades {stored.Trades}"));
-                    } else if (stored != oldMade) {
+                    } else if (MoveTarget(after, stored, oldMade, made) is not { } target) {
                         result.Left.Add(new ItemLeft(Changed, item, $"flag {(int) stored.Flag}, trades {stored.Trades}; old row made {(int) oldMade.Flag}, {oldMade.Trades}"));
+                    } else if (!stored.Flag.HasFlag(TransferFlag.Trade) && target.Flag.HasFlag(TransferFlag.Trade) && stored.Trades == 0
+                               && SocketUnlocked(socket, SocketShapeOf(item.ItemId, before, item.Rarity, table))) {
+                        // A socket scroll with a trade deduction leaves a copy with 0 trades and without the trade bit,
+                        // which is also what the old row made at a trade rarity without trades (0, 0) and what a
+                        // used-up limited copy holds (16, 0): with its sockets unlocked the copy stays as it is.
+                        result.Left.Add(new ItemLeft(Changed, item, $"flag {(int) stored.Flag}, trades {stored.Trades}; sockets unlocked ({Describe(socket)}), a deduction scroll may have made it untradeable"));
                     } else {
-                        newTransfer = transfer with { Flag = made.Flag, RemainTrades = made.Trades };
+                        made = target;
+                        newTransfer = transfer with { Flag = target.Flag, RemainTrades = target.Trades };
                         transferDone = true;
                     }
                 }
@@ -267,6 +275,35 @@ public static class ItemValuesPlan {
                 transferDone, socketDone, socketTransferDone));
         }
         return result;
+    }
+
+    // The flag and trades a stored unbound copy moves to, or null when it stays (logged as changed). A copy as the old
+    // row made it takes the new row's. A tradable copy (type 0) the old row made LimitTrade keeps its count whatever
+    // it is, and an untradeable one (type 1) with LimitTrade drops it: the wire sends the rule by type, 4 and 0, at
+    // any count (the old server's trade deduction and a used-up trade left such copies at another count).
+    private static (TransferFlag Flag, int Trades)? MoveTarget(ItemValueRow after,
+            (TransferFlag Flag, int Trades) stored, (TransferFlag Flag, int Trades) oldMade, (TransferFlag Flag, int Trades) made) {
+        if (stored == oldMade) {
+            return made;
+        }
+        switch (after.Limit.TransferType) {
+            case TransferType.Tradable when stored.Flag == TransferFlag.LimitTrade:
+                return (made.Flag, stored.Trades);
+            case TransferType.Untradeable when stored.Flag == TransferFlag.LimitTrade:
+                return made;
+            default:
+                return null;
+        }
+    }
+
+    // Whether a copy's stored sockets show an unlock past the row's open count (an unlocked socket is how a scroll
+    // with a trade deduction leaves a copy), or sockets a row of none makes no copy with. A random open count
+    // (earring, necklace, ring without a socket id) is not known afterwards: the copy counts as not unlocked.
+    private static bool SocketUnlocked(DbSocket? socket, SocketShape shape) {
+        if (socket == null || shape.Random) {
+            return false;
+        }
+        return shape.None || socket.Sockets.Length > shape.OpenSlots;
     }
 
     // The items whose row had no glamour forge count before the re-ingest and has one after (the played client's

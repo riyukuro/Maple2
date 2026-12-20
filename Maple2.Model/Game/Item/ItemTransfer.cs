@@ -64,12 +64,15 @@ public sealed class ItemTransfer : IByteSerializable, IByteDeserializable {
     }
 
     // A binding the item takes whatever its transfer rule, e.g. at a skin socket unlock; false when it is bound already.
+    // The item takes the bind bit too: the client shows and writes a binding only for a rule with that bit
+    // (CItemTransfer::HasBindingRule, CItemTransfer::vfunc_1), and KMS2 sends a bound untradeable item as 8.
     public bool BindAnyway(Character character) {
         if (Binding != null) {
             return false;
         }
 
         Binding = new ItemBinding(character.Id, character.Name);
+        Flag |= TransferFlag.Bind;
         return true;
     }
 

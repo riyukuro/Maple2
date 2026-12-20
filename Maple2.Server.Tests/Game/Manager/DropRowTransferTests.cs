@@ -46,7 +46,7 @@ public class DropRowTransferTests {
 
     [Test]
     public void TradeDeduction_TakesTheOneTrade() {
-        GameItem item = Open(11200072, 1, (TransferType) 1, Row(11200072, 1, true, false, false), out _);
+        GameItem item = Open(11200072, 1, (TransferType) 0, Row(11200072, 1, true, false, false), out _);
 
         Assert.That(item.Transfer!.RemainTrades, Is.EqualTo(0));
         Assert.That(item.Transfer.RepackageCount, Is.EqualTo(0));
@@ -56,7 +56,7 @@ public class DropRowTransferTests {
     // Without the flags the item keeps its trade.
     [Test]
     public void NoFlags_KeepsTheTrade() {
-        GameItem item = Open(11200072, 1, (TransferType) 1, Row(11200072, 1, false, false, false), out _);
+        GameItem item = Open(11200072, 1, (TransferType) 0, Row(11200072, 1, false, false, false), out _);
 
         Assert.That(item.Transfer!.RemainTrades, Is.EqualTo(1));
     }

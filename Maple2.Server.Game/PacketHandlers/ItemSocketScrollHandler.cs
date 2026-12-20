@@ -81,34 +81,25 @@ public class ItemSocketScrollHandler : FieldPacketHandler {
                 return;
             }
 
-            bool ruleChanged = Unlock(item, metadata);
+            Unlock(item, metadata);
             session.Send(ItemSocketScrollPacket.Unlock(item, true));
-            if (ruleChanged) {
-                // The unlock answer carries only the trade count (FUN_14062a230 sets it with SetTransferCount); the
-                // item's update gives the client the rule without the Trade bit.
-                session.Send(ItemInventoryPacket.UpdateItem(item));
-            }
         }
     }
 
     // The scroll opens its socket count. A scroll with tradableCountDeduction (a bool in the client's
-    // CItemSocketScrollData) makes the item untradable: UIItemSocketScrollDialog::FUN_140f66680 warns with
+    // CItemSocketScrollData) takes the item's trades left: UIItemSocketScrollDialog::FUN_140f66680 warns with
     // s_itemsocket_scroll_tradableCountDeduction_desc ("accessories with unlocked sockets are untradable"). The item
-    // loses all its trades left, not one, and its trade rule bit: the client's tradable test (CItemTransfer
-    // FUN_140635590, as CanListOnBlackMarket) passes with LimitTrade (0x10) and trades left, or else with the Trade
-    // bit (4) alone, and it reads the rule from the item's transfer bytes. So a freely tradable accessory becomes
-    // untradable too, as the warning says for any accessory (TradeRules.IsTradeable). True when the Trade bit went.
+    // loses all its trades left, not one. A tradable copy (type 0) is tradeable at any count, as retail and the
+    // client's rule by type have it (11600126 at count 0 is rule 4), so it keeps its Trade bit and stays tradeable
+    // at 0 trades; the types that limit trades with LimitTrade (0x10) become untradeable at 0 (TradeRules.IsTradeable).
     public static bool Succeeds(ItemSocketScrollMetadata metadata, int roll) => roll < metadata.SuccessRate;
 
-    public static bool Unlock(Item item, ItemSocketScrollMetadata metadata) {
+    public static void Unlock(Item item, ItemSocketScrollMetadata metadata) {
         item.Socket!.UnlockSlots = metadata.SocketCount;
         if (metadata.TradableCountDeduction == 0 || item.Transfer == null) {
-            return false;
+            return;
         }
         item.Transfer.RemainTrades = 0;
-        bool hadTrade = item.Transfer.Flag.HasFlag(TransferFlag.Trade);
-        item.Transfer.Flag &= ~TransferFlag.Trade;
-        return hadTrade;
     }
 
     // The client's checks in its order (FUN_140627450, itemsocketsystemutil.cpp:294): usePart 8, slot 5, rank 6,

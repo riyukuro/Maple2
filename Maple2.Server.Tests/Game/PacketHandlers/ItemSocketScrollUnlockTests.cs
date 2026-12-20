@@ -6,8 +6,9 @@ using Maple2.Server.Game.PacketHandlers;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
-// The socket scroll's unlock (ItemSocketScrollHandler.Unlock): a scroll with tradableCountDeduction leaves the item
-// untradable, as the client's dialog warns (s_itemsocket_scroll_tradableCountDeduction_desc).
+// The socket scroll's unlock (ItemSocketScrollHandler.Unlock): a scroll with tradableCountDeduction takes all the
+// item's trades left (s_itemsocket_scroll_tradableCountDeduction_desc). A limited copy is then untradeable; a tradable
+// copy keeps its trade bit and stays tradeable, as retail sends it (rule 4 at count 0, 11600126).
 public class ItemSocketScrollUnlockTests {
     private static ItemSocketScrollMetadata Scroll(int deduction) {
         return new ItemSocketScrollMetadata(MinLevel: 50, MaxLevel: 50, ItemTypes: [12], Rarities: [4], SocketCount: 1,
@@ -21,16 +22,18 @@ public class ItemSocketScrollUnlockTests {
         };
     }
 
-    // A freely tradable accessory (the Trade bit, no trade count): before, it kept the bit and stayed tradable.
-    [Test]
-    public void DeductionScroll_FreelyTradable_BecomesUntradable() {
-        Item item = Accessory(0, TransferFlag.Trade | TransferFlag.Split);
-        bool ruleChanged = ItemSocketScrollHandler.Unlock(item, Scroll(1));
+    // A tradable accessory (the Trade bit) keeps it after the deduction: tradeable at 0 trades, and it still drops to
+    // the field instead of being destroyed.
+    [TestCase(0)]
+    [TestCase(3)]
+    public void DeductionScroll_Tradable_StaysTradeable(int tradesLeft) {
+        Item item = Accessory(tradesLeft, TransferFlag.Trade | TransferFlag.Split);
+        ItemSocketScrollHandler.Unlock(item, Scroll(1));
         Assert.Multiple(() => {
-            Assert.That(ruleChanged, Is.True);
-            Assert.That(item.Transfer!.Flag.HasFlag(TransferFlag.Trade), Is.False);
-            Assert.That(item.Transfer.Flag.HasFlag(TransferFlag.Split), Is.True);
-            Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.False);
+            Assert.That(item.Transfer!.RemainTrades, Is.EqualTo(0));
+            Assert.That(item.Transfer.Flag, Is.EqualTo(TransferFlag.Trade | TransferFlag.Split));
+            Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.True);
+            Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.True);
         });
     }
 
@@ -45,9 +48,8 @@ public class ItemSocketScrollUnlockTests {
     [Test]
     public void DeductionScroll_LeavesNoTrades() {
         Item item = Accessory(3);
-        bool ruleChanged = ItemSocketScrollHandler.Unlock(item, Scroll(1));
+        ItemSocketScrollHandler.Unlock(item, Scroll(1));
         Assert.Multiple(() => {
-            Assert.That(ruleChanged, Is.False);
             Assert.That(item.Socket!.UnlockSlots, Is.EqualTo(1));
             Assert.That(item.Transfer!.RemainTrades, Is.EqualTo(0));
             Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.False);

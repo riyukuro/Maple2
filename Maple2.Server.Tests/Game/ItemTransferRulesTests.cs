@@ -3,6 +3,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game;
@@ -27,6 +28,49 @@ public class ItemTransferRulesTests {
         Item item = ItemOf(TransferType.Tradable, tradableCount, tradeMaxRarity, rarity);
         Assert.That(item.Transfer!.Flag & ~TransferFlag.Split, Is.EqualTo(TransferFlag.Trade));
         Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.True);
+    }
+
+    // A tradable copy is tradeable at any count: retail sends 4 for 11600126 (rarity 4, 1 trade in its data) at count 0
+    // too (builds 2506-2522), so a used-up copy is not limited, can be dropped to the field and still lists.
+    [TestCase(1)]
+    [TestCase(0)]
+    public void Tradable_StaysTradeableAtZeroTrades(int tradesLeft) {
+        Item item = ItemOf(TransferType.Tradable, 1, 4, 4);
+        item.Transfer!.RemainTrades = tradesLeft;
+        Assert.Multiple(() => {
+            Assert.That(item.Transfer.Flag & ~TransferFlag.Split, Is.EqualTo(TransferFlag.Trade));
+            Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.True);
+            Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.True);
+        });
+    }
+
+    // An untradeable item is sent no bit whatever its trades, so it never trades.
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(3)]
+    public void Untradeable_IsNeverTradeable(int tradableCount) {
+        Item item = ItemOf(TransferType.Untradeable, tradableCount, 4, 4);
+        Assert.Multiple(() => {
+            Assert.That(item.Transfer!.Flag, Is.EqualTo(TransferFlag.None));
+            Assert.That(item.Transfer.RemainTrades, Is.EqualTo(0));
+            Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.False);
+        });
+    }
+
+    // A bound untradeable item (a skin socket unlock binds it) is sent 8, as KMS2 sends one: the client shows and
+    // writes a binding only for a rule with the bind bit.
+    [TestCase(TransferType.Untradeable, 0)]
+    [TestCase(TransferType.Untradeable, 1)]
+    public void BindAnyway_AddsTheBindBit(TransferType type, int tradableCount) {
+        Item item = ItemOf(type, tradableCount, 4, 4);
+        Assert.That(item.Transfer!.BindAnyway(new Character { Id = 5, Name = "a", Mastery = new Mastery() }), Is.True);
+
+        var writer = new ByteWriter();
+        writer.WriteClass<ItemTransfer>(item.Transfer);
+        var reader = new ByteReader(writer.ToArray(), 0);
+
+        Assert.That(reader.ReadInt(), Is.EqualTo((int) TransferFlag.Bind));
+        Assert.That(item.Transfer.Binding!.CharacterId, Is.EqualTo(5));
     }
 
     // A black-market-only item is always 4 (trade), also at or past its trade rarity.
@@ -69,7 +113,8 @@ public class ItemTransferRulesTests {
     [TestCase(TransferType.Tradable, 0, 4, 4, 0)]        // 10 (builds 2503-2524; builds up to 2504 sent 0 for it)
     [TestCase(TransferType.Tradable, 1, 4, 4, 1)]        // 31 (builds 2506-2522; builds up to 2504 sent 16 for it)
     [TestCase(TransferType.Untradeable, 0, 1, 0, 0)]     // 9834
-    [TestCase(TransferType.Untradeable, 1, 1, 16, 1)]    // 328
+    [TestCase(TransferType.Untradeable, 1, 1, 0, 0)]     // ComputeRule 0 by type; 50600248 and 20302942 (trades in the data, rarity 4) are 0, count 0
+    [TestCase(TransferType.Untradeable, 1, 4, 0, 0)]     // as above
     [TestCase(TransferType.BindOnEquip, 1, 4, 24, 1)]    // 100
     [TestCase(TransferType.BindOnEquip, 1, 1, 24, 1)]    // 397
     [TestCase(TransferType.BindOnEquip, 0, 4, 24, 1)]    // 4 (pack rows with no trades; 11 more at rarity 5)

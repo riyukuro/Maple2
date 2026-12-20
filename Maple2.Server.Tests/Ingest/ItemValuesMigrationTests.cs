@@ -24,6 +24,7 @@ public class ItemValuesMigrationTests {
     private static readonly ItemSocketTable Sockets = new(new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>> {
         [1002] = new Dictionary<int, ItemSocketMetadata> { [0] = new(2, 2) },
         [9001] = new Dictionary<int, ItemSocketMetadata> { [0] = new(2, 0) },
+        [1003] = new Dictionary<int, ItemSocketMetadata> { [0] = new(3, 1) },
     });
 
     private static ItemValueRow Row(TransferType type, int trades = 0, int tradeMaxRarity = 4, int socketId = 0, int slotMax = 1,
@@ -238,7 +239,8 @@ public class ItemValuesMigrationTests {
     }
 
     // The old rule is the one Item.TransferFlagOf had: every type but 3 and 5 is made as the new rule makes it, a
-    // tradable row at or past its trade rarity apart (4 now; 0 or 16 then).
+    // tradable row at or past its trade rarity apart (4 now; 0 or 16 then) and an untradeable row with trades (0 now;
+    // 16 then).
     [Test]
     public void OldRule_DiffersOnlyForBindOnEquipAndBindOnTrade(
             [Values] TransferType type, [Values(0, 1)] int trades, [Values(1, 4, 6)] int rarity) {
@@ -246,9 +248,63 @@ public class ItemValuesMigrationTests {
         bool differs = ItemValuesPlan.OldTransferOf(row, rarity) != ItemValuesPlan.NewTransferOf(Armor, row, rarity);
         if (type == TransferType.Tradable) {
             Assert.That(differs, Is.EqualTo(rarity >= row.Limit.TradeMaxRarity));
+        } else if (type == TransferType.Untradeable) {
+            Assert.That(differs, Is.EqualTo(trades > 0));
         } else if (type is not (TransferType.BindOnEquip or TransferType.BindOnTrade)) {
             Assert.That(differs, Is.False);
         }
+    }
+
+    // A tradable row (type 0) at its trade rarity: the old server made it 0 (no trades in the data) or 16 (trades), and
+    // used it down to 16 with 0 left; the client's rule by type is 4 at any count, so the copies as made and the
+    // used-up ones take 6 (trade and split) and keep their count.
+    [TestCase(TransferFlag.LimitTrade, 1, 1)]
+    [TestCase(TransferFlag.LimitTrade, 0, 1)]
+    [TestCase(TransferFlag.LimitTrade, 3, 3)]
+    public void Tradable_LimitedCopyAnyCount_BecomesTradeable(TransferFlag stored, int count, int dataTrades) {
+        ItemValueRow row = Row(TransferType.Tradable, trades: dataTrades);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(stored, count))]);
+        ItemChange change = plan.Changes.Single();
+        DbTransfer written = Read(change.NewTransfer);
+        Assert.That((written.Flag, written.RemainTrades), Is.EqualTo((TransferFlag.Trade | TransferFlag.Split, count)));
+        Assert.That(plan.Left, Is.Empty);
+    }
+
+    [Test]
+    public void Tradable_NoTradesCopyAsMade_BecomesTradeable() {
+        ItemValueRow row = Row(TransferType.Tradable);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.None, 0))]);
+        Assert.That((plan.Changes.Single().NewFlag, plan.Changes.Single().NewTrades), Is.EqualTo((TransferFlag.Trade | TransferFlag.Split, 0)));
+    }
+
+    // A deduction scroll of the old server left a copy with 0 trades and no trade bit and its sockets unlocked (sockets
+    // 3, 1 open as made): the copy stays and is logged; a copy with the socket as made is the old row's own shape.
+    [TestCase(TransferFlag.None, 0)]
+    [TestCase(TransferFlag.LimitTrade, 0)]
+    public void Tradable_SocketUnlockedCopyWithNoTrades_IsLeft(TransferFlag stored, int dataTrades) {
+        ItemValueRow row = Row(TransferType.Tradable, trades: dataTrades, socketId: 1003);
+        string unlocked = JsonSerializer.Serialize(new DbSocket(3, new Maple2.Database.Model.ItemGemstone[2]), PropertyBuilderExtensions.Options);
+        string asMade = JsonSerializer.Serialize(new DbSocket(3, new Maple2.Database.Model.ItemGemstone[1]), PropertyBuilderExtensions.Options);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [
+            Copy(1, Armor, 4, Transfer(stored, 0), socket: unlocked),
+            Copy(2, Armor, 4, Transfer(stored, 0), socket: asMade),
+        ]);
+        Assert.That(plan.Changes.Select(change => change.Item.Uid), Is.EqualTo(new long[] { 2 }));
+        ItemLeft left = plan.Left.Single();
+        Assert.That((left.Item.Uid, left.Reason), Is.EqualTo((1L, ItemValuesPlan.Changed)));
+    }
+
+    // An untradeable row (type 1) with trades in its data was made 16 and sent that; the client's rule is 0 at any
+    // count (50600248 at rarity 4 is rule 0, count 0), so a copy as made, or stored 16 at any count, takes 0 and 0.
+    [TestCase(1, 1)]
+    [TestCase(0, 1)]
+    [TestCase(2, 2)]
+    public void Untradeable_LimitedCopy_BecomesUntradeable(int stored, int dataTrades) {
+        ItemValueRow row = Row(TransferType.Untradeable, trades: dataTrades);
+        ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.LimitTrade, stored))]);
+        ItemChange change = plan.Changes.Single();
+        DbTransfer written = Read(change.NewTransfer);
+        Assert.That((written.Flag, written.RemainTrades), Is.EqualTo((TransferFlag.None, 0)));
     }
 
     // The glamour forge count (extractions left) of the items the played client's extraction table lists and the

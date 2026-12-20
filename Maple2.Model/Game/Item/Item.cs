@@ -162,11 +162,14 @@ public class Item : IByteSerializable, IByteDeserializable {
             case TransferType.Tradable:
                 // ComputeRule gives type 0 the trade bit (4) at every rarity, with no trade count and no rarity. KMS2
                 // sends every unbound tradable record as 4 from build 2506, also at the item's trade max rarity and
-                // above, with or without a pack row trade count (rarity 4, 41 records of 9 items, builds 2503-2524).
-                // Builds up to 2504 sent 16 for a pack row with trades and 0 for one without.
+                // above, with or without a pack row trade count, and also with the count at 0 (11600126, rarity 4:
+                // 16 in build 2502, 4 with trades left or none in builds 2506-2522). So a tradable copy is always
+                // tradeable here, the trades left are only the count, and the server never limits it.
                 return TransferFlag.Trade | TransferFlag.Split;
             case TransferType.Untradeable:
-                return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
+                // ComputeRule gives type 1 no bit at all, whatever trades its pack row lists (50600248, rarity 4:
+                // rule 0, count 0).
+                return TransferFlag.None;
             case TransferType.BindOnEquip:
                 // CItemTransfer::ComputeRule (itemsocketsystemutil.cpp:3097-3124) gives type 3 bind and limited trade
                 // (0x18) at every rarity. KMS2 sends every unbound bind-on-equip record so (24; rarity 1-5, builds
@@ -202,6 +205,9 @@ public class Item : IByteSerializable, IByteDeserializable {
     // tradableCount stands when it has one. KMS2 sends bind-on-equip and bind-on-trade items whose pack row has 0
     // trades with 1 (rarity 4-5, builds 2504-2532).
     public static int TradesOf(ItemMetadata metadata) {
+        if (metadata.Limit.TransferType == TransferType.Untradeable) {
+            return 0;
+        }
         if (metadata.Property.TradableCount > 0) {
             return metadata.Property.TradableCount;
         }
