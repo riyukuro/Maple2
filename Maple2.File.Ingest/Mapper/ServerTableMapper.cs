@@ -3870,15 +3870,29 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         if (entry == null || clientReader == null) {
             return new HideAndSeekTable(new Dictionary<int, HideAndSeekTable.Field>());
         }
+        Dictionary<int, string> nifs = RideNifs(clientReader, playedReader, out int playedNifs);
+        HideAndSeekTable table = MapHideAndSeek(xmlReader.GetXmlDocument(entry),
+            row => FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(row.GetAttribute("locale")),
+            rideId => nifs.GetValueOrDefault(rideId), HideAndSeekProps);
+        Console.WriteLine($"hideAndSeek: {table.Entries.Count} fields, {table.Entries.Values.Sum(field => field.Props.Count)} rides with a prop"
+            + (playedReader != null ? $"; {playedNifs} ride nifs taken from the played client's riding data" : ""));
+        return table;
+    }
+
+    // Ride id -> nif, the prop model a hide-and-seek object ride turns its rider into: the pack's rides, then the played
+    // client's over them (PlayedRides); the object rides only the played client has (most of the ridingObject lists)
+    // have their nif there alone. playedNifs counts the nifs the played client adds or changes.
+    public static Dictionary<int, string> RideNifs(M2dReader clientReader, M2dReader? playedReader, out int playedNifs) {
         var nifs = new Dictionary<int, string>();
         foreach ((int id, Maple2.File.Parser.Xml.Riding.Riding riding) in new RidingParser(clientReader).Parse()) {
             nifs[id] = riding.basic.nif;
         }
-        HideAndSeekTable table = MapHideAndSeek(xmlReader.GetXmlDocument(entry),
-            row => FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(row.GetAttribute("locale")),
-            rideId => nifs.GetValueOrDefault(rideId), HideAndSeekProps);
-        Console.WriteLine($"hideAndSeek: {table.Entries.Count} fields, {table.Entries.Values.Sum(field => field.Props.Count)} rides with a prop");
-        return table;
+        playedNifs = 0;
+        foreach ((int id, PlayedRides.Ride ride) in PlayedRides.Read(playedReader)) {
+            if (nifs.GetValueOrDefault(id) != ride.Nif) playedNifs++;
+            nifs[id] = ride.Nif;
+        }
+        return nifs;
     }
 
     // The map's xblock (map/<id>.xml environment xblock name, the first one) -> model name (lower case, the trailing

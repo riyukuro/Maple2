@@ -1,0 +1,159 @@
+using System.Collections.Generic;
+using System.Xml;
+using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// A played riding/<id>.xml row is read as the client's LoadRiding reads it (PlayedRides): the last available row, the
+// client's defaults for an attribute left out, the seats of <passengers>, and a ride both have takes the played fields.
+[NonParallelizable]
+public class PlayedRidesTests {
+    private Dictionary<string, int> oldFeatures = null!;
+
+    [SetUp]
+    public void EnableOneFeature() {
+        oldFeatures = FeatureLocaleFilter.Features;
+        FeatureLocaleFilter.Features = new Dictionary<string, int> { ["MassiveHideAndSeek"] = 1 };
+    }
+
+    [TearDown]
+    public void RestoreTheFeatures() {
+        FeatureLocaleFilter.Features = oldFeatures;
+    }
+
+    private static XmlDocument Document(string inner) {
+        var document = new XmlDocument();
+        document.LoadXml($"<ms2>{inner}</ms2>");
+        return document;
+    }
+
+    private static PlayedRides.Ride Read(string riding, float? summonDefault = 1f) {
+        XmlElement? row = PlayedRides.Last(Document(riding));
+        Assert.That(row, Is.Not.Null);
+        return PlayedRides.Read(50600269, row!, summonDefault);
+    }
+
+    [Test]
+    public void AnAttributeLeftOut_HoldsTheClientsDefault() {
+        PlayedRides.Ride ride = Read("<riding><basic id=\"50600269\" kfm=\"50600269_R_Cloud\" /></riding>");
+        RideMetadata metadata = ride.Metadata;
+        Assert.Multiple(() => {
+            Assert.That(metadata.Id, Is.EqualTo(50600269));
+            Assert.That(metadata.Model, Is.EqualTo("50600269_R_Cloud"));
+            Assert.That(metadata.Basic.Type, Is.EqualTo(RideOnType.Default));
+            Assert.That(metadata.Basic.SkillSetId, Is.EqualTo(0));
+            // RideeData::Basic::Basic: the SummonRideeDuration constant, walkSpeed 1, the other speeds 0.
+            Assert.That(metadata.Basic.SummonTime, Is.EqualTo(1f));
+            Assert.That(ride.SummonTimeNamed, Is.False);
+            Assert.That(metadata.Speed, Is.EqualTo(new RideMetadataSpeed(1f, 0, 0, 0)));
+            Assert.That(metadata.Basic.RunXStamina, Is.EqualTo(0));
+            Assert.That(metadata.Basic.EnableSwim, Is.False);
+            Assert.That(metadata.Basic.FallDamageDown, Is.EqualTo(0));
+            Assert.That(metadata.Basic.DisablePickUp, Is.False);
+            Assert.That(metadata.Basic.Passengers, Is.EqualTo(0));
+            Assert.That(metadata.Stats, Is.Empty);
+            Assert.That(ride.Nif, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void NamedAttributes_AreTaken() {
+        PlayedRides.Ride ride = Read("""
+            <riding>
+              <basic id="99910051" type="battle" nif="ride_nif" kfm="99910051_R_Golem" skillSetID="99910050" rideSummonCastTime="0.08"
+                     walkSpeed="2" runSpeed="5.25" runXSpeed="7" swimSpeed="1.5" enableSwim="1" runXConsumeEp="15"
+                     fallDamageDown="30" disablePickUp="1" />
+              <collision height="130" />
+              <stat hp="5000" pap="120" />
+              <passengers>
+                <passenger passengerid="0" />
+                <passenger passengerid="1" />
+                <passenger passengerid="2" feature="NotOpen" />
+              </passengers>
+            </riding>
+            """);
+        RideMetadata metadata = ride.Metadata;
+        Assert.Multiple(() => {
+            Assert.That(metadata.Basic.Type, Is.EqualTo(RideOnType.Battle));
+            Assert.That(metadata.Model, Is.EqualTo("99910051_R_Golem"));
+            Assert.That(ride.Nif, Is.EqualTo("ride_nif"));
+            Assert.That(metadata.Basic.SkillSetId, Is.EqualTo(99910050));
+            Assert.That(metadata.Basic.SummonTime, Is.EqualTo(0.08f));
+            Assert.That(ride.SummonTimeNamed, Is.True);
+            Assert.That(metadata.Speed, Is.EqualTo(new RideMetadataSpeed(2f, 5.25f, 7f, 1.5f)));
+            Assert.That(metadata.Basic.EnableSwim, Is.True);
+            Assert.That(metadata.Basic.RunXStamina, Is.EqualTo(15));
+            Assert.That(metadata.Basic.FallDamageDown, Is.EqualTo(30));
+            Assert.That(metadata.Basic.DisablePickUp, Is.True);
+            // The seat of a feature that is not open is not read (FUN_140784010 checks each <passenger>).
+            Assert.That(metadata.Basic.Passengers, Is.EqualTo(2));
+            Assert.That(metadata.Stats, Is.EquivalentTo(new Dictionary<BasicAttribute, long> {
+                [BasicAttribute.Health] = 5000,
+                [BasicAttribute.PhysicalAtk] = 120,
+            }));
+        });
+    }
+
+    [Test]
+    public void TheLastAvailableRow_IsTheRide() {
+        Assert.Multiple(() => {
+            // An object ride of an open feature; a later row of a closed feature is not available.
+            PlayedRides.Ride ride = Read("""
+                <riding><basic type="default" kfm="first" /></riding>
+                <riding feature="MassiveHideAndSeek"><basic type="object" kfm="second" /></riding>
+                <riding feature="NotOpen"><basic type="battle" kfm="third" /></riding>
+                """);
+            Assert.That(ride.Metadata.Model, Is.EqualTo("second"));
+            Assert.That(ride.Metadata.Basic.Type, Is.EqualTo(RideOnType.Object));
+            Assert.That(PlayedRides.Last(Document("<riding feature=\"NotOpen\"><basic /></riding>")), Is.Null);
+        });
+    }
+
+    [Test]
+    public void NoSummonDuration_LeavesTheSummonTimeToThePack() {
+        RideMetadata pack = Read("<riding><basic kfm=\"pack\" rideSummonCastTime=\"0.1\" walkSpeed=\"1\" /></riding>").Metadata;
+        PlayedRides.Ride unnamed = Read("<riding><basic kfm=\"played\" /></riding>", null);
+        var counts = new PlayedRides.Counts();
+        RideMetadata merged = PlayedRides.Merge(pack, unnamed, summonDefaultKnown: false, counts);
+        Assert.Multiple(() => {
+            Assert.That(merged.Model, Is.EqualTo("played"));
+            Assert.That(merged.Basic.SummonTime, Is.EqualTo(0.1f));
+            Assert.That(counts.SummonTimeKept, Is.EqualTo(1));
+            Assert.That(counts.SummonTime, Is.EqualTo(0));
+            Assert.That(counts.Model, Is.EqualTo(1));
+        });
+
+        // With the constant known the client's default is the cast time.
+        counts = new PlayedRides.Counts();
+        merged = PlayedRides.Merge(pack, Read("<riding><basic kfm=\"pack\" walkSpeed=\"1\" /></riding>", 1f), summonDefaultKnown: true, counts);
+        Assert.Multiple(() => {
+            Assert.That(merged.Basic.SummonTime, Is.EqualTo(1f));
+            Assert.That(counts.SummonTime, Is.EqualTo(1));
+            Assert.That(counts.Model, Is.EqualTo(0));
+            Assert.That(counts.Rides, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void ARideBothHave_CountsEachChangedField() {
+        RideMetadata pack = Read("""
+            <riding><basic kfm="k" walkSpeed="1" /><passengers /></riding>
+            """).Metadata;
+        PlayedRides.Ride played = Read("""
+            <riding><basic kfm="k" runSpeed="5" /><stat hp="10" /><passengers><passenger passengerid="0" /></passengers></riding>
+            """);
+        var counts = new PlayedRides.Counts();
+        RideMetadata merged = PlayedRides.Merge(pack, played, summonDefaultKnown: true, counts);
+        Assert.Multiple(() => {
+            Assert.That(merged, Is.SameAs(played.Metadata));
+            Assert.That(counts.Passengers, Is.EqualTo(1));
+            Assert.That(counts.Speed, Is.EqualTo(1));
+            Assert.That(counts.Stats, Is.EqualTo(1));
+            Assert.That(counts.Model + counts.Type + counts.SkillSetId + counts.SummonTime + counts.RunXStamina + counts.EnableSwim
+                + counts.FallDamageDown + counts.DisablePickUp, Is.EqualTo(0));
+        });
+    }
+}

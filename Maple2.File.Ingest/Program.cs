@@ -343,7 +343,7 @@ var mapMapper = new MapMapper(xmlReader, language, playedReader);
 UpdateDatabase(metadataContext, mapMapper);
 UpdateDatabase(metadataContext, new UgcMapMapper(xmlReader));
 UpdateDatabase(metadataContext, new ExportedUgcMapMapper(xmlReader));
-UpdateDatabase(metadataContext, new RideMapper(xmlReader));
+UpdateDatabase(metadataContext, new RideMapper(xmlReader, playedReader));
 UpdateDatabase(metadataContext, new ScriptMapper(xmlReader, language, playedReader));
 UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader));
 UpdateDatabase(metadataContext, new TableMapper(xmlReader, language, playedReader, serverReader, locale));

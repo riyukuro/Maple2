@@ -1,4 +1,5 @@
-﻿using Maple2.File.IO;
+﻿using Maple2.File.Ingest.Helpers;
+using Maple2.File.IO;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Riding;
 using Maple2.Model.Enum;
@@ -6,20 +7,51 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.File.Ingest.Mapper;
 
+// The rides of the data folder's pack, with the played client's riding/ data over them (PlayedRides): a ride both
+// have takes the played client's fields, a ride only the played client has is added (the items and additional
+// effects that name it summon it), and a ride only the pack has stays as the pack has it. Without a played client
+// the pack's rides as they are.
 public class RideMapper : TypeMapper<RideMetadata> {
     private readonly RidingParser parser;
+    private readonly M2dReader? playedReader;
 
-    public RideMapper(M2dReader xmlReader) {
+    public RideMapper(M2dReader xmlReader, M2dReader? playedReader = null) {
         parser = new RidingParser(xmlReader);
+        this.playedReader = playedReader;
     }
 
     protected override IEnumerable<RideMetadata> Map() {
+        Dictionary<int, PlayedRides.Ride> played = PlayedRides.Read(playedReader);
+        bool summonDefaultKnown = playedReader != null && PlayedRides.SummonRideeDuration(playedReader) != null;
+        var counts = new PlayedRides.Counts();
+        int playedOnly = 0;
+        var packIds = new HashSet<int>();
+        IEnumerable<RideMetadata> rides = QuestMapper.PlayedOverPack(Pack(packIds), playedReader == null ? null : () => played.OrderBy(entry => entry.Key).Select(entry => entry.Value.Metadata),
+            ride => ride.Id, playedReader == null ? null : played.Keys.ToHashSet(),
+            (pack, ride) => PlayedRides.Merge(pack, played[ride.Id], summonDefaultKnown, counts), () => playedOnly++);
+        foreach (RideMetadata ride in rides) {
+            yield return ride;
+        }
+        if (playedReader != null) {
+            int packOnly = packIds.Count(id => !played.ContainsKey(id));
+            Console.WriteLine($"rides: {counts.Rides} both have take the played client's fields; changed: model {counts.Model}, type {counts.Type}, "
+                + $"skill set {counts.SkillSetId}, summon time {counts.SummonTime}, dash stamina {counts.RunXStamina}, swim {counts.EnableSwim}, "
+                + $"fall damage down {counts.FallDamageDown}, passengers {counts.Passengers}, pick up {counts.DisablePickUp}, speeds {counts.Speed}, "
+                + $"stats {counts.Stats}; the pack's summon time kept for {counts.SummonTimeKept} (the played client names none)");
+            Console.WriteLine($"rides: {playedOnly} only in the played client's riding data, read from it; {packOnly} only in the pack, kept from it"
+                + (packOnly > 0 ? ": " + string.Join(", ", packIds.Where(id => !played.ContainsKey(id)).Order().Take(10)) : ""));
+        }
+    }
+
+    // The pack's rides (riding/<id>.xml, the passengers in riding/passenger/<id>.xml); packIds collects their ids.
+    private IEnumerable<RideMetadata> Pack(HashSet<int> packIds) {
         var passengers = new Dictionary<int, int>();
         foreach ((int id, IList<PassengerRiding> data) in parser.ParsePassenger()) {
             passengers[id] = data.Count;
         }
 
         foreach ((int id, Riding data) in parser.Parse()) {
+            packIds.Add(id);
             yield return new RideMetadata(
                 Id: id,
                 Model: data.basic.kfm,
