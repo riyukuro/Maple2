@@ -5,6 +5,7 @@ using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Tools.Collision;
+using Maple2.Tools.Extensions;
 using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Game.Util;
@@ -88,16 +89,17 @@ public static class VibrateRules {
                 Center = new Vector2(Position.X, Position.Y);
                 return;
             }
-            var transform = new Transform {
-                Position = vibrate.Position,
-                RotationAnglesDegrees = vibrate.Rotation,
-            };
-            Matrix4x4 frame = transform.Transformation;
+            // The official server turns the box about x, then about y the other way round, then about z: an object
+            // tilted about x or y lies where its sends put it. Scored against every object the official server sent
+            // or skipped on KR (516) and NA (3211): 175 + 302 mismatches with this turn, 368 + 473 turning about z only
+            // (KR 50100749 on 02000332: 38 sent objects missed turning about z only, 1 with this turn).
+            Vector3 angle = vibrate.Rotation.AnglesToRadians();
+            Matrix4x4 turn = Matrix4x4.CreateRotationX(angle.X) * Matrix4x4.CreateRotationY(-angle.Y) * Matrix4x4.CreateRotationZ(angle.Z);
             var corners = new Vector2[8];
             float low = float.MaxValue, high = float.MinValue;
             for (int i = 0; i < 8; i++) {
                 var local = new Vector3(((i & 1) == 0 ? -0.5f : 0.5f) * size.X, ((i & 2) == 0 ? -0.5f : 0.5f) * size.Y, (i & 4) == 0 ? 0 : size.Z);
-                Vector3 corner = Vector3.Transform(local, frame);
+                Vector3 corner = Vector3.Transform(local, turn) + Position;
                 corners[i] = new Vector2(corner.X, corner.Y);
                 low = MathF.Min(low, corner.Z);
                 high = MathF.Max(high, corner.Z);

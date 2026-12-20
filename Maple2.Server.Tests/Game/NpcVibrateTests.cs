@@ -64,6 +64,35 @@ public class NpcVibrateTests : NpcCastFixture {
         });
     }
 
+    // An object's box turns about x, then about y the other way round, then about z (VibrateRules.ObjectShape): the
+    // official server's sends for the tilted objects (KR 50100749 on 02000332, GMS2 49003001 on 52000067) match this
+    // box. Tilted 90 about x and turned 90 about z, its 400 along y stands up along z (-200 to 200), its 50 high lies
+    // along x (0 to 50) and its 100 along x lies along y. Before, it lay flat: 400 along x, from 0 to 50 up.
+    [Test]
+    public void ObjectBox_TiltsBeforeItTurns() {
+        FieldVibrateEntity plank = Object("plank", Vector3.Zero, new Vector3(100, 400, 50), rotation: new Vector3(90, 0, 90));
+        Assert.Multiple(() => {
+            Assert.That(VibrateRules.Meets(plank, Area(25, 0, 150), BoxRange), Is.True, "up along z");
+            Assert.That(VibrateRules.Meets(plank, Area(25, 0, -190), BoxRange), Is.True, "down along z");
+            Assert.That(VibrateRules.Meets(plank, Area(150, -25, 0), BoxRange), Is.False, "not along x");
+            Assert.That(VibrateRules.Meets(plank, Area(-40, 0, 0), BoxRange), Is.False, "its height lies along +x");
+        });
+    }
+
+    // Its turn about y goes the other way round: tilted 90 about y and turned 90 about z, its 400 along y lies along x
+    // (-200 to 200), its 50 high lies along -y (-50 to 0) and its 100 along x stands from -50 to 50 up. Turning about
+    // y the same way round as about x puts its height along +y (GMS2 49003001 on 52000067: 116 of the sent objects
+    // missed before, 21 now).
+    [Test]
+    public void ObjectBox_TurnsAboutYTheOtherWayRound() {
+        FieldVibrateEntity plank = Object("plank", Vector3.Zero, new Vector3(100, 400, 50), rotation: new Vector3(0, 90, 90));
+        Assert.Multiple(() => {
+            Assert.That(VibrateRules.Meets(plank, Area(150, -25, -40), BoxRange), Is.True, "along x, below its position");
+            Assert.That(VibrateRules.Meets(plank, Area(0, 30, 0), BoxRange), Is.False, "its height lies along -y");
+            Assert.That(VibrateRules.Meets(plank, Area(0, -30, 0), BoxRange), Is.True, "its height lies along -y");
+        });
+    }
+
     // An object of no size has no box: the area meets it when it holds the object's position.
     [Test]
     public void ObjectOfNoSize_IsMetWhenTheAreaHoldsItsPosition() {
