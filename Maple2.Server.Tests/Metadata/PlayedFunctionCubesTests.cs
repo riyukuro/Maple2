@@ -34,6 +34,27 @@ public class PlayedFunctionCubesTests {
         });
     }
 
+    // An id the played client has twice is its last row, counted once (KR r124 has none); a kept pack effect the played
+    // client has no file for is named (KR: 50770010's 90000740).
+    [Test]
+    public void PlayedCubesWin_TakesTheLastRowOfAnIdAndNamesEffectsThePlayedClientLacks() {
+        FunctionCubeMetadata[] pack = [Cube(50770010, 90000740), Cube(50770003, 90000243)];
+        FunctionCubeMetadata[] played = [Cube(50201169, 1), Cube(50770010, 79070010), Cube(50770003, 79070003), Cube(50201169, 2), Cube(50770010, 79070011)];
+        int[] withData = [90000740, 90000243, 1, 2];
+        int[] playedData = [90000243, 1, 2];
+        var counts = new FunctionCubeMapper.PlayedCubeCounts();
+
+        FunctionCubeMetadata[] cubes = FunctionCubeMapper.PlayedCubesWin(pack, played, withData.Contains, counts, playedData.Contains).ToArray();
+
+        Assert.Multiple(() => {
+            Assert.That(cubes.Select(cube => (cube.Id, cube.FirstEffect?.Id ?? 0)),
+                Is.EqualTo(new[] { (50770010, 90000740), (50770003, 90000243), (50201169, 2) }));
+            Assert.That((counts.Both, counts.Added, counts.Duplicates), Is.EqualTo((2, 1, 2)));
+            Assert.That(counts.PackEffectKept, Is.EqualTo(new[] { "50770010:90000740", "50770003:90000243" }));
+            Assert.That(counts.KeptNotInPlayed, Is.EqualTo(new[] { "50770010:90000740" }));
+        });
+    }
+
     [Test]
     public void EffectIds_AreTheAdditionalEffectFiles() {
         Assert.That(FunctionCubeMapper.EffectIds(["additionaleffect/90000243.xml", "AdditionalEffect/79000001.xml", "object/50770003.xml", "additionaleffect/x.xml"]),

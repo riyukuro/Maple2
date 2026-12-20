@@ -132,6 +132,10 @@ public class PlayedAchieveCubeDataTests {
             Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(40)));
             Assert.That(kept, Has.Count.EqualTo(18));
             Assert.That(ingested[50770003].FirstEffect?.Id, Is.EqualTo(90000243));
+            // Of the kept pack effects, only 50770010's 90000740 has no file in the played client (FORK.md names it).
+            var playedEffects = new HashSet<int>(FunctionCubeMapper.EffectIds(data.Played.Files.Select(file => file.Name)));
+            Assert.That(kept.Where(id => !playedEffects.Contains(ingested[id].FirstEffect!.Id)).Select(id => $"{id}:{ingested[id].FirstEffect!.Id}"),
+                Is.EqualTo(new[] { "50770010:90000740" }));
             Assert.That(Enumerable.Range(50201169, 6).All(ingested.ContainsKey), Is.True);
         });
 

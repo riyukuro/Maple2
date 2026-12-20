@@ -96,6 +96,22 @@ public class PlayedClientAchievementsTests {
         });
     }
 
+    // An id the played client has twice is its last row, as the client's load keeps it (s_mapData.SetAt,
+    // achievedata.cpp:972), taken once and counted (KR r124 has none).
+    [Test]
+    public void PlayedRowsWin_TakesTheLastRowOfAnId() {
+        AchievementMetadata[] pack = [Trophy(22200019, "pack")];
+        AchievementMetadata[] played = [Trophy(21300105, "first"), Trophy(22200019, "early"), Trophy(21300105, "last"), Trophy(22200019, "late")];
+        var counts = new AchievementMapper.PlayedCounts();
+
+        List<AchievementMetadata> trophies = AchievementMapper.PlayedRowsWin(pack, played, counts).ToList();
+
+        Assert.Multiple(() => {
+            Assert.That(trophies.Select(trophy => (trophy.Id, trophy.Name)), Is.EqualTo(new[] { (22200019, "late"), (21300105, "last") }));
+            Assert.That((counts.Added, counts.Duplicates), Is.EqualTo((1, 2)));
+        });
+    }
+
     // Each grade as CAchieveData::Load reads it (achievedata.cpp:876-975, conditionutil.cpp:322-345).
     [Test]
     public void PlayedTrophies_ReadAsTheClientReadsThem() {

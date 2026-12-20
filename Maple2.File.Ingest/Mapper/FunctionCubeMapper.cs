@@ -13,13 +13,15 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
     private readonly FunctionCubeParser? playedParser;
 
     private readonly HashSet<int> effectIds = [];
+    private readonly HashSet<int> playedEffectIds = [];
 
     public FunctionCubeMapper(M2dReader xmlReader, M2dReader? playedReader = null) {
         parser = new FunctionCubeParser(xmlReader);
         playedParser = playedReader == null ? null : new FunctionCubeParser(playedReader);
         if (playedReader != null) {
             effectIds.UnionWith(EffectIds(xmlReader.Files.Select(file => file.Name)));
-            effectIds.UnionWith(EffectIds(playedReader.Files.Select(file => file.Name)));
+            playedEffectIds.UnionWith(EffectIds(playedReader.Files.Select(file => file.Name)));
+            effectIds.UnionWith(playedEffectIds);
         }
     }
 
@@ -44,19 +46,23 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
         }
         List<FunctionCubeMetadata> played = playedParser.Parse().Select(cube => Cube(cube.Id, cube.Data)).ToList();
         var counts = new PlayedCubeCounts();
-        foreach (FunctionCubeMetadata cube in PlayedCubesWin(pack, played, effectIds.Contains, counts)) {
+        foreach (FunctionCubeMetadata cube in PlayedCubesWin(pack, played, effectIds.Contains, counts, playedEffectIds.Contains)) {
             yield return cube;
         }
         Console.WriteLine($"function cubes: {played.Count} in the played client's object data, {counts.Added} of them only there (added: {string.Join(",", counts.AddedIds)}), "
                           + $"{counts.PackOnly} only in the pack (kept); of {counts.Both} in both, {counts.Same} same, "
                           + $"fields taken from the played client: {(counts.Fields.Count == 0 ? "none" : string.Join(", ", counts.Fields.OrderBy(field => field.Key).Select(field => $"{field.Key} {field.Value}")))}; "
-                          + $"first effects kept from the pack, the client's id has no effect data: {counts.PackEffectKept.Count} ({string.Join(",", counts.PackEffectKept)})");
+                          + $"first effects kept from the pack, the client's id has no effect data: {counts.PackEffectKept.Count} ({string.Join(",", counts.PackEffectKept)}), "
+                          + $"of them with an effect the played client has no file for (the server applies it, the client may show no icon): "
+                          + $"{counts.KeptNotInPlayed.Count} ({string.Join(",", counts.KeptNotInPlayed)}); "
+                          + $"ids read twice from the played client (the last row taken): {counts.Duplicates}");
     }
 
     public sealed class PlayedCubeCounts {
-        public int Both, Same, Added, PackOnly;
+        public int Both, Same, Added, PackOnly, Duplicates;
         public readonly List<int> AddedIds = [];
         public readonly List<string> PackEffectKept = [];
+        public readonly List<string> KeptNotInPlayed = [];
         public readonly SortedDictionary<string, int> Fields = new(StringComparer.Ordinal);
     }
 
@@ -69,9 +75,18 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
     // trophy switches name 79xxxxxx ids no pack has a file for (50710002: 79010002), where the pack's id is a real buff
     // (90000143, +2 to all four stats for an hour); the server's GiveFirstEffect gives nothing for an id it has no
     // effect for, so taking the client's id would only take the buff away. Such a cube keeps the pack's effect.
+    // playedHasEffect names the effects the played client itself has a file for: a kept pack effect it lacks (KR:
+    // 50770010's 90000740, which only the pack has) is applied by the server but may show no buff icon, so the log
+    // names it. An id the played client has twice is taken from its last row (counted in the log).
     public static IEnumerable<FunctionCubeMetadata> PlayedCubesWin(IEnumerable<FunctionCubeMetadata> pack, IReadOnlyList<FunctionCubeMetadata> played,
-            Func<int, bool> hasEffect, PlayedCubeCounts counts) {
-        Dictionary<int, FunctionCubeMetadata> playedById = played.ToDictionary(cube => cube.Id);
+            Func<int, bool> hasEffect, PlayedCubeCounts counts, Func<int, bool>? playedHasEffect = null) {
+        var playedById = new Dictionary<int, FunctionCubeMetadata>();
+        foreach (FunctionCubeMetadata cube in played) {
+            if (playedById.ContainsKey(cube.Id)) {
+                counts.Duplicates++;
+            }
+            playedById[cube.Id] = cube;
+        }
         var seen = new HashSet<int>();
         foreach (FunctionCubeMetadata packCube in pack) {
             seen.Add(packCube.Id);
@@ -83,6 +98,9 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
             counts.Both++;
             if (playedCube.FirstEffect is { } playedEffect && !hasEffect(playedEffect.Id) && packCube.FirstEffect is { } packEffect && hasEffect(packEffect.Id)) {
                 counts.PackEffectKept.Add($"{packCube.Id}:{packEffect.Id}");
+                if (playedHasEffect != null && !playedHasEffect(packEffect.Id)) {
+                    counts.KeptNotInPlayed.Add($"{packCube.Id}:{packEffect.Id}");
+                }
                 playedCube = playedCube with { FirstEffect = packEffect };
             }
             bool same = true;
@@ -99,7 +117,7 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
             if (seen.Add(playedCube.Id)) {
                 counts.Added++;
                 counts.AddedIds.Add(playedCube.Id);
-                yield return playedCube;
+                yield return playedById[playedCube.Id];
             }
         }
     }

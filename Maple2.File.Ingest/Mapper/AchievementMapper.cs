@@ -62,7 +62,8 @@ public class AchievementMapper : TypeMapper<AchievementMetadata> {
                           + $"{played.Count} read as the client reads them, {counts.Added} of them only in that client's pack (added), "
                           + $"{counts.Dropped} pack trophies the client lacks (dropped: {string.Join(",", counts.DroppedIds)}); "
                           + $"rows the client takes over the pack's: {counts.Same} same, condition {counts.Conditions}, reward {counts.Rewards}, grades {counts.Grades}, "
-                          + $"account {counts.Account}, category tags {counts.Tags}, locked {counts.Locked} ({string.Join(" | ", counts.Examples)})"
+                          + $"account {counts.Account}, category tags {counts.Tags}, locked {counts.Locked} ({string.Join(" | ", counts.Examples)}); "
+                          + $"ids the client has twice (its last row taken): {counts.Duplicates}"
                           + (dropped.Count == 0 ? "" : $"; rows the client does not load: {string.Join(" | ", dropped)}"));
     }
 
@@ -110,7 +111,7 @@ public class AchievementMapper : TypeMapper<AchievementMetadata> {
     };
 
     public sealed class PlayedCounts {
-        public int Same, Conditions, Rewards, Grades, Account, Tags, Locked, Added, Dropped;
+        public int Same, Conditions, Rewards, Grades, Account, Tags, Locked, Added, Dropped, Duplicates;
         public readonly List<int> DroppedIds = [];
         public readonly List<string> Examples = [];
     }
@@ -122,7 +123,14 @@ public class AchievementMapper : TypeMapper<AchievementMetadata> {
     // stay in the database untouched: GameStorage reads only trophies with metadata (ToAchievement), counts only those
     // (GetAchievementInfo) and writes back only what it loaded, so they come back as they were if the id returns.
     public static IEnumerable<AchievementMetadata> PlayedRowsWin(IEnumerable<AchievementMetadata> pack, IReadOnlyList<AchievementMetadata> played, PlayedCounts counts) {
-        Dictionary<int, AchievementMetadata> playedById = played.ToDictionary(trophy => trophy.Id);
+        // An id the played client has twice is its last row, as the client's load keeps it (s_mapData.SetAt, achievedata.cpp:972).
+        var playedById = new Dictionary<int, AchievementMetadata>();
+        foreach (AchievementMetadata trophy in played) {
+            if (playedById.ContainsKey(trophy.Id)) {
+                counts.Duplicates++;
+            }
+            playedById[trophy.Id] = trophy;
+        }
         var seen = new HashSet<int>();
         foreach (AchievementMetadata packTrophy in pack) {
             if (!playedById.TryGetValue(packTrophy.Id, out AchievementMetadata? playedTrophy)) {
@@ -137,7 +145,7 @@ public class AchievementMapper : TypeMapper<AchievementMetadata> {
         foreach (AchievementMetadata playedTrophy in played) {
             if (seen.Add(playedTrophy.Id)) {
                 counts.Added++;
-                yield return playedTrophy;
+                yield return playedById[playedTrophy.Id];
             }
         }
     }
