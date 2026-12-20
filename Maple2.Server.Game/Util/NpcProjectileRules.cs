@@ -53,7 +53,9 @@ public static class NpcProjectileRules {
     // Whether the box, from the start to the end of the line, overlaps the height of a player's box standing level
     // with the caster (0 to PlayerHeight above the caster's feet). The fire node the client starts from is unknown
     // here, so a path that starts or ends well above the caster cannot be told from one drawn there; those keep
-    // their range hit (chosen here: 127 fixed and 2 homing npc paths in KR).
+    // their range hit (chosen here: 127 fixed and 2 homing npc paths in KR). This is decided per path before any
+    // target is known, so it stays on the PC box's height: a path above it keeps its range hit, which is tested
+    // against each target's hit box (SkillUtils.HitShape), a mounted player's ride box too.
     public static bool ReachesGround(SkillMetadataArrow arrow, MagicPath path) {
         Vector3 direction = path.Direction.LengthSquared() > 1e-6f ? Vector3.Normalize(path.Direction) : Vector3.UnitY;
         float startZ = path.FireOffset.Z;
@@ -175,15 +177,26 @@ public static class NpcProjectileRules {
 
     // A player's hit box: the client's default PC box, 70 by 70 around the position and 150 high
     // (PC::SetDefaultBoundingBox, size (70, 35, 150), offset (0, 35, 0)). It does not turn with the player here.
+    // While the player rides, its box is the ride's (PCBase::vfunc_26, pcbase.cpp:969-974), which Ridee::vfunc_10
+    // (ridee.cpp:454-458) sets the same way from the ride's <collision>: size (width, depth / 2, height), offset
+    // (0, depth / 2, 0), so width by depth around the position and height high.
     public const float PlayerWidth = 70f;
     public const float PlayerHeight = 150f;
 
-    public static Prism PlayerBox(Vector3 position) {
-        return new Prism(new Rectangle(new Vector2(position.X, position.Y), PlayerWidth, PlayerWidth, 0), position.Z, PlayerHeight);
+    public static Prism PlayerBox(Vector3 position, RideMetadataCollision? ride = null) {
+        var center = new Vector2(position.X, position.Y);
+        return ride == null
+            ? new Prism(new Rectangle(center, PlayerWidth, PlayerWidth, 0), position.Z, PlayerHeight)
+            : new Prism(new Rectangle(center, ride.Width, ride.Depth, 0), position.Z, ride.Height);
     }
 
+    // The height of a player's hit box (PlayerBox).
+    public static float PlayerBoxHeight(RideMetadataCollision? ride = null) => ride?.Height ?? PlayerHeight;
+
     // The box widened so a pool query against the server's shapes (a player's is 100 high) finds every actor whose
-    // hit box the box can touch.
+    // hit box the box can touch. The pool is filtered by each actor's hit box (SkillUtils.Filter, HitShape), the
+    // ride box of a mounted player too, and the step's own test is the unwidened box, so the widening never decides
+    // a hit.
     public static Prism QueryBox(Prism box) {
         return new Prism(box.Polygon, box.Height.Min - PlayerHeight, box.Height.Max - box.Height.Min + 2 * PlayerHeight);
     }

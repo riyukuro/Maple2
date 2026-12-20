@@ -7,12 +7,14 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using M2dXmlGenerator;
 using Maple2.File.Ingest;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Ingest;
 
@@ -24,6 +26,23 @@ namespace Maple2.Server.Tests.Ingest;
 // MS2_PLAYED_CLIENT_XML: the test calls Assert.Ignore without them, so CI runs none of it.
 [NonParallelizable]
 public class PlayedRidesDataTests {
+    // The client's ride stat names (RideeData::Stat::FUN_140783e60, ridingtable.cpp:563-575: GetStatName(i) for i 0 to
+    // 0x22, one value each; the played table/statstringtable.xml options) and the server attribute each one is.
+    // Written out here, apart from the ingest's StatValue reader, so a wrong attribute or value is seen.
+    private static readonly Dictionary<string, BasicAttribute> StatNames = new() {
+        ["str"] = BasicAttribute.Strength, ["dex"] = BasicAttribute.Dexterity, ["int"] = BasicAttribute.Intelligence,
+        ["luk"] = BasicAttribute.Luck, ["hp"] = BasicAttribute.Health, ["hp_rgp"] = BasicAttribute.HpRegen,
+        ["hp_inv"] = BasicAttribute.HpRegenInterval, ["sp"] = BasicAttribute.Spirit, ["sp_rgp"] = BasicAttribute.SpRegen,
+        ["sp_inv"] = BasicAttribute.SpRegenInterval, ["ep"] = BasicAttribute.Stamina, ["ep_rgp"] = BasicAttribute.StaminaRegen,
+        ["ep_inv"] = BasicAttribute.StaminaRegenInterval, ["asp"] = BasicAttribute.AttackSpeed, ["msp"] = BasicAttribute.MovementSpeed,
+        ["atp"] = BasicAttribute.Accuracy, ["evp"] = BasicAttribute.Evasion, ["cap"] = BasicAttribute.CriticalRate,
+        ["cad"] = BasicAttribute.CriticalDamage, ["car"] = BasicAttribute.CriticalEvasion, ["ndd"] = BasicAttribute.Defense,
+        ["abp"] = BasicAttribute.PerfectGuard, ["jmp"] = BasicAttribute.JumpHeight, ["pap"] = BasicAttribute.PhysicalAtk,
+        ["map"] = BasicAttribute.MagicalAtk, ["par"] = BasicAttribute.PhysicalRes, ["mar"] = BasicAttribute.MagicalRes,
+        ["wapmin"] = BasicAttribute.MinWeaponAtk, ["wapmax"] = BasicAttribute.MaxWeaponAtk, ["bap"] = BasicAttribute.BonusAtk,
+        ["bap_pet"] = BasicAttribute.PetBonusAtk, ["pen"] = BasicAttribute.Piercing, ["rmsp"] = BasicAttribute.MountSpeed,
+    };
+
     [Test]
     public void EveryPlayedRide_HasTheClientsFields() {
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
@@ -52,14 +71,13 @@ public class PlayedRidesDataTests {
             bool Available(XmlElement node) =>
                 FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
 
-            // SummonRideeDuration (ms), the cast time of a ride whose row names none.
-            float summonDefault = 0;
-            bool summonKnown = false;
+            // SummonRideeDuration (ms), the cast time of a ride whose row names none; the client's own 5000 ms without
+            // a row (constantsblocks.cpp:880).
+            float summonDefault = 5f;
             PackFileEntry constants = played.Files.First(file => file.Name == "table/constants.xml");
             foreach (XmlElement row in played.GetXmlDocument(constants).SelectNodes("ms2/v")!.OfType<XmlElement>()) {
                 if (row.GetAttribute("key") == "SummonRideeDuration" && Available(row)) {
                     summonDefault = float.Parse(row.GetAttribute("value"), CultureInfo.InvariantCulture) / 1000f;
-                    summonKnown = true;
                 }
             }
 
@@ -84,6 +102,8 @@ public class PlayedRidesDataTests {
             Dictionary<int, RideMetadata> packRides = packMapper.Results.GroupBy(ride => ride.Id).ToDictionary(group => group.Key, group => group.First());
 
             var failures = new List<string>();
+            var unread = new HashSet<string>();
+            int statValues = 0, widerThanPc = 0;
             foreach ((int id, XmlElement row) in rows.OrderBy(entry => entry.Key)) {
                 if (!rides.TryGetValue(id, out RideMetadata? ride)) {
                     failures.Add($"{id}: not ingested");
@@ -94,13 +114,29 @@ public class PlayedRidesDataTests {
                 float F(string name, float fallback) => Attr(name) == "" ? fallback : float.Parse(Attr(name), CultureInfo.InvariantCulture);
                 int I(string name) => Attr(name) == "" ? 0 : int.Parse(Attr(name), CultureInfo.InvariantCulture);
                 RideOnType type = Attr("type") == "battle" ? RideOnType.Battle : Attr("type") == "object" ? RideOnType.Object : RideOnType.Default;
-                float summon = Attr("rideSummonCastTime") != "" ? F("rideSummonCastTime", 0)
-                    : summonKnown ? summonDefault : packRides.TryGetValue(id, out RideMetadata? pack) ? pack.Basic.SummonTime : 0;
+                float summon = F("rideSummonCastTime", summonDefault);
                 int seats = row.SelectSingleNode("passengers")?.SelectNodes("passenger")!.OfType<XmlElement>().Where(Available)
                     .Select(seat => seat.GetAttribute("passengerid")).Distinct().Count() ?? 0;
-                var stat = (XmlElement?) row.SelectSingleNode("stat");
-                int stats = stat?.Attributes.OfType<XmlAttribute>().Count(attribute => attribute.Value != "0" && attribute.Value != "") ?? 0;
-                long health = stat?.GetAttribute("hp") is { Length: > 0 } hp ? long.Parse(hp, CultureInfo.InvariantCulture) : 0;
+                // Every stat value by its client name, the ones the client does not read left out; the stats hold the
+                // non-zero ones (a ride stat has one value per stat, no rate).
+                var stats = new Dictionary<BasicAttribute, long>();
+                if (row.SelectSingleNode("stat") is XmlElement stat) {
+                    foreach (XmlAttribute attribute in stat.Attributes) {
+                        if (!StatNames.TryGetValue(attribute.Name, out BasicAttribute statAttribute)) {
+                            unread.Add(attribute.Name);
+                            continue;
+                        }
+                        long value = long.Parse(attribute.Value, CultureInfo.InvariantCulture);
+                        if (value != 0) stats[statAttribute] = value;
+                    }
+                }
+                statValues += stats.Count;
+                // RideeData::Collision: 100 for each of width, height and depth the row leaves out, physic false.
+                var box = (XmlElement?) row.SelectSingleNode("collision");
+                float Box(string name) => box?.GetAttribute(name) is { Length: > 0 } text ? float.Parse(text, CultureInfo.InvariantCulture) : 100f;
+                string physicText = box?.GetAttribute("physic") ?? "";
+                var collision = new RideMetadataCollision(Box("width"), Box("height"), Box("depth"), physicText == "true" || physicText == "1");
+                if (collision.Width > NpcProjectileRules.PlayerWidth || collision.Depth > NpcProjectileRules.PlayerWidth) widerThanPc++;
 
                 void Check(string field, object expected, object actual) {
                     if (!Equals(expected, actual)) failures.Add($"{id} {field}: expected {expected}, ingested {actual}");
@@ -118,11 +154,15 @@ public class PlayedRidesDataTests {
                 Check("fallDamageDown", I("fallDamageDown"), ride.Basic.FallDamageDown);
                 Check("disablePickUp", I("disablePickUp") != 0, ride.Basic.DisablePickUp);
                 Check("passengers", seats, ride.Basic.Passengers);
-                Check("stats", stats, ride.Stats.Count);
-                Check("hp", health, ride.Stats.GetValueOrDefault(BasicAttribute.Health));
+                Check("stat count", stats.Count, ride.Stats.Count);
+                foreach (BasicAttribute attribute in stats.Keys.Union(ride.Stats.Keys).Order()) {
+                    Check($"stat {attribute}", stats.GetValueOrDefault(attribute), ride.Stats.GetValueOrDefault(attribute));
+                }
+                Check("collision", collision, ride.Collision);
             }
             foreach ((int id, RideMetadata pack) in packRides.Where(entry => !rows.ContainsKey(entry.Key))) {
-                if (!rides.TryGetValue(id, out RideMetadata? ride) || ride.Model != pack.Model || ride.Basic != pack.Basic || ride.Speed != pack.Speed) {
+                if (!rides.TryGetValue(id, out RideMetadata? ride) || ride.Model != pack.Model || ride.Basic != pack.Basic || ride.Speed != pack.Speed
+                        || ride.Collision != pack.Collision || !PlayedRides.SameStats(ride.Stats, pack.Stats)) {
                     failures.Add($"{id}: the pack's ride (the played client has none) is not kept as it is");
                 }
             }
@@ -158,7 +198,8 @@ public class PlayedRidesDataTests {
                 }
             }
             TestContext.Out.WriteLine($"rides checked: {rows.Count} played, {packRides.Count} pack, {items.Results.Count(item => item.Property.Ride != 0)} items name a ride, "
-                + $"{objects} hide-and-seek object entries, {playedNifs} ride nifs from the played client");
+                + $"{objects} hide-and-seek object entries, {playedNifs} ride nifs from the played client, {statValues} stat values, "
+                + $"{widerThanPc} ride boxes wider than the PC box, stat names the client does not read: {string.Join(", ", unread.Order())}");
             Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(40)));
         } finally {
             FeatureLocaleFilter.Features = features;

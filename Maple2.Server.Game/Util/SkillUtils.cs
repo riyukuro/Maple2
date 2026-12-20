@@ -92,8 +92,18 @@ public static class SkillUtils {
     // (PC::SetDefaultBoundingBox), so an area hits a player whose box it touches, not only one whose position is
     // inside it. Before, a player was a circle of radius 10 here and a trap's box missed a player standing on the
     // edge of the trap's cube (GitHub issue #160).
+    // A riding player's box is the ride's (NpcProjectileRules.PlayerBox). Every hit test of a player goes through
+    // here: attack areas (Filter, SkillHandler), npc areas and npc shots.
     public static IPrism HitShape(IActor entity) =>
-        entity is FieldPlayer player ? NpcProjectileRules.PlayerBox(player.Position) : entity.Shape;
+        entity is FieldPlayer player ? NpcProjectileRules.PlayerBox(player.Position, RideBox(player)) : entity.Shape;
+
+    // The height of an actor's hit box (HitShape); a shot aims at its middle.
+    public static float HitHeight(IActor entity) =>
+        entity is FieldPlayer player ? NpcProjectileRules.PlayerBoxHeight(RideBox(player)) : entity.Shape.Height.Max - entity.Shape.Height.Min;
+
+    // The box of the ride a player is on, a passenger's the owner's ride (the client's GetRidee); null when it rides
+    // none. Field reads only, so a hit test allocates nothing for it.
+    public static RideMetadataCollision? RideBox(FieldPlayer player) => player.Session.Ride?.Ride?.Metadata.Collision;
 
     public static IEnumerable<T> Filter<T>(this Prism prism, IEnumerable<T> entities, int limit = 10) where T : IActor {
         HashSet<int> addedActorObjectIds = [];

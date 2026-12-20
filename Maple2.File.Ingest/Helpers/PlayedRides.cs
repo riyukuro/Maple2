@@ -22,7 +22,8 @@ namespace Maple2.File.Ingest.Helpers;
 /// - skillSetID (:357), the skill set a battle mount casts from (RideManager, SkillSetStack);
 /// - disablePickUp (:359), whether a rider may pick up items (PickupRules);
 /// - rideSummonCastTime (:361-362), in seconds; with none the client's SummonRideeDuration constant
-///   (clientconstants.h:296, table/constants.xml, in ms) is the cast time (:157). The server only stores it;
+///   (clientconstants.h:296, table/constants.xml, in ms) is the cast time (:157), 5000 ms when constants.xml has no
+///   row for it (constantsblocks.cpp:880). The server only stores it;
 /// - walkSpeed (:363, default 1), runSpeed, runXSpeed and swimSpeed (:364-366, default 0): the server's ride speed
 ///   (RideSpeed, for the distance a ride sync may move) and a pet's follow speed (PetFollow);
 /// - enableSwim (:367) and fallDamageDown (:375); the server only stores them;
@@ -30,10 +31,12 @@ namespace Maple2.File.Ingest.Helpers;
 /// - &lt;stat&gt; (FUN_140783e60, :563-600), the stats of a battle mount (RideManager, DamageCalculator, HideAndSeekField);
 /// - &lt;passengers&gt; (FUN_140784010, :607-622): each available &lt;passenger&gt; is a seat by its passengerid, the
 ///   server's seat count (Ride). The pack keeps them in riding/passenger/&lt;id&gt;.xml instead.
-/// The &lt;collision&gt; box (:396-420, 100 by 100 by 100 when not named) is not read: the client uses it only for its own
-/// physics, the ridee's character controller (ridee.cpp:456-457) and the hide-and-seek object's physic box
-/// (ridee.cpp:1189-1199), and the server's player shape is fixed (FieldPlayer.Shape) with no ride physics, so
-/// RideMetadata has no field for it. Shadow, faceCamera, the motions and the effects are the client's alone too.
+/// - &lt;collision&gt; (RideeData::Collision, :396-434): width, height and depth (100 each when the row leaves the
+///   attribute or the element out) and physic (false). While a player rides, its hit box is the ride's box
+///   (PCBase::vfunc_26, pcbase.cpp:969-974; Ridee::vfunc_10, ridee.cpp:454-458), so the server's player hit box
+///   (SkillUtils.HitShape: attack areas, npc areas and npc shots) is the ride's. physic (the hide-and-seek object's
+///   physic box, ridee.cpp:1189-1199) is only stored.
+/// Shadow, faceCamera, the motions and the effects are the client's alone.
 /// </summary>
 public static class PlayedRides {
     public class Counts {
@@ -50,13 +53,12 @@ public static class PlayedRides {
         public int DisablePickUp;
         public int Speed;
         public int Stats;
-        // The played row names no rideSummonCastTime and the played client has no SummonRideeDuration: the pack's kept.
-        public int SummonTimeKept;
+        public int Collision;
     }
 
-    // A played ride, whether its row names its summon cast time, and its nif (:350), the prop model a hide-and-seek
-    // object ride turns its rider into (ServerTableMapper.MapHideAndSeek matches it to the field's props).
-    public record Ride(RideMetadata Metadata, bool SummonTimeNamed, string Nif);
+    // A played ride and its nif (:350), the prop model a hide-and-seek object ride turns its rider into
+    // (ServerTableMapper.MapHideAndSeek matches it to the field's props).
+    public record Ride(RideMetadata Metadata, string Nif);
 
     private static readonly Regex RideFile = new(@"^riding/(\d+)\.xml$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly XmlSerializer StatSerializer = new(typeof(StatValue), new XmlRootAttribute("stat") { Namespace = "" });
@@ -67,7 +69,7 @@ public static class PlayedRides {
         if (playedReader == null) {
             return result;
         }
-        float? summonDefault = SummonRideeDuration(playedReader);
+        float summonDefault = SummonRideeDuration(playedReader);
         foreach (PackFileEntry file in playedReader.Files) {
             Match match = RideFile.Match(file.Name);
             if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id)) {
@@ -92,9 +94,8 @@ public static class PlayedRides {
         return last;
     }
 
-    // One played <riding> row as the client reads it. summonDefault is SummonRideeDuration in seconds, null when the
-    // played client has none (the metadata then holds 0 and SummonTimeNamed is false).
-    public static Ride Read(int id, XmlElement riding, float? summonDefault) {
+    // One played <riding> row as the client reads it. summonDefault is the SummonRideeDuration constant in seconds.
+    public static Ride Read(int id, XmlElement riding, float summonDefault) {
         XmlElement? basic = riding.SelectSingleNode("basic") as XmlElement;
         string Text(string name) => basic?.GetAttribute(name) ?? string.Empty;
         float Float(string name, float fallback) => float.TryParse(Text(name), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : fallback;
@@ -105,9 +106,7 @@ public static class PlayedRides {
             "object" => RideOnType.Object,
             _ => RideOnType.Default,
         };
-        bool summonNamed = basic?.HasAttribute("rideSummonCastTime") == true && float.TryParse(Text("rideSummonCastTime"),
-            NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-        float summonTime = summonNamed ? Float("rideSummonCastTime", 0) : summonDefault ?? 0;
+        float summonTime = Float("rideSummonCastTime", summonDefault);
 
         var seats = new HashSet<int>();
         if (riding.SelectSingleNode("passengers") is XmlElement passengers) {
@@ -117,6 +116,12 @@ public static class PlayedRides {
                 }
             }
         }
+
+        XmlElement? box = riding.SelectSingleNode("collision") as XmlElement;
+        float Box(string name) => float.TryParse(box?.GetAttribute(name), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 100f;
+        bool physic = box?.GetAttribute("physic") is { Length: > 0 } physicText
+            && (bool.TryParse(physicText, out bool flag) ? flag : int.TryParse(physicText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number != 0);
+        var collision = new RideMetadataCollision(Width: Box("width"), Height: Box("height"), Depth: Box("depth"), Physic: physic);
 
         IReadOnlyDictionary<BasicAttribute, long> stats = new Dictionary<BasicAttribute, long>();
         if (riding.SelectSingleNode("stat") is XmlElement stat) {
@@ -141,18 +146,14 @@ public static class PlayedRides {
                 RunSpeed: Float("runSpeed", 0),
                 RunXSpeed: Float("runXSpeed", 0),
                 SwimSpeed: Float("swimSpeed", 0)),
-            Stats: stats);
-        return new Ride(metadata, summonNamed, Text("nif"));
+            Stats: stats,
+            Collision: collision);
+        return new Ride(metadata, Text("nif"));
     }
 
-    // The ride both have: the played client's fields, each one that differs from the pack's counted. A summon cast
-    // time the played row does not name, with no SummonRideeDuration known, stays the pack's.
-    public static RideMetadata Merge(RideMetadata pack, Ride played, bool summonDefaultKnown, Counts counts) {
+    // The ride both have: the played client's fields, each one that differs from the pack's counted.
+    public static RideMetadata Merge(RideMetadata pack, Ride played, Counts counts) {
         RideMetadata ride = played.Metadata;
-        if (!played.SummonTimeNamed && !summonDefaultKnown) {
-            ride = ride with { Basic = ride.Basic with { SummonTime = pack.Basic.SummonTime } };
-            counts.SummonTimeKept++;
-        }
         counts.Rides++;
         if (pack.Model != ride.Model) counts.Model++;
         if (pack.Basic.Type != ride.Basic.Type) counts.Type++;
@@ -165,26 +166,33 @@ public static class PlayedRides {
         if (pack.Basic.DisablePickUp != ride.Basic.DisablePickUp) counts.DisablePickUp++;
         if (pack.Speed != ride.Speed) counts.Speed++;
         if (!SameStats(pack.Stats, ride.Stats)) counts.Stats++;
+        if (pack.Collision != ride.Collision) counts.Collision++;
         return ride;
     }
 
     public static bool SameStats(IReadOnlyDictionary<BasicAttribute, long> a, IReadOnlyDictionary<BasicAttribute, long> b) =>
         a.Count == b.Count && a.All(entry => b.TryGetValue(entry.Key, out long value) && value == entry.Value);
 
-    // The played client's SummonRideeDuration (table/constants.xml, the last available row), in seconds; null when it
-    // has none.
-    public static float? SummonRideeDuration(M2dReader playedReader) {
+    // The client's built-in SummonRideeDuration, in ms (constantsblocks.cpp:880), when constants.xml has no row for it.
+    public const float SummonRideeDurationDefault = 5000f;
+
+    // The played client's SummonRideeDuration (table/constants.xml, the last available row), in seconds.
+    public static float SummonRideeDuration(M2dReader playedReader) {
         PackFileEntry? entry = playedReader.Files.FirstOrDefault(file => file.Name == "table/constants.xml");
-        if (entry == null) {
-            return null;
-        }
-        float? result = null;
-        foreach (XmlNode node in playedReader.GetXmlDocument(entry).SelectNodes("ms2/v")!) {
-            if (node is XmlElement row && row.GetAttribute("key") == "SummonRideeDuration" && ClientListedRows.Available(row)
-                    && float.TryParse(row.GetAttribute("value"), NumberStyles.Float, CultureInfo.InvariantCulture, out float ms)) {
-                result = ms / 1000f;
+        return SummonRideeDuration(entry == null ? null : playedReader.GetXmlDocument(entry));
+    }
+
+    // SummonRideeDuration of a constants.xml document (null: none), in seconds; the built-in 5 s without a row.
+    public static float SummonRideeDuration(XmlDocument? constants) {
+        float ms = SummonRideeDurationDefault;
+        if (constants != null) {
+            foreach (XmlNode node in constants.SelectNodes("ms2/v")!) {
+                if (node is XmlElement row && row.GetAttribute("key") == "SummonRideeDuration" && ClientListedRows.Available(row)
+                        && float.TryParse(row.GetAttribute("value"), NumberStyles.Float, CultureInfo.InvariantCulture, out float value)) {
+                    ms = value;
+                }
             }
         }
-        return result;
+        return ms / 1000f;
     }
 }

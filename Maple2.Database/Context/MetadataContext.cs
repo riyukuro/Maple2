@@ -191,6 +191,7 @@ public sealed class MetadataContext(DbContextOptions options) : DbContext(option
         builder.Property(ride => ride.Basic).HasJsonConversion();
         builder.Property(ride => ride.Speed).HasJsonConversion();
         builder.Property(ride => ride.Stats).HasJsonConversion();
+        builder.Property(ride => ride.Collision).HasJsonConversion();
     }
 
     private static void ConfigureScriptMetadata(EntityTypeBuilder<ScriptMetadata> builder) {

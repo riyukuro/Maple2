@@ -231,7 +231,7 @@ public class SkillState {
         Vector3 forward = NpcProjectileRules.Forward(direction, path);
         Vector3 start = NpcProjectileRules.Start(actor.Position, forward, path);
         Vector3 end = homing != null
-            ? NpcProjectileRules.AimPoint(homing.Position, HitHeight(homing))
+            ? NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing))
             : NpcProjectileRules.End(start, forward, path);
         var flight = new NpcProjectileRules.Flight(start, end, path, homing != null);
         var hits = new NpcProjectileRules.Hits(arrow, path);
@@ -245,7 +245,7 @@ public class SkillState {
                 if (homing.IsDead) {
                     homing = null;
                 } else {
-                    aim = NpcProjectileRules.AimPoint(homing.Position, HitHeight(homing));
+                    aim = NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing));
                 }
             }
             if (flight.Next(aim) is not { } step) {
@@ -259,7 +259,7 @@ public class SkillState {
             Vector3 travel = next - from;
             Vector3 facing = travel.LengthSquared() > 1e-6f ? Vector3.Normalize(travel) : forward;
             List<IActor> found = field.GetStepTargets(actor, NpcProjectileRules.QueryBox(box), attack.Range,
-                target => !excluded.Contains(target.ObjectId) && box.Intersects(HitBox(target)),
+                target => !excluded.Contains(target.ObjectId) && box.Intersects(SkillUtils.HitShape(target)),
                 NpcProjectileRules.StepSort(attack, from, facing));
             foreach (IActor target in found) {
                 hitActors[target.ObjectId] = target;
@@ -285,15 +285,6 @@ public class SkillState {
 
         // The shot spawns at the delay and first moves one step later.
         field.Scheduler.Schedule(Tick, NpcProjectileRules.Delay(path) + NpcProjectileRules.Step);
-    }
-
-    // An actor's hit box for a swept shot: a player's is the client's PC box, an npc's its shape.
-    private static Tools.Collision.IPrism HitBox(IActor target) {
-        return target is FieldPlayer ? NpcProjectileRules.PlayerBox(target.Position) : target.Shape;
-    }
-
-    private static float HitHeight(IActor target) {
-        return target is FieldPlayer ? NpcProjectileRules.PlayerHeight : target.Shape.Height.Max - target.Shape.Height.Min;
     }
 
     // The height band above and below the shot's start and end an aim is looked for in: chosen here.

@@ -22,13 +22,12 @@ public class RideMapper : TypeMapper<RideMetadata> {
 
     protected override IEnumerable<RideMetadata> Map() {
         Dictionary<int, PlayedRides.Ride> played = PlayedRides.Read(playedReader);
-        bool summonDefaultKnown = playedReader != null && PlayedRides.SummonRideeDuration(playedReader) != null;
         var counts = new PlayedRides.Counts();
         int playedOnly = 0;
         var packIds = new HashSet<int>();
         IEnumerable<RideMetadata> rides = QuestMapper.PlayedOverPack(Pack(packIds), playedReader == null ? null : () => played.OrderBy(entry => entry.Key).Select(entry => entry.Value.Metadata),
             ride => ride.Id, playedReader == null ? null : played.Keys.ToHashSet(),
-            (pack, ride) => PlayedRides.Merge(pack, played[ride.Id], summonDefaultKnown, counts), () => playedOnly++);
+            (pack, ride) => PlayedRides.Merge(pack, played[ride.Id], counts), () => playedOnly++);
         foreach (RideMetadata ride in rides) {
             yield return ride;
         }
@@ -37,7 +36,7 @@ public class RideMapper : TypeMapper<RideMetadata> {
             Console.WriteLine($"rides: {counts.Rides} both have take the played client's fields; changed: model {counts.Model}, type {counts.Type}, "
                 + $"skill set {counts.SkillSetId}, summon time {counts.SummonTime}, dash stamina {counts.RunXStamina}, swim {counts.EnableSwim}, "
                 + $"fall damage down {counts.FallDamageDown}, passengers {counts.Passengers}, pick up {counts.DisablePickUp}, speeds {counts.Speed}, "
-                + $"stats {counts.Stats}; the pack's summon time kept for {counts.SummonTimeKept} (the played client names none)");
+                + $"stats {counts.Stats}, collision {counts.Collision}");
             Console.WriteLine($"rides: {playedOnly} only in the played client's riding data, read from it; {packOnly} only in the pack, kept from it"
                 + (packOnly > 0 ? ": " + string.Join(", ", packIds.Where(id => !played.ContainsKey(id)).Order().Take(10)) : ""));
         }
@@ -69,7 +68,10 @@ public class RideMapper : TypeMapper<RideMetadata> {
                     RunSpeed: data.basic.runSpeed,
                     RunXSpeed: data.basic.runXSpeed,
                     SwimSpeed: data.basic.swimSpeed),
-                Stats: data.stat.ToDictionary()
+                Stats: data.stat.ToDictionary(),
+                // Every pack row names width, height and depth (the parser cannot tell one left out from 0), and physic
+                // where it is true, so these are the values the client reads (RideeData::Collision, ridingtable.cpp:422-434).
+                Collision: new RideMetadataCollision(data.collision.width, data.collision.height, data.collision.depth, data.collision.physic)
             );
         }
     }

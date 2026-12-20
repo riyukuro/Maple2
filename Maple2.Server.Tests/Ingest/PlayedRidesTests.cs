@@ -30,7 +30,7 @@ public class PlayedRidesTests {
         return document;
     }
 
-    private static PlayedRides.Ride Read(string riding, float? summonDefault = 1f) {
+    private static PlayedRides.Ride Read(string riding, float summonDefault = 1f) {
         XmlElement? row = PlayedRides.Last(Document(riding));
         Assert.That(row, Is.Not.Null);
         return PlayedRides.Read(50600269, row!, summonDefault);
@@ -47,7 +47,6 @@ public class PlayedRidesTests {
             Assert.That(metadata.Basic.SkillSetId, Is.EqualTo(0));
             // RideeData::Basic::Basic: the SummonRideeDuration constant, walkSpeed 1, the other speeds 0.
             Assert.That(metadata.Basic.SummonTime, Is.EqualTo(1f));
-            Assert.That(ride.SummonTimeNamed, Is.False);
             Assert.That(metadata.Speed, Is.EqualTo(new RideMetadataSpeed(1f, 0, 0, 0)));
             Assert.That(metadata.Basic.RunXStamina, Is.EqualTo(0));
             Assert.That(metadata.Basic.EnableSwim, Is.False);
@@ -55,6 +54,8 @@ public class PlayedRidesTests {
             Assert.That(metadata.Basic.DisablePickUp, Is.False);
             Assert.That(metadata.Basic.Passengers, Is.EqualTo(0));
             Assert.That(metadata.Stats, Is.Empty);
+            // RideeData::Collision::Collision: 100 by 100 by 100, no physic.
+            Assert.That(metadata.Collision, Is.EqualTo(new RideMetadataCollision(100f, 100f, 100f, false)));
             Assert.That(ride.Nif, Is.Empty);
         });
     }
@@ -66,7 +67,7 @@ public class PlayedRidesTests {
               <basic id="99910051" type="battle" nif="ride_nif" kfm="99910051_R_Golem" skillSetID="99910050" rideSummonCastTime="0.08"
                      walkSpeed="2" runSpeed="5.25" runXSpeed="7" swimSpeed="1.5" enableSwim="1" runXConsumeEp="15"
                      fallDamageDown="30" disablePickUp="1" />
-              <collision height="130" />
+              <collision width="160" height="350" physic="1" />
               <stat hp="5000" pap="120" />
               <passengers>
                 <passenger passengerid="0" />
@@ -82,7 +83,6 @@ public class PlayedRidesTests {
             Assert.That(ride.Nif, Is.EqualTo("ride_nif"));
             Assert.That(metadata.Basic.SkillSetId, Is.EqualTo(99910050));
             Assert.That(metadata.Basic.SummonTime, Is.EqualTo(0.08f));
-            Assert.That(ride.SummonTimeNamed, Is.True);
             Assert.That(metadata.Speed, Is.EqualTo(new RideMetadataSpeed(2f, 5.25f, 7f, 1.5f)));
             Assert.That(metadata.Basic.EnableSwim, Is.True);
             Assert.That(metadata.Basic.RunXStamina, Is.EqualTo(15));
@@ -94,6 +94,8 @@ public class PlayedRidesTests {
                 [BasicAttribute.Health] = 5000,
                 [BasicAttribute.PhysicalAtk] = 120,
             }));
+            // Each box attribute the row leaves out is 100 (depth here).
+            Assert.That(metadata.Collision, Is.EqualTo(new RideMetadataCollision(160f, 350f, 100f, true)));
         });
     }
 
@@ -112,28 +114,32 @@ public class PlayedRidesTests {
         });
     }
 
+    private static float SummonRideeDuration(string rows) => PlayedRides.SummonRideeDuration(Document(rows));
+
     [Test]
-    public void NoSummonDuration_LeavesTheSummonTimeToThePack() {
-        RideMetadata pack = Read("<riding><basic kfm=\"pack\" rideSummonCastTime=\"0.1\" walkSpeed=\"1\" /></riding>").Metadata;
-        PlayedRides.Ride unnamed = Read("<riding><basic kfm=\"played\" /></riding>", null);
-        var counts = new PlayedRides.Counts();
-        RideMetadata merged = PlayedRides.Merge(pack, unnamed, summonDefaultKnown: false, counts);
+    public void SummonRideeDuration_IsTheConstantsRow_Or5Seconds() {
         Assert.Multiple(() => {
-            Assert.That(merged.Model, Is.EqualTo("played"));
-            Assert.That(merged.Basic.SummonTime, Is.EqualTo(0.1f));
-            Assert.That(counts.SummonTimeKept, Is.EqualTo(1));
-            Assert.That(counts.SummonTime, Is.EqualTo(0));
-            Assert.That(counts.Model, Is.EqualTo(1));
+            // The client's built-in 5000 ms (constantsblocks.cpp:880) without a row, without constants.xml, or with only
+            // a row of a feature that is not open.
+            Assert.That(SummonRideeDuration("<v key=\"Other\" value=\"1\" />"), Is.EqualTo(5f));
+            Assert.That(PlayedRides.SummonRideeDuration((XmlDocument?) null), Is.EqualTo(5f));
+            Assert.That(SummonRideeDuration("<v key=\"SummonRideeDuration\" value=\"1000\" feature=\"NotOpen\" />"), Is.EqualTo(5f));
+            // The last available row, ms to s.
+            Assert.That(SummonRideeDuration("""
+                <v key="SummonRideeDuration" value="2000" />
+                <v key="SummonRideeDuration" value="1000" feature="MassiveHideAndSeek" />
+                <v key="SummonRideeDuration" value="3000" feature="NotOpen" />
+                """), Is.EqualTo(1f));
         });
 
-        // With the constant known the client's default is the cast time.
-        counts = new PlayedRides.Counts();
-        merged = PlayedRides.Merge(pack, Read("<riding><basic kfm=\"pack\" walkSpeed=\"1\" /></riding>", 1f), summonDefaultKnown: true, counts);
+        // A row that names no cast time takes it, over the pack's.
+        RideMetadata pack = Read("<riding><basic kfm=\"pack\" rideSummonCastTime=\"0.1\" walkSpeed=\"1\" /></riding>").Metadata;
+        var counts = new PlayedRides.Counts();
+        RideMetadata merged = PlayedRides.Merge(pack, Read("<riding><basic kfm=\"pack\" /></riding>", SummonRideeDuration("")), counts);
         Assert.Multiple(() => {
-            Assert.That(merged.Basic.SummonTime, Is.EqualTo(1f));
+            Assert.That(merged.Basic.SummonTime, Is.EqualTo(5f));
             Assert.That(counts.SummonTime, Is.EqualTo(1));
             Assert.That(counts.Model, Is.EqualTo(0));
-            Assert.That(counts.Rides, Is.EqualTo(1));
         });
     }
 
@@ -146,9 +152,10 @@ public class PlayedRidesTests {
             <riding><basic kfm="k" runSpeed="5" /><stat hp="10" /><passengers><passenger passengerid="0" /></passengers></riding>
             """);
         var counts = new PlayedRides.Counts();
-        RideMetadata merged = PlayedRides.Merge(pack, played, summonDefaultKnown: true, counts);
+        RideMetadata merged = PlayedRides.Merge(pack, played, counts);
         Assert.Multiple(() => {
             Assert.That(merged, Is.SameAs(played.Metadata));
+            Assert.That(counts.Collision, Is.EqualTo(0));
             Assert.That(counts.Passengers, Is.EqualTo(1));
             Assert.That(counts.Speed, Is.EqualTo(1));
             Assert.That(counts.Stats, Is.EqualTo(1));
