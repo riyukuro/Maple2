@@ -403,13 +403,15 @@ public class NpcVibrateTests : NpcCastFixture {
     [Test]
     public void CurvedShotWithoutADirection_FliesAlongTheCastersFacing() => CurvedShot(withDirection: false);
 
-    // A curved shot whose record names its target (an overlap arrow) flies to the target and ends there, as a swept
-    // one does: it tags the object on its arc before the target, never the one past it that its full distance would
-    // reach. The official server sent nothing past a shot's hit point (GMS2 50000222 on 52000068: each shot's
-    // objects end at its hit point); before, the flight ran the path's whole distance along the caster's facing.
+    // A curved shot at a target its attack hits flies to the target and ends there, as a swept one does, though its
+    // record names no target (an arrow whose nonTarget is the owner, as GMS2 50000222's): it tags the object on its
+    // arc before the target, never the one past it that its full distance would reach. The official server sent
+    // nothing past a shot's hit point (GMS2 50000222 on 52000068: each shot's objects end at its hit point); before,
+    // the flight ran the path's whole distance along the caster's facing. The range takes the player below the
+    // objects, so the area at the caster meets neither.
     [Test]
     public void CurvedShotAtATarget_EndsAtTheTarget() {
-        SkillMetadata skill = Breaking(50100869, 80, Cylinder(300));
+        SkillMetadata skill = Breaking(50100869, 80, Cylinder(650) with { Height = 150 });
         SkillMetadataMotion motion = skill.Data.Motions[0];
         skill = skill with {
             Data = skill.Data with { Motions = [motion with { Attacks = [motion.Attacks[0] with { MagicPathId = PathId, Arrow = Wave }] }] },

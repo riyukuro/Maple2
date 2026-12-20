@@ -129,9 +129,11 @@ public class SkillState {
                     if (swept) {
                         shots.Add((path, targetId != 0 ? pathTarget : null, cast.Direction));
                     } else if (tagged != null && NpcSplashRules.Flies(path)) {
-                        // Without a target the shot flies where the caster faces. A path whose record names its target
-                        // homes on it and ends there, as a swept shot's (Fire).
-                        tagFlights.Add((path, targetId != 0 ? pathTarget : null,
+                        // Without a target the shot flies where the caster faces. A shot at a target the attack hits
+                        // homes on it and ends there, as a swept shot's (Fire), whether or not its record names it (an
+                        // arrow whose nonTarget is 1 names none, yet its shot ends at its hit).
+                        bool hits = pathTarget != null && (targetId != 0 || resolvedTargets.Contains(pathTarget));
+                        tagFlights.Add((path, hits ? pathTarget : null,
                             cast.Direction.LengthSquared() > 1e-6f ? cast.Direction : actor.Transform.FrontAxis));
                     }
                 }
