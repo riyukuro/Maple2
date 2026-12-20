@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Serialization;
 using M2dXmlGenerator;
@@ -145,6 +144,9 @@ public class ServerRegionTablesTests {
     internal static string Row(int id, int level, int answer, string text = "q") =>
         $"<OxQuiz quizID=\"{id}\" categoryID=\"1\" categoryStr=\"c\" quizStr=\"{text}\" level=\"{level}\" answer=\"{answer}\" answerStr=\"{(text.Length > 0 ? "a" : "")}\" />";
 
+    // Hangul (jamo, compatibility jamo, syllables) or Han characters, by code point range.
+    internal static bool HasKorean(string text) => text.Any(c => c is >= (char) 0x1100 and <= (char) 0x11ff or >= (char) 0x3130 and <= (char) 0x318f or >= (char) 0xac00 and <= (char) 0xd7af or >= (char) 0x4e00 and <= (char) 0x9fff);
+
     private static List<OxQuiz> Set(params string[] rows) => Rows("<ms2>" + string.Concat(rows) + "</ms2>");
 
     // The check of the English rows against the KMS ones: it takes the same set and refuses a dropped row, a flipped
@@ -175,7 +177,7 @@ public class ServerRegionTablesTests {
             Assert.That(rows.Select(r => r.level).Distinct().Order(), Is.EqualTo(new[] { 1, 2, 3, 4, 5 }));
             Assert.That(rows.Select(r => r.categoryStr).Distinct().Order(), Is.EqualTo(new[] { "Culture and Art", "General Knowledge", "History", "IT", "MapleStory 2", "Math", "Science", "Society" }));
             Assert.That(rows.Where(r => string.IsNullOrWhiteSpace(r.quizStr) || string.IsNullOrWhiteSpace(r.answerStr)), Is.Empty);
-            Assert.That(Regex.IsMatch(xml, @"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]"), Is.False, "Korean text in the English file");
+            Assert.That(HasKorean(xml), Is.False, "Korean text in the English file");
         });
     }
 
@@ -267,7 +269,7 @@ public class ServerRegionTablesDataTests {
                 Assert.That((en.level, en.answer), Is.EqualTo((row.level, row.answer)), $"id {row.quizID}");
             }
             Assert.That(table.Entries.Keys.Order(), Is.EqualTo(kms.Select(r => r.quizID).Order()));
-            Assert.That(table.Entries.Values.All(entry => !Regex.IsMatch(entry.Question + entry.Answer + entry.Category, @"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")), Is.True, "Korean text in an English ingest");
+            Assert.That(table.Entries.Values.Any(entry => ServerRegionTablesTests.HasKorean(entry.Question + entry.Answer + entry.Category)), Is.False, "Korean text in an English ingest");
             // the same three mutations the check refuses on this set: a dropped row, a flipped answer, a wrong level
             Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms, english.Skip(1).ToList()));
             Assert.Throws<InvalidDataException>(() => ServerRegionTables.CheckOxQuizEnglish(kms.Select(r => r.quizID == 1 ? Flip(r) : r).ToList(), english));
