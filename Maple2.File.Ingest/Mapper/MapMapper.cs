@@ -25,7 +25,10 @@ public class MapMapper : TypeMapper<MapMetadata> {
     private readonly Dictionary<int, System.Xml.XmlElement> playedEnvironments = [];
     private static readonly System.Xml.Serialization.XmlSerializer MapDataSerializer =
         new(typeof(MapData), new System.Xml.Serialization.XmlRootAttribute("environment") { Namespace = "" });
-    private int marked, packLists, lists, changedLists, survivalMaps, noEp, packNoEp, noRide, packNoRide;
+    private int marked, packLists, lists, changedLists, survivalMaps, noEp, packNoEp, noRide, packNoRide, readFromPlayed;
+    // Per metadata field: the maps whose data pack value differs from the played client's row (the client's is taken),
+    // and the first few of them as "id pack->client" for the ingest log.
+    private readonly SortedDictionary<string, (int Count, List<string> Examples)> playedFieldDiffs = new(StringComparer.Ordinal);
 
     // Maps the played client cannot load (MS2_PLAYED_CLIENT_XML); empty when the option is not set.
     private readonly HashSet<int> notInPlayedClient = [];
@@ -120,7 +123,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
                     continue;
                 }
                 playedOnly++;
-                yield return Build(id, names.GetValueOrDefault(id, string.Empty), ReadEnvironment(environment), spawns);
+                yield return Build(id, names.GetValueOrDefault(id, string.Empty), ReadPlayedEnvironment(environment), spawns);
             }
         }
         Console.WriteLine($"maps with a survival element: {survivalMaps}");
@@ -130,6 +133,11 @@ public class MapMapper : TypeMapper<MapMetadata> {
             Console.WriteLine($"maps: {marked} marked as not in the played client (entry refused)");
             Console.WriteLine($"maps: {playedOnly} only in the played client's field table, read from it");
             Console.WriteLine($"maps with a skillUseDisable list: {lists} ({packLists} in the data pack, {changedLists} taken from the played client)");
+            Console.WriteLine($"map fields: {readFromPlayed} data pack maps read from the played client's field table row; per field, the maps whose pack value differs (the client's is taken):");
+            foreach ((string field, (int count, List<string> examples)) in playedFieldDiffs) {
+                Console.WriteLine($"  {field}: {count} ({string.Join(", ", examples)})");
+            }
+            Console.WriteLine($"map fields kept from the data pack (no played row has them, only the server acts on them): {string.Join(", ", PackOnlyFields)}");
         }
         if (playedSpawnParser != null) {
             Console.WriteLine($"map spawn tags from the played client's table: {spawns.Values.Sum(list => list.Count)} in {spawns.Count} maps");
@@ -141,6 +149,91 @@ public class MapMapper : TypeMapper<MapMetadata> {
         using var reader = System.Xml.XmlReader.Create(new StringReader(xml));
         return (MapData) MapDataSerializer.Deserialize(reader)!;
     }
+
+    // The metadata fields no played field table row carries and only the server acts on; a map the data pack has keeps
+    // its pack values (PlayedData).
+    internal static readonly string[] PackOnlyFields = ["Drop.DropRank", "Drop.GlobalDropBoxId", "Property.UseTimeEvent", "Property.Survival"];
+
+    // An environment of the played client's field table as the client reads it (CFieldData::vfunc_1,
+    // commonfiles/fielddata.cpp:652): the parser's defaults are the client's (CFieldData::CFieldData, :543) except the map
+    // level, 0 in the client and 1 in the parser: <drop maplevel> (:725) absent is level 0. The camera hangle (45 in the
+    // client) is taken from PlayedClientMaps.CameraHAngle.
+    internal static MapData ReadPlayedEnvironment(System.Xml.XmlElement environment) {
+        MapData data = ReadEnvironment(environment);
+        string level = (environment.SelectSingleNode("drop") as System.Xml.XmlElement)?.GetAttribute("maplevel") ?? "";
+        data.drop.maplevel = int.TryParse(level, out int mapLevel) ? mapLevel : 0;
+        return data;
+    }
+
+    // A data pack map the played client's field table has a row for: the row's selected environment (the client's values
+    // of the property, ui, cashCall, camera, indoor, split and xblock elements), with the PackOnlyFields of the pack.
+    // drop/@dropRank and drop/@globalDropBoxID: the client reads them (fielddata.cpp:726-727) but only compares them
+    // (CFieldDataCli, fielddatacli.cpp:109-151), no played row has them, and the server rolls its global drops from the
+    // box ids; the parser reads no dropRank (it looks for "droprank") and keeps 1 on every map. useTimeEvent: the client
+    // does not read it. The survival element: only the server's map files have it.
+    private MapData PlayedData(int id, MapData pack) {
+        if (!playedEnvironments.TryGetValue(id, out System.Xml.XmlElement? environment)) {
+            return pack;
+        }
+        readFromPlayed++;
+        return PlayedRow(environment, pack);
+    }
+
+    // The played client's environment with the PackOnlyFields of the data pack's map file (PlayedData).
+    internal static MapData PlayedRow(System.Xml.XmlElement environment, MapData pack) {
+        MapData data = ReadPlayedEnvironment(environment);
+        data.drop.droprank = pack.drop.droprank;
+        data.drop.globalDropBoxID = pack.drop.globalDropBoxID;
+        data.property.useTimeEvent = pack.property.useTimeEvent;
+        data.survival = pack.survival;
+        return data;
+    }
+
+    // Counts the metadata fields of a map whose data pack value differs from the value taken (CountFieldDiffs).
+    private void CountFieldDiffs(MapMetadata pack, MapMetadata taken) {
+        foreach ((string field, string from, string to) in FieldDiffs(pack, taken)) {
+            (int count, List<string> examples) = playedFieldDiffs.GetValueOrDefault(field, (0, []));
+            if (examples.Count < 4) {
+                examples.Add($"{taken.Id} {from}->{to}");
+            }
+            playedFieldDiffs[field] = (count + 1, examples);
+        }
+    }
+
+    // The fields of the property, limit, drop and cash call records, the entrance buffs and the xblock name that differ
+    // between two metadata of one map, with both values as text.
+    internal static IEnumerable<(string Field, string A, string B)> FieldDiffs(MapMetadata a, MapMetadata b) {
+        foreach ((string group, object x, object y) in new (string, object, object)[] {
+                     ("Property", a.Property, b.Property), ("Limit", a.Limit, b.Limit), ("Drop", a.Drop, b.Drop), ("CashCall", a.CashCall, b.CashCall),
+                 }) {
+            foreach (System.Reflection.PropertyInfo member in x.GetType().GetProperties()) {
+                if (member.GetIndexParameters().Length > 0 || member.Name == "EqualityContract") {
+                    continue;
+                }
+                string textA = FieldText(member.GetValue(x));
+                string textB = FieldText(member.GetValue(y));
+                if (textA != textB) {
+                    yield return ($"{group}.{member.Name}", textA, textB);
+                }
+            }
+        }
+        string buffsA = FieldText(a.EntranceBuffs);
+        string buffsB = FieldText(b.EntranceBuffs);
+        if (buffsA != buffsB) {
+            yield return ("EntranceBuffs", buffsA, buffsB);
+        }
+        if (a.XBlock != b.XBlock) {
+            yield return ("XBlock", a.XBlock, b.XBlock);
+        }
+    }
+
+    private static string FieldText(object? value) => value switch {
+        null => "none",
+        string text => text,
+        float number => number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        System.Collections.IEnumerable list => "[" + string.Join(",", list.Cast<object?>().Select(FieldText)) + "]",
+        _ => value.ToString() ?? "",
+    };
 
     // The first environment of a map file whose locale is on, its feature ignored (FeatureOffInstanceMaps); null when
     // the file has none with an xblock name.
@@ -154,7 +247,9 @@ public class MapMapper : TypeMapper<MapMetadata> {
         return null;
     }
 
-    private MapMetadata Build(int id, string name, MapData data, Dictionary<int, IReadOnlyList<MapMetadataSpawn>> spawns) {
+    private MapMetadata Build(int id, string name, MapData pack, Dictionary<int, IReadOnlyList<MapMetadataSpawn>> spawns) {
+        // A map the played client's field table has: the client's row (PlayedData); else the data pack's map file.
+        MapData data = PlayedData(id, pack);
         bool lacking = PlayedClientMaps.Lacks(playedClientRows, notInPlayedClient, id);
         if (lacking) {
             marked++;
@@ -162,7 +257,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
         // The client's list where it has the field (none where its row lists none or it has no row); the data pack's
         // differs (84000006 to 84000046 add 5, 8 and 9, 61000023 to 61000034 add 4) and the server refused casts the
         // client sends. Without a played client the pack's list is kept.
-        int[] packDisable = data.property.skillUseDisable ?? [];
+        int[] packDisable = pack.property.skillUseDisable ?? [];
         int[] disableSkills = playedDisableSkills.Count > 0 ? playedDisableSkills.GetValueOrDefault(id, []) : packDisable;
         packLists += packDisable.Length > 0 ? 1 : 0;
         lists += disableSkills.Length > 0 ? 1 : 0;
@@ -170,17 +265,29 @@ public class MapMapper : TypeMapper<MapMetadata> {
         // The client's useEPSkill where it has the field (1 where its row has none); the data pack's differs (0 in
         // 00000001 to 00000027, 00001001, 00009051 to 00009073, 51000002, 99999912 and others the client allows).
         // Without a played client the pack's flag is kept.
-        bool useEp = playedUseEp.Count > 0 ? playedUseEp.GetValueOrDefault(id, true) : data.ui.useEPSkill;
+        bool useEp = playedUseEp.Count > 0 ? playedUseEp.GetValueOrDefault(id, true) : pack.ui.useEPSkill;
         noEp += useEp ? 0 : 1;
         // The client's useRidee where it has the field (1 where its <ui> has no attribute), like useEPSkill above; the data
         // pack's is 0 on maps the client lets a ride start on (2000064 and others). A map the client has no row for
         // (it cannot enter it) and a run without a played client keep the pack's flag.
-        bool useRidee = playedUseRidee.TryGetValue(id, out bool playedRidee) ? playedRidee : data.ui.useRidee;
+        bool useRidee = playedUseRidee.TryGetValue(id, out bool playedRidee) ? playedRidee : pack.ui.useRidee;
         noRide += useRidee ? 0 : 1;
-        packNoRide += data.ui.useRidee ? 0 : 1;
-        packNoEp += data.ui.useEPSkill ? 0 : 1;
-        float cameraHAngle = playedCameraHAngles.TryGetValue(id, out float playedHAngle) ? playedHAngle : data.camera.hangle;
-        var metadata = new MapMetadata(
+        packNoRide += pack.ui.useRidee ? 0 : 1;
+        packNoEp += pack.ui.useEPSkill ? 0 : 1;
+        float cameraHAngle = playedCameraHAngles.TryGetValue(id, out float playedHAngle) ? playedHAngle : pack.camera.hangle;
+        MapMetadata metadata = Create(id, name, data, lacking, disableSkills, useEp, useRidee, cameraHAngle, spawns);
+        if (!ReferenceEquals(data, pack)) {
+            // Against the pack's map file with the values already taken from the played client above, so only the
+            // fields the row now gives are counted.
+            CountFieldDiffs(Create(id, name, pack, lacking, disableSkills, useEp, useRidee, cameraHAngle, spawns), metadata);
+        }
+        survivalMaps += HasSurvival(data.survival) ? 1 : 0;
+        return metadata;
+    }
+
+    private static MapMetadata Create(int id, string name, MapData data, bool lacking, int[] disableSkills, bool useEp, bool useRidee, float cameraHAngle,
+                                      Dictionary<int, IReadOnlyList<MapMetadataSpawn>> spawns) {
+        return new MapMetadata(
             Id: id,
             Name: name,
             XBlock: data.xblock.name.ToLower(),
@@ -250,8 +357,6 @@ public class MapMapper : TypeMapper<MapMetadata> {
             // (MapPropertyDataTests), so this list covers them.
             EntranceBuffs: data.property.enteranceBuffIDs.Zip(data.property.enteranceBuffLevels,
                     (skillId, level) => new MapEntranceBuff(skillId, level)).ToArray());
-        survivalMaps += HasSurvival(data.survival) ? 1 : 0;
-        return metadata;
     }
 
     public static bool HasSurvival(Maple2.File.Parser.Xml.Map.Survival? survival) {

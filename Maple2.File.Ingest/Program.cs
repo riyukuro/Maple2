@@ -99,6 +99,15 @@ IReadOnlyList<string> playedOverlayDirs = PlayedClientOverlay.Dirs(Environment.G
 if (playedOverlayDirs.Count > 0 && playedXmlPath == null) {
     throw new ArgumentException($"{PlayedClientOverlay.Option} is set without MS2_PLAYED_CLIENT_XML: the overlay goes over the played client's pack");
 }
+// Optional: the Resource/Exported.m2d of the client that is played; the map entities, map data and navmesh are read
+// from its xblocks instead of the data folder's (PlayedXBlocks).
+string? playedExportedPath = Maple2.File.Ingest.Helpers.PlayedXBlocks.Path(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.PlayedXBlocks.Option));
+if (playedExportedPath != null && playedXmlPath == null) {
+    throw new ArgumentException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option} is set without MS2_PLAYED_CLIENT_XML: the played client's field table names the xblocks");
+}
+if (playedExportedPath != null && !File.Exists(playedExportedPath)) {
+    throw new FileNotFoundException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option} is set, but there is no file at path: {playedExportedPath}");
+}
 
 // Optional: read the server pack's original (KMS) drop table instead of today's (ServerDropTable).
 bool originalDropTable = Maple2.File.Ingest.Helpers.ServerDropTable.UseOriginal(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.ServerDropTable.Option));
@@ -216,7 +225,7 @@ if (process.ExitCode != 0) {
 Console.WriteLine("Game Migration complete!");
 
 using var xmlReader = new M2dReader(xmlPath);
-using var exportedReader = new M2dReader(exportedPath);
+using var exportedReader = new M2dReader(Maple2.File.Ingest.Helpers.PlayedXBlocks.ExportedPath(exportedPath, playedExportedPath));
 using var serverReader = new M2dReader(serverPath);
 string? playedMergedDir = null;
 if (playedXmlPath != null && playedOverlayDirs.Count > 0) {
@@ -340,6 +349,13 @@ UpdateDatabase(metadataContext, new NxsMeshMapper());
 var index = new FlatTypeIndex(exportedReader);
 
 var xBlockParser = new XBlockParser(exportedReader, index);
+if (playedExportedPath != null) {
+    // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
+    using var packExportedReader = new M2dReader(exportedPath);
+    var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader));
+    Maple2.File.Ingest.Helpers.PlayedXBlocks.Report(Maple2.File.Ingest.Helpers.PlayedXBlocks.Diff(
+        packExportedReader, packXBlockParser, exportedReader, xBlockParser, mapMapper.Results.Select(map => map.XBlock)));
+}
 
 MapEntityMapper? mapEntityMapper = new MapEntityMapper(metadataContext, xBlockParser, serverReader);
 UpdateDatabase(metadataContext, mapEntityMapper);

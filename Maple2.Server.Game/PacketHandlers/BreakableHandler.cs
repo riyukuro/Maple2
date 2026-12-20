@@ -82,7 +82,9 @@ public class BreakableHandler : FieldPacketHandler {
                 }
             }
             if (breakable.Value.GlobalDropBoxId != 0) {
-                ICollection<Item> items = session.Field.ItemDrop.GetGlobalDropItems(breakable.Value.GlobalDropBoxId, session.Field.Metadata.Drop.Level, session);
+                // At the field's level; a field with no level rolls at the character's, as an object at mapLevel does.
+                int dropLevel = InteractRules.SourceLevel(-1, session.Field.Metadata.Drop.Level, session.Player.Value.Character.Level);
+                ICollection<Item> items = session.Field.ItemDrop.GetGlobalDropItems(breakable.Value.GlobalDropBoxId, dropLevel, session);
                 foreach (Item item in items) {
                     session.Field.DropItem(breakable.Position, breakable.Rotation, item, owner: breakable, characterId: session.CharacterId);
                 }

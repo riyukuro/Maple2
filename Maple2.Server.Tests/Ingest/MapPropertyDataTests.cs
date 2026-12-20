@@ -25,6 +25,12 @@ namespace Maple2.Server.Tests.Ingest;
 public class MapPropertyDataTests {
     private static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps)? loaded;
     private static Dictionary<int, float> playedCameraHAngles = [];
+    // The environment of each row of the played client's field table the client keeps; empty without MS2_PLAYED_CLIENT_XML.
+    internal static Dictionary<int, System.Xml.XmlElement> PlayedEnvironments { get; private set; } = [];
+    // Per data pack map, the row the ingest reads: the played client's environment where its field table has the map
+    // (MapMapper.PlayedRow), else the data pack's map file. Also read by MapRideDataTests.
+    internal static Dictionary<int, MapData> Sources => sources;
+    private static Dictionary<int, MapData> sources = [];
 
     // Also read by FeatureOffInstanceMapDataTests.
     internal static (Dictionary<int, MapData> Rows, Dictionary<int, MapMetadata> Maps) Load() {
@@ -50,30 +56,34 @@ public class MapPropertyDataTests {
         var mapper = new MapMapper(reader, "en", played);
         mapper.Process();
         Maple2.File.IO.Crypto.Common.PackFileEntry? fieldEntry = played?.Files.FirstOrDefault(file => file.Name == PlayedClientMaps.FieldTable);
-        playedCameraHAngles = played != null && fieldEntry != null
-            ? PlayedClientMaps.CameraHAngle(
-                played.GetXmlDocument(fieldEntry),
-                ClientListedRows.Available,
-                (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale))
-            : [];
+        System.Xml.XmlDocument? fieldTable = played != null && fieldEntry != null ? played.GetXmlDocument(fieldEntry) : null;
+        Func<System.Xml.XmlElement, System.Xml.XmlElement, System.Xml.XmlElement> select =
+            (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
+        playedCameraHAngles = fieldTable != null ? PlayedClientMaps.CameraHAngle(fieldTable, ClientListedRows.Available, select) : [];
+        PlayedEnvironments = fieldTable != null ? PlayedClientMaps.Environments(fieldTable, ClientListedRows.Available, select) : [];
+        sources = rows.ToDictionary(row => row.Key,
+            row => PlayedEnvironments.TryGetValue(row.Key, out System.Xml.XmlElement? environment) ? MapMapper.PlayedRow(environment, row.Value) : row.Value);
         loaded = (rows, mapper.Results.ToDictionary(map => map.Id));
         return loaded.Value;
     }
 
-    // Every map with a requireQuest (02000424 and 02000425 need quests 60110005 and 60110035): the ingest keeps the
-    // quest, and a portal into the map takes a player only once that quest is rewarded (actionkeyobject.cpp:1117-1121).
+    // Every map with a requireQuest in the data pack (02000424 and 02000425 need quests 60110005 and 60110035): the
+    // ingest keeps the quest of the row it reads, and a portal into the map takes a player only once that quest is
+    // rewarded (actionkeyobject.cpp:1117-1121). The played client's rows name no requireQuest (02000424 and 02000425 have
+    // enterMinLevel 50 instead, which neither the client nor the server checks): with MS2_PLAYED_CLIENT_XML its portals
+    // take everyone, as the client's own check does.
     [Test]
     public void EveryRequireQuestMap_GatesItsPortals() {
         (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
         int[] ids = rows.Where(row => row.Value.property.requireQuest != 0).Select(row => row.Key).Order().ToArray();
         Assert.That(ids, Is.Not.Empty, "the data pack has requireQuest maps (02000424)");
-        TestContext.Out.WriteLine($"requireQuest maps: {ids.Length} ({string.Join(", ", ids)})");
+        TestContext.Out.WriteLine($"requireQuest maps: {ids.Length} ({string.Join(", ", ids.Select(id => $"{id}={sources[id].property.requireQuest}"))})");
         Assert.Multiple(() => {
             foreach (int id in ids) {
-                int quest = rows[id].property.requireQuest;
+                int quest = sources[id].property.requireQuest;
                 Assert.That(maps.TryGetValue(id, out MapMetadata? map), Is.True, $"map {id} is ingested");
                 Assert.That(map!.Limit.RequireQuest, Is.EqualTo(quest), $"map {id} requireQuest");
-                Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, id, map.Limit.RequireQuest, _ => false), Is.False, $"map {id} without quest {quest}");
+                Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, id, map.Limit.RequireQuest, _ => false), Is.EqualTo(quest == 0), $"map {id} without quest {quest}");
                 Assert.That(FieldEntryRules.PortalQuestAllowed(PortalType.Field, id, map.Limit.RequireQuest, q => q == quest), Is.True, $"map {id} with quest {quest}");
             }
         });
@@ -102,20 +112,20 @@ public class MapPropertyDataTests {
     [Test]
     public void EveryCubeSkillIntervalMap_TicksAtItsInterval() {
         (Dictionary<int, MapData> rows, Dictionary<int, MapMetadata> maps) = Load();
-        int[] ids = rows.Where(row => row.Value.property.cubeSkillIntervalTime != 0).Select(row => row.Key).Order().ToArray();
+        int[] ids = sources.Where(row => row.Value.property.cubeSkillIntervalTime != 0).Select(row => row.Key).Order().ToArray();
         Assert.That(ids, Is.Not.Empty, "the data pack has maps with a cubeSkillIntervalTime (02000311)");
-        TestContext.Out.WriteLine($"cubeSkillIntervalTime maps: {ids.Length} ({string.Join(", ", ids.Select(id => $"{id}={rows[id].property.cubeSkillIntervalTime}"))})");
+        TestContext.Out.WriteLine($"cubeSkillIntervalTime maps: {ids.Length} ({string.Join(", ", ids.Select(id => $"{id}={sources[id].property.cubeSkillIntervalTime}"))})");
         TimeSpan global = TimeSpan.FromSeconds(10);
         Assert.Multiple(() => {
             foreach (int id in ids) {
-                float seconds = rows[id].property.cubeSkillIntervalTime;
+                float seconds = sources[id].property.cubeSkillIntervalTime;
                 Assert.That(maps.TryGetValue(id, out MapMetadata? map), Is.True, $"map {id} is ingested");
                 Assert.That(map!.Property.CubeSkillIntervalTime, Is.EqualTo(seconds), $"map {id} cubeSkillIntervalTime");
                 Assert.That(CubeSkillRules.Interval(map.Property.CubeSkillIntervalTime, global),
                     Is.EqualTo(TimeSpan.FromMilliseconds(Math.Round(Math.Max(seconds, CubeSkillRules.MinIntervalSeconds) * 1000d))), $"map {id} cube skill interval");
             }
         });
-        int[] plain = rows.Keys.Where(id => rows[id].property.cubeSkillIntervalTime == 0 && maps.ContainsKey(id)).ToArray();
+        int[] plain = sources.Keys.Where(id => sources[id].property.cubeSkillIntervalTime == 0 && maps.ContainsKey(id)).ToArray();
         Assert.That(plain.Where(id => CubeSkillRules.Interval(maps[id].Property.CubeSkillIntervalTime, global) != global), Is.Empty,
             "maps without a cubeSkillIntervalTime tick at the global interval");
     }

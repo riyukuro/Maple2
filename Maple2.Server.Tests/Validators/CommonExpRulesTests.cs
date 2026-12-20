@@ -25,6 +25,8 @@ public class CommonExpRulesTests {
 
     [TestCase(30, 50, 30)]
     [TestCase(70, 50, 50)]
+    // A field with no level (2000537 in the played client) takes the character's: before, level 0 had no exp row, no exp.
+    [TestCase(0, 50, 50)]
     public void FieldLevel(int fieldLevel, int characterLevel, int expected) {
         Assert.That(CommonExpRules.FieldLevel(fieldLevel, characterLevel), Is.EqualTo(expected));
     }

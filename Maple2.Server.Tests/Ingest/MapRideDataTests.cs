@@ -84,7 +84,8 @@ public class MapRideDataTests {
     }
 
     // Where the client's row says 0, the flag stays false (the maps both sides refuse a ride on), and the map's other
-    // limits are those of the pack's row.
+    // limits are those of the row the ingest reads: the played client's where it has the map (MapMapper.PlayedRow), else
+    // the pack's.
     [Test]
     public void ClientRideOff_StaysOffAndOtherLimitsAreThePacks() {
         Dictionary<int, bool> client = ClientFlags();
@@ -98,12 +99,13 @@ public class MapRideDataTests {
             }
         }
         foreach ((int id, MapMetadata map) in maps) {
-            if (!rows.TryGetValue(id, out MapData? row)) {
+            if (!rows.ContainsKey(id)) {
                 continue;
             }
+            MapData row = MapPropertyDataTests.Sources[id];
             if (map.Limit.Pet != row.ui.usePet || map.Limit.FallDamage != row.ui.fallDamage || map.Limit.Fly != row.property.checkFly
                 || map.Limit.Climb != row.property.checkClimb) {
-                wrong.Add($"{id}: a limit other than ride and dash differs from the pack's row");
+                wrong.Add($"{id}: a limit other than ride and dash differs from the row read");
             }
         }
         TestContext.Out.WriteLine($"locale {FeatureLocaleFilter.Locale}: {off.Length} maps with useRidee 0 in the client's rows");
