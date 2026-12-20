@@ -508,6 +508,12 @@ public sealed class NpcScriptManager {
         if (meso > 0) {
             session.Currency.NotifyMeso();
         }
+        // The items handed in count for item_collect_script_function (code: the item, count: its amount): KR's
+        // trophy 22200019 counts the Blue Fragments of Darkness (30000181) npc 11000327 takes by its scripts 41-43
+        // (1, 10 and 100 of them).
+        foreach ((int itemId, int amount) in HandedInItems(scriptFunction.CollectItems)) {
+            session.ConditionUpdate(ConditionType.item_collect_script_function, counter: amount, codeLong: itemId);
+        }
 
         // NpcTalk packets have to be sent first before any movement, items, etc
         if (scriptFunction.PortalId > 0) {
@@ -622,6 +628,11 @@ public sealed class NpcScriptManager {
             && function.PresentExp == 0 && function.EffectId == 0 && string.IsNullOrEmpty(function.UiName)
             && string.IsNullOrEmpty(function.SetTriggerValueKey) && string.IsNullOrEmpty(function.Divorce) && function.PortalId == 0
             && function.MaidMoodIncrease == 0 && function.MaidClosenessIncrease == 0 && !function.MaidPay;
+    }
+
+    // The items a script function's price hands in: its collected items but the meso items (90000001-90000003, mesos).
+    public static IEnumerable<(int ItemId, int Amount)> HandedInItems(IEnumerable<ItemComponent> collect) {
+        return collect.Where(item => item.ItemId is not (>= 90000001 and <= 90000003) && item.Amount > 0).Select(item => (item.ItemId, item.Amount));
     }
 
     // Takes a script function's price: collectMeso plus the collected meso items (90000001-90000003, whose amount is

@@ -324,7 +324,7 @@ UpdateDatabase(metadataContext, new ScriptMapper(xmlReader, language, playedRead
 UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader));
 UpdateDatabase(metadataContext, new TableMapper(xmlReader, language, playedReader, serverReader, locale));
 UpdateDatabase(metadataContext, new AchievementMapper(xmlReader, playedReader));
-UpdateDatabase(metadataContext, new FunctionCubeMapper(xmlReader));
+UpdateDatabase(metadataContext, new FunctionCubeMapper(xmlReader, playedReader));
 UpdateDatabase(metadataContext, new BanWordMapper(xmlReader));
 
 NifParserHelper.ParseNif(modelReaders);

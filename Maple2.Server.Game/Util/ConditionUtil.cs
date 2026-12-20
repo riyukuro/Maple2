@@ -23,6 +23,11 @@ public static class ConditionUtil {
             // talk_in and dialogue without a script target (none, or target=""): the talk's start (target 0) counts,
             // not each npc script the talk reaches.
             target = targetLong == 0;
+        } else if (condition.Type is ConditionType.survival_rank_with_kill && condition.Target == null) {
+            // Every survival_rank_with_kill row writes target="0" (21300058 "Keeping a Low Profile", the top five; 21300059
+            // "Outsmart the Competition", first place), which the client's reader drops (conditionutil.cpp:336-339): no
+            // target is no kills.
+            target = targetLong == 0;
         } else {
             target = condition.Target == null || condition.Target.CheckTarget(session, condition.Type, targetString, targetLong);
         }
@@ -60,6 +65,7 @@ public static class ConditionUtil {
             case ConditionType.donation_type: // code: the donated item's property type
             case ConditionType.fame_grade: // code: the alliance
             case ConditionType.limited_bundle_buy: // code: the meret market product bought
+            case ConditionType.item_collect_script_function: // code: the item handed in (NpcScriptManager)
                 if (InRange(code, (int) longValue) ||
                     (code.Integers != null && code.Integers.Contains((int) longValue))) {
                     return true;

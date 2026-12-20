@@ -10,36 +10,125 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
     private readonly FunctionCubeParser parser;
+    private readonly FunctionCubeParser? playedParser;
 
-    public FunctionCubeMapper(M2dReader xmlReader) {
+    private readonly HashSet<int> effectIds = [];
+
+    public FunctionCubeMapper(M2dReader xmlReader, M2dReader? playedReader = null) {
         parser = new FunctionCubeParser(xmlReader);
+        playedParser = playedReader == null ? null : new FunctionCubeParser(playedReader);
+        if (playedReader != null) {
+            effectIds.UnionWith(EffectIds(xmlReader.Files.Select(file => file.Name)));
+            effectIds.UnionWith(EffectIds(playedReader.Files.Select(file => file.Name)));
+        }
+    }
+
+    // The additional effects either pack has a file for (additionaleffect/<id>.xml).
+    public static IEnumerable<int> EffectIds(IEnumerable<string> names) {
+        foreach (string name in names) {
+            if (name.StartsWith("additionaleffect/", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(name.AsSpan("additionaleffect/".Length, name.Length - "additionaleffect/".Length - ".xml".Length), out int id)) {
+                yield return id;
+            }
+        }
     }
 
     protected override IEnumerable<FunctionCubeMetadata> Map() {
-        foreach ((int id, FunctionCubeRoot functionCubeRoot) in parser.Parse()) {
-            FunctionCube functionCube = functionCubeRoot.FunctionCube;
-
-            ConfigurableCube? configurableCube = functionCubeRoot.ConfigurableCube;
-            InteractCubeControlType controlType = Enum.TryParse(functionCube.ControlType, out InteractCubeControlType parsed) ? parsed : InteractCubeControlType.None;
-            yield return new FunctionCubeMetadata(
-                Id: id,
-                RecipeId: functionCube.receipeID,
-                ConfigurableCubeType: configurableCube is not null ? (ConfigurableCubeType) configurableCube.id : ConfigurableCubeType.None,
-                DefaultState: (InteractCubeState) functionCube.DefaultState,
-                ControlType: controlType,
-                AutoStateChange: functionCube.AutoStateChange,
-                AutoStateChangeTime: functionCube.AutoStateChangeTime,
-                Nurturing: ParseNurturing(controlType, functionCube.nurturing)
-            ) {
-                // Every cube parses with an empty doll node; only the mannequins open the doll window.
-                FittingDoll = functionCube.UseUiFunction.ToString() == "FittingDoll" && functionCube.fittingdoll is { } doll
-                    ? new FunctionCubeMetadata.FittingDollData((Gender) (int) doll.fittingdollGender, doll.fittingdollType)
-                    : null,
-                TriggerTool = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "TriggerTool",
-                Summon = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "Summon",
-                FirstEffect = ParseFirstEffect(functionCube.firstAdditionalEffect),
-            };
+        IEnumerable<FunctionCubeMetadata> pack = parser.Parse().Select(cube => Cube(cube.Id, cube.Data));
+        if (playedParser == null) {
+            // No played client (the GMS2 profile): the data pack's cubes alone.
+            foreach (FunctionCubeMetadata cube in pack) {
+                yield return cube;
+            }
+            yield break;
         }
+        List<FunctionCubeMetadata> played = playedParser.Parse().Select(cube => Cube(cube.Id, cube.Data)).ToList();
+        var counts = new PlayedCubeCounts();
+        foreach (FunctionCubeMetadata cube in PlayedCubesWin(pack, played, effectIds.Contains, counts)) {
+            yield return cube;
+        }
+        Console.WriteLine($"function cubes: {played.Count} in the played client's object data, {counts.Added} of them only there (added: {string.Join(",", counts.AddedIds)}), "
+                          + $"{counts.PackOnly} only in the pack (kept); of {counts.Both} in both, {counts.Same} same, "
+                          + $"fields taken from the played client: {(counts.Fields.Count == 0 ? "none" : string.Join(", ", counts.Fields.OrderBy(field => field.Key).Select(field => $"{field.Key} {field.Value}")))}; "
+                          + $"first effects kept from the pack, the client's id has no effect data: {counts.PackEffectKept.Count} ({string.Join(",", counts.PackEffectKept)})");
+    }
+
+    public sealed class PlayedCubeCounts {
+        public int Both, Same, Added, PackOnly;
+        public readonly List<int> AddedIds = [];
+        public readonly List<string> PackEffectKept = [];
+        public readonly SortedDictionary<string, int> Fields = new(StringComparer.Ordinal);
+    }
+
+    // With a played client, its object data is the cube's: the client reads object/<id>.xml (GetObjectData,
+    // objectdata.cpp:95-300), so for a cube both have the played row wins, field by field as the client reads it (KR:
+    // firstAdditionalEffectID of 18 trophy switches, objectdata.cpp:286-294), and a cube only the played client has is
+    // added (KR: the lighting switches 50201169-50201174). A cube only the pack has is kept: placed furniture and items
+    // name cubes by id, and no KR cube is pack-only.
+    // Chosen here: the client's firstAdditionalEffectID is taken only when an effect of that id has data. The 18 KR
+    // trophy switches name 79xxxxxx ids no pack has a file for (50710002: 79010002), where the pack's id is a real buff
+    // (90000143, +2 to all four stats for an hour); the server's GiveFirstEffect gives nothing for an id it has no
+    // effect for, so taking the client's id would only take the buff away. Such a cube keeps the pack's effect.
+    public static IEnumerable<FunctionCubeMetadata> PlayedCubesWin(IEnumerable<FunctionCubeMetadata> pack, IReadOnlyList<FunctionCubeMetadata> played,
+            Func<int, bool> hasEffect, PlayedCubeCounts counts) {
+        Dictionary<int, FunctionCubeMetadata> playedById = played.ToDictionary(cube => cube.Id);
+        var seen = new HashSet<int>();
+        foreach (FunctionCubeMetadata packCube in pack) {
+            seen.Add(packCube.Id);
+            if (!playedById.TryGetValue(packCube.Id, out FunctionCubeMetadata? playedCube)) {
+                counts.PackOnly++;
+                yield return packCube;
+                continue;
+            }
+            counts.Both++;
+            if (playedCube.FirstEffect is { } playedEffect && !hasEffect(playedEffect.Id) && packCube.FirstEffect is { } packEffect && hasEffect(packEffect.Id)) {
+                counts.PackEffectKept.Add($"{packCube.Id}:{packEffect.Id}");
+                playedCube = playedCube with { FirstEffect = packEffect };
+            }
+            bool same = true;
+            foreach (System.Reflection.PropertyInfo property in typeof(FunctionCubeMetadata).GetProperties()) {
+                if (Json(property.GetValue(packCube)) != Json(property.GetValue(playedCube))) {
+                    counts.Fields[property.Name] = counts.Fields.GetValueOrDefault(property.Name) + 1;
+                    same = false;
+                }
+            }
+            counts.Same += same ? 1 : 0;
+            yield return playedCube;
+        }
+        foreach (FunctionCubeMetadata playedCube in played) {
+            if (seen.Add(playedCube.Id)) {
+                counts.Added++;
+                counts.AddedIds.Add(playedCube.Id);
+                yield return playedCube;
+            }
+        }
+    }
+
+    private static string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value);
+
+    private static FunctionCubeMetadata Cube(int id, FunctionCubeRoot functionCubeRoot) {
+        FunctionCube functionCube = functionCubeRoot.FunctionCube;
+
+        ConfigurableCube? configurableCube = functionCubeRoot.ConfigurableCube;
+        InteractCubeControlType controlType = Enum.TryParse(functionCube.ControlType, out InteractCubeControlType parsed) ? parsed : InteractCubeControlType.None;
+        return new FunctionCubeMetadata(
+            Id: id,
+            RecipeId: functionCube.receipeID,
+            ConfigurableCubeType: configurableCube is not null ? (ConfigurableCubeType) configurableCube.id : ConfigurableCubeType.None,
+            DefaultState: (InteractCubeState) functionCube.DefaultState,
+            ControlType: controlType,
+            AutoStateChange: functionCube.AutoStateChange,
+            AutoStateChangeTime: functionCube.AutoStateChangeTime,
+            Nurturing: ParseNurturing(controlType, functionCube.nurturing)
+        ) {
+            // Every cube parses with an empty doll node; only the mannequins open the doll window.
+            FittingDoll = functionCube.UseUiFunction.ToString() == "FittingDoll" && functionCube.fittingdoll is { } doll
+                ? new FunctionCubeMetadata.FittingDollData((Gender) (int) doll.fittingdollGender, doll.fittingdollType)
+                : null,
+            TriggerTool = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "TriggerTool",
+            Summon = functionCube.ControlType == "FunctionUI" && functionCube.UseUiFunction.ToString() == "Summon",
+            FirstEffect = ParseFirstEffect(functionCube.firstAdditionalEffect),
+        };
     }
 
     // Every object parses with a firstAdditionalEffect node; only an id other than 0 is a buff (29 KR switches).

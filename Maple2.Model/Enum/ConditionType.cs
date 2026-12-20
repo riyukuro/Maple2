@@ -324,4 +324,8 @@ public enum ConditionType {
     wedding_divorce = 319,
     wedding_complete = 320,
     unlimited_enchant = 321,
+    // Items handed in through an npc script function (the client's id 11, AddCondition("item_collect_script_function",
+    // 0xb, 8), conditionutil.cpp:553): code the item id, the count its amount. Numbered after the rest so no stored value
+    // moves.
+    item_collect_script_function = 322,
 }
