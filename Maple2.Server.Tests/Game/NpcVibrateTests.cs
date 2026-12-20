@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -526,9 +526,9 @@ public class NpcVibrateTests : NpcCastFixture {
     }
 
     // An attack that breaks an object (offence 95 above its defence 80, brokenTick 6000, resetTimer 4000) sends it
-    // nothing more until it stands again, max(6000, 3000) + 4000 ms later: the client holds it that long
-    // (CEntityVibrator::Update) and the official server sent a broken object no second Vibrate inside that window
-    // (KMS 2525 official server packet logs). Before, every attack point that met the broken object sent it one again.
+    // nothing more until it stands again, 6000 + 4000 ms later (BreakTick + ResetTimer; the client's own 3000 ms floor
+    // is below BreakTick here): the client holds it that long (CEntityVibrator::Update) and the official server sent a
+    // broken object no second Vibrate inside that window (KMS 2525 official server packet logs). Before, every attack point that met the broken object sent it one again.
     [Test]
     public void NpcAttack_SendsNothingToABrokenObjectUntilItStands() {
         SkillMetadata skill = Breaking(50100748, 95);
