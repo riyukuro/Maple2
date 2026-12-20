@@ -115,8 +115,18 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         // else the data pack's.
         SetItemTable? clientSets = ClientSetItems.Read(playedReader, language, out _);
         Dictionary<int, List<int>> itemSetBonuses;
+        // The origin id the client looks each item's sets up by (CItemData::GetOriginOrItemId, itemdata.cpp:477, on its
+        // own item data: CSetItemManager::AddItemCount, setiteminfo_2.cpp:63-73): the played row's basic originID, 0 (the
+        // item id) without one, for every item the played client keeps a row of. The pack's origin only for the others.
+        Dictionary<int, int>? playedOrigins = null;
+        int originsDiffer = 0;
         if (clientSets != null) {
             itemSetBonuses = ClientSetItems.ByItem(clientSets);
+            Dictionary<int, XmlElement?>? originEnvironments = playedValueEnvironments
+                ?? (known != null ? PlayedEnvironments(known.Contains, available).ToDictionary(entry => entry.Id, entry => entry.Environment) : null);
+            playedOrigins = originEnvironments?
+                .Where(entry => entry.Value != null)
+                .ToDictionary(entry => entry.Key, entry => int.TryParse(entry.Value!["basic"]?.GetAttribute("originID"), out int origin) ? origin : 0);
         } else {
             itemSetBonuses = new Dictionary<int, List<int>>();
             foreach ((int id, _, SetItemInfo info) in tableParser.ParseSetItemInfo()) {
@@ -136,6 +146,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         TermTagTable terms = serverReader != null ? ServerTableMapper.ReadTermTag(serverReader) : new TermTagTable(new Dictionary<int, TermTagTable.Entry>());
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
+            if (SetOrigin(id, data) != data.basic.originID) originsDiffer++;
             ItemMetadata itemMetadata = Build(id, name, data, false, packTermTags.GetValueOrDefault(id, string.Empty));
             if (clientBoxItems.Contains(id) && clientBoxEnvironments?.GetValueOrDefault(id) is { } clientEnvironment) {
                 // Built as a played-only item would be, for its fields alone; its counts are not the ingest's.
@@ -197,6 +208,10 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             }
         }
 
+        if (playedOrigins != null) {
+            Console.WriteLine($"items: sets looked up by the played client's origin id for {playedOrigins.Count} items "
+                + $"({originsDiffer} of the data pack's items have another origin id there)");
+        }
         if (known != null) {
             Console.WriteLine($"items: {notInPlayed} not in the played client's item data (the server creates none of them), {inPlayed} in it");
             Console.WriteLine($"items: {lockTagsChanged} option-lock tags taken from the played client's item data");
@@ -222,6 +237,10 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 + $"{playedHousing} are furniture with no housing row (defaults), {playedSetRows} are in the played client's set table "
                 + $"but in no server set, {playedExtractionRows} are in its extraction table but not the server's");
         }
+
+        // The played client's origin of an item it keeps a row of, else the read row's (the pack's, or the played
+        // row's for an item only the played client has).
+        int SetOrigin(int id, ItemData data) => playedOrigins != null && playedOrigins.TryGetValue(id, out int origin) ? origin : data.basic.originID;
 
         ItemMetadata Build(int id, string name, ItemData data, bool played, string termTag) {
             int transferType = data.limit.transferType;
@@ -443,8 +462,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                     DisableDrop: data.property.disableDrop,
                     SocketId: ItemSocketRules.SocketId(data.property.socketDataId, data.property.skinType, skinSocketEnabled),
                     IsFragment: data.property.functionTags == "piece",
-                    // A set lists a piece under its origin id when it has one (SetItemRules.SetKey).
-                    SetOptionIds: itemSetBonuses.GetValueOrDefault(SetItemRules.SetKey(id, data.basic.originID))?.ToArray() ?? [],
+                    // A set lists a piece under its origin id when it has one (SetItemRules.SetKey), the played client's.
+                    SetOptionIds: itemSetBonuses.GetValueOrDefault(SetItemRules.SetKey(id, SetOrigin(id, data)))?.ToArray() ?? [],
                     SellPrices: data.property.sell.price,
                     CustomSellPrices: data.property.sell.priceCustom,
                     ShopId: data.Shop?.systemShopID ?? 0,

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Xml;
 using System.Xml.Linq;
 using M2dXmlGenerator;
@@ -30,14 +31,33 @@ public static class ClientSetItems {
     public sealed record Counts(int Sets, int SetsWithParts, int Parts, int Stats, int Specials, int Effects, int Unmapped,
         IReadOnlyDictionary<string, int> Unread, string? StoppedAt);
 
+    // The reads of each played pack, by language and locale: TableMapper and ItemMapper take the one table.
+    private static readonly ConditionalWeakTable<M2dReader, Dictionary<(string, string), (SetItemTable?, Counts?)>> Reads = new();
+
     // The played client's table, null without a played client or without its set, stat or special ability table (the
-    // data pack's table is then read as before).
+    // data pack's table is then read as before). Read once per played pack, language and locale.
     public static SetItemTable? Read(M2dReader? played, string language, out Counts? counts) {
+        counts = null;
+        if (played == null) {
+            return null;
+        }
+        Dictionary<(string, string), (SetItemTable?, Counts?)> reads = Reads.GetOrCreateValue(played);
+        lock (reads) {
+            if (!reads.TryGetValue((language, FeatureLocaleFilter.Locale), out (SetItemTable? Table, Counts? Counts) read)) {
+                read.Table = ReadPlayed(played, language, out read.Counts);
+                reads[(language, FeatureLocaleFilter.Locale)] = read;
+            }
+            counts = read.Counts;
+            return read.Table;
+        }
+    }
+
+    private static SetItemTable? ReadPlayed(M2dReader played, string language, out Counts? counts) {
         counts = null;
         XElement? root = ClientTableFiles.Root(played, null, TableName);
         XmlDocument? stats = ClientListedRows.PlayedTable(played, FeatureLocaleFilter.Locale, StatTable);
         XmlDocument? specials = ClientListedRows.PlayedTable(played, FeatureLocaleFilter.Locale, "specialabilitystringtable.xml");
-        if (played == null || root == null || stats == null || specials == null) {
+        if (root == null || stats == null || specials == null) {
             return null;
         }
         Dictionary<int, string> names = SetNames(played, language);

@@ -281,8 +281,9 @@ public class ClientSetItemsPlayedDataTests {
                 (expected.TryGetValue(int.Parse(item), out List<int>? sets) ? sets : expected[int.Parse(item)] = []).Add(int.Parse((string) row.Attribute("id")!));
             }
         }
-        // An item takes the sets of its origin item when it has one (SetItemRules.SetKey, CItemData::GetOriginOrItemId):
-        // the pack's originID for an item the pack has, else the played row's (the rows ItemMapper reads).
+        // An item takes the sets of its origin item when it has one (SetItemRules.SetKey, CItemData::GetOriginOrItemId on
+        // the client's own item data): the played row's originID (0 = the item id) for every item the played client keeps
+        // a row of, the pack's only for the others.
         var origins = new Dictionary<int, int>();
         foreach ((int id, _, ItemData data) in new ItemParser(opened.Xml, "en").Parse()) {
             origins.TryAdd(id, data.basic.originID);
@@ -301,19 +302,24 @@ public class ClientSetItemsPlayedDataTests {
         var items = new ItemMapper(opened.Xml, "en", false, opened.Played);
         items.Process();
         var wrong = new List<string>();
-        int checkedItems = 0, byOrigin = 0;
+        int checkedItems = 0, byOrigin = 0, packKeyDiffers = 0;
         foreach (ItemMetadata item in items.Results) {
-            int origin = origins.TryGetValue(item.Id, out int packOrigin) ? packOrigin : playedOrigins.GetValueOrDefault(item.Id);
+            int origin = playedOrigins.TryGetValue(item.Id, out int playedOrigin) ? playedOrigin : origins.GetValueOrDefault(item.Id);
             int key = SetItemRules.SetKey(item.Id, origin);
             string want = string.Join(",", expected.GetValueOrDefault(key) ?? []);
             string have = string.Join(",", item.Property.SetOptionIds);
             if (want.Length > 0) checkedItems++;
             if (want.Length > 0 && key != item.Id) byOrigin++;
+            // The items whose pack origin would give another list than the client's (the pack keying is wrong for them).
+            if (origins.TryGetValue(item.Id, out int packOrigin)
+                && want != string.Join(",", expected.GetValueOrDefault(SetItemRules.SetKey(item.Id, packOrigin)) ?? [])) packKeyDiffers++;
             if (want != have) wrong.Add($"{item.Id}: {have}, the client lists {want} (origin {origin})");
         }
-        TestContext.Progress.WriteLine($"items in played sets {checkedItems} ({byOrigin} by origin), differ {wrong.Count}" + (wrong.Count > 0 ? $" ({string.Join(" | ", wrong.Take(3))})" : string.Empty));
+        TestContext.Progress.WriteLine($"items in played sets {checkedItems} ({byOrigin} by origin, {packKeyDiffers} another list by the pack's origin), differ {wrong.Count}"
+            + (wrong.Count > 0 ? $" ({string.Join(" | ", wrong.Take(3))})" : string.Empty));
         Assert.Multiple(() => {
             Assert.That(checkedItems, Is.GreaterThan(2000));
+            Assert.That(packKeyDiffers, Is.GreaterThan(0), "no item tells the played origin from the pack's");
             Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(10)));
         });
     }
