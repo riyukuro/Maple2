@@ -1,0 +1,221 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Maple2.File.IO;
+using Maple2.File.IO.Crypto.Common;
+
+namespace Maple2.File.Ingest.Helpers;
+
+// The fork's own server data: the server pack files the KMS ingest reads (the AI files and the server tables that
+// have no client counterpart, see FORK.md), extracted once from a Server.m2d into a directory and pinned by a manifest
+// in the repo (ServerData/manifest.tsv: name, bytes, sha256, in the server pack's order). The data itself is not in
+// the repo: an operator extracts it from their own Server.m2d (`server-data extract`), and the ingest checks every
+// file against the manifest, so every ingest reads the same bytes.
+//
+// MS2_SERVER_DATA=<dir> makes the ingest read the set instead of Server.m2d. The set is packed back into a scratch
+// pack (in the server pack's order, names as they were), so the table readers run unchanged and find the same file
+// for every name they ask for: the set's files are a subsequence of the server pack, in the same order, so the first
+// name match in the set is the first in the pack. The set holds the KMS region files only (table/Server/KR/), so it
+// is read on a KR ingest only. Unset, the ingest reads Server.m2d as before.
+public static class ServerDataSet {
+    public const string Option = "MS2_SERVER_DATA";
+    public const string CommandName = "server-data";
+    private const string Header = "# name\tbytes\tsha256";
+
+    public readonly record struct Entry(string Name, long Bytes, string Sha256);
+
+    // The manifest that ships with the ingest (copied to the output folder).
+    public static string ManifestPath => Path.Combine(AppContext.BaseDirectory, "ServerData", "manifest.tsv");
+
+    // The option's directory, or null when unset or empty. The set is the KMS one: another LOCALE stops the ingest.
+    public static string? Dir(string? value, string locale) {
+        if (string.IsNullOrWhiteSpace(value)) {
+            return null;
+        }
+        if (locale != "KR") {
+            throw new ArgumentException($"{Option} is the KMS server data (LOCALE=KR); LOCALE is {locale}");
+        }
+        if (!Directory.Exists(value)) {
+            throw new DirectoryNotFoundException($"{Option} is set, but there is no directory at path: {value}");
+        }
+        return value;
+    }
+
+    public static IReadOnlyList<Entry> ReadManifest(string path) {
+        var entries = new List<Entry>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in System.IO.File.ReadLines(path)) {
+            if (line.Length == 0 || line.StartsWith('#')) {
+                continue;
+            }
+            string[] fields = line.Split('\t');
+            if (fields.Length != 3 || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out long bytes)
+                || fields[2].Length != 64) {
+                throw new InvalidDataException($"{path}: not a manifest line (name, bytes, sha256): {line}");
+            }
+            if (!names.Add(fields[0])) {
+                throw new InvalidDataException($"{path}: {fields[0]} is listed twice (names are compared without case)");
+            }
+            entries.Add(new Entry(fields[0], bytes, fields[2]));
+        }
+        return entries;
+    }
+
+    public static string ManifestText(IEnumerable<Entry> entries) {
+        var text = new StringBuilder();
+        text.Append(Header).Append('\n');
+        foreach (Entry entry in entries) {
+            text.Append(entry.Name).Append('\t').Append(entry.Bytes.ToString(CultureInfo.InvariantCulture)).Append('\t')
+                .Append(entry.Sha256).Append('\n');
+        }
+        return text.ToString();
+    }
+
+    // The manifest entries of the named files, in the pack's order. Every name must be in the pack, as written.
+    public static IReadOnlyList<Entry> Describe(M2dReader reader, IEnumerable<string> names) {
+        var wanted = new HashSet<string>(names, StringComparer.Ordinal);
+        var entries = new List<Entry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (PackFileEntry file in reader.Files) {
+            if (!wanted.Remove(file.Name)) {
+                continue;
+            }
+            if (!seen.Add(file.Name)) {
+                throw new InvalidDataException($"The pack has {file.Name} twice (names are compared without case)");
+            }
+            byte[] data = reader.GetBytes(file);
+            entries.Add(new Entry(file.Name, data.Length, Sha256(data)));
+        }
+        if (wanted.Count > 0) {
+            throw new FileNotFoundException($"The pack has no {string.Join(", ", wanted.Order(StringComparer.Ordinal))}");
+        }
+        return entries;
+    }
+
+    // Writes the manifest's files from the pack into dir. A file already there must be the manifest's; the
+    // pack's bytes must be the manifest's too (another pack version stops here). Returns the files written.
+    public static int Extract(M2dReader reader, IReadOnlyList<Entry> manifest, string dir) {
+        var files = new Dictionary<string, PackFileEntry>(StringComparer.Ordinal);
+        foreach (PackFileEntry file in reader.Files) {
+            files.TryAdd(file.Name, file);
+        }
+        int written = 0;
+        foreach (Entry entry in manifest) {
+            if (!files.TryGetValue(entry.Name, out PackFileEntry? file)) {
+                throw new FileNotFoundException($"The pack has no {entry.Name}");
+            }
+            byte[] data = reader.GetBytes(file);
+            if (data.Length != entry.Bytes || Sha256(data) != entry.Sha256) {
+                throw new InvalidDataException($"{entry.Name}: the pack's file is not the manifest's ({data.Length} bytes, sha256 {Sha256(data)})");
+            }
+            string path = FilePath(dir, entry.Name);
+            if (System.IO.File.Exists(path)) {
+                if (Check(path, entry) != null) {
+                    throw new IOException($"{path} is already there and is not the manifest's file; not overwritten");
+                }
+                continue;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            System.IO.File.WriteAllBytes(path, data);
+            written++;
+        }
+        return written;
+    }
+
+    // What is wrong with the set in dir: missing, changed and extra files. Empty: the set is the manifest's.
+    public static IReadOnlyList<string> Verify(string dir, IReadOnlyList<Entry> manifest) {
+        var problems = new List<string>();
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Entry entry in manifest) {
+            listed.Add(entry.Name);
+            string? problem = Check(FilePath(dir, entry.Name), entry);
+            if (problem != null) {
+                problems.Add($"{entry.Name}: {problem}");
+            }
+        }
+        foreach (string file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) {
+            string name = Path.GetRelativePath(dir, file).Replace('\\', '/');
+            if (!listed.Contains(name)) {
+                problems.Add($"{name}: not in the manifest");
+            }
+        }
+        return problems;
+    }
+
+    // Checks the set in dir against the manifest and writes it as a pack (outM2d and its .m2h) in the manifest's
+    // order. Returns the file count.
+    public static int Pack(string dir, IReadOnlyList<Entry> manifest, string outM2d) {
+        IReadOnlyList<string> problems = Verify(dir, manifest);
+        if (problems.Count > 0) {
+            throw new InvalidDataException($"{Option}: {dir} is not the manifest's set ({problems.Count} problems): " +
+                                           string.Join("; ", problems.Take(10)) + (problems.Count > 10 ? "; ..." : ""));
+        }
+        PlayedClientOverlay.CreateInOrder(manifest.Select(entry => new PlayedClientOverlay.NamedFile(entry.Name, FilePath(dir, entry.Name))).ToList(), outM2d);
+        return manifest.Count;
+    }
+
+    // `server-data manifest <Server.m2d> <names file> <manifest out>`: the manifest of the listed files (one name a line).
+    // `server-data extract <Server.m2d> <dir> [manifest]`: the manifest's files from the pack into dir.
+    // `server-data verify <dir> [manifest]`: the set in dir against the manifest.
+    // The manifest defaults to the one that ships with the ingest.
+    public static int Run(string[] args, TextWriter output) {
+        try {
+            switch (args.FirstOrDefault()) {
+                case "manifest" when args.Length == 4: {
+                    if (System.IO.File.Exists(args[3])) {
+                        output.WriteLine($"{args[3]} exists; not overwritten");
+                        return 1;
+                    }
+                    using var reader = new M2dReader(args[1]);
+                    string[] names = System.IO.File.ReadLines(args[2]).Where(line => line.Length > 0).ToArray();
+                    IReadOnlyList<Entry> entries = Describe(reader, names);
+                    System.IO.File.WriteAllText(args[3], ManifestText(entries));
+                    output.WriteLine($"{entries.Count} files, {entries.Sum(entry => entry.Bytes)} bytes");
+                    return 0;
+                }
+                case "extract" when args.Length is 3 or 4: {
+                    IReadOnlyList<Entry> manifest = ReadManifest(args.Length == 4 ? args[3] : ManifestPath);
+                    using var reader = new M2dReader(args[1]);
+                    int written = Extract(reader, manifest, args[2]);
+                    output.WriteLine($"{written} of {manifest.Count} files written");
+                    return 0;
+                }
+                case "verify" when args.Length is 2 or 3: {
+                    IReadOnlyList<Entry> manifest = ReadManifest(args.Length == 3 ? args[2] : ManifestPath);
+                    IReadOnlyList<string> problems = Verify(args[1], manifest);
+                    foreach (string problem in problems) {
+                        output.WriteLine(problem);
+                    }
+                    output.WriteLine(problems.Count == 0 ? $"{manifest.Count} files, the manifest's set" : $"{problems.Count} problems");
+                    return problems.Count == 0 ? 0 : 1;
+                }
+                default:
+                    output.WriteLine($"usage: {CommandName} manifest <Server.m2d> <names file> <manifest out>");
+                    output.WriteLine($"       {CommandName} extract <Server.m2d> <dir> [manifest]");
+                    output.WriteLine($"       {CommandName} verify <dir> [manifest]");
+                    return 2;
+            }
+        } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) {
+            output.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
+    private static string? Check(string path, Entry entry) {
+        if (!System.IO.File.Exists(path)) {
+            return "missing";
+        }
+        byte[] data = System.IO.File.ReadAllBytes(path);
+        if (data.Length != entry.Bytes) {
+            return $"{data.Length} bytes, manifest {entry.Bytes}";
+        }
+        string sha = Sha256(data);
+        return sha == entry.Sha256 ? null : $"sha256 {sha}, manifest {entry.Sha256}";
+    }
+
+    private static string FilePath(string dir, string name) {
+        return Path.Combine(dir, name.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    private static string Sha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+}

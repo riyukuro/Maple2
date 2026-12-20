@@ -46,6 +46,10 @@ DotEnv.Load();
 if (args.Length > 0 && args[0] == Maple2.File.Ingest.ItemValues.ItemValuesCommand.Name) {
     Environment.Exit(Maple2.File.Ingest.ItemValues.ItemValuesCommand.Run(args[1..], Console.Out));
 }
+// The fork's server data set (ServerDataSet): manifest, extract and verify, not an ingest.
+if (args.Length > 0 && args[0] == Maple2.File.Ingest.Helpers.ServerDataSet.CommandName) {
+    Environment.Exit(Maple2.File.Ingest.Helpers.ServerDataSet.Run(args[1..], Console.Out));
+}
 
 string? languageEnv = Environment.GetEnvironmentVariable("LANGUAGE");
 if (languageEnv == null) {
@@ -108,7 +112,23 @@ if (!File.Exists(exportedPath)) {
                                     "Exported.m2d is in the Data/Resource folder of a MapleStory 2 client: MS2_DATA_FOLDER is (a copy of) the client's Data folder.");
 }
 
-if (!File.Exists(serverPath)) {
+// Optional: the fork's server data set read instead of Server.m2d (ServerDataSet), packed into a scratch pack.
+string? serverDataDir = Maple2.File.Ingest.Helpers.ServerDataSet.Dir(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.ServerDataSet.Option), locale);
+if (serverDataDir != null) {
+    string serverDataPackDir = Directory.CreateTempSubdirectory("ms2-server-").FullName;
+    // The scratch pack is removed on exit, a failed run included.
+    void RemoveServerDataPack() {
+        try {
+            Directory.Delete(serverDataPackDir, true);
+        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    AppDomain.CurrentDomain.ProcessExit += (_, _) => RemoveServerDataPack();
+    AppDomain.CurrentDomain.UnhandledException += (_, _) => RemoveServerDataPack();
+    serverPath = Path.Combine(serverDataPackDir, "Server.m2d");
+    int serverDataFiles = Maple2.File.Ingest.Helpers.ServerDataSet.Pack(serverDataDir,
+        Maple2.File.Ingest.Helpers.ServerDataSet.ReadManifest(Maple2.File.Ingest.Helpers.ServerDataSet.ManifestPath), serverPath);
+    Console.WriteLine($"{Maple2.File.Ingest.Helpers.ServerDataSet.Option}: {serverDataFiles} files of the manifest's set read instead of Server.m2d");
+} else if (!File.Exists(serverPath)) {
     throw new FileNotFoundException($"Could not find Server.m2d file at path: {serverPath}\n" + DataPack.Hint);
 }
 
@@ -283,10 +303,10 @@ UpdateDatabase(metadataContext, new TriggerMapper(xmlReader, playedReader));
 HashSet<int> globalDropBoxes = new Maple2.File.Parser.ServerTableParser(serverReader).ParseGlobalDropItemBox().Select(entry => entry.Id).ToHashSet();
 UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playedReader, globalDropBoxes, serverReader));
 // The locale's shops, for the NPCs whose pack shop is in no shop table (PlayedNpcShops.Select).
-HashSet<int> shopIds = NpcMapper.ShopIds(new Maple2.File.Parser.ServerTableParser(serverReader));
+HashSet<int> shopIds = NpcMapper.ShopIds(serverReader);
 UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader));
 
-var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents);
+var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language);
 UpdateDatabase(metadataContext, serverTableMapper);
 UpdateDatabase(metadataContext, new AiMapper(serverReader));
 

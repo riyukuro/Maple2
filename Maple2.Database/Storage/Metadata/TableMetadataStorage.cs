@@ -35,7 +35,6 @@ public class TableMetadataStorage {
     private readonly Lazy<ItemSocketTable> itemSocketTable;
     private readonly Lazy<GuildTable> guildTable;
     private readonly Lazy<PremiumClubTable> premiumClubTable;
-    private readonly Lazy<IndividualItemDropTable> individualItemDropTable;
     private readonly Lazy<ColorPaletteTable> colorPaletteTable;
     private readonly Lazy<MeretMarketCategoryTable> meretMarketCategoryTable;
     private readonly Lazy<ShopBeautyCouponTable> shopBeautyCouponTable;
@@ -131,7 +130,6 @@ public class TableMetadataStorage {
     public ItemSocketTable ItemSocketTable => itemSocketTable.Value;
     public GuildTable GuildTable => guildTable.Value;
     public PremiumClubTable PremiumClubTable => premiumClubTable.Value;
-    public IndividualItemDropTable IndividualItemDropTable => individualItemDropTable.Value;
     public ColorPaletteTable ColorPaletteTable => colorPaletteTable.Value;
     public MeretMarketCategoryTable MeretMarketCategoryTable => meretMarketCategoryTable.Value;
     public ShopBeautyCouponTable ShopBeautyCouponTable => shopBeautyCouponTable.Value;
@@ -228,7 +226,6 @@ public class TableMetadataStorage {
         itemSocketTable = Retrieve<ItemSocketTable>(context, TableNames.ITEM_SOCKET);
         guildTable = Retrieve<GuildTable>(context, TableNames.GUILD);
         premiumClubTable = Retrieve<PremiumClubTable>(context, TableNames.VIP);
-        individualItemDropTable = Retrieve<IndividualItemDropTable>(context, TableNames.INDIVIDUAL_ITEM_DROP);
         colorPaletteTable = Retrieve<ColorPaletteTable>(context, TableNames.COLOR_PALETTE);
         meretMarketCategoryTable = Retrieve<MeretMarketCategoryTable>(context, TableNames.MERET_MARKET_CATEGORY);
         shopBeautyCouponTable = Retrieve<ShopBeautyCouponTable>(context, TableNames.SHOP_BEAUTY_COUPON);

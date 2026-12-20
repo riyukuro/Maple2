@@ -70,8 +70,19 @@ public static class PlayedClientOverlay {
         return Write(PackVersion.NS2F, null, [], null, files, outM2d);
     }
 
+    // A file written into a pack under its name as given (case kept).
+    public readonly record struct NamedFile(string Name, string Path);
+
+    // Writes outM2d (and its .m2h) as an NS2F pack of the files alone, indexed from 1 in the given order, names as
+    // given (case kept): the server data set (ServerDataSet) packed back in the server pack's order with its names,
+    // so the readers, which sort the entries by index and match names by case, find the same entries in the same
+    // order. The reader places each file header at index - 1, so the indices cannot skip the pack's left-out files.
+    public static Counts CreateInOrder(IReadOnlyList<NamedFile> files, string outM2d) {
+        return Write(PackVersion.NS2F, null, [], null, new Dictionary<string, string>(), outM2d, files);
+    }
+
     private static Counts Write(PackVersion version, IPackStream? stream, List<PackFileEntry> entries, FileStream? packData,
-                                IReadOnlyDictionary<string, string> overlay, string outM2d) {
+                                IReadOnlyDictionary<string, string> overlay, string outM2d, IReadOnlyList<NamedFile>? named = null) {
         string outM2h = Path.ChangeExtension(outM2d, ".m2h");
         var packNames = new HashSet<string>(entries.Select(entry => entry.Name), StringComparer.OrdinalIgnoreCase);
         Encryption addFlag = entries.Count > 0 ? entries[0].FileHeader.BufferFlag : Encryption.Aes | Encryption.Zlib;
@@ -125,6 +136,12 @@ public static class PlayedClientOverlay {
             Emit(header, nextIndex, null, name.ToLowerInvariant(), encoded);
             nextIndex++;
             added.Add(name.ToLowerInvariant());
+        }
+        foreach (NamedFile file in named ?? []) {
+            IPackFileHeader header = Encoded(nextIndex, addFlag, System.IO.File.ReadAllBytes(file.Path), out byte[] encoded);
+            Emit(header, nextIndex, null, file.Name, encoded);
+            nextIndex++;
+            added.Add(file.Name);
         }
         outData.Flush();
 

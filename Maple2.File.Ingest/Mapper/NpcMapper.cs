@@ -41,13 +41,17 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     }
 
     // The shops an NPC's shopId can name for the locale (the parser drops the rows of other locales): the normal shops
-    // (shop_game_info, ShopManager.Load) and the beauty shops (NpcTalkHandler.BeginTalk).
-    public static HashSet<int> ShopIds(ServerTableParser parser) =>
-        parser.ParseShopGameInfo().Select(entry => entry.Item1)
-            .Concat(parser.ParseShopBeauty().Select(entry => entry.Item1))
+    // (shop_game_info, ShopManager.Load) and the beauty shops (NpcTalkHandler.BeginTalk). The beauty files are the
+    // region's, the same ones ServerTableMapper reads (ServerRegionTables).
+    public static HashSet<int> ShopIds(M2dReader serverReader) {
+        var parser = new ServerTableParser(serverReader);
+        string locale = FeatureLocaleFilter.Locale;
+        return parser.ParseShopGameInfo().Select(entry => entry.Item1)
+            .Concat(ServerRegionTables.ShopBeauty(serverReader, parser, locale).Select(entry => entry.Item1))
             .Concat(parser.ParseShopBeautyCoupon().Select(entry => entry.Item1))
-            .Concat(parser.ParseShopBeautySpecialHair().Select(entry => entry.Item1))
+            .Concat(ServerRegionTables.SpecialHair(serverReader, parser, locale).Select(entry => entry.Item1))
             .ToHashSet();
+    }
 
     // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs, the <combat>
     // block and the <push> row. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,

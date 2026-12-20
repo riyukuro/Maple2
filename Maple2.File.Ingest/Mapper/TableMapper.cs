@@ -97,7 +97,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.MASTERYT_DIFFERENTIAL_FACTOR, Table = ParseMasteryDifferentialFactor() };
         yield return new TableMetadata { Name = TableNames.GUILD, Table = ParseGuildTable() };
         yield return new TableMetadata { Name = TableNames.VIP, Table = ParsePremiumClubTable() };
-        yield return new TableMetadata { Name = TableNames.INDIVIDUAL_ITEM_DROP, Table = ParseIndividualItemDropTable() };
         yield return new TableMetadata { Name = TableNames.COLOR_PALETTE, Table = ParseColorPaletteTable() };
         yield return new TableMetadata { Name = TableNames.MERET_MARKET_CATEGORY, Table = ParseMeretMarketCategoryTable() };
         yield return new TableMetadata { Name = TableNames.SHOP_BEAUTY_COUPON, Table = ParseShopBeautyCouponTable() };
@@ -2118,78 +2117,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
         HashSet<int> playedItemIds = PlayedItemIndex.Of(playedReader).Ids;
         return playedItemIds.Count == 0 ? null : playedItemIds;
-    }
-
-    private IndividualItemDropTable ParseIndividualItemDropTable() {
-        var results = new Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>>();
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDrop());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropCharge());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropEvent());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropGacha());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropPet());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemGearBox());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropEventNpc());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropNewGacha());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropQuestMob());
-        results = MergeIndividualItemDropTable(results, parser.ParseIndividualItemDropQuestObj());
-
-        // Rows of items the played client has no item data for are left out (PlayedClientItems).
-        HashSet<int>? known = PlayedItemIds();
-        if (known == null) {
-            return new IndividualItemDropTable(results);
-        }
-        Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> kept = PlayedClientItems.Keep(results, known, out PlayedClientItems.Count count, out int boxesDropped);
-        Console.WriteLine($"individualitemdrop: {count} (items not in the played client's item data), {boxesDropped} boxes left empty dropped");
-        return new IndividualItemDropTable(kept);
-    }
-
-    private Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> MergeIndividualItemDropTable(Dictionary<int, Dictionary<byte, IList<IndividualItemDropTable.Entry>>> results, IEnumerable<(int Id, IDictionary<byte, List<IndividualItemDrop>>)> parser) {
-        foreach ((int id, IDictionary<byte, List<IndividualItemDrop>> dict) in parser) {
-            foreach ((byte dropGroup, List<IndividualItemDrop> drops) in dict) {
-                foreach (IndividualItemDrop drop in drops) {
-                    var itemIds = new List<int> {
-                        drop.item,
-                    };
-                    if (drop.item2 > 0) {
-                        itemIds.Add(drop.item2);
-                    }
-
-                    float minCount = drop.minCount;
-                    float maxCount = drop.maxCount;
-                    if (drop.item == 90000008) { // Experience Orb
-                        minCount *= 10000;
-                        maxCount *= 10000;
-                    }
-
-                    var entry = new IndividualItemDropTable.Entry(
-                        ItemIds: itemIds.ToArray(),
-                        SmartGender: drop.isApplySmartGenderDrop,
-                        SmartDropRate: drop.smartDropRate,
-                        Rarity: drop.PackageUIShowGrade,
-                        EnchantLevel: drop.enchantLevel,
-                        ReduceTradeCount: drop.tradableCountDeduction,
-                        ReduceRepackLimit: drop.rePackingLimitCountDeduction,
-                        Bind: drop.isBindCharacter,
-                        MinCount: (int) minCount,
-                        MaxCount: (int) maxCount);
-
-                    if (!results.ContainsKey(id)) {
-                        results.Add(id, new Dictionary<byte, IList<IndividualItemDropTable.Entry>> {
-                            {drop.dropGroup, new List<IndividualItemDropTable.Entry> {
-                                entry,
-                            }},
-                        });
-                    } else if (!results[id].ContainsKey(dropGroup)) {
-                        results[id].Add(drop.dropGroup, new List<IndividualItemDropTable.Entry>() {
-                            entry,
-                        });
-                    } else {
-                        results[id][dropGroup].Add(entry);
-                    }
-                }
-            }
-        }
-        return results;
     }
 
     private ColorPaletteTable ParseColorPaletteTable() {

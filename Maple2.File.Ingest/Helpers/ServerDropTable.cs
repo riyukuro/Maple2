@@ -13,6 +13,8 @@ namespace Maple2.File.Ingest.Helpers;
 // table next to it as individualItemDrop_Final_Backup.xml. MS2_ORIGINAL_DROP_TABLE=1 reads that original instead.
 // Both files have the same layout and are read with the parser's own type, so the locale and feature filter is the
 // same; only the file differs.
+// On the played path (a KR ingest with the played client) today's table is only the fallback: each box the original
+// has comes from the original (OriginalBase), and the boxes it lacks keep today's rows.
 public static class ServerDropTable {
     public const string Option = "MS2_ORIGINAL_DROP_TABLE";
     public const string TodayFile = "table/Server/individualItemDrop_Final.xml";
@@ -55,18 +57,81 @@ public static class ServerDropTable {
     public static IEnumerable<(int Id, IndividualItemDrop Box)> Read(M2dReader reader, string file, XmlDocument? client, out ClientDropBoxes.Counts? counts,
             out ClientDropRolls.Counts? rolls, Func<string, bool>? itemBox = null, ClientTables.IndividualDropBoxTable.Result? clientBoxes = null,
             List<ClientDropRolls.Line>? lines = null) {
+        return Read(reader, file, client, out counts, out rolls, out BaseCounts? _, itemBox, clientBoxes, lines);
+    }
+
+    // The same, with the drop base's counts (OriginalBase; null when the base is not switched).
+    public static IEnumerable<(int Id, IndividualItemDrop Box)> Read(M2dReader reader, string file, XmlDocument? client, out ClientDropBoxes.Counts? counts,
+            out ClientDropRolls.Counts? rolls, out BaseCounts? drops, Func<string, bool>? itemBox = null,
+            ClientTables.IndividualDropBoxTable.Result? clientBoxes = null, List<ClientDropRolls.Line>? lines = null) {
         counts = null;
         rolls = null;
+        drops = null;
         if (client == null) {
             return Read(reader, file);
         }
         XmlDocument server = Document(reader, file) ?? throw new FileNotFoundException($"The server pack has no {file}");
+        if (file == TodayFile && Document(reader, OriginalFile) is { } original) {
+            drops = OriginalBase(server, original);
+        }
         if (clientBoxes != null) {
             rolls = ClientDropRolls.Switch(server, Document(reader, OriginalFile), Document(reader, TodayFile), clientBoxes, ClientListedRows.Available, lines);
         }
         counts = ClientDropBoxes.Add(server, client, ClientListedRows.Available, itemBox);
         return Read(new XmlNodeReader(server)).ToList();
     }
+
+    // FromOriginal: boxes whose rows now come from the original table; OriginalOnly: of those, boxes today's table lacks
+    // (added at the end). KeptToday: boxes the original lacks, which keep today's rows, counted by id family
+    // (KeptByFamily: the first two digits, e.g. 33xxxxxxx).
+    public sealed record BaseCounts(int FromOriginal, int OriginalOnly, int KeptToday, IReadOnlyList<(string Family, int Boxes)> KeptByFamily);
+
+    // The drop base on the played path (a KR ingest with MS2_PLAYED_CLIENT_XML): each box of today's table that the
+    // original KMS table (OriginalFile) also has takes the original's box, groups, rows and rolls, in today's place;
+    // a box only the original has is added; a box the original lacks keeps today's rows. The client's boxes and rolls
+    // (ClientDropRolls, ClientDropBoxes) then go on top as before. Changes today in place.
+    public static BaseCounts OriginalBase(XmlDocument today, XmlDocument original) {
+        XmlElement root = today.DocumentElement!;
+        var originalBoxes = new Dictionary<string, List<XmlElement>>();
+        foreach (XmlElement box in DropBoxes(original.DocumentElement!)) {
+            string id = box.GetAttribute("dropBoxID");
+            if (!originalBoxes.TryGetValue(id, out List<XmlElement>? list)) {
+                originalBoxes[id] = list = [];
+            }
+            list.Add(box);
+        }
+        var placed = new HashSet<string>();
+        var kept = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        int keptToday = 0;
+        foreach (XmlElement box in DropBoxes(root).ToList()) {
+            string id = box.GetAttribute("dropBoxID");
+            if (!originalBoxes.TryGetValue(id, out List<XmlElement>? boxes)) {
+                keptToday++;
+                string family = id.Length > 2 ? id[..2] + new string('x', id.Length - 2) : id;
+                kept[family] = kept.GetValueOrDefault(family) + 1;
+                continue;
+            }
+            if (placed.Add(id)) {
+                foreach (XmlElement originalBox in boxes) {
+                    root.InsertBefore(today.ImportNode(originalBox, true), box);
+                }
+            }
+            root.RemoveChild(box);
+        }
+        int originalOnly = 0;
+        foreach ((string id, List<XmlElement> boxes) in originalBoxes) {
+            if (placed.Contains(id)) {
+                continue;
+            }
+            originalOnly++;
+            foreach (XmlElement originalBox in boxes) {
+                root.AppendChild(today.ImportNode(originalBox, true));
+            }
+        }
+        return new BaseCounts(placed.Count + originalOnly, originalOnly, keptToday, kept.Select(pair => (pair.Key, pair.Value)).ToList());
+    }
+
+    private static IEnumerable<XmlElement> DropBoxes(XmlElement root) => root.ChildNodes.OfType<XmlElement>().Where(element => element.Name == "dropBox");
 
     // A table file of the server pack as a document; null when the pack has no such file.
     private static XmlDocument? Document(M2dReader reader, string file) {

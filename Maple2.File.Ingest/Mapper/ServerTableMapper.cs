@@ -49,7 +49,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     // The server pack, for the attributes the parser does not read.
     private readonly M2dReader xmlReader;
 
-    // The drop table file (ServerDropTable): today's, or the original with MS2_ORIGINAL_DROP_TABLE.
+    // The drop table file (ServerDropTable): today's, or the original with MS2_ORIGINAL_DROP_TABLE. With the played
+    // client, today's file is the fallback for the boxes the original lacks (ServerDropTable.OriginalBase).
     private readonly string dropFile;
     // MS2_REPLAY_ATTEND_GIFT (AttendGiftReplay): one ended attendance gift event is kept, moved to the ingest day.
     private readonly bool replayAttendGift;
@@ -59,9 +60,12 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     private readonly M2dReader? exportedReader;
     // MS2_SERVER_OVERLAY (ServerOverlay): files read instead of the pack's, for the tables that take one.
     private readonly ServerOverlay overlay;
+    // LANGUAGE, lower case: picks the OX quiz set (ServerRegionTables.OxQuizPath).
+    private readonly string language;
 
-    public ServerTableMapper(M2dReader xmlReader, M2dReader? clientReader = null, M2dReader? playedReader = null, bool originalDropTable = false, bool replayAttendGift = false, M2dReader? exportedReader = null, ServerOverlay? overlay = null, int[]? replayEvents = null) {
+    public ServerTableMapper(M2dReader xmlReader, M2dReader? clientReader = null, M2dReader? playedReader = null, bool originalDropTable = false, bool replayAttendGift = false, M2dReader? exportedReader = null, ServerOverlay? overlay = null, int[]? replayEvents = null, string language = "en") {
         this.xmlReader = xmlReader;
+        this.language = language;
         this.replayEvents = replayEvents ?? [];
         this.overlay = overlay ?? ServerOverlay.None;
         this.exportedReader = exportedReader;
@@ -810,7 +814,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         ClientTables.IndividualDropBoxTable.Result? clientBoxes = clientTable == null ? null
             : ClientTables.IndividualDropBoxTable.Read(ClientTableFiles.Root(playedReader, null, "individualitemdrop_final.xml"), ClientTableFiles.RowPick());
         IEnumerable<(int Id, IndividualItemDrop Box)> dropBoxes = ServerDropTable.Read(xmlReader, dropFile, clientTable, out ClientDropBoxes.Counts? clientCounts,
-            out ClientDropRolls.Counts? clientRolls, itemBoxes == null ? null : itemBoxes.Contains, clientBoxes);
+            out ClientDropRolls.Counts? clientRolls, out ServerDropTable.BaseCounts? dropBase, itemBoxes == null ? null : itemBoxes.Contains, clientBoxes);
         foreach ((int id, IndividualItemDrop dropBox) in dropBoxes) {
             var entries = new Dictionary<int, IndividualDropItemTable.Entry>();
 
@@ -873,6 +877,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             }
 
             results.Add(id, entries);
+        }
+        if (dropBase != null) {
+            Console.WriteLine($"individualItemDrop: base: {dropBase.FromOriginal} boxes from {ServerDropTable.OriginalFile} ({dropBase.OriginalOnly} only there), {dropBase.KeptToday} boxes it lacks keep {ServerDropTable.TodayFile} rows ({string.Join(", ", dropBase.KeptByFamily.Select(family => $"{family.Family} {family.Boxes}"))})");
         }
         if (clientRolls != null) {
             Console.WriteLine($"individualItemDrop: {clientRolls.Switched + clientRolls.Added} boxes hold the played client's groups and rows ({clientRolls.Switched} switched, {clientRolls.Added} added) with the server's rolls ({clientRolls.GroupsFromOriginal} groups from the original table, {clientRolls.GroupsFromToday} from today's); {clientRolls.NoRollData} boxes kept as they were with no retail roll data for {clientRolls.GroupsWithoutRolls} client groups, {clientRolls.RepeatedGroupIds} kept for a repeated group id; {clientRolls.TakenOnly} of the kept boxes only because the groups with the items were taken, {clientRolls.OtherGroupId} switched groups take the rolls of another group id");
@@ -1436,7 +1443,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         var results = new Dictionary<int, GameEventMetadata>();
         DateTime now = AttendGiftReplay.IngestNow();
         var ended = new List<GameEventMetadata>();
-        foreach ((int id, GameEvent data) in overlay.GameEvents(parser.ParseGameEvent())) {
+        foreach ((int id, GameEvent data) in overlay.GameEvents(ServerRegionTables.GameEvents(xmlReader, parser, FeatureLocaleFilter.Locale))) {
             if (!Enum.TryParse(data.eventType, out GameEventType eventType)) {
                 Console.WriteLine($"Unknown GameEventType: {data.eventType}");
             }
@@ -2400,7 +2407,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
     private OxQuizTable ParseOxQuizTable() {
         var results = new Dictionary<int, OxQuizTable.Entry>();
-        foreach ((int id, OxQuiz quiz) in parser.ParseOxQuiz()) {
+        Console.WriteLine($"OxQuiz: {ServerRegionTables.OxQuizPath(xmlReader, FeatureLocaleFilter.Locale, language)}");
+        foreach ((int id, OxQuiz quiz) in ServerRegionTables.OxQuiz(xmlReader, parser, FeatureLocaleFilter.Locale, language)) {
             results.Add(id, new OxQuizTable.Entry(
                 Id: quiz.quizID,
                 CategoryId: quiz.categoryID,
@@ -3117,9 +3125,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
     private BeautyShopTable ParseBeautyShops() {
         var results = new Dictionary<int, BeautyShopMetadata>();
-        results = MergeBeautyShopData(results, parser.ParseShopBeauty());
+        Console.WriteLine($"Beauty shops: {ServerRegionTables.RegionPath(xmlReader, FeatureLocaleFilter.Locale, ServerRegionTables.ShopBeautyFile)}, {ServerRegionTables.RegionPath(xmlReader, FeatureLocaleFilter.Locale, ServerRegionTables.SpecialHairFile)}");
+        results = MergeBeautyShopData(results, ServerRegionTables.ShopBeauty(xmlReader, parser, FeatureLocaleFilter.Locale));
         results = MergeBeautyShopData(results, parser.ParseShopBeautyCoupon());
-        results = MergeBeautyShopData(results, parser.ParseShopBeautySpecialHair());
+        results = MergeBeautyShopData(results, ServerRegionTables.SpecialHair(xmlReader, parser, FeatureLocaleFilter.Locale));
         return new BeautyShopTable(results);
     }
 

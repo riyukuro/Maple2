@@ -80,7 +80,7 @@ public class PlayedNpcShopsTests {
             if (played != null && FeatureLevels.PlayedEnabled(played, locale, env, out int _) is { } enabled) {
                 FeatureLocaleFilter.Features = enabled;
             }
-            HashSet<int> shopIds = NpcMapper.ShopIds(new ServerTableParser(server));
+            HashSet<int> shopIds = NpcMapper.ShopIds(server);
             Assert.That(shopIds, Is.Not.Empty);
             var mapper = new NpcMapper(xml, "en", played, shopIds);
             mapper.Process();
