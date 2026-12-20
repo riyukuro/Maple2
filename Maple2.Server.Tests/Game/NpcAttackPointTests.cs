@@ -324,6 +324,31 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(Health, Is.EqualTo(9700));
     }
 
+    // A shot's step tests the player's hit box, the ride's while he rides (SkillUtils.HitShape): the wave's box (280
+    // wide, to 140 off its line) flies past a player standing 200 to the side of it, missing his 70 by 70 box (from
+    // 165) and touching the wide ride's (160, from 120). No target is passed, so the shot flies straight along +x.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ASweptShotPastThePlayersSide_HitsOnlyAWideRide(bool mounted) {
+        Paths(Path(1500, 5000));
+        Player.Position = new Vector3(1000, 200, 0);
+        Player.Rotation = Vector3.Zero;
+        if (mounted) {
+            RideHitBoxTests.Mount(test, RideHitBoxTests.Ride(RideHitBoxTests.Wide), Player.ObjectId);
+        }
+        SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, Arrow = Wave });
+        cast.Direction = Vector3.UnitX;
+
+        mob.SkillState.SkillCastAttack(cast, 0, []);
+
+        long until = Environment.TickCount64 + 1500;
+        while (Health == 10000 && Environment.TickCount64 < until) {
+            Field.Scheduler.InvokeAll();
+            System.Threading.Thread.Sleep(10);
+        }
+        Assert.That(Health, Is.EqualTo(mounted ? 9700 : 10000));
+    }
+
     // A region skill that needs no hit target (splash nonTargetActive) on an attack with a flying path lands where
     // the shot flies (NpcSplashRules.Where: Landing), once the flight's time has passed: on the cell of the actor the
     // shot is aimed at (an npc's own targets, else the nearest it reaches: Aim), else at the path's end.

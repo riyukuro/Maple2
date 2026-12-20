@@ -207,6 +207,28 @@ public class SkillAttackHitTests : TriggerTestBase {
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
     }
 
+    // A region's hit on another player is checked against that player's hit box, the ride's while he rides
+    // (SkillUtils.HitShape): the friendly box's grown area (500 wide) ends 250 to the side, a player standing 310 to
+    // the side reaches it only on the wide ride (160 wide, from 230; his 70 by 70 box starts at 275).
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ARegionsHitOnAPlayerPastTheArea_PaysOnlyOnAWideRide(bool mounted) {
+        SkillMetadataAttack attack = Attack();
+        Cast(attack with { Range = attack.Range with { ApplyTarget = ApplyTargetType.Friendly } });
+        TestGameSession other = SecondPlayer();
+        FieldPlayer player = other.Session.Player;
+        player.Position = new Vector3(310, -150, 0);
+        player.Rotation = Vector3.Zero;
+        player.Stats.Values[BasicAttribute.Health].Current = 100;
+        if (mounted) {
+            RideHitBoxTests.Mount(other, RideHitBoxTests.Ride(RideHitBoxTests.Wide), player.ObjectId);
+        }
+
+        Point(player.ObjectId);
+        Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, player.ObjectId);
+        Assert.That(Record.Targets.Keys, Is.EquivalentTo(mounted ? new[] { player.ObjectId } : new int[0]));
+    }
+
     // An arrow's hit on its step from the cast to the npc pays.
     [Test]
     public void AnArrowsHitOnItsStep_Pays() {

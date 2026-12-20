@@ -149,6 +149,22 @@ public class IncludeCasterTests {
         });
     }
 
+    // The same search for a mounted caster: with the feature on, the shape is tested against his hit box, the ride's
+    // while he rides (SkillUtils.HitShape). A friendly splash 70 to his side misses his 70 by 70 box on foot and lands
+    // on the wide ride's 160.
+    [Test]
+    public void SplashIncludeCaster_TakesAMountedCasterByTheRideBox() {
+        Scene scene = Start();
+        scene.Test.SetFeaturesOff();
+        Prism[] side = [new Prism(new Rectangle(new Vector2(scene.A.Position.X + 70, 0), 10, 10, 0), 0, 50)];
+        SkillMetadataRange friendly = Splash(apply: ApplyTargetType.Friendly);
+        int[] Hits() => scene.Field.GetTargets(scene.A, side, friendly, 10).Select(target => target.ObjectId).ToArray();
+
+        Assert.That(Hits(), Is.Empty, "on foot");
+        RideHitBoxTests.Mount(scene.Test, RideHitBoxTests.Ride(RideHitBoxTests.Wide), scene.A.ObjectId);
+        Assert.That(Hits(), Is.EqualTo(new[] { scene.A.ObjectId }), "mounted");
+    }
+
     // A player's snare (93000002: cylinder 150, includeCaster 1, applyTarget 8) searches wild pets only: the client's
     // hungry mob query never returns the player, so with no wild pet near it takes no one (it was the player, first).
     [Test]

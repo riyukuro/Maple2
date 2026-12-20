@@ -25,11 +25,11 @@ public class RideHitBoxTests {
     private TestGameSession test = null!;
     private GameSession session => test.Session;
 
-    private static RideMetadata Ride(RideMetadataCollision? collision) => new(50600269, "", new RideMetadataBasic(RideOnType.Default, 0, 0, 0, false, 0, 1),
+    internal static RideMetadata Ride(RideMetadataCollision? collision) => new(50600269, "", new RideMetadataBasic(RideOnType.Default, 0, 0, 0, false, 0, 1),
         new RideMetadataSpeed(1, 0, 0, 0), new Dictionary<BasicAttribute, long>(), collision);
 
     // A battle ride's box, 160 wide, 350 high.
-    private static readonly RideMetadataCollision Wide = new(160f, 350f, 160f, false);
+    internal static readonly RideMetadataCollision Wide = new(160f, 350f, 160f, false);
 
     [SetUp]
     public void SetUp() {
@@ -39,9 +39,13 @@ public class RideHitBoxTests {
         session.Ride = new RideManager(session);
     }
 
-    private void Mount(RideMetadata metadata, int ownerId) {
+    private void Mount(RideMetadata metadata, int ownerId) => Mount(test, metadata, ownerId);
+
+    // Puts the test's player on a ride the given owner rides (its own object id: the player rides it).
+    internal static void Mount(TestGameSession test, RideMetadata metadata, int ownerId) {
+        test.Session.Ride ??= new RideManager(test.Session);
         Item item = test.Store(TestGameSession.Metadata(50600001));
-        session.Ride.Ride = new Ride(ownerId, metadata, new RideOnActionDefault(metadata.Id, 1, item));
+        test.Session.Ride.Ride = new Ride(ownerId, metadata, new RideOnActionDefault(metadata.Id, 1, item));
     }
 
     // A 10 by 10 area 50 high whose centre is 70 to the side of the player: outside the PC box (35 to a side), inside
@@ -122,6 +126,71 @@ public class RideHitBoxTests {
         Assert.That(area.Intersects(SkillUtils.HitShape(session.Player)), Is.False, "yaw 0");
         Face(45);
         Assert.That(area.Intersects(SkillUtils.HitShape(session.Player)), Is.True, "yaw 45");
+    }
+
+    // A pitched box turns about its width after the facing (M = rotZ(yaw) * rotX(pitch), CBoxCollision::vfunc_3,
+    // boxcollision.cpp:53-59): at +90 degrees the height lies along -y and the depth stands up; pitch 0 keeps the
+    // upright box.
+    [Test]
+    public void APitchedRide_TiltsItsBoxAboutItsWidth() {
+        // 100 wide, 50 high, 300 deep, at the origin facing yaw 0 (depth along y).
+        var ride = new RideMetadataCollision(100f, 50f, 300f, false);
+        IPrism Box(float pitch, float yaw = 0) => NpcProjectileRules.PlayerBox(Vector3.Zero, yaw, ride, pitch);
+        Prism Area(float x, float y, float z) => new(new Rectangle(new Vector2(x, y), 10, 10, 0), z, 10);
+        IPrism upright = NpcProjectileRules.PlayerBox(Vector3.Zero, 0, ride);
+        Assert.Multiple(() => {
+            Assert.That(Box(0), Is.TypeOf<Prism>(), "pitch 0, the upright prism");
+            Assert.That(((Polygon) Box(0).Polygon).Points, Is.EqualTo(((Polygon) upright.Polygon).Points), "pitch 0, footprint");
+            Assert.That(Box(0).Height, Is.EqualTo(new Maple2.Tools.Collision.Range(0f, 50f)), "pitch 0, height");
+            Assert.That(Box(1e-8f), Is.TypeOf<Prism>(), "below the client's epsilon");
+            Assert.That(Box(1e-6f), Is.TypeOf<PitchedBox>(), "past the client's epsilon");
+
+            Assert.That(Area(0, 0, 120).Intersects(Box(0)), Is.False, "pitch 0, 120 up");
+            Assert.That(Area(0, 0, 120).Intersects(Box(90)), Is.True, "pitch 90, 120 up: the depth stands");
+            Assert.That(Area(0, 120, 0).Intersects(Box(0)), Is.True, "pitch 0, 120 along the depth");
+            Assert.That(Area(0, 120, 0).Intersects(Box(90)), Is.False, "pitch 90, 120 along the depth");
+            // rotX: y' = y cos - z sin, so +90 lays the height along -y and -90 along +y.
+            Assert.That(Area(0, -30, 0).Intersects(Box(90)), Is.True, "pitch +90, 30 behind");
+            Assert.That(Area(0, 30, 0).Intersects(Box(90)), Is.False, "pitch +90, 30 ahead");
+            Assert.That(Area(0, 30, 0).Intersects(Box(-90)), Is.True, "pitch -90, 30 ahead");
+            Assert.That(Area(0, -30, 0).Intersects(Box(-90)), Is.False, "pitch -90, 30 behind");
+            // Yaw after pitch: facing 90 turns the pitched height (-y) to +x. Pitch after the yaw would lay it along
+            // -y and the depth along x.
+            Assert.That(Area(30, 0, 0).Intersects(Box(90, 90)), Is.True, "yaw 90 pitch 90, 30 along +x");
+            Assert.That(Area(-30, 0, 0).Intersects(Box(90, 90)), Is.False, "yaw 90 pitch 90, 30 along -x");
+            // The PC box (70 by 70, 150 high) tilts the same way.
+            Assert.That(Area(0, -100, 0).Intersects(NpcProjectileRules.PlayerBox(Vector3.Zero, 0)), Is.False, "PC box, pitch 0");
+            Assert.That(Area(0, -100, 0).Intersects(NpcProjectileRules.PlayerBox(Vector3.Zero, 0, null, 90)), Is.True, "PC box, pitch 90");
+        });
+
+        // A tall ride (100 by 100, 300 high) at 45 degrees leans back over -y: its side's corners are (-35, -35),
+        // (35, 35), (-177, 247) and (-247, 177) in (y, z). High up it is far behind the feet, low down just behind.
+        var tall = new RideMetadataCollision(100f, 300f, 100f, false);
+        IPrism leaning = NpcProjectileRules.PlayerBox(Vector3.Zero, 0, tall, 45);
+        Assert.Multiple(() => {
+            Assert.That(Area(0, -180, 200).Intersects(leaning), Is.True, "high, 180 behind");
+            Assert.That(Area(0, 0, 200).Intersects(leaning), Is.False, "high, over the feet");
+            Assert.That(Area(0, -35, -30).Intersects(leaning), Is.True, "low, 35 behind, below the feet");
+            Assert.That(Area(0, 20, -30).Intersects(leaning), Is.False, "low, 20 ahead");
+            Assert.That(Area(0, 0, 260).Intersects(leaning), Is.False, "above its top corner");
+            Assert.That(leaning.Height.Min, Is.EqualTo(-35.355f).Within(0.01f), "lowest corner");
+            Assert.That(leaning.Height.Max, Is.EqualTo(247.487f).Within(0.01f), "highest corner");
+            Assert.That(leaning.Contains(new Vector3(0, -180, 220)), Is.True, "contains a point high behind");
+            Assert.That(leaning.Contains(new Vector3(0, 0, 220)), Is.False, "not a point high over the feet");
+            Assert.That(leaning.Contains(new Vector3(49, -35, -30)), Is.True, "contains a point near the width's edge");
+            Assert.That(leaning.Contains(new Vector3(51, -35, -30)), Is.False, "not past the width");
+        });
+
+        // HitShape takes the pitch from the player's Rotation.X (a server move's rotation): at 60 the depth's front
+        // rises, so an area 40 ahead and 120 up is inside.
+        Mount(Ride(ride), session.Player.ObjectId);
+        Vector3 position = session.Player.Position;
+        var up = new Prism(new Rectangle(new Vector2(position.X, position.Y + 40), 10, 10, 0), position.Z + 120, 50);
+        Face(0);
+        Assert.That(up.Intersects(SkillUtils.HitShape(session.Player)), Is.False, "player, pitch 0");
+        session.Player.Rotation = new Vector3(60, 0, 0);
+        Assert.That(up.Intersects(SkillUtils.HitShape(session.Player)), Is.True, "player, pitch 60");
+        Assert.That(SkillUtils.HitShape(session.Player).Intersects(up), Is.True, "player, pitch 60, from the box's side");
     }
 
     [Test]

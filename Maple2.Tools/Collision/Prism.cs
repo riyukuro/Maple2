@@ -16,6 +16,9 @@ public readonly struct Prism : IPrism {
     }
 
     public bool Intersects(IPrism prism) {
+        if (prism is PitchedBox box) {
+            return box.Intersects(this);
+        }
         if (Height.Overlaps(prism.Height)) {
             return Polygon.Intersects(prism.Polygon);
         }

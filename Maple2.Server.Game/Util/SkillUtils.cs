@@ -100,7 +100,7 @@ public static class SkillUtils {
         }
         RideMetadataCollision? box = RideBox(player);
         FieldPlayer holder = box == null ? player : RideHolder(player);
-        return NpcProjectileRules.PlayerBox(holder.Position, holder.Rotation.Z, box);
+        return NpcProjectileRules.PlayerBox(holder.Position, holder.Rotation.Z, box, holder.Rotation.X);
     }
 
     // The height of an actor's hit box (HitShape); a shot aims at its middle.

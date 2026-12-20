@@ -185,14 +185,23 @@ public static class NpcProjectileRules {
     // gameobject.cpp:1031-1039, CBoxCollision::vfunc_3): its width runs across the facing and its depth along it, so
     // the box turns with yaw (the facing in degrees, the actor's Rotation.Z). vfunc_51's lift of the position
     // (m_unk_108) is 0 for a ride and a PC, so the box stands on the position.
+    // When the object pitches, vfunc_3 also turns the box about its width axis by the pitch (the actor's Rotation.X,
+    // in degrees) before the yaw (boxcollision.cpp:53-59, M = rotZ(yaw) * rotX(pitch); NxMat33::rotX: y' = y cos -
+    // z sin, z' = y sin + z cos), only when the pitch is at least float epsilon. The server keeps a player's pitch from
+    // a server move (MoveByPortal's rotation, which the client also puts on the PC and its ride,
+    // CSceneStateGame::OnUserMoveByPortal) until the next state sync, which carries only the yaw.
     public const float PlayerWidth = 70f;
     public const float PlayerHeight = 150f;
+    private const float PitchEpsilon = 1.1920929e-07f;
 
-    public static Prism PlayerBox(Vector3 position, float yaw, RideMetadataCollision? ride = null) {
-        var center = new Vector2(position.X, position.Y);
-        return ride == null
-            ? new Prism(new Rectangle(center, PlayerWidth, PlayerWidth, yaw), position.Z, PlayerHeight)
-            : new Prism(new Rectangle(center, ride.Width * ride.Scale, ride.Depth * ride.Scale, yaw), position.Z, ride.Height * ride.Scale);
+    public static IPrism PlayerBox(Vector3 position, float yaw, RideMetadataCollision? ride = null, float pitch = 0) {
+        float width = ride == null ? PlayerWidth : ride.Width * ride.Scale;
+        float depth = ride == null ? PlayerWidth : ride.Depth * ride.Scale;
+        float height = ride == null ? PlayerHeight : ride.Height * ride.Scale;
+        if (pitch > -PitchEpsilon && pitch < PitchEpsilon) {
+            return new Prism(new Rectangle(new Vector2(position.X, position.Y), width, depth, yaw), position.Z, height);
+        }
+        return new PitchedBox(position, width, depth, height, yaw, pitch);
     }
 
     // The height of a player's hit box (PlayerBox).
