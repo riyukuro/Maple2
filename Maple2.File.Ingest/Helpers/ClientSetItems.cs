@@ -31,21 +31,23 @@ public static class ClientSetItems {
     public sealed record Counts(int Sets, int SetsWithParts, int Parts, int Stats, int Specials, int Effects, int Unmapped,
         IReadOnlyDictionary<string, int> Unread, string? StoppedAt);
 
-    // The reads of each played pack, by language and locale: TableMapper and ItemMapper take the one table.
-    private static readonly ConditionalWeakTable<M2dReader, Dictionary<(string, string), (SetItemTable?, Counts?)>> Reads = new();
+    // The reads of each played pack, by language, locale and feature levels (the row pick's; the levels are replaced,
+    // not changed in place, so the dictionary itself is the key): TableMapper and ItemMapper take the one table.
+    private static readonly ConditionalWeakTable<M2dReader, Dictionary<(string, string, object), (SetItemTable?, Counts?)>> Reads = new();
 
     // The played client's table, null without a played client or without its set, stat or special ability table (the
-    // data pack's table is then read as before). Read once per played pack, language and locale.
+    // data pack's table is then read as before). Read once per played pack, language, locale and feature levels.
     public static SetItemTable? Read(M2dReader? played, string language, out Counts? counts) {
         counts = null;
         if (played == null) {
             return null;
         }
-        Dictionary<(string, string), (SetItemTable?, Counts?)> reads = Reads.GetOrCreateValue(played);
+        Dictionary<(string, string, object), (SetItemTable?, Counts?)> reads = Reads.GetOrCreateValue(played);
+        (string, string, object) key = (language, FeatureLocaleFilter.Locale, FeatureLocaleFilter.Features);
         lock (reads) {
-            if (!reads.TryGetValue((language, FeatureLocaleFilter.Locale), out (SetItemTable? Table, Counts? Counts) read)) {
+            if (!reads.TryGetValue(key, out (SetItemTable? Table, Counts? Counts) read)) {
                 read.Table = ReadPlayed(played, language, out read.Counts);
-                reads[(language, FeatureLocaleFilter.Locale)] = read;
+                reads[key] = read;
             }
             counts = read.Counts;
             return read.Table;
