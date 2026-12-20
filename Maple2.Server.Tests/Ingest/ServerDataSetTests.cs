@@ -124,6 +124,26 @@ public class ServerDataSetTests {
         Assert.That(System.IO.File.Exists(Path.Combine(root, "bad.m2d")), Is.False);
     }
 
+    // A file changed after Verify passed (between the check and the packing) is caught by the per-file check as it is
+    // packed: the pack stops and no pack is left behind.
+    [Test]
+    public void Pack_FileChangedAfterVerify_Refused() {
+        string dir = Path.Combine(root, "set"), packed = Path.Combine(root, "out", "Server.m2d");
+        IReadOnlyList<ServerDataSet.Entry> manifest;
+        using (var reader = new M2dReader(SourcePack())) {
+            manifest = ServerDataSet.Describe(reader, SetNames);
+            ServerDataSet.Extract(reader, manifest, dir);
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(packed)!);
+        var error = Assert.Throws<InvalidDataException>(() => ServerDataSet.Pack(dir, manifest, packed,
+            set => System.IO.File.WriteAllText(Path.Combine(set, "table", "Server", "OxQuiz.xml"), "<ms2>EN</ms2>")));
+        Assert.Multiple(() => {
+            Assert.That(error!.Message, Does.Contain("table/Server/OxQuiz.xml changed while it was packed"));
+            Assert.That(System.IO.File.Exists(packed), Is.False);
+            Assert.That(System.IO.File.Exists(Path.ChangeExtension(packed, ".m2h")), Is.False);
+        });
+    }
+
     [Test]
     public void Extract_OtherPackOrChangedFile_Refused() {
         string dir = Path.Combine(root, "set");

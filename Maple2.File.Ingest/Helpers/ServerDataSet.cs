@@ -154,22 +154,32 @@ public static class ServerDataSet {
     }
 
     // Checks the set in dir against the manifest and writes it as a pack (outM2d and its .m2h) in the manifest's
-    // order. Returns the file count.
-    public static int Pack(string dir, IReadOnlyList<Entry> manifest, string outM2d) {
+    // order. Returns the file count. A pack that fails part way is deleted (outM2d and its .m2h).
+    public static int Pack(string dir, IReadOnlyList<Entry> manifest, string outM2d) => Pack(dir, manifest, outM2d, null);
+
+    // afterVerify (tests only) runs with dir between Verify and the packing, so a test can change a file there.
+    internal static int Pack(string dir, IReadOnlyList<Entry> manifest, string outM2d, Action<string>? afterVerify) {
         IReadOnlyList<string> problems = Verify(dir, manifest);
         if (problems.Count > 0) {
             throw new InvalidDataException($"{Option}: {dir} is not the manifest's set ({problems.Count} problems): " +
                                            string.Join("; ", problems.Take(10)) + (problems.Count > 10 ? "; ..." : ""));
         }
+        afterVerify?.Invoke(dir);
         // Each file is checked again as it is packed, on the bytes that go into the pack: a file changed after Verify
         // stops the ingest too.
         var entries = manifest.ToDictionary(entry => entry.Name, StringComparer.Ordinal);
-        PlayedClientOverlay.CreateInOrder(manifest.Select(entry => new PlayedClientOverlay.NamedFile(entry.Name, FilePath(dir, entry.Name))).ToList(), outM2d,
-            file => {
-                byte[] data = System.IO.File.ReadAllBytes(file.Path);
-                string? problem = Check(data, entries[file.Name]);
-                return problem == null ? data : throw new InvalidDataException($"{Option}: {file.Name} changed while it was packed ({problem})");
-            });
+        try {
+            PlayedClientOverlay.CreateInOrder(manifest.Select(entry => new PlayedClientOverlay.NamedFile(entry.Name, FilePath(dir, entry.Name))).ToList(), outM2d,
+                file => {
+                    byte[] data = System.IO.File.ReadAllBytes(file.Path);
+                    string? problem = Check(data, entries[file.Name]);
+                    return problem == null ? data : throw new InvalidDataException($"{Option}: {file.Name} changed while it was packed ({problem})");
+                });
+        } catch {
+            System.IO.File.Delete(outM2d);
+            System.IO.File.Delete(Path.ChangeExtension(outM2d, ".m2h"));
+            throw;
+        }
         return manifest.Count;
     }
 

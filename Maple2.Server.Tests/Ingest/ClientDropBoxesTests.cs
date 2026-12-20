@@ -332,6 +332,43 @@ public class ClientDropBoxesTests {
         });
     }
 
+    private const string PlacedPairs = """
+        <ms2>
+          <dropBox dropBoxID="13" comment="placed">
+            <group dropGroupID="1"><v itemID="13000001" itemID2="13000003" weight="3" /></group>
+          </dropBox>
+          <dropBox dropBoxID="14" comment="placed">
+            <group dropGroupID="1"><v itemID="13000001" weight="3" /></group>
+          </dropBox>
+        </ms2>
+        """;
+
+    private const string ClientPairs = """
+        <ms2>
+          <dropBox dropBoxID="13">
+            <group dropGroupID="1"><v itemID="13000001" itemID2="13000002" /></group>
+          </dropBox>
+          <dropBox dropBoxID="14">
+            <group dropGroupID="1"><v itemID="13000001" itemID2="13000002" /></group>
+          </dropBox>
+        </ms2>
+        """;
+
+    // A row's itemID2 is part of the group's items: a placed row with the client's itemID and another itemID2 (box 13)
+    // or none (box 14) does not hold the client's row, so the box takes the client's group with its pair.
+    [Test]
+    public void ItemBox_OtherSecondItem_TakesTheClientGroup() {
+        XmlDocument server = Doc(PlacedPairs);
+        ClientDropBoxes.Add(server, Doc(ClientPairs), ClientListedRows.Available, _ => true, []);
+        Dictionary<int, IndividualItemDrop> boxes = ServerDropTable.Read(new XmlNodeReader(server)).ToDictionary(box => box.Id, box => box.Box);
+        Assert.Multiple(() => {
+            foreach (int id in new[] { 13, 14 }) {
+                IndividualItemDrop.Group.Item row = boxes[id].group.Where(group => group.v.Count > 0).Single().v.Single();
+                Assert.That((row.itemID, row.itemID2), Is.EqualTo((13000001, 13000002)), $"box {id}");
+            }
+        });
+    }
+
     // A box taken from the client's copy drops the client's counts, read as the client reads them (minCount 1 when
     // absent, maxCount at least minCount), with the weights of the matching NA rows. Before, the NA row's maxCount was
     // copied: 2550 became a 2550-4800 range, 2 a 2-10 range.
