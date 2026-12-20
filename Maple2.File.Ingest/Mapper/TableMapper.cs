@@ -1429,7 +1429,50 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
     }
 
+    // The played client's set table (ClientSetItems: the bonus parts inside each set row) when there is one, else the
+    // data pack's sets with the parts of their setitemoption.xml rows.
     private SetItemTable ParseSetItem() {
+        SetItemTable pack = ParsePackSetItem();
+        SetItemTable? client = ClientSetItems.Read(playedReader, language, out ClientSetItems.Counts? counts);
+        if (client == null || counts == null) {
+            Console.WriteLine($"{TableNames.SET_ITEM}: {pack.Entries.Count} sets (the data pack's), {pack.Entries.Values.Count(entry => entry.Options.Length > 0)} with parts, "
+                + $"{pack.Entries.Values.Sum(entry => entry.Options.Length)} parts");
+            return pack;
+        }
+        int added = 0, partsChanged = 0, itemsChanged = 0, partsRemoved = 0;
+        foreach (SetItemTable.Entry entry in client.Entries.Values) {
+            if (!pack.Entries.TryGetValue(entry.Info.Id, out SetItemTable.Entry? packEntry)) {
+                added++;
+                continue;
+            }
+            if (!entry.Info.ItemIds.SequenceEqual(packEntry.Info.ItemIds)) itemsChanged++;
+            if (!SetBonusesEqual(entry.Options, packEntry.Options)) {
+                partsChanged++;
+                if (entry.Options.Length == 0) partsRemoved++;
+            }
+        }
+        int packOnly = pack.Entries.Keys.Count(id => !client.Entries.ContainsKey(id));
+        Console.WriteLine($"{TableNames.SET_ITEM}: {client.Entries.Count} sets (the played client's setiteminfo.xml), {counts.SetsWithParts} with parts, "
+            + $"{counts.Parts} parts (stats {counts.Stats}, special abilities {counts.Specials}, effects {counts.Effects}, unmapped {counts.Unmapped}); "
+            + $"against the data pack's {pack.Entries.Count}: {added} added, {packOnly} pack-only left out, {itemsChanged} other item ids, "
+            + $"{partsChanged} other parts ({partsRemoved} without parts in the client)"
+            + (counts.Unread.Count > 0 ? $"; part attributes the client does not read: {string.Join(", ", counts.Unread.Select(entry => $"{entry.Key} {entry.Value}"))}" : string.Empty)
+            + (counts.StoppedAt != null ? $"; the client stops reading at {counts.StoppedAt}" : string.Empty));
+        return client;
+    }
+
+    // The same parts with the same counts, effects and stats.
+    internal static bool SetBonusesEqual(SetBonusMetadata[] a, SetBonusMetadata[] b) {
+        static bool Same<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> x, IReadOnlyDictionary<TKey, TValue> y) where TKey : notnull =>
+            x.Count == y.Count && x.All(entry => y.TryGetValue(entry.Key, out TValue? value) && EqualityComparer<TValue>.Default.Equals(entry.Value, value));
+        Dictionary<int, SetBonusMetadata> byCount = b.ToDictionary(part => part.Count);
+        return a.Length == b.Length && a.All(part => byCount.TryGetValue(part.Count, out SetBonusMetadata? other)
+            && part.AdditionalEffects.Where(effect => effect.Id != 0).SequenceEqual(other.AdditionalEffects.Where(effect => effect.Id != 0))
+            && Same(part.Values, other.Values) && Same(part.Rates, other.Rates)
+            && Same(part.SpecialValues, other.SpecialValues) && Same(part.SpecialRates, other.SpecialRates));
+    }
+
+    private SetItemTable ParsePackSetItem() {
         var options = new Dictionary<int, SetBonusMetadata[]>();
         foreach ((int id, SetItemOption option) in parser.ParseSetItemOption()) {
             var parts = new List<SetBonusMetadata>();

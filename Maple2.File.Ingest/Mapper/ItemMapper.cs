@@ -111,11 +111,19 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             ? TableMapper.PlayedItemExtraction(playedReader, xmlReader, out _).ToDictionary(entry => entry.Key, entry => entry.Value.TryCount)
             : tableParser.ParseItemExtraction().ToDictionary(entry => entry.Id, entry => entry.Extraction.TryCount);
 
-        var itemSetBonuses = new Dictionary<int, List<int>>();
-        foreach ((int id, _, SetItemInfo info) in tableParser.ParseSetItemInfo()) {
-            foreach (int itemId in info.itemIDs) {
-                itemSetBonuses.TryAdd(itemId, []);
-                itemSetBonuses[itemId].Add(id);
+        // The sets that list each item: the played client's set table (the one TableMapper keeps) when there is one,
+        // else the data pack's.
+        SetItemTable? clientSets = ClientSetItems.Read(playedReader, language, out _);
+        Dictionary<int, List<int>> itemSetBonuses;
+        if (clientSets != null) {
+            itemSetBonuses = ClientSetItems.ByItem(clientSets);
+        } else {
+            itemSetBonuses = new Dictionary<int, List<int>>();
+            foreach ((int id, _, SetItemInfo info) in tableParser.ParseSetItemInfo()) {
+                foreach (int itemId in info.itemIDs) {
+                    itemSetBonuses.TryAdd(itemId, []);
+                    itemSetBonuses[itemId].Add(id);
+                }
             }
         }
 
