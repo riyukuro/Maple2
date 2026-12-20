@@ -44,7 +44,9 @@ public class ItemClientRarityTests {
     // Made at 4: held at the client's rank 6, with the transfer flag of rarity 6 (trade rarity 5: no free trade).
     [Test]
     public void CreateItem_TakesTheClientRank() {
-        GameSession session = Start(Ranked(15300307, 1, 6));
+        ItemMetadata gear = Ranked(15300307, 1, 6);
+        gear = gear with { Limit = gear.Limit with { TransferType = TransferType.BindOnLoot } };
+        GameSession session = Start(gear);
 
         Item? made = session.Field!.ItemDrop.CreateItem(15300307, rarity: 4);
 

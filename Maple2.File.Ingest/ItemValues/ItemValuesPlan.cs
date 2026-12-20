@@ -60,8 +60,9 @@ public static class ItemValuesPlan {
         public int Checked;
     }
 
-    // The transfer flag the server made a copy with before the bind-on-equip and bind-on-trade rule followed the
-    // client: Item.TransferFlagOf with types 3 and 5 taking the bind-on-loot branch.
+    // The transfer flag the server made a copy with before the bind-on-equip and bind-on-trade rule and the tradable
+    // rule followed the client: Item.TransferFlagOf with types 3 and 5 taking the bind-on-loot branch, and a tradable
+    // row at or past its trade rarity 0 or limited trade.
     public static TransferFlag OldTransferFlagOf(ItemValueRow row, int rarity) {
         bool zeroTrades = row.Property.TradableCount <= 0;
         bool belowRarity = rarity < row.Limit.TradeMaxRarity;

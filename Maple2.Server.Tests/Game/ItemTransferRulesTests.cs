@@ -16,6 +16,19 @@ public class ItemTransferRulesTests {
         return new Item(metadata, rarity);
     }
 
+    // A tradable item is 4 at its trade max rarity and above, with or without a pack row trade count
+    // (CItemTransfer::ComputeRule gives type 0 the trade bit at every rarity).
+    [TestCase(3, 4, 0)]
+    [TestCase(4, 4, 0)]
+    [TestCase(5, 4, 0)]
+    [TestCase(4, 4, 1)]
+    [TestCase(6, 4, 2)]
+    public void Tradable_IsTradeableAtAndPastItsTradeRarity(int rarity, int tradeMaxRarity, int tradableCount) {
+        Item item = ItemOf(TransferType.Tradable, tradableCount, tradeMaxRarity, rarity);
+        Assert.That(item.Transfer!.Flag & ~TransferFlag.Split, Is.EqualTo(TransferFlag.Trade));
+        Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades, false), Is.True);
+    }
+
     // A black-market-only item is always 4 (trade), also at or past its trade rarity.
     [TestCase(1, 4)]
     [TestCase(4, 4)]
@@ -53,8 +66,8 @@ public class ItemTransferRulesTests {
     // (ASTooltip::SetItemSellPrice, FUN_1409e6120) picks its trade, trade-count and bind lines from these two
     // values and the binding, so equal values give equal lines.
     [TestCase(TransferType.Tradable, 0, 1, 4, 0)]        // 9703 rows
-    [TestCase(TransferType.Tradable, 0, 4, 0, 0)]        // 11
-    [TestCase(TransferType.Tradable, 1, 4, 16, 1)]       // 13
+    [TestCase(TransferType.Tradable, 0, 4, 4, 0)]        // 10 (builds 2503-2524; builds up to 2504 sent 0 for it)
+    [TestCase(TransferType.Tradable, 1, 4, 4, 1)]        // 31 (builds 2506-2522; builds up to 2504 sent 16 for it)
     [TestCase(TransferType.Untradeable, 0, 1, 0, 0)]     // 9834
     [TestCase(TransferType.Untradeable, 1, 1, 16, 1)]    // 328
     [TestCase(TransferType.BindOnEquip, 1, 4, 24, 1)]    // 100

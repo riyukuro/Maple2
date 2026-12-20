@@ -107,19 +107,19 @@ public class ItemDefaultRarityTests {
         Assert.That(held.Transfer!.Flag, Is.EqualTo(loaded));
     }
 
-    // A tradable catalyst of rank 3 and trade rarity 3 with no trades: made at 1 it was freely tradable, made at 3 it
-    // is not; the old row now stacks with a new copy.
+    // A bind-on-use catalyst of rank 3 and trade rarity 3 with no trades: made at 1 it was freely tradable, made at 3
+    // it is not; the old row now stacks with a new copy.
     [Test]
     public void StoredAtRarityOne_StacksWithANewCopy() {
         test = new TestGameSession();
         ItemMetadata catalyst = Ranked(37030001, 19, 3, 37030001, 999);
-        catalyst = catalyst with { Limit = catalyst.Limit with { TransferType = TransferType.Tradable, TradeMaxRarity = 3 } };
+        catalyst = catalyst with { Limit = catalyst.Limit with { TransferType = TransferType.BindOnUse, TradeMaxRarity = 3 } };
         Item stored = StoreOld(catalyst, 2);
         GameSession session = Started(catalyst);
 
         Item? made = session.Field!.ItemDrop.CreateItem(37030001, amount: 3);
         Assert.That(made, Is.Not.Null);
-        Assert.That(made!.Transfer!.Flag, Is.EqualTo(TransferFlag.None));
+        Assert.That(made!.Transfer!.Flag, Is.EqualTo(TransferFlag.Bind));
         Assert.That(session.Item.Inventory.Add(made), Is.True);
 
         Item[] held = session.Item.Inventory.Filter(item => item.Id == 37030001).ToArray();

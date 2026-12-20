@@ -134,9 +134,9 @@ public class ItemValuesDataTests {
                 if (!hasPlayed) {
                     Assert.That(gained, Is.Empty);
                     // No played client: the rows are the same; the copies that change are the bind-on-equip and
-                    // bind-on-trade ones.
+                    // bind-on-trade ones and the tradable ones at or past their trade rarity.
                     Assert.That(ruleChanged, Is.EqualTo(bindRule));
-                    Assert.That(ruleChanged.All(id => bindTypes.Contains(id)), Is.True);
+                    Assert.That(ruleChanged.All(id => bindTypes.Contains(id) || now[id].Limit.TransferType == TransferType.Tradable), Is.True);
                     Assert.That(socketIds.Concat(slotMax).Concat(jobLimit), Is.Empty);
                     Assert.That(withSockets.Changes.Count, Is.EqualTo(plan.Changes.Count));
                 } else {

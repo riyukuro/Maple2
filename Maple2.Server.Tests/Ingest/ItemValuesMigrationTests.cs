@@ -237,13 +237,16 @@ public class ItemValuesMigrationTests {
         Assert.That(plan.Logged.Single().Reason, Is.EqualTo(ItemValuesPlan.SocketedGem));
     }
 
-    // The old rule is the one Item.TransferFlagOf had: every type but 3 and 5 is made as the new rule makes it.
+    // The old rule is the one Item.TransferFlagOf had: every type but 3 and 5 is made as the new rule makes it, a
+    // tradable row at or past its trade rarity apart (4 now; 0 or 16 then).
     [Test]
     public void OldRule_DiffersOnlyForBindOnEquipAndBindOnTrade(
             [Values] TransferType type, [Values(0, 1)] int trades, [Values(1, 4, 6)] int rarity) {
         ItemValueRow row = Row(type, trades);
         bool differs = ItemValuesPlan.OldTransferOf(row, rarity) != ItemValuesPlan.NewTransferOf(Armor, row, rarity);
-        if (type is not (TransferType.BindOnEquip or TransferType.BindOnTrade)) {
+        if (type == TransferType.Tradable) {
+            Assert.That(differs, Is.EqualTo(rarity >= row.Limit.TradeMaxRarity));
+        } else if (type is not (TransferType.BindOnEquip or TransferType.BindOnTrade)) {
             Assert.That(differs, Is.False);
         }
     }

@@ -154,17 +154,17 @@ public class Item : IByteSerializable, IByteDeserializable {
     }
 
     // The transfer rule an item of this data is made with at this rarity. KMS2 sends a gem at rank 4 with this rule's
-    // flag at 4: bind-on-loot gems as 8 (bind, no trade bit) and untradeable ones as 0, and rank 4 tradable gear at
-    // rarity 4 as 16 (limited trade; KMS sessions, builds 2486-2546).
+    // flag at 4: bind-on-loot gems as 8 (bind, no trade bit) and untradeable ones as 0.
     public static TransferFlag TransferFlagOf(ItemMetadata metadata, int rarity) {
         bool zeroTrades = metadata.Property.TradableCount <= 0;
         bool belowRarity = rarity < metadata.Limit.TradeMaxRarity;
         switch (metadata.Limit.TransferType) {
             case TransferType.Tradable:
-                if (belowRarity) {
-                    return TransferFlag.Trade | TransferFlag.Split;
-                }
-                return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
+                // ComputeRule gives type 0 the trade bit (4) at every rarity, with no trade count and no rarity. KMS2
+                // sends every unbound tradable record as 4 from build 2506, also at the item's trade max rarity and
+                // above, with or without a pack row trade count (rarity 4, 41 records of 9 items, builds 2503-2524).
+                // Builds up to 2504 sent 16 for a pack row with trades and 0 for one without.
+                return TransferFlag.Trade | TransferFlag.Split;
             case TransferType.Untradeable:
                 return zeroTrades ? TransferFlag.None : TransferFlag.LimitTrade;
             case TransferType.BindOnEquip:
