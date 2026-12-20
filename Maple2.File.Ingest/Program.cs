@@ -51,6 +51,11 @@ if (args.Length > 0 && args[0] == Maple2.File.Ingest.Helpers.ServerDataSet.Comma
     Environment.Exit(Maple2.File.Ingest.Helpers.ServerDataSet.Run(args[1..], Console.Out));
 }
 
+// The one-time back-grant of trophy 21210001's points the played client lists (TrophyPointsCommand), not an ingest.
+if (args.Length > 0 && args[0] == Maple2.File.Ingest.TrophyPoints.TrophyPointsCommand.Name) {
+    Environment.Exit(Maple2.File.Ingest.TrophyPoints.TrophyPointsCommand.Run(args[1..], Console.Out));
+}
+
 string? languageEnv = Environment.GetEnvironmentVariable("LANGUAGE");
 if (languageEnv == null) {
     throw new ArgumentException("LANGUAGE environment variable was not set");
