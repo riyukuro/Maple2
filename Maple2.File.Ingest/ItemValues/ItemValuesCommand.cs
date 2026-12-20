@@ -19,7 +19,9 @@ namespace Maple2.File.Ingest.ItemValues;
 //                                                 before the re-ingest: the item rows of the data database, as they are
 //   item-values plan --snapshot <file> --log <file> [--sockets] [--same-data] [--write] [--data-db <name>] [--game-db <name>]
 //                                                 after it: the copies to change, logged; with --write also changed,
-//                                                 in one transaction
+//                                                 in one transaction. Besides the transfer and socket values: the
+//                                                 copies holding 0 glamour forges of an item that had no count before
+//                                                 and has one now take it (ItemValuesPlan.GlamorChanges)
 //   item-values restore --log <file> [--write] [--game-db <name>]
 //                                                 puts back the columns a written log changed
 // Without --write nothing is written to a database. A snapshot or log is never overwritten. --data-db and --game-db
@@ -144,6 +146,11 @@ public static class ItemValuesCommand {
         List<StoredItem> items = ReadItems(connection, transaction, write, modified);
         List<StoredItem> shopItems = ReadShopItems(connection, transaction, write);
         ItemValuesPlan.Result plan = ItemValuesPlan.Build(old, now, table, items.Concat(shopItems), jobs, sockets);
+        Dictionary<int, int> gained = ItemValuesPlan.GainedGlamorForges(old, now);
+        List<GlamorChange> glamor = ItemValuesPlan.GlamorChanges(old, now, items.Concat(shopItems));
+        int shopGlamor = glamor.Count(change => change.Item.Shop != null);
+        Dictionary<int, (int Copies, int Shop)> glamorById = glamor.GroupBy(change => change.Item.ItemId)
+            .ToDictionary(group => group.Key, group => (group.Count(), group.Count(change => change.Item.Shop != null)));
         int shopChanges = plan.Changes.Count(change => change.Item.Shop != null);
         int transferChanges = plan.Changes.Count(change => change.TransferChanged);
         int socketChanges = plan.Changes.Count(change => change.SocketChanged);
@@ -162,6 +169,7 @@ public static class ItemValuesCommand {
                     json.WriteString("gameDb", Database(gameConnection));
                     json.WriteString("serverUuid", serverUuid);
                     json.WriteNumber("rowsDiffer", differ);
+                    json.WriteNumber("glamorIds", gained.Count);
                     json.WriteString("utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
                 });
                 foreach (ItemChange change in plan.Changes) {
@@ -184,6 +192,31 @@ public static class ItemValuesCommand {
                         }
                     });
                 }
+                // Every item that gained a glamour forge count, with the copies of it that take the count.
+                foreach ((int itemId, int count) in gained.OrderBy(entry => entry.Key)) {
+                    (int copies, int shop) = glamorById.GetValueOrDefault(itemId);
+                    WriteLine(writer, json => {
+                        json.WriteString("kind", "glamor-id");
+                        json.WriteNumber("itemId", itemId);
+                        json.WriteNumber("glamorForges", 0);
+                        json.WriteNumber("newGlamorForges", count);
+                        json.WriteNumber("copies", copies);
+                        json.WriteNumber("shopCopies", shop);
+                    });
+                }
+                foreach (GlamorChange change in glamor) {
+                    WriteLine(writer, json => {
+                        json.WriteString("kind", change.Item.Shop == null ? "glamor-change" : "shop-glamor-change");
+                        Identify(json, change.Item);
+                        // null: the shop copy's JSON has no GlamorForges member (0); restore removes it again.
+                        if (change.Item.GlamorForges is int stored) {
+                            json.WriteNumber("glamorForges", stored);
+                        } else {
+                            json.WriteNull("glamorForges");
+                        }
+                        json.WriteNumber("newGlamorForges", change.NewCount);
+                    });
+                }
                 foreach ((string kind, ItemLeft left) in plan.Left.Select(left => ("leave", left)).Concat(plan.Logged.Select(logged => ("logged", logged)))) {
                     WriteLine(writer, json => {
                         json.WriteString("kind", kind);
@@ -204,6 +237,8 @@ public static class ItemValuesCommand {
                     json.WriteNumber("transfer", transferChanges);
                     json.WriteNumber("sockets", socketChanges);
                     json.WriteNumber("socketTransfer", socketTransferChanges);
+                    json.WriteNumber("glamor", glamor.Count);
+                    json.WriteNumber("shopGlamor", shopGlamor);
                     foreach (IGrouping<string, ItemLeft> group in plan.Left.GroupBy(left => left.Reason).OrderBy(group => group.Key)) {
                         json.WriteNumber($"leave:{group.Key}", group.Count());
                     }
@@ -220,6 +255,11 @@ public static class ItemValuesCommand {
                          + $"({socketTransferChanges} of these also the no-socket-transfer bit)");
         output.WriteLine($"item-values: {plan.Left.Count} left: {Groups(plan.Left)}");
         output.WriteLine($"item-values: logged only (not left; such a copy is changed when the rule above says so): {Groups(plan.Logged)}");
+        output.WriteLine($"item-values: {gained.Count} items gained a glamour forge count (0 before the re-ingest); {glamor.Count} copies "
+                         + $"holding 0 take it ({shopGlamor} of them shop entries)");
+        foreach ((int itemId, (int copies, int shop)) in glamorById.OrderBy(entry => entry.Key)) {
+            output.WriteLine($"item-values: glamour forges of {itemId}: 0 -> {gained[itemId]}, {copies} copies ({shop} shop entries)");
+        }
         output.WriteLine($"item-values: log {log}");
         if (!write) {
             output.WriteLine("item-values: dry run, nothing written (--write writes)");
@@ -234,10 +274,14 @@ public static class ItemValuesCommand {
                     ? Update(connection, transaction, item.Uid, item.OwnerId, item.Transfer, item.Socket, change.NewTransfer, change.NewSocket)
                     : UpdateShop(connection, transaction, item.Shop, item.OwnerId, item.Transfer, item.Socket, change.NewTransfer, change.NewSocket);
             }
-            if (updated != plan.Changes.Count) {
+            foreach (GlamorChange change in glamor) {
+                updated += Glamor(connection, transaction, change.Item.Shop, change.Item.Uid, change.Item.OwnerId, change.Item.GlamorForges,
+                    change.NewCount, true);
+            }
+            if (updated != plan.Changes.Count + glamor.Count) {
                 transaction.Rollback();
                 AppendResult(log, false, updated, "rows changed since they were read");
-                output.WriteLine($"item-values: {updated} of {plan.Changes.Count} rows matched; rolled back, nothing written");
+                output.WriteLine($"item-values: {updated} of {plan.Changes.Count + glamor.Count} rows matched; rolled back, nothing written");
                 return 1;
             }
             transaction.Commit();
@@ -249,7 +293,8 @@ public static class ItemValuesCommand {
             throw;
         }
         AppendResult(log, true, updated);
-        output.WriteLine($"item-values: {updated} rows written ({shopChanges} of them shop entries), committed");
+        output.WriteLine($"item-values: {updated} rows written ({shopChanges} of them shop entries; {glamor.Count} glamour forge counts, "
+                         + $"{shopGlamor} of them shop entries), committed");
         return 0;
     }
 
@@ -263,14 +308,16 @@ public static class ItemValuesCommand {
             options.ContainsKey("--other-game-db"));
     }
 
-    // Puts back the transfer and socket values of every logged change (item rows and shop entries) whose row still
-    // holds what the migration wrote; a row changed since is left and counted. Only the log of a committed write is
+    // Puts back the transfer and socket values of every logged change (item rows and shop entries), and the glamour
+    // forge count of every logged glamour change (0, or no member in a shop copy), whose row still holds what the
+    // migration wrote; a row changed since is left and counted. Only the log of a committed write is
     // taken: a dry run's log, a rolled-back write's, or a write's without a result line wrote nothing to put back.
     // Item ids and owner ids repeat across servers, so a log is put back only on the game db it was written on (same
     // name and same mysql server uuid); otherGameDb overrides that, for a database moved to another server.
     public static int Restore(string gameConnection, string log, bool write, TextWriter output, bool otherGameDb = false) {
         output.WriteLine($"item-values: game db {Describe(gameConnection)}");
         var changes = new List<(ShopEntry? Shop, long Owner, long Uid, string? Transfer, string? Socket, string? NewTransfer, string? NewSocket)>();
+        var glamor = new List<(ShopEntry? Shop, long Owner, long Uid, int? GlamorForges, int NewGlamorForges)>();
         string? mode = null;
         string? logGame = null;
         string? logServer = null;
@@ -294,6 +341,14 @@ public static class ItemValuesCommand {
                         : new ShopEntry(root.GetProperty("shopId").GetInt32(), root.GetProperty("shopItemId").GetInt32());
                     changes.Add((shop, root.GetProperty("owner").GetInt64(), root.GetProperty("uid").GetInt64(), Text(root, "transfer"), Text(root, "socket"),
                         Text(root, "newTransfer"), Text(root, "newSocket")));
+                    break;
+                case "glamor-change":
+                case "shop-glamor-change":
+                    ShopEntry? glamorShop = kind == "glamor-change" ? null
+                        : new ShopEntry(root.GetProperty("shopId").GetInt32(), root.GetProperty("shopItemId").GetInt32());
+                    JsonElement stored = root.GetProperty("glamorForges");
+                    glamor.Add((glamorShop, root.GetProperty("owner").GetInt64(), root.GetProperty("uid").GetInt64(),
+                        stored.ValueKind == JsonValueKind.Null ? null : stored.GetInt32(), root.GetProperty("newGlamorForges").GetInt32()));
                     break;
             }
         }
@@ -330,6 +385,14 @@ public static class ItemValuesCommand {
                 differ++;
             }
         }
+        int glamorRestored = 0, glamorDiffer = 0;
+        foreach ((ShopEntry? shop, long owner, long uid, int? glamorForges, int newGlamorForges) in glamor) {
+            if (Glamor(connection, transaction, shop, uid, owner, newGlamorForges, glamorForges, write) == 1) {
+                glamorRestored++;
+            } else {
+                glamorDiffer++;
+            }
+        }
         if (write) {
             transaction.Commit();
         } else {
@@ -337,6 +400,8 @@ public static class ItemValuesCommand {
         }
         output.WriteLine($"item-values: {changes.Count} logged changes ({changes.Count(change => change.Shop != null)} shop entries), "
                          + $"{restored} {(write ? "restored" : "to restore")}, {differ} changed since or gone (left)");
+        output.WriteLine($"item-values: {glamor.Count} logged glamour forge counts ({glamor.Count(change => change.Shop != null)} shop entries), "
+                         + $"{glamorRestored} {(write ? "restored" : "to restore")}, {glamorDiffer} changed since or gone (left)");
         if (!write) {
             output.WriteLine("item-values: dry run, nothing written (--write writes)");
         }
@@ -389,6 +454,37 @@ public static class ItemValuesCommand {
         AddShop(command, shop, owner);
         AddValues(command, transfer, socket, null, null);
         return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    // Sets a copy's glamour forge count to value where it still holds expected (with write; else counts the rows that
+    // hold it): the item row's GlamorForges column, or the GlamorForges member of a personal shop entry's Item JSON.
+    // A null value is a member the shop copy does not have (it is removed); a null expected matches a copy without one.
+    private static int Glamor(MySqlConnection connection, MySqlTransaction transaction, ShopEntry? shop, long uid, long owner, int? expected, int? value,
+            bool write) {
+        using MySqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (shop == null) {
+            if (expected == null || value == null) {
+                throw new InvalidDataException($"item {uid}: an item row's glamour forge count is never empty");
+            }
+            command.CommandText = write
+                ? "UPDATE `item` SET `GlamorForges` = @value WHERE `Id` = @uid AND `OwnerId` = @owner AND `GlamorForges` = @expected"
+                : "SELECT COUNT(*) FROM `item` WHERE `Id` = @uid AND `OwnerId` = @owner AND `GlamorForges` = @expected";
+            command.Parameters.AddWithValue("@uid", uid);
+            command.Parameters.AddWithValue("@owner", owner);
+        } else {
+            const string member = "JSON_EXTRACT(`Item`, '$.GlamorForges')";
+            string match = $"`ShopId` = @shopId AND `ShopItemId` = @shopItemId AND `OwnerId` = @owner AND "
+                           + (expected == null ? $"{member} IS NULL" : $"JSON_TYPE({member}) = 'INTEGER' AND CAST({member} AS SIGNED) = @expected");
+            string set = value == null ? "JSON_REMOVE(`Item`, '$.GlamorForges')" : "JSON_SET(`Item`, '$.GlamorForges', @value)";
+            command.CommandText = write
+                ? $"UPDATE `{ShopTable}` SET `Item` = {set} WHERE {match}"
+                : $"SELECT COUNT(*) FROM `{ShopTable}` WHERE {match}";
+            AddShop(command, shop, owner);
+        }
+        command.Parameters.AddWithValue("@expected", (object?) expected ?? DBNull.Value);
+        command.Parameters.AddWithValue("@value", (object?) value ?? DBNull.Value);
+        return write ? command.ExecuteNonQuery() : Convert.ToInt32(command.ExecuteScalar());
     }
 
     private const string ItemMatch = "`Id` = @uid AND `OwnerId` = @owner "
@@ -520,34 +616,37 @@ public static class ItemValuesCommand {
         using MySqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT `Id`, `OwnerId`, `ItemId`, `Rarity`, `Group`, `Amount`, `Transfer`, `Socket`, `Binding`, "
-                              + "DATE_FORMAT(`LastModified`, '%Y-%m-%d %H:%i:%s.%f') FROM `item` ORDER BY `Id`"
+                              + "DATE_FORMAT(`LastModified`, '%Y-%m-%d %H:%i:%s.%f'), `GlamorForges` FROM `item` ORDER BY `Id`"
                               + (forUpdate ? " FOR UPDATE" : string.Empty);
         using MySqlDataReader reader = command.ExecuteReader();
         while (reader.Read()) {
             long uid = reader.GetInt64(0);
             items.Add(new StoredItem(uid, Int(reader, 2), reader.GetInt64(1), Int(reader, 3), (ItemGroup) Int(reader, 4),
-                Int(reader, 5), Nullable(reader, 6), Nullable(reader, 7), Nullable(reader, 8)));
+                Int(reader, 5), Nullable(reader, 6), Nullable(reader, 7), Nullable(reader, 8), GlamorForges: Int(reader, 10)));
             modified[uid] = reader.IsDBNull(9) ? string.Empty : reader.GetString(9);
         }
         return items;
     }
 
     // The item copies personal shop entries hold (character-shop-item-data, Item: a whole item as JSON; a purchase
-    // clones it). A member the JSON leaves out is the default (0, or no transfer or socket block).
+    // clones it). A member the JSON leaves out is the default (0, or no transfer or socket block); GlamorForges is read
+    // as null when left out (the copy holds 0) and as -1 when it is not a whole number (the copy is not one to change).
     private static List<StoredItem> ReadShopItems(MySqlConnection connection, MySqlTransaction transaction, bool forUpdate) {
         var items = new List<StoredItem>();
         using MySqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         static string Number(string member) => $"CAST(COALESCE(JSON_EXTRACT(`Item`, '$.{member}'), 0) AS SIGNED)";
         command.CommandText = $"SELECT `ShopId`, `ShopItemId`, `OwnerId`, {Number("Id")}, {Number("ItemId")}, {Number("Rarity")}, {Number("Group")}, "
-                              + $"{Number("Amount")}, JSON_EXTRACT(`Item`, '$.Transfer'), JSON_EXTRACT(`Item`, '$.Socket'), JSON_EXTRACT(`Item`, '$.Binding') "
+                              + $"{Number("Amount")}, JSON_EXTRACT(`Item`, '$.Transfer'), JSON_EXTRACT(`Item`, '$.Socket'), JSON_EXTRACT(`Item`, '$.Binding'), "
+                              + "IF(JSON_TYPE(JSON_EXTRACT(`Item`, '$.GlamorForges')) = 'INTEGER', CAST(JSON_EXTRACT(`Item`, '$.GlamorForges') AS SIGNED), "
+                              + "IF(JSON_EXTRACT(`Item`, '$.GlamorForges') IS NULL, NULL, -1)) "
                               + $"FROM `{ShopTable}` WHERE `Item` IS NOT NULL ORDER BY `OwnerId`, `ShopId`, `ShopItemId`"
                               + (forUpdate ? " FOR UPDATE" : string.Empty);
         using MySqlDataReader reader = command.ExecuteReader();
         while (reader.Read()) {
             items.Add(new StoredItem(Convert.ToInt64(reader.GetValue(3), CultureInfo.InvariantCulture), Int(reader, 4), reader.GetInt64(2), Int(reader, 5),
                 (ItemGroup) Int(reader, 6), Int(reader, 7), Nullable(reader, 8), Nullable(reader, 9), Nullable(reader, 10),
-                new ShopEntry(Int(reader, 0), Int(reader, 1))));
+                new ShopEntry(Int(reader, 0), Int(reader, 1)), reader.IsDBNull(11) ? null : Int(reader, 11)));
         }
         return items;
     }

@@ -30,7 +30,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
     public static Dictionary<int, ItemMetadata> ItemMetadataById { get; } = new();
 
     // Off: the played client's item values are not taken over the pack's (PlayedItemValues), as before they were;
-    // the rows the saved-item migration tests compare against (ItemValuesDataTests).
+    // nor the played client's extraction table's glamour forge counts: the rows the saved-item migration tests compare
+    // against (ItemValuesDataTests).
     internal bool PlayedValues { get; init; } = true;
 
     // serverReader: the server pack (Server.m2d), for the TermTag table's term ends; none without it.
@@ -104,8 +105,9 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         int gemIds = 0, gemIdsDiffer = 0;
 
         // An item's glamour forge count is its extraction row's try count: with a played client, of the row the server's
-        // extraction table keeps (the client's table, TableMapper.PlayedItemExtraction).
-        Dictionary<int, int> itemExtractionTryCount = playedReader != null
+        // extraction table keeps (the client's table, TableMapper.PlayedItemExtraction). With PlayedValues off the
+        // pack's, as before (the old glamour forge counts the saved-item migration tests compare against).
+        Dictionary<int, int> itemExtractionTryCount = playedReader != null && PlayedValues
             ? TableMapper.PlayedItemExtraction(playedReader, xmlReader, out _).ToDictionary(entry => entry.Key, entry => entry.Value.TryCount)
             : tableParser.ParseItemExtraction().ToDictionary(entry => entry.Id, entry => entry.Extraction.TryCount);
 

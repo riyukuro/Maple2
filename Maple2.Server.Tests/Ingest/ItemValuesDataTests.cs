@@ -95,11 +95,18 @@ public class ItemValuesDataTests {
                     ItemValuesPlan.SocketShape shape = ItemValuesPlan.SocketShapeOf(id, row, rarity, sockets);
                     string? socket = shape.Random || shape.None ? null
                         : JsonSerializer.Serialize(new DbSocket(shape.MaxSlots, new DbGemstone[shape.OpenSlots]), PropertyBuilderExtensions.Options);
-                    copies.Add(new StoredItem(++uid, id, 1, rarity, ItemGroup.Default, 1, transfer, socket, null));
+                    copies.Add(new StoredItem(++uid, id, 1, rarity, ItemGroup.Default, 1, transfer, socket, null,
+                        GlamorForges: row.Limit.GlamorForgeCount));
                 }
             }
             ItemValuesPlan.Result plan = ItemValuesPlan.Build(old, now, sockets, copies, new Dictionary<long, Job>(), false);
             ItemValuesPlan.Result withSockets = ItemValuesPlan.Build(old, now, sockets, copies, new Dictionary<long, Job>(), true);
+            // The items the played extraction table gives a glamour forge count they had none of: every copy as the old
+            // row made it (0) takes the new count.
+            Dictionary<int, int> gained = ItemValuesPlan.GainedGlamorForges(old, now);
+            List<GlamorChange> glamor = ItemValuesPlan.GlamorChanges(old, now, copies);
+            TestContext.Out.WriteLine($"{locale}: glamour forge count gained by {gained.Count} items ({string.Join(", ", gained.Keys.Order().Take(4))}), "
+                + $"{glamor.Count} copies take it");
             TestContext.Out.WriteLine($"{locale}: {now.Count} items; transfer rule changed {ruleChanged.Length} (bind-on-equip/trade code only {bindRule.Length}, "
                 + $"rows of type 3/5 {bindTypes.Length}); socket id changed {socketIds.Length}; slot max lowered {slotMax.Length} ({string.Join(",", slotMax)}); "
                 + $"job limit narrowed {jobLimit.Length}; copies {copies.Count}: changed {plan.Changes.Count}, left {plan.Left.Count}; "
@@ -122,7 +129,10 @@ public class ItemValuesDataTests {
                     Assert.That(ItemValuesPlan.AsMade(change.NewSocket, shape), Is.True, $"{change.Item.ItemId}: {change.NewSocket}");
                 }
                 Assert.That(withSockets.Left.Select(left => left.Reason).Distinct(), Is.SubsetOf(new[] { ItemValuesPlan.SocketRandom }));
+                Assert.That(glamor.Select(change => (change.Item.ItemId, change.NewCount)).Distinct().Order(), Is.EqualTo(gained.Select(entry => (entry.Key, entry.Value)).Order()));
+                Assert.That(glamor, Has.Count.EqualTo(gained.Count * 6));
                 if (!hasPlayed) {
+                    Assert.That(gained, Is.Empty);
                     // No played client: the rows are the same; the copies that change are the bind-on-equip and
                     // bind-on-trade ones.
                     Assert.That(ruleChanged, Is.EqualTo(bindRule));
@@ -138,6 +148,12 @@ public class ItemValuesDataTests {
                         Is.All.EqualTo((9999, 1)));
                     Assert.That(jobLimit, Is.SupersetOf(Barbaric));
                     Assert.That(Barbaric.Select(id => now[id].Limit.JobLimits), Is.All.EqualTo(new[] { JobCode.Knight }));
+                    // KR: 1988 items gain a count of 1 (11200072); 11200056 loses its count and is left.
+                    Assert.That(gained, Has.Count.EqualTo(1988));
+                    Assert.That(gained.Values.Distinct(), Is.EqualTo(new[] { 1 }));
+                    Assert.That(gained[11200072], Is.EqualTo(1));
+                    Assert.That(gained.ContainsKey(11200056), Is.False);
+                    Assert.That((old[11200056].Limit.GlamorForgeCount, now[11200056].Limit.GlamorForgeCount), Is.EqualTo((1, 0)));
                 }
             });
         } finally {

@@ -27,10 +27,10 @@ public class ItemValuesMigrationTests {
     });
 
     private static ItemValueRow Row(TransferType type, int trades = 0, int tradeMaxRarity = 4, int socketId = 0, int slotMax = 1,
-            int itemType = 1, JobCode[]? jobs = null) {
+            int itemType = 1, JobCode[]? jobs = null, int glamorForges = 0) {
         var property = new ItemMetadataProperty(false, 0, slotMax, itemType, 0, string.Empty, string.Empty, ItemTag.None, 0, 0, 0, 0, 0, trades,
             0, 0, 0, [], false, socketId, false, [], [], [], 0, 0);
-        var limit = new ItemMetadataLimit(Gender.All, 0, type, tradeMaxRarity, true, true, true, true, true, false, false, 0, jobs ?? [], []);
+        var limit = new ItemMetadataLimit(Gender.All, 0, type, tradeMaxRarity, true, true, true, true, true, false, false, glamorForges, jobs ?? [], []);
         return new ItemValueRow(property, limit);
     }
 
@@ -246,5 +246,41 @@ public class ItemValuesMigrationTests {
         if (type is not (TransferType.BindOnEquip or TransferType.BindOnTrade)) {
             Assert.That(differs, Is.False);
         }
+    }
+
+    // The glamour forge count (extractions left) of the items the played client's extraction table lists and the
+    // pack's did not: 0 before the re-ingest, 1 after. A copy made before holds 0 and could not be extracted from (the
+    // server refused it), so it takes the new count; a copy holding more, an item whose count went, stayed or was
+    // never there, and an item the snapshot did not have are left.
+    [Test]
+    public void GlamorForges_GainedCount_CopiesHoldingNoneTakeIt() {
+        const int gained = 11200072, lost = 11200056, kept = 11200001, never = 11200002, added = 11200003;
+        ItemValueRow plain = Row(TransferType.Untradeable);
+        var old = new Dictionary<int, ItemValueRow> {
+            [gained] = plain, [lost] = Row(TransferType.Untradeable, glamorForges: 1), [kept] = Row(TransferType.Untradeable, glamorForges: 1),
+            [never] = plain,
+        };
+        var now = new Dictionary<int, ItemValueRow> {
+            [gained] = Row(TransferType.Untradeable, glamorForges: 1), [lost] = plain, [kept] = Row(TransferType.Untradeable, glamorForges: 1),
+            [never] = plain, [added] = Row(TransferType.Untradeable, glamorForges: 1),
+        };
+        string transfer = Transfer(TransferFlag.None, 0);
+        StoredItem Glamor(long uid, int itemId, int? glamorForges, ShopEntry? shop = null) =>
+            new(uid, itemId, 1, 1, ItemGroup.Default, 1, transfer, null, null, shop, glamorForges);
+        StoredItem[] items = [
+            Glamor(1, gained, 0),
+            Glamor(2, gained, 2),
+            Glamor(3, gained, null, new ShopEntry(1, 1)),
+            Glamor(4, gained, -1, new ShopEntry(1, 2)),
+            Glamor(5, lost, 1),
+            Glamor(6, kept, 0),
+            Glamor(7, never, 0),
+            Glamor(8, added, 0),
+        ];
+        Assert.That(ItemValuesPlan.GainedGlamorForges(old, now), Is.EqualTo(new Dictionary<int, int> { [gained] = 1 }));
+        List<GlamorChange> changes = ItemValuesPlan.GlamorChanges(old, now, items);
+        Assert.That(changes.Select(change => (change.Item.Uid, change.NewCount)), Is.EqualTo(new[] { (1L, 1), (3L, 1) }));
+        // The transfer and socket rule is not touched by it.
+        Assert.That(ItemValuesPlan.Build(old, now, Sockets, items, new Dictionary<long, Job>(), true).Changes, Is.Empty);
     }
 }

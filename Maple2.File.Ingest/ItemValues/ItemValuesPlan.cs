@@ -16,8 +16,10 @@ public sealed record ItemValueRow(ItemMetadataProperty Property, ItemMetadataLim
 
 // A saved item copy as the game database holds it: the JSON columns as stored text (null for SQL NULL). Shop: the
 // personal shop entry whose Item column holds the copy (character-shop-item-data), null for a row of the item table.
+// GlamorForges: the copy's remaining glamour forges (extractions); null for a shop copy whose JSON leaves the member
+// out (0).
 public sealed record StoredItem(long Uid, int ItemId, long OwnerId, int Rarity, ItemGroup Group, int Amount,
-    string? Transfer, string? Socket, string? Binding, ShopEntry? Shop = null);
+    string? Transfer, string? Socket, string? Binding, ShopEntry? Shop = null, int? GlamorForges = null);
 
 // The key of a personal shop entry (with the copy's OwnerId).
 public sealed record ShopEntry(int ShopId, int ShopItemId);
@@ -26,6 +28,9 @@ public sealed record ShopEntry(int ShopId, int ShopItemId);
 // trades change; SocketTransferChanged: only the no-socket-transfer bit of the transfer block changes, with the sockets.
 public sealed record ItemChange(StoredItem Item, TransferFlag Flag, int Trades, TransferFlag NewFlag, int NewTrades,
     string? NewTransfer, string? NewSocket, bool TransferChanged, bool SocketChanged, bool SocketTransferChanged);
+
+// A copy of an item that gained a glamour forge count with the re-ingest that still holds none: it takes NewCount.
+public sealed record GlamorChange(StoredItem Item, int NewCount);
 
 // A copy the migration leaves as it is (Result.Left), or a copy it only notes (Result.Logged: over-cap, job-limit,
 // socketed-gem; the copy may still be changed), with the reason.
@@ -261,6 +266,24 @@ public static class ItemValuesPlan {
                 transferDone, socketDone, socketTransferDone));
         }
         return result;
+    }
+
+    // The items whose row had no glamour forge count before the re-ingest and has one after (the played client's
+    // extraction table lists them; the pack's did not), with the new count. A copy is made with its row's count
+    // (Item constructor) and an extraction takes one off (ItemExtractionHandler), so a copy made before holds 0 and
+    // was never extracted from: the server refused it. A copy made after holds the new count.
+    public static Dictionary<int, int> GainedGlamorForges(IReadOnlyDictionary<int, ItemValueRow> old, IReadOnlyDictionary<int, ItemValueRow> now) =>
+        now.Where(entry => entry.Value.Limit.GlamorForgeCount > 0 && old.TryGetValue(entry.Key, out ItemValueRow? before)
+                           && before.Limit.GlamorForgeCount == 0)
+            .ToDictionary(entry => entry.Key, entry => entry.Value.Limit.GlamorForgeCount);
+
+    // The copies of those items that hold 0 glamour forges: they take the new count. A copy holding more is left (it
+    // cannot be one the old row made).
+    public static List<GlamorChange> GlamorChanges(IReadOnlyDictionary<int, ItemValueRow> old, IReadOnlyDictionary<int, ItemValueRow> now,
+            IEnumerable<StoredItem> items) {
+        Dictionary<int, int> gained = GainedGlamorForges(old, now);
+        return items.Where(item => (item.GlamorForges ?? 0) == 0 && gained.ContainsKey(item.ItemId))
+            .Select(item => new GlamorChange(item, gained[item.ItemId])).ToList();
     }
 
     // Whether stored sockets are as the row made them: none, or the row's slots, none opened since and no gem in one.

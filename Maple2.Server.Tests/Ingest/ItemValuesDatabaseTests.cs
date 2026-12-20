@@ -34,10 +34,11 @@ public class ItemValuesDatabaseTests {
     private const int Outfit = 11500001;  // untradeable; socket id 0 -> 1002
     private const int Plain = 11600001;   // bind on loot, unchanged
 
-    private static ItemMetadata Metadata(int id, TransferType type, int trades = 0, int slotMax = 1, int socketId = 0, JobCode[]? jobs = null) {
+    private static ItemMetadata Metadata(int id, TransferType type, int trades = 0, int slotMax = 1, int socketId = 0, JobCode[]? jobs = null,
+            int glamorForges = 0) {
         var property = new ItemMetadataProperty(false, 0, slotMax, 1, 0, string.Empty, string.Empty, ItemTag.None, 0, 0, 0, 0, 0, trades,
             0, 0, 0, [], false, socketId, false, [], [], [], 0, 0);
-        var limit = new ItemMetadataLimit(Gender.All, 0, type, 4, true, true, true, true, true, false, false, 0, jobs ?? [], []);
+        var limit = new ItemMetadataLimit(Gender.All, 0, type, 4, true, true, true, true, true, false, false, glamorForges, jobs ?? [], []);
         return new ItemMetadata(id, id.ToString(), [], string.Empty, [], new ItemMetadataLife(0, 0), property, new ItemMetadataCustomize(0, 0), limit,
             null, null, [], null, null, null, null);
     }
@@ -243,7 +244,8 @@ public class ItemValuesDatabaseTests {
             string Scalar(string sql) {
                 using var db = new MySqlConnection(game);
                 db.Open();
-                return new MySqlCommand(sql, db).ExecuteScalar()?.ToString() ?? "NULL";
+                object? value = new MySqlCommand(sql, db).ExecuteScalar();
+                return value is null or DBNull ? "NULL" : value.ToString()!;
             }
             string Column(string column, long uid) => Scalar($"SELECT {column} FROM item WHERE Id = {uid}");
             string ShopColumn(string column, int shopItemId) => Scalar($"SELECT {column} FROM {ShopTable} WHERE ShopId = 1 AND ShopItemId = {shopItemId}");
@@ -395,6 +397,146 @@ public class ItemValuesDatabaseTests {
             } catch (MySqlException) {
                 // The server is gone; nothing to drop.
             }
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // The glamour forge counts the played client's extraction table gives items that had none: the copies holding 0
+    // (item rows, and shop copies whose Item JSON has no GlamorForges member or 0) take the new count, logged per item
+    // id in the dry run; copies holding more, of an item whose count went or stayed, are left. The write's log puts
+    // both tables back byte for byte, and a copy extracted from after the write is not put back.
+    [Test]
+    public void GlamorForges_PlanWriteRestore() {
+        string? server = Environment.GetEnvironmentVariable("MS2_TEST_ITEM_VALUES_DB");
+        if (string.IsNullOrEmpty(server)) {
+            Assert.Ignore("MS2_TEST_ITEM_VALUES_DB is not set to a scratch MySQL server");
+        }
+        const int gained = 11200072, lost = 11200056, kept = 11200001;
+        string data = $"{server};Database={DataDatabase};oldguids=true";
+        string game = $"{server};Database={GameDatabase};oldguids=true";
+        string dir = Path.Combine(Path.GetTempPath(), $"itemvalues-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var output = new StringWriter();
+        try {
+            ItemMetadata[] oldRows = [
+                Metadata(gained, TransferType.Untradeable), Metadata(lost, TransferType.Untradeable, glamorForges: 1),
+                Metadata(kept, TransferType.Untradeable, glamorForges: 1),
+            ];
+            ItemMetadata[] newRows = [
+                Metadata(gained, TransferType.Untradeable, glamorForges: 1), Metadata(lost, TransferType.Untradeable),
+                Metadata(kept, TransferType.Untradeable, glamorForges: 1),
+            ];
+            SeedData(data, oldRows);
+            string snapshot = Path.Combine(dir, "snapshot.tsv");
+            Assert.That(ItemValuesCommand.Snapshot(data, snapshot, output), Is.Zero, output.ToString());
+            SeedData(data, newRows);
+
+            Dictionary<int, ItemMetadata> old = oldRows.ToDictionary(row => row.Id);
+            var uids = new Dictionary<string, long>();
+            using (var context = new Ms2Context(new DbContextOptionsBuilder().UseMySql(game, ServerVersion.AutoDetect(game)).Options)) {
+                context.Database.EnsureDeleted();
+                context.Database.EnsureCreated();
+                Maple2.Database.Model.Account account = new Account { Username = "glamor" }!;
+                context.Add(account);
+                context.SaveChanges();
+                var character = new Character { AccountId = account.Id, Name = "glamor", Job = Job.Knight, Mastery = new Mastery() };
+                character.ReturnMaps.Push(2000062);
+                Maple2.Database.Model.Character model = character!;
+                context.Add(model);
+                context.SaveChanges();
+                long owner = model.Id;
+                Item Copy(int id, short glamorForges) => new Item(old[id], 1, 1) { GlamorForges = glamorForges };
+                void Add(string name, Item item) {
+                    Maple2.Database.Model.Item row = item!;
+                    row.OwnerId = owner;
+                    context.Add(row);
+                    context.SaveChanges();
+                    uids[name] = row.Id;
+                }
+                void Shop(int shopItemId, Item item) {
+                    context.Add(new Maple2.Database.Model.Shop.CharacterShopItemData {
+                        ShopId = 1, ShopItemId = shopItemId, OwnerId = owner, StockPurchased = 1, Item = item!,
+                    });
+                    context.SaveChanges();
+                }
+                Add("gained", Copy(gained, 0));
+                Add("gained-2", Copy(gained, 0));
+                Add("gained-holding-2", Copy(gained, 2));
+                Add("lost", Copy(lost, 1));
+                Add("kept-used", Copy(kept, 0));
+                Shop(1, Copy(gained, 0));
+                Shop(2, Copy(gained, 0));
+                Shop(3, Copy(gained, 3));
+            }
+            string Scalar(string sql) {
+                using var db = new MySqlConnection(game);
+                db.Open();
+                object? value = new MySqlCommand(sql, db).ExecuteScalar();
+                return value is null or DBNull ? "NULL" : value.ToString()!;
+            }
+            // The JSON a serializer leaves out for 0, and an explicit 0 member.
+            Assert.That(Scalar($"SELECT JSON_EXTRACT(Item, '$.GlamorForges') FROM {ShopTable} WHERE ShopItemId = 1"), Is.EqualTo("NULL"));
+            Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.GlamorForges', 0) WHERE ShopItemId = 2");
+            var names = uids.ToDictionary(entry => entry.Value, entry => entry.Key);
+            string Name(JsonElement line) => HasShop(line) ? $"shop {line.GetProperty("shopItemId").GetInt32()}" : names[line.GetProperty("uid").GetInt64()];
+            string[] Glamor(List<JsonElement> lines) => lines.Where(line => Kind(line) is "glamor-change" or "shop-glamor-change")
+                .Select(line => $"{Name(line)} {(line.GetProperty("glamorForges").ValueKind == JsonValueKind.Null ? "-" : line.GetProperty("glamorForges").GetInt32())}"
+                                + $" -> {line.GetProperty("newGlamorForges").GetInt32()}").Order().ToArray();
+            string Counts() => Scalar("SELECT GROUP_CONCAT(GlamorForges ORDER BY Id) FROM item") + " / "
+                               + Scalar($"SELECT GROUP_CONCAT(COALESCE(JSON_EXTRACT(Item, '$.GlamorForges'), '-') ORDER BY ShopItemId) FROM {ShopTable}");
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / -,0,3"));
+            var before = Checksums(game);
+
+            // Dry run: the gained item with its copies, nothing written.
+            string dryLog = Path.Combine(dir, "dry.jsonl");
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, dryLog, false, false, output), Is.Zero, output.ToString());
+            Assert.That(Checksums(game), Is.EqualTo(before));
+            List<JsonElement> dry = Lines(dryLog);
+            string[] changed = ["gained 0 -> 1", "gained-2 0 -> 1", "shop 1 - -> 1", "shop 2 0 -> 1"];
+            Assert.That(Glamor(dry), Is.EqualTo(changed));
+            JsonElement id = dry.Single(line => Kind(line) == "glamor-id");
+            Assert.That((id.GetProperty("itemId").GetInt32(), id.GetProperty("glamorForges").GetInt32(), id.GetProperty("newGlamorForges").GetInt32(),
+                id.GetProperty("copies").GetInt32(), id.GetProperty("shopCopies").GetInt32()), Is.EqualTo((gained, 0, 1, 4, 2)));
+            Assert.That(dry.First().GetProperty("glamorIds").GetInt32(), Is.EqualTo(1));
+            JsonElement summary = dry.Single(line => Kind(line) == "summary");
+            Assert.That((summary.GetProperty("changes").GetInt32(), summary.GetProperty("glamor").GetInt32(), summary.GetProperty("shopGlamor").GetInt32()),
+                Is.EqualTo((0, 4, 2)));
+            Assert.That(output.ToString(), Does.Contain($"item-values: glamour forges of {gained}: 0 -> 1, 4 copies (2 shop entries)"));
+
+            // Write: the four copies, committed; a second plan finds none.
+            string writeLog = Path.Combine(dir, "write.jsonl");
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, writeLog, false, true, output), Is.Zero, output.ToString());
+            List<JsonElement> written = Lines(writeLog);
+            Assert.That(Glamor(written), Is.EqualTo(changed));
+            JsonElement result = written.Single(line => Kind(line) == "result");
+            Assert.That((result.GetProperty("committed").GetBoolean(), result.GetProperty("updated").GetInt32()), Is.EqualTo((true, 4)));
+            Assert.That(Counts(), Is.EqualTo("1,1,2,1,0 / 1,1,3"));
+            var after = Checksums(game);
+            string againLog = Path.Combine(dir, "again.jsonl");
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, againLog, false, false, output), Is.Zero, output.ToString());
+            Assert.That(Glamor(Lines(againLog)), Is.Empty);
+
+            // Restore: a dry run writes nothing; the write puts every row back byte for byte (the shop copy's member is
+            // removed again).
+            var restoreDry = new StringWriter();
+            Assert.That(ItemValuesCommand.Restore(game, writeLog, false, restoreDry), Is.Zero, restoreDry.ToString());
+            Assert.That(restoreDry.ToString(), Does.Contain("4 logged glamour forge counts (2 shop entries), 4 to restore, 0 changed since or gone"));
+            Assert.That(Checksums(game), Is.EqualTo(after));
+            Assert.That(ItemValuesCommand.Restore(game, writeLog, true, output), Is.Zero, output.ToString());
+            Assert.That(Checksums(game), Is.EqualTo(before));
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / -,0,3"));
+
+            // A copy extracted from after the write (1 -> 0) and a shop copy changed after it are not put back.
+            string secondLog = Path.Combine(dir, "second.jsonl");
+            Assert.That(ItemValuesCommand.Plan(data, game, snapshot, secondLog, false, true, output), Is.Zero, output.ToString());
+            Scalar($"UPDATE item SET GlamorForges = 0 WHERE Id = {uids["gained"]}");
+            Scalar($"UPDATE {ShopTable} SET Item = JSON_SET(Item, '$.GlamorForges', 0) WHERE ShopItemId = 1");
+            var partial = new StringWriter();
+            Assert.That(ItemValuesCommand.Restore(game, secondLog, true, partial), Is.Zero, partial.ToString());
+            Assert.That(partial.ToString(), Does.Contain("4 logged glamour forge counts (2 shop entries), 2 restored, 2 changed since or gone"));
+            Assert.That(Counts(), Is.EqualTo("0,0,2,1,0 / 0,0,3"));
+            TestContext.Out.WriteLine(output.ToString());
+        } finally {
             Directory.Delete(dir, true);
         }
     }
