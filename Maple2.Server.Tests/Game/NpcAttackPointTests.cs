@@ -268,6 +268,12 @@ public class NpcAttackPointTests : TriggerTestBase {
         NonTarget: SkillTargetType.Owner, BounceType: BounceType.Pierce, BounceCount: 50, BounceRadius: 0, BounceOverlap: false,
         Collision: new Vector3(280, 50, 125), CollisionAdd: new Vector3(0, -25, 50), RayType: 0);
 
+    // Pyrros Fard's fireball arrow (KR 50100788 level 2, attack point 1): an explosion box of 80 x 10 x 80 with
+    // collisionAdd (0, 50, -20), no overlap, nonTarget 0.
+    private static readonly SkillMetadataArrow Fireball = new(Overlap: false, Explosion: true, RayPhysXTest: false,
+        NonTarget: SkillTargetType.None, BounceType: BounceType.None, BounceCount: 0, BounceRadius: 0, BounceOverlap: false,
+        Collision: new Vector3(80, 10, 80), CollisionAdd: new Vector3(0, 50, -20), RayType: 0);
+
     private const int PathId = 49200001;
 
     private void Paths(params MagicPath[] paths) =>
@@ -276,15 +282,16 @@ public class NpcAttackPointTests : TriggerTestBase {
     private List<byte[]> TargetPackets(List<byte[]> sent) =>
         sent.Where(packet => TestGameSession.Op(packet) == SendOp.SkillDamage && packet[2] == 0).ToList();
 
-    // A magic path that does not fly: each path sends its target packet, the overlap arrow's first one naming the
-    // target the AI passed in (the record's target id, the packet's last record), and the cast turns to that target.
+    // A magic path that does not fly: each path sends its target packet, the first one naming the target the AI
+    // passed in (the record's target id, the packet's last record) as the arrow needs a target (nonTarget 0), and the
+    // cast turns to that target.
     // The hit is still the range at the npc. The player stands on the floor, the npc one under it (NpcGround), so the
     // cast's direction to the player rises 1 in 200.
     [Test]
     public void APathThatDoesNotFlySendsItsTargetAndKeepsTheRangeHit() {
         Paths(Path(0, 0), Path(0, 0));
         Player.Position = new Vector3(0, 200, 0);
-        SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, Arrow = Wave });
+        SkillRecord cast = Cast(Attack() with { MagicPathId = PathId, Arrow = Fireball });
         test.TakeSent();
 
         mob.SkillState.SkillCastAttack(cast, 0, [Player]);
@@ -297,6 +304,27 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(cast.Direction.Y, Is.EqualTo(up.Y).Within(1e-6));
         Assert.That(cast.Direction.Z, Is.EqualTo(up.Z).Within(1e-6));
         Assert.That(Health, Is.EqualTo(9700));
+    }
+
+    // A hostile record names its target exactly when the arrow needs one (nonTarget 0), with or without overlap, as
+    // the client's own casts do (SkillArrow::IsNonTargetOne in StateSkill::PickAttackTargets, stateskill.cpp:2571 and
+    // 2642) and as KMS2 and GMS2 packets do for npcs: no record of a nonTarget 1 arrow names a target, and the
+    // nonTarget 0 arrows name theirs. Pyrros Fard's fireball (KR 50100788 level 2, the second attack: an explosion
+    // arrow without overlap on a path fired 300 up) named none, so the client flew it level along the cast direction
+    // over the area it hits instead of down at the target (riyukuro/MS2Godot#231). The wave (overlap, nonTarget 1)
+    // named its target and homed in on it, where the client's own casts fly it straight.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AHostileRecordNamesItsTargetWhenTheArrowNeedsOne(bool needsTarget) {
+        Paths(Path(2000, 1400) with { FireOffset = new Vector3(-100, 240, 300) });
+        Player.Position = new Vector3(0, 700, 0);
+        SkillRecord cast = Cast(Attack(distance: 1400) with { MagicPathId = PathId, Arrow = needsTarget ? Fireball : Wave });
+        test.TakeSent();
+
+        mob.SkillState.SkillCastAttack(cast, 0, [Player]);
+
+        byte[] record = TargetPackets(test.TakeSent()).Single();
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(needsTarget ? Player.ObjectId : 0));
     }
 
     // A straight flying path with the wave's box is swept (NpcProjectileRules.Swept): the attack range at the npc
@@ -643,7 +671,7 @@ public class NpcAttackPointTests : TriggerTestBase {
         Assert.That(Health, block ? Is.EqualTo(before) : Is.LessThan(before));
     }
 
-    // A Chain arrow on a path (BounceChain), an overlap one so the path names its target: the path's target packet
+    // A Chain arrow on a path (BounceChain), one that needs a target (nonTarget 0) so the path names it: the path's target packet
     // draws the bounce from its target on to the next one in the bounce radius, a record chained after the path's own.
     // Here the npc's friendly attack aims at a second npc 200 ahead, and a third 200 past it is the bounce; with no
     // bounce the packet names the aimed npc alone.
@@ -791,9 +819,10 @@ public class NpcAttackPointTests : TriggerTestBase {
     }
 
     // An attack on friends whose range takes its caster first (includeCaster 1, as KR 40199011 and 70000137) aims
-    // past the caster: the caster's own spot gives a shot no aim, so the record names the friend behind it, the cast
-    // turns to that friend, and a swept shot flies to the friend instead of ending at the caster's feet. The range
-    // hit of an attack that is not swept still takes the caster as includeCaster asks.
+    // past the caster: the caster's own spot gives a shot no aim, so the cast turns to the friend behind it and a swept
+    // shot flies to the friend instead of ending at the caster's feet. The record names that friend for an arrow that
+    // needs a target; a swept shot's arrow (nonTarget 1) names none and flies its whole path. The range hit of an
+    // attack that is not swept still takes the caster as includeCaster asks.
     [TestCase(false)]
     [TestCase(true)]
     public void AnAttackOnFriendsThatTakesItsCasterAimsPastIt(bool swept) {
@@ -812,7 +841,7 @@ public class NpcAttackPointTests : TriggerTestBase {
         mob.SkillState.SkillCastAttack(cast, 0, [Player]);
 
         byte[] record = TargetPackets(test.TakeSent()).Single();
-        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(friend.ObjectId));
+        Assert.That(BitConverter.ToInt32(record, record.Length - 6), Is.EqualTo(swept ? 0 : friend.ObjectId));
         Assert.That(cast.Direction.Y, Is.GreaterThan(0.99f));
         if (swept) {
             Fly();

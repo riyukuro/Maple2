@@ -85,7 +85,7 @@ public class SkillState {
                     IActor? pathTarget = targetIndex >= 0 ? attackTargets[targetIndex] : null;
                     int targetId = 0;
 
-                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.Overlap, onFriends, attack.Arrow.NonTarget) && pathTarget != null) {
+                    if (NpcFriendlyAim.NamesTarget(attack.Arrow.NonTarget) && pathTarget != null) {
                         targetId = pathTarget.ObjectId;
                     }
 
