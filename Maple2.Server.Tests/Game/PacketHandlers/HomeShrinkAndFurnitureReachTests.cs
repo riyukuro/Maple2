@@ -202,12 +202,14 @@ public class HomeShrinkAndFurnitureReachTests {
 
         Use(session, cube);
 
-        Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : InteractCubeState.Available));
+        Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : interact.Metadata.DefaultState));
     }
 
     private (InteractCube, FieldFunctionInteract) AddCube(GameSession session, InteractCubeControlType control, float distance) {
+        // A switch starts at state 0 and a use takes it to 1 (FunctionCubeUseRule.TakenState); other furniture starts available.
+        InteractCubeState start = control == InteractCubeControlType.Switch ? InteractCubeState.None : InteractCubeState.Available;
         var interact = new InteractCube(new Vector3B(0, 0, 0), new FunctionCubeMetadata(CubeItemId, 0, ConfigurableCubeType.None,
-            InteractCubeState.Available, control, [], 0, null));
+            start, control, [], 0, null));
         FieldFunctionInteract cube = test.AddFunctionCube(interact);
         cube.Position = session.Player.Position + new Vector3(distance, 0, 0);
         return (interact, cube);
@@ -222,7 +224,7 @@ public class HomeShrinkAndFurnitureReachTests {
 
         Use(session, cube, via: 2);
 
-        Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : InteractCubeState.Available));
+        Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : interact.Metadata.DefaultState));
     }
 
     // A seated player moved away (a home shrink's safe move) still gets up: the seat is free for the others.
