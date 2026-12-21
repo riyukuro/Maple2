@@ -168,10 +168,12 @@ public partial class GlobalService : Global.GlobalBase {
             account = db.GetAccount(username);
             if (account == null) {
                 if (!Constant.AutoRegister) {
+                    GameStorage.Request.VerifyNoAccount(password);
                     return Failed();
                 }
                 (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, request.ClientIp, default);
                 if (hwStatus is { IsBanned: true, Ban: not null }) {
+                    GameStorage.Request.VerifyNoAccount(password);
                     return Failed();
                 }
                 if (Refused(0, false) is { } refusedNew) {
@@ -201,8 +203,9 @@ public partial class GlobalService : Global.GlobalBase {
     }
 
     // The checks after the password (or the ticket): machine id, bans, maintenance and a full server.
+    // An account made by the web login has no machine id until its first ticket login stores it: no mismatch then.
     private LoginResponse Admit(GameStorage.Request db, Account account, Guid machineId, string clientIp) {
-        if (account.MachineId != machineId) {
+        if (account.MachineId != default && account.MachineId != machineId) {
             logger.Warning("MachineId mismatch for account {AccountId}", account.Id);
             if (Constant.BlockLoginWithMismatchedMachineId) {
                 return new LoginResponse {

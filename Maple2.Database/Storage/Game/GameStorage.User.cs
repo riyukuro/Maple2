@@ -74,6 +74,14 @@ public partial class GameStorage {
             return account != null && BCrypt.Net.BCrypt.Verify(password, account.Password);
         }
 
+        // A refusal with no account to check (an unknown id) takes the time of a password check, so the answer time does
+        // not tell an unknown id from a wrong password. The check is against a hash of the cost CreateAccount uses.
+        public static void VerifyNoAccount(string password) {
+            BCrypt.Net.BCrypt.Verify(password, NoAccountHash.Value);
+        }
+
+        private static readonly Lazy<string> NoAccountHash = new(() => BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"), 13));
+
         public bool UpdateMachineId(long accountId, Guid machineId) {
             Model.Account? account = Context.Account.Find(accountId);
             if (account == null) {
