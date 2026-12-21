@@ -6,8 +6,8 @@ namespace Maple2.Server.Game.Util;
 
 // Rate limits on a character's chat lines, whispers and trade requests, on top of the client's own spam
 // restriction (ChatRestriction, the constants table's FastChat and SameChat values). Each limit is a burst and the
-// time one more use comes back in; a burst of 0 turns the limit off. The values come from the environment at
-// start (AbuseLimitSetting); every default is chosen here, far above what a player types by hand:
+// time one more use comes back in; a burst or a refill time of 0 turns the limit off. The values come from the
+// environment at start (AbuseLimitSetting); every default is chosen here, far above what a player types by hand:
 // - chat lines of any type the player types (not whispers): 10 at once, then one a second;
 // - whispers: 6 at once, then one each 2 s;
 // - trade requests: 3 at once, then one each 10 s.
@@ -33,6 +33,13 @@ public static class AbuseLimitSetting {
     public static readonly bool GmExemptOn = ParseGmExempt(Environment.GetEnvironmentVariable(GmExempt));
 
     public static bool ParseGmExempt(string? value) => !string.Equals(value?.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+
+    // "on" lets a GM with the Debug permission use the test hook /debug flood (DebugCommand.FloodCommand); anything
+    // else, or nothing, keeps it off: a GM is not limited, so on a public server it would let one flood players.
+    public const string DebugFlood = "MS2_DEBUG_FLOOD";
+    public static readonly bool DebugFloodOn = ParseOn(Environment.GetEnvironmentVariable(DebugFlood));
+
+    public static bool ParseOn(string? value) => string.Equals(value?.Trim(), "on", StringComparison.OrdinalIgnoreCase);
 
     public static readonly (int Burst, long RefillMs) Chat = Read(ChatBurst, ChatRefillMs, DefaultChatBurst, DefaultChatRefillMs);
     public static readonly (int Burst, long RefillMs) Whisper = Read(WhisperBurst, WhisperRefillMs, DefaultWhisperBurst, DefaultWhisperRefillMs);
@@ -62,6 +69,9 @@ public sealed class CharacterLimits {
     public readonly LogGate TradeLog = new();
     internal long LastUsed;
 
+    // A limit was asked (a line, a whisper or a trade request): the entry is kept ForgetAfterMs from now.
+    public void Used(long now) => Interlocked.Exchange(ref LastUsed, now);
+
     public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade) { }
 
     public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade) {
@@ -88,8 +98,9 @@ public sealed class CharacterLimits {
     public static bool Exempt(AdminPermissions permissions, bool gmExempt) => gmExempt && AdminLevel.IsGm(permissions);
 
     private static readonly ConcurrentDictionary<long, CharacterLimits> ByCharacter = new();
-    // Entries not asked for in this long are dropped when the table is pruned (every restriction and bucket has
-    // run out by then).
+    // Entries neither used (Used) nor asked for by a map entry in this long are dropped when the table is pruned
+    // (every restriction and bucket has run out by then). The remove drops only the entry it looked at, never one
+    // made for the character since.
     public const long ForgetAfterMs = 30 * 60 * 1000;
     private static long nextPrune;
 
@@ -98,12 +109,12 @@ public sealed class CharacterLimits {
             Interlocked.Exchange(ref nextPrune, now + ForgetAfterMs);
             foreach ((long id, CharacterLimits limits) in ByCharacter) {
                 if (now - Interlocked.Read(ref limits.LastUsed) > ForgetAfterMs) {
-                    ByCharacter.TryRemove(id, out _);
+                    ByCharacter.TryRemove(new KeyValuePair<long, CharacterLimits>(id, limits));
                 }
             }
         }
         CharacterLimits entry = ByCharacter.GetOrAdd(characterId, _ => new CharacterLimits());
-        Interlocked.Exchange(ref entry.LastUsed, now);
+        entry.Used(now);
         return entry;
     }
 }

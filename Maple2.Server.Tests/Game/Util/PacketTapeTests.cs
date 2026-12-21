@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Commands;
+using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.Util;
@@ -105,5 +108,72 @@ public class PacketTapeTests {
         Assert.That(reader.ReadByte(), Is.EqualTo(4));
         Assert.That(reader.ReadLong(), Is.EqualTo(987654321L));
         Assert.That(reader.Available, Is.EqualTo(0));
+    }
+
+    // The hook is off unless the server is started with MS2_DEBUG_FLOOD=on: a GM is not limited, so it could
+    // flood players.
+    [Test]
+    public void FloodHookIsOffUnlessNamed() {
+        Assert.That(AbuseLimitSetting.ParseOn(null), Is.False);
+        Assert.That(AbuseLimitSetting.ParseOn(""), Is.False);
+        Assert.That(AbuseLimitSetting.ParseOn("yes"), Is.False);
+        Assert.That(AbuseLimitSetting.ParseOn("off"), Is.False);
+        Assert.That(AbuseLimitSetting.ParseOn(" ON "), Is.True);
+
+        GameSession session = new TestGameSession().Start();
+        DebugCommand.FloodCommand.Plan plan = DebugCommand.FloodCommand.Build(session, new[] { "chat", "Normal", "2", "x" }, 0, enabled: false);
+        Assert.That(plan.Packets, Is.Null);
+        Assert.That(plan.Error, Is.True);
+        Assert.That(plan.Text, Does.Contain(AbuseLimitSetting.DebugFlood));
+    }
+
+    [Test]
+    public void FloodHookHandsOverTheLines() {
+        GameSession session = new TestGameSession().Start();
+        DebugCommand.FloodCommand.Plan plan = DebugCommand.FloodCommand.Build(session, new[] { "chat", "Normal", "2", "x" }, 0, enabled: true);
+        Assert.That(plan.Error, Is.False);
+        Assert.That(plan.Packets, Is.Not.Null);
+        Assert.That(plan.Packets!.Select(entry => entry.From), Is.All.SameAs(session));
+        Assert.That(plan.Packets!.Select(entry => entry.Packet),
+            Is.EqualTo(new[] { PacketTape.ChatLine(ChatType.Normal, "x 1"), PacketTape.ChatLine(ChatType.Normal, "x 2") }));
+    }
+
+    // A flood line that is a command would run it once for each line (a nested flood hands over up to MaxCount
+    // squared packets): such a line is refused, chat or whisper, and nothing is handed over.
+    [Test]
+    public void FloodTextCannotBeACommand() {
+        GameSession session = new TestGameSession().Start();
+        foreach (string[] args in new[] {
+                     new[] { "chat", "Normal", "2", "/debug", "flood", "chat", "Normal", "2", "x" },
+                     new[] { "chat", "Party", "200", "/debug", "flood", "trade", "200" },
+                     new[] { "whisper", "2", "Someone", "/debug", "flood", "chat", "Normal", "2", "x" },
+                 }) {
+            DebugCommand.FloodCommand.Plan plan = DebugCommand.FloodCommand.Build(session, args, 0, enabled: true);
+            Assert.That(plan.Packets, Is.Null, string.Join(' ', args));
+            Assert.That(plan.Error, Is.True, string.Join(' ', args));
+        }
+        // A '/' inside the text is a line.
+        Assert.That(DebugCommand.FloodCommand.Build(session, new[] { "chat", "Normal", "1", "a/b" }, 0, enabled: true).Packets, Has.Count.EqualTo(1));
+    }
+
+    // Replay is for the cast and position checks: a recorded chat line (which could be a command), trade or other
+    // packet is not handed over again.
+    [Test]
+    public void ReplayTakesOnlyCastsAndPositions() {
+        GameSession session = new TestGameSession().Start();
+        session.Tape = new PacketTape();
+        byte[] line = PacketTape.ChatLine(ChatType.Normal, "hello");
+        session.Tape.Record(line, line.Length, 10);
+        byte[] cast = Skill(5, 100);
+        session.Tape.Record(cast, cast.Length, 20);
+        Assert.That(FloodCommandReplays(session, "UserChat"), Is.Null);
+        Assert.That(FloodCommandReplays(session, "Trade"), Is.Null);
+        Assert.That(FloodCommandReplays(session, "RequestItemUse"), Is.Null);
+        Assert.That(FloodCommandReplays(session, "Skill"), Has.Count.EqualTo(2));
+        Assert.That(DebugCommand.FloodCommand.ReplayOps, Is.EquivalentTo(new[] { RecvOp.Skill, RecvOp.UserSync }));
+    }
+
+    private static System.Collections.Generic.List<(GameSession From, byte[] Packet)>? FloodCommandReplays(GameSession session, string op) {
+        return DebugCommand.FloodCommand.Build(session, new[] { "replay", op, "2" }, 1000, enabled: true).Packets;
     }
 }

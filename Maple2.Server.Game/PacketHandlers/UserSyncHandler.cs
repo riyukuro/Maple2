@@ -56,7 +56,8 @@ public class UserSyncHandler : FieldPacketHandler {
 
         // A move further than a player goes in that time (MoveWindow, with the bound of the player's move speed) is
         // logged; with MS2_MOVE_CHECKS=enforce the records are not passed on and the player is put back where the
-        // window started (a GM only logs, CharacterLimits.Exempt).
+        // window started (a GM only logs, CharacterLimits.Exempt). The window starts again from that place, so
+        // the next positions must be near it; the move itself is sent at most once in MoveRules.PullBackEveryMs.
         long now = Environment.TickCount64;
         float maxDistance = MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total);
         Vector3? pullBack = null;
@@ -73,7 +74,10 @@ public class UserSyncHandler : FieldPacketHandler {
             }
         }
         if (pullBack is { } back && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)) {
-            session.Send(PortalPacket.MoveByPortal(session.Player, back, session.Player.Rotation));
+            if (session.Player.Moves.PullBackDue(now)) {
+                session.Send(PortalPacket.MoveByPortal(session.Player, back, session.Player.Rotation));
+            }
+            session.Player.Moves.PulledBack(back, now);
             return;
         }
         FallDamageHandler.LogExcess(Logger, session, session.Config.FallWatch.Seen(stateSyncs.Select(stateSync => stateSync.Position), now), now);

@@ -8,8 +8,9 @@ using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
-// Trade requests past the bucket's burst (3, then one each 10 s) are answered as the client's own "The request
-// could not be sent." (Trade mode 14), and no trade is opened.
+// Trade requests past the bucket's burst (3, then one each 10 s) get the client's own "already requested" answer
+// (Trade mode 14, s_trade_already_requested), and no trade is opened. Through the handler with two players:
+// TradeRequestFlowTests.RequestsPastTheBurst_GetTheAlreadyRequestedAnswer.
 public class TradeFloodTests {
     [Test]
     public void RequestsPastTheBurst_GetTheAlreadyRequestedAnswer() {

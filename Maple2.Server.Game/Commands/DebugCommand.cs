@@ -156,15 +156,21 @@ public class DebugCommand : GameCommand {
     }
 
     // The test hook of the abuse checks: a burst of packets handed to this session's packet
-    // router as if the client had sent them, so each limit is seen to trigger on its own path (PacketTape).
+    // router as if the client had sent them, so each limit is seen to trigger on its own path (PacketTape). Off unless
+    // the server runs with MS2_DEBUG_FLOOD=on (AbuseLimitSetting.DebugFloodOn).
     //   flood tape on|hold|off               keep the last packet of each op code the client sends (hold: keep
     //                                        those, record no more; off: keep none)
     //   flood chat <type> <count> <text>     chat lines of a type (Normal, Party, Guild, World, ...)
     //   flood whisper <count> <name> <text>  whispers to a character
     //   flood trade <count> [name]           trade requests, each cancelled again, to a player in the field (the first other one)
     //   flood replay <op> <count>            the tape's last packet of an op code (Skill: a new cast each, UserSync: as sent)
-    private class FloodCommand : Command {
+    // Nothing handed over can run a command: a text that starts with "/" is refused, the tape keeps no command line
+    // and replay takes only the ops of ReplayOps. So one flood is at most MaxCount packets (twice that for trade).
+    internal class FloodCommand : Command {
         public const int MaxCount = 200;
+        // The ops replay hands over: the cast and the position, whose checks it is for. Both are field packets, so
+        // they run on the field thread in order with the client's own; another op's handler would run on the pool thread.
+        public static readonly IReadOnlySet<RecvOp> ReplayOps = new HashSet<RecvOp> { RecvOp.Skill, RecvOp.UserSync };
         private readonly GameSession session;
 
         public FloodCommand(GameSession session) : base("flood", "Hands a burst of client packets to the server (abuse check test).") {
@@ -174,12 +180,17 @@ public class DebugCommand : GameCommand {
             this.SetHandler<InvocationContext, string[]>(Handle, args);
         }
 
-        private void Handle(InvocationContext ctx, string[] args) {
-            if (args.Length < 2 || session.Field == null) {
-                ctx.Console.Error.WriteLine("Usage: flood tape on|hold|off | chat <type> <count> <text> | whisper <count> <name> <text> | trade <count> [name] | replay <op> <count>");
-                return;
+        // What a flood command hands over (Packets) and its answer to the GM; Packets is null when nothing is handed
+        // over (Error then says why, or Text answers a tape command).
+        internal readonly record struct Plan(List<(GameSession From, byte[] Packet)>? Packets, string Text, bool Error);
+
+        internal static Plan Build(GameSession session, string[] args, long now, bool enabled) {
+            if (!enabled) {
+                return new Plan(null, $"The flood test is off on this server ({AbuseLimitSetting.DebugFlood}=on turns it on).", true);
             }
-            long now = Environment.TickCount64;
+            if (args.Length < 2 || session.Field == null) {
+                return new Plan(null, "Usage: flood tape on|hold|off | chat <type> <count> <text> | whisper <count> <name> <text> | trade <count> [name] | replay <op> <count>", true);
+            }
             var packets = new List<(GameSession From, byte[] Packet)>();
             switch (args[0].ToLowerInvariant()) {
                 case "tape":
@@ -195,8 +206,9 @@ public class DebugCommand : GameCommand {
                             session.Tape = null;
                             break;
                     }
-                    ctx.Console.Out.WriteLine($"Packet tape {(session.Tape == null ? "off" : session.Tape.Held ? "held" : "on")}");
-                    return;
+                    return new Plan(null, $"Packet tape {(session.Tape == null ? "off" : session.Tape.Held ? "held" : "on")}", false);
+                case "chat" or "whisper" when args.Length >= 4 && string.Join(' ', args[3..]).StartsWith('/'):
+                    return new Plan(null, "Flood text cannot be a command.", true);
                 case "chat" when args.Length >= 4 && Enum.TryParse(args[1], true, out ChatType type) && Count(args[2]) is { } count:
                     packets.AddRange(Enumerable.Range(0, count).Select(i => (session, PacketTape.ChatLine(type, $"{string.Join(' ', args[3..])} {i + 1}"))));
                     break;
@@ -208,8 +220,7 @@ public class DebugCommand : GameCommand {
                         ? session.Field.TryGetPlayer(args[2], out FieldPlayer? named) ? named : null
                         : session.Field.Players.Values.FirstOrDefault(player => player.Session.CharacterId != session.CharacterId);
                     if (target == null) {
-                        ctx.Console.Error.WriteLine("No other player in the field.");
-                        return;
+                        return new Plan(null, "No other player in the field.", true);
                     }
                     // A request waits until it is answered or runs out (the sender cannot take it back): the
                     // asked player declines each one, as its client does, so the next request is a new one.
@@ -219,15 +230,25 @@ public class DebugCommand : GameCommand {
                     }
                     break;
                 case "replay" when args.Length >= 3 && Enum.TryParse(args[1], true, out RecvOp op) && Count(args[2]) is { } count:
+                    if (!ReplayOps.Contains(op)) {
+                        return new Plan(null, $"Replay takes only {string.Join(" and ", ReplayOps)}.", true);
+                    }
                     if (session.Tape?.Last(op) is not { } recorded) {
-                        ctx.Console.Error.WriteLine($"No {op} packet on the tape (flood tape on first).");
-                        return;
+                        return new Plan(null, $"No {op} packet on the tape (flood tape on first).", true);
                     }
                     packets.AddRange(Enumerable.Range(0, count).Select(i => (session, PacketTape.ForReplay(recorded.Packet, recorded.At, now, i))));
                     break;
                 default:
-                    ctx.Console.Error.WriteLine("Bad flood arguments.");
-                    return;
+                    return new Plan(null, "Bad flood arguments.", true);
+            }
+            return new Plan(packets, $"Handed {packets.Count} packets to the server", false);
+        }
+
+        private void Handle(InvocationContext ctx, string[] args) {
+            Plan plan = Build(session, args, Environment.TickCount64, AbuseLimitSetting.DebugFloodOn);
+            if (plan.Packets is not { } packets) {
+                (plan.Error ? ctx.Console.Error : ctx.Console.Out).WriteLine(plan.Text);
+                return;
             }
             Serilog.Log.Logger.ForContext<FloodCommand>().Information("Flood test: {Player} ({CharacterId}) hands {Count} packets to the server: {Args}",
                 session.PlayerName, session.CharacterId, packets.Count, string.Join(' ', args));
@@ -243,7 +264,7 @@ public class DebugCommand : GameCommand {
                     Serilog.Log.Logger.ForContext<FloodCommand>().Error(ex, "Flood test of {Player}: a handler failed", session.PlayerName);
                 }
             });
-            ctx.Console.Out.WriteLine($"Handed {packets.Count} packets to the server");
+            ctx.Console.Out.WriteLine(plan.Text);
         }
 
         private static int? Count(string value) => int.TryParse(value, out int count) && count is > 0 and <= MaxCount ? count : null;

@@ -145,7 +145,11 @@ public class UserChatHandler : FieldPacketHandler {
         if (CharacterLimits.Exempt(session.Player.AdminPermissions)) {
             return false;
         }
-        if (session.Limits.For(type) is { } bucket && !bucket.TryTake(now, out long waitMs)) {
+        if (session.Limits.For(type) is not { } bucket) {
+            return false;
+        }
+        session.Limits.Used(now);
+        if (!bucket.TryTake(now, out long waitMs)) {
             if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
                 Logger.Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
                     session.PlayerName, session.CharacterId, type, count);

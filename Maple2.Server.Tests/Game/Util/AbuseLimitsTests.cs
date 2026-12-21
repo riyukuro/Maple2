@@ -221,4 +221,55 @@ public class AbuseLimitsTests {
         }
         Assert.That(found, Is.GreaterThan(0));
     }
+
+    // Enforce puts the player back where the window started: the window starts again from there, with no grace,
+    // so a client that goes on from the far place (it did not follow the move) is found again at once.
+    [Test]
+    public void PulledBackMeasuresFromThePlaceSentBack() {
+        var window = new MoveWindow();
+        for (int t = 0; t <= 1000; t += 100) {
+            window.Add(t, new Vector3(t * 0.35f, 0, 0), t);
+        }
+        var back = new Vector3(0, 0, 0);
+        Assert.That(window.Add(1100, new Vector3(20_000, 0, 0), 1100), Is.Not.Null);
+        // The pull-back packet starts a server move's grace (PortalPacket.MoveByPortal); PulledBack ends it.
+        window.ServerMoved(1100);
+        window.PulledBack(back, 1100);
+        Assert.That(window.Add(1200, new Vector3(20_100, 0, 0), 1200), Is.EqualTo(back), "the far place again");
+        window.PulledBack(back, 1200);
+        Assert.That(window.Add(1300, new Vector3(50, 0, 0), 1300), Is.Null, "a position near the place sent back");
+        Assert.That(window.Add(1400, new Vector3(85, 0, 0), 1400), Is.Null);
+        Assert.That(window.Fast, Is.EqualTo(2));
+    }
+
+    // The pull-back packet is sent at most once in MoveRules.PullBackEveryMs.
+    [Test]
+    public void PullBackIsSentAtMostOnceInItsTime() {
+        var window = new MoveWindow();
+        Assert.That(window.PullBackDue(10_000), Is.True);
+        Assert.That(window.PullBackDue(10_100), Is.False);
+        Assert.That(window.PullBackDue(10_000 + MoveRules.PullBackEveryMs - 1), Is.False);
+        Assert.That(window.PullBackDue(10_000 + MoveRules.PullBackEveryMs), Is.True);
+        Assert.That(new MoveWindow().PullBackDue(long.MinValue + 1), Is.True, "the first one is always sent");
+    }
+
+    // A refill time of 0, like a burst of 0, turns a limit off.
+    [Test]
+    public void ZeroRefillTurnsTheLimitOff() {
+        var bucket = new TokenBucket(3, 0);
+        Assert.That(bucket.Off, Is.True);
+        for (int i = 0; i < 100; i++) {
+            Assert.That(bucket.TryTake(0, out _), Is.True, $"use {i}");
+        }
+    }
+
+    // A use (a line, a whisper, a trade request) moves the time the entry is kept from, as a map entry does.
+    [Test]
+    public void UseMovesTheKeptTime() {
+        var limits = new CharacterLimits();
+        limits.Used(5_000);
+        Assert.That(limits.LastUsed, Is.EqualTo(5_000));
+        limits.Used(9_000);
+        Assert.That(limits.LastUsed, Is.EqualTo(9_000));
+    }
 }

@@ -111,10 +111,14 @@ public class TradeHandler : FieldPacketHandler {
     }
 
     // The rate limit on trade requests (CharacterLimits.TradeRequests): only a request that would reach its target
-    // takes from it. A refused one gets the client's own "could not be sent" answer (mode 14,
-    // s_trade_already_requested). A GM is not limited.
+    // takes from it, and a request declined or run out has used its take. A refused one gets the client's own
+    // "already requested" answer (mode 14, s_trade_already_requested). A GM is not limited.
     internal static bool RefuseFlood(GameSession session, long now) {
-        if (CharacterLimits.Exempt(session.Player.AdminPermissions) || session.Limits.TradeRequests.TryTake(now, out _)) {
+        if (CharacterLimits.Exempt(session.Player.AdminPermissions)) {
+            return false;
+        }
+        session.Limits.Used(now);
+        if (session.Limits.TradeRequests.TryTake(now, out _)) {
             return false;
         }
         if (session.Limits.TradeLog.Count(now) is > 0 and int count) {

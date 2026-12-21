@@ -19,6 +19,10 @@ public static class MoveRules {
     // A player's fast moves are logged once in this long, with their count.
     public const long LogEveryMs = 10000;
 
+    // With MS2_MOVE_CHECKS=enforce a player is sent back at most once in this long (MoveWindow.PullBackDue); the
+    // positions in between are measured from the place sent back to all the same (MoveWindow.PulledBack).
+    public const long PullBackEveryMs = 500;
+
     // The client moves a player at its speed times CalcMsiR of the move speed stat (the stat / 100 clipped to
     // 0.07 .. 1.7, RideSpeed.MaxMoveRate): the window's distance grows with the stat above 100, never below
     // MaxDistance.
@@ -89,12 +93,39 @@ public sealed class MoveWindow {
     // (MoveRules.QuietMaxDistance).
     private (int Tick, Vector3 Position, long Now)? quiet;
 
+    private long lastPullBack = long.MinValue;
+
     // The server moved the player: the positions kept are of the old place.
     public void ServerMoved(long now) {
         lock (mutex) {
             samples.Clear();
             quiet = null;
             graceUntil = now + MoveRules.ServerMoveGraceMs;
+        }
+    }
+
+    // MS2_MOVE_CHECKS=enforce refused a position and puts the player back at back: the next position is measured
+    // from back (as after a quiet time, from the last tick taken), with no grace time. A client that does not
+    // follow the pull-back has its positions found fast again and not passed on; the honest client's positions
+    // written before it got the move are dropped by their sync number (SyncNumberRules). Called after the
+    // pull-back packet is written (PortalPacket.MoveByPortal starts a grace time this ends).
+    public void PulledBack(Vector3 back, long now) {
+        lock (mutex) {
+            samples.Clear();
+            quiet = (lastTick, back, now);
+            graceUntil = long.MinValue;
+        }
+    }
+
+    // Whether the pull-back packet is sent now: at most once in MoveRules.PullBackEveryMs, so a client that keeps
+    // sending far positions is not answered with a move for each.
+    public bool PullBackDue(long now) {
+        lock (mutex) {
+            if (lastPullBack != long.MinValue && now - lastPullBack < MoveRules.PullBackEveryMs) {
+                return false;
+            }
+            lastPullBack = now;
+            return true;
         }
     }
 

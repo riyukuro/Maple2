@@ -82,6 +82,29 @@ public class TradeRequestFlowTests {
         });
     }
 
+    // The rate limit on requests (3 at once, then one each 10 s) as the clients send them: each request is declined
+    // by the one asked, so the next is a new one; a declined request still counts. The 4th reaches nobody and the
+    // requester gets the client's "already requested" answer (mode 14).
+    [Test]
+    public void RequestsPastTheBurst_GetTheAlreadyRequestedAnswer() {
+        Assert.That(Maple2.Server.Game.Util.AbuseLimitSetting.Trade.Burst, Is.EqualTo(3), "the default burst");
+        for (int i = 0; i < 3; i++) {
+            Send(giverTest, 0, takerTest.Session.CharacterId);
+            Assert.That(giverTest.Session.Trade, Is.Not.Null, $"request {i}");
+            Assert.That(Trade(takerTest), Is.Not.Empty, $"request {i} is shown");
+            Send(takerTest, 4, giverTest.Session.CharacterId);
+            Assert.That(giverTest.Session.Trade, Is.Null, $"request {i} declined");
+            giverTest.TakeSent();
+        }
+
+        Send(giverTest, 0, takerTest.Session.CharacterId);
+        Assert.Multiple(() => {
+            Assert.That(giverTest.Session.Trade, Is.Null);
+            Assert.That(Trade(takerTest), Is.Empty, "nothing reaches the one asked");
+            Assert.That(Trade(giverTest), Is.EqualTo(new[] { Hex(TradePacket.AlreadyRequest()) }));
+        });
+    }
+
     [Test]
     public void ARequestToAPlayerNotHere_IsDeclined() {
         Send(giverTest, 0, 987654);
