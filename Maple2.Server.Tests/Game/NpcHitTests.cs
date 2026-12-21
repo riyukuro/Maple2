@@ -117,7 +117,9 @@ public class NpcHitTests : NpcHitFixture {
         (_, long plain) = Hits(npc, knight, Attack(1));
         Set(npc.Stats.Values, BasicAttribute.Piercing, piercing);
         (_, long pierced) = Hits(npc, knight, Attack(1));
-        Assert.That(pierced, Is.EqualTo(plain * factor).Within(2));
+        // Each side is the highest of 400 rolls over a spread of about 57 values, and now and then one misses the top
+        // value by 1; that is a difference of up to the factor (1.43) plus the rounding, so 3 is the tolerance.
+        Assert.That(pierced, Is.EqualTo(plain * factor).Within(3));
     }
 
     [Test]
