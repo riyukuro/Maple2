@@ -452,58 +452,65 @@ public class HousingManager {
         Home.SetArea(template.IndoorSize[0]);
         Home.SetHeight(template.IndoorSize[2]);
 
-        List<PlotCube> plotCubes = [];
-        foreach (ExportedUgcMapMetadata.Cube cube in template.Cubes) {
-            if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
-                logger.Error("Failed to get item metadata for cube {cubeId}.", cube.ItemId);
-                continue;
+        // The cubes go into furnishing storage one by one, each with its storage update: the bulk build bracket keeps
+        // the client from printing a line per cube (see CubePacket.BulkBuild). The end goes out on every exit.
+        session.Send(CubePacket.BulkBuild(true));
+        try {
+            List<PlotCube> plotCubes = [];
+            foreach (ExportedUgcMapMetadata.Cube cube in template.Cubes) {
+                if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
+                    logger.Error("Failed to get item metadata for cube {cubeId}.", cube.ItemId);
+                    continue;
+                }
+
+                long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
+                if (itemUid == 0) {
+                    logger.Error("Failed to add cube {cubeId} to storage.", cube.ItemId);
+                    continue;
+                }
+
+                session.FunctionCubeMetadata.TryGet(itemMetadata.Install.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+                long expiryTime = session.Item.Furnishing.GetCube(itemUid)?.ExpiryTime ?? 0;
+                PlotCube? plotCube = CreateCube(Home.Indoor, itemMetadata, functionCubeMetadata, null, template.BaseCubePosition + cube.OffsetPosition, cube.Rotation, expiryTime);
+                if (plotCube is null) {
+                    logger.Error("Failed to create cube {cubeId} at position {position}.", cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
+                    continue;
+                }
+
+                session.Item.Furnishing.TryAddCube(itemUid, plotCube);
+
+                plotCubes.Add(plotCube);
             }
 
-            long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
-            if (itemUid == 0) {
-                logger.Error("Failed to add cube {cubeId} to storage.", cube.ItemId);
-                continue;
+            db.SaveHome(Home);
+            db.SavePlotInfo(Home.Indoor);
+            // The cubes already in the home (an unnamed home built through the plot's door) are deleted by the save and
+            // go back to furnishing storage in the same transaction, the ones storage does not take by mail
+            // (FurnishingManager.PlanReturn). The client's model house dialog does not say they are lost
+            // (UIUGCModelHouseDialog), and a home taken away returns its furnishings (system mail 50000001).
+            var mailed = new List<(long CharacterId, long MailId)>();
+            lock (session.Item) {
+                CubeReturn? plan = null;
+                List<long> deleted = [];
+                ICollection<PlotCube>? saved = db.SaveCubes(Home.Indoor, plotCubes, session.CharacterId, mailed, cubes => {
+                    deleted = cubes.Select(cube => cube.Id).ToList();
+                    return plan = session.Item.Furnishing.PlanReturn(cubes, session.CharacterId);
+                });
+                if (saved == null) {
+                    // Nothing was written: the cubes in the home stay there and storage is as it was. The model house's
+                    // cubes, placed in memory only, leave the furnishing inventory.
+                    logger.Error("Failed to save the model house cubes of home {PlotId}", Home.Indoor.Id);
+                    session.Item.Furnishing.ForgetCubes(plotCubes.Select(cube => cube.Id));
+                    return;
+                }
+                if (plan != null) {
+                    session.Item.Furnishing.ApplyReturn(plan, deleted);
+                }
             }
-
-            session.FunctionCubeMetadata.TryGet(itemMetadata.Install.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
-            long expiryTime = session.Item.Furnishing.GetCube(itemUid)?.ExpiryTime ?? 0;
-            PlotCube? plotCube = CreateCube(Home.Indoor, itemMetadata, functionCubeMetadata, null, template.BaseCubePosition + cube.OffsetPosition, cube.Rotation, expiryTime);
-            if (plotCube is null) {
-                logger.Error("Failed to create cube {cubeId} at position {position}.", cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
-                continue;
-            }
-
-            session.Item.Furnishing.TryAddCube(itemUid, plotCube);
-
-            plotCubes.Add(plotCube);
+            FieldManager.NotifyMailed(session, mailed);
+        } finally {
+            session.Send(CubePacket.BulkBuild(false));
         }
-
-        db.SaveHome(Home);
-        db.SavePlotInfo(Home.Indoor);
-        // The cubes already in the home (an unnamed home built through the plot's door) are deleted by the save and
-        // go back to furnishing storage in the same transaction, the ones storage does not take by mail
-        // (FurnishingManager.PlanReturn). The client's model house dialog does not say they are lost
-        // (UIUGCModelHouseDialog), and a home taken away returns its furnishings (system mail 50000001).
-        var mailed = new List<(long CharacterId, long MailId)>();
-        lock (session.Item) {
-            CubeReturn? plan = null;
-            List<long> deleted = [];
-            ICollection<PlotCube>? saved = db.SaveCubes(Home.Indoor, plotCubes, session.CharacterId, mailed, cubes => {
-                deleted = cubes.Select(cube => cube.Id).ToList();
-                return plan = session.Item.Furnishing.PlanReturn(cubes, session.CharacterId);
-            });
-            if (saved == null) {
-                // Nothing was written: the cubes in the home stay there and storage is as it was. The model house's
-                // cubes, placed in memory only, leave the furnishing inventory.
-                logger.Error("Failed to save the model house cubes of home {PlotId}", Home.Indoor.Id);
-                session.Item.Furnishing.ForgetCubes(plotCubes.Select(cube => cube.Id));
-                return;
-            }
-            if (plan != null) {
-                session.Item.Furnishing.ApplyReturn(plan, deleted);
-            }
-        }
-        FieldManager.NotifyMailed(session, mailed);
     }
 
     // An interior package (item function UGCMapPackage, UIInteriorBuildDialog::OnUseItem) builds its exported map in
@@ -541,39 +548,46 @@ public class HousingManager {
 
     private int BuildPackage(Plot plot, ExportedUgcMapMetadata package, List<PlotCube> old) {
         FieldManager field = session.Field!;
-        foreach (PlotCube cube in old) {
-            if (RemoveCube(plot, cube.Position, out _, null)) {
-                field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
-            }
-        }
-
-        if (UgcMapPackageRules.Size(package) is var (area, height) && (Home.Area < area || Home.Height < height)) {
-            Home.SetArea(Math.Max(Home.Area, area));
-            Home.SetHeight(Math.Max(Home.Height, height));
-            field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
-        }
-
-        Vector3B origin = UgcMapPackageRules.Origin(Home.Area);
+        // The old cubes go back to storage and the set's cubes come in one by one, each with its storage update: the
+        // bulk build bracket keeps the client from printing a line per cube (see CubePacket.BulkBuild).
+        session.Send(CubePacket.BulkBuild(true));
         int placed = 0;
-        foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
-            if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
-                logger.Error("Package {PackageId}: no install data for cube {CubeId}.", package.Id, cube.ItemId);
-                continue;
+        try {
+            foreach (PlotCube cube in old) {
+                if (RemoveCube(plot, cube.Position, out _, null)) {
+                    field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
+                }
             }
-            long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
-            if (itemUid == 0) {
-                logger.Error("Package {PackageId}: cube {CubeId} not added to storage.", package.Id, cube.ItemId);
-                continue;
+
+            if (UgcMapPackageRules.Size(package) is var (area, height) && (Home.Area < area || Home.Height < height)) {
+                Home.SetArea(Math.Max(Home.Area, area));
+                Home.SetHeight(Math.Max(Home.Height, height));
+                field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
             }
-            Vector3B position = origin + cube.OffsetPosition;
-            if (!PlaceCube(new PlotCube(itemMetadata, itemUid) { Type = PlotCube.CubeType.Default }, plot, itemMetadata, position, cube.Rotation, out PlotCube? plotCube, false, null)) {
-                continue;
+
+            Vector3B origin = UgcMapPackageRules.Origin(Home.Area);
+            foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
+                if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
+                    logger.Error("Package {PackageId}: no install data for cube {CubeId}.", package.Id, cube.ItemId);
+                    continue;
+                }
+                long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
+                if (itemUid == 0) {
+                    logger.Error("Package {PackageId}: cube {CubeId} not added to storage.", package.Id, cube.ItemId);
+                    continue;
+                }
+                Vector3B position = origin + cube.OffsetPosition;
+                if (!PlaceCube(new PlotCube(itemMetadata, itemUid) { Type = PlotCube.CubeType.Default }, plot, itemMetadata, position, cube.Rotation, out PlotCube? plotCube, false, null)) {
+                    continue;
+                }
+                field.Broadcast(plotCube.Position.Z == 0
+                    ? CubePacket.ReplaceCube(session.Player.ObjectId, plotCube)
+                    : CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
+                field.AnnounceFunctionCube(plotCube);
+                placed++;
             }
-            field.Broadcast(plotCube.Position.Z == 0
-                ? CubePacket.ReplaceCube(session.Player.ObjectId, plotCube)
-                : CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
-            field.AnnounceFunctionCube(plotCube);
-            placed++;
+        } finally {
+            session.Send(CubePacket.BulkBuild(false));
         }
 
         Vector3 safe = Home.CalculateSafePosition(plot.Cubes.Values.ToList());

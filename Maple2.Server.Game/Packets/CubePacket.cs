@@ -37,8 +37,8 @@ public static class CubePacket {
         LiftedCubes = 27,
         ArchitectScore = 28,
         SetHomeMessage = 29,
-        // 32
-        // 33
+        BulkBuildStart = 32,
+        BulkBuildEnd = 33,
         ReturnMap = 34,
         RequestLayout = 36,
         IncreaseArea = 37,
@@ -434,6 +434,17 @@ public static class CubePacket {
         pWriter.Write<Command>(Command.SetHomeMessage);
         pWriter.WriteBool(false);
         pWriter.WriteUnicodeString(message);
+
+        return pWriter;
+    }
+
+    // Mode 32 and 33 carry nothing but the mode. The client's ResponseCube handler (SceneStateGame, modes 0x20/0x21)
+    // closes the inventory dialog and sets a flag on the own character at 32, and clears it at 33; while it is set the
+    // item, pet item and furnishing storage updates change the lists without their notices ("take item" chat lines,
+    // new-item marks). The server brackets a bulk cube build with them so a build does not print one line per cube.
+    public static ByteWriter BulkBuild(bool start) {
+        var pWriter = Packet.Of(SendOp.ResponseCube);
+        pWriter.Write<Command>(start ? Command.BulkBuildStart : Command.BulkBuildEnd);
 
         return pWriter;
     }

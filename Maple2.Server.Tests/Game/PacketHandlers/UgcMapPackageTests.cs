@@ -89,6 +89,28 @@ public class UgcMapPackageTests {
         }
     }
 
+    // The cubes go into storage and out again one by one: ResponseCube 32 goes out before the first storage update and
+    // 33 after the last, so the client holds its "take item" notices for the build.
+    [Test]
+    public void Install_BracketsTheStorageUpdates() {
+        (GameSession session, _) = Start();
+
+        Use(session, "false");
+
+        List<string> sent = test.TakeSent()
+            .Where(packet => TestGameSession.Op(packet) is SendOp.ResponseCube or SendOp.FurnishingStorage)
+            .Select(packet => TestGameSession.Op(packet) == SendOp.ResponseCube ? $"cube {packet[2]}" : packet[2] is 3 or 5 ? "storage" : "count")
+            .ToList();
+        int start = sent.IndexOf("cube 32"), end = sent.IndexOf("cube 33");
+        Assert.Multiple(() => {
+            Assert.That(start, Is.Not.Negative);
+            Assert.That(end, Is.GreaterThan(start));
+            Assert.That(sent.Count(entry => entry == "storage"), Is.GreaterThan(0));
+            Assert.That(sent.Take(start).Concat(sent.Skip(end + 1)), Does.Not.Contain("storage"));
+            Assert.That(sent.Count(entry => entry is "cube 32" or "cube 33"), Is.EqualTo(2));
+        });
+    }
+
     // Cubes in the home: the plain use is refused (the client asks first); after a yes they go back to storage.
     [Test]
     public void Install_IntoAHomeWithCubes() {
