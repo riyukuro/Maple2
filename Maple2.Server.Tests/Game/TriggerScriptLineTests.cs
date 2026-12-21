@@ -295,6 +295,8 @@ public class TriggerScriptLineTests : TriggerTestBase {
         Start();
         var returnMaps = test.Session.Player.Value.Character.ReturnMaps;
         returnMaps.Push(Field.MapId);
+        // the field change refuses a map the session has no metadata of, so the return map is registered
+        test.AddEnterableMap(TestGameSession.Map(Constant.DefaultReturnMapId));
 
         // The field change itself needs the server's field factory (none in the test): only the return map is checked.
         Assert.Throws<NullReferenceException>(() => Action("""<action name="room_expire" />"""));

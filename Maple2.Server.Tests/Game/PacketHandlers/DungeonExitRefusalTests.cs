@@ -27,6 +27,7 @@ public class DungeonExitRefusalTests {
         var room = new DungeonRoomMetadata(23000001, 0, DungeonPlayType.none, DungeonGroupType.normal, DungeonCooldownType.none, 0, 0,
             LobbyFieldId: 2010001, FieldIds: [2010002], Reward: null!, Limit: null!, 0, 0, 3, false, 0, 0, false, [], [], false, default, false);
         test.EnterDungeon(room);
+        test.AddEnterableMap(TestGameSession.Map(Outside));
         test.AddRoomField(2010002);
         var lobby = (DungeonFieldManager) test.Session.Field!;
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;

@@ -364,6 +364,8 @@ public class QuestConditionWiringTests : TriggerTestBase {
     // field the channel's factory hands out (also used by ReturnSpotPortalTests).
     internal static void ReadyFieldChange(TestGameSession test, FieldManager target) {
         FieldManager current = test.Session.Field!;
+        // The change goes through PrepareFieldInternal, which refuses a map the session's metadata lacks.
+        test.AddEnterableMap(target.Metadata);
         typeof(Maple2.Server.Game.Session.GameSession).GetField("<FieldFactory>k__BackingField", Any)!
             .SetValue(test.Session, RunningFactory(test, target));
         // The two fields' entity tables and locks (the test fields leave them unset).

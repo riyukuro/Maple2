@@ -51,6 +51,8 @@ public class DeadMoveAndLeaveTests {
         test = new TestGameSession();
         test.Start();
         test.EnterMovingOut(TestGameSession.Map(2000001));
+        // The leave goes to the return map, which the move to another server needs metadata of.
+        test.AddEnterableMap(TestGameSession.Map(Constant.DefaultReturnMapId));
         Dead();
         Send(1);
         Assert.That(test.World.Moves, Has.Count.EqualTo(1));

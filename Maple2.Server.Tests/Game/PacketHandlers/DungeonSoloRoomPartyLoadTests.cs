@@ -29,6 +29,8 @@ public class DungeonSoloRoomPartyLoadTests {
         test.Start();
         test.EnterDungeon(room);
         test.AddRoomField(FirstField);
+        // The move to the first field needs its metadata (a field change to a map with none is refused).
+        test.AddEnterableMap(TestGameSession.Map(FirstField));
         test.World.AddPlayer(test.AccountId, test.CharacterId, "solo");
         // The party the login loads (World PartyInfo): this player alone, no room set.
         test.Session.Party = new PartyManager(test.World, test.Session);

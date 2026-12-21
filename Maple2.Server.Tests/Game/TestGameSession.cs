@@ -307,6 +307,12 @@ public sealed class TestGameSession {
         }
     }
 
+    // A map a field change may go to: the session's MapMetadata finds it, with a limit that lets everyone in. A field
+    // change to a map with no metadata is refused (GameSession.PrepareFieldInternal), and Map() has no limit row.
+    public void AddEnterableMap(MapMetadata map) {
+        AddMap(map.Limit == null ? map with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) } : map);
+    }
+
     // A ban word list holding the given words, as the metadata db would.
     public static BanWordStorage BanWords(params string[] banned) {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
