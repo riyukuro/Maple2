@@ -35,6 +35,12 @@ public class LifeSkillRefusalTests {
                 [1] = new(0, 0, 0, 0),
                 [2] = new(50, RewardItemId, 1, 3),
             },
+            // The leisure tab's only grades with a reward in the client's mastery table (Fishing and Music have none).
+            [MasteryType.PetTaming] = new Dictionary<int, MasteryRewardTable.Entry> {
+                [1] = new(0, 0, 0, 0),
+                [2] = new(20000, RewardItemId, 1, 1),
+                [3] = new(50000, RewardItemId, 1, 1),
+            },
         }));
         test.SetTable(new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry>()));
         GameSession session = test.Start();
@@ -117,6 +123,25 @@ public class LifeSkillRefusalTests {
         Assert.That(Count(session, RewardItemId), Is.EqualTo(0));
         Assert.That(session.Player.Value.Unlock.MasteryRewardsClaimed, Is.Empty);
         Assert.That(StoredClaim(MiningId(2)), Is.False);
+    }
+
+    // The leisure tab's rank 3 (pet taming grade 3, id 11003) is claimed as any grade, after rank 2 or without it.
+    [Test]
+    public void Reward_LeisureRankThree_IsGiven() {
+        GameSession session = StartMastery();
+        session.Player.Value.Character.Mastery.PetTaming = 50000;
+        int rankTwo = (int) MasteryType.PetTaming * 1000 + 2;
+        int rankThree = (int) MasteryType.PetTaming * 1000 + 3;
+
+        Send(session, 1, rankThree);
+        Send(session, 1, rankTwo);
+
+        Assert.Multiple(() => {
+            Assert.That(StoredClaim(rankThree), Is.True);
+            Assert.That(StoredClaim(rankTwo), Is.True);
+            Assert.That(Count(session, RewardItemId), Is.EqualTo(2));
+            Assert.That(test.Errors, Is.Empty);
+        });
     }
 
     [Test]
