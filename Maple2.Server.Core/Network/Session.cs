@@ -581,10 +581,16 @@ public abstract class Session : IDisposable {
             case RecvOp.Insignia:
                 break;
             default:
-                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "RECV".ColorGreen(), opcode, $"0x{op:X4}", packet.ToHexString(packet.Length, ' '));
+                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "RECV".ColorGreen(), opcode, $"0x{op:X4}", RecvText(packet));
                 TstCapture(op, packet);
                 break;
         }
+    }
+
+    // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password or the ticket).
+    public static string RecvText(byte[] packet) {
+        var opcode = (RecvOp) (short) (packet[1] << 8 | packet[0]);
+        return opcode == RecvOp.ResponseLogin ? $"{packet.Length} bytes (a login: not shown)" : packet.ToHexString(packet.Length, ' ');
     }
 
     // LOCAL TEST HOOK: TST_PKT_DIR set -> append each client-sent packet to <dir>/pkt.<CharacterId>.log as "op<TAB>len<TAB>hex"

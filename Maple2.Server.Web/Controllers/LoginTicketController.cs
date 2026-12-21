@@ -10,11 +10,14 @@ using GlobalClient = Maple2.Server.Global.Service.Global.GlobalClient;
 
 namespace Maple2.Server.Web.Controllers;
 
-// The web login: POST /login/ticket with {"id": ..., "password": ...} over HTTPS answers {"code": 0, "ticket": ...,
-// "account": ...} with a one-use ticket for the login server (World's GlobalService.IssueTicket), or the login
-// refusal's code ({"code": 3} for a wrong password or an unknown id). 429 when the id or the address has too many failed
-// tries or the address too many requests. The login server offers this address to clients (LOGIN_TICKET_URL);
-// plain HTTP gets 404, and neither the password nor the ticket is ever logged.
+// The web login: POST /login/ticket with {"version": n, "id": ..., "password": ...} over HTTPS answers a versioned object
+// (TicketAnswer): {"version": 1, "status": "ok", "ticket": ..., "account": ...} with a one-use ticket for the login server
+// (World's GlobalService.IssueTicket), or {"version": 1, "status": "refused", "code": n, "message": ...} with the login
+// refusal's code (3 for a wrong password or an unknown id). The request's version is the highest answer version the client
+// reads (none = 1); later versions add statuses (a two-factor code) and fields (game server TLS), and the answer never uses
+// one above the request's. 429 when the id or the address has too many failed tries or the address too many requests. The
+// login server offers this address to clients (LOGIN_TICKET_URL); plain HTTP gets 404, and neither the password nor the
+// ticket is ever logged.
 [Route("login")]
 public class LoginTicketController : ControllerBase {
     private const int BodyLimit = 4096;
@@ -32,6 +35,33 @@ public class LoginTicketController : ControllerBase {
         public string? Id { get; set; }
         [JsonPropertyName("password")]
         public string? Password { get; set; }
+        [JsonPropertyName("version")]
+        public int? Version { get; set; }
+    }
+
+    // The answer of a 200. Version 1 has the statuses "ok" (ticket, account) and "refused" (code, message).
+    public sealed class TicketAnswer {
+        public const int CurrentVersion = 1;
+
+        [JsonPropertyName("version")]
+        public int Version { get; init; } = CurrentVersion;
+        [JsonPropertyName("status")]
+        public string Status { get; init; } = "";
+        [JsonPropertyName("ticket")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Ticket { get; init; }
+        [JsonPropertyName("account")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? Account { get; init; }
+        [JsonPropertyName("code")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Code { get; init; }
+        [JsonPropertyName("message")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Message { get; init; }
+
+        public static TicketAnswer Ok(string ticket, long account) => new() { Status = "ok", Ticket = ticket, Account = account };
+        public static TicketAnswer Refused(int code, string message) => new() { Status = "refused", Code = code, Message = message };
     }
 
     [HttpPost("ticket")]
@@ -65,15 +95,8 @@ public class LoginTicketController : ControllerBase {
         }
         LoginResponse result = response.Result ?? new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassword };
         if (result.Code != LoginResponse.Types.Code.Ok || response.Ticket.Length == 0) {
-            return Results.Json(new {
-                code = (int) result.Code,
-                message = result.Message,
-            });
+            return Results.Json(TicketAnswer.Refused((int) result.Code, result.Message));
         }
-        return Results.Json(new {
-            code = 0,
-            ticket = response.Ticket,
-            account = result.AccountId,
-        });
+        return Results.Json(TicketAnswer.Ok(response.Ticket, result.AccountId));
     }
 }

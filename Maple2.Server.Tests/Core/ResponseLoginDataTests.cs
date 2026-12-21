@@ -1,5 +1,7 @@
 using System;
+using System.Text;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 
 namespace Maple2.Server.Tests.Core;
@@ -106,5 +108,23 @@ public class ResponseLoginDataTests {
             Assert.That(data.Ticket, Is.Null);
             Assert.That((data.User, data.Password, data.Language), Is.EqualTo(("m2tx", "pw", "KR")));
         });
+    }
+
+    // The login server's packet log (Session.LogRecv) shows a login's length only: its bytes hold the password or the ticket.
+    [Test]
+    public void ThePacketLogShowsNeitherThePasswordNorTheTicket() {
+        const string ticket = ResponseLoginData.TicketPrefix + "logtest";
+        foreach ((string user, string secret) in new[] { ("someone", "pw-in-log"), (ticket, ticket) }) {
+            byte[] body = ClientBytes(1, user, user == ticket ? "" : secret, 0, 0, 0, "KR");
+            byte[] packet = [0x03, 0x00, .. body];
+            string text = Session.RecvText(packet);
+            string hex = Encoding.Unicode.GetBytes(secret).ToHexString(secret.Length * 2, ' ');
+            Assert.Multiple(() => {
+                Assert.That(text, Is.EqualTo($"{packet.Length} bytes (a login: not shown)"));
+                Assert.That(text, Does.Not.Contain(hex));
+            });
+        }
+        byte[] other = [0x01, 0x00, 0xAB];
+        Assert.That(Session.RecvText(other), Is.EqualTo("01 00 AB"));
     }
 }
