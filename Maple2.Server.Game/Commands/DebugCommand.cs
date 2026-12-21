@@ -10,6 +10,9 @@ using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Model;
 
 namespace Maple2.Server.Game.Commands;
 
@@ -20,6 +23,7 @@ public class DebugCommand : GameCommand {
         AddCommand(new DebugAnimationCommand(session));
         AddCommand(new DebugSkillsCommand(session));
         AddCommand(new SendRawPacketCommand(session));
+        AddCommand(new FloodCommand(session));
         AddCommand(new ResolvePacketCommand(session));
         AddCommand(new DebugQueryCommand(session, mapDataStorage));
         AddCommand(new LogoutCommand(session));
@@ -149,6 +153,100 @@ public class DebugCommand : GameCommand {
 
             session.Send(bytes);
         }
+    }
+
+    // The test hook of the abuse checks: a burst of packets handed to this session's packet
+    // router as if the client had sent them, so each limit is seen to trigger on its own path (PacketTape).
+    //   flood tape on|hold|off               keep the last packet of each op code the client sends (hold: keep
+    //                                        those, record no more; off: keep none)
+    //   flood chat <type> <count> <text>     chat lines of a type (Normal, Party, Guild, World, ...)
+    //   flood whisper <count> <name> <text>  whispers to a character
+    //   flood trade <count> [name]           trade requests, each cancelled again, to a player in the field (the first other one)
+    //   flood replay <op> <count>            the tape's last packet of an op code (Skill: a new cast each, UserSync: as sent)
+    private class FloodCommand : Command {
+        public const int MaxCount = 200;
+        private readonly GameSession session;
+
+        public FloodCommand(GameSession session) : base("flood", "Hands a burst of client packets to the server (abuse check test).") {
+            this.session = session;
+            var args = new Argument<string[]>("args", "tape on|hold|off; chat <type> <count> <text>; whisper <count> <name> <text>; trade <count> [name]; replay <op> <count>");
+            AddArgument(args);
+            this.SetHandler<InvocationContext, string[]>(Handle, args);
+        }
+
+        private void Handle(InvocationContext ctx, string[] args) {
+            if (args.Length < 2 || session.Field == null) {
+                ctx.Console.Error.WriteLine("Usage: flood tape on|hold|off | chat <type> <count> <text> | whisper <count> <name> <text> | trade <count> [name] | replay <op> <count>");
+                return;
+            }
+            long now = Environment.TickCount64;
+            var packets = new List<(GameSession From, byte[] Packet)>();
+            switch (args[0].ToLowerInvariant()) {
+                case "tape":
+                    switch (args[1].ToLowerInvariant()) {
+                        case "on":
+                            session.Tape ??= new PacketTape();
+                            session.Tape.Held = false;
+                            break;
+                        case "hold" when session.Tape != null:
+                            session.Tape.Held = true;
+                            break;
+                        default:
+                            session.Tape = null;
+                            break;
+                    }
+                    ctx.Console.Out.WriteLine($"Packet tape {(session.Tape == null ? "off" : session.Tape.Held ? "held" : "on")}");
+                    return;
+                case "chat" when args.Length >= 4 && Enum.TryParse(args[1], true, out ChatType type) && Count(args[2]) is { } count:
+                    packets.AddRange(Enumerable.Range(0, count).Select(i => (session, PacketTape.ChatLine(type, $"{string.Join(' ', args[3..])} {i + 1}"))));
+                    break;
+                case "whisper" when args.Length >= 4 && Count(args[1]) is { } count:
+                    packets.AddRange(Enumerable.Range(0, count).Select(i => (session, PacketTape.ChatLine(ChatType.WhisperTo, $"{string.Join(' ', args[3..])} {i + 1}", args[2]))));
+                    break;
+                case "trade" when Count(args[1]) is { } count:
+                    FieldPlayer? target = args.Length > 2
+                        ? session.Field.TryGetPlayer(args[2], out FieldPlayer? named) ? named : null
+                        : session.Field.Players.Values.FirstOrDefault(player => player.Session.CharacterId != session.CharacterId);
+                    if (target == null) {
+                        ctx.Console.Error.WriteLine("No other player in the field.");
+                        return;
+                    }
+                    // A request waits until it is answered or runs out (the sender cannot take it back): the
+                    // asked player declines each one, as its client does, so the next request is a new one.
+                    for (int i = 0; i < count; i++) {
+                        packets.Add((session, PacketTape.TradeRequest(target.Value.Character.Id)));
+                        packets.Add((target.Session, PacketTape.TradeDecline(session.CharacterId)));
+                    }
+                    break;
+                case "replay" when args.Length >= 3 && Enum.TryParse(args[1], true, out RecvOp op) && Count(args[2]) is { } count:
+                    if (session.Tape?.Last(op) is not { } recorded) {
+                        ctx.Console.Error.WriteLine($"No {op} packet on the tape (flood tape on first).");
+                        return;
+                    }
+                    packets.AddRange(Enumerable.Range(0, count).Select(i => (session, PacketTape.ForReplay(recorded.Packet, recorded.At, now, i))));
+                    break;
+                default:
+                    ctx.Console.Error.WriteLine("Bad flood arguments.");
+                    return;
+            }
+            Serilog.Log.Logger.ForContext<FloodCommand>().Information("Flood test: {Player} ({CharacterId}) hands {Count} packets to the server: {Args}",
+                session.PlayerName, session.CharacterId, packets.Count, string.Join(' ', args));
+            // Handed over from a pool thread, as the receive thread hands them: this command runs inside the field's
+            // packet batch (UserChat is a field packet), so a field packet handed over here would join the batch
+            // being run. From the pool thread it waits for the batch to end and runs in the next one, in order.
+            Task.Run(() => {
+                try {
+                    foreach ((GameSession from, byte[] packet) in packets) {
+                        from.OnPacket?.Invoke(from, new ByteReader(packet, 0));
+                    }
+                } catch (Exception ex) {
+                    Serilog.Log.Logger.ForContext<FloodCommand>().Error(ex, "Flood test of {Player}: a handler failed", session.PlayerName);
+                }
+            });
+            ctx.Console.Out.WriteLine($"Handed {packets.Count} packets to the server");
+        }
+
+        private static int? Count(string value) => int.TryParse(value, out int count) && count is > 0 and <= MaxCount ? count : null;
     }
 
     private class ResolvePacketCommand : Command {

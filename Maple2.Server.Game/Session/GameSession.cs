@@ -339,6 +339,7 @@ public sealed partial class GameSession : Core.Network.Session {
         AccountId = accountId;
         CharacterId = characterId;
         MachineId = machineId;
+        Limits = CharacterLimits.Of(characterId, Environment.TickCount64);
 
         State = SessionState.ChangeMap;
         server.OnConnected(this);

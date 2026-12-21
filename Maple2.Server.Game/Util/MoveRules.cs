@@ -19,9 +19,46 @@ public static class MoveRules {
     // A player's fast moves are logged once in this long, with their count.
     public const long LogEveryMs = 10000;
 
+    // The client moves a player at its speed times CalcMsiR of the move speed stat (the stat / 100 clipped to
+    // 0.07 .. 1.7, RideSpeed.MaxMoveRate): the window's distance grows with the stat above 100, never below
+    // MaxDistance.
+    public static float FootMaxDistance(double moveSpeedStat) {
+        double rate = double.IsFinite(moveSpeedStat) ? Math.Clamp(moveSpeedStat / 100d, 1d, RideSpeed.MaxMoveRate) : 1d;
+        return (float) (MaxDistance * rate);
+    }
+
     // The height is not counted: a fall is faster than any move on the ground.
     public static bool TooFar(Vector3 from, Vector3 to, float maxDistance = MaxDistance) {
         return Vector2.Distance(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y)) > maxDistance;
+    }
+
+    // After a quiet time (no position for longer than the window) the next position is measured from the last
+    // one, with the bound of the time between them: maxDistance for each WindowMs. The time is the larger of
+    // the arrivals' and the ticks' (the ticks' only while the client's clock does not run fast), so a position
+    // held up on the link does not shorten it.
+    public static float QuietMaxDistance(float maxDistance, long arrivalMs, long tickMs, bool clockFast) {
+        long elapsed = Math.Max(arrivalMs, clockFast ? 0 : tickMs);
+        return maxDistance * Math.Max(1f, elapsed / (float) WindowMs);
+    }
+}
+
+// Whether a fast move is only logged or also refused: the position is not passed on to the other players and the
+// player is put back where the window started (PortalPacket.MoveByPortal). Rides only log either way.
+public enum MoveCheckMode {
+    LogOnly,
+    Enforce,
+}
+
+public static class MoveCheckSetting {
+    // Environment variable: "enforce" refuses; anything else, or unset, only logs.
+    public const string Option = "MS2_MOVE_CHECKS";
+
+    public static readonly MoveCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
+
+    public static bool Enforce => Mode == MoveCheckMode.Enforce;
+
+    public static MoveCheckMode Parse(string? value) {
+        return string.Equals(value?.Trim(), "enforce", StringComparison.OrdinalIgnoreCase) ? MoveCheckMode.Enforce : MoveCheckMode.LogOnly;
     }
 }
 
@@ -48,11 +85,15 @@ public sealed class MoveWindow {
     private int lastTick;
     private long lastNow;
     private long graceUntil = long.MinValue;
+    // The last position to leave the window, while none is left in it: the next one is measured from it
+    // (MoveRules.QuietMaxDistance).
+    private (int Tick, Vector3 Position, long Now)? quiet;
 
     // The server moved the player: the positions kept are of the old place.
     public void ServerMoved(long now) {
         lock (mutex) {
             samples.Clear();
+            quiet = null;
             graceUntil = now + MoveRules.ServerMoveGraceMs;
         }
     }
@@ -106,6 +147,7 @@ public sealed class MoveWindow {
     private Vector3? AddLocked(int tick, Vector3 position, long now, LagBudget? lag, bool clockFast, float maxDistance) {
         if (now < graceUntil) {
             samples.Clear();
+            quiet = null;
             return null;
         }
         // A tick that runs backwards (a time sync answer that was held up sets the client's ticks back) keeps the
@@ -122,12 +164,23 @@ public sealed class MoveWindow {
         lastTick = tick;
         lastNow = now;
         while (samples.Count > 0 && unchecked(tick - samples.Peek().Tick) > MoveRules.WindowMs && Leaves(samples.Peek().Now, now, lag, clockFast)) {
-            samples.Dequeue();
+            (int Tick, Vector3 Position, long Now) left = samples.Dequeue();
+            if (samples.Count == 0) {
+                quiet = left;
+            }
         }
 
         Vector3? from = null;
-        if (samples.Count > 0 && MoveRules.TooFar(samples.Peek().Position, position, maxDistance)) {
-            from = samples.Peek().Position;
+        if (samples.Count > 0) {
+            if (MoveRules.TooFar(samples.Peek().Position, position, maxDistance)) {
+                from = samples.Peek().Position;
+            }
+        } else if (quiet is { } last
+                   && MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(maxDistance, now - last.Now, unchecked(tick - last.Tick), clockFast))) {
+            from = last.Position;
+        }
+        quiet = null;
+        if (from != null) {
             samples.Clear();
             fast++;
         }

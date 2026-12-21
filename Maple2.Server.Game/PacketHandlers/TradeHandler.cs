@@ -6,6 +6,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using static Maple2.Model.Error.TradeError;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -102,7 +103,26 @@ public class TradeHandler : FieldPacketHandler {
             return;
         }
 
+        if (RefuseFlood(session, Environment.TickCount64)) {
+            return;
+        }
+
         session.Trade = new TradeManager(session, target.Session);
+    }
+
+    // The rate limit on trade requests (CharacterLimits.TradeRequests): only a request that would reach its target
+    // takes from it. A refused one gets the client's own "could not be sent" answer (mode 14,
+    // s_trade_already_requested). A GM is not limited.
+    internal static bool RefuseFlood(GameSession session, long now) {
+        if (CharacterLimits.Exempt(session.Player.AdminPermissions) || session.Limits.TradeRequests.TryTake(now, out _)) {
+            return false;
+        }
+        if (session.Limits.TradeLog.Count(now) is > 0 and int count) {
+            Serilog.Log.Logger.ForContext<TradeHandler>().Information("Trade request dropped by the rate limit: {Player} ({CharacterId}) ({Count} since the last line)",
+                session.PlayerName, session.CharacterId, count);
+        }
+        session.Send(TradePacket.AlreadyRequest());
+        return true;
     }
 
     private static void HandleAcknowledge(GameSession session, IByteReader packet) {

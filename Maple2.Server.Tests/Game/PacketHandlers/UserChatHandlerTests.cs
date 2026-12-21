@@ -492,6 +492,92 @@ public class UserChatHandlerTests {
             Is.EqualTo(new[] { Hex(Maple2.Server.Core.Packets.NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_samechat, "10"))) }));
     }
 
+    // Party lines are not under the client's spam restriction: past the chat bucket's burst (10, then one a
+    // second) a line goes nowhere and the sender gets s_chat_restrict_addtime with the seconds to wait.
+    [Test]
+    public void PartyLinesPastTheBurst_SendTheSpamNotice() {
+        GameSession session = Login(meret: 0);
+        for (int i = 0; i < AbuseLimitSetting.DefaultChatBurst; i++) {
+            Assert.That(handler.RefuseFlood(session, ChatType.Party, $"line {i}", 5000), Is.False, $"line {i}");
+        }
+        Assert.That(handler.RefuseFlood(session, ChatType.Party, "one more", 5000), Is.True);
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == Maple2.Server.Core.Constants.SendOp.Notice).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Hex(Maple2.Server.Core.Packets.NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_addtime, "1"))) }));
+        Assert.That(handler.RefuseFlood(session, ChatType.Guild, "same bucket", 5500), Is.True);
+        Assert.That(handler.RefuseFlood(session, ChatType.Party, "a second on", 6000), Is.False);
+        // Whispers keep their own bucket.
+        Assert.That(handler.RefuseFlood(session, ChatType.WhisperTo, "psst", 6000), Is.False);
+        // A line the client builds itself is not counted.
+        Assert.That(handler.RefuseFlood(session, ChatType.WhisperReject, "", 6000), Is.False);
+    }
+
+    // The test hook's chat lines (PacketTape.ChatLine, the GM "flood" command) read as the client's own: a burst of
+    // world lines passes the burst and the rest get the rate limit's notice.
+    [Test]
+    public void FloodHookLines_ReadAsTheClientsLines() {
+        GameSession session = Login(meret: 100000);
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { FastChat_CheckCount = 1000, SameChat_CheckCount = 1000 });
+        for (int i = 0; i <= AbuseLimitSetting.DefaultChatBurst; i++) {
+            var reader = new Maple2.PacketLib.Tools.ByteReader(PacketTape.ChatLine(ChatType.World, $"hello {i}"), 0);
+            Assert.That(reader.Read<Maple2.Server.Core.Constants.RecvOp>(), Is.EqualTo(Maple2.Server.Core.Constants.RecvOp.UserChat));
+            handler.Handle(session, reader);
+        }
+        Assert.That(test.World.Chats, Has.Count.EqualTo(AbuseLimitSetting.DefaultChatBurst));
+        Assert.That(test.World.Chats.Select(chat => chat.Message), Is.EqualTo(Enumerable.Range(0, AbuseLimitSetting.DefaultChatBurst).Select(i => $"hello {i}")));
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == Maple2.Server.Core.Constants.SendOp.Notice), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void WhispersPastTheBurst_AreDropped() {
+        GameSession session = Login(meret: 0);
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { FastChat_CheckCount = 1000, SameChat_CheckCount = 1000 });
+        for (int i = 0; i < AbuseLimitSetting.DefaultWhisperBurst; i++) {
+            Assert.That(handler.RefuseFlood(session, ChatType.WhisperTo, $"psst {i}", 0), Is.False, $"whisper {i}");
+        }
+        Assert.That(handler.RefuseFlood(session, ChatType.WhisperTo, "psst", 0), Is.True);
+        Assert.That(handler.RefuseFlood(session, ChatType.WhisperTo, "psst", AbuseLimitSetting.DefaultWhisperRefillMs), Is.False);
+        Assert.That(handler.RefuseFlood(session, ChatType.Normal, "hello", AbuseLimitSetting.DefaultWhisperRefillMs), Is.False);
+    }
+
+    // A GM is not held by the buckets.
+    [Test]
+    public void GmLines_PassTheBuckets() {
+        GameSession session = Login(meret: 0);
+        session.Player.Value.Account.AdminPermissions = AdminPermissions.GameMaster;
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { FastChat_CheckCount = 1000, SameChat_CheckCount = 1000 });
+        for (int i = 0; i < 200; i++) {
+            Assert.That(handler.RefuseFlood(session, i % 2 == 0 ? ChatType.Normal : ChatType.Party, $"line {i}", 0), Is.False, $"line {i}");
+            Assert.That(handler.RefuseFlood(session, ChatType.WhisperTo, $"line {i}", 0), Is.False, $"whisper {i}");
+        }
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == Maple2.Server.Core.Constants.SendOp.Notice), Is.Zero);
+    }
+
+    // The client's spam restriction holds for a GM too, as it did before the buckets.
+    [Test]
+    public void GmLines_KeepTheSpamRestriction() {
+        GameSession session = Login(meret: 0);
+        session.Player.Value.Account.AdminPermissions = AdminPermissions.GameMaster;
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with {
+            SameChat_CheckTime = 60000,
+            SameChat_CheckCount = 5,
+            SameChat_RestrictTime = 10000,
+        });
+        for (int i = 0; i < 4; i++) {
+            Assert.That(handler.RefuseFlood(session, ChatType.Normal, "same line", i * 3000L), Is.False, $"line {i}");
+        }
+        Assert.That(handler.RefuseFlood(session, ChatType.Normal, "same line", 12000), Is.True);
+    }
+
+    // Lines typed at a steady hand-typing pace (one each 1.5 s, all different) are never dropped.
+    [Test]
+    public void SteadyTyping_IsNeverDropped() {
+        GameSession session = Login(meret: 0);
+        for (int i = 0; i < 200; i++) {
+            ChatType type = (i % 3) switch { 0 => ChatType.Normal, 1 => ChatType.Party, _ => ChatType.WhisperTo };
+            Assert.That(handler.RefuseFlood(session, type, $"line {i}", i * 1500L), Is.False, $"line {i}");
+        }
+    }
+
     private const int MegaphoneId = 20800100;
 
     // A session with one megaphone item of the function, selected as SuperChat Select keeps it.

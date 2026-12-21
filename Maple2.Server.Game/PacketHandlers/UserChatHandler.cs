@@ -58,12 +58,8 @@ public class UserChatHandler : FieldPacketHandler {
         if (RefuseUnusableSticker(session, message)) {
             return;
         }
-        if (ChatRestriction.Covers(type)) {
-            ChatRestriction.Result result = session.ChatRestriction.Check(Constants, message, Environment.TickCount64);
-            if (!result.Allowed) {
-                session.Send(NoticePacket.Message(new InterfaceText(result.Notice, result.Seconds.ToString())));
-                return;
-            }
+        if (RefuseFlood(session, type, message, Environment.TickCount64)) {
+            return;
         }
 
         switch (type) {
@@ -128,6 +124,36 @@ public class UserChatHandler : FieldPacketHandler {
         }
         session.Send(ChatPacket.Alert(refusal.Value));
         return true;
+    }
+
+    // The client's spam restriction (ChatRestriction, for the types it covers), then the rate limit of the line's
+    // type (CharacterLimits: whispers, and every other typed line). A refused line goes nowhere; the player gets the
+    // client's own spam notice with the seconds to wait (s_chat_restrict_*, the rate limit's with
+    // s_chat_restrict_addtime). A GM is not rate limited; the spam restriction holds for everyone, as before.
+    internal bool RefuseFlood(GameSession session, ChatType type, string message, long now) {
+        if (ChatRestriction.Covers(type)) {
+            ChatRestriction.Result result = session.ChatRestriction.Check(Constants, message, now);
+            if (!result.Allowed) {
+                if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
+                    Logger.Information("Chat line dropped by the spam restriction: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
+                        session.PlayerName, session.CharacterId, type, count);
+                }
+                session.Send(NoticePacket.Message(new InterfaceText(result.Notice, result.Seconds.ToString())));
+                return true;
+            }
+        }
+        if (CharacterLimits.Exempt(session.Player.AdminPermissions)) {
+            return false;
+        }
+        if (session.Limits.For(type) is { } bucket && !bucket.TryTake(now, out long waitMs)) {
+            if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
+                Logger.Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
+                    session.PlayerName, session.CharacterId, type, count);
+            }
+            session.Send(NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_addtime, ((waitMs + 999) / 1000).ToString())));
+            return true;
+        }
+        return false;
     }
 
     // The client posts only a sticker it may use (IsEmoticonUsable, ChatSticker 3 answered first): a line with another

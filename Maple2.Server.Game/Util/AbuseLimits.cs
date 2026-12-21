@@ -1,0 +1,109 @@
+using System.Collections.Concurrent;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+
+namespace Maple2.Server.Game.Util;
+
+// Rate limits on a character's chat lines, whispers and trade requests, on top of the client's own spam
+// restriction (ChatRestriction, the constants table's FastChat and SameChat values). Each limit is a burst and the
+// time one more use comes back in; a burst of 0 turns the limit off. The values come from the environment at
+// start (AbuseLimitSetting); every default is chosen here, far above what a player types by hand:
+// - chat lines of any type the player types (not whispers): 10 at once, then one a second;
+// - whispers: 6 at once, then one each 2 s;
+// - trade requests: 3 at once, then one each 10 s.
+// A GM (AdminLevel 50 and up) is not limited by these (MS2_ABUSE_GM_EXEMPT=off limits one); the spam restriction holds for everyone.
+public static class AbuseLimitSetting {
+    public const string ChatBurst = "MS2_CHAT_BURST";
+    public const string ChatRefillMs = "MS2_CHAT_REFILL_MS";
+    public const string WhisperBurst = "MS2_WHISPER_BURST";
+    public const string WhisperRefillMs = "MS2_WHISPER_REFILL_MS";
+    public const string TradeBurst = "MS2_TRADE_BURST";
+    public const string TradeRefillMs = "MS2_TRADE_REFILL_MS";
+
+    public const int DefaultChatBurst = 10;
+    public const long DefaultChatRefillMs = 1000;
+    public const int DefaultWhisperBurst = 6;
+    public const long DefaultWhisperRefillMs = 2000;
+    public const int DefaultTradeBurst = 3;
+    public const long DefaultTradeRefillMs = 10000;
+
+    // "off" checks a GM as a player is checked, by these limits and the move check (a test with GM accounts);
+    // anything else, or nothing, keeps a GM exempt.
+    public const string GmExempt = "MS2_ABUSE_GM_EXEMPT";
+    public static readonly bool GmExemptOn = ParseGmExempt(Environment.GetEnvironmentVariable(GmExempt));
+
+    public static bool ParseGmExempt(string? value) => !string.Equals(value?.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+
+    public static readonly (int Burst, long RefillMs) Chat = Read(ChatBurst, ChatRefillMs, DefaultChatBurst, DefaultChatRefillMs);
+    public static readonly (int Burst, long RefillMs) Whisper = Read(WhisperBurst, WhisperRefillMs, DefaultWhisperBurst, DefaultWhisperRefillMs);
+    public static readonly (int Burst, long RefillMs) Trade = Read(TradeBurst, TradeRefillMs, DefaultTradeBurst, DefaultTradeRefillMs);
+
+    private static (int, long) Read(string burstName, string refillName, int burst, long refillMs) =>
+        (Parse(Environment.GetEnvironmentVariable(burstName), burst), Parse(Environment.GetEnvironmentVariable(refillName), refillMs));
+
+    // A whole number of 0 or more; anything else keeps the default.
+    public static int Parse(string? value, int fallback) =>
+        int.TryParse(value?.Trim(), out int parsed) && parsed >= 0 ? parsed : fallback;
+
+    public static long Parse(string? value, long fallback) =>
+        long.TryParse(value?.Trim(), out long parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+// One character's limits. Kept by character id on this Game server, so a new session of the character (a
+// relog, a return from another channel) finds the restriction and the buckets it left; another channel's server
+// keeps its own.
+public sealed class CharacterLimits {
+    public readonly ChatRestriction Chat = new();
+    public readonly TokenBucket ChatLines;
+    public readonly TokenBucket Whispers;
+    public readonly TokenBucket TradeRequests;
+    // The lines on what the limits dropped, at most one in LogGate.EveryMs with the count since the last one.
+    public readonly LogGate FloodLog = new();
+    public readonly LogGate TradeLog = new();
+    internal long LastUsed;
+
+    public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade) { }
+
+    public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade) {
+        ChatLines = new TokenBucket(chat.Burst, chat.RefillMs);
+        Whispers = new TokenBucket(whisper.Burst, whisper.RefillMs);
+        TradeRequests = new TokenBucket(trade.Burst, trade.RefillMs);
+    }
+
+    // The bucket a chat line of this type takes from: whispers their own, every other line the player types the
+    // chat one. null for a line the client builds itself (the whisper reject, a mini game's line) and for a type
+    // the server does not pass on.
+    public TokenBucket? For(ChatType type) {
+        return type switch {
+            ChatType.WhisperTo => Whispers,
+            ChatType.Normal or ChatType.Party or ChatType.Guild or ChatType.GuildNotice or ChatType.World or ChatType.Channel
+                or ChatType.Super or ChatType.Club or ChatType.Wedding or ChatType.UgcEvent => ChatLines,
+            _ => null,
+        };
+    }
+
+    // A GM is not limited, unless MS2_ABUSE_GM_EXEMPT is off.
+    public static bool Exempt(AdminPermissions permissions) => Exempt(permissions, AbuseLimitSetting.GmExemptOn);
+
+    public static bool Exempt(AdminPermissions permissions, bool gmExempt) => gmExempt && AdminLevel.IsGm(permissions);
+
+    private static readonly ConcurrentDictionary<long, CharacterLimits> ByCharacter = new();
+    // Entries not asked for in this long are dropped when the table is pruned (every restriction and bucket has
+    // run out by then).
+    public const long ForgetAfterMs = 30 * 60 * 1000;
+    private static long nextPrune;
+
+    public static CharacterLimits Of(long characterId, long now) {
+        if (now >= Interlocked.Read(ref nextPrune)) {
+            Interlocked.Exchange(ref nextPrune, now + ForgetAfterMs);
+            foreach ((long id, CharacterLimits limits) in ByCharacter) {
+                if (now - Interlocked.Read(ref limits.LastUsed) > ForgetAfterMs) {
+                    ByCharacter.TryRemove(id, out _);
+                }
+            }
+        }
+        CharacterLimits entry = ByCharacter.GetOrAdd(characterId, _ => new CharacterLimits());
+        Interlocked.Exchange(ref entry.LastUsed, now);
+        return entry;
+    }
+}

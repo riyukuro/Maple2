@@ -93,8 +93,17 @@ public partial class GameSession {
     // The club invites this player's client lists (Club 7 sent, no Club 8 yet).
     public readonly ClubInviteList ClubInvites = new();
 
-    // The chat spam restriction (FastChat and SameChat constants) of this player's lines.
-    public readonly ChatRestriction ChatRestriction = new();
+    // The chat spam restriction (FastChat and SameChat constants) of this player's lines and the rate limits on its
+    // chat lines, whispers and trade requests: the character's own, kept on this server across its sessions
+    // (CharacterLimits.Of, at EnterServer).
+    public CharacterLimits Limits = new();
+    public ChatRestriction ChatRestriction => Limits.Chat;
+
+    // The GM test hook's copy of this session's last packets (PacketTape, DebugCommand "flood"); null, keeping nothing,
+    // until a GM turns it on.
+    public volatile PacketTape? Tape;
+
+    protected override void OnReceived(byte[] packet, int length) => Tape?.Record(packet, length, Environment.TickCount64);
 
     // The account's live restrictions (AdminBlock 0x62), loaded at server entry and replaced whole when a GM changes
     // one.

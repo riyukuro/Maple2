@@ -226,7 +226,7 @@ public static class SkillCastCheck {
         if (early == null) {
             return true;
         }
-        if (CastCheckSetting.Enforce) {
+        if (CastCheckSetting.RefusesCast(CastCheckSetting.Mode, early)) {
             Logger.Debug("Cast refused, skill {SkillId}, {Reason}", record.SkillId, early);
             return false;
         }

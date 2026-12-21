@@ -5,19 +5,34 @@
 // (SkillHitBudget). The other cast checks (tree, positions, packet order) always refuse.
 public enum CastCheckMode {
     LogOnly,
+    // Only a cast on cooldown, or a recharge skill's with no use ready or within its gap, is refused; the motion
+    // timing and the attack point checks only log.
+    Cooldown,
     Enforce,
 }
 
 public static class CastCheckSetting {
-    // Environment variable: "enforce" refuses; anything else, or unset, only logs what would be refused.
+    // Environment variable: "enforce" refuses; "cooldown" refuses the cooldown and recharge checks of a cast only;
+    // anything else, or unset, only logs what would be refused.
     public const string Option = "MS2_CAST_CHECKS";
 
     public static readonly CastCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
 
     public static bool Enforce => Mode == CastCheckMode.Enforce;
 
+    // Whether a cast timing refusal (ConfigManager.CastTimingRefusal: its reason starts with "motion",
+    // "cooldown" or "recharge") refuses the cast in this mode.
+    public static bool RefusesCast(CastCheckMode mode, string reason) {
+        return mode == CastCheckMode.Enforce
+               || mode == CastCheckMode.Cooldown && (reason.StartsWith("cooldown", StringComparison.Ordinal) || reason.StartsWith("recharge", StringComparison.Ordinal));
+    }
+
     public static CastCheckMode Parse(string? value) {
-        return string.Equals(value?.Trim(), "enforce", StringComparison.OrdinalIgnoreCase) ? CastCheckMode.Enforce : CastCheckMode.LogOnly;
+        string? mode = value?.Trim();
+        if (string.Equals(mode, "enforce", StringComparison.OrdinalIgnoreCase)) {
+            return CastCheckMode.Enforce;
+        }
+        return string.Equals(mode, "cooldown", StringComparison.OrdinalIgnoreCase) ? CastCheckMode.Cooldown : CastCheckMode.LogOnly;
     }
 }
 

@@ -367,6 +367,7 @@ public abstract class Session : IDisposable {
 #if DEBUG
                         LogRecv(packet.Buffer);
 #endif
+                        OnReceived(packet.Buffer, packet.Available);
                         OnPacket?.Invoke(this, packet); // handle packet
                     } finally {
                         packet.Dispose();
@@ -404,6 +405,9 @@ public abstract class Session : IDisposable {
     protected virtual void OnSending(byte[] packet, int length) { }
 
     protected virtual void OnSent(byte[] packet, int length) { }
+
+    // Called with each packet the client sent, decrypted (op code first), before it is handled; on the receiving thread.
+    protected virtual void OnReceived(byte[] packet, int length) { }
 
     private void SendInternal(byte[] packet, int length) {
         if (disposed || disconnecting == 1) return;

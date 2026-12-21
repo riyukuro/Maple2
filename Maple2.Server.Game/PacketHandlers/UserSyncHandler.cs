@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Enum;
+﻿using System.Numerics;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
@@ -6,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -52,17 +54,27 @@ public class UserSyncHandler : FieldPacketHandler {
             ticks[i] = packet.ReadInt(); // ClientTicks
         }
 
-        // Chosen here: a move further than a player goes in that time is only logged, nothing is refused or reset.
+        // A move further than a player goes in that time (MoveWindow, with the bound of the player's move speed) is
+        // logged; with MS2_MOVE_CHECKS=enforce the records are not passed on and the player is put back where the
+        // window started (a GM only logs, CharacterLimits.Exempt).
         long now = Environment.TickCount64;
+        float maxDistance = MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total);
+        Vector3? pullBack = null;
         for (int i = 0; i < segments; i++) {
             if (session.Config.SyncClock.Add(ticks[i], now)) {
                 Logger.Information("Fast clock: the position ticks of {Player} ({CharacterId}) run ahead of the server's time", session.PlayerName, session.CharacterId);
             }
-            if (session.Player.Moves.Add(ticks[i], stateSyncs[i].Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now)) is { } from
-                && session.Player.Moves.CountFast(now) is > 0 and int count) {
-                Logger.Information("Fast move: player {Player} ({CharacterId}) from {From} to {To} in state {State} ({Count} since the last line)",
-                    session.PlayerName, session.CharacterId, from, stateSyncs[i].Position, stateSyncs[i].State, count);
+            if (session.Player.Moves.Add(ticks[i], stateSyncs[i].Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance) is { } from) {
+                pullBack ??= from;
+                if (session.Player.Moves.CountFast(now) is > 0 and int count) {
+                    Logger.Information("Fast move: player {Player} ({CharacterId}) from {From} to {To} in state {State} beyond {Max} ({Count} since the last line)",
+                        session.PlayerName, session.CharacterId, from, stateSyncs[i].Position, stateSyncs[i].State, maxDistance, count);
+                }
             }
+        }
+        if (pullBack is { } back && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)) {
+            session.Send(PortalPacket.MoveByPortal(session.Player, back, session.Player.Rotation));
+            return;
         }
         FallDamageHandler.LogExcess(Logger, session, session.Config.FallWatch.Seen(stateSyncs.Select(stateSync => stateSync.Position), now), now);
 
