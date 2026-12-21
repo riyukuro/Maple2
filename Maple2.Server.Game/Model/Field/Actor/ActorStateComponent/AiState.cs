@@ -16,6 +16,8 @@ public class AiState {
     protected readonly ILogger Logger = Log.ForContext<AiState>();
     private readonly FieldNpc actor;
     public AiMetadata? AiMetadata { get; private set; }
+    // Whether the npc has an AI: none for an empty AiPath or a spawn with its AI disabled.
+    public bool HasAi => AiMetadata is not null;
     // Whether the AI ever walks the npc (WalksNpc): its own dash steps down only to a floor it can walk back up from.
     public bool Walks { get; }
     private Node? battle;
@@ -88,6 +90,8 @@ public class AiState {
 
     // Whether a node of the AI walks the npc: a trace, move or runaway node in any of its trees, conditions or presets.
     // An AI with none never walks it in battle (Devorak's AI_DevilHugeBlue moves only by its dash and its teleports).
+    // A teleport or jump node is no way back: its pos is a fixed point of the AI (Devorak's go to its phase spots on
+    // the altar), not the floor the dash left.
     public static bool WalksNpc(AiMetadata metadata) {
         return metadata.Reserved.Any(Walks) || metadata.Battle.Any(Walks) || metadata.BattleEnd.Any(Walks)
             || metadata.AiPresets.Any(Walks);

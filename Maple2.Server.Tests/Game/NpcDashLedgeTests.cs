@@ -91,21 +91,23 @@ public class NpcDashLedgeTests : NpcCastFixture {
 
     // A 450 dash from map x 1000 toward the edge at 800 (and its target at the origin): the end position.
     // The npc's AI walks it (a trace node) unless walks is false: then it is one of skills only, as Devorak's
-    // (23000007), which moves only by its dash.
-    private Vector3 Dash(bool withRamp, bool walks = true) {
+    // (23000007), which moves only by its dash. With hasAi false the npc has no AI at all (an empty AiPath, or a spawn
+    // with its AI disabled).
+    private Vector3 Dash(bool withRamp, bool walks = true, bool hasAi = true) {
         ramp = withRamp;
-        return Dash(Rig, walks);
+        return Dash(Rig, walks, hasAi);
     }
 
-    private Vector3 Dash(string[] rig, bool walks = true) {
+    private Vector3 Dash(string[] rig, bool walks = true, bool hasAi = true) {
         StartCaster(rig, DashKeys, Skill(50100020, 450f, ("Attack_01_A", "p0")));
         AiMetadata.Entry[] battle = walks
             ? [new AiMetadata.TraceNode("trace", [], 4000, 0, "", 0, 80, 0, 0, false)]
             : [new AiMetadata.SkillNode("skill", [], 50100020, 1, 0, false, Vector3.Zero, 1, 0, 0, 0, 0, false)];
         typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
             AiStateTests.AiTable(new AiMetadata("AI_DashTest.xml", [], battle, [], [])));
-        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, "AI_DashTest.xml"));
-        Assert.That(npc.AiState.Walks, Is.EqualTo(walks));
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, hasAi ? "AI_DashTest.xml" : ""));
+        Assert.That(npc.AiState.HasAi, Is.EqualTo(hasAi));
+        Assert.That(npc.AiState.Walks, Is.EqualTo(walks && hasAi));
         Assert.That(npc.Position.Z, Is.EqualTo(0).Within(2), "spawned on the top");
         npc.Transform.LookTo(-Vector3.UnitX);
         Cast(50100020);
@@ -150,6 +152,18 @@ public class NpcDashLedgeTests : NpcCastFixture {
         Assert.Multiple(() => {
             Assert.That(end.X, Is.InRange(790f, 810f));
             Assert.That(end.Z, Is.EqualTo(0).Within(2));
+        });
+    }
+
+    // The same slope back up, for an npc with no AI: nothing tells it never walks, so its dash steps down into the
+    // valley as before.
+    [Test]
+    public void ADashOffACliffWithAWayBack_StepsDownForAnNpcWithNoAi() {
+        Vector3 end = Dash(withRamp: true, walks: false, hasAi: false);
+
+        Assert.Multiple(() => {
+            Assert.That(end.X, Is.InRange(500f, 560f));
+            Assert.That(end.Z, Is.EqualTo(-751).Within(2));
         });
     }
 
