@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Reflection;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
@@ -11,8 +12,9 @@ using Maple2.Tools.Collision;
 namespace Maple2.Server.Tests.Game;
 
 // A player found outside the bounding box is put back on the last ground when it can be stood on. With no ground to go
-// back to (never reported, or not standable; the last ground follows every sync, so after a fall it is usually the
-// out-of-box point) the nearest safe zone is the place, else a player spawn.
+// back to (never reported, not standable, or already used for a return with no fall return cube stood on since) the
+// nearest safe zone is the place, else a player spawn. The last ground is the last sync the client marked with a fall
+// return cube's cell, which it does only while standing on that cube.
 public class FallReturnSafeZoneTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -58,6 +60,61 @@ public class FallReturnSafeZoneTests {
         session.Field!.EnsurePlayerPosition(player);
 
         Assert.That(player.Position, Is.EqualTo(new Vector3(-900, 750, 175)));
+    }
+
+    private static readonly Vector3 Cube = new(-900, 750, 0);
+    private static readonly Vector3 Out = new(5000, 5000, 0);
+
+    // A state sync as the client sends it: on a fall return cube it carries the cube's cell, else int.MaxValue.
+    private void Sync(ActorState state, Vector3 position, bool onCube) {
+        typeof(FieldPlayer).GetProperty("StateSyncTimeTracking", Any)!.SetValue(player, 1000L);
+        if (typeof(FieldPlayer).GetField("stateSyncDistanceTracking", Any)!.GetValue(player) == null) {
+            typeof(FieldPlayer).GetField("stateSyncDistanceTracking", Any)!.SetValue(player, new System.Collections.Generic.Dictionary<ActorState, float>());
+        }
+        player.OnStateSync(new StateSync { State = state, Position = position, SyncNumber = onCube ? 7 : int.MaxValue });
+    }
+
+    // The floor of the last cube is gone (a trigger hid it): the player is sent back once, falls through again with no
+    // cube stood on, and the second fall goes to the nearest safe zone instead of the same fall again.
+    [Test]
+    public void ASecondFallWithNoCubeStoodOn_GoesToTheNearestSafeZone() {
+        Sync(ActorState.Idle, Cube, onCube: true);
+        Sync(ActorState.Fall, Out, onCube: false);
+        Assert.That(player.Position, Is.EqualTo(new Vector3(-900, 750, 175)));
+        Sync(ActorState.Fall, new Vector3(-900, 750, 100), onCube: false);
+        Sync(ActorState.Fall, Out, onCube: false);
+
+        Assert.That(player.Position, Is.EqualTo(new Vector3(200, 100, 25)));
+    }
+
+    // The return landed on the cube (the client marks the sync again): the next fall goes back to it as before.
+    [Test]
+    public void ACubeStoodOnAfterTheReturn_KeepsTheReturn() {
+        Sync(ActorState.Idle, Cube, onCube: true);
+        Sync(ActorState.Fall, Out, onCube: false);
+        Sync(ActorState.Land, Cube, onCube: true);
+        Sync(ActorState.Fall, Out, onCube: false);
+
+        Assert.That(player.Position, Is.EqualTo(new Vector3(-900, 750, 175)));
+    }
+
+    // A sync the client sent before it took the move (still outside the box) is the same fall: the same return.
+    [Test]
+    public void ASyncFromBeforeTheMove_GetsTheSameReturn() {
+        Sync(ActorState.Idle, Cube, onCube: true);
+        Sync(ActorState.Fall, Out, onCube: false);
+        Sync(ActorState.Fall, Out - new Vector3(0, 0, 50), onCube: false);
+
+        Assert.That(player.Position, Is.EqualTo(new Vector3(-900, 750, 175)));
+    }
+
+    // A fall sync is never a last ground: the client writes no cube cell while falling.
+    [Test]
+    public void AFallSyncInTheBox_IsNotALastGround() {
+        Sync(ActorState.Idle, Cube, onCube: true);
+        Sync(ActorState.Fall, new Vector3(100, 100, 500), onCube: false);
+
+        Assert.That(player.LastGroundPosition, Is.EqualTo(Cube));
     }
 
     // No ground and no safe zone, as in Blaknov No. 1: Cabin (2000336), entered in the air by the id 0 portal

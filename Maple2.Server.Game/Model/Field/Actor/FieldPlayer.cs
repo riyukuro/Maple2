@@ -28,7 +28,15 @@ public class FieldPlayer : Actor<Player> {
     // ReSharper restore All
     #endregion
 
+    // The client marks a state sync with the cell of a fall return cube only while it stands on that cube (not in a fall);
+    // every other sync carries int.MaxValue there (MyPC state sync, mypc.cpp). So this is the last fall return cube stood on.
     public Vector3 LastGroundPosition;
+    // The player was sent back to LastGroundPosition and has not stood on a fall return cube since: the point is not used
+    // for a second return (its floor can be gone, a trigger hides it). Cleared by the next marked sync.
+    public bool LastGroundSpent;
+    // Sent back to LastGroundPosition and not yet seen inside the bounding box: a sync still out of the box is from
+    // before the move, not a new fall.
+    public bool FallReturnSent;
     public readonly MoveWindow Moves = new(); // the positions the client synced in the last second
     public readonly MoveWindow RideMoves = new(); // the same for its RideSync positions, by the ride's speed
     public readonly TrophyMoveBudget TrophyMoves = new(); // how much of the synced moves counts for movement trophies
@@ -511,6 +519,7 @@ public class FieldPlayer : Actor<Player> {
 
         if (stateSync.SyncNumber != int.MaxValue) {
             LastGroundPosition = stateSync.Position;
+            LastGroundSpent = false;
         }
 
         LastCurrentBlockUpdateTick += syncTick;

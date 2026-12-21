@@ -32,6 +32,7 @@ public class StateSync : IByteSerializable, IByteDeserializable {
     public byte Unknown1; // Always 2...
     public short Rotation2; // Rotation * 10
     public short Unknown3;
+    // Not a counter: the cell of the fall return cube the client stands on, int.MaxValue when it is on none or falling.
     public int SyncNumber;
 
     #region Flag1

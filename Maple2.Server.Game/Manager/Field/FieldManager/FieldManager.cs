@@ -843,7 +843,11 @@ public partial class FieldManager : IField {
     public void EnsurePlayerPosition(FieldPlayer player) {
         // A rank duel onlooker is put at the zero point by its own client on Pvp 0x13 false
         // (CPvpRankDuelComponent, SetPosition(Point3::ZERO) with state flag 1): that is where it watches from, not a fall.
-        if (Entities.BoundingBox.Contains(player.Position, 0.001f) || IsHeldOnNpc(player) || IsOnlooker(player)) {
+        bool inBox = Entities.BoundingBox.Contains(player.Position, 0.001f);
+        if (inBox) {
+            player.FallReturnSent = false;
+        }
+        if (inBox || IsHeldOnNpc(player) || IsOnlooker(player)) {
             return;
         }
 
@@ -851,10 +855,14 @@ public partial class FieldManager : IField {
             player.FallDamage(Constants.FallBoundingAddedDistance);
         }
         Vector3 back = player.LastGroundPosition.Align() + new Vector3(0, 0, 150f);
-        // The last ground follows every state sync, falls included, so a player found outside the box usually has no
-        // usable last ground (it is that same point): the nearest safe zone takes the player, else a player spawn. A last
-        // ground inside the box and on the navigation mesh is used as before.
-        bool lastGroundUsable = Entities.BoundingBox.Contains(player.LastGroundPosition, 0.001f) && ValidPosition(back);
+        // The last ground is the last fall return cube the client reported standing on (never a point of the fall). It is
+        // used when it is inside the box and on the navigation mesh, and only once until the client stands on a fall
+        // return cube again: a floor a trigger hid after that (a collapsing floor) would otherwise take the player back
+        // into the same fall, with fall damage, on every return. A spent last ground leaves the nearest safe zone, else a
+        // player spawn. A sync still outside the box right after the return is from before the move and gets the same
+        // return again.
+        bool lastGroundUsable = Entities.BoundingBox.Contains(player.LastGroundPosition, 0.001f) && ValidPosition(back)
+            && (!player.LastGroundSpent || player.FallReturnSent);
         Ms2SafeZone? zone = SafeZoneRules.FallReturnZone(Entities.SafeZones, player.LastGroundPosition, lastGroundUsable, player.Position, ValidPosition);
         if (zone != null) {
             player.MoveToPosition(zone.Position, zone.Rotation);
@@ -874,6 +882,8 @@ public partial class FieldManager : IField {
             return;
         }
         player.MoveToPosition(back, default);
+        player.LastGroundSpent = true;
+        player.FallReturnSent = true;
     }
 
     // The point's column has a floor inside the bounding box: the highest floor from half a block above the point down
