@@ -1,21 +1,26 @@
-using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection.Emit;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.File.IO;
 using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
+using Maple2.File.Parser.Tools;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
-using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
-using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
@@ -1248,6 +1253,118 @@ public class BuffAttributeTests {
         Assert.That(buff.ProcCount, Is.EqualTo(1));
         Buffs.Update(4000);
         Assert.That(buff.ProcCount, Is.EqualTo(2));
+    }
+
+    // A field's damage entrance buff is kept on death and procs each second without an end (KR and NA 70002121:
+    // keepCondition 99, intervalTick 1000, dotCondition 1, deadKeepEffect 1; its tick skill 70002182 has allowDeadState
+    // 0). While the holder is dead it gets no updates; on the revive it pays none of the seconds it missed (before, one
+    // proc per field update until caught up), and procs again at the next second of its schedule.
+    private static AdditionalEffectMetadata DeadKeptFieldDot() =>
+        Effect(70002121, Plain with {
+            DurationTick = 0, IntervalTick = 1000, KeepCondition = BuffKeepCondition.UnlimitedDuration,
+            DotCondition = BuffDotCondition.OnInterval, KeepOnDeath = true,
+        }) with { Dot = new AdditionalEffectMetadataDot(null, null) };
+
+    private void SetDead(bool dead) {
+        if (Player.Animation is null) {
+            typeof(Actor<Player>).GetField("<Animation>k__BackingField", Any)!.SetValue(Player, new AnimationManager(Player));
+        }
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(Player, dead);
+        Player.Stats.Values[BasicAttribute.Health].Current = dead ? 0 : 1000;
+    }
+
+    // The actor part of a field update (Actor.Update: the death check, then the buffs), called without the player's
+    // own override, which runs session managers this test session does not have.
+    private static readonly Action<Actor<Player>, long> ActorUpdate = BuildActorUpdate();
+
+    private static Action<Actor<Player>, long> BuildActorUpdate() {
+        MethodInfo update = typeof(Actor<Player>).GetMethod(nameof(Actor<Player>.Update))!;
+        var method = new DynamicMethod("ActorUpdate", null, [typeof(Actor<Player>), typeof(long)], typeof(BuffAttributeTests).Module, true);
+        ILGenerator il = method.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Call, update);
+        il.Emit(OpCodes.Ret);
+        return method.CreateDelegate<Action<Actor<Player>, long>>();
+    }
+
+    [Test]
+    public void ABuffKeptOnDeathPaysNoMissedProcsOnTheRevive() {
+        Start(MapType.None, DeadKeptFieldDot());
+        Add(70002121, tick: 1000);
+        Buff buff = Only(70002121);
+        SetDead(false);
+        ActorUpdate(Player, 2000);
+        Assert.That(buff.ProcCount, Is.EqualTo(1), "one interval after the add");
+
+        SetDead(true);
+        for (long tick = 2030; tick <= 13_000; tick += 500) {
+            ActorUpdate(Player, tick);
+        }
+        Assert.That(buff.ProcCount, Is.EqualTo(1), "no proc while dead");
+
+        SetDead(false);
+        for (long tick = 13_010; tick <= 13_310; tick += 30) {
+            ActorUpdate(Player, tick);
+        }
+        Assert.That(buff.ProcCount, Is.EqualTo(1), "none of the 11 missed seconds is paid in the 0.3 s after the revive");
+        ActorUpdate(Player, 14_000);
+        Assert.That(buff.ProcCount, Is.EqualTo(2), "the next one on its schedule (each second from the add)");
+    }
+
+    // The pack's row (KR and NA): MS2_DATA_FOLDER with LOCALE (and MS2_FEATURE_ENV) as the ingest takes them,
+    // Assert.Ignore without a data pack. The revive above, on the row's own property.
+    [Test]
+    public void TheFieldDotKeptOnDeathPaysNoMissedProcsOnTheRevive_PackRow() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+        AdditionalEffectMetadata row;
+        using (var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"))) {
+            Filter.Load(reader, locale, env);
+            FeatureLevels.Apply();
+            var mapper = new AdditionalEffectMapper(reader);
+            mapper.Process();
+            row = mapper.Results.Single(effect => effect.Id == 70002121 && effect.Level == 1);
+        }
+        AdditionalEffectMetadataProperty property = row.Property;
+        Assert.That((property.KeepCondition, property.IntervalTick, property.DotCondition, property.KeepOnDeath),
+            Is.EqualTo((BuffKeepCondition.UnlimitedDuration, 1000, BuffDotCondition.OnInterval, true)));
+
+        Start(MapType.None, Effect(70002121, property) with { Dot = new AdditionalEffectMetadataDot(null, null) });
+        Add(70002121, tick: 1000);
+        Buff buff = Only(70002121);
+        SetDead(false);
+        ActorUpdate(Player, 2000);
+        SetDead(true);
+        for (long tick = 2030; tick <= 13_000; tick += 500) {
+            ActorUpdate(Player, tick);
+        }
+        SetDead(false);
+        for (long tick = 13_010; tick <= 13_310; tick += 30) {
+            ActorUpdate(Player, tick);
+        }
+        Assert.That(buff.ProcCount, Is.EqualTo(1));
+    }
+
+    // The same at a field entry: the entrance buff is given when the field is prepared (LoadFieldBuffs), before the
+    // player arrives there and gets updates; the seconds of the load are not paid at the arrival.
+    [Test]
+    public void AFieldEntrysBuffsPayNoProcsMissedDuringTheLoad() {
+        MapMetadata map = TestGameSession.Map(2000001);
+        Start(map with { EntranceBuffs = [new MapEntranceBuff(70002121, 1)] }, DeadKeptFieldDot());
+        EnterField();
+        Buff buff = Only(70002121);
+        SetDead(false);
+        long added = buff.StartTick;
+
+        for (long tick = added + 11_000; tick <= added + 11_300; tick += 30) {
+            ActorUpdate(Player, tick);
+        }
+        Assert.That(buff.ProcCount, Is.EqualTo(1), "one proc at the arrival, not one per second of the load");
     }
 
     // A worn item's socketed gem gives its effects with the item's own (AddItemBuffs) and they go with the item

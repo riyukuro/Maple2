@@ -39,6 +39,8 @@ public class BuffManager : IUpdatable {
     private readonly ConcurrentDictionary<int, long> groupGainTicks = new();
     private readonly ILogger logger = Log.ForContext<BuffManager>();
 
+    private bool procsHeld;
+
     public BuffManager(IActor actor) {
         Actor = actor;
     }
@@ -792,10 +794,22 @@ public class BuffManager : IUpdatable {
     }
 
     public virtual void Update(long tickCount) {
+        bool resume = procsHeld;
+        procsHeld = false;
         foreach (Buff buff in EnumerateBuffs()) {
+            if (resume) {
+                buff.SkipMissedProcs(tickCount);
+            }
             buff.Update(tickCount);
         }
     }
+
+    // The holder gets no updates for now (dead, or given its field's buffs before it arrives there): its buffs' proc
+    // timers keep their schedule, and the first update after pays none of the procs missed (Buff.SkipMissedProcs).
+    // Before, a field's damage entrance buff kept on death (70002121: keepCondition 99, a 1 s interval, deadKeepEffect)
+    // paid every missed second on the revive, one proc per update: 11 dots of its tick skill 70002182 in 0.3 s. Its
+    // tick skill's begin condition has allowDeadState 0, so no dot lands on a dead holder either.
+    public void HoldProcs() => procsHeld = true;
 
     public void LeaveField() {
         if (Actor.Field == null) {
@@ -812,6 +826,7 @@ public class BuffManager : IUpdatable {
     }
 
     private void EnterField() {
+        HoldProcs(); // given before the arrival: the holder's first update in the field is later
         foreach (MapEntranceBuff buff in Actor.Field.Metadata.EntranceBuffs) {
             AddBuff(Actor, Actor, buff.Id, buff.Level, Actor.Field.FieldTick);
         }

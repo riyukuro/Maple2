@@ -475,7 +475,10 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     }
 
     public virtual void Update(long tickCount) {
-        if (IsDead) return;
+        if (IsDead) {
+            Buffs.HoldProcs();
+            return;
+        }
 
         if (Stats.Values[BasicAttribute.Health].Current <= 0) {
             IsDead = true;

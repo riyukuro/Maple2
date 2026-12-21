@@ -260,11 +260,7 @@ public class Buff : IUpdatable, IByteSerializable {
             return;
         }
         if (!wasEnabled) {
-            NextProcTick = ResumedProcTick(NextProcTick, Metadata.Property.IntervalTick > 0 ? IntervalTick : 0, tickCount);
-            // Its schedule's next proc past its end is not had: the timer ends it, as Proc does for the last slot.
-            if (!ProcsWithoutEnd(Metadata.Property) && !ResumedCanProc(NextProcTick, EndTick)) {
-                canProc = false;
-            }
+            SkipMissedProcs(tickCount);
         }
 
         if (!canProc || tickCount < NextProcTick) {
@@ -318,6 +314,16 @@ public class Buff : IUpdatable, IByteSerializable {
     }
 
     internal static bool ResumedCanProc(long nextProcTick, long endTick) => nextProcTick <= endTick;
+
+    // The procs a buff missed while it was off, or while its holder had no updates (dead, or between the field's add
+    // and the arrival), are not paid: the next proc is the first of its schedule at or after now (ResumedProcTick).
+    // A buff whose next slot is past its end gets no more procs, and the timer ends it, as Proc does after the last one.
+    internal void SkipMissedProcs(long tickCount) {
+        NextProcTick = ResumedProcTick(NextProcTick, Metadata.Property.IntervalTick > 0 ? IntervalTick : 0, tickCount);
+        if (!ProcsWithoutEnd(Metadata.Property) && !ResumedCanProc(NextProcTick, EndTick)) {
+            canProc = false;
+        }
+    }
 
     private void Proc() {
         ProcCount++;
