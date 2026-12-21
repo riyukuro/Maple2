@@ -221,7 +221,7 @@ public class InventoryManager {
 
             // Furnishing goes into furnishing storage, the whole amount or (storage full) nothing.
             if (add.Type.IsFurnishing) {
-                if (!session.Item.Furnishing.TakeMailed(add)) {
+                if (!session.Item.Furnishing.TakeMailed(add, notifyNew)) {
                     return false;
                 }
                 session.Item.Inventory.Discard(add, commit);

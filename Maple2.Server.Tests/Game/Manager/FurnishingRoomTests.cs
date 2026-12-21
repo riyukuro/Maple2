@@ -1,9 +1,12 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using StoredItem = Maple2.Model.Game.Item;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -134,6 +137,32 @@ public class FurnishingRoomTests {
 
         Assert.That(session.Item.Furnishing.TakeMailed(Make(session, CubeItem, 2)), Is.True);
         Assert.That(session.Item.Furnishing.GetItem(CubeItem)?.Amount, Is.EqualTo(2));
+    }
+
+    // Furnishing given through the bag (a reward, a box, a mail) names its stack by sub-type 5 with the pieces it
+    // took when the add notifies, as the bag's NotifyNew does: the client writes the "item obtained" line from it
+    // (OnFurnishingStorage mode 5). Before, only sub-types 3 and 7 went out and the item came with no notice.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void FurnishingThroughTheBag_NotifiesLikeTheBag(bool notifyNew) {
+        GameSession session = Start();
+        test.TakeSent();
+
+        Assert.That(session.Item.Inventory.Add(Make(session, CubeItem, 2), notifyNew), Is.True);
+        StoredItem? stored = session.Item.Furnishing.GetItem(CubeItem);
+        List<byte[]> notices = test.TakeSent()
+            .Where(packet => TestGameSession.Op(packet) == SendOp.FurnishingStorage && packet[2] == 5).ToList();
+
+        Assert.That(stored?.Amount, Is.EqualTo(2));
+        if (!notifyNew) {
+            Assert.That(notices, Is.Empty);
+            return;
+        }
+        Assert.That(notices, Has.Count.EqualTo(1));
+        Assert.Multiple(() => {
+            Assert.That(BitConverter.ToInt64(notices[0], 3), Is.EqualTo(stored!.Uid));
+            Assert.That(BitConverter.ToInt32(notices[0], 11), Is.EqualTo(2));
+        });
     }
 
     // A mailed item with a row of its own that joins a stored stack: Add writes the item's row to owner 0 at once, so

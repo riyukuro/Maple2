@@ -440,7 +440,12 @@ public class FurnishingManager {
 
     // A furnishing item collected from mail goes into storage, all of it or none: false when storage does not take
     // every piece (the mail keeps it). A maid item takes the maid the mailed item holds (CubeReturn) along.
-    public bool TakeMailed(Item item) {
+    // notifyNew: each stack the pieces went to is named by sub-type 5 with the pieces it took, the furnishing
+    // counterpart of the bag's NotifyNew. The client reads it in CSceneStateGame::OnFurnishingStorage (mode 5,
+    // @0x141715BD0) and hands it to UIItemEventDispatcher::vfunc_16, whose UIMessengerBrowser::vfunc_17 writes the
+    // same "item obtained" chat line (string 0x2ba/0x2b9) the bag's mode 7 writes through vfunc_5. Without it a
+    // reward, box or mail that gave furnishing went into storage with no notice.
+    public bool TakeMailed(Item item, bool notifyNew = false) {
         lock (session.Item) {
             bool maidItem = item.Metadata.Housing?.MaidId > 0;
             if (!Takes(item, item.Amount)) {
@@ -516,6 +521,11 @@ public class FurnishingManager {
                     session.Send(FurnishingStoragePacket.Count(storage.Count));
                 }
                 return false;
+            }
+            if (notifyNew) {
+                foreach (IGrouping<long, long> stack in added.GroupBy(uid => uid)) {
+                    session.Send(FurnishingStoragePacket.Purchase(stack.Key, stack.Count()));
+                }
             }
             if (storage.Count != count) {
                 session.Send(FurnishingStoragePacket.Count(storage.Count));
