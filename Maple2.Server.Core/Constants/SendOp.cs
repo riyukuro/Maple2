@@ -308,5 +308,7 @@ public enum SendOp : ushort {
     TermTag = 0x0137, // TermTagManagerCli::OnPacket: 0 load, 1 start, 2 end
     HomeBlock = 0x0138,
     SkillRechargeUses = 0x0139,
+    // Commands of the extensions a connection agreed on (Network/ServerExtensions.cs); sent only on such a connection.
+    Extension = 0x7E00,
 
 }

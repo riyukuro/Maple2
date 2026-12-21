@@ -163,6 +163,9 @@ message ChannelsResponse {
   repeated int32 channels = 1;
   // Characters online on the world (the server list's traffic).
   int32 online = 2;
+  // Characters online on each listed channel, in the order of channels (the channel load extension). Empty from a
+  // World older than this field.
+  repeated int32 channel_online = 3;
 }
 
 message GuildInfo {

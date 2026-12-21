@@ -199,6 +199,28 @@ public abstract class Session : IDisposable {
     // session): PacketRouter drops them without the unhandled-op line or count.
     public virtual IReadOnlySet<RecvOp> OpsHandledElsewhere => NoOps;
 
+    // The extensions this server offered in its hello (empty with SERVER_EXTENSIONS=false).
+    public ExtensionSet ExtensionsOffered { get; protected internal set; } = ExtensionSet.Empty;
+
+    // The extensions this connection agreed on: the offer the client also asked for after its ResponseVersion. Empty
+    // for the original client and for any client that did not ask, so nothing beyond the retail packets is sent.
+    public ExtensionSet Extensions { get; protected internal set; } = ExtensionSet.Empty;
+
+    // At most one channel load answer per ChannelLoadWait on a connection (ExtensionHandler): the client asks each time a
+    // channel list opens, and each answer is a World call.
+    public const long ChannelLoadWait = 1000;
+    private long channelLoadAt; // 0: none sent yet
+
+    // True when a channel load answer may go out at now (Environment.TickCount64, never 0), which then starts the
+    // next wait.
+    public bool TakeChannelLoadTurn(long now) {
+        long last = Interlocked.Read(ref channelLoadAt);
+        if (last != 0 && now - last < ChannelLoadWait) {
+            return false;
+        }
+        return Interlocked.CompareExchange(ref channelLoadAt, now, last) == last;
+    }
+
     // False for an op the session takes no packet of yet (PacketRouter drops it): a game session before its login.
     public virtual bool AcceptsPacket(RecvOp op) => true;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();
@@ -292,15 +314,28 @@ public abstract class Session : IDisposable {
         } finally { Cut(); }
     }
 
-    private void PerformHandshake() {
-        var handshake = new ByteWriter(HANDSHAKE_SIZE);
+    // The hello (RequestVersion) this session opens with, before the frame header. It also sets the offer the client's
+    // ResponseVersion is matched against (ExtensionsOffered).
+    public ByteWriter WriteHello() {
+        ExtensionSet offer = Target.ServerExtensions ? ExtensionSet.Implemented : ExtensionSet.Empty;
+        var handshake = new ByteWriter(HANDSHAKE_SIZE + (offer.IsEmpty ? 0 : ExtensionBlock.Size(offer)));
         handshake.Write<SendOp>(SendOp.RequestVersion);
         handshake.Write<uint>(VERSION);
         handshake.Write<uint>(riv);
         handshake.Write<uint>(siv);
         handshake.Write<uint>(BLOCK_IV);
         handshake.WriteByte((byte) Type);
+        // The original client reads the 19 bytes above and ignores the rest of the frame; a client with extensions
+        // answers the offer after its ResponseVersion.
+        if (!offer.IsEmpty) {
+            ExtensionBlock.Write(handshake, offer);
+        }
+        ExtensionsOffered = offer;
+        return handshake;
+    }
 
+    private void PerformHandshake() {
+        ByteWriter handshake = WriteHello();
         // No encryption for handshake
         using PoolByteWriter packet = sendCipher.WriteHeader(handshake.Buffer, 0, handshake.Length);
         SendRaw(packet);

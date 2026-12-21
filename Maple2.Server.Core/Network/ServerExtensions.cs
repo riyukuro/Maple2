@@ -1,0 +1,85 @@
+using Maple2.PacketLib.Tools;
+
+namespace Maple2.Server.Core.Network;
+
+// Features beyond the original client that a connection turns on only when both sides have them (the MS2Godot
+// client's docs/server-extensions.md). The number is the bit in the extension block.
+public enum ServerExtension {
+    // Per-channel load in the channel lists (extension command ChannelLoad).
+    ChannelLoad = 0,
+}
+
+// A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.
+public readonly record struct ExtensionSet(ulong Bits) {
+    public static readonly ExtensionSet Empty = new(0);
+
+    // The extensions this server build has.
+    public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad);
+
+    public bool IsEmpty => Bits == 0;
+
+    public bool Has(ServerExtension extension) => (Bits & Bit(extension)) != 0;
+
+    public ExtensionSet Intersect(ExtensionSet other) => new(Bits & other.Bits);
+
+    public static ExtensionSet Of(params ServerExtension[] extensions) {
+        ulong bits = 0;
+        foreach (ServerExtension extension in extensions) {
+            bits |= Bit(extension);
+        }
+        return new ExtensionSet(bits);
+    }
+
+    private static ulong Bit(ServerExtension extension) => (int) extension is >= 0 and < 64 ? 1UL << (int) extension : 0;
+}
+
+// The extension block: the server appends it to its hello (after the 19 bytes every client reads) and the client
+// answers with one after ResponseVersion. u32 magic, u16 block version, u16 n, then n bytes of bits (bit i = byte
+// i / 8, bit i % 8). A later block version keeps this start and may add fields after the bits, which are skipped.
+public static class ExtensionBlock {
+    public const uint Magic = 0x5845324D; // "M2EX"
+    public const ushort Version = 1;
+    private const int HeaderSize = 8;
+
+    public static int Size(ExtensionSet set) => HeaderSize + BitBytes(set);
+
+    public static void Write(IByteWriter writer, ExtensionSet set) {
+        int n = BitBytes(set);
+        writer.Write<uint>(Magic);
+        writer.Write<ushort>(Version);
+        writer.Write<ushort>((ushort) n);
+        for (int i = 0; i < n; i++) {
+            writer.WriteByte((byte) (set.Bits >> (i * 8)));
+        }
+    }
+
+    // A block at the reader's position. False (and an empty set) when the bytes left are too few, the magic differs
+    // or the bits run past the end: the connection then has no extensions. Only bytes of a complete block are read.
+    public static bool TryRead(IByteReader reader, out ExtensionSet set) {
+        set = ExtensionSet.Empty;
+        if (reader.Available < HeaderSize || reader.Peek<uint>() != Magic) {
+            return false;
+        }
+        reader.Read<uint>();
+        ushort version = reader.Read<ushort>();
+        int n = reader.Read<ushort>();
+        if (version < 1 || reader.Available < n) {
+            return false;
+        }
+        byte[] bytes = reader.ReadBytes(n);
+        ulong bits = 0;
+        for (int i = 0; i < Math.Min(n, 8); i++) {
+            bits |= (ulong) bytes[i] << (i * 8);
+        }
+        set = new ExtensionSet(bits);
+        return true;
+    }
+
+    private static int BitBytes(ExtensionSet set) {
+        int n = 1;
+        while (n < 8 && set.Bits >> (n * 8) != 0) {
+            n++;
+        }
+        return n;
+    }
+}

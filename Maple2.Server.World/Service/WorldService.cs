@@ -57,8 +57,16 @@ public partial class WorldService : World.WorldBase {
         var response = new ChannelsResponse();
         var channels = channelClients.Keys.ToHashSet();
         response.Channels.AddRange(channels);
-        response.Online = OnlineOn(playerLookup.GetOnlinePlayerInfos().Select(player => player.Channel), channels);
+        List<short> playerChannels = playerLookup.GetOnlinePlayerInfos().Select(player => player.Channel).ToList();
+        response.Online = OnlineOn(playerChannels, channels);
+        response.ChannelOnline.AddRange(OnlinePerChannel(playerChannels, response.Channels));
         return Task.FromResult(response);
+    }
+
+    // The characters on each of the channels, in their order (ChannelsResponse.channel_online).
+    internal static IEnumerable<int> OnlinePerChannel(IEnumerable<short> playerChannels, IEnumerable<int> channels) {
+        Dictionary<int, int> counts = playerChannels.GroupBy(channel => (int) channel).ToDictionary(group => group.Key, group => group.Count());
+        return channels.Select(channel => counts.GetValueOrDefault(channel)).ToList();
     }
 
     // The traffic is the online characters over the listed channels' capacity, so only the characters on a listed

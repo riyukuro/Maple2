@@ -195,4 +195,6 @@ public enum RecvOp : ushort
     PersonalInfoAgreement = 0x00C0,
     HomeBlock = 0x00C1,
     MapleSurvival = 0x00C2, // the restored client's Maple Survival requests
+    // Commands of the extensions a connection agreed on (Network/ServerExtensions.cs); no client table comes near it.
+    Extension = 0x7E00,
 }

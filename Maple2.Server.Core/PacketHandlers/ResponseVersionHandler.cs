@@ -18,6 +18,11 @@ public abstract class ResponseVersionHandler<T> : PacketHandler<T> where T : Ses
             session.Cut();
             return;
         }
+        // A client with extensions answers the hello's offer with its own block here; the original client's packet
+        // ends at the region. The agreed set is what both sides have.
+        if (!session.ExtensionsOffered.IsEmpty && ExtensionBlock.TryRead(packet, out ExtensionSet requested)) {
+            session.Extensions = session.ExtensionsOffered.Intersect(requested);
+        }
         if (!ClientRegion.Matches(region, Target.LOCALE)) {
             Logger.Warning("Client region {Region} differs from LOCALE {Locale}: the client gates features, items and texts by its own region",
                 ClientRegion.Name(region), Target.LOCALE);

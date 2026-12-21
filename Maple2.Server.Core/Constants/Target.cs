@@ -32,6 +32,10 @@ public static class Target {
     // shows the merets as its balance and buys and gifts them. Off, the window lists nothing and a buy is not read.
     public static bool CashTestCatalog = false;
 
+    // SERVER_EXTENSIONS=false keeps the hello at its retail 19 bytes, so no client is offered an extension (the extension
+    // handshake, Network/ServerExtensions.cs). On, only clients that answer the offer get anything beyond retail packets.
+    public static bool ServerExtensions = true;
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -130,6 +134,10 @@ public static class Target {
 
         if (bool.TryParse(Environment.GetEnvironmentVariable("CASH_TEST_CATALOG"), out bool cashTestCatalog)) {
             CashTestCatalog = cashTestCatalog;
+        }
+
+        if (bool.TryParse(Environment.GetEnvironmentVariable("SERVER_EXTENSIONS"), out bool serverExtensions)) {
+            ServerExtensions = serverExtensions;
         }
 
         if (int.TryParse(Environment.GetEnvironmentVariable("CHANNEL_CAPACITY"), out int channelCapacity) && channelCapacity > 0) {

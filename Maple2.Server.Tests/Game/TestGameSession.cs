@@ -906,10 +906,13 @@ public sealed class TestGameSession {
 
         // The channel list (ChannelPacket.Load), the World's active channels.
         public readonly List<int> ChannelList = [1, 2];
+        // The characters on each listed channel (ChannelsResponse.channel_online); empty: a World that sends no counts.
+        public readonly List<int> ChannelOnline = [];
 
         public override ChannelsResponse Channels(ChannelsRequest request, CallOptions options) {
             var response = new ChannelsResponse();
             response.Channels.AddRange(ChannelList);
+            response.ChannelOnline.AddRange(ChannelOnline);
             return response;
         }
 

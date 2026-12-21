@@ -15,6 +15,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.World.Service;
 using static Maple2.Model.Error.CharacterCreateError;
@@ -191,6 +192,18 @@ public class LoginSession : Core.Network.Session {
         }
         Send(BannerListPacket.Load(Server.GetSystemBanners()));
         Send(ServerListPacket.Load(Target.SERVER_NAME, [new IPEndPoint(Target.LoginIp, Target.LoginPort)], response.Channels, characters, response.Online));
+        // A client that agreed on the channel load gets it with the list it draws the channels from.
+        ExtensionHandler<LoginSession>.SendChannelLoad(this, response);
+    }
+
+    // The World's channel list for the channel load extension, or null when the World does not answer.
+    public ChannelsResponse? ChannelsForLoad() {
+        try {
+            return World.Channels(new ChannelsRequest());
+        } catch (RpcException ex) {
+            Logger.Warning("Channel load not sent: {Status}", ex.StatusCode);
+            return null;
+        }
     }
 
     public void ListCharacters() {

@@ -135,6 +135,9 @@ public sealed class TestLoginSession {
         // Characters online on the world (ChannelsResponse.online).
         public int Online;
 
+        // The characters on channel 1 (ChannelsResponse.channel_online); null: a World that sends no counts.
+        public int? ChannelOnline;
+
         // Thrown by Channels: a world that cannot list its channels.
         public RpcException? ChannelsError;
 
@@ -142,7 +145,11 @@ public sealed class TestLoginSession {
             if (ChannelsError != null) {
                 throw ChannelsError;
             }
-            return new ChannelsResponse { Channels = { 1 }, Online = Online };
+            var response = new ChannelsResponse { Channels = { 1 }, Online = Online };
+            if (ChannelOnline != null) {
+                response.ChannelOnline.Add(ChannelOnline.Value);
+            }
+            return response;
         }
 
         public override MigrateInResponse MigrateIn(MigrateInRequest request, CallOptions options) {
