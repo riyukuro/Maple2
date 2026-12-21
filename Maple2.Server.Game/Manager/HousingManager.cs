@@ -1727,40 +1727,53 @@ public class HousingManager {
             }
         }
 
-        foreach (PlotCube cube in layout.Cubes) {
-            Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url);
-            cube.Id = item?.Uid ?? 0;
-            ItemMetadata? metadata = null;
-            if (item is null) {
-                if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? newMetadata)) {
-                    metadata = newMetadata;
+        // A cube not in storage is bought into it one by one, each with a storage update the client answers with a "take
+        // item" line: the bulk build bracket keeps the client from printing a line per cube (see CubePacket.BulkBuild).
+        // A planner plot takes no cube from storage and sends no update, so it sends no bracket. The end goes out on every exit.
+        bool bracket = !plot.IsPlanner;
+        if (bracket) {
+            session.Send(CubePacket.BulkBuild(true));
+        }
+        try {
+            foreach (PlotCube cube in layout.Cubes) {
+                Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url);
+                cube.Id = item?.Uid ?? 0;
+                ItemMetadata? metadata = null;
+                if (item is null) {
+                    if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? newMetadata)) {
+                        metadata = newMetadata;
+                    }
+                } else {
+                    metadata = item.Metadata;
                 }
-            } else {
-                metadata = item.Metadata;
-            }
-            if (metadata is null) {
-                logger.Error("Failed to get item metadata for cube {CubeId} when applying layout {LayoutId}.", cube.ItemId, layout.Id);
-                continue;
-            }
-            if (!TryPlaceCube(cube, plot, metadata, cube.Position, cube.Rotation, out PlotCube? plotCube)) {
-                continue;
-            }
-
-            ByteWriter sendPacket;
-            if (plotCube.Position.Z == 0) {
-                sendPacket = CubePacket.ReplaceCube(session.Player.ObjectId, plotCube);
-            } else {
-                sendPacket = CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube);
-            }
-
-            if (plotCube.Interact is not null) {
-                if (cube.Interact?.PortalSettings is not null) {
-                    plotCube.Interact.PortalSettings = cube.Interact.PortalSettings;
+                if (metadata is null) {
+                    logger.Error("Failed to get item metadata for cube {CubeId} when applying layout {LayoutId}.", cube.ItemId, layout.Id);
+                    continue;
                 }
-            }
+                if (!TryPlaceCube(cube, plot, metadata, cube.Position, cube.Rotation, out PlotCube? plotCube)) {
+                    continue;
+                }
 
-            session.Field.Broadcast(sendPacket);
-            session.Field.AnnounceFunctionCube(plotCube);
+                ByteWriter sendPacket;
+                if (plotCube.Position.Z == 0) {
+                    sendPacket = CubePacket.ReplaceCube(session.Player.ObjectId, plotCube);
+                } else {
+                    sendPacket = CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube);
+                }
+
+                if (plotCube.Interact is not null) {
+                    if (cube.Interact?.PortalSettings is not null) {
+                        plotCube.Interact.PortalSettings = cube.Interact.PortalSettings;
+                    }
+                }
+
+                session.Field.Broadcast(sendPacket);
+                session.Field.AnnounceFunctionCube(plotCube);
+            }
+        } finally {
+            if (bracket) {
+                session.Send(CubePacket.BulkBuild(false));
+            }
         }
 
         StoreCubePrices();
