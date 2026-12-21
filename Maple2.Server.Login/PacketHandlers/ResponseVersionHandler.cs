@@ -1,4 +1,6 @@
 ﻿using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.Session;
@@ -11,6 +13,9 @@ public class ResponseVersionHandler : ResponseVersionHandler<LoginSession> {
     public override void Handle(LoginSession session, IByteReader packet) {
         base.Handle(session, packet);
 
+        if (session.Extensions.Has(ServerExtension.WebLogin) && Target.LoginTicketUrl.Length > 0) {
+            session.Send(ExtensionPacket.WebLogin(Target.LoginTicketUrl));
+        }
         session.Send(RequestPacket.Login());
     }
 }

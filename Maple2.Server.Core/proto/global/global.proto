@@ -7,6 +7,8 @@ import "google/protobuf/empty.proto";
 // The global service definition.
 service Global {
   rpc Login(LoginRequest) returns (LoginResponse);
+  // The web login (HTTPS): id and password in, a one-use login ticket out.
+  rpc IssueTicket(TicketRequest) returns (TicketResponse);
 }
 
 message LoginRequest {
@@ -14,6 +16,24 @@ message LoginRequest {
   string password = 2;
   string machine_id = 3;
   string client_ip = 4;
+  // A login ticket from IssueTicket in place of username and password: consumed by this login.
+  string ticket = 5;
+}
+
+message TicketRequest {
+  string username = 1;
+  string password = 2;
+  string client_ip = 3;
+  // The address the failed tries are counted under (an IPv6 address by its /56).
+  string client_key = 4;
+}
+
+message TicketResponse {
+  // OK with the ticket, or the refusal the login would give (a wrong password and an unknown id give the same one).
+  LoginResponse result = 1;
+  string ticket = 2;
+  // Too many failed tries for the id or the address: refused without checking the password.
+  bool limited = 3;
 }
 
 message LoginResponse {

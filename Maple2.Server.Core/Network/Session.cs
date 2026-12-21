@@ -314,10 +314,13 @@ public abstract class Session : IDisposable {
         } finally { Cut(); }
     }
 
+    // What this session offers when Target.ServerExtensions is on.
+    protected virtual ExtensionSet Offer => ExtensionSet.Implemented;
+
     // The hello (RequestVersion) this session opens with, before the frame header. It also sets the offer the client's
     // ResponseVersion is matched against (ExtensionsOffered).
     public ByteWriter WriteHello() {
-        ExtensionSet offer = Target.ServerExtensions ? ExtensionSet.Implemented : ExtensionSet.Empty;
+        ExtensionSet offer = Target.ServerExtensions ? Offer : ExtensionSet.Empty;
         var handshake = new ByteWriter(HANDSHAKE_SIZE + (offer.IsEmpty ? 0 : ExtensionBlock.Size(offer)));
         handshake.Write<SendOp>(SendOp.RequestVersion);
         handshake.Write<uint>(VERSION);

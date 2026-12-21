@@ -36,17 +36,32 @@ public class LoginHandler : PacketHandler<LoginSession> {
         }
         ResponseLoginData request = ResponseLoginData.Read(packet);
         var command = (Command) request.Type;
-        string user = request.User;
-        string pass = request.Password;
         Guid machineId = request.MachineId;
 
-        Logger.Debug("Logging in with user:{User} language:{Language}", user, request.Language);
-        LoginResponse response = Global.Login(new LoginRequest {
-            Username = user,
-            Password = pass,
-            ClientIp = session.ExtractIp(),
-            MachineId = machineId.ToString(),
-        });
+        LoginRequest login;
+        if (request.Ticket != null) {
+            // A ticket from the web login (never logged: it is a credential until it is used).
+            Logger.Debug("Logging in with a ticket");
+            login = new LoginRequest {
+                Ticket = request.Ticket,
+                ClientIp = session.ExtractIp(),
+                MachineId = machineId.ToString(),
+            };
+        } else if (!Target.PasswordLogin) {
+            // PASSWORD_LOGIN=false: only ticket logins get in.
+            session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorPassport, "", 0));
+            session.Disconnect();
+            return;
+        } else {
+            Logger.Debug("Logging in with user:{User} language:{Language}", request.User, request.Language);
+            login = new LoginRequest {
+                Username = request.User,
+                Password = request.Password,
+                ClientIp = session.ExtractIp(),
+                MachineId = machineId.ToString(),
+            };
+        }
+        LoginResponse response = Global.Login(login);
 
         if (response.Code != LoginResponse.Types.Code.Ok) {
             if (response.Code == LoginResponse.Types.Code.Restricted) {

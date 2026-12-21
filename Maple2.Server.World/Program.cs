@@ -18,6 +18,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Maple2.Server.World.Login;
 using Serilog;
 
 // Force Globalization to en-US because we use periods instead of commas for decimals. CurrentCulture covers only
@@ -94,6 +95,12 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
     autofac.RegisterType<GuildPvpLookup>()
         .SingleInstance();
     autofac.RegisterType<WorldChampionLookup>()
+        .SingleInstance();
+
+    // The web login's tickets and failed tries (GlobalService.IssueTicket and the ticket login).
+    autofac.Register(_ => new LoginTickets())
+        .SingleInstance();
+    autofac.Register(_ => new LoginTryLimiter())
         .SingleInstance();
 
     // Register WorldServer and inject dependencies

@@ -6,7 +6,9 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.World;
+using Maple2.Server.World.Login;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using ILogger = Serilog.ILogger;
@@ -19,21 +21,29 @@ public partial class GlobalService : Global.GlobalBase {
     private readonly GameStorage gameStorage;
     // Maintenance and a full server (LoginGateRules); none in tests that check the account only.
     private readonly ILoginGate? gate;
+    // The web login's tickets and failed tries (WorldServer's single ones); without them no ticket is given or taken.
+    private readonly LoginTickets? tickets;
+    private readonly LoginTryLimiter? tries;
 
     private readonly ILogger logger = Log.Logger.ForContext<GlobalService>();
     private static readonly object createLock = new();
 
     // One constructor only: gRPC builds the service with ActivatorUtilities.CreateFactory, which refuses a type with
     // two constructors it could call (every login failed with that). The gate comes from the container (WorldServer).
-    public GlobalService(GameStorage gameStorage, ILoginGate? gate = null) {
+    public GlobalService(GameStorage gameStorage, ILoginGate? gate = null, LoginTickets? tickets = null, LoginTryLimiter? tries = null) {
         this.gameStorage = gameStorage;
         this.gate = gate;
+        this.tickets = tickets;
+        this.tries = tries;
     }
 
     // A ban's times are stored in UTC (CreateBan); the database gives them back with no kind.
     private static long UtcEpoch(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds();
 
     public override Task<LoginResponse> Login(LoginRequest request, ServerCallContext context) {
+        if (request.Ticket.Length > 0) {
+            return Task.FromResult(TicketLogin(request));
+        }
 #if !DEBUG // Allow empty username for testing
         if (string.IsNullOrWhiteSpace(request.Username)) {
             return Task.FromResult(new LoginResponse {
@@ -92,19 +102,113 @@ public partial class GlobalService : Global.GlobalBase {
 
         bool isPasswordValid = db.VerifyPassword(account.Id, password);
         if (!isPasswordValid) {
-            return Task.FromResult(new LoginResponse {
-                Code = LoginResponse.Types.Code.ErrorPassword,
-                Message = "Incorrect Password.",
-            });
+            return Task.FromResult(WrongPassword());
         }
 
+        return Task.FromResult(Admit(db, account, machineId, clientIp));
+    }
+
+    private static LoginResponse WrongPassword() => new() {
+        Code = LoginResponse.Types.Code.ErrorPassword,
+        Message = "Incorrect Password.",
+    };
+
+    // A ticket from IssueTicket in place of the password: the ticket is used up here, then the login goes on as a
+    // password login after its password check (machine id, bans, maintenance and a full server).
+    private LoginResponse TicketLogin(LoginRequest request) {
+        var refused = new LoginResponse {
+            Code = LoginResponse.Types.Code.ErrorPassport,
+        };
+        if (tickets == null || !tickets.TryConsume(request.Ticket, out long accountId)) {
+            return refused;
+        }
+        var machineId = new Guid(request.MachineId);
+        using GameStorage.Request db = gameStorage.Context();
+        (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, request.ClientIp, machineId);
+        if (hwStatus is { IsBanned: true, Ban: not null }) {
+            return new LoginResponse {
+                Code = LoginResponse.Types.Code.Restricted,
+                Message = hwStatus.Ban.Reason,
+                AccountId = 0,
+                BanStart = UtcEpoch(hwStatus.Ban.CreatedAt),
+                BanExpiry = UtcEpoch(hwStatus.Ban.ExpiresAt),
+            };
+        }
+        Account? account = db.GetAccount(accountId);
+        return account == null ? refused : Admit(db, account, machineId, request.ClientIp);
+    }
+
+    // The web login (an HTTPS endpoint of the web server): the password is checked as Login checks it (a new id makes
+    // the account when AutoRegister is on), and a right one gets a one-use ticket for the login server. A wrong
+    // password and an unknown id get the same answer; an id or address with too many failed tries is refused without
+    // its password being checked.
+    public override Task<TicketResponse> IssueTicket(TicketRequest request, ServerCallContext context) {
+        return Task.FromResult(Ticket(request));
+    }
+
+    private TicketResponse Ticket(TicketRequest request) {
+        if (tickets == null || tries == null) {
+            return new TicketResponse { Result = new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport } };
+        }
+        string username = request.Username.Trim().ToLower();
+        string password = request.Password.Trim();
+        if (tries.Limited(username, request.ClientKey)) {
+            return new TicketResponse { Result = WrongPassword(), Limited = true };
+        }
+        TicketResponse Failed() {
+            tries.Failed(username, request.ClientKey);
+            return new TicketResponse { Result = WrongPassword() };
+        }
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || ResponseLoginData.IsTicket(username)) {
+            return Failed();
+        }
+
+        Account? account;
+        using (GameStorage.Request db = gameStorage.Context()) {
+            account = db.GetAccount(username);
+            if (account == null) {
+                if (!Constant.AutoRegister) {
+                    return Failed();
+                }
+                (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, request.ClientIp, default);
+                if (hwStatus is { IsBanned: true, Ban: not null }) {
+                    return Failed();
+                }
+                if (Refused(0, false) is { } refusedNew) {
+                    return new TicketResponse { Result = refusedNew };
+                }
+            } else if (!db.VerifyPassword(account.Id, password)) {
+                return Failed();
+            }
+        }
+        // The machine id comes with the ticket login, which stores it as a password login does for a new account.
+        if (account == null) {
+            if (CreateAccount(username, password, default, out Account existing) == null) {
+                // Another login made the account first: its password decides.
+                using GameStorage.Request db = gameStorage.Context();
+                if (!db.VerifyPassword(existing.Id, password)) {
+                    return Failed();
+                }
+            }
+            account = existing;
+        }
+
+        tries.Succeeded(username);
+        return new TicketResponse {
+            Result = new LoginResponse { AccountId = account.Id },
+            Ticket = tickets.Issue(account.Id),
+        };
+    }
+
+    // The checks after the password (or the ticket): machine id, bans, maintenance and a full server.
+    private LoginResponse Admit(GameStorage.Request db, Account account, Guid machineId, string clientIp) {
         if (account.MachineId != machineId) {
             logger.Warning("MachineId mismatch for account {AccountId}", account.Id);
             if (Constant.BlockLoginWithMismatchedMachineId) {
-                return Task.FromResult(new LoginResponse {
+                return new LoginResponse {
                     Code = LoginResponse.Types.Code.BlockNexonSn,
                     Message = "MachineId mismatch",
-                });
+                };
             }
         }
 
@@ -114,20 +218,20 @@ public partial class GlobalService : Global.GlobalBase {
 
         (bool IsBanned, Ban? Ban) status = db.GetBanStatus(account.Id, clientIp, machineId);
         if (status is { IsBanned: true, Ban: not null }) {
-            return Task.FromResult(new LoginResponse {
+            return new LoginResponse {
                 Code = LoginResponse.Types.Code.Restricted,
                 Message = status.Ban.Reason,
                 AccountId = account.Id,
                 BanStart = UtcEpoch(status.Ban.CreatedAt),
                 BanExpiry = UtcEpoch(status.Ban.ExpiresAt),
-            });
+            };
         }
 
         if (Refused(account.Id, AdminLevel.IsGm(account.AdminPermissions)) is { } refused) {
-            return Task.FromResult(refused);
+            return refused;
         }
 
-        return Task.FromResult(new LoginResponse { AccountId = account.Id });
+        return new LoginResponse { AccountId = account.Id };
     }
 
     // accountId 0: an account not made yet.

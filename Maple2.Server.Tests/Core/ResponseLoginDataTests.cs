@@ -61,4 +61,50 @@ public class ResponseLoginDataTests {
         Assert.That(reader.Position, Is.EqualTo(39));
         Assert.That(data, Is.EqualTo(new ResponseLoginData(1, "a", "b", 0, new Guid(MachineId), 9, 3, "KR")));
     }
+
+    // WriteLoginB (classobject.cpp:147, CClientPlatformNexonKorea's passport login): the ticket in the id's place, the
+    // hardware id string in the password's, short login type, int value, 16 bytes machine id, int machine value, int
+    // client value, no language. Its 28 bytes after the login type are as long as form A's with a two-letter language,
+    // so the ticket's prefix tells them apart.
+    private static byte[] TicketBytes(byte type, string ticket, string hardwareId, short loginType) {
+        var writer = new ByteWriter();
+        writer.WriteByte(type);
+        writer.WriteUnicodeString(ticket);
+        writer.WriteUnicodeString(hardwareId);
+        writer.WriteShort(loginType);
+        writer.WriteInt(0x0BADF00D);
+        writer.WriteBytes(MachineId);
+        writer.WriteInt(0x11223344);
+        writer.WriteInt(0x55667788);
+        return writer.Buffer.AsSpan(0, writer.Length).ToArray();
+    }
+
+    [TestCase("m2t.abcDEF-_0123", "")]
+    [TestCase("M2T.upper", "hardware")]
+    public void Read_TheTicketForm(string ticket, string hardwareId) {
+        byte[] bytes = TicketBytes(2, ticket, hardwareId, 3);
+
+        var reader = new ByteReader(bytes, 0);
+        ResponseLoginData data = ResponseLoginData.Read(reader);
+
+        Assert.Multiple(() => {
+            Assert.That(reader.Position, Is.EqualTo(bytes.Length));
+            Assert.That(data, Is.EqualTo(new ResponseLoginData(2, "", "", 3, new Guid(MachineId), 0x11223344, 0x55667788, "", ticket)));
+        });
+    }
+
+    // Form A with a two-letter language is as long as the ticket form: an id without the prefix stays form A.
+    [Test]
+    public void Read_FormAOfTheSameLength_StaysFormA() {
+        byte[] formA = ClientBytes(1, "m2tx", "pw", 0, 9, 3, "KR");
+        byte[] ticket = TicketBytes(1, "m2tx", "pw", 0);
+
+        ResponseLoginData data = ResponseLoginData.Read(new ByteReader(formA, 0));
+
+        Assert.Multiple(() => {
+            Assert.That(formA, Has.Length.EqualTo(ticket.Length));
+            Assert.That(data.Ticket, Is.Null);
+            Assert.That((data.User, data.Password, data.Language), Is.EqualTo(("m2tx", "pw", "KR")));
+        });
+    }
 }

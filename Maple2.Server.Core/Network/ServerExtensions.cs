@@ -7,6 +7,10 @@ namespace Maple2.Server.Core.Network;
 public enum ServerExtension {
     // Per-channel load in the channel lists (extension command ChannelLoad).
     ChannelLoad = 0,
+    // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
+    // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
+    // ticket instead of the password (ResponseLoginData's ticket form).
+    WebLogin = 8,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.
@@ -21,6 +25,8 @@ public readonly record struct ExtensionSet(ulong Bits) {
     public bool Has(ServerExtension extension) => (Bits & Bit(extension)) != 0;
 
     public ExtensionSet Intersect(ExtensionSet other) => new(Bits & other.Bits);
+
+    public ExtensionSet Union(ExtensionSet other) => new(Bits | other.Bits);
 
     public static ExtensionSet Of(params ServerExtension[] extensions) {
         ulong bits = 0;

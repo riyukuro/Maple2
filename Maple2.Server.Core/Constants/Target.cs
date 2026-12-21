@@ -36,6 +36,14 @@ public static class Target {
     // handshake, Network/ServerExtensions.cs). On, only clients that answer the offer get anything beyond retail packets.
     public static bool ServerExtensions = true;
 
+    // LOGIN_TICKET_URL: the HTTPS address of the web server's ticket endpoint (POST /login/ticket). Set, login
+    // connections offer the WebLogin extension with it; an address that is not https is ignored.
+    public static string LoginTicketUrl = "";
+
+    // PASSWORD_LOGIN=false refuses a login that carries a password (the original client's login dialog); only ticket
+    // logins (web login, a launcher's ticket) get in then.
+    public static bool PasswordLogin = true;
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -138,6 +146,15 @@ public static class Target {
 
         if (bool.TryParse(Environment.GetEnvironmentVariable("SERVER_EXTENSIONS"), out bool serverExtensions)) {
             ServerExtensions = serverExtensions;
+        }
+
+        if (Uri.TryCreate(Environment.GetEnvironmentVariable("LOGIN_TICKET_URL"), UriKind.Absolute, out Uri? ticketUrl)
+            && ticketUrl.Scheme == Uri.UriSchemeHttps) {
+            LoginTicketUrl = ticketUrl.AbsoluteUri;
+        }
+
+        if (bool.TryParse(Environment.GetEnvironmentVariable("PASSWORD_LOGIN"), out bool passwordLogin)) {
+            PasswordLogin = passwordLogin;
         }
 
         if (int.TryParse(Environment.GetEnvironmentVariable("CHANNEL_CAPACITY"), out int channelCapacity) && channelCapacity > 0) {

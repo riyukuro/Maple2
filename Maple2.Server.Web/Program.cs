@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Maple2.Server.Core.Constants;
@@ -47,11 +48,21 @@ builder.WebHost.UseKestrel(options => {
     options.Listen(new IPEndPoint(Target.BindAddress, webPort), listen => {
         listen.Protocols = HttpProtocols.Http1;
     });
-    // Omitting for now since HTTPS requires a certificate
-    // options.Listen(new IPEndPoint(IPAddress.Loopback, 443), listen => {
-    //     listen.UseHttps();
-    //     listen.Protocols = HttpProtocols.Http1;
-    // });
+    // HTTPS (the web login's ticket endpoint, LoginTicketController) when WEB_HTTPS_PORT and a PEM certificate chain
+    // and key (WEB_HTTPS_CERT, WEB_HTTPS_KEY) are set.
+    if (int.TryParse(Environment.GetEnvironmentVariable("WEB_HTTPS_PORT"), out int httpsPort) && httpsPort > 0) {
+        string? certPath = Environment.GetEnvironmentVariable("WEB_HTTPS_CERT");
+        string? keyPath = Environment.GetEnvironmentVariable("WEB_HTTPS_KEY");
+        if (string.IsNullOrEmpty(certPath) || string.IsNullOrEmpty(keyPath)) {
+            Log.Logger.Error("WEB_HTTPS_PORT is set without WEB_HTTPS_CERT and WEB_HTTPS_KEY: no HTTPS");
+        } else {
+            X509Certificate2 certificate = X509Certificate2.CreateFromPemFile(certPath, keyPath);
+            options.Listen(new IPEndPoint(Target.BindAddress, httpsPort), listen => {
+                listen.UseHttps(certificate);
+                listen.Protocols = HttpProtocols.Http1;
+            });
+        }
+    }
 });
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
 builder.Services.AddMemoryCache(options => options.SizeLimit = Maple2.Server.Web.Controllers.WebController.WebCacheEntries);
@@ -64,6 +75,11 @@ builder.Logging.AddSerilog(dispose: true);
 builder.Services.AddGrpcClient<Login.LoginClient>(options => {
     string loginService = Environment.GetEnvironmentVariable("GRPC_LOGIN_IP") ?? IPAddress.Loopback.ToString();
     options.Address = new Uri($"http://{loginService}:{Target.GrpcLoginPort}");
+});
+
+// The web login asks the world for its tickets (LoginTicketController).
+builder.Services.AddGrpcClient<Maple2.Server.Global.Service.Global.GlobalClient>(options => {
+    options.Address = Target.GrpcWorldUri;
 });
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
