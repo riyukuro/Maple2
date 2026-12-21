@@ -57,6 +57,12 @@ public class PortalReachTests : TriggerTestBase {
             typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
         }
         test.TakeSent();
+        UsePortal();
+        return Field;
+    }
+
+    // The client's use of portal 2 (RequestMoveField 0).
+    private void UsePortal() {
         FieldManager field = Field;
         new MoveFieldHandler().Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
@@ -67,7 +73,6 @@ public class PortalReachTests : TriggerTestBase {
             writer.WriteUnicodeString("");
             writer.WriteUnicodeString("");
         }));
-        return field;
     }
 
     [Test]
@@ -237,6 +242,30 @@ public class PortalReachTests : TriggerTestBase {
     public void AHeldUse_IsNotUsedByADeadPlayer() {
         StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
         typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
+        Sync(ActorState.Ladder, InTheBox);
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // A use held on another field (the one the player left) is not used by a sync on this one, and is dropped.
+    [Test]
+    public void AHeldUse_FromAnotherField_IsDropped() {
+        StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        var left = (FieldManager) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(FieldManager));
+        test.Session.Player.HeldPortalUse = test.Session.Player.HeldPortalUse! with { Field = left };
+        Sync(ActorState.Ladder, InTheBox);
+        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(test.Session.Player.HeldPortalUse, Is.Null);
+    }
+
+    // A second use that the server takes in the box replaces the held one: the portal is used once, not again by the
+    // next sync in the box.
+    [Test]
+    public void AUseInTheBox_ClearsTheHeldUse() {
+        StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        test.Session.Player.Position = InTheBox;
+        UsePortal();
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
+        Assert.That(test.Session.Player.HeldPortalUse, Is.Null);
         Sync(ActorState.Ladder, InTheBox);
         Assert.That(test.TakeSent(), Is.Empty);
     }
