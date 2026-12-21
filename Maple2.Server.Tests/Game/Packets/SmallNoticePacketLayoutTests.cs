@@ -9,7 +9,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 // Layouts against the client's readers (commonfiles and client sources):
 // NpcNotice: CSceneStateGame::OnNpcNotice (scenestategame.cpp:9145), a mode byte then per mode: 0 the unicode text and
 // the int duration; 1 and 2 the int object id and a unicode string; 3 the kind byte, the int duration (the popup's
-// npc id slot, "duration" in its xml), four ansi strings (name, icon, sound, script) and the unicode text.
+// npc id slot, "duration" in its xml), four ansi strings (the movie clip, illust, voice, sound) and the unicode text.
 // UiText: CSceneStateGame::FUN_141731190, int actor, int stat, int value.
 // SuperWorldChat: CNetworkService::FUN_14153f8c0, byte kind, int actor, and for kind 0 the int item id.
 // QuizEvent: UIQuizDialog::OnQuizPacket (uiquizdialog.cpp:128).
@@ -42,6 +42,24 @@ public class SmallNoticePacketLayoutTests {
     public void NpcNoticeSidePopup_WritesTheClientsKindByte(NodePopupType kind, string expected) {
         Assert.That(Hex(NpcNoticePacket.SidePopup(kind, 9, "ill", "voi", "scr", "snd")),
             Is.EqualTo(Op(SendOp.NpcNotice) + "03" + expected + Int(9) + Ansi("") + Ansi("ill") + Ansi("voi") + Ansi("snd") + Uni("scr")));
+    }
+
+    // NpcNotice mode 3 field by field (OnNpcNotice reads u8 kind, i32, narrow string x4, unicode text; AddPopup sends them to the
+    // movie as type, duration, movie, illust, voice, sound, msg): changing one argument changes only its own slot.
+    [Test]
+    public void NpcNoticeSidePopup_EachFieldHasItsSlot() {
+        string Packet(int duration, string ill, string voi, string snd, string txt) =>
+            Hex(NpcNoticePacket.SidePopup(NodePopupType.Talk, duration, ill, voi, txt, snd));
+        string Expected(int duration, string ill, string voi, string snd, string txt) =>
+            Op(SendOp.NpcNotice) + "03" + "00" + Int(duration) + Ansi("") + Ansi(ill) + Ansi(voi) + Ansi(snd) + Uni(txt);
+
+        Assert.Multiple(() => {
+            Assert.That(Packet(333, "", "", "", ""), Is.EqualTo(Expected(333, "", "", "", "")), "duration, the i32 after the kind");
+            Assert.That(Packet(0, "illust", "", "", ""), Is.EqualTo(Expected(0, "illust", "", "", "")), "illust, the second narrow string");
+            Assert.That(Packet(0, "", "voice", "", ""), Is.EqualTo(Expected(0, "", "voice", "", "")), "voice, the third");
+            Assert.That(Packet(0, "", "", "sound", ""), Is.EqualTo(Expected(0, "", "", "sound", "")), "sound, the fourth");
+            Assert.That(Packet(0, "", "", "", "$AI__X__0$"), Is.EqualTo(Expected(0, "", "", "", "$AI__X__0$")), "text, the unicode string");
+        });
     }
 
     [Test]

@@ -147,6 +147,10 @@ public class AiMapper : TypeMapper<AiMetadata> {
         _ => NodePopupType.Talk,
     };
 
+    public static AiMetadata.SidePopupNode MapSidePopup(string name, AiMetadata.Entry[] entries, SidePopupNode sidePopup) =>
+        new(Name: name, Entries: entries, Type: PopupKind(sidePopup.type), Illust: sidePopup.illust, Duration: sidePopup.duration,
+            Script: sidePopup.script, Sound: sidePopup.sound, Voice: sidePopup.voice);
+
     public static AiMetadata.ShowVibrateNode MapShowVibrate(string name, AiMetadata.Entry[] entries, ShowVibrateNode showVibrate) =>
         new(Name: name, Entries: entries, GroupId: showVibrate.groupID, Cooltime: showVibrate.cooltime);
 
@@ -540,16 +544,7 @@ public class AiMapper : TypeMapper<AiMetadata> {
             case ShowVibrateNode showVibrate:
                 return MapShowVibrate(node.name, childNodes.ToArray(), showVibrate);
             case SidePopupNode sidePopup:
-                return new AiMetadata.SidePopupNode(
-                    Name: node.name,
-                    Entries: childNodes.ToArray(),
-                    Type: PopupKind(sidePopup.type),
-                    Illust: sidePopup.illust,
-                    Duration: sidePopup.duration,
-                    Script: sidePopup.script,
-                    Sound: sidePopup.sound,
-                    Voice: sidePopup.voice
-                );
+                return MapSidePopup(node.name, childNodes.ToArray(), sidePopup);
             case SetValueRangeTargetNode setValueRangeTarget:
                 return new AiMetadata.SetValueRangeTargetNode(
                     Name: node.name,
