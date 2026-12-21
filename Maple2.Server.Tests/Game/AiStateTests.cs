@@ -1809,6 +1809,21 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.NpcNotice), Is.EqualTo(2));
     }
 
+    // A sidePopup node is served with the client's kind byte (NpcNotice mode 3: 0 talk, 1 movie, 2 cutin, 3 talkbottom):
+    // an AI cutin popup goes out as 2.
+    [TestCase(NodePopupType.Talk, (byte) 0)]
+    [TestCase(NodePopupType.CutIn, (byte) 2)]
+    public void SidePopupNode_IsServedWithTheClientsKind(NodePopupType type, byte expected) {
+        Spawn([new SidePopupNode("sidePopup", [], type, "illust", 3000, "script", "sound", "voice")]);
+
+        npc.AiState.Update(Field.FieldTick);
+
+        byte[][] notices = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcNotice).ToArray();
+        Assert.That(notices, Has.Length.EqualTo(1));
+        Assert.That(notices[0][3], Is.EqualTo(expected), "kind byte after the op code and the mode");
+        Assert.That(notices[0], Is.EqualTo(NpcNoticePacket.SidePopup(type, 3000, "illust", "voice", "script", "sound").ToArray()));
+    }
+
     // targetEffect: NpcNotice mode 1 names the npc that carries the effect (the client finds it with FindNpcById and
     // sets its owner effect), so the packet holds the acting npc's object id, not the id of the player it fights.
     [Test]

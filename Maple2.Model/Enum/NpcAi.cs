@@ -59,7 +59,11 @@ public enum NodeBuffType {
     Remove,
 }
 
+// The side popup kind byte of NpcNotice mode 3 (CSceneStateGame::OnNpcNotice, scenestategame.cpp:9145-9196, the UISidePopupTalk
+// kinds): the values are the client's, not the AI xml's (its sidePopup type is talk 1, cutin 2; AiMapper.PopupKind maps it).
 public enum NodePopupType : byte {
-    Talk,
-    CutIn,
+    Talk = 0,
+    Movie = 1,
+    CutIn = 2,
+    TalkBottom = 3,
 }

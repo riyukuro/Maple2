@@ -30,8 +30,18 @@ public class SmallNoticePacketLayoutTests {
             Assert.That(Hex(NpcNoticePacket.TargetEffect(7, "E")), Is.EqualTo(Op(SendOp.NpcNotice) + "01" + Int(7) + Uni("E")));
             Assert.That(Hex(NpcNoticePacket.Animation(7, "S")), Is.EqualTo(Op(SendOp.NpcNotice) + "02" + Int(7) + Uni("S")));
             Assert.That(Hex(NpcNoticePacket.SidePopup(NodePopupType.CutIn, 9, "ill", "voi", "scr", "snd")),
-                Is.EqualTo(Op(SendOp.NpcNotice) + "03" + "01" + Int(9) + Ansi("") + Ansi("ill") + Ansi("voi") + Ansi("snd") + Uni("scr")));
+                Is.EqualTo(Op(SendOp.NpcNotice) + "03" + "02" + Int(9) + Ansi("") + Ansi("ill") + Ansi("voi") + Ansi("snd") + Uni("scr")));
         });
+    }
+
+    // NpcNotice mode 3 u8 kind (CSceneStateGame::OnNpcNotice, scenestategame.cpp:9172): 0 talk, 1 movie, 2 cutin, 3 talkbottom.
+    [TestCase(NodePopupType.Talk, "00")]
+    [TestCase(NodePopupType.Movie, "01")]
+    [TestCase(NodePopupType.CutIn, "02")]
+    [TestCase(NodePopupType.TalkBottom, "03")]
+    public void NpcNoticeSidePopup_WritesTheClientsKindByte(NodePopupType kind, string expected) {
+        Assert.That(Hex(NpcNoticePacket.SidePopup(kind, 9, "ill", "voi", "scr", "snd")),
+            Is.EqualTo(Op(SendOp.NpcNotice) + "03" + expected + Int(9) + Ansi("") + Ansi("ill") + Ansi("voi") + Ansi("snd") + Uni("scr")));
     }
 
     [Test]

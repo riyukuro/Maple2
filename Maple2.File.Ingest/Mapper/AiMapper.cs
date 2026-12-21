@@ -140,6 +140,13 @@ public class AiMapper : TypeMapper<AiMetadata> {
     // name="slaveCount" slaveCount="N" slaveCountOp="Greater", 6 conditions (the Seolnunyi friends). The second form
     // has no count, so it must not become a count="0" test.
     // ShowVibrate's cooltime (KR: 3 nodes, 82000) was dropped here, so a vibrate group showed on every pass.
+    // The AI xml names a sidePopup's type talk (1) or cutin (2). The metadata keeps the client's side popup kind byte, so it
+    // is mapped by name; casting the xml number put a talk popup on the client's movie kind.
+    public static NodePopupType PopupKind(Maple2.File.Parser.Enum.NodePopupType type) => type switch {
+        Maple2.File.Parser.Enum.NodePopupType.cutin => NodePopupType.CutIn,
+        _ => NodePopupType.Talk,
+    };
+
     public static AiMetadata.ShowVibrateNode MapShowVibrate(string name, AiMetadata.Entry[] entries, ShowVibrateNode showVibrate) =>
         new(Name: name, Entries: entries, GroupId: showVibrate.groupID, Cooltime: showVibrate.cooltime);
 
@@ -536,7 +543,7 @@ public class AiMapper : TypeMapper<AiMetadata> {
                 return new AiMetadata.SidePopupNode(
                     Name: node.name,
                     Entries: childNodes.ToArray(),
-                    Type: (NodePopupType) sidePopup.type,
+                    Type: PopupKind(sidePopup.type),
                     Illust: sidePopup.illust,
                     Duration: sidePopup.duration,
                     Script: sidePopup.script,
