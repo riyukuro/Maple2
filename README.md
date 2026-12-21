@@ -154,8 +154,9 @@ the skin table, the items and the names from the played pack with these files ov
   lines of [Maple Survival](FORK.md#maple-survival-mushking-royale) (squad-only matches, re-invite, the season window
   and rankings, revival of squad members). Some answers are chosen here because neither the client nor the data
   settles them; FORK says "Chosen here" for each.
-- **Not built:** a few sub-types the client sends still have no handler, such as the guild emblem (Guild 65);
-  [Known not to work](FORK.md#known-not-to-work) lists them per system.
+- **Not built:** 18 packet sub-types the client can build still have no case in the server (two of them in a
+  handler that exists: Shop 13 and a GM debug mode; three that the client never sends, such as the guild emblem
+  text, Guild 65; 13 in nine opcodes with no handler); [Known not to work](FORK.md#known-not-to-work) lists them.
 
 Most changes are checked by tests only. Some were also tried in a game, for example with two MS2Godot clients on a
 fork channel. The commit says which: many have a `Live try:` line, and most of those say it was not run.

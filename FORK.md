@@ -87,7 +87,7 @@ Results today:
 | client to server | 680 | 239 | 5 | 67 | 369 |
 | server to client | 1,193 | 592 | 4 | 0 | 597 |
 
-The 67 client-to-server fails are all sub-types the server does not handle (listed below).
+The 67 client-to-server fails are the checker's last run, which counted the sub-types the server did not handle then; the checker has not been re-run since, and the count under "Known not to work" below (every client send against the server's handlers) is the current one, with far fewer unhandled sub-types.
 
 Server-to-client rows whose layout depends on client state are checked once per branch the client can take; a row passes when one branch reads the packet exactly. Of the server-to-client passes, 10 are weak (only a branch that ignores the packet, or a guessed condition, fits).
 
@@ -1986,17 +1986,22 @@ The client reads no reply of its own for the first three; it shows the normal it
 
 ## Known not to work
 
-The client sends 22 sub-types that the server does not handle yet. They are listed here per system, with the number of unhandled sub-types:
+The count was redone over every client send: each place the client builds a packet of a client-to-server opcode and writes its sub-type byte (842 send sites of 167 opcodes, 690 opcode and sub-type rows, 627 of them with a sub-type byte), against the `case` labels of the server's handlers. A sub-type the client takes from a variable (a lobby index, a state change) was resolved from the calling code where possible. Before, this section counted 22 sub-types from a count that was never redone; every system it listed (EventReward, RequestItemEnchant, RequestCube, HomeAction, Quest, RoomDungeon, FurnishingStorage, InteractObject, Ugc) now has a case for each sub-type the client sends, except the ones under "Narrowed" below. Today 18 rows have no case:
 
-| system | count | system | count | system | count |
-|---|---|---|---|---|---|
-| EventReward | 7 | Guild | 1 | Wedding | 0 |
-| RequestItemEnchant | 3 | RequestCube | 3 | HomeAction | 2 |
-| Quest | 2 | RoomDungeon | 1 | Party | 0 |
+| kind | rows | which |
+|---|---|---|
+| a handler exists, the sub-type has no case, the client sends it | 2 | Shop 13, SetDebugMode 9 |
+| the client has a sender that nothing calls (never sent) | 3 | Guild 65, BlackMarket 6, MaidCraftItem 8 |
+| the opcode has no handler at all | 13 | Gamble 0, NameChange, NexonArena 0, 1, 2 and one with a variable sub-type, Patch 0 and 4, Pong, RelocateWorld 5, SmartRecommendBilling 0, SyncWorld, WaitingTicket 1 |
 
-These systems have one unhandled sub-type each: FurnishingStorage, InteractObject, Ugc.
+- Shop 13 (the new-products page) is sent by `UIShopDialog::FillNewProducts` (uishopdialog.cpp:2264) when a shop with new products opens that page; the answer needs `shop_specialRandom_new.xml`, which is not ingested (see the shop notes above). The page stays empty.
+- SetDebugMode 9 is sent by the trigger debug dialog (`TriggerDebugDialog`, triggerdebugdialog.cpp:176; uidialogcenterdialog.cpp:412 and :424), a GM-only window. The handler is behind the GM check and logs it as not handled.
+- Guild 65 (`SendGuildMode65`, guildmanager.cpp:689), BlackMarket 6 (`SendBlackMarketMode6`, blackmarketman.cpp:163) and MaidCraftItem 8 (`CManufactureManager::SendRequest8`, manufacturemanager.cpp:396) are senders with no caller in the client, so a normal client never sends them. They are counted, not hidden: the server has no case for any of them.
+- The opcodes with no handler: Gamble 0 (the talk script action `StartGambleDialog`, uitalkcinematic.cpp:1146), NameChange (the confirm of the name change item in the inventory, uiinventorydialog.cpp:1414), SmartRecommendBilling 0 (uismartrecommendbillingdialog.cpp:202), WaitingTicket 1 (the server list's queue confirm, uiserverlistdialog.cpp:724), RelocateWorld 5 (the reconnect path of `CNetworkService`, networkservice.cpp:867), SyncWorld (`WorldService::SendSyncWorld`, worldservice_1.cpp:760, called while the world loads), Pong (the answer to a server ping, `CNetworkService::OnPingRequest`), Patch 0 and 4 (the client's own patcher, networkservice.cpp:540 and onlinepatchmanagercli.cpp:239) and NexonArena (the platform code, ms2clientplatformtencent.cpp:243 to :371). These are real gaps for a client that reaches them; the server has no handler for them. Not traced here: which of them a retail login and play session reaches (NameChange and Gamble are the two a player can reach through normal play).
+- One more row is read and drops: State 1 (landing, `MyPC::SendStateChange`, mypc.cpp:3658) has the handler reading its body and no case, since there is nothing to apply.
+- Sub-types that stay not proven, because the sub-type byte comes from client state and was not traced to its callers: RequestSetCraftMode (the mode of the caller), SystemShop (the shop's sort kind or an npc object id), RequestHomeBank (the kind of the home convenience state), UserSync, RideSync and GuideObjectSync (their first field is a client constant or a kind, not a sub-type). RoomDungeon was resolved: the client sends only lobby indexes 4, 12, 13 and 14 (`UIDungeonControlCenter::FUN_140c0dc60`, uidungeoncategory.cpp), the `ChaosRaidLobby`, `ReverseRaidLobby`, `ColosseumLobby` and `LapentaLobby` cases of `DungeonRoomHandler`.
 
-Guild handling is switched on (`HandlingOn` in `GuildHandler.cs`). The Guild count above uses this measure: the 39 sub-types that the client writes (one writer each in `CGuildManager`), minus those with a `case` in the switch of `GuildHandler.cs`. That leaves 1: 65 (emblem). A second measure, not in the table: no sub-type is left with a case that only reads the body or writes a debug line and changes nothing. The count was 6 before and the total 47; neither measure gives 6 today.
+Guild handling is switched on (`HandlingOn` in `GuildHandler.cs`). The Guild count uses this measure: the 39 sub-types that the client writes (one writer each in `CGuildManager`), minus those with a `case` in the switch of `GuildHandler.cs`. That leaves 1: 65 (emblem). A second measure, not in the table: no sub-type is left with a case that only reads the body or writes a debug line and changes nothing. The total is 1 (65).
 
 Guild rank rights, as the client tests them before it sends: invite 2, expel 4, notice 8, change a member's rank 32, emblem 64. The notice and emblem buttons of the guild window are enabled from rights 8 and 64 (and for the leader), so a rank with rights 3 has both grey and sends nothing. The server sends a changed rank (29, with the rights) and a changed member rank (21) to every member in the form the client reads, and the client stores them and hands them to the window; an open window showed the new rank name, the new member rank and the invite button only after it was reopened in the live try. That part is inside the window's Flash file and is not answered by a packet.
 
