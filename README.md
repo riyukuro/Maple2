@@ -1,16 +1,23 @@
 # Maple2 for the KMS2 client, build 2525
 
 This is a fork of [Maple2](https://github.com/MS2Community/Maple2), the MapleStory2 server emulator in C#, for the
-Korean MapleStory2 client, build 2525. Its branch is `kms2525`. Upstream's own README text is kept below, under
-[Upstream](#upstream).
+Korean MapleStory2 client, build 2525. Its branch is `kms2525`. The fork is standalone: it no longer takes upstream
+changes, and where an inherited system works differently from the client, it is rewritten from the client. Upstream's
+own README text and credit are kept below, under [Upstream](#upstream).
 
-The server assumes its players run the restored client: [MS2Recomp](https://github.com/riyukuro/MS2Recomp), branch
-[`restore`](https://github.com/riyukuro/MS2Recomp/tree/restore), a recompiled KMS2 client with features that the KMS2
-build lacks or cannot reach, such as Mushking Royale (Maple Survival) and the Crimson Tear Mine arena row. A stock KR
-client of build 2525 works too. Set `MS2_SURVIVAL_CLIENT=0` for it: the server then stops sending the survival lobby,
-season and queue state that only the restored client reads. Everything outside Mushking Royale is the same for both
-clients on the server side; the stock client only lacks the restored windows (see
-[Maple Survival](FORK.md#maple-survival-mushking-royale)).
+Three clients play on it:
+
+- [MS2Godot](https://github.com/riyukuro/MS2Godot), a new client built on Godot that reads your own KMS2 client data.
+  It is the main client today. It also uses the server extensions: the channel load in the server list and the
+  HTTPS ticket login (see "Server extensions" in [Fixes so far](FORK.md#fixes-so-far-by-system)).
+- The restored client: [MS2Recomp](https://github.com/riyukuro/MS2Recomp), branch
+  [`restore`](https://github.com/riyukuro/MS2Recomp/tree/restore), a recompiled KMS2 client with features that the KMS2
+  build lacks or cannot reach, such as Mushking Royale (Maple Survival) and the Crimson Tear Mine arena row.
+- A stock KR client of build 2525. Set `MS2_SURVIVAL_CLIENT=0` for it: the server then stops sending the survival
+  lobby, season and queue state that only the restored client reads. It lacks the restored windows (see
+  [Maple Survival](FORK.md#maple-survival-mushking-royale)).
+
+The restored and stock clients get retail packets only; outside Mushking Royale the server treats them the same.
 
 [FORK.md](FORK.md) is the full record: every change, by system, with the client function it follows.
 
@@ -50,7 +57,8 @@ After you pull an update:
 
 The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other machines, set `MS2_BIND_IP`
 (`0.0.0.0` for all interfaces) together with upstream's `GAME_IP` and `LOGIN_IP`. The server has no hardening for the
-open internet beyond upstream's. With `docker compose`, the servers bind all interfaces inside their containers (so they
+open internet beyond upstream's. Login listens on port 20001, each Game channel on 20002 plus its channel id, and Web
+on 4000 (`WEB_PORT`). With `docker compose`, the servers bind all interfaces inside their containers (so they
 reach each other), and `MS2_BIND_IP` in `.env` is the host address their ports are published on, loopback when unset.
 
 ## Operator settings
@@ -89,6 +97,13 @@ Servers:
 | `MS2_DEBUG_FLOOD` | Game | off | `on` turns on the GM test hook `/debug flood`, which hands the server bursts of client packets to trigger these limits. Keep it off on a public server: a GM is not limited, so the hook could flood players. |
 | `MS2_CONTENT_SHUTDOWN` | Game | none | Content ids (1 to 116, comma separated, decimal or `0x` hex) that the client turns off. It changes only the client's windows: the server does not refuse a shut content's requests. |
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |
+| `CASH_TEST_CATALOG` | Game | off | `true` turns on a test cash shop catalog: the cash shop window lists its test products, shows the merets as the balance, and buys and gifts them for merets. Off, the window lists nothing. |
+| `SERVER_EXTENSIONS` | Login, Game | on | `false` keeps the hello at its retail 19 bytes, so no client is offered an extension. On, only a client that answers the offer (MS2Godot) gets anything beyond retail packets. |
+| `WEB_HTTPS_PORT`, `WEB_HTTPS_CERT`, `WEB_HTTPS_KEY` | Web | unset | An HTTPS listener with a PEM certificate chain and key, for the ticket login (`POST /login/ticket`). The port without both files logs an error and serves no HTTPS. |
+| `LOGIN_TICKET_URL` | Login | unset | The `https` address of that ticket endpoint. When set, login connections offer the ticket login to clients that take extensions. An address that is not `https` is ignored. |
+| `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. |
+| `PLAYER_STUN_REFUSES` | Game | off | `1` refuses a skill cast, an item use or a ride request from a player the server holds a stun effect on. Off, these are only logged. |
+| `SKILL_GATE_LOG` | Game | off | `1` logs a cast the client's own checks would have stopped, by the state its client last reported. Nothing is refused. |
 | `CHANNEL_CAPACITY` | all | `200` | Players per channel. It sets the server list's traffic bar and when a login is refused as a full server (GM accounts pass). |
 | `MAINTENANCE_MESSAGE` | World | unset | Turns maintenance on at start with this text. Logins are refused with it (GM accounts pass). The GM command `maintenance` changes it while the server runs. |
 | `DESIGN_LAB` | Game | `gm` | Who may use `/designlab` (a private room of the GameMaker map): `gm` GameMaster accounts, `all` any character of level 10 or above, `off` nobody. See "Design lab room" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
@@ -131,7 +146,7 @@ the skin table, the items and the names from the played pack with these files ov
 
 ## Status
 
-- **Works:** most of the game the KMS2 client reaches, in the 860 or so entries of
+- **Works:** most of the game the KMS2 client reaches, in the 1,170 or so entries of
   [Fixes so far, by system](FORK.md#fixes-so-far-by-system): packet layouts checked against the client, combat and
   skills, items and enchanting, quests and events, guilds, housing, dungeons, PvP and the arenas, rankings, Mushking
   Royale with the restored client.
@@ -139,10 +154,11 @@ the skin table, the items and the names from the played pack with these files ov
   lines of [Maple Survival](FORK.md#maple-survival-mushking-royale) (squad-only matches, re-invite, the season window
   and rankings, revival of squad members). Some answers are chosen here because neither the client nor the data
   settles them; FORK says "Chosen here" for each.
-- **Not built:** 22 sub-types the client sends have no handler yet; [Known not to work](FORK.md#known-not-to-work)
-  lists them per system.
+- **Not built:** a few sub-types the client sends still have no handler, such as the guild emblem (Guild 65);
+  [Known not to work](FORK.md#known-not-to-work) lists them per system.
 
-Most changes have been checked by tests only, not in a live game.
+Most changes are checked by tests only. Some were also tried in a game, for example with two MS2Godot clients on a
+fork channel. The commit says which: many have a `Live try:` line, and most of those say it was not run.
 
 ## How changes are made
 
