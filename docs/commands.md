@@ -781,6 +781,16 @@ Usage: `/debug anims [enable]`
 | --- | --- | --- | --- |
 | `enable` | true/false | no | Enables & disables debug messages. Prints all animation state if true. Default: `true`. |
 
+##### `/debug flood`
+
+Hands a burst of client packets to the server (abuse check test).
+
+Usage: `/debug flood [args...]`
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `args` | text list (one or more) | no | tape on\|hold\|off; chat &lt;type&gt; &lt;count&gt; &lt;text&gt;; whisper &lt;count&gt; &lt;name&gt; &lt;text&gt;; trade &lt;count&gt; [name]; replay &lt;op&gt; &lt;count&gt; |
+
 ##### `/debug logout`
 
 Logs out.
