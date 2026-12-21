@@ -600,8 +600,14 @@ public abstract class Session : IDisposable {
         try { lock (typeof(Session)) File.AppendAllText(Path.Combine(dir, $"pkt.{characterId}.log"), line + "\n"); } catch (IOException) { }
     }
     private void TstCapture(short op, ReadOnlySpan<byte> packet) {
-        TstAppend(CharacterId, $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}");
+        TstAppend(CharacterId, TstText(op, packet));
     }
+
+    // The TST_PKT_DIR line of a received packet: a login shows its length only, as in the packet log (RecvText).
+    public static string TstText(short op, ReadOnlySpan<byte> packet) =>
+        (RecvOp) op == RecvOp.ResponseLogin
+            ? $"0x{op:X4}\t{packet.Length}\t(a login: not shown)"
+            : $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}";
 
     public string ExtractIp() {
         int lastColon = name.LastIndexOf(':');

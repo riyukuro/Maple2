@@ -127,4 +127,20 @@ public class ResponseLoginDataTests {
         byte[] other = [0x01, 0x00, 0xAB];
         Assert.That(Session.RecvText(other), Is.EqualTo("01 00 AB"));
     }
+
+    // The local test capture (TST_PKT_DIR) writes received packets to a file: a login shows its length only there too.
+    [Test]
+    public void TheTestCaptureShowsNeitherThePasswordNorTheTicket() {
+        const string ticket = ResponseLoginData.TicketPrefix + "capturetest";
+        foreach ((string user, string secret) in new[] { ("someone", "pw-in-capture"), (ticket, ticket) }) {
+            byte[] body = ClientBytes(1, user, user == ticket ? "" : secret, 0, 0, 0, "KR");
+            byte[] packet = [0x03, 0x00, .. body];
+            string line = Session.TstText(0x0003, packet);
+            Assert.Multiple(() => {
+                Assert.That(line, Is.EqualTo($"0x0003\t{packet.Length}\t(a login: not shown)"));
+                Assert.That(line, Does.Not.Contain(Convert.ToHexString(Encoding.Unicode.GetBytes(secret))));
+            });
+        }
+        Assert.That(Session.TstText(0x0001, [0x01, 0x00, 0xAB]), Is.EqualTo("0x0001\t3\t0100AB"));
+    }
 }
