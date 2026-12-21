@@ -908,8 +908,11 @@ public sealed class TestGameSession {
         public readonly List<int> ChannelList = [1, 2];
         // The characters on each listed channel (ChannelsResponse.channel_online); empty: a World that sends no counts.
         public readonly List<int> ChannelOnline = [];
+        // The deadline of the last Channels call (null: none was set).
+        public DateTime? ChannelsDeadline;
 
         public override ChannelsResponse Channels(ChannelsRequest request, CallOptions options) {
+            ChannelsDeadline = options.Deadline;
             var response = new ChannelsResponse();
             response.Channels.AddRange(ChannelList);
             response.ChannelOnline.AddRange(ChannelOnline);

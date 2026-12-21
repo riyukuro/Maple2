@@ -13,6 +13,7 @@ using Maple2.Server.World.Service;
 using GameExtensionHandler = Maple2.Server.Game.PacketHandlers.ExtensionHandler;
 using GameVersionHandler = Maple2.Server.Game.PacketHandlers.ResponseVersionHandler;
 using LoginExtensionHandler = Maple2.Server.Login.PacketHandlers.ExtensionHandler;
+using ServerEnterHandler = Maple2.Server.Login.PacketHandlers.ServerEnterHandler;
 using LoginVersionHandler = Maple2.Server.Login.PacketHandlers.ResponseVersionHandler;
 
 namespace Maple2.Server.Tests.Core;
@@ -78,7 +79,7 @@ public class ServerExtensionTests {
 
         new LoginVersionHandler().Handle(session, TestGameSession.Packet(RetailVersion));
         List<byte[]> afterVersion = test.TakeSent();
-        session.ListServers(test.AccountId);
+        session.ListServers(test.AccountId, sendChannelLoad: true);
         new LoginExtensionHandler().Handle(session, TestGameSession.Packet(writer => writer.WriteByte((byte) ExtensionCommand.ChannelLoad)));
 
         Assert.Multiple(() => {
@@ -112,7 +113,7 @@ public class ServerExtensionTests {
             writer.WriteInt(1234); // a later version's field after the bits
         }));
         test.TakeSent();
-        session.ListServers(test.AccountId);
+        session.ListServers(test.AccountId, sendChannelLoad: true);
 
         byte[] load = ExtensionPackets(test.TakeSent()).Single();
         var reader = new ByteReader(load, 2);
@@ -149,7 +150,7 @@ public class ServerExtensionTests {
             writer.WriteByte((byte) bits);
         }));
         test.TakeSent();
-        session.ListServers(test.AccountId);
+        session.ListServers(test.AccountId, sendChannelLoad: true);
 
         Assert.Multiple(() => {
             Assert.That(session.Extensions.IsEmpty, Is.True);
@@ -242,6 +243,63 @@ public class ServerExtensionTests {
             Assert.That(session.TakeChannelLoadTurn(5000 + Session.ChannelLoadWait), Is.True);
         });
         session.Dispose();
+    }
+
+    // The load goes with the server list login's list only: the list sent at ServerEnter (back to the character list)
+    // has no channel to pick, so a client that agreed gets no load with it.
+    [Test]
+    public void OnlyTheServerListLoginsListSendsTheLoad() {
+        var test = new TestLoginSession();
+        test.World.ChannelOnline = 50;
+        LoginSession session = test.Start();
+        session.WriteHello();
+        new LoginVersionHandler().Handle(session, VersionWithBlock(1));
+        test.TakeSent();
+
+        new ServerEnterHandler().Handle(session, TestGameSession.Packet(writer => writer.WriteInt(1)));
+        List<byte[]> atServerEnter = test.TakeSent();
+        session.ListServers(test.AccountId, sendChannelLoad: true);
+        List<byte[]> atServerList = test.TakeSent();
+
+        Assert.Multiple(() => {
+            Assert.That(session.Extensions.Has(ServerExtension.ChannelLoad), Is.True);
+            Assert.That(atServerEnter.Select(TestGameSession.Op), Does.Contain(SendOp.ServerList));
+            Assert.That(ExtensionPackets(atServerEnter), Is.Empty);
+            Assert.That(ExtensionPackets(atServerList), Has.Count.EqualTo(1));
+        });
+        session.Dispose();
+    }
+
+    // An ask waits at most ChannelsDeadline for the World on a login and on a game connection: it is answered on the
+    // packet thread, and a World slow to answer must not hold the session for a word beside the channel.
+    [Test]
+    public void AnAskWaitsForTheWorldOnlyBriefly() {
+        var login = new TestLoginSession();
+        login.World.ChannelOnline = 50;
+        LoginSession loginSession = login.Start();
+        loginSession.WriteHello();
+        new LoginVersionHandler().Handle(loginSession, VersionWithBlock(1));
+        new LoginExtensionHandler().Handle(loginSession, TestGameSession.Packet(writer => writer.WriteByte((byte) ExtensionCommand.ChannelLoad)));
+        DateTime loginLatest = DateTime.UtcNow.Add(LoginExtensionHandler.ChannelsDeadline);
+
+        var game = new TestGameSession();
+        game.World.ChannelOnline.AddRange([200, 0]);
+        GameSession gameSession = game.Start();
+        gameSession.WriteHello();
+        new GameVersionHandler().Handle(gameSession, VersionWithBlock(1));
+        new GameExtensionHandler().Handle(gameSession, TestGameSession.Packet(writer => writer.WriteByte((byte) ExtensionCommand.ChannelLoad)));
+        DateTime gameLatest = DateTime.UtcNow.Add(GameExtensionHandler.ChannelsDeadline);
+
+        Assert.Multiple(() => {
+            Assert.That(ExtensionPackets(login.TakeSent()), Has.Count.EqualTo(1));
+            Assert.That(ExtensionPackets(game.TakeSent()), Has.Count.EqualTo(1));
+            Assert.That(LoginExtensionHandler.ChannelsDeadline, Is.LessThanOrEqualTo(TimeSpan.FromSeconds(1)));
+            Assert.That(login.World.ChannelsDeadline, Is.Not.Null);
+            Assert.That(login.World.ChannelsDeadline, Is.LessThanOrEqualTo(loginLatest));
+            Assert.That(game.World.ChannelsDeadline, Is.Not.Null);
+            Assert.That(game.World.ChannelsDeadline, Is.LessThanOrEqualTo(gameLatest));
+        });
+        loginSession.Dispose();
     }
 
     // The World counts the characters of each listed channel, in the list's order.

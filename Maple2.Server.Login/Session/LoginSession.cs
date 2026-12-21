@@ -184,7 +184,9 @@ public class LoginSession : Core.Network.Session {
         }
     }
 
-    public void ListServers(long accountId) {
+    // sendChannelLoad: the list of the server list login (LoginHandler's ServerList), where a client that agreed on the
+    // channel load reads it. The list at ServerEnter (back to the character list) has no channel to pick, so none is sent.
+    public void ListServers(long accountId, bool sendChannelLoad = false) {
         ChannelsResponse response = World.Channels(new ChannelsRequest());
         int characters;
         using (GameStorage.Request db = GameStorage.Context()) {
@@ -193,13 +195,15 @@ public class LoginSession : Core.Network.Session {
         Send(BannerListPacket.Load(Server.GetSystemBanners()));
         Send(ServerListPacket.Load(Target.SERVER_NAME, [new IPEndPoint(Target.LoginIp, Target.LoginPort)], response.Channels, characters, response.Online));
         // A client that agreed on the channel load gets it with the list it draws the channels from.
-        ExtensionHandler<LoginSession>.SendChannelLoad(this, response);
+        if (sendChannelLoad) {
+            ExtensionHandler<LoginSession>.SendChannelLoad(this, response);
+        }
     }
 
     // The World's channel list for the channel load extension, or null when the World does not answer.
     public ChannelsResponse? ChannelsForLoad() {
         try {
-            return World.Channels(new ChannelsRequest());
+            return World.Channels(new ChannelsRequest(), deadline: DateTime.UtcNow.Add(ExtensionHandler<LoginSession>.ChannelsDeadline));
         } catch (RpcException ex) {
             Logger.Warning("Channel load not sent: {Status}", ex.StatusCode);
             return null;

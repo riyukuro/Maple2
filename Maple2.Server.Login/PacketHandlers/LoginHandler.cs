@@ -91,7 +91,7 @@ public class LoginHandler : PacketHandler<LoginSession> {
         try {
             switch (command) {
                 case Command.ServerList:
-                    session.ListServers(response.AccountId);
+                    session.ListServers(response.AccountId, sendChannelLoad: true);
                     session.Disconnect();
                     return;
                 case Command.CharacterList:

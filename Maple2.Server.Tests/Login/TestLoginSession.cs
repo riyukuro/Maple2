@@ -141,7 +141,11 @@ public sealed class TestLoginSession {
         // Thrown by Channels: a world that cannot list its channels.
         public RpcException? ChannelsError;
 
+        // The deadline of the last Channels call (null: none was set).
+        public DateTime? ChannelsDeadline;
+
         public override ChannelsResponse Channels(ChannelsRequest request, CallOptions options) {
+            ChannelsDeadline = options.Deadline;
             if (ChannelsError != null) {
                 throw ChannelsError;
             }

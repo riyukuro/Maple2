@@ -6,10 +6,8 @@ using Maple2.Server.World.Service;
 namespace Maple2.Server.Game.PacketHandlers;
 
 public class ExtensionHandler : ExtensionHandler<GameSession> {
-    // The channel list of a game connection (the minimap's and system menu's): a World that does not answer in this
-    // time leaves the lists as they are.
-    private static readonly TimeSpan ChannelsDeadline = TimeSpan.FromSeconds(2);
-
+    // The channel list of a game connection (the minimap's and system menu's): a World that does not answer within
+    // ChannelsDeadline leaves the lists as they are.
     protected override ChannelsResponse? Channels(GameSession session) {
         try {
             return session.World.Channels(new ChannelsRequest(), deadline: DateTime.UtcNow.Add(ChannelsDeadline));

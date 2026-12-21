@@ -11,6 +11,10 @@ namespace Maple2.Server.Core.PacketHandlers;
 public abstract class ExtensionHandler<T> : PacketHandler<T> where T : Session {
     public override RecvOp OpCode => RecvOp.Extension;
 
+    // How long an ask waits for the World's channel list. The ask is answered on the packet thread and the load is only a
+    // word beside the channel, so a World that is slow to answer leaves the lists as they are instead of holding the session.
+    public static readonly TimeSpan ChannelsDeadline = TimeSpan.FromMilliseconds(500);
+
     public override void Handle(T session, IByteReader packet) {
         if (packet.Available < 1) {
             return;
