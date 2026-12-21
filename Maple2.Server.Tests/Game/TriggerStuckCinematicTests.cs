@@ -1,10 +1,14 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Security;
 using System.Xml;
+using Maple2.File.Ingest.Mapper;
+using Maple2.File.IO;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -12,6 +16,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Trigger.Helpers;
 using Maple2.Server.Game.Util;
 
@@ -153,6 +158,88 @@ public class TriggerStuckCinematicTests {
         (List<(byte, int)> cinematic, List<(byte, byte)> property) = Sent();
         Assert.That(cinematic, Is.Empty);
         Assert.That(property, Is.Empty);
+    }
+
+    // A state whose only condition names no state can never be left either (KR 52000092 after quest 50100520, and
+    // 52020006 and 52020033 after the skip key: set_cinematic_ui 1, then a wait_tick with no transition): it is given
+    // back as a dead end, once, however often the condition passes.
+    [Test]
+    public void ConditionWithoutTransition_IsADeadEnd() {
+        SetupStates("<state name=\"scene\"><onEnter><action name=\"set_cinematic_ui\" type=\"1\" /></onEnter>"
+            + "<condition name=\"wait_tick\" wait_tick=\"5000\" /></state>");
+        Assert.That(Sent().Cinematic, Is.EqualTo(new List<(byte, int)> { (1, 1) }));
+
+        Step(9, 1_000);
+        Assert.That(Sent().Cinematic, Is.Empty);
+
+        Step(1, 1_000);
+        Assert.That(Sent().Cinematic, Is.EqualTo(new List<(byte, int)> { (1, 0) }));
+        Assert.That(field.CinematicHold.KeyMode, Is.Empty);
+
+        Step(20, 1_000);
+        Assert.That(Sent().Cinematic, Is.Empty);
+    }
+
+    // Every shipped state that names no transition anywhere, entered with the key mode on: the trigger gives the key
+    // mode back unless the state waits for the skip key or moves the players to another map (the client ends the key
+    // mode itself when it unloads the old world: WorldService @0x141bcf8d0 resets the scene, UISceneGame @0x141ac78f0).
+    // Needs MS2_DATA_FOLDER (and optionally MS2_PLAYED_CLIENT_XML) as TriggerDataParseTests; ignored without a pack.
+    [Test]
+    public void ShippedStatesWithoutTransition_GiveTheKeyModeBack() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        List<TriggerMetadata> scripts;
+        using (var dataReader = new M2dReader(Path.Combine(root, "Xml.m2d"))) {
+            M2dReader? playedReader = !string.IsNullOrEmpty(playedPath) && System.IO.File.Exists(playedPath) ? new M2dReader(playedPath) : null;
+            try {
+                var mapper = new TriggerMapper(dataReader, playedReader);
+                mapper.Process();
+                scripts = mapper.Results.ToList();
+            } finally {
+                playedReader?.Dispose();
+            }
+        }
+
+        int tried = 0;
+        var stuck = new List<string>();
+        foreach (TriggerMetadata script in scripts) {
+            var source = new XmlDocument();
+            source.LoadXml(script.Xml);
+            _ = int.TryParse(new string(script.MapXBlock.TakeWhile(char.IsDigit).ToArray()), out int mapId);
+            foreach (XmlElement state in source.DocumentElement!.SelectNodes("state")!.OfType<XmlElement>()) {
+                if (state.SelectSingleNode(".//transition") != null || MovesToAnotherMap(state, mapId)) {
+                    continue;
+                }
+                string name = state.GetAttribute("name");
+                SetupStates("<state name=\"keymode_probe\"><onEnter><action name=\"set_cinematic_ui\" type=\"1\" />"
+                    + "<transition state=\"" + SecurityElement.Escape(name) + "\" /></onEnter></state>" + source.DocumentElement.InnerXml);
+                Step(1, 1_000); // enters the state
+                Step((int) (TriggerContext.DeadEndReleaseTick / 1_000) + 1, 1_000);
+                if (trigger.Context.TryGetSkip(out _)) {
+                    continue; // waits for the skip key, which moves it on
+                }
+                tried++;
+                if (field.CinematicHold.KeyMode.Contains(trigger.Context)) {
+                    stuck.Add($"{script.MapXBlock}/{script.Name} {name}");
+                }
+            }
+        }
+        Assert.That(tried, Is.GreaterThan(0));
+        Assert.That(stuck, Is.Empty, $"{stuck.Count} of {tried} states keep the key mode on:\n" + string.Join("\n", stuck.Take(40)));
+    }
+
+    private static bool MovesToAnotherMap(XmlElement state, int mapId) {
+        foreach (XmlElement action in state.SelectNodes(".//action")!.OfType<XmlElement>()) {
+            string name = action.GetAttribute("name").Replace("_", string.Empty);
+            if (name is "moveuser" or "moverandomuser" && int.TryParse(action.GetAttribute("map_id"), out int target)
+                && target != 0 && target != mapId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A change another trigger of the field makes after the dead end was entered (here a new cutscene) is left

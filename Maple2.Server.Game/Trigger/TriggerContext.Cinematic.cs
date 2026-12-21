@@ -58,10 +58,11 @@ public partial class TriggerContext {
         GiveBack();
     }
 
-    // The same net for a state that can never exit: no condition and no transition after its onEnter (KR 52000150,
-    // 52020006, 52020022 and 63000070 end in one with the key mode or the cutscene still on). FieldTrigger calls this
-    // once the state has run for DeadEndReleaseTick with no skip state set; a state that still has a condition is
-    // left alone, however long it waits.
+    // The same net for a state that can never exit: no transition after its onEnter and none in its conditions (KR
+    // 52000150, 52020006, 52020022 and 63000070 end in one with the key mode or the cutscene still on; 52000092 and
+    // 52020033 in one whose only condition names no state). FieldTrigger calls this once the state has run for
+    // DeadEndReleaseTick with no skip state set; a state with a condition that has a transition is left alone,
+    // however long it waits.
     public const long DeadEndReleaseTick = 10_000;
 
     // enteredTick: when the state was entered. A change any trigger of the field made after that (another
