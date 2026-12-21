@@ -24,8 +24,18 @@ public partial class TriggerContext {
 
     public void CloseCinematic() {
         DebugLog("[CloseCinematic]");
-        // guessing
-        Held(hold => TriggerHold.Set(hold.Shown, this, false));
+        // Every KR close_cinematic (02100000_bf, 02100001_bf, 02100002_bf, 02100004_bf, 02100009_bf) ends a run of
+        // set_cinematic_intro with no set_cinematic_ui 0 before it. The client turns the key mode on for an Intro
+        // packet (UICutSceneCinematic::OnPacketSetIntro @0x14190aee0) and only a KeyMode packet with false turns it
+        // off again (OnPacketKeyMode @0x141909700); the Close packet only hides the pane (OnPacketClose
+        // @0x141909750). So close_cinematic sends both, key mode off first, the order the KMS server uses (202 of
+        // its 206 Close packets come right after a KeyMode off). With the Close packet alone the players stayed
+        // locked for the rest of the room.
+        Held(hold => {
+            TriggerHold.Set(hold.KeyMode, this, false);
+            TriggerHold.Set(hold.Shown, this, false);
+        });
+        Broadcast(CinematicPacket.ToggleUi(false));
         Broadcast(CinematicPacket.HideUi());
     }
 
@@ -35,7 +45,7 @@ public partial class TriggerContext {
     // Safety net, server-only: a script that moves to a state it does not have stops there (TriggerState), and
     // when it had a cinematic open or the players locked, nothing would give them back (KR: 52000092 after quest
     // 50100520, 52100105 when its scene movie stops first). The trigger turns the key mode off, closes the
-    // cinematic as close_cinematic does and unlocks the players, as the scripts end a cutscene.
+    // cinematic and unlocks the players, as the scripts end a cutscene.
     internal void ReleasePlayers(string state, string missing) {
         if (!HoldsPlayers) {
             return;
@@ -90,7 +100,8 @@ public partial class TriggerContext {
             SetCinematicUi(0, string.Empty, false);
         }
         if (TriggerHold.Drop(hold.Shown, this)) {
-            CloseCinematic();
+            // Only the Close packet: close_cinematic would also end a key mode another trigger still holds.
+            SetCinematicUi(2, string.Empty, false);
         }
         if (TriggerHold.Drop(hold.Locked, this)) {
             LockMyPc(false);
@@ -109,6 +120,8 @@ public partial class TriggerContext {
 
     public void SetCinematicIntro(string text) {
         DebugLog("[SetCinematicIntro] text:{Text}", text);
+        // The client turns the key mode on with the intro (OnPacketSetIntro @0x14190aee0), as set_cinematic_ui 1 does.
+        Held(hold => TriggerHold.Set(hold.KeyMode, this, true));
         Broadcast(CinematicPacket.Intro(text));
     }
 
@@ -122,6 +135,10 @@ public partial class TriggerContext {
         switch (type) {
             case 0 or 1:
                 Held(hold => TriggerHold.Set(hold.KeyMode, this, type == 1));
+                break;
+            case 9:
+                // The Opening packet turns the key mode on too (OnPacketSetOpening @0x14190ac70).
+                Held(hold => TriggerHold.Set(hold.KeyMode, this, true));
                 break;
             case 2:
                 Held(hold => TriggerHold.Set(hold.Shown, this, false));

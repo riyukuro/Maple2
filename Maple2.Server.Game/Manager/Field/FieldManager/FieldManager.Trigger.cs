@@ -255,7 +255,8 @@ public partial class FieldManager {
     }
 }
 
-// The cinematic key mode (set_cinematic_ui 1, off with 0; UICutSceneCinematic::OnPacketKeyMode), a cinematic
+// The cinematic key mode (set_cinematic_ui 1 or 9 and set_cinematic_intro, off with set_cinematic_ui 0 or
+// close_cinematic; UICutSceneCinematic::OnPacketKeyMode), a cinematic
 // (set_cinematic_ui 3, closed by 2 or close_cinematic; OnPacketStartCinematic, OnPacketClose) and the player lock
 // (lock_my_pc), each with the triggers that turned it on, and the field tick of the last change to any of them.
 // All three are field-wide: an off from any trigger ends it for all.

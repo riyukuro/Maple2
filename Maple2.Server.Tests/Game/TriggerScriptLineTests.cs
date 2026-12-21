@@ -43,13 +43,15 @@ public class TriggerScriptLineTests : TriggerTestBase {
         Assert.That(SentHex(), Is.EqualTo(new[] { Hex(CameraPacket.Local(901, true)) }));
     }
 
-    // close_cinematic (02100000_bf main): the cinematic ui is hidden.
+    // close_cinematic (02100000_bf main): the key mode is turned off, then the cinematic ui is hidden.
     [Test]
-    public void CloseCinematic_HidesTheUi() {
+    public void CloseCinematic_TurnsTheKeyModeOffAndHidesTheUi() {
         Start();
 
         Action("""<action name="close_cinematic" />""");
-        Assert.That(SentHex(), Does.Contain(Hex(CinematicPacket.HideUi())));
+        string cinematic = Hex(CinematicPacket.HideUi())[..4];
+        Assert.That(SentHex().Where(hex => hex.StartsWith(cinematic)),
+            Is.EqualTo(new[] { Hex(CinematicPacket.ToggleUi(false)), Hex(CinematicPacket.HideUi()) }));
     }
 
     // set_user_value_from_user_count (66200001_gd 10_banner_thenumberofwaiting): the key is the count of the box's

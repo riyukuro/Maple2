@@ -202,4 +202,52 @@ public class TriggerStuckCinematicTests {
         Assert.That(cinematic, Is.Empty);
         Assert.That(property, Is.Empty);
     }
+
+    // The guild raid rooms (KR 02100002_bf 01_maincontrol and four more) show their captions with
+    // set_cinematic_intro, which turns the client's key mode on, and end them with close_cinematic alone: the close
+    // turns the key mode off before it hides the pane, else the players stay locked for the rest of the room.
+    [Test]
+    public void IntroThenCloseCinematic_TurnsTheKeyModeOff() {
+        SetupStates("<state name=\"caption\"><onEnter><action name=\"set_cinematic_intro\" text=\"$02100002_BF__01_MAINCONTROL__0$\" />"
+            + "<action name=\"set_skip\" state=\"close\" /></onEnter>"
+            + "<condition name=\"true\"><transition state=\"close\" /></condition></state>"
+            + "<state name=\"close\"><onEnter><action name=\"set_skip\" /><action name=\"close_cinematic\" /></onEnter>"
+            + "<condition name=\"wait_tick\" wait_tick=\"3000000\"><transition state=\"close\" /></condition></state>");
+        Step();
+        List<(byte, int)> cinematic = Sent().Cinematic;
+        // Intro (12), skip set (4), skip cleared (4), key mode off (1, false), close (2)
+        Assert.That(cinematic.Select(x => x.Item1), Is.EqualTo(new byte[] { 12, 4, 4, 1, 2 }));
+        Assert.That(cinematic[3].Item2, Is.EqualTo(0));
+        Assert.That(field.CinematicHold.KeyMode, Is.Empty);
+
+        Step(30, 1_000);
+        Assert.That(Sent().Cinematic, Is.Empty);
+    }
+
+    // The intro and the opening text turn the key mode on in the client as set_cinematic_ui 1 does, so a script
+    // stuck after one gets its key mode turned off too.
+    [TestCase("<action name=\"set_cinematic_intro\" text=\"caption\" />", (byte) 12)]
+    [TestCase("<action name=\"set_cinematic_ui\" type=\"9\" script=\"caption\" />", (byte) 11)]
+    public void IntroOrOpeningLeftOn_KeyModeIsGivenBack(string action, byte command) {
+        Setup(action);
+        Assert.That(Sent().Cinematic.Select(x => (x.Item1, x.Item1 == 1 ? x.Item2 : -1)),
+            Is.EqualTo(new List<(byte, int)> { (command, -1), (1, 0) }));
+    }
+
+    // Giving back a cinematic whose key mode another trigger still holds only closes the pane.
+    [Test]
+    public void DeadEndState_LeavesAnotherTriggersKeyModeOn() {
+        SetupStates("<state name=\"scene\"><onEnter>" + OpenAndLock + "</onEnter></state>");
+        Sent();
+        FieldTrigger other = field.AddTrigger(new TriggerModel(2, "main", Vector3.Zero, Vector3.Zero))!;
+        other.Context.SetCinematicUi(1, string.Empty, false);
+        field.CinematicHold.ChangeTick = trigger.Context.StartTick;
+        Sent();
+
+        Step(10, 1_000);
+        (List<(byte, int)> cinematic, List<(byte, byte)> property) = Sent();
+        Assert.That(cinematic, Is.EqualTo(new List<(byte, int)> { (2, -1) }));
+        Assert.That(property, Is.EqualTo(new List<(byte, byte)> { (2, 4) }));
+        Assert.That(field.CinematicHold.KeyMode, Is.EquivalentTo(new[] { other.Context }));
+    }
 }
