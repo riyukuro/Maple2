@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.Manager.Field;
@@ -172,5 +173,71 @@ public class PortalReachTests : TriggerTestBase {
             // A server-made portal has no offset, so the box at the position alone holds too.
             Assert.That(PortalRules.InBox(Vector3.Zero, Vector3.Zero, Vector3.Zero, size, new Vector3(1000, 0, 0), 150), Is.True);
         });
+    }
+
+    // A state sync as the client sends it, here with no fall return cube under the player.
+    private void Sync(ActorState state, Vector3 position) {
+        FieldPlayer player = test.Session.Player;
+        typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(player, Field);
+        // The field's map box holds the portal and the player (EnsurePlayerPosition reads it on every sync).
+        var entities = (MapEntityMetadata) System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<BoundingBox>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(entities,
+            new Maple2.Tools.Collision.Prism(new Maple2.Tools.Collision.BoundingBox(new Vector2(-3000, 3000), new Vector2(3000, -3000)), -3000, 3000));
+        typeof(MapEntityMetadata).GetField("<SafeZones>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(entities, Array.Empty<Ms2SafeZone>());
+        typeof(FieldManager).GetField("<Entities>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Field, entities);
+        typeof(FieldPlayer).GetProperty("StateSyncTimeTracking", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(player, 1000L);
+        FieldInfo distance = typeof(FieldPlayer).GetField("stateSyncDistanceTracking", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        if (distance.GetValue(player) == null) {
+            distance.SetValue(player, new System.Collections.Generic.Dictionary<ActorState, float>());
+        }
+        player.OnStateSync(new StateSync { State = state, Position = position, SyncNumber = int.MaxValue });
+    }
+
+    private void SetFieldTick(FieldManager field, long tick) =>
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, tick);
+
+    private static readonly Vector3 InTheBox = new(1000, 0, 0);
+    private static readonly Vector3 BelowTheBox = new(1000, 0, -400);
+
+    // The client sends a touch portal's use as soon as its own position is in the box; on a ladder its last sync can
+    // still be a second of climbing below it. The use waits for the sync that has the player in the box.
+    [Test]
+    public void AUseAheadOfItsSync_IsUsedByTheNextSyncInTheBox() {
+        StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        Assert.That(test.TakeSent(), Is.Empty);
+        Sync(ActorState.Ladder, InTheBox);
+
+        byte[] notice = NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert).ToArray();
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
+    }
+
+    // A sync still out of the box keeps the use waiting; the next one in the box uses it, once.
+    [Test]
+    public void AHeldUse_WaitsOutOfTheBoxAndIsUsedOnce() {
+        StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        Sync(ActorState.Ladder, BelowTheBox + new Vector3(0, 0, 100));
+        Assert.That(test.TakeSent(), Is.Empty);
+        Sync(ActorState.Ladder, InTheBox);
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
+        Sync(ActorState.Idle, InTheBox);
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // A use whose sync never gets to the box in time is dropped, as before.
+    [Test]
+    public void AHeldUse_ExpiresAfterItsWindow() {
+        FieldManager field = StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        SetFieldTick(field, field.FieldTick + PortalUseHold.WindowMs + 1);
+        Sync(ActorState.Ladder, InTheBox);
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // A player who dies before the sync gets there does not go through.
+    [Test]
+    public void AHeldUse_IsNotUsedByADeadPlayer() {
+        StartWithPortal(BelowTheBox, ActorState.Ladder, PortalActionType.Touch);
+        typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
+        Sync(ActorState.Ladder, InTheBox);
+        Assert.That(test.TakeSent(), Is.Empty);
     }
 }

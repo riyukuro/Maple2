@@ -21,6 +21,10 @@ public class FieldPlayer : Actor<Player> {
     public readonly GameSession Session;
     // The last portal that asks first (FieldPortal.AsksFirst) whose box held the player on this field; 0 for none.
     public int AskedPortalId;
+    // A portal use that came while the last state sync had the player out of the portal's box (MoveFieldHandler): the
+    // client sends the use once, as soon as its own position is in the box, and its syncs can trail it by up to a second
+    // (a ladder climb makes a sync record once a second). The next sync that has the player in the box uses the portal.
+    public PortalUseHold? HeldPortalUse;
 
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global
@@ -602,6 +606,7 @@ public class FieldPlayer : Actor<Player> {
         }
 
         Field.EnsurePlayerPosition(this);
+        UseHeldPortal();
         return;
 
         bool UpdateStateSyncTimeTracking() {
@@ -619,6 +624,23 @@ public class FieldPlayer : Actor<Player> {
             stateSyncDistanceTracking[state] = totalDistance;
             return counts;
         }
+    }
+
+    // The held portal use goes when a sync has the player in the box, on the field it was sent on and within
+    // PortalUseHold.WindowMs of it; it is used once, and a later sync out of the box keeps it waiting.
+    private void UseHeldPortal() {
+        if (HeldPortalUse is not { } held) return;
+        if (held.Field != Field || Field.FieldTick - held.Tick > PortalUseHold.WindowMs) {
+            HeldPortalUse = null;
+            return;
+        }
+        if (!Field.TryGetPortal(held.PortalId, out FieldPortal? portal)) {
+            HeldPortalUse = null;
+            return;
+        }
+        if (IsDead || !portal.Reaches(this)) return;
+        HeldPortalUse = null;
+        Field.UsePortal(Session, held.PortalId, held.Code);
     }
 
     // A dead player takes no hits, nor does one inside the window after a revival.
@@ -1300,4 +1322,11 @@ public class FieldPlayer : Actor<Player> {
                $"\n  AdminPermissions: {AdminPermissions}, TagId: {TagId}" +
                $"\n  DebugAi: {DebugAi}, DebugSkills: {DebugSkills}";
     }
+}
+
+// A portal use the server got ahead of the state sync that puts the player in the portal's box (FieldPlayer.HeldPortalUse).
+public sealed record PortalUseHold(FieldManager Field, int PortalId, string Code, long Tick) {
+    // A sync record goes out within about 1.1 s of the move it carries (one record a second while the move keeps its
+    // direction, sent after the traffic limit); this leaves room for the network.
+    public const long WindowMs = 3000;
 }

@@ -97,11 +97,17 @@ public class MoveFieldHandler : FieldPacketHandler {
         string portalCode = packet.ReadUnicodeString();
         string code = portalCode.Length > 0 ? portalCode : homeCode;
 
-        // The client uses only a portal that reaches the character (FieldPortal.Reaches).
+        // The client uses only a portal that reaches the character (FieldPortal.Reaches). It sends the use once, the moment
+        // its own position is in the box, and the state sync that carries that position can come after it (a ladder climb into a
+        // touch portal: one sync record a second while climbing). A use out of the box is held, and the next sync in the box uses the
+        // portal (FieldPlayer.HeldPortalUse); one that never gets there is dropped.
         if (session.Field.TryGetPortal(portalId, out FieldPortal? fieldPortal) && !fieldPortal.Reaches(session.Player)) {
-            Logger.Debug("Portal {PortalId} used out of its box", portalId);
+            Logger.Debug("Portal {PortalId} used out of its box: held for the next state sync", portalId);
+            session.Player.HeldPortalUse = new PortalUseHold(session.Field, portalId, code, session.Field.FieldTick);
             return;
         }
+
+        session.Player.HeldPortalUse = null;
 
         session.Field.UsePortal(session, portalId, code);
     }
