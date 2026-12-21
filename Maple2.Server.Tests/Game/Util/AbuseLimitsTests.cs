@@ -113,11 +113,15 @@ public class AbuseLimitsTests {
     [Test]
     public void LimitsStayWithTheCharacterAcrossSessions() {
         const long id = 9_100_000_001;
-        CharacterLimits first = CharacterLimits.Of(id, 1_000_000);
-        Assert.That(CharacterLimits.Of(id, 1_000_500), Is.SameAs(first), "a relog finds the same buckets");
-        Assert.That(CharacterLimits.Of(id + 1, 1_000_500), Is.Not.SameAs(first));
+        // The prune time is shared by every session of the test run (a session asks for its limits at the real tick
+        // count), so the times here start at the real tick count: a time near 0 would sit before a prune another test
+        // had set and never run it.
+        long start = System.Environment.TickCount64;
+        CharacterLimits first = CharacterLimits.Of(id, start);
+        Assert.That(CharacterLimits.Of(id, start + 500), Is.SameAs(first), "a relog finds the same buckets");
+        Assert.That(CharacterLimits.Of(id + 1, start + 500), Is.Not.SameAs(first));
         // Pruned once nothing asked for it in ForgetAfterMs (the prune runs at most once in that time).
-        long later = 1_000_500 + 2 * CharacterLimits.ForgetAfterMs + 1;
+        long later = start + 500 + 2 * CharacterLimits.ForgetAfterMs + 1;
         CharacterLimits.Of(id + 2, later);
         Assert.That(CharacterLimits.Of(id, later + 1), Is.Not.SameAs(first));
     }
