@@ -193,7 +193,7 @@ public partial class GlobalService : Global.GlobalBase {
             account = existing;
         }
 
-        tries.Succeeded(username);
+        tries.Succeeded(username, request.ClientKey);
         return new TicketResponse {
             Result = new LoginResponse { AccountId = account.Id },
             Ticket = tickets.Issue(account.Id),

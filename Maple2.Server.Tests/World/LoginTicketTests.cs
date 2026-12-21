@@ -31,7 +31,7 @@ public class LoginTicketTests {
         storage = new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
         now = 1_000_000;
         tickets = new LoginTickets(TimeSpan.FromSeconds(60), () => now);
-        var tries = new LoginTryLimiter(5, 20, TimeSpan.FromMinutes(5), () => now);
+        var tries = new LoginTryLimiter(5, 30, 20, TimeSpan.FromMinutes(5), () => now);
         service = new GlobalService(storage, null, tickets, tries);
     }
 
@@ -162,24 +162,45 @@ public class LoginTicketTests {
         });
     }
 
-    // Five failed tries for an id refuse it (even with the right password) until the window ends; another id from
-    // another address still gets in.
+    // Five failed tries for an id from one address refuse that id from that address (even with the right password)
+    // until the window ends. The player from another address still gets in: someone who knows the id cannot lock
+    // its player out with a few wrong passwords.
     [Test]
-    public void FailedTries_AreLimitedPerId() {
+    public void FailedTries_AreLimitedPerIdFromOneAddress() {
         PasswordLogin("known", "secret");
         for (int i = 0; i < 5; i++) {
-            Assert.That(Issue("known", "wrong", "198.51.100." + i).Limited, Is.False);
+            Assert.That(Issue("known", "wrong", "198.51.100.1").Limited, Is.False);
         }
 
-        TicketResponse limited = Issue("known", "secret", "198.51.100.9");
-        TicketResponse other = Issue("other", "secret", "198.51.100.10");
+        TicketResponse limited = Issue("known", "secret", "198.51.100.1");
+        TicketResponse player = Issue("known", "secret", "198.51.100.2");
+        TicketResponse other = Issue("other", "secret", "198.51.100.1");
         now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
-        TicketResponse after = Issue("known", "secret", "198.51.100.9");
+        TicketResponse after = Issue("known", "secret", "198.51.100.1");
 
         Assert.Multiple(() => {
             Assert.That(limited.Limited, Is.True);
             Assert.That(limited.Ticket, Is.Empty);
+            Assert.That(player.Ticket, Is.Not.Empty);
             Assert.That(other.Ticket, Is.Not.Empty);
+            Assert.That(after.Ticket, Is.Not.Empty);
+        });
+    }
+
+    // Thirty failed tries for an id spread over many addresses refuse the id from any address until the window ends.
+    [Test]
+    public void FailedTries_AreLimitedPerIdOverAllAddresses() {
+        PasswordLogin("known", "secret");
+        for (int i = 0; i < 30; i++) {
+            Assert.That(Issue("known", "wrong", "198.51.100." + i % 10).Limited, Is.False);
+        }
+
+        TicketResponse limited = Issue("known", "secret", "192.0.2.1");
+        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
+        TicketResponse after = Issue("known", "secret", "192.0.2.1");
+
+        Assert.Multiple(() => {
+            Assert.That(limited.Limited, Is.True);
             Assert.That(after.Ticket, Is.Not.Empty);
         });
     }
@@ -205,15 +226,19 @@ public class LoginTicketTests {
         });
     }
 
+    // A right password clears the id's counts from all addresses and from its own address.
     [Test]
     public void ARightPassword_ClearsTheIdsCount() {
         PasswordLogin("known", "secret");
         for (int i = 0; i < 4; i++) {
-            Issue("known", "wrong", "198.51.100." + i);
+            Issue("known", "wrong");
+        }
+        for (int i = 0; i < 25; i++) {
+            Issue("known", "wrong", "198.51.100." + i % 10);
         }
         Assert.That(Issue("known", "secret").Ticket, Is.Not.Empty);
         for (int i = 0; i < 4; i++) {
-            Issue("known", "wrong", "198.51.100." + i);
+            Issue("known", "wrong");
         }
 
         Assert.That(Issue("known", "secret").Ticket, Is.Not.Empty);

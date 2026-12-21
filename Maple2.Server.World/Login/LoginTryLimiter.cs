@@ -1,11 +1,15 @@
 namespace Maple2.Server.World.Login;
 
-// Failed web login tries, counted per id and per address in fixed windows. An id or an address at its limit is refused
-// without its password being checked until its window ends; a right password clears the id's count (not the
-// address's, which many ids may share). At most MaxTracked keys are kept: past that the expired ones go, then the
-// oldest windows.
+// Failed web login tries, counted in fixed windows per id from one address, per id from all addresses and per address.
+// A try over any of the three limits is refused without its password being checked until that window ends. The tight
+// limit is the id's from one address: tries from elsewhere cannot lock a player out with a few wrong passwords, as one
+// per-id count would let anyone who knows the id do. The id's count from all addresses is higher and caps tries spread
+// over many addresses. A right password clears the id's counts from all addresses and from its own address (not the
+// address's own count, which many ids may share). At most MaxTracked keys are kept: past that the expired ones go, then
+// the oldest windows.
 public sealed class LoginTryLimiter {
-    public const int DefaultPerId = 5;
+    public const int DefaultPerIdAddress = 5;
+    public const int DefaultPerId = 30;
     public const int DefaultPerAddress = 20;
     public static readonly TimeSpan DefaultWindow = TimeSpan.FromMinutes(5);
     private const int MaxTracked = 65536;
@@ -15,15 +19,17 @@ public sealed class LoginTryLimiter {
         public int Count;
     }
 
+    private readonly int perIdAddress;
     private readonly int perId;
     private readonly int perAddress;
     private readonly long windowMs;
     private readonly Func<long> nowMs;
     private readonly Dictionary<string, Window> windows = new(StringComparer.Ordinal);
 
-    public LoginTryLimiter() : this(DefaultPerId, DefaultPerAddress, DefaultWindow, () => Environment.TickCount64) { }
+    public LoginTryLimiter() : this(DefaultPerIdAddress, DefaultPerId, DefaultPerAddress, DefaultWindow, () => Environment.TickCount64) { }
 
-    public LoginTryLimiter(int perId, int perAddress, TimeSpan window, Func<long> nowMs) {
+    public LoginTryLimiter(int perIdAddress, int perId, int perAddress, TimeSpan window, Func<long> nowMs) {
+        this.perIdAddress = perIdAddress;
         this.perId = perId;
         this.perAddress = perAddress;
         windowMs = (long) window.TotalMilliseconds;
@@ -33,7 +39,8 @@ public sealed class LoginTryLimiter {
     public bool Limited(string id, string address) {
         lock (windows) {
             long now = nowMs();
-            return Count(IdKey(id), now) >= perId || Count(AddressKey(address), now) >= perAddress;
+            return Count(PairKey(id, address), now) >= perIdAddress || Count(IdKey(id), now) >= perId
+                || Count(AddressKey(address), now) >= perAddress;
         }
     }
 
@@ -43,18 +50,22 @@ public sealed class LoginTryLimiter {
             if (windows.Count >= MaxTracked) {
                 Trim(now);
             }
+            Add(PairKey(id, address), now);
             Add(IdKey(id), now);
             Add(AddressKey(address), now);
         }
     }
 
-    public void Succeeded(string id) {
+    public void Succeeded(string id, string address) {
         lock (windows) {
             windows.Remove(IdKey(id));
+            windows.Remove(PairKey(id, address));
         }
     }
 
     private static string IdKey(string id) => "i:" + id;
+    // An address cannot hold a newline, so the pair key is never another id's.
+    private static string PairKey(string id, string address) => "p:" + address + "\n" + id;
     private static string AddressKey(string address) => "a:" + address;
 
     private int Count(string key, long now) =>
