@@ -135,6 +135,25 @@ public class AiStateTests : TriggerTestBase {
     // KR AI_CarParadeBlackbeanBroken.Normal.xml: <node name="standby" limit="1200" facePos="5400, -4800, 1510"
     // faceTarget="0" animation="Parking_01" isKeepBattle="true" />. The car stands in its Parking_01 sequence (1711
     // standby rows name an animation) turned to the spot (614 rows have a facePos), not to its target.
+    // An AI walks the npc when a trace, move or runaway node is anywhere in it: a tree, a node's entries, a condition
+    // or a preset. One of skills, targets and teleports only (Devorak's dash-only AI) does not.
+    [Test]
+    public void WalksNpc_FindsAWalkNodeAnywhereInTheAi() {
+        var skill = new SkillNode("skill", [], 1, 1, 0, false, Vector3.Zero, 1, 0, 0, 0, 0, false);
+        var trace = new TraceNode("trace", [], 4000, 0, "", 0, 80, 0, 0, false);
+        var move = new MoveNode("move", [], Vector3.Zero, 100, "", 0, 0, 0, 0, 0, false);
+        var conditions = new ConditionsNode("conditions", [skill], [new Condition("condition", [move])], 0, 0, false);
+
+        Assert.Multiple(() => {
+            Assert.That(AiState.WalksNpc(new AiMetadata("ai", [], [skill, new Node("select", [skill])], [], [])), Is.False);
+            Assert.That(AiState.WalksNpc(new AiMetadata("ai", [], [new Node("select", [skill, trace])], [], [])), Is.True, "trace in a node");
+            Assert.That(AiState.WalksNpc(new AiMetadata("ai", [], [conditions], [], [])), Is.True, "move in a condition");
+            Assert.That(AiState.WalksNpc(new AiMetadata("ai", [], [skill, new AiPreset("walk")], [],
+                [new AiPresetDefinition("walk", [trace])])), Is.True, "trace in a preset");
+            Assert.That(AiState.WalksNpc(new AiMetadata("ai", [], [], [trace], [])), Is.True, "trace in battleEnd");
+        });
+    }
+
     [Test]
     public void Standby_AnimationAndFacePos() {
         Spawn([Standby(1200, "Parking_01", new Vector3(5400, -4800, 1510), 0)], sequences: ParadeCar);

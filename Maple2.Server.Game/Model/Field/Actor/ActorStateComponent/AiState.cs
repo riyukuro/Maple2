@@ -16,6 +16,8 @@ public class AiState {
     protected readonly ILogger Logger = Log.ForContext<AiState>();
     private readonly FieldNpc actor;
     public AiMetadata? AiMetadata { get; private set; }
+    // Whether the AI ever walks the npc (WalksNpc): its own dash steps down only to a floor it can walk back up from.
+    public bool Walks { get; }
     private Node? battle;
     private Node? battleEnd;
 
@@ -69,6 +71,7 @@ public class AiState {
         }
 
         AiMetadata = metadata;
+        Walks = WalksNpc(metadata);
 
         if (AiMetadata.Battle.Length != 0) {
             battle = new Node("battle", AiMetadata.Battle);
@@ -81,6 +84,20 @@ public class AiState {
         if (AiMetadata.Reserved.Length != 0) {
             reservedNodes = AiMetadata.Reserved.Cast<Node>().ToList();
         }
+    }
+
+    // Whether a node of the AI walks the npc: a trace, move or runaway node in any of its trees, conditions or presets.
+    // An AI with none never walks it in battle (Devorak's AI_DevilHugeBlue moves only by its dash and its teleports).
+    public static bool WalksNpc(AiMetadata metadata) {
+        return metadata.Reserved.Any(Walks) || metadata.Battle.Any(Walks) || metadata.BattleEnd.Any(Walks)
+            || metadata.AiPresets.Any(Walks);
+
+        static bool Walks(Entry entry) => entry switch {
+            TraceNode or MoveNode or RunawayNode => true,
+            ConditionsNode node => node.Entries.Any(Walks) || node.Conditions.Any(Walks),
+            Node node => node.Entries.Any(Walks),
+            _ => false,
+        };
     }
 
     public bool IsProcessingNodes() {

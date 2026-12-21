@@ -594,8 +594,11 @@ public sealed class AgentNavigation {
     // (LedgeMove). False when it could not move at all.
     // With mustGetBack (the npc's own dash) it steps down only to a floor it can walk back up from to where it
     // started, taking 1-block step jumps when it can (CanStepJump); else the move ends at the edge (LedgeMove's
-    // cutOff, from the navmesh's way-back parts: two cached lookups). A push is a hit taken and lands where the
-    // ledge rule puts it.
+    // cutOff, from the navmesh's way-back parts: two cached lookups). An npc whose AI never walks it (AiState.Walks)
+    // walks back up from no floor, so its dash ends at the edge: Devorak (23000007) dashed off the Shadow Altar
+    // after a player who had fallen to the swamp a block below, and stood there for good once the player was back up,
+    // the dash's skillRange condition out of its 150 reach height. A push is a hit taken and lands where the ledge
+    // rule puts it.
     // With the map's collision the move never ends inside a solid the navmesh runs through: it ends short of where
     // the body first meets that solid, or does not move at all (InSolid).
     public bool MoveStraight(Vector3 position, float maxDrop = 0, bool mustGetBack = false) {
@@ -608,6 +611,9 @@ public sealed class AgentNavigation {
         DtNavMeshQuery query = crowd.GetNavMeshQuery();
         IDtQueryFilter filter = crowd.GetFilter(0);
         RcVec3f from = navigation.MeshPoint(npc.Position);
+        if (mustGetBack && !npc.AiState.Walks) {
+            maxDrop = 0;
+        }
         Func<long, long, bool>? cutOff = !mustGetBack ? null
             : CanStepJump ? stepCutOff ??= (floorRef, startRef) => navigation.WayBackPart(floorRef, true) != navigation.WayBackPart(startRef, true)
             : walkCutOff ??= (floorRef, startRef) => navigation.WayBackPart(floorRef, false) != navigation.WayBackPart(startRef, false);

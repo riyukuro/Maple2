@@ -4,7 +4,10 @@ using System.Linq;
 using System.Numerics;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
+using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ActorStateComponent;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -87,13 +90,22 @@ public class NpcDashLedgeTests : NpcCastFixture {
     }
 
     // A 450 dash from map x 1000 toward the edge at 800 (and its target at the origin): the end position.
-    private Vector3 Dash(bool withRamp) {
+    // The npc's AI walks it (a trace node) unless walks is false: then it is one of skills only, as Devorak's
+    // (23000007), which moves only by its dash.
+    private Vector3 Dash(bool withRamp, bool walks = true) {
         ramp = withRamp;
-        return Dash(Rig);
+        return Dash(Rig, walks);
     }
 
-    private Vector3 Dash(string[] rig) {
+    private Vector3 Dash(string[] rig, bool walks = true) {
         StartCaster(rig, DashKeys, Skill(50100020, 450f, ("Attack_01_A", "p0")));
+        AiMetadata.Entry[] battle = walks
+            ? [new AiMetadata.TraceNode("trace", [], 4000, 0, "", 0, 80, 0, 0, false)]
+            : [new AiMetadata.SkillNode("skill", [], 50100020, 1, 0, false, Vector3.Zero, 1, 0, 0, 0, 0, false)];
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field,
+            AiStateTests.AiTable(new AiMetadata("AI_DashTest.xml", [], battle, [], [])));
+        typeof(FieldNpc).GetProperty(nameof(FieldNpc.AiState))!.SetValue(npc, new AiState(npc, "AI_DashTest.xml"));
+        Assert.That(npc.AiState.Walks, Is.EqualTo(walks));
         Assert.That(npc.Position.Z, Is.EqualTo(0).Within(2), "spawned on the top");
         npc.Transform.LookTo(-Vector3.UnitX);
         Cast(50100020);
@@ -126,6 +138,18 @@ public class NpcDashLedgeTests : NpcCastFixture {
         Assert.Multiple(() => {
             Assert.That(end.X, Is.InRange(500f, 560f));
             Assert.That(end.Z, Is.EqualTo(-751).Within(2));
+        });
+    }
+
+    // The same slope back up, for an npc whose AI never walks it: it would not walk back up, so its dash stops at the
+    // edge. It stepped down into the valley before and stood there, out of reach of its targets on the top.
+    [Test]
+    public void ADashOffACliffWithAWayBack_StopsAtTheEdgeForAnNpcThatNeverWalks() {
+        Vector3 end = Dash(withRamp: true, walks: false);
+
+        Assert.Multiple(() => {
+            Assert.That(end.X, Is.InRange(790f, 810f));
+            Assert.That(end.Z, Is.EqualTo(0).Within(2));
         });
     }
 
