@@ -11,11 +11,13 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Login.Service;
 using Maple2.Tools;
+using Maple2.Server.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -56,9 +58,12 @@ builder.WebHost.UseKestrel(options => {
         if (string.IsNullOrEmpty(certPath) || string.IsNullOrEmpty(keyPath)) {
             Log.Logger.Error("WEB_HTTPS_PORT is set without WEB_HTTPS_CERT and WEB_HTTPS_KEY: no HTTPS");
         } else {
-            X509Certificate2 certificate = X509Certificate2.CreateFromPemFile(certPath, keyPath);
+            (X509Certificate2 certificate, X509Certificate2Collection chain) = HttpsCertificate.Load(certPath, keyPath);
             options.Listen(new IPEndPoint(Target.BindAddress, httpsPort), listen => {
-                listen.UseHttps(certificate);
+                listen.UseHttps(new HttpsConnectionAdapterOptions {
+                    ServerCertificate = certificate,
+                    ServerCertificateChain = chain,
+                });
                 listen.Protocols = HttpProtocols.Http1;
             });
         }
