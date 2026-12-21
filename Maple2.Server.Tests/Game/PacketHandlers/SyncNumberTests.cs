@@ -25,7 +25,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // scene shows the interface again, and in a revive after RevivalConfirm; a UserSync with an older number sent just
 // before it is dropped (SyncNumberRules).
 public class SyncNumberTests {
-    private static TestGameSession Start() {
+    internal static TestGameSession Start() {
         var test = new TestGameSession();
         test.Start();
         test.Session.State = SessionState.Connected;
@@ -51,7 +51,7 @@ public class SyncNumberTests {
     }
 
     // One walk record at (x, 200, 300) with the given sync number (commonfiles/statesyncobject.cpp:113-145, 222).
-    private static void UserSync(TestGameSession test, byte number, short x) => Sync(new UserSyncHandler(), test, number, x);
+    internal static void UserSync(TestGameSession test, byte number, short x) => Sync(new UserSyncHandler(), test, number, x);
 
     // RideSync is written as UserSync (StateRideeController::vfunc_0, state.cpp:537-562).
     private static void RideSync(TestGameSession test, byte number, short x) => Sync(new RideSyncHandler(), test, number, x);

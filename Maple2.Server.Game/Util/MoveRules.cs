@@ -57,7 +57,8 @@ public static class MoveCheckSetting {
     // Environment variable: "enforce" refuses; anything else, or unset, only logs.
     public const string Option = "MS2_MOVE_CHECKS";
 
-    public static readonly MoveCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
+    // Set once from the environment; the tests set it for a handler test of the enforce path.
+    public static MoveCheckMode Mode { get; internal set; } = Parse(Environment.GetEnvironmentVariable(Option));
 
     public static bool Enforce => Mode == MoveCheckMode.Enforce;
 
