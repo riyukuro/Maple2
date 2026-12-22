@@ -31,6 +31,10 @@ public partial class GameStorage {
         this.tableMetadata = tableMetadata;
         this.serverTableMetadata = serverTableMetadata;
 
+        if (TestAccounts.Enabled) {
+            logger.LogWarning(TestAccounts.Warning);
+        }
+
         var context = new MetadataContext(options);
 
         // check Ingest has been run

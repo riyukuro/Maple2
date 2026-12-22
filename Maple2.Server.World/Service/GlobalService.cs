@@ -44,21 +44,20 @@ public partial class GlobalService : Global.GlobalBase {
         if (request.Ticket.Length > 0) {
             return Task.FromResult(TicketLogin(request));
         }
-#if !DEBUG // Allow empty username for testing
-        if (string.IsNullOrWhiteSpace(request.Username)) {
+        // A test server (TestAccounts) also takes an empty id or password.
+        if (!TestAccounts.Enabled && string.IsNullOrWhiteSpace(request.Username)) {
             return Task.FromResult(new LoginResponse {
                 Code = LoginResponse.Types.Code.ErrorId,
                 Message = "Invalid Id",
             });
         }
 
-        if (string.IsNullOrWhiteSpace(request.Password)) {
+        if (!TestAccounts.Enabled && string.IsNullOrWhiteSpace(request.Password)) {
             return Task.FromResult(new LoginResponse {
                 Code = LoginResponse.Types.Code.ErrorPassword,
                 Message = "Invalid Password.",
             });
         }
-#endif
 
         // Normalize username
         string username = request.Username.Trim().ToLower();

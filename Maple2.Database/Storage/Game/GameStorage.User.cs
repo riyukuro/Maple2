@@ -64,14 +64,16 @@ public partial class GameStorage {
         }
 
         public bool VerifyPassword(long accountId, string password) {
-            Model.Account? account = Context.Account.Find(accountId);
-#if DEBUG
-            if (string.IsNullOrEmpty(account?.Password)) {
-                return true;
+            return PasswordMatches(password, Context.Account.Find(accountId)?.Password);
+        }
+
+        // An account row with no password (made by hand) takes any password on a test server (TestAccounts) and none
+        // otherwise.
+        public static bool PasswordMatches(string password, string? hash) {
+            if (string.IsNullOrEmpty(hash)) {
+                return TestAccounts.Enabled;
             }
-#endif
-            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-            return account != null && BCrypt.Net.BCrypt.Verify(password, account.Password);
+            return BCrypt.Net.BCrypt.Verify(password, hash);
         }
 
         // A refusal with no account to check (an unknown id) takes the time of a password check, so the answer time does
@@ -1204,12 +1206,12 @@ public partial class GameStorage {
             Model.Account model = account;
             model.Id = 0;
             model.Password = BCrypt.Net.BCrypt.HashPassword(password, 13);
-#if DEBUG
-            model.Currency = new AccountCurrency {
-                Meret = 9_999_999,
-            };
-            model.Permissions = AdminPermissions.Admin.ToString();
-#endif
+            if (TestAccounts.Enabled) {
+                model.Currency = new AccountCurrency {
+                    Meret = 9_999_999,
+                };
+                model.Permissions = AdminPermissions.Admin.ToString();
+            }
             Context.Account.Add(model);
             Context.SaveChanges(); // Exception if failed.
 
@@ -1231,11 +1233,11 @@ public partial class GameStorage {
             Model.Character model = character;
             model.Id = 0;
             model.Channel = -1;
-#if DEBUG
-            model.Currency = new CharacterCurrency {
-                Meso = 999999999,
-            };
-#endif
+            if (TestAccounts.Enabled) {
+                model.Currency = new CharacterCurrency {
+                    Meso = 999999999,
+                };
+            }
             Context.Character.Add(model);
             return Context.TrySaveChanges() ? model : null;
         }
