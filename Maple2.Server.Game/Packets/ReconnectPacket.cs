@@ -14,6 +14,26 @@ public static class ReconnectPacket {
         Refuse = 3,
     }
 
+    // The client keeps mode, host and port and gives them back with its request; mode 1 lets it reconnect. It connects to
+    // the address of the lost connection, not to this one (ReconnectionContext).
+    public static ByteWriter Context(int mode, string host, int port) {
+        var pWriter = Packet.Of(SendOp.Reconnect);
+        pWriter.Write<Command>(Command.Context);
+        pWriter.WriteInt(mode);
+        pWriter.WriteString(host);
+        pWriter.WriteInt(port);
+
+        return pWriter;
+    }
+
+    public static ByteWriter Success() {
+        var pWriter = Packet.Of(SendOp.Reconnect);
+        pWriter.Write<Command>(Command.Result);
+        pWriter.WriteInt(1);
+
+        return pWriter;
+    }
+
     public static ByteWriter Refuse() {
         var pWriter = Packet.Of(SendOp.Reconnect);
         pWriter.Write<Command>(Command.Refuse);

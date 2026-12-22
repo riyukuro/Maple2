@@ -59,6 +59,8 @@ public class FieldPlayer : Actor<Player> {
             StateSyncTimeTracking = 0; // Reset time tracking on state change
         }
     }
+    // The last state sync, for the hold of a lost connection (HeldPose).
+    public StateSync? LastSync { get; private set; }
     // The actor the last state sync names for a hold or a grab (AiTargetState), else 0.
     public int StateActorId { get; private set; }
     private bool isDead;
@@ -489,6 +491,7 @@ public class FieldPlayer : Actor<Player> {
 
     // maxPerSecond: the farthest the fastest honest move goes in a second (TrophyMoveBudget); a ride's from RideSync.
     public void OnStateSync(StateSync stateSync, float maxPerSecond = MoveRules.MaxDistance) {
+        LastSync = stateSync;
         int syncEmotion = TrophyTimeRules.EmotionSkillId(stateSync);
         if (syncEmotion != emotionSkillId) {
             emotionSkillId = syncEmotion;

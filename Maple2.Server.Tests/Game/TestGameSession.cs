@@ -888,6 +888,17 @@ public sealed class TestGameSession {
             return PvpResponses.TryGetValue(request.PvpCase, out PvpResponse? response) ? response : new PvpResponse();
         }
 
+        // The buffs and cooldowns a session left with the World; not taken (as before) when null.
+        public List<PlayerConfigRequest>? PlayerConfigs;
+
+        public override PlayerConfigResponse PlayerConfig(PlayerConfigRequest request, CallOptions options) {
+            if (PlayerConfigs == null) {
+                return base.PlayerConfig(request, options);
+            }
+            PlayerConfigs.Add(request);
+            return new PlayerConfigResponse();
+        }
+
         // The answer to a login's MigrateIn (the game ResponseKeyHandler): this character, the given map.
         public MigrateInResponse? MigrateInAnswer;
 

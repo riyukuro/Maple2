@@ -35,7 +35,7 @@ public class SessionResumeTests {
 
         protected override PatchType Type => PatchType.Ignore;
         protected override TimeSpan HoldTime => hold;
-        protected override bool CanHold => MayHold;
+        protected override bool Holdable => MayHold;
 
         public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
 

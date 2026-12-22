@@ -40,7 +40,8 @@ namespace Maple2.Server.Game.Session;
 
 public sealed partial class GameSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Ignore;
-    protected override ExtensionSet Offer => ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript));
+    protected override ExtensionSet Offer => Target.SessionHold > TimeSpan.Zero ? GameOffer.Union(ExtensionSet.Of(ServerExtension.SessionResume)) : GameOffer;
+    private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
     internal (long Id, int Version) DesignLabScriptKnown;
@@ -261,7 +262,10 @@ public sealed partial class GameSession : Core.Network.Session {
         State = SessionState.ChangeMap;
         CommandHandler = context.Resolve<CommandRouter>(new NamedParameter("session", this));
         Scheduler = new EventQueue(Logger);
-        Scheduler.ScheduleRepeated(() => Send(TimeSyncPacket.Request()), TimeSpan.FromSeconds(1));
+        Scheduler.ScheduleRepeated(() => {
+            if (BeforeLogin) return;
+            Send(TimeSyncPacket.Request());
+        }, TimeSpan.FromSeconds(1));
         Scheduler.ScheduleRepeated(TstPollCommands, TimeSpan.FromSeconds(1)); // test hook
         Scheduler.ScheduleRepeated(TimedSave, TimedSaveInterval, skipFirst: true);
 
@@ -760,6 +764,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
         // Online Notifications
 
+        SendResumeOptions();
         entered = true;
         return true;
     }
@@ -2380,7 +2385,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
             // Cache config & persistence (the cache config only of a session that entered: see entered)
             if (entered) {
-                SaveCacheConfig();
+                SaveCacheConfig(() => CacheConfig(fieldTickSnapshot, Buffs.GetSaveCacheBuffs()));
             }
             LastSave();
         } catch (Exception ex) {
@@ -2429,61 +2434,64 @@ public sealed partial class GameSession : Core.Network.Session {
             if (disp == null) return;
             try { disp.Dispose(); } catch (Exception ex) { Logger.Error(ex, "Error disposing component for {Player}", PlayerName); }
         }
+    }
 
-        void SaveCacheConfig() {
-            List<Buff> buffs = Buffs.GetSaveCacheBuffs();
-            IList<SkillCooldown> skillCooldowns = Config.GetCurrentSkillCooldowns();
+    // The buffs, the skill cooldowns and the death count as the World keeps them for the next login (SaveCacheConfig).
+    private PlayerConfigRequest CacheConfig(long fieldTick, List<Buff> buffs) {
+        IList<SkillCooldown> skillCooldowns = Config.GetCurrentSkillCooldowns();
 
-            long stopTime = DateTime.Now.ToEpochSeconds();
-            long fieldTick = fieldTickSnapshot;
-            // A copy taken under the hold's lock: the session thread may be entering a map.
-            (Dictionary<int, SkillCooldown> pvpHeld, bool pvpStay) = Config.PvpHold.Snapshot();
+        long stopTime = DateTime.Now.ToEpochSeconds();
+        // A copy taken under the hold's lock: the session thread may be entering a map.
+        (Dictionary<int, SkillCooldown> pvpHeld, bool pvpStay) = Config.PvpHold.Snapshot();
 
-            try {
-                PlayerConfigResponse _ = World.PlayerConfig(new PlayerConfigRequest {
-                    Save = new PlayerConfigRequest.Types.Save {
-                        Buffs = {
-                            buffs
-                                .Where(buff => buff.EndTick - fieldTick > 0)
-                                .Select(buff => new BuffInfo {
-                                    Id = buff.Id,
-                                    Level = buff.Level,
-                                    MsRemaining = (buff.EndTick - fieldTick).Truncate32(),
-                                    Stacks = buff.Stacks,
-                                    Enabled = buff.Enabled,
-                                    StopTime = stopTime,
-                                }),
-                        },
-                        SkillCooldowns = {
-                            skillCooldowns
-                                .Where(cooldown => cooldown.EndTick - fieldTick > 0)
-                                .Select(cooldown => new SkillCooldownInfo {
-                                    SkillId = cooldown.SkillId,
-                                    SkillLevel = cooldown.Level,
-                                    GroupId = cooldown.GroupId,
-                                    MsRemaining = (cooldown.EndTick - fieldTick).Truncate32(),
-                                    StopTime = stopTime,
-                                    Charges = cooldown.Charges,
-                                    RechargeMs = cooldown.RechargeMs,
-                                }),
-                        },
-                        PvpHeldCooldowns = {
-                            pvpHeld.Values.Select(cooldown => ConfigManager.ToCache(cooldown, fieldTick, stopTime)),
-                        },
-                        PvpStay = pvpStay,
-                        DeathInfo = new DeathInfo {
-                            Count = Config.DeathCount,
-                            MsRemaining = (int) (Config.DeathPenaltyEndTick - fieldTick),
+        return new PlayerConfigRequest {
+            Save = new PlayerConfigRequest.Types.Save {
+                Buffs = {
+                    buffs
+                        .Where(buff => buff.EndTick - fieldTick > 0)
+                        .Select(buff => new BuffInfo {
+                            Id = buff.Id,
+                            Level = buff.Level,
+                            MsRemaining = (buff.EndTick - fieldTick).Truncate32(),
+                            Stacks = buff.Stacks,
+                            Enabled = buff.Enabled,
                             StopTime = stopTime,
-                        },
-                    },
-                    RequesterId = CharacterId,
-                });
-            } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
-                // The world keeps the buffs and cooldowns in memory: a world that is down has none left to keep them in.
-                Logger.Warning("World unavailable; buffs of {Player} not kept", PlayerName);
-            } catch (Exception ex) { Logger.Error(ex, "Error saving buffs for {Player}", PlayerName); }
-        }
+                        }),
+                },
+                SkillCooldowns = {
+                    skillCooldowns
+                        .Where(cooldown => cooldown.EndTick - fieldTick > 0)
+                        .Select(cooldown => new SkillCooldownInfo {
+                            SkillId = cooldown.SkillId,
+                            SkillLevel = cooldown.Level,
+                            GroupId = cooldown.GroupId,
+                            MsRemaining = (cooldown.EndTick - fieldTick).Truncate32(),
+                            StopTime = stopTime,
+                            Charges = cooldown.Charges,
+                            RechargeMs = cooldown.RechargeMs,
+                        }),
+                },
+                PvpHeldCooldowns = {
+                    pvpHeld.Values.Select(cooldown => ConfigManager.ToCache(cooldown, fieldTick, stopTime)),
+                },
+                PvpStay = pvpStay,
+                DeathInfo = new DeathInfo {
+                    Count = Config.DeathCount,
+                    MsRemaining = (int) (Config.DeathPenaltyEndTick - fieldTick),
+                    StopTime = stopTime,
+                },
+            },
+            RequesterId = CharacterId,
+        };
+    }
+
+    private void SaveCacheConfig(Func<PlayerConfigRequest> request) {
+        try {
+            World.PlayerConfig(request());
+        } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
+            // The world keeps the buffs and cooldowns in memory: a world that is down has none left to keep them in.
+            Logger.Warning("World unavailable; buffs of {Player} not kept", PlayerName);
+        } catch (Exception ex) { Logger.Error(ex, "Error saving buffs for {Player}", PlayerName); }
     }
     #endregion
 

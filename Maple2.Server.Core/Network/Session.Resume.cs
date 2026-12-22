@@ -70,7 +70,7 @@ public abstract partial class Session {
     protected virtual TimeSpan HoldTime => TimeSpan.Zero;
 
     /// <summary>Whether a loss right now may hold the session.</summary>
-    protected virtual bool CanHold => false;
+    protected virtual bool Holdable => false;
 
     /// <summary>The connection was lost: the session is held from now on. No packet of the client is handled meanwhile.</summary>
     protected virtual void OnHeld() { }
@@ -293,7 +293,7 @@ public abstract partial class Session {
     // Begins the hold; false when the session may not be held and has to close. Under HoldGate.
     private bool Hold(Session from) {
         TimeSpan time = HoldTime;
-        if (window is not { } sent || windowOff || time <= TimeSpan.Zero || Leaves || !CanHold) {
+        if (window is not { } sent || windowOff || time <= TimeSpan.Zero || Leaves || !Holdable) {
             return false;
         }
 
@@ -386,7 +386,7 @@ public abstract partial class Session {
             }
             if (!held) {
                 Session old = Link;
-                if (Leaves || !CanHold) {
+                if (Leaves || !Holdable) {
                     return false;
                 }
                 Logger.Information("{Session} is resumed from {New} while its connection from {Old} was still open: the old one is closed",

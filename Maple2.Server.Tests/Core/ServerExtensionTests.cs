@@ -224,7 +224,7 @@ public class ServerExtensionTests {
         });
     }
 
-    // The movement copies are of game connections only: a login connection does not offer them.
+    // The movement copies and the resume are of game connections only: a login connection does not offer them.
     [Test]
     public void OnlyAGameConnectionOffersRemoteMotion() {
         GameSession game = new TestGameSession().Start();
@@ -235,8 +235,9 @@ public class ServerExtensionTests {
 
         Assert.Multiple(() => {
             Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(
-                ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.DesignLabScript)));
+                ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.SessionResume, ServerExtension.DesignLabScript)));
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.RemoteMotion), Is.False);
+            Assert.That(login.ExtensionsOffered.Has(ServerExtension.SessionResume), Is.False);
         });
         login.Dispose();
     }

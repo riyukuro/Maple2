@@ -98,7 +98,8 @@ public class TradeHandler : FieldPacketHandler {
             return;
         }
 
-        if (target.Session.Trade != null) {
+        // A player whose connection is lost (extension SessionResume) can answer nothing: as one who is busy.
+        if (target.Session.Trade != null || target.Session.Held) {
             session.Send(TradePacket.Error(s_trade_error_already_request, name: target.Value.Character.Name));
             return;
         }

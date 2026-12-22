@@ -91,6 +91,13 @@ public class GameServer : Server<GameSession> {
         sessions[session.CharacterId] = session;
     }
 
+    // The connection carries another session from now on (a resume): it never gets a character of its own.
+    public void OnCarries(GameSession connection) {
+        lock (mutex) {
+            connectingSessions.Remove(connection);
+        }
+    }
+
     public override void OnDisconnected(GameSession session) {
         lock (mutex) {
             connectingSessions.Remove(session);
