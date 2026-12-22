@@ -481,7 +481,7 @@ public partial class MovementState {
                 break;
         }
 
-        // After the state's own move, so a cast move of the in-air skill does not pull the npc off the arc.
+        // After the state's own move, so a cast move does not pull the npc off the arc.
         JumpUpdate(tickCount);
 
         lastTick = tickCount;

@@ -17,6 +17,10 @@ public static class AiJump {
     public const short SequenceJumpB = -3;
     // The client's own duration for the relative block (Unk_NpcBeam::Set): the fallback for a bad speed.
     public const float DefaultDuration = 0.45f;
+    // The AI goes on this long before the arc ends. 720 recorded AI jumps, KMS2 and GMS2, 0.1 to 4.4 s long: what comes
+    // next, a skill (98) or a stand or walk (622), starts 0.25 and 0.29 s (medians) before the flight time in the jump
+    // packet is over, whatever that time is; after a jump shorter than this it starts with the next update.
+    public const float LandingLead = 0.25f;
 
     public static short Sequence(NodeJumpType type) => type == NodeJumpType.JumpB ? SequenceJumpB : SequenceJumpA;
 

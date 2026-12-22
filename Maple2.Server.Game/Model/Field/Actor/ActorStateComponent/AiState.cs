@@ -126,7 +126,7 @@ public class AiState {
     }
 
     public void Update(long tickCount) {
-        if (actor.MovementState.IsStepJumping) {
+        if (actor.MovementState.IsStepJumping || actor.MovementState.HoldsJump) {
             return;
         }
 
@@ -323,7 +323,7 @@ public class AiState {
             if (EndHeldBattle() && currentTree == DecisionTreeType.Battle && !actor.BattleState.InBattle) {
                 break;
             }
-            if (Step() && IsWaitingOnTask(tickCount)) {
+            if (Step() && (actor.MovementState.HoldsJump || IsWaitingOnTask(tickCount))) {
                 break;
             }
         }
@@ -758,8 +758,8 @@ public class AiState {
     }
 
     // The client flies the npc (see AiJump), and the server moves its own position along the same arc over the same
-    // time (MovementState.StartJump). The next node (the in-air skill in the files, the landing skill after it) runs
-    // during the arc, as the files' order has it.
+    // time (MovementState.StartJump).
+    // What comes after the jump (the node's children, else its next sibling) runs at the landing: MovementState.HoldsJump.
     private void ProcessNode(JumpNode node) {
         if (node.IsKeepBattle) {
             HoldBattle();
@@ -774,6 +774,7 @@ public class AiState {
         actor.MovementState.StartJump(from, to, duration, node.HeightMultiplier);
         actor.SequenceCounter++;
         actor.Field.Broadcast(NpcControlPacket.Jump(actor, AiJump.Sequence(node.Type), from, to, duration, node.HeightMultiplier));
+        actor.JumpSent();
     }
 
     private void ProcessNode(SelectNode node) {

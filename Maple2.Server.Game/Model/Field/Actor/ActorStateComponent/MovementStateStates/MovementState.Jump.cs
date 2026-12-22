@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Maple2.Model.Enum;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 
@@ -17,6 +18,13 @@ public partial class MovementState {
 
     public bool IsJumping => jump != null;
     public bool IsStepJumping => jump is { IsStep: true };
+    // An AI jump the AI still waits for: its next node runs at the landing (AiJump.LandingLead before the arc ends),
+    // never in the update that sent the jump.
+    public bool HoldsJump => jump is { IsStep: false } arc
+        && actor.Field.FieldTick - arc.StartTick < Math.Max(1, arc.ArcDuration - (long) (AiJump.LandingLead * 1000));
+    // The flying npc has nothing else to show: its control blocks keep the jump state and sequence, as the recorded ones
+    // do (state 6, sequence -1, the jump block's own serial).
+    public bool ShowsJump => HoldsJump && State is (ActorState.Idle or ActorState.Walk);
 
     public void StartJump(Vector3 from, Vector3 to, float durationSeconds, float scale) {
         long duration = (long) Math.Max(1, MathF.Round(durationSeconds * 1000));

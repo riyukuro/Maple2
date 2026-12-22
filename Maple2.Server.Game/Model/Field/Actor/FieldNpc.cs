@@ -349,10 +349,12 @@ public class FieldNpc : Actor<Npc> {
     private byte lastControlFlags;
     // The state of the last NpcControl entry sent (NpcControlRules.KeepsSerial).
     private ActorState? lastWireState;
+    // The AI jump's own block went out (AiState): the blocks of its flight repeat its state and serial.
+    public void JumpSent() => lastWireState = ActorState.Jump;
     // The flags byte of this npc's NpcControl entries (a summoned pet adds its pick, FieldPet).
     public virtual byte ControlFlags => NpcControlRules.Flags(BattleState.InBattle, MovementState.State == ActorState.Stun);
     // The state of this npc's NpcControl entries (a summoned pet sends its pick state, FieldPet).
-    public virtual ActorState ControlState =>
+    public virtual ActorState ControlState => MovementState.ShowsJump ? ActorState.Jump :
         NpcControlRules.WireState(MovementState.State, MovementState.HitEntry != null, BattleState.InBattle, MovementState.SpawnEnding);
     public Action<FieldNpc>? WorldBossDeathCallback { get; set; }
     public long LastDamageTick { get; private set; }
@@ -630,6 +632,8 @@ public class FieldNpc : Actor<Npc> {
         // The battle flag goes out when it changes.
         byte controlFlags = ControlFlags;
         SendControl |= controlFlags != lastControlFlags;
+        // The client's jump state ends with the block after the landing, also for an npc that then just stands.
+        SendControl |= lastWireState == ActorState.Jump && ControlState != ActorState.Jump;
         lastControlFlags = controlFlags;
 
         if (SendControl && !IsDead && !MovementState.HoldsStop(tickCount)) {

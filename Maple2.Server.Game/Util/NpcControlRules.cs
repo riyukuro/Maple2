@@ -50,10 +50,11 @@ public static class NpcControlRules {
 
     // Whether an entry keeps the last entry's serial. The client enters the entry's state only on a new serial. KMS2
     // repeats the spawn and regen states with the serial they started with (all 13,011 repeated spawn entries and
-    // 5,717 regen entries in KMS2), so the client's spawn and regen states run once.
+    // 5,717 regen entries in KMS2), so the client's spawn and regen states run once. The entries of
+    // an AI jump in flight keep the serial of its jump block too.
     public static bool KeepsSerial(ActorState wireState, ActorState? lastWireState, bool spawnEnd = false) =>
         spawnEnd && wireState == ActorState.None && lastWireState == ActorState.Spawn
-        || wireState is ActorState.Spawn or ActorState.Regen && wireState == lastWireState;
+        || wireState is ActorState.Spawn or ActorState.Regen or ActorState.Jump && wireState == lastWireState;
 
     // The sequence the client's spawn state plays for an event spawn point: its SpawnAnimation, Walk_A when that is
     // empty (WorldService::FUN_141bcfff0). It plays whatever spawn_monster's auto_target says: of the KMS2 trigger

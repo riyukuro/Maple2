@@ -146,9 +146,9 @@ public class NpcStepJumpTests : NpcCastFixture {
         return (reached, jumpIdx.Count);
     }
 
-    private readonly record struct ParsedControl(int ObjectId, byte Flags, Vector3 Pos, Vector3 Vel, ActorState State, short Seq, short Serial, bool JumpAbs, Vector3 JumpTo);
+    internal readonly record struct ParsedControl(int ObjectId, byte Flags, Vector3 Pos, Vector3 Vel, ActorState State, short Seq, short Serial, bool JumpAbs, Vector3 JumpTo);
 
-    private static List<ParsedControl> ParseNpcControls(List<byte[]> packets) {
+    internal static List<ParsedControl> ParseNpcControls(List<byte[]> packets) {
         var result = new List<ParsedControl>();
         foreach (byte[] packet in packets) {
             var r = new ByteReader(packet, 0);

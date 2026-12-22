@@ -94,6 +94,11 @@ public static class NpcControlPacket {
             state = ActorState.None;
             seqId = -1;
             velocity = default;
+        } else if (npc.MovementState.ShowsJump) {
+            // An AI jump in flight: the jump block's state goes on, no new sequence.
+            state = ActorState.Jump;
+            seqId = -1;
+            velocity = default;
         } else {
             hit = npc.MovementState.HitEntry;
             state = npc.ControlState;

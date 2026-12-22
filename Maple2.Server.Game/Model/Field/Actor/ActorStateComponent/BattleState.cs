@@ -183,8 +183,11 @@ public class BattleState {
             return;
         }
 
+        // The range counts on the ground: a jump (AiJump) flies far above the sight window's height. The recorded npcs stay
+        // in battle with their target in all 9,906 entries of their high jumps (median top 1,700 above the ground).
         bool gone = TargetId != 0 && TargetGone();
-        if (TargetId != 0 && NpcTargetRules.LosesTarget(gone, !ShouldKeepTarget() || !CanBattle, KeepBattle)) {
+        bool outOfRange = TargetId != 0 && !actor.MovementState.IsJumping && !ShouldKeepTarget();
+        if (TargetId != 0 && NpcTargetRules.LosesTarget(gone, outOfRange || !CanBattle, KeepBattle)) {
             actor.AppendDebugMessage($"Lost target '{GetTargetName()}'\n");
             Target = null;
             LostReason = gone ? "target gone" : CanBattle ? "target out of range" : "cannot battle";
