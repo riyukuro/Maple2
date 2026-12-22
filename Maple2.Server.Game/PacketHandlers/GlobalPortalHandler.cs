@@ -99,7 +99,7 @@ public class GlobalPortal : FieldPacketHandler {
 
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Global portal", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Global portal", response.IpAddress, response.Port, session.CharacterId);
                 session.MigrationRefused();
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
@@ -110,7 +110,7 @@ public class GlobalPortal : FieldPacketHandler {
         } catch (RpcException ex) {
             // A refused move (the client shows its move error box) leaves the player where they stand, as
             // GameSession.Migrate does; it used to end the connection.
-            Logger.Warning("Global portal move to {MapId} refused by the World server: {Status}", portal.MapId, ex.StatusCode);
+            Logger.Warning("Global portal move of character {CharacterId} to {MapId} refused by the World server: {Status}", session.CharacterId, portal.MapId, ex.StatusCode);
             session.MigrationRefused();
             session.Send(MigrationPacket.GameToGameError(GameSession.MoveRefusedError(ex.StatusCode)));
         }

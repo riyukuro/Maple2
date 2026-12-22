@@ -508,6 +508,7 @@ public sealed partial class GameSession : Core.Network.Session {
             int arrivalId = FieldEntryRules.ArrivalMap(fieldId, true, returnId, Constant.DefaultReturnMapId,
                 id => MapMetadata.TryGet(id, out MapMetadata? fallback) && !fallback.Property.NotInPlayedClient);
             if (arrivalId == 0) {
+                Logger.Warning("Entry of character {CharacterId} refused: Map:{MapId} is not in the played client, nor is a map to return to", characterId, fieldId);
                 Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
                 return false;
             }
@@ -559,6 +560,8 @@ public sealed partial class GameSession : Core.Network.Session {
                 }
             }
             if (fieldManager == null) {
+                Logger.Warning("Entry of character {CharacterId} refused: no field for Map:{MapId} nor for a map to return to, the last one's reason: {Reason}",
+                    characterId, fieldId, fieldChangeRefusal);
                 Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
                 return false;
             }
@@ -572,7 +575,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 break;
             case MigrationType.Dungeon:
                 if (fieldManager is not DungeonFieldManager dungeonField) {
-                    Logger.Error("Failed to load dungeon field for dungeon migration");
+                    Logger.Error("Failed to load dungeon field for dungeon migration of character {CharacterId}: Map:{MapId}, room {RoomId}", characterId, fieldId, roomId);
                     Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
                     return false;
                 }
@@ -897,6 +900,8 @@ public sealed partial class GameSession : Core.Network.Session {
     private bool fieldChangeMigrated;
     // The last PrepareField moved the player to another channel or server instead of a field here.
     public bool FieldChangeMigrated => fieldChangeMigrated;
+    // Why the last PrepareField refused its map, for the log line of the answer (SendFieldEnter); null when it did not.
+    private string? fieldChangeRefusal;
 
     // The answer to a field change on this server: FieldEnter's request, or its error unless the change was handed
     // to the World server as a move and answered there.
@@ -905,8 +910,16 @@ public sealed partial class GameSession : Core.Network.Session {
             Send(FieldEnterPacket.Request(Player));
             Dungeon?.SendStageEnter();
         } else if (!fieldChangeMigrated) {
-            Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
+            RefuseFieldEnter(fieldChangeRefusal ?? "no reason given");
+            fieldChangeRefusal = null;
         }
+    }
+
+    // A refused field change. The client shows s_move_err_default as "An unknown error has occurred" with the code
+    // 255 only, so the reason is in this log line alone.
+    public void RefuseFieldEnter(string reason) {
+        Logger.Warning("Field change of character {CharacterId} on Map:{MapId} refused: {Reason}", CharacterId, Field?.MapId ?? 0, reason);
+        Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
     }
 
     // The character's own lab room, or a party member's room that admits it as a guest (DesignLabGuests).
@@ -922,6 +935,7 @@ public sealed partial class GameSession : Core.Network.Session {
                                       Action? beforeMove, Action? moveUndone = null) {
         InvincibleArrival = false;
         fieldChangeMigrated = false;
+        fieldChangeRefusal = null;
         // If entering home without instanceKey set, default to own home.
         if (mapId == Player.Value.Home.Indoor.MapId && ownerId == 0) {
             ownerId = AccountId;
@@ -932,12 +946,13 @@ public sealed partial class GameSession : Core.Network.Session {
         // A map id with no metadata (a map the ingest left out, or a wrong id) is refused here, with nothing sent: the
         // caller answers the refused move (s_move_err_default) and keeps the character where it was.
         if (!MapMetadata.TryGet(mapId, out MapMetadata? target)) {
-            Logger.Debug("Character:{CharacterId} field change to Map:{MapId} refused, the map has no metadata", CharacterId, mapId);
+            fieldChangeRefusal = $"Map:{mapId} has no metadata";
             newField = null;
             return false;
         }
         if (!FieldEntryRules.AdminFieldAllowed(target.Limit.EnterAdminLevel, GmCheck.IsGm(Player.Value.Account.AdminPermissions))) {
             Send(NoticePacket.MessageBox(StringCode.s_field_limit_admin));
+            fieldChangeRefusal = $"Map:{mapId} takes GM accounts only";
             newField = null;
             return false;
         }
@@ -949,6 +964,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // client that has the map.
         if (target is { Property.NotInPlayedClient: true } && !MayEnterDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(FieldEntryRules.NotInPlayedClientNotice(target.Id, target.Name)));
+            fieldChangeRefusal = $"Map:{mapId} is not in the played client";
             newField = null;
             return false;
         }
@@ -957,6 +973,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // id, a room 0 or another owner's room would otherwise open a lab room with no owner.
         if (mapId == DesignLabRules.MapId && !MayEnterDesignLab(mapId, roomId)) {
             Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
+            fieldChangeRefusal = $"room {roomId} of the design lab does not admit the character";
             newField = null;
             return false;
         }
@@ -974,6 +991,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             // The room closes (its time ran out): the player stays and is sent back with the others.
             if (!newField.TryReserveEntry()) {
+                fieldChangeRefusal = $"Map:{mapId} of the dungeon, room {newField.RoomId}, closes";
                 newField = null;
                 return false;
             }
@@ -1009,6 +1027,7 @@ public sealed partial class GameSession : Core.Network.Session {
         for (int i = 0; i < 5; i++) {
             FieldManager? field = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
             if (field == null) {
+                fieldChangeRefusal = $"no field for Map:{mapId}, owner {ownerId}, room {roomId}";
                 return null;
             }
             // A design lab takes its owner and the guests it admits only, whatever the way in (a room id named by a
@@ -1016,6 +1035,7 @@ public sealed partial class GameSession : Core.Network.Session {
             if (!DesignLabRules.MayEnter(field.DesignLabOwner, CharacterId,
                     field.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None)) {
                 Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
+                fieldChangeRefusal = $"room {field.RoomId} of the design lab does not admit the character";
                 return null;
             }
             if (field.TryReserveEntry()) {
@@ -1023,6 +1043,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
         }
         Logger.Error("Field {MapId} of {OwnerId}, room {RoomId}, closed at every try to enter it", mapId, ownerId, roomId);
+        fieldChangeRefusal = $"Map:{mapId}, owner {ownerId}, room {roomId} closed at every try to enter it";
         return null;
     }
 
@@ -1991,14 +2012,14 @@ public sealed partial class GameSession : Core.Network.Session {
 
             MigrateOutResponse response = World.MigrateOut(request);
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Home planner", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Home planner", response.IpAddress, response.Port, CharacterId);
                 Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
             }
             Send(MigrationPacket.GameToGame(endpoint, response.Token, Constant.DefaultHomeMapId));
             moved = true;
         } catch (RpcException ex) {
-            Logger.Warning("Move to map {MapId} refused by the World server: {Status}", Constant.DefaultHomeMapId, ex.StatusCode);
+            Logger.Warning("Move of character {CharacterId} to map {MapId} refused by the World server: {Status}", CharacterId, Constant.DefaultHomeMapId, ex.StatusCode);
             Send(MigrationPacket.GameToGameError(MoveRefusedError(ex.StatusCode)));
         } finally {
             if (!moved) {
@@ -2121,7 +2142,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
             MigrateOutResponse response = World.MigrateOut(request);
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Field migration", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Field migration", response.IpAddress, response.Port, CharacterId);
                 Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
             }
@@ -2142,7 +2163,7 @@ public sealed partial class GameSession : Core.Network.Session {
             Send(MigrationPacket.GameToGame(endpoint, response.Token, mapId));
             moved = true;
         } catch (RpcException ex) {
-            Logger.Warning("Move to map {MapId} refused by the World server: {Status}", mapId, ex.StatusCode);
+            Logger.Warning("Move of character {CharacterId} to map {MapId} refused by the World server: {Status}", CharacterId, mapId, ex.StatusCode);
             Send(MigrationPacket.GameToGameError(MoveRefusedError(ex.StatusCode)));
         } finally {
             if (!moved) {

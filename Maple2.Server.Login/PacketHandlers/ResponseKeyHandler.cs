@@ -44,6 +44,7 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
             // The client answers MoveResult on the login server with ServerEnter (CNetworkService::OnMoveResult),
             // and ServerEnterHandler lists the servers and characters, once, as KMS2 does.
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
+            Logger.Warning("Move of account {AccountId} to the login server refused: {Error}", accountId, ex.Message);
             session.Send(MigrationPacket.MoveResult(s_move_err_default));
             session.CutAfterSend();
         }

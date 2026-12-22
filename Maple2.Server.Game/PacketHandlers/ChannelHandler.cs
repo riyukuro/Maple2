@@ -87,7 +87,7 @@ public class ChannelHandler : FieldPacketHandler {
 
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Channel change", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Channel change", response.IpAddress, response.Port, session.CharacterId);
                 session.MigrationRefused();
                 Refuse(session, MigrationError.s_move_err_default, Channels());
                 return;
@@ -96,7 +96,7 @@ public class ChannelHandler : FieldPacketHandler {
             session.State = SessionState.ChangeChannel;
             session.Disconnect();
         } catch (RpcException ex) {
-            Logger.Warning("Channel change to {Channel} refused by the World server: {Status}", channel, ex.StatusCode);
+            Logger.Warning("Channel change of character {CharacterId} to {Channel} refused by the World server: {Status}", session.CharacterId, channel, ex.StatusCode);
             session.MigrationRefused();
             Refuse(session, GameSession.MoveRefusedError(ex.StatusCode), Channels());
         }

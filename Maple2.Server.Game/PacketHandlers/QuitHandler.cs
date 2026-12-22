@@ -60,7 +60,7 @@ public class QuitHandler : FieldPacketHandler {
 
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Quit to login", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Quit to login", response.IpAddress, response.Port, session.CharacterId);
                 Undo();
                 session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
                 session.CutAfterSend();

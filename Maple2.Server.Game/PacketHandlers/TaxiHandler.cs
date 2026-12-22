@@ -271,7 +271,7 @@ public class TaxiHandler : FieldPacketHandler {
         // A field without its navmesh file cannot be created (FieldManager.Factory.Create): refuse the ride before the
         // fare is taken, with the move error the failed field would give.
         if (!Navigation.Exists(map.XBlock)) {
-            session.Send(FieldEnterPacket.Error(s_move_err_default));
+            session.RefuseFieldEnter($"taxi to Map:{map.Id}, which has no navmesh file");
             return false;
         }
 

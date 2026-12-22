@@ -1284,7 +1284,7 @@ public partial class FieldManager : IField {
             if (fieldPortal.RoomField == null) {
                 FieldManager? created = RoomFieldMaker != null ? RoomFieldMaker(fieldPortal.Value.TargetMapId) : FieldFactory.Create(fieldPortal.Value.TargetMapId);
                 if (created == null) {
-                    session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
+                    session.RefuseFieldEnter($"no room for Map:{fieldPortal.Value.TargetMapId} of portal {fieldPortal.Value.Id}");
                     return false;
                 }
                 created.Init();

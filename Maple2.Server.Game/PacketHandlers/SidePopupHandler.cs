@@ -82,7 +82,7 @@ public class SidePopupHandler : FieldPacketHandler {
                 PetAttackOff = session.PetAttackOff,
             }, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Field war", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Field war", response.IpAddress, response.Port, session.CharacterId);
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
             }

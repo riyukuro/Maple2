@@ -13,6 +13,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
+using Serilog;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -320,6 +321,8 @@ public class PvpHandler : FieldPacketHandler {
                 PetAttackOff = session.PetAttackOff,
             });
             if (!PlayerWarpUtil.TryEndpoint(migrate.IpAddress, migrate.Port, out IPEndPoint? endpoint)) {
+                Log.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}, map {MapId}", "PvP match",
+                    migrate.IpAddress, migrate.Port, session.CharacterId, mapId);
                 Undo();
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 session.Send(failed);
@@ -328,7 +331,8 @@ public class PvpHandler : FieldPacketHandler {
             }
             session.Send(MigrationPacket.GameToGame(endpoint, migrate.Token, mapId));
             session.State = Maple2.Model.Enum.SessionState.ChangeMap;
-        } catch (RpcException) {
+        } catch (RpcException ex) {
+            Log.Warning("Move of character {CharacterId} to the PvP match on map {MapId} refused by the World server: {Status}", session.CharacterId, mapId, ex.StatusCode);
             // The World counts the character as joined (it is not told again at the end): its client goes back to
             // state 0 here.
             Undo();

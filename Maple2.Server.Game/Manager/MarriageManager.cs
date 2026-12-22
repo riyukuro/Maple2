@@ -932,7 +932,7 @@ public sealed class MarriageManager {
             return;
         }
         if (!DivorceRules.CanVisitFrom(session.Field != null, session.Player.IsDead, session.Field is Field.DungeonFieldManager, session.Field?.Wedding != null)) {
-            session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_default));
+            session.RefuseFieldEnter("the divorce field is not entered from here (dead, in a dungeon or at a wedding)");
             return;
         }
 

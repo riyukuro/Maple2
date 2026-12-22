@@ -139,11 +139,11 @@ public static class PlayerWarpUtil {
                 moved = true;
             } else {
                 // Refused like a failed call: the player is told and nothing is thrown at the caller.
-                Log.Error("GoToPlayer: channel {Channel} answered with the address '{Address}' port {Port}", playerInfo.Channel, response.IpAddress, response.Port);
+                Log.Error("GoToPlayer: channel {Channel} answered with the address '{Address}' port {Port} for character {CharacterId}", playerInfo.Channel, response.IpAddress, response.Port, session.CharacterId);
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
             }
         } catch (RpcException ex) {
-            Log.Warning("GoToPlayer: the move to channel {Channel} was refused by the World server: {Status}", playerInfo.Channel, ex.StatusCode);
+            Log.Warning("GoToPlayer: the move of character {CharacterId} to channel {Channel} was refused by the World server: {Status}", session.CharacterId, playerInfo.Channel, ex.StatusCode);
             session.Send(MigrationPacket.GameToGameError(GameSession.MoveRefusedError(ex.StatusCode)));
         }
         // Only a move that was sent ends the connection; a refused one (the client shows its move error box) leaves

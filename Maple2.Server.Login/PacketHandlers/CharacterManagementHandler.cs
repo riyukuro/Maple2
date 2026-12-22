@@ -130,12 +130,14 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             using GameStorage.Request db = GameStorage.Context();
             Character? character = db.GetCharacter(characterId, session.AccountId);
             if (character == null) {
+                Logger.Warning("Login to game refused: account {AccountId} has no character {CharacterId}", session.AccountId, characterId);
                 session.Send(MigrationPacket.LoginToGameError(s_move_err_default, "Invalid character"));
                 return;
             }
             // The client never starts a character in delete wait (UICharacterListDialog OnGameStart returns when
             // its delete time is set).
             if (character.DeleteTime != default) {
+                Logger.Warning("Login to game refused: character {CharacterId} is waiting for deletion", characterId);
                 session.Send(MigrationPacket.LoginToGameError(s_move_err_default, "Character is waiting for deletion"));
                 return;
             }
@@ -180,7 +182,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
 
             MigrateOutResponse response = World.MigrateOut(request);
             if (!EndpointHelper.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
-                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port}", "Login to game", response.IpAddress, response.Port);
+                Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Login to game", response.IpAddress, response.Port, characterId);
                 session.Send(MigrationPacket.LoginToGameError(s_move_err_default, "Invalid game server address"));
                 session.CutAfterSend();
                 return;
