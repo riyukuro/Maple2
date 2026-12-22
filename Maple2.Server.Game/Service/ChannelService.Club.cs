@@ -110,7 +110,11 @@ public partial class ChannelService {
             }
 
             if (!session.Clubs.TryGetValue(clubId, out ClubManager? manager)) {
-                continue;
+                // A member who changed channel while the others answered: a staged club is not in the login's club list.
+                manager = establish.Info == null ? null : ClubManager.Create(establish.Info, session);
+                if (manager == null || !session.Clubs.TryAdd(clubId, manager)) {
+                    continue;
+                }
             }
 
             manager.Club.State = ClubState.Established;

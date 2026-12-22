@@ -451,7 +451,10 @@ message ClubRequest {
     int32 reply = 1;
   }
 
-  message Establish { }
+  message Establish {
+    // The club, for a member whose channel does not have it (it changed channel after Create). An older World sends none.
+    ClubInfo info = 1;
+  }
 
   message Invite {
     int64 sender_id = 1;

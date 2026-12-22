@@ -272,6 +272,36 @@ public class ClubCreateTests {
         Assert.That(db.GetClub(playerLookup, manager.Club.Id)!.State, Is.EqualTo(ClubState.Established));
     }
 
+    // The leader changed channel while the member's box was open: the new channel's session does not have the club (a
+    // staged club is not in the login's list), so it got no Club 0xf and no club until the next login.
+    [Test]
+    public void AllAccept_AMemberWhoChangedChannelGetsTheClub() {
+        WorldClubManager manager = StagedClub();
+        long clubId = manager.Club.Id;
+        Assume.That(manager.NewClubInvite(leader, Model.Enum.ClubResponse.Accept), Is.EqualTo(Model.Error.ClubError.none));
+        Assume.That(session.Clubs.ContainsKey(clubId), Is.False);
+
+        Assert.That(manager.NewClubInvite(member, Model.Enum.ClubResponse.Accept), Is.EqualTo(Model.Error.ClubError.none));
+
+        Assert.That(session.Clubs.ContainsKey(clubId), Is.True);
+        Assert.That(session.Clubs[clubId].Club.State, Is.EqualTo(ClubState.Established));
+        Assert.That(session.Clubs[clubId].Club.Members.Keys, Is.EquivalentTo(new[] { leader, member }));
+        Assert.That(ReadInviteReply(ClubPackets().Single(packet => packet[2] == 0xf)), Is.EqualTo((clubId, 0)));
+    }
+
+    // An older World sends no club with Establish: the member is passed over, as before.
+    [Test]
+    public void Establish_WithoutTheClub_AMemberWithoutItIsPassedOver() {
+        channel.Game!.Club(new ClubRequest {
+            Establish = new ClubRequest.Types.Establish(),
+            ClubId = 77,
+            ReceiverIds = { leader },
+        }, null!).GetAwaiter().GetResult();
+
+        Assert.That(ClubPackets(), Is.Empty);
+        Assert.That(session.Clubs.ContainsKey(77), Is.False);
+    }
+
     // The member's 20 s box timed out or was declined (c2s 3 with 76): the leader hears it and the club goes.
     [Test]
     public void MemberRejects_TheLeaderLosesTheStagedClub() {

@@ -66,13 +66,15 @@ public class ClubManager : IDisposable {
             acceptedInvites.Add(characterId);
             // All members have accepted the invite
             if (acceptedInvites.Count == Club.Members.Count) {
+                Club.State = ClubState.Established;
                 Broadcast(new ClubRequest {
-                    Establish = new ClubRequest.Types.Establish(),
+                    Establish = new ClubRequest.Types.Establish {
+                        Info = Service.WorldService.ToClubInfo(Club),
+                    },
                     ClubId = Club.Id,
                 });
 
                 using GameStorage.Request db = GameStorage.Context();
-                Club.State = ClubState.Established;
                 db.SaveClub(Club);
             }
             return ClubError.none;

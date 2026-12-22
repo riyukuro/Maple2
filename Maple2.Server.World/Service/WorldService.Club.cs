@@ -277,7 +277,7 @@ public partial class WorldService {
         return new ClubResponse();
     }
 
-    private static ClubInfo ToClubInfo(Club club) {
+    internal static ClubInfo ToClubInfo(Club club) {
         return new ClubInfo {
             Id = club.Id,
             Name = club.Name,
