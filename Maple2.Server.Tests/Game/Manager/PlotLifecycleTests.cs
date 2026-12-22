@@ -8,6 +8,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
@@ -120,6 +121,49 @@ public class PlotLifecycleTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Error(UgcMapError.s_ugcmap_not_extension_date) }));
         Assert.That(session.Currency.Meso, Is.EqualTo(5000 - ExtensionCost));
         Assert.That(Row().ExpiryTime, Is.EqualTo(after));
+    }
+
+    // The owner extends from any map (the home, a town). The plot's own field gets the new expiry, not the field the
+    // owner stands in, and the owner is told it worked. The charge was stored and then answered with a system error,
+    // with the old expiry kept in the session, so a second try was charged again.
+    [Test]
+    public void Extend_FromAnotherMap_IsChargedOnce_AndReachesThePlotsMap() {
+        Start(owner: 1, expiresIn: TimeSpan.FromDays(10));
+        FieldManager plotField = session.Field!;
+        test.EnterMap(TestGameSession.Map(2000001));
+
+        session.Housing.ExtendPlot();
+        plotField.RunFieldActions();
+
+        long expiry = Row().ExpiryTime.ToUnixTimeSeconds();
+        FieldPlotRequest update = test.World.PlotUpdates.Single();
+        string[] sent = Sent();
+        Assert.Multiple(() => {
+            Assert.That(sent, Does.Contain(Convert.ToHexString(CubePacket.ExtendPlot().ToArray())));
+            Assert.That(sent, Does.Not.Contain(Error(UgcMapError.s_ugcmap_system_error)));
+            Assert.That(session.Player.Value.Home.Outdoor!.ExpiryTime, Is.EqualTo(expiry));
+            Assert.That(plotField.Plots[PlotNumber].ExpiryTime, Is.EqualTo(expiry));
+            Assert.That((update.MapId, update.PlotNumber), Is.EqualTo((MapId, PlotNumber)));
+        });
+
+        session.Housing.ExtendPlot();
+        Assert.That(session.Currency.Meso, Is.EqualTo(5000 - ExtensionCost));
+    }
+
+    // A home name set away from the plot goes to the plot's map too: the other channels were told of the plot's number
+    // on the map the owner stood in.
+    [Test]
+    public void Name_FromAnotherMap_ReachesThePlotsMap() {
+        Start(owner: 1);
+        FieldManager plotField = session.Field!;
+        test.EnterMap(TestGameSession.Map(2000001));
+
+        session.Housing.SetName("new name");
+        plotField.RunFieldActions();
+
+        FieldPlotRequest update = test.World.PlotUpdates.Single();
+        Assert.That((update.MapId, update.PlotNumber), Is.EqualTo((MapId, PlotNumber)));
+        Assert.That(plotField.Plots[PlotNumber].Name, Is.EqualTo("new name"));
     }
 
     [Test]

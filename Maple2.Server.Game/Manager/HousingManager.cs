@@ -64,12 +64,8 @@ public class HousingManager {
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
-            session.World.TellPlotChange(new FieldPlotRequest {
-                MapId = session.Field.MapId,
-                PlotNumber = plot.Number,
-                IgnoreChannel = GameServer.GetChannel(),
-                UpdatePlot = new FieldPlotRequest.Types.UpdatePlot(),
-            });
+            UpdatePlotOnChannel(plot);
+            UpdatePlotOnOtherChannels(plot);
         } else {
             if (!db.SavePlotInfo(Home.Indoor)) {
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
@@ -237,20 +233,11 @@ public class HousingManager {
         }
 
         session.ConditionUpdate(ConditionType.buy_house);
-        if (session.Field.UpdatePlotInfo(plotInfo) != true) {
-            logger.Warning("Failed to update map plot in field: {PlotId}", plotInfo.Id);
-            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_system_error));
-            return false;
-        }
-
+        // The plot is stored and paid: a field that does not take the change is logged, and the plot is still the player's.
+        UpdatePlotOnChannel(plotInfo);
         session.Field.Broadcast(CubePacket.BuyPlot(plotInfo));
         SetPlot(plotInfo);
-        session.World.TellPlotChange(new FieldPlotRequest {
-            IgnoreChannel = GameServer.GetChannel(),
-            MapId = session.Field.MapId,
-            PlotNumber = plotInfo.Number,
-            UpdatePlot = new FieldPlotRequest.Types.UpdatePlot(),
-        });
+        UpdatePlotOnOtherChannels(plotInfo);
         return true;
     }
 
@@ -355,20 +342,42 @@ public class HousingManager {
         }
 
         session.ConditionUpdate(ConditionType.extend_house);
-        if (session.Field?.UpdatePlotInfo(plotInfo) != true) {
-            logger.Warning("Failed to update map plot in field: {PlotId}", Home.Outdoor.Id);
-            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_system_error));
-            return;
+        // The extension is stored and paid, from whatever map the owner asked for it.
+        UpdatePlotOnChannel(plotInfo);
+        if (session.Field?.MapId == plotInfo.MapId) {
+            session.Field.Broadcast(CubePacket.ExtendPlot());
+        } else {
+            session.Send(CubePacket.ExtendPlot());
         }
-
-        session.Field.Broadcast(CubePacket.ExtendPlot());
         SetPlot(plotInfo);
+        UpdatePlotOnOtherChannels(plotInfo);
+    }
+
+    // Puts a stored change of the owner's outdoor plot (owner, name, expiry) on this channel's field of the plot's map.
+    // The owner can be on any map: the field to change is the plot's.
+    private void UpdatePlotOnChannel(PlotInfo plotInfo) {
+        if (session.Field?.MapId == plotInfo.MapId) {
+            UpdatePlotOnField(session.Field, plotInfo);
+        } else if (session.FindField(plotInfo.MapId, out FieldManager? plotField)) {
+            // The plots are the field thread's.
+            plotField.RunOnField(() => UpdatePlotOnField(plotField, plotInfo));
+        }
+    }
+
+    // The same change on the other channels, through the World server.
+    private void UpdatePlotOnOtherChannels(PlotInfo plotInfo) {
         session.World.TellPlotChange(new FieldPlotRequest {
-            MapId = session.Field.MapId,
-            PlotNumber = plotInfo.Number,
             IgnoreChannel = GameServer.GetChannel(),
+            MapId = plotInfo.MapId,
+            PlotNumber = plotInfo.Number,
             UpdatePlot = new FieldPlotRequest.Types.UpdatePlot(),
         });
+    }
+
+    private void UpdatePlotOnField(FieldManager field, PlotInfo plotInfo) {
+        if (!field.UpdatePlotInfo(plotInfo)) {
+            logger.Warning("Failed to update map plot in field: {PlotId}", plotInfo.Id);
+        }
     }
 
     private static bool TryRemoveCost(GameSession session, int itemId, int cost) {
