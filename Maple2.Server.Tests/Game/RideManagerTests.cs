@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -7,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 
@@ -76,6 +78,23 @@ public class RideManagerTests {
         Assert.That(session.Ride.Ride, Is.Null);
         Assert.That(ride.Passengers[0], Is.Zero);
         Assert.That(test.TakeSent(), Is.Not.Empty);
+    }
+
+    // A passenger that is taken off (Hide and Seek turns it into an object) only leaves its seat: the ride is its
+    // owner's, so the field is told of a leave and not of the ride's end.
+    [Test]
+    public void DismountOfAPassenger_FreesItsSeatOnly() {
+        int owner = session.Player.ObjectId + 1;
+        Ride(owner);
+        Ride ride = session.Ride.Ride!;
+        ride.Passengers[0] = session.Player.ObjectId;
+
+        session.Ride.Dismount(RideOffType.HideAndSeek);
+
+        Assert.That(session.Ride.Ride, Is.Null);
+        Assert.That(ride.Passengers[0], Is.Zero);
+        Assert.That(test.TakeSent().Select(packet => Convert.ToHexString(packet)),
+            Is.EqualTo(new[] { Convert.ToHexString(RidePacket.Leave(owner, session.Player.ObjectId).ToArray()) }));
     }
 
     [Test]

@@ -108,7 +108,13 @@ public sealed class RideManager {
             return;
         }
 
-        if (session.Field != null && Ride.OwnerId == session.Player.ObjectId) {
+        // A passenger only gets off: the ride is its owner's and goes on.
+        if (Ride.OwnerId != session.Player.ObjectId) {
+            LeaveSeat(session.Field, Ride);
+            return;
+        }
+
+        if (session.Field != null) {
             ClearPassengers(session.Field, Ride);
         }
         session.Field?.Broadcast(RidePacket.Stop(Ride.OwnerId, rideOffAction));
@@ -159,10 +165,15 @@ public sealed class RideManager {
             return;
         }
 
-        int seat = Array.IndexOf(Ride.Passengers, session.Player.ObjectId);
+        LeaveSeat(field, Ride);
+    }
+
+    // The player is a passenger of the ride: its seat is free again, the others see it get off.
+    private void LeaveSeat(FieldManager? field, Ride ride) {
+        int seat = Array.IndexOf(ride.Passengers, session.Player.ObjectId);
         if (seat >= 0) {
-            Ride.Passengers[seat] = 0;
-            field.Broadcast(RidePacket.Leave(Ride.OwnerId, session.Player.ObjectId));
+            ride.Passengers[seat] = 0;
+            field?.Broadcast(RidePacket.Leave(ride.OwnerId, session.Player.ObjectId));
         }
         Ride = null;
     }
