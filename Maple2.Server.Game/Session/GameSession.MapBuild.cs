@@ -167,6 +167,18 @@ public partial class GameSession {
         return true;
     }
 
+    // WhenMapReady for a move that is refused to the dead: a player killed while the map was made stays. It would arrive
+    // alive and healed (RevivalRules.FillsHpOnFieldEntry), a revive for nothing.
+    internal void WhenMapReadyAlive(int mapId, long ownerId, int roomId, Action go) {
+        WhenMapReady(mapId, ownerId, roomId, () => {
+            if (Player.IsDead) {
+                Logger.Debug("Move of {CharacterId} to {MapId} dropped: killed while the map was made", CharacterId, mapId);
+                return;
+            }
+            go();
+        });
+    }
+
     // A move with nothing to pay: PrepareField and its answer, once the map is open.
     internal void ChangeField(int mapId, int portalId = -1, long ownerId = 0, int roomId = 0, Vector3 position = default, Vector3 rotation = default) {
         WhenMapReady(mapId, ownerId, roomId, () => SendFieldEnter(PrepareField(mapId, portalId, ownerId, roomId, position, rotation)));

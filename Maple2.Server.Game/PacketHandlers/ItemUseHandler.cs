@@ -1703,7 +1703,7 @@ public class ItemUseHandler : FieldPacketHandler {
         if (tickets <= 0) {
             return; // the client refuses this itself (s_err_cash_taxi_need_advanced_ticket, a client-only string)
         }
-        session.WhenMapReady(mapId, 0, 0, () => RideForTickets(session, mapId, item, tickets));
+        session.WhenMapReadyAlive(mapId, 0, 0, () => RideForTickets(session, mapId, item, tickets));
     }
 
     private void RideForTickets(GameSession session, int mapId, Item item, int tickets) {

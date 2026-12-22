@@ -625,7 +625,12 @@ public class QuestHandler : FieldPacketHandler {
 
         // Counted once the move went, here or before a move to another server (from a dungeon: the client sends the
         // attack from any field where its PC is alive, CanEnterSkyFortress).
-        session.WhenMapReady(mapId, 0, 0, () => session.SendFieldEnter(session.PaidFieldChange(mapId, session.Quest.CountMissionAttack)));
+        // Asked again then: the player can have been killed while the map was made.
+        session.WhenMapReady(mapId, 0, 0, () => {
+            if (session.Quest.CanMissionAttack(mapId)) {
+                session.SendFieldEnter(session.PaidFieldChange(mapId, session.Quest.CountMissionAttack));
+            }
+        });
     }
 
     private void HandleSkyFortressTeleport(GameSession session) {
@@ -637,7 +642,11 @@ public class QuestHandler : FieldPacketHandler {
         // The trophy condition skyfortress_system: the trophy 22500040's description (achievedescription.xml
         // manualDesc) counts the rides on the warship, this move, once it went here or before a move to another
         // server (from a dungeon, as for the mission attack).
-        session.WhenMapReady(Constants.FameContentsSkyFortressGotoMapID, 0, 0, () => session.SendFieldEnter(session.PaidFieldChange(Constants.FameContentsSkyFortressGotoMapID,
-            () => session.ConditionUpdate(ConditionType.skyfortress_system), portalId: Constants.FameContentsSkyFortressGotoPortalID)));
+        session.WhenMapReady(Constants.FameContentsSkyFortressGotoMapID, 0, 0, () => {
+            if (session.Quest.CanEnterSkyFortress(Constants.FameContentsSkyFortressGotoMapID)) { // killed meanwhile, as above
+                session.SendFieldEnter(session.PaidFieldChange(Constants.FameContentsSkyFortressGotoMapID,
+                    () => session.ConditionUpdate(ConditionType.skyfortress_system), portalId: Constants.FameContentsSkyFortressGotoPortalID));
+            }
+        });
     }
 }

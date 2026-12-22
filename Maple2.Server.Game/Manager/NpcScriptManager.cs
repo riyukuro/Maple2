@@ -373,7 +373,7 @@ public sealed class NpcScriptManager {
             return;
         }
         // Nothing is taken while the map is made.
-        session.WhenMapReady(job.MoveMapId, 0, 0, () => SellRide(job));
+        session.WhenMapReadyAlive(job.MoveMapId, 0, 0, () => SellRide(job));
     }
 
     private void SellRide(JobConditionMetadata job) {
@@ -502,7 +502,7 @@ public sealed class NpcScriptManager {
 
         // A paid move is run as a whole once its map is open: nothing is taken while the map is made.
         if (scriptFunction.MoveMapId > 0 && (scriptFunction.CollectMeso > 0 || scriptFunction.CollectItems.Count > 0)) {
-            session.WhenMapReady(scriptFunction.MoveMapId, 0, 0, () => RunScriptFunction(scriptFunction));
+            session.WhenMapReadyAlive(scriptFunction.MoveMapId, 0, 0, () => RunScriptFunction(scriptFunction));
         } else {
             RunScriptFunction(scriptFunction);
         }

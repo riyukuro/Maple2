@@ -361,7 +361,7 @@ public class WeddingHandler : FieldPacketHandler {
             return;
         }
 
-        session.WhenMapReady(mapId, marriageId, 0, () => {
+        session.WhenMapReadyAlive(mapId, marriageId, 0, () => {
             if (!session.PrepareField(mapId, out FieldManager? field, ownerId: marriageId)) {
                 session.SendFieldEnter(false);
                 return;

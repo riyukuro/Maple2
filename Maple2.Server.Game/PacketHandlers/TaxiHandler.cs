@@ -108,11 +108,7 @@ public class TaxiHandler : FieldPacketHandler {
         // like, taxiuse with that map as their progress map) are the departure's. The payment runs once the change went,
         // with the character already on the arrival map, so a ride ticked the arrival's mission and never the departure's.
         int departure = session.Player.Value.Character.MapId;
-        session.WhenMapReady(mapId, 0, 0, () => {
-            // Killed while the map was made: no ride, as at the request.
-            if (session.Player.IsDead) {
-                return;
-            }
+        session.WhenMapReadyAlive(mapId, 0, 0, () => {
             RideForMeso(session, mapId, cost, () => {
                 session.ConditionUpdate(ConditionType.taxiuse, fieldMapId: departure);
                 session.ConditionUpdate(ConditionType.taxifee, counter: cost, fieldMapId: departure);
@@ -184,7 +180,7 @@ public class TaxiHandler : FieldPacketHandler {
             TaxiRules.AirFare(Lua.CalcAirTaxiCharge((ushort) session.Player.Value.Character.Level), AirTaxiReduceRate(session)),
             premium, session.FindEvent(GameEventType.FreeAirTaxi).Count > 0);
 
-        session.WhenMapReady(mapId, 0, 0, () => RideForMeso(session, mapId, cost));
+        session.WhenMapReadyAlive(mapId, 0, 0, () => RideForMeso(session, mapId, cost));
     }
 
     public const string VipAirTaxiFeature = "VIPAirTaxi";
@@ -203,7 +199,7 @@ public class TaxiHandler : FieldPacketHandler {
         }
 
         long price = TaxiRules.AirFare(Constants.MeratAirTaxiPrice, AirTaxiReduceRate(session));
-        session.WhenMapReady(mapId, 0, 0, () => RideForMeret(session, mapId, price));
+        session.WhenMapReadyAlive(mapId, 0, 0, () => RideForMeret(session, mapId, price));
     }
 
     private static void RideForMeret(GameSession session, int mapId, long price) {
@@ -255,6 +251,11 @@ public class TaxiHandler : FieldPacketHandler {
 
     public static bool CheckMapCashCall(GameSession session, int mapId, MapMetadataStorage mapMetadataStorage) {
         if (session.Field is null) return false;
+        // The client asks for no air taxi of any kind while its player is dead (cashcallmanager.cpp:70, :160, :213, :261,
+        // :299), so there is no answer.
+        if (session.Player.IsDead) {
+            return false;
+        }
         MapMetadataCashCall currentCashCall = session.Field.Metadata.CashCall;
         if (!currentCashCall.TaxiDeparture) {
             session.Send(NoticePacket.MessageBox(StringCode.s_err_cash_taxi_cannot_departure));

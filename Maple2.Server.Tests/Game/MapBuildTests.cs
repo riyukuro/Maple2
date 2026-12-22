@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
@@ -14,6 +17,7 @@ using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
@@ -99,7 +103,22 @@ public class MapBuildTests {
         cancel.Dispose();
     }
 
+    // The air taxi asks for the navmesh file of the map; a name of its own per run, as other runs share the build output.
+    private static readonly string XBlock = $"map_build_test_{Guid.NewGuid():N}";
+    private static string MeshPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Navmeshes", $"{XBlock}.navmesh");
+
+    [OneTimeSetUp]
+    public void MakeMesh() {
+        Directory.CreateDirectory(Path.GetDirectoryName(MeshPath)!);
+        System.IO.File.WriteAllBytes(MeshPath, []);
+    }
+
+    [OneTimeTearDown]
+    public void RemoveMesh() => System.IO.File.Delete(MeshPath);
+
     private static MapMetadata Map(int id) => TestGameSession.Map(id) with {
+        XBlock = XBlock,
+        CashCall = new MapMetadataCashCall(true, true, false, false, false),
         Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
     };
 
@@ -315,6 +334,16 @@ public class MapBuildTests {
     public void APaidRide_TakesNothingWhileTheMapIsMade(bool notMade) {
         fails = notMade;
         session.Currency.Meso = 1000;
+        SellRide();
+        MakeBegins();
+        Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+        mayMake.Set();
+        MoveEnds(origin, session);
+        Assert.That(session.Field, Is.SameAs(notMade ? origin : target));
+        Assert.That(session.Currency.Meso, Is.EqualTo(notMade ? 1000 : 900));
+    }
+
+    private void SellRide() {
         var state = new ScriptState(1, ScriptStateType.Job, false, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]);
         var script = new ScriptMetadata(11000016, ScriptType.Npc, new Dictionary<int, ScriptState> { [1] = state });
         session.NpcScript = new NpcScriptManager(session, null, script, state, NpcTalkType.Dialog) {
@@ -322,12 +351,90 @@ public class MapBuildTests {
                 JobCode.None, 0, Target, false, 50),
         };
         typeof(NpcScriptManager).GetMethod("PerformJobScript", Any)!.Invoke(session.NpcScript, null);
+    }
+
+    // A ride is refused to the dead: a player killed while its map is made stays and pays nothing (it would arrive healed).
+    [TestCase("meso")]
+    [TestCase("meret")]
+    [TestCase("ticket")]
+    [TestCase("npc")]
+    public void KilledWhileTheMapIsMade_NoRide(string kind) {
+        Item ticket = AskForRide(kind);
         MakeBegins();
-        Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+        SetDead(true);
         mayMake.Set();
         MoveEnds(origin, session);
-        Assert.That(session.Field, Is.SameAs(notMade ? origin : target));
-        Assert.That(session.Currency.Meso, Is.EqualTo(notMade ? 1000 : 900));
+        Assert.Multiple(() => {
+            Assert.That(session.Field, Is.SameAs(origin));
+            Assert.That(session.Player.IsDead, Is.True);
+            Assert.That((session.Currency.Meso, session.Currency.Meret, ticket.Amount), Is.EqualTo((Wallet, Wallet, 2)));
+            Assert.That(Reserved(target), Is.Zero);
+        });
+    }
+
+    // The same rides of a player who lives go and are paid.
+    [TestCase("meso")]
+    [TestCase("meret")]
+    [TestCase("ticket")]
+    [TestCase("npc")]
+    public void AliveWhenTheMapIsMade_TheRideGoes(string kind) {
+        Item ticket = AskForRide(kind);
+        MakeBegins();
+        mayMake.Set();
+        MoveEnds(origin, session);
+        Assert.That(session.Field, Is.SameAs(target));
+        Assert.That((session.Currency.Meso < Wallet, session.Currency.Meret < Wallet, ticket.Amount),
+            Is.EqualTo((kind is "meso" or "npc", kind == "meret", kind == "ticket" ? 1 : 2)));
+    }
+
+    // The client asks for no air taxi while its player is dead: no map is made for one.
+    [TestCase("meso")]
+    [TestCase("meret")]
+    [TestCase("ticket")]
+    public void AnAirTaxiOfTheDead_IsRefused(string kind) {
+        SetDead(true);
+        mayMake.Set();
+        AskForRide(kind);
+        Assert.That(session.WaitsForMap, Is.False);
+        Assert.That(made, Is.Zero);
+        Assert.That(session.Field, Is.SameAs(origin));
+    }
+
+    private const long Wallet = 1_000_000;
+
+    private void SetDead(bool dead) => typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(session.Player, dead);
+
+    // Asks for a ride to the target map; returns the air taxi ticket the player has two of.
+    private Item AskForRide(string kind) {
+        session.Currency.Meso = Wallet;
+        session.Currency.Meret = Wallet;
+        session.Player.Value.Unlock.Maps.Add(Target);
+        Set(origin, "<MapMetadata>k__BackingField", test.MapMetadata);
+        ItemMetadata metadata = TestGameSession.Metadata(20300031);
+        Item ticket = test.Store(metadata with { Property = metadata.Property with { Tag = ItemTag.air_taxi } }, 2);
+        Assert.That(session.Item.Inventory.Add(ticket), Is.True);
+        switch (kind) {
+            case "npc":
+                SellRide();
+                break;
+            case "ticket":
+                object items = RuntimeHelpers.GetUninitializedObject(typeof(ItemUseHandler));
+                typeof(ItemUseHandler).GetMethod("HandleCallAirTaxi", Any)!.Invoke(items,
+                    [session, TestGameSession.Packet(writer => writer.WriteUnicodeString($"{Target}")), ticket]);
+                break;
+            default:
+                new TaxiHandler {
+                    MapMetadata = test.MapMetadata,
+                    EntityMetadata = null!,
+                    TaxiRoute = null!,
+                    ServerTableMetadata = test.ServerTableMetadata,
+                }.Handle(session, TestGameSession.Packet(writer => {
+                    writer.WriteByte((byte) (kind == "meso" ? 3 : 4));
+                    writer.WriteInt(Target);
+                }));
+                break;
+        }
+        return ticket;
     }
 
     // A random room portal's room is made the same way, once for everyone who asks meanwhile.
