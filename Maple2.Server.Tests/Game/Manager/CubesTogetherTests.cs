@@ -605,6 +605,43 @@ public class CubesTogetherTests {
         Assert.That(source.Interact.PortalSettings.PortalName, Is.EqualTo("north"));
     }
 
+    // The text of a notice changed while the plot is being saved stays: the saved cube came back with the text of the
+    // copy, and the next save stored that.
+    [Test]
+    public void ANoticeChangedDuringTheSave_Stays() {
+        const int noticeId = 50420005;
+        var function = new FunctionCubeMetadata(noticeId, 0, ConfigurableCubeType.UGCNotice, InteractCubeState.Available,
+            InteractCubeControlType.None, [], 0, null);
+        ItemMetadata speaker = Furniture(noticeId) with { Install = new ItemMetadataInstall(true, 0, noticeId, false, MapAttribute.none) };
+        test.Register(speaker);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[noticeId] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        Stock(noticeId, 1);
+        var cell = new Vector3B(-5, -5, 1);
+        Assert.That(session.Housing.TryPlaceCube(new PlotCube(speaker, session.Item.Furnishing.GetItem(noticeId)!.Uid) { Type = PlotCube.CubeType.Default },
+            plot, speaker, cell, 0, out PlotCube? placed), Is.True);
+        placed!.Interact!.NoticeSettings!.Notice = "old";
+        void Save(Action? during) {
+            test.FailSave = _ => {
+                during?.Invoke();
+                return false;
+            };
+            typeof(FieldManager).GetMethod("CommitPlot", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session.Field, [session]);
+            test.FailSave = null;
+        }
+
+        Save(() => plot.Cubes[cell].Interact!.NoticeSettings!.Notice = "new");
+
+        Assert.That(plot.Cubes[cell], Is.Not.SameAs(placed), "the saved cube is in its place");
+        Assert.That(plot.Cubes[cell].Interact!.NoticeSettings!.Notice, Is.EqualTo("new"));
+
+        Save(null);
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.UgcMapCube.Single(row => row.ItemId == noticeId).Interact?.NoticeSettings?.Notice, Is.EqualTo("new"));
+    }
+
     // The notice cubes of a layout keep their text and distance, stored with the cubes, and each its own copy. The
     // players in the home get them with the place; the packet that replaces a floor cube has no notice, so the notice's own
     // packet follows it. One by one: the cubes placed one at a time, after a refused store of all or in the planner.

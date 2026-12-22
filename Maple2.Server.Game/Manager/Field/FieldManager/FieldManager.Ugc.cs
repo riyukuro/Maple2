@@ -167,7 +167,10 @@ public partial class FieldManager {
                         // now outdated and is loaded again once it empties.
                         continue;
                     }
-                    if (cube.Interact?.PortalSettings is not null && result.Interact?.PortalSettings is not null && result.ItemId == cube.ItemId) {
+                    // The portal's object id and an edit made since the copy stay: the saved row has the settings of
+                    // the copy. The next save writes the edit.
+                    if (result.ItemId == cube.ItemId && result.Interact is not null
+                        && (cube.Interact?.PortalSettings is not null || cube.Interact?.NoticeSettings is not null)) {
                         result.Interact = cube.Interact;
                     }
                     if (result.Rotation != cube.Rotation) {
