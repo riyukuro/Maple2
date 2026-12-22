@@ -186,7 +186,7 @@ public class WebController : ControllerBase {
     public const int UploadHeaderSize = 4 + 4 + 8 + 8 + 8 + 8 + 8;
     public const int MaxUploadFileSize = 0x100000 - 1;
 
-    public record UploadRequest(UgcType Type, long AccountId, long CharacterId, long UgcUid, byte[] File);
+    public record UploadRequest(UgcType Type, long AccountId, long CharacterId, long UgcUid, long Size, byte[] File);
 
     // Null for a body shorter than the header (before, its reads ran past the end of the body).
     public static UploadRequest? ReadUpload(byte[] body) {
@@ -200,8 +200,8 @@ public class WebController : ControllerBase {
         long characterId = packet.ReadLong();
         long ugcUid = packet.ReadLong();
         packet.ReadLong(); // the upload's own value (FUN_1418a41a0); the folder id comes from the resource
-        packet.ReadLong(); // the file size
-        return new UploadRequest(type, accountId, characterId, ugcUid, packet.ReadBytes(packet.Available));
+        long size = packet.ReadLong(); // the file size the client wrote (nSize, the bytes that follow)
+        return new UploadRequest(type, accountId, characterId, ugcUid, size, packet.ReadBytes(packet.Available));
     }
 
     // The upload names its account and character and carries no token either, and each one is a body of up to 1 MiB plus
@@ -232,7 +232,14 @@ public class WebController : ControllerBase {
         if (upload == null) {
             return Results.BadRequest("Request was short");
         }
-        (UgcType type, long accountId, long characterId, long ugcUid, byte[] fileBytes) = upload;
+        (UgcType type, long accountId, long characterId, long ugcUid, long declaredSize, byte[] fileBytes) = upload;
+        // The client writes the file's size and then exactly that many bytes (UploadUgcFile): a request whose file is
+        // not the size it names was cut short or made up. Taken, it would store a truncated file and spend the part.
+        if (declaredSize != fileBytes.Length) {
+            Log.Logger.Warning("Upload refused: {Refusal} (type={Type}, accountId={AccountId}, characterId={CharacterId}, ugcUid={UgcUid}, size={Size}, declared={Declared})",
+                SizeMismatch, type, accountId, characterId, ugcUid, fileBytes.Length, declaredSize);
+            return Results.BadRequest(SizeMismatch);
+        }
 
         Log.Logger.Debug("Upload: type={Type}, accountId={AccountId}, characterId={CharacterId}, ugcUid={UgcUid}", type, accountId, characterId, ugcUid);
 
@@ -380,6 +387,7 @@ public class WebController : ControllerBase {
     }
 
     public const string UploadTaken = "Upload already taken.";
+    public const string SizeMismatch = "File size does not match.";
     public const string ProfileTooSoon = "Profile picture too soon.";
 
     // The key of the file already stored under root for this upload when it holds exactly these bytes, else null. A

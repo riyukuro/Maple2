@@ -74,6 +74,7 @@ public class WebRequestBoundsTests {
         Assert.That(upload!.AccountId, Is.EqualTo(7));
         Assert.That(upload.CharacterId, Is.EqualTo(1001));
         Assert.That(upload.UgcUid, Is.EqualTo(55));
+        Assert.That(upload.Size, Is.EqualTo(2));
         Assert.That(upload.File, Is.EqualTo(new byte[] { 1, 2 }));
     }
 
