@@ -2182,9 +2182,10 @@ public class AiStateTests : TriggerTestBase {
     }
 
     // A target node's window on the distance (from to to): rand, mid, near and far take an actor inside it only.
+    // A rand node with no window (0 to 0) takes anyone in sight.
     [TestCase(NodeTargetType.Rand, 500, 1500, 1000f, true)]
     [TestCase(NodeTargetType.Rand, 500, 1500, 1800f, false)]
-    [TestCase(NodeTargetType.Rand, 0, 0, 1000f, false)]
+    [TestCase(NodeTargetType.Rand, 0, 0, 1000f, true)]
     [TestCase(NodeTargetType.Mid, 500, 1500, 1000f, true)]
     [TestCase(NodeTargetType.Mid, 500, 1500, 400f, false)]
     [TestCase(NodeTargetType.Near, 500, 1500, 1000f, true)]
