@@ -10,6 +10,7 @@ using Maple2.PacketLib.Crypto;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Core.Packets;
 using CoreSession = Maple2.Server.Core.Network.Session;
 
 namespace Maple2.Server.Tests.Core;
@@ -184,9 +185,9 @@ public class SessionResumeTests {
         private void Take(PoolByteReader packet) {
             Received++;
             var op = packet.Read<SendOp>();
+            Ops.Add(op);
             if (packet.Available < 4) return;
             int value = packet.ReadInt();
-            Ops.Add(op);
             switch (op) {
                 case State:
                     States.Add(value);
@@ -386,6 +387,45 @@ public class SessionResumeTests {
         Assert.That(session.ResumeOn(by, client.Received), Is.False);
         Assert.That(by.Closed, Is.False, "refusing is the caller's");
         by.Dispose();
+    }
+
+    // A client that loads sends nothing, and a handler may take long: neither may look like a lost connection to it.
+    [Test]
+    public void AQuietSession_StillSendsToItsClient() {
+        TimeSpan quiet = TimeSpan.FromMilliseconds(300);
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        using var handler = new ManualResetEventSlim();
+        using var inHandler = new ManualResetEventSlim();
+        session.WhenRequest = _ => {
+            inHandler.Set();
+            handler.Wait(TimeSpan.FromSeconds(10));
+        };
+        client.Send(1);
+        Assert.That(inHandler.Wait(TimeSpan.FromSeconds(5)), Is.True);
+        try {
+            session.Send(Bytes(SendOp.Reconnect, 7));
+            session.KeepAlive(quiet, TimeSyncPacket.Request);
+            Thread.Sleep(quiet * 2);
+            session.KeepAlive(quiet, TimeSyncPacket.Request);
+            session.KeepAlive(quiet, TimeSyncPacket.Request);
+            Until(() => TimeSyncs(client) > 0, "the client gets a packet beside the handler");
+        } finally {
+            handler.Set();
+        }
+
+        Hold(client, session);
+        int kept = session.KeptBytes;
+        Thread.Sleep(quiet * 2);
+        session.KeepAlive(quiet, TimeSyncPacket.Request);
+        Assert.Multiple(() => {
+            Assert.That(TimeSyncs(client), Is.EqualTo(1), "only when nothing else was sent");
+            Assert.That(session.KeptBytes, Is.EqualTo(kept), "nothing for a held one");
+        });
+
+        static int TimeSyncs(Client client) {
+            lock (client.Ops) return client.Ops.Count(op => op == SendOp.ResponseTimeSync);
+        }
     }
 
     // A lost connection frees its place among the open ones, so the held sessions have a limit of their own.

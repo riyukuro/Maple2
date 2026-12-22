@@ -10,6 +10,7 @@ using Maple2.Model.Game.Event;
 using Maple2.PacketLib.Tools;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
@@ -40,6 +41,9 @@ public class GameServer : Server<GameSession> {
     // The events and the sessions that loaded them; set in the constructor (a test's server makes it on first use).
     private ChannelGameEvents<GameSession>? gameEvents;
     private readonly Timer? eventEdgeTimer;
+    private readonly Timer? keepAliveTimer;
+    private static readonly TimeSpan KeepAliveEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan QuietAfter = TimeSpan.FromSeconds(3);
 
     private readonly ItemMetadataStorage itemMetadataStorage;
 
@@ -80,6 +84,17 @@ public class GameServer : Server<GameSession> {
             SendEventEdges(DateTime.Now);
             SendTermEdges(serverTableMetadataStorage.TermTagTable, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        if (Target.SessionHold > TimeSpan.Zero) {
+            keepAliveTimer = new Timer(_ => KeepAlive(), null, KeepAliveEvery, KeepAliveEvery);
+        }
+    }
+
+    // A client that agreed on SessionResume takes 10 s without a packet for a lost connection. While it loads it sends
+    // nothing, and the second's time sync goes out on the session's thread, which only runs with the client's packets.
+    internal void KeepAlive() {
+        foreach ((long _, GameSession session) in sessions) {
+            session.KeepAlive(QuietAfter, TimeSyncPacket.Request);
+        }
     }
 
     private ChannelGameEvents<GameSession> GameEvents => gameEvents ??= new ChannelGameEvents<GameSession>(eventCache, DateTime.Now);
@@ -423,6 +438,7 @@ public class GameServer : Server<GameSession> {
     public override Task StopAsync(CancellationToken cancellationToken) {
         debugGraphicsContext.CleanUp();
         eventEdgeTimer?.Dispose();
+        keepAliveTimer?.Dispose();
 
         CloseConnecting();
         foreach (GameSession session in sessions.Values) {

@@ -43,6 +43,7 @@ public abstract partial class Session {
     private readonly Queue<int> pings = new();
     private long pingMs;
     private int pingBytes;
+    private long sentMs;
     private int ended;
     private object? holdGate;
     private object HoldGate => LazyInitializer.EnsureInitialized(ref holdGate);
@@ -92,6 +93,7 @@ public abstract partial class Session {
     private void StartWindow() {
         if (window == null && served == null && HoldTime > TimeSpan.Zero && Extensions.Has(ServerExtension.SessionResume)) {
             pingMs = Environment.TickCount64;
+            Volatile.Write(ref sentMs, pingMs);
             window = new ResumeWindow(RESUME_WINDOW_BYTES, Budget);
         }
     }
@@ -215,6 +217,7 @@ public abstract partial class Session {
             }
             pingBytes += packet.Length;
             long now = Environment.TickCount64;
+            Volatile.Write(ref sentMs, now);
             if (!windowOff && (pingBytes >= PING_BYTES || now - pingMs >= PING_MS)) {
                 pingBytes = 0;
                 pingMs = now;
@@ -224,6 +227,16 @@ public abstract partial class Session {
                 Link.Enqueue(ping);
             }
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Sends a packet to a client that got none for this long: one that may resume takes silence for a lost connection.
+    /// Not for the session's thread, which runs with the client's packets and waits for its handlers.
+    /// </summary>
+    public void KeepAlive(TimeSpan quiet, Func<ByteWriter> packet) {
+        if (window != null && !held && Environment.TickCount64 - Volatile.Read(ref sentMs) >= (long) quiet.TotalMilliseconds) {
+            Send(packet());
         }
     }
 
