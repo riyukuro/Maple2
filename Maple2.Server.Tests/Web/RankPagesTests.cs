@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Maple2.Database.Context;
 using Maple2.Database.Model.Ranking;
 using Maple2.Database.Storage;
 using Maple2.Model.Game;
@@ -134,7 +135,9 @@ public class RankPagesTests {
             Assert.Ignore("the boards need a real database: set MS2_TEST_GAME_DB");
         }
         DbContextOptions options = new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options;
-        var storage = new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
+        // The database may hold trophies other tests stored; without a metadata row they count nothing.
+        using var metadata = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var storage = new GameStorage(options, null!, null!, new AchievementMetadataStorage(metadata), null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
         var controller = new RankController(storage, null!, new MemoryCache(new MemoryCacheOptions()));
         Assert.Multiple(() => {
             foreach (Func<Microsoft.AspNetCore.Http.IResult> get in new Func<Microsoft.AspNetCore.Http.IResult>[] {
