@@ -38,8 +38,8 @@ public class MaidCraftMeretReceiveTests {
     private TestGameSession test = null!;
     private GameSession session => test.Session;
 
-    private void Login(bool fullBag = false, int slotMax = 100, int product = Product, int materials = 0, int workbench = 0) {
-        test = new TestGameSession();
+    private void Login(bool fullBag = false, int slotMax = 100, int product = Product, int materials = 0, int workbench = 0, DbContextOptions? options = null) {
+        test = new TestGameSession(options);
         test.Register(TestGameSession.Metadata(Product, slotMax: slotMax));
         test.Register(TestGameSession.Metadata(MaidCube));
         test.Register(TestGameSession.Metadata(Meso));
@@ -52,7 +52,7 @@ public class MaidCraftMeretReceiveTests {
         }
         test.Start();
         plot = test.EnterHome();
-        test.SetTable(new MaidTable(new Dictionary<int, MaidTable.Entry>(), new Dictionary<int, int>(), new Dictionary<int, MaidTable.Recipe> {
+        test.SetTable(new MaidTable(new Dictionary<int, MaidTable.Entry>(), new Dictionary<int, int> { [1] = 1000, [2] = 1000 }, new Dictionary<int, MaidTable.Recipe> {
             [RecipeId] = new MaidTable.Recipe(RecipeId, [new MaidTable.Ingredient(Material, ItemTag.None, 3)], workbench, [300, 200, 100], 50, 5, product, 2, 1),
         }, new Dictionary<int, IReadOnlyList<MaidTable.RecipeLevel>> {
             [3] = [new MaidTable.RecipeLevel(RecipeId, 1)],
@@ -523,5 +523,82 @@ public class MaidCraftMeretReceiveTests {
             Assert.That(Stored(), Is.EqualTo((0, 0L, 0)));
             Assert.That(Crafts(repeated), Has.Count.EqualTo(1), "one refusal, nothing removed or given");
         });
+    }
+
+    private (int Level, int Exp, int Mood) StoredMaid() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Maple2.Database.Model.Maid row = context.Maid.AsNoTracking().Single(maid => maid.Id == MaidUid);
+        return (row.Level, row.Exp, row.Mood);
+    }
+
+    // The closeness and mood a craft gives the maid are stored with its product: when their row cannot be written
+    // nothing is received, and the next receive gives everything once. Before, they were a write of their own after the
+    // product, and were lost when it failed. Storage is checked whole on a real database only (MS2_TEST_GAME_DB): the
+    // in-memory store has no rollback.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AMaidThatIsNotStoredKeepsTheCraft(bool mySql) {
+        DbContextOptions? options = null;
+        if (mySql) {
+            string? connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
+            if (connection == null) {
+                Assert.Ignore("a craft's rollback needs a real database: set MS2_TEST_GAME_DB");
+            }
+            options = new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options;
+        }
+        Login(options: options);
+        if (mySql) {
+            // The home's row, which its cubes' rows name.
+            using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+            var home = new Maple2.Database.Model.UgcMap { OwnerId = test.AccountId, MapId = plot.MapId, Indoor = true, Number = plot.Number };
+            context.UgcMap.Add(home);
+            context.SaveChanges();
+            plot.Id = home.Id;
+        }
+        using IDisposable held = GameStorage.HoldOwners(test.AccountId, test.CharacterId);
+        long start = DateTime.UtcNow.ToEpochSeconds();
+        Maid maid = Place(RecipeId, start, 3700);
+        session.Currency.Meret = 100;
+        Assume.That(session.SavePurchase(), Is.True, "the wallet stored before the receive");
+        (int Level, int Exp, int Mood) before = (maid.Level, maid.Exp, maid.Mood);
+        test.TakeSent();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Maid>()
+            .Any(entry => entry.State == EntityState.Modified && entry.Property(row => row.Mood).IsModified);
+
+        Send();
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(100));
+            Assert.That(Held(Product), Is.EqualTo(0));
+            Assert.That((maid.Level, maid.Exp, maid.Mood), Is.EqualTo(before));
+            Assert.That(StoredMaid(), Is.EqualTo(before));
+        });
+        if (!mySql) {
+            return;
+        }
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeret(), Is.EqualTo(100));
+            Assert.That(Stored(), Is.EqualTo((RecipeId, start, 3700)));
+            Assert.That((maid.CraftRecipeId, maid.CraftStartTime, maid.CraftDuration), Is.EqualTo((RecipeId, start, 3700)));
+            Assert.That(ProductRows(), Is.EqualTo(0));
+        });
+
+        Send();
+        Send();
+
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeret(), Is.EqualTo(100 - 27));
+            Assert.That(Stored(), Is.EqualTo((0, 0L, 0)));
+            Assert.That(ProductRows(), Is.EqualTo(2));
+            Assert.That(StoredMaid(), Is.EqualTo((maid.Level, maid.Exp, maid.Mood)));
+            Assert.That(maid.Exp - before.Exp, Is.EqualTo(50));
+            Assert.That(maid.Mood - before.Mood, Is.EqualTo(5));
+        });
+    }
+
+    private int ProductRows() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Item.AsNoTracking().Where(row => row.ItemId == Product && row.OwnerId == test.CharacterId).Sum(row => row.Amount);
     }
 }

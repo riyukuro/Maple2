@@ -2216,11 +2216,16 @@ public partial class FieldManager {
                 return false;
             }
         }
+        ShowMaid(maid);
+        return true;
+    }
+
+    // Sends a placed maid whose stored change the field and the owner do not know yet (SaveMaid).
+    public void ShowMaid(Maid maid) {
         if (GetMaidNpcObjectId(maid.Uid) != 0) {
             Broadcast(FieldMaidPacket.Add(maid));
         }
         SendToMaidOwner(maid.OwnerId, UserMaidPacket.Update(maid));
-        return true;
     }
 
     // Changes the running craft of a placed maid (recipe 0: none) from the one this field's copy holds, as one

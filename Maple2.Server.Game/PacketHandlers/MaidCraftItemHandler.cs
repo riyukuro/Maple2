@@ -326,9 +326,10 @@ public class MaidCraftItemHandler : FieldPacketHandler {
 
     private static bool HasMerets(GameSession session, long cost) => session.Currency.CanAddMeret(-cost) == -cost;
 
-    // The end of a receive (6, 7 or 9): the craft cleared, the |cost| merets the caller took and the product's row are
-    // stored in one transaction, then the product goes into the bag. Before, the clear was a commit of its own and the
-    // product was written after it: a crash or a failed write in between left the craft received with nothing given.
+    // The end of a receive (6, 7 or 9): the craft cleared, the closeness and mood it gives the maid, the |cost| merets
+    // the caller took and the product's row are stored in one transaction, then the product goes into the bag. Before,
+    // the clear was a commit of its own and the product was written after it: a crash or a failed write in between left
+    // the craft received with nothing given.
     // The clear is tested against the craft this field holds: of two receives of one craft (the home open in two
     // channels) only one clears it, and only that one gives the product. Not stored: the merets come back, the craft
     // stays, and the client gets the craft as stored, then |notStored| answers.
@@ -339,13 +340,21 @@ public class MaidCraftItemHandler : FieldPacketHandler {
                              long cost, Func<int, ByteWriter> answer, Action notStored) {
         IReadOnlyDictionary<int, int> exps = TableMetadata.MaidTable.Exps ?? new Dictionary<int, int>();
         float expRate = (float) session.Player.Stats.Values[SpecialAttribute.MaidExp].Multiplier();
-        (int recipeId, long start) = (maid.CraftRecipeId, maid.CraftStartTime);
+        (int recipeId, long start, int duration) = (maid.CraftRecipeId, maid.CraftStartTime, maid.CraftDuration);
+        (int level, int exp, int mood) = (maid.Level, maid.Exp, maid.Mood);
+        int gained = 0;
         (int itemId, int amount, int rarity) = (product.Id, product.Amount, product.Rarity);
         bool craftRefused = false;
         StoredGift? gift = StoredGift.Store(session, [product], alsoSave: db => {
             craftRefused = !db.SetMaidCraft(maid.Uid, recipeId, start, 0, 0, 0);
-            return !craftRefused;
-        }, afterCommit: () => (maid.CraftRecipeId, maid.CraftStartTime, maid.CraftDuration) = (0, 0L, 0), undo: () => {
+            if (craftRefused) {
+                return false;
+            }
+            gained = MaidRules.Finish(maid, recipe, expRate, exps, Constants.MaidAffinityMax);
+            return db.SaveMaid(maid);
+        }, undo: () => {
+            (maid.Level, maid.Exp, maid.Mood) = (level, exp, mood);
+            (maid.CraftRecipeId, maid.CraftStartTime, maid.CraftDuration) = (recipeId, start, duration);
             if (cost > 0) {
                 session.Currency.ReturnMeret(cost);
             }
@@ -362,9 +371,7 @@ public class MaidCraftItemHandler : FieldPacketHandler {
                 recipeId, maid.Uid, cost, session.CharacterId);
         }
         gift.Hand();
-        int level = maid.Level;
-        int gained = MaidRules.Finish(maid, recipe, expRate, exps, Constants.MaidAffinityMax);
-        field.SaveMaid(maid);
+        field.ShowMaid(maid);
         CountReceive(session, maid, itemId, level, jackpot);
         session.Send(MaidCraftItemPacket.Remove(maid.Uid));
         session.Send(answer(jackpot ? MaidRules.CraftJackpot : MaidRules.CraftReceived));
