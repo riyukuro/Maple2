@@ -121,7 +121,12 @@ public class FieldWarLookup {
     }
 
     // A character that arrives at a game server for this field: one of the open war's rooms makes it joined.
+    // Every field entry of every player comes here, and Join holds the lock while the channel makes a room, so an
+    // arrival on any other map does not wait for it.
     public void Arrive(long characterId, int mapId, int roomId) {
+        if (Volatile.Read(ref open) is not { } war || war.Metadata.MapId != mapId) {
+            return;
+        }
         lock (mutex) {
             if (open != null && open.Metadata.MapId == mapId && open.Rooms.Contains(roomId)) {
                 open.JoinedCharacters.Add(characterId);

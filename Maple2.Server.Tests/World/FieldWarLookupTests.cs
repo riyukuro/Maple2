@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Grpc.Core;
 using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
@@ -23,11 +25,14 @@ public class FieldWarLookupTests {
     // A channel that makes room 100, 101, ... for each GetField.
     private sealed class FakeChannel : ChannelClient {
         public readonly List<int> Rooms = [];
+        // Called at each GetField, before the room is made.
+        public Action? OnGetField;
 
         public override TimeEventResponse TimeEvent(TimeEventRequest request, CallOptions options) {
             if (request.GetField == null) {
                 return new TimeEventResponse();
             }
+            OnGetField?.Invoke();
             int roomId = 100 + Rooms.Count;
             Rooms.Add(roomId);
             return new TimeEventResponse {
@@ -135,6 +140,31 @@ public class FieldWarLookupTests {
         Assert.That(lookup.Get(10)?.EventId, Is.EqualTo(uid));
         Assert.That(lookup.Join(uid, 10)?.RoomId, Is.EqualTo(100));
         Assert.That(channel.Rooms, Is.EqualTo(new[] { 100 }));
+    }
+
+    // A field entry on another map does not wait for a war room the channel is still making. Before, each one waited
+    // for the lock the join holds during the call.
+    [Test]
+    public void ArrivingElsewhere_DoesNotWaitForARoomBeingMade() {
+        (FieldWarLookup lookup, FakeChannel channel) = Lookup();
+        long uid = lookup.Open(new FieldWarMetadata(1, 1, 100, MapId, 0, 0), CloseTime);
+        using var asked = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        channel.OnGetField = () => {
+            asked.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+        Task join = Task.Run(() => lookup.Join(uid, 10));
+        bool arrived;
+        try {
+            Assume.That(asked.Wait(TimeSpan.FromSeconds(10)), Is.True);
+            arrived = Task.Run(() => lookup.Arrive(11, 2000001, 1)).Wait(TimeSpan.FromSeconds(3));
+        } finally {
+            release.Set();
+            join.Wait(TimeSpan.FromSeconds(10));
+        }
+
+        Assert.That(arrived, Is.True);
     }
 
     // Only an arrival in a room of the war counts.
