@@ -583,13 +583,31 @@ public partial class FieldManager {
         }
 
         // One field's failing dispose is logged; the loop keeps disposing the others (an exception here would end
-        // the loop's thread and the channel with it).
+        // the loop's thread and the channel with it). The caller takes the field out of its list in either case: a
+        // field whose dispose failed is not disposed again (FieldManager.Dispose runs once) and must not be entered.
         private void DisposeLogged(FieldManager field) {
             try {
                 field.Dispose();
             } catch (Exception e) {
                 logger.Error(e, "Failed to dispose field {MapId} {RoomId}", field.MapId, field.RoomId);
             }
+        }
+
+        private void CloseField(int mapId, int roomId, FieldManager field) {
+            DisposeLogged(field);
+            RemoveField(mapId, roomId, field);
+        }
+
+        private void RemoveField(int mapId, int roomId, FieldManager field) {
+            bool success = fields.TryGetValue(mapId, out ConcurrentDictionary<int, FieldManager>? mapFields)
+                           && mapFields.TryRemove(new KeyValuePair<int, FieldManager>(roomId, field));
+            foreach (((int MapId, long OwnerId) key, int ownerRoomId) in ownerRooms) {
+                if (key.MapId == mapId && ownerRoomId == roomId) {
+                    // Only the pair seen: GetOwnerRoom may have stored a new room for the key since.
+                    ownerRooms.TryRemove(new KeyValuePair<(int MapId, long OwnerId), int>(key, ownerRoomId));
+                }
+            }
+            logger.Debug("Field {MapId}, RoomId {RoomId}, removed: {Success}", mapId, roomId, success);
         }
 
         private void DisposeLoop() {
@@ -622,32 +640,25 @@ public partial class FieldManager {
                             } else if (DesignLabRules.EmptyTimeOver(field.fieldEmptySince, DateTime.UtcNow, field.DesignLabOwner != 0)) {
                                 // A design lab closes sooner than other fields (DesignLabRules.CloseTime).
                                 logger.Debug("Field {MapId} {RoomId} has been empty for more than {Time}, disposing", field.MapId, field.RoomId, DesignLabRules.EmptyTime(field.DesignLabOwner != 0));
-                                DisposeLogged(field);
+                                CloseField(mapId, roomId, field);
                             }
                             continue;
                         }
 
                         if (roomTimer.Expired(field.FieldTick)) {
                             logger.Debug("Field {MapId} {RoomId} room timer expired, disposing", field.MapId, field.RoomId);
-                            DisposeLogged(field);
+                            CloseField(mapId, roomId, field);
                         } else {
                             logger.Verbose("Field {MapId} {RoomId} room timer has not expired", field.MapId, field.RoomId);
                         }
                     }
                 }
 
-                // remove fields disposed
-                foreach (int mapId in fields.Keys) {
-                    foreach ((int roomId, FieldManager fieldManager) in fields[mapId]) {
-                        if (fieldManager.Disposed) {
-                            bool success = fields[mapId].TryRemove(roomId, out _);
-                            foreach (((int MapId, long OwnerId) key, int ownerRoomId) in ownerRooms) {
-                                if (key.MapId == mapId && ownerRoomId == roomId) {
-                                    // Only the pair seen: GetOwnerRoom may have stored a new room for the key since.
-                                    ownerRooms.TryRemove(new KeyValuePair<(int MapId, long OwnerId), int>(key, ownerRoomId));
-                                }
-                            }
-                            logger.Debug("Field {MapId}, RoomId {RoomId}, removed: {Success}", mapId, roomId, success);
+                // remove fields disposed elsewhere (a room timer closes its own field)
+                foreach ((int mapId, ConcurrentDictionary<int, FieldManager> fieldList) in fields) {
+                    foreach ((int roomId, FieldManager field) in fieldList) {
+                        if (field.Disposed) {
+                            RemoveField(mapId, roomId, field);
                         }
                     }
                 }
@@ -659,7 +670,12 @@ public partial class FieldManager {
                     }
                 }
 
-                foreach (HomeFieldManager homeField in homes.Values) {
+                foreach ((long ownerId, HomeFieldManager homeField) in homes) {
+                    if (homeField.Disposed) {
+                        homes.TryRemove(new KeyValuePair<long, HomeFieldManager>(ownerId, homeField));
+                        continue;
+                    }
+
                     if (!homeField.Players.IsEmpty) {
                         logger.Verbose("Home Field {MapId} Owner: {OwnerId} has players", homeField.MapId, homeField.OwnerId);
                         homeField.fieldEmptySince = null;
@@ -671,13 +687,8 @@ public partial class FieldManager {
                         homeField.fieldEmptySince = DateTime.UtcNow;
                     } else if (DateTime.UtcNow - homeField.fieldEmptySince > Constant.FieldDisposeEmptyTime) {
                         logger.Debug("Field {MapId} {OwnerId} has been empty for more than {Time}, disposing", homeField.MapId, homeField.OwnerId, Constant.FieldDisposeEmptyTime);
-                        homeField.Dispose();
-                    }
-                }
-
-                foreach (long ownerId in homes.Keys) {
-                    if (homes[ownerId].Disposed) {
-                        bool success = homes.TryRemove(ownerId, out _);
+                        DisposeLogged(homeField);
+                        bool success = homes.TryRemove(new KeyValuePair<long, HomeFieldManager>(ownerId, homeField));
                         logger.Debug("Home {OwnerId} removed: {Success}", ownerId, success);
                     }
                 }
@@ -740,11 +751,12 @@ public partial class FieldManager {
                 return MigrationError.s_move_err_InsideDungeonUser;
             }
 
-            dungeon.Dispose();
+            // The leader's reset (DestroyDungeon) runs this too: a field that fails to close must not leave the room listed.
+            DisposeLogged(dungeon);
 
             List<int> roomIds = dungeon.RoomFields.Values.Select(x => x.RoomId).ToList();
             foreach (DungeonFieldManager roomField in dungeon.RoomFields.Values) {
-                roomField.Dispose();
+                DisposeLogged(roomField);
                 subDungeonFields.TryRemove(roomField.RoomId, out _);
             }
             dungeons.TryRemove(dungeon.RoomId, out _);
@@ -761,20 +773,20 @@ public partial class FieldManager {
 
             foreach (ConcurrentDictionary<int, FieldManager> fields in fields.Values) {
                 foreach (FieldManager field in fields.Values) {
-                    field.Dispose();
+                    DisposeLogged(field);
                 }
             }
 
             foreach (DungeonFieldManager dungeon in dungeons.Values) {
-                dungeon.Dispose();
+                DisposeLogged(dungeon);
             }
 
             foreach (DungeonFieldManager subDungeon in subDungeonFields.Values) {
-                subDungeon.Dispose();
+                DisposeLogged(subDungeon);
             }
 
             foreach (HomeFieldManager home in homes.Values) {
-                home.Dispose();
+                DisposeLogged(home);
             }
 
             foreach (KeyValuePair<int, SemaphoreSlim> locks in mapLocks) {
@@ -789,7 +801,7 @@ public partial class FieldManager {
             thread.Join();
             // A home retired since the loop's last pass is disposed too. Before, it was left undisposed at shutdown.
             while (retired.TryDequeue(out FieldManager? old)) {
-                old.Dispose();
+                DisposeLogged(old);
             }
         }
 
