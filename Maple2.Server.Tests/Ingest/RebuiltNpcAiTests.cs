@@ -57,9 +57,22 @@ public class RebuiltNpcAiTests {
         var reach = (ConditionsNode) trace.Entries.Single();
         Assert.That(reach.Conditions[0], Is.TypeOf<SkillRangeCondition>());
         var cast = (SkillNode) reach.Conditions[0].Entries.Single();
-        Assert.That(((StandbyNode) cast.Entries.Single()).Limit, Is.EqualTo(1000));
+        Assert.That(((StandbyNode) cast.Entries.Single()).Limit, Is.EqualTo(1100));
         Assert.That(reach.Conditions[1], Is.TypeOf<TrueCondition>());
         Assert.That(Casts(reach.Conditions[1].Entries), Is.Empty, "a target it did not reach is not cast at");
+    }
+
+    // The recorded stands: 1.1 s from a cast's end to the next cast, 0.5 s after the list's second skill. A coolDown of the
+    // server pack changes nothing.
+    [TestCase(0)]
+    [TestCase(1500)]
+    [TestCase(5000)]
+    public void TheStandGoesByTheSkillsPlace(int coolDown) {
+        NpcMetadata npc = Npc(1, "AI_DefaultNew.xml", (1, 1, 0), (2, 1, 0), (3, 1, 0), (2, 3, 0));
+        (NpcMetadata[] npcs, var trees, _) = Build("", npc with { Skill = npc.Skill with { Cooldown = coolDown } });
+        Assert.That(npcs[0].Skill.Cooldown, Is.EqualTo(0));
+        Assert.That(Nodes(trees[npcs[0].AiPath].Battle).OfType<SkillNode>().Select(cast => (cast.Idx, ((StandbyNode) cast.Entries.Single()).Limit)),
+            Is.EqualTo(new[] { (1, 1100), (2, 500), (3, 1100), (4, 1100) }));
     }
 
     [Test]

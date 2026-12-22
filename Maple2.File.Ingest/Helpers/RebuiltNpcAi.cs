@@ -25,8 +25,10 @@ public sealed class RebuiltNpcAi {
     // A recorded run ends after 4.1 to 4.25 s when the target was not reached; the next cast then comes in 8 of 100, against 40 of
     // 100 after a shorter run.
     public const int RunLimit = 4000;
-    // The stand after a cast, by the skill's place in the npc's list; past the third the first's value (choice).
-    private static readonly int[] RestByIndex = [1000, 500, 2700];
+    // The stand from the end of a cast to the start of the next, by the skill's place in the npc's list; past the third the
+    // first's value (choice). The medians of 17,497 recorded casts (KMS and GMS2 retail runs) with nothing but the stand up
+    // to the next one: 1.11, 0.51 and 1.08 s. No group of level, race or skill count has a pace of its own.
+    private static readonly int[] RestByIndex = [1100, 500, 1100];
     // The stand of an npc that has nothing to cast, or did not reach its target (choice).
     public const int IdleRest = 1000;
     // The share of an npc's two skills when its row has no probs. With three or more they are even.
@@ -113,7 +115,8 @@ public sealed class RebuiltNpcAi {
             Count.General++;
         }
         Add(tree);
-        // The stands are in the tree, so the row's coolDown does not add another.
+        // The pace is the stands in the tree. The row's coolDown is the server pack's only, and retail does not wait it out:
+        // of 2325 recorded casts it would have held back the next one, 2176 were followed by one sooner (capture).
         return npc with { AiPath = tree.Name, Skill = npc.Skill with { Cooldown = 0 } };
     }
 
