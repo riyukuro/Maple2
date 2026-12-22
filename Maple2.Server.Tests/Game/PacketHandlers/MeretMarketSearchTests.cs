@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Maple2.Database.Context;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model;
@@ -129,5 +130,22 @@ public class MeretMarketSearchTests {
 
         byte[] answer = Send(104, Tab).Single();
         Assert.That(BitConverter.ToInt32(answer, 3), Is.EqualTo(3));
+    }
+
+    // One row the client could not be shown (no look, an item that is gone) is left out of every list.
+    [Test]
+    public void ARowWithoutALook_IsLeftOut([Values((byte) 27, (byte) 28, (byte) 102, (byte) 104, (byte) 105)] byte mode) {
+        List(0, 1);
+        long noLook = List(0, 1).Id, noItem = List(0, 1).Id;
+        using (var context = new Ms2Context(test.Options)) {
+            var row = context.UgcMarketItem.Single(entry => entry.Id == noLook);
+            row.Look = null!;
+            context.UgcMarketItem.Single(entry => entry.Id == noItem).ItemId = 1;
+            context.SaveChanges();
+        }
+
+        byte[] answer = Send(mode).Single();
+        // 0x66 counts the promoted and the new designs in one number.
+        Assert.That(BitConverter.ToInt32(answer, 3), Is.EqualTo(1));
     }
 }

@@ -338,14 +338,16 @@ public partial class GameStorage {
                     .Where(item => item.ListingEndTime > DateTime.Now)
                     .AsEnumerable()
                     .Select(ToMarketEntry)
-                    .ToList()!;
+                    .OfType<UgcMarketItem>()
+                    .ToList();
             }
 
             return Context.UgcMarketItem
                 .Where(item => item.ListingEndTime > DateTime.Now && tabIds.Contains(item.TabId))
                 .AsEnumerable()
                 .Select(ToMarketEntry)
-                .ToList()!;
+                .OfType<UgcMarketItem>()
+                .ToList();
         }
 
         public ICollection<UgcMarketItem> GetUgcMarketPromotedItems() {
@@ -355,7 +357,8 @@ public partial class GameStorage {
                 .Take(12)
                 .AsEnumerable()
                 .Select(ToMarketEntry)
-                .ToList()!;
+                .OfType<UgcMarketItem>()
+                .ToList();
 
             foreach (UgcMarketItem item in items) {
                 item.Category = UgcMarketHomeCategory.Promoted;
@@ -370,7 +373,8 @@ public partial class GameStorage {
                 .Take(6)
                 .AsEnumerable()
                 .Select(ToMarketEntry)
-                .ToList()!;
+                .OfType<UgcMarketItem>()
+                .ToList();
 
 
             foreach (UgcMarketItem item in items) {
