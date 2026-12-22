@@ -1403,15 +1403,14 @@ public class DungeonManager {
         }
 
         int cost = DungeonRoomRules.ExtraTicketCost(ticket!, bonus);
-        // The tickets are stored taken at once (ConsumeNow): the clear that uses the count stores it with the records
-        // (SaveDungeonRecords), not the bag, so tickets taken in memory came back on a crash before the session save
-        // with the extra reward paid. A crash between this store and the record's leaves the tickets taken and the
-        // count not bought: short, never twice.
-        if (!session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanConsume([new IngredientInfo(ticket!.TicketTag, cost)]))) {
+        if (session.Item.Inventory.PlanConsume([new IngredientInfo(ticket!.TicketTag, cost)]) is not { } tickets) {
             session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_dungeonRoom_lack_extra_ticket, rewardId));
             return false;
         }
 
+        // The tickets taken and the count they buy are stored together or not at all. Before, the count waited for the
+        // session save, so a crash after the tickets' own store left them taken and the count not bought.
+        Dictionary<int, DungeonRecord> before = CopyRecords();
         DungeonRecord record = GetRecord(rewardId);
         if (now.ToEpochSeconds() >= record.UnionCooldownTimestamp) {
             record.UnionCooldownTimestamp = GetCooldownTime(rewardRoom.CooldownType, rewardRoom.CooldownValue, now);
@@ -1419,6 +1418,13 @@ public class DungeonManager {
             record.ExtraSubClears = 0;
         }
         record.ExtraSubClears++;
+        Dictionary<int, DungeonRecord> bought = CopyRecords();
+        if (StoredGift.Store(session, [], tickets,
+                db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
+                undo: () => UndoClear(before, bought)) == null) {
+            session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_dungeonRoom_lack_extra_ticket, rewardId));
+            return false;
+        }
         session.Send(DungeonRoomPacket.Update(record));
         session.Send(DungeonRoomPacket.Modify(DungeonRoomModify.AddExtraCount, rewardId));
         return true;

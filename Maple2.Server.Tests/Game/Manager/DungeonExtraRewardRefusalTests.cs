@@ -104,4 +104,59 @@ public class DungeonExtraRewardRefusalTests {
                 Is.EqualTo(1));
         });
     }
+
+    private Maple2.Model.Game.Item StartWithTickets(int amount) {
+        test = new TestGameSession();
+        DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 50000016) with { ExtraRewardTicket = Ticket(3) };
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
+        ItemMetadata metadata = TestGameSession.Metadata(20000123, slotMax: 99);
+        Maple2.Model.Game.Item tickets = test.Store(metadata with { Property = metadata.Property with { Tag = ItemTag.FreeChannelChatCoupon } }, amount: amount);
+        test.Start();
+        test.TakeSent();
+        return tickets;
+    }
+
+    private int StoredCount() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.DungeonRecord.Where(record => record.DungeonId == Room).Select(record => (int) record.ExtraCurrentSubClears).SingleOrDefault();
+    }
+
+    // The bought count is stored with its tickets. Before, the count was in memory only until the next session save, so
+    // a crash lost it with the tickets paid.
+    [Test]
+    public void TheCountIsStoredWithItsTickets() {
+        Maple2.Model.Game.Item tickets = StartWithTickets(2);
+
+        Buy(Room);
+
+        Assert.Multiple(() => {
+            Assert.That(StoredCount(), Is.EqualTo(1));
+            Assert.That(test.Row(tickets.Uid)?.Amount, Is.EqualTo(1));
+        });
+    }
+
+    // The record cannot be written: the tickets stay and no count is held; the buy can be repeated, and one more with
+    // too few tickets (the second count costs 2) buys nothing.
+    [Test]
+    public void ACountThatIsNotStoredTakesNoTickets() {
+        Maple2.Model.Game.Item tickets = StartWithTickets(2);
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.DungeonRecord>().Any();
+
+        Buy(Room);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(test.Session.Dungeon.Records[Room].ExtraSubClears, Is.EqualTo(0));
+            Assert.That(test.Session.Item.Inventory.Get(tickets.Uid)?.Amount, Is.EqualTo(2));
+            Assert.That(Ops(), Does.Contain(SendOp.RoomDungeon));
+        });
+
+        Buy(Room);
+        Buy(Room);
+
+        Assert.Multiple(() => {
+            Assert.That(StoredCount(), Is.EqualTo(1));
+            Assert.That(test.Row(tickets.Uid)?.Amount, Is.EqualTo(1));
+        });
+    }
 }
