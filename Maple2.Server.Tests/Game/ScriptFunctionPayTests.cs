@@ -91,6 +91,28 @@ public class ScriptFunctionPayTests {
             .Single(row => row.Id == test.CharacterId).Currency.Meso, Is.EqualTo(500));
     }
 
+    // A present that cannot be written keeps the price, items and mesos, in memory and stored.
+    [Test]
+    public void APresentNotStored_KeepsThePrice() {
+        GameSession session = Run(Function([new ItemComponent(Material, -1, 10, ItemTag.None)], collectMeso: 1000), material: 12, meso: 1500,
+            beforeTalk: _ => test.FailSave = TestGameSession.NewItem(Present));
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(1500));
+            Assert.That(Count(session, Material), Is.EqualTo(12));
+            Assert.That(Stored(Material), Is.EqualTo(12));
+            Assert.That(Count(session, Present), Is.EqualTo(0));
+            Assert.That(Stored(Present), Is.EqualTo(0));
+        });
+    }
+
+    // The client is told the present once (the reward window).
+    [Test]
+    public void ThePaidPresent_IsNamedToTheClient() {
+        Run(Function([new ItemComponent(Material, -1, 10, ItemTag.None)]), material: 12, meso: 0);
+        Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.NpcTalk), Is.EqualTo(1));
+    }
+
     private int Stored(int itemId) {
         using var context = new Maple2.Database.Context.Ms2Context(test.Options);
         return context.Item.Where(row => row.ItemId == itemId && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);

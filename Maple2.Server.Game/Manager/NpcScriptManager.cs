@@ -494,7 +494,11 @@ public sealed class NpcScriptManager {
         // value, presents or exp). The client runs no function step itself, so the server is the only check.
         long sendsBefore = session.Currency.MesoSends;
         var taken = new List<Item>();
-        if (!PayScriptFunction(scriptFunction, out long meso, taken)) {
+        // The presents are stored with the price. With a divorce step they are given after it, as its refusal gives the
+        // price back (KR: no row has both).
+        List<Item> presents = RollPresents(scriptFunction);
+        IReadOnlyList<Item> paidFor = string.IsNullOrEmpty(scriptFunction.Divorce) ? presents : [];
+        if (!PayScriptFunction(scriptFunction, paidFor, out long meso, taken, out StoredGift? gift)) {
             return;
         }
 
@@ -547,27 +551,16 @@ public sealed class NpcScriptManager {
             }
         }
 
-        // The presents: the listed items, then what the drop boxes roll for the talker (presentGlobalDropBoxID at
-        // presentGlobalDropLevel, presentIndivisualDropBoxID at the talker's level). KR: Lileaf (11001210, scripts 41
-        // and 52) takes one 30000419 and rolls global box 10000001 at level 50, which is always one 30000420. The rows'
-        // presentGlobalDropRank (903) is not read: the box has no rank condition and no client code names the field.
-        var presents = new List<Item>();
-        foreach (ItemComponent item in scriptFunction.PresentItems) {
-            Item? newItem = session.Field.ItemDrop.CreateItem(item.ItemId, item.Rarity, item.Amount);
-            if (newItem != null) {
-                presents.Add(newItem);
-            }
-        }
-        if (scriptFunction.GlobalDropBoxId > 0) {
-            presents.AddRange(session.Field.ItemDrop.GetGlobalDropItems(scriptFunction.GlobalDropBoxId, scriptFunction.GlobalDropLevel, session));
-        }
-        if (scriptFunction.IndividualDropBoxId > 0) {
-            presents.AddRange(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, scriptFunction.IndividualDropBoxId));
-        }
         IList<Item> items = new List<Item>();
+        if (gift != null && paidFor.Count > 0) {
+            gift.Hand();
+            items = presents;
+            presents = [];
+        }
+        // A free function's presents, or those after a divorce step.
         foreach (Item newItem in presents) {
             int itemId = newItem.Id, amount = newItem.Amount;
-            // The mesos are already taken: what the bag (or furnishing storage) cannot take goes by mail.
+            // What the bag (or furnishing storage) cannot take goes by mail.
             if (!session.Item.AddOrKeep(newItem, true)) {
                 logger.Error("Script reward {ItemId} x{Amount} of {CharacterId} not given", itemId, amount, session.CharacterId);
                 continue;
@@ -621,6 +614,30 @@ public sealed class NpcScriptManager {
         }
     }
 
+    // The presents: the listed items, then what the drop boxes roll for the talker (presentGlobalDropBoxID at
+    // presentGlobalDropLevel, presentIndivisualDropBoxID at the talker's level). KR: Lileaf (11001210, scripts 41
+    // and 52) takes one 30000419 and rolls global box 10000001 at level 50, which is always one 30000420. The rows'
+    // presentGlobalDropRank (903) is not read: the box has no rank condition and no client code names the field.
+    private List<Item> RollPresents(ScriptFunctionMetadata scriptFunction) {
+        var presents = new List<Item>();
+        if (session.Field == null) {
+            return presents;
+        }
+        foreach (ItemComponent item in scriptFunction.PresentItems) {
+            Item? newItem = session.Field.ItemDrop.CreateItem(item.ItemId, item.Rarity, item.Amount);
+            if (newItem != null) {
+                presents.Add(newItem);
+            }
+        }
+        if (scriptFunction.GlobalDropBoxId > 0) {
+            presents.AddRange(session.Field.ItemDrop.GetGlobalDropItems(scriptFunction.GlobalDropBoxId, scriptFunction.GlobalDropLevel, session));
+        }
+        if (scriptFunction.IndividualDropBoxId > 0) {
+            presents.AddRange(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, scriptFunction.IndividualDropBoxId));
+        }
+        return presents;
+    }
+
     // The function gives nothing but its field change: no present, exp, effect, window, trigger value, portal move,
     // divorce or maid step. Its price is then the move's alone.
     private static bool OnlyAMove(ScriptFunctionMetadata function) {
@@ -641,65 +658,57 @@ public sealed class NpcScriptManager {
         return HandedInItems(collect).Select(item => (ConditionType.item_collect_script_function, (long) item.Amount, (long) item.ItemId));
     }
 
-    // Takes a script function's price: collectMeso plus the collected meso items (90000001-90000003, whose amount is
-    // mesos: npc 11000600 asks 10000 of 90000001, which is never a bag item), then the other collected items. The
-    // mesos are held while the items are taken and given back when the items are short, so either all is taken or
-    // nothing.
-    // Takes the price (mesos held: the caller sends the balance with NotifyMeso or gives them back); taken gets the
-    // items taken. All or nothing.
-    private bool PayScriptFunction(ScriptFunctionMetadata scriptFunction, out long meso, List<Item> taken) {
-        meso = scriptFunction.CollectMeso;
+    // Takes a script function's price, all of it or nothing: collectMeso plus the collected meso items
+    // (90000001-90000003, whose amount is mesos: npc 11000600 asks 10000 of 90000001, which is never a bag item), and
+    // the other collected items. The price and the presents it pays for are stored in one transaction (gift, which the
+    // caller hands over; null for a free function); before, the presents were written after the price was stored, so a
+    // failed write or a crash in between lost them. The mesos are held: the caller sends the balance with NotifyMeso
+    // or gives them back. taken gets copies of the items taken.
+    private bool PayScriptFunction(ScriptFunctionMetadata scriptFunction, IReadOnlyList<Item> presents, out long meso, List<Item> taken, out StoredGift? gift) {
+        meso = 0;
+        gift = null;
+        long price = scriptFunction.CollectMeso;
         var items = new List<ItemComponent>();
         foreach (ItemComponent item in scriptFunction.CollectItems) {
             if (item.ItemId is >= 90000001 and <= 90000003) {
-                meso += item.Amount;
+                price += item.Amount;
             } else {
                 items.Add(item);
             }
         }
+        if (items.Count == 0 && price <= 0) {
+            return true;
+        }
 
-        long sendsBefore = session.Currency.MesoSends;
-        if (meso > 0 && !session.Currency.TryTakeMeso(meso, notify: false)) {
-            logger.Information("Not enough mesos for script function {FunctionId} on npc {NpcId}", scriptFunction.FunctionId, Npc?.Value.Id);
-            meso = 0;
+        IReadOnlyList<(long Uid, int Amount)>? plan = items.Count > 0 ? session.Item.Inventory.PlanItemComponents(items) : [];
+        if (plan == null) {
+            logger.Information("Missing items for script function {FunctionId} on npc {NpcId}", scriptFunction.FunctionId, Npc?.Value.Id);
             return false;
         }
-        // The price is stored taken at once (the items with ConsumeNow, which stores the currency with them; mesos
-        // alone in a purchase save): the presents are stored as they are given, so a price taken in memory only came
-        // back on a crash before the session save, next to the presents (KR Lileaf: 30000419 for 30000420).
-        if (items.Count > 0) {
-            IReadOnlyList<(long Uid, int Amount)>? plan = session.Item.Inventory.PlanItemComponents(items);
-            if (plan == null) {
-                if (meso > 0) {
-                    session.Currency.ReturnHeldMeso(meso, sendsBefore);
-                }
-                meso = 0;
-                logger.Information("Missing items for script function {FunctionId} on npc {NpcId}", scriptFunction.FunctionId, Npc?.Value.Id);
-                return false;
+        // Copies of the parts, made before the take (a whole stack leaves the bag), for a price given back.
+        var parts = new List<Item>();
+        foreach ((long uid, int amount) in plan) {
+            if (session.Item.Inventory.Get(uid)?.Clone(newRow: true) is { } part) {
+                part.Amount = amount;
+                parts.Add(part);
             }
-            // Copies of the parts, made before the take (a whole stack leaves the bag), for a price given back.
-            var parts = new List<Item>();
-            foreach ((long uid, int amount) in plan) {
-                if (session.Item.Inventory.Get(uid)?.Clone(newRow: true) is { } part) {
-                    part.Amount = amount;
-                    parts.Add(part);
-                }
+        }
+        long sendsBefore = session.Currency.MesoSends;
+        if (price > 0 && !session.Currency.TryTakeMeso(price, notify: false)) {
+            logger.Information("Not enough mesos for script function {FunctionId} on npc {NpcId}", scriptFunction.FunctionId, Npc?.Value.Id);
+            return false;
+        }
+        gift = StoredGift.Store(session, presents, plan, undo: () => {
+            if (price > 0) {
+                session.Currency.ReturnHeldMeso(price, sendsBefore);
             }
-            if (!session.Item.Inventory.ConsumeNow(plan)) {
-                if (meso > 0) {
-                    session.Currency.ReturnHeldMeso(meso, sendsBefore);
-                }
-                meso = 0;
-                logger.Error("Script function {FunctionId} price of {CharacterId} not stored, nothing taken", scriptFunction.FunctionId, session.CharacterId);
-                return false;
-            }
-            taken.AddRange(parts);
-        } else if (meso > 0 && !session.TrySavePurchase(_ => true)) {
-            session.Currency.ReturnHeldMeso(meso, sendsBefore);
-            meso = 0;
+        });
+        if (gift == null) {
             logger.Error("Script function {FunctionId} price of {CharacterId} not stored, nothing taken", scriptFunction.FunctionId, session.CharacterId);
             return false;
         }
+        meso = price;
+        taken.AddRange(parts);
         return true;
     }
 

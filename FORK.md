@@ -994,6 +994,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
   - A red envelope: the envelope and its opener's share. The others are offered theirs only then. Tested: ItemFunctionUseTests.
   - The buddy badge box: the box, the partner's mail and both badges. Tested: ItemFunctionUseTests.
   - The guild rename ticket: the World is asked once the ticket's use is written, and the use is kept only when the guild was renamed. Tested: ChangeGuildNameTests.
+  - Npc script functions: the price (items and mesos) and the presents it pays for. Tested: ScriptFunctionPayTests.
   - Mapleopoly: a roll stores its ticket (or free roll), the new position and an open result in one transaction (the character's event value 2470, server only, never sent). The result pays the tile's item and closes in one transaction. A result never asked for (a closed page, a logout, a crash) is paid when the board is opened or rolled again. Before, only the ticket was stored at the roll, and the tile's item was lost with the session. Tested: MapleopolyLapRewardTests.
   - Maid craft receives (after the wait, for merets and the debug one): the craft cleared, the merets and the product. Tested: MaidCraftMeretReceiveTests.
   - An agreed divorce: its end and the mail that gives the filer the fee back. No item, so it uses the purchase save itself. Not covered by a test run: it needs a MySQL database.
