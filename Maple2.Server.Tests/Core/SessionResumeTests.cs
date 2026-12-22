@@ -570,4 +570,45 @@ public class SessionResumeTests {
     public void TheHoldTime_IsASetting(string? value, int seconds) {
         Assert.That(Target.ParseSessionHold(value), Is.EqualTo(TimeSpan.FromSeconds(seconds)));
     }
+
+    // What the kept packets cost a client that agreed on the extension, on a field where 100 others move: a round of
+    // 100 movement packets every 100 ms to each of 20 sessions, over real connections. Prints only.
+    [Test]
+    [Explicit("measurement")]
+    public void CostOnABusyField() {
+        const int sessions = 20;
+        const int movers = 100;
+        const int rounds = 80;
+        for (int pair = 0; pair < 4; pair++) { // the first pair warms up
+            foreach (bool agreed in pair % 2 == 0 ? new[] { false, true } : [true, false]) {
+                Client[] clients = Enumerable.Range(0, sessions).Select(_ => new Client()).ToArray();
+                HeldSession[] all = clients.Select(client => Login(client, agreed: agreed)).ToArray();
+                var packet = new byte[70];
+                BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort) SendOp.UserSync);
+                var watch = new System.Diagnostics.Stopwatch();
+                int peak = 0;
+                long sum = 0, allocated = 0;
+                for (int round = 0; round < rounds; round++) {
+                    long next = Environment.TickCount64 + 100;
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    watch.Start();
+                    for (int mover = 0; mover < movers; mover++) {
+                        foreach (HeldSession session in all) session.Send(packet);
+                    }
+                    watch.Stop();
+                    allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                    foreach (HeldSession session in all) {
+                        peak = Math.Max(peak, session.KeptBytes);
+                        sum += session.KeptBytes;
+                    }
+                    Thread.Sleep((int) Math.Max(0, next - Environment.TickCount64));
+                }
+                const int count = sessions * movers * rounds;
+                TestContext.Out.WriteLine($"pair {pair} agreed {agreed,-5}: {watch.Elapsed.TotalNanoseconds / count:F0} ns and " +
+                    $"{allocated / count} B allocated a packet; kept a session: {sum / rounds / sessions} B on average, {peak} B at most");
+                foreach (HeldSession session in all) session.Dispose();
+                foreach (Client client in clients) client.Dispose();
+            }
+        }
+    }
 }

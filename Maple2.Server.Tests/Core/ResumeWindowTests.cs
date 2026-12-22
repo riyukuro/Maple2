@@ -99,6 +99,27 @@ public class ResumeWindowTests {
         Assert.That(Ids(window.Replay(0, Packet(100), None)), Is.EqualTo(new byte[] { 100, 201, 202, 203 }));
     }
 
+    // A long hold beside many who move: the places of the replaced states are given up, and the order stays.
+    [Test]
+    public void ManyReplacedStates_LeaveNothingBehind() {
+        var window = new ResumeWindow(100_000);
+        window.BeginHold();
+        window.Add(Packet(200));
+        for (int round = 0; round < 1000; round++) {
+            for (byte id = 1; id <= 20; id++) {
+                window.Add(Packet(id), id);
+            }
+            if (round == 500) window.Add(Packet(201));
+        }
+
+        var waiting = (System.Collections.ICollection) typeof(ResumeWindow)
+            .GetField("waiting", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+        Assert.That(waiting.Count, Is.LessThan(2200));
+        Assert.That(window.Bytes, Is.EqualTo(22 * 10));
+        Assert.That(Ids(window.Replay(0, Packet(100), None)),
+            Is.EqualTo(new byte[] { 100, 200, 201 }.Concat(Enumerable.Range(1, 20).Select(id => (byte) id))));
+    }
+
     [Test]
     public void SkippedPacketsTakeNoNumber() {
         var window = new ResumeWindow(1000);

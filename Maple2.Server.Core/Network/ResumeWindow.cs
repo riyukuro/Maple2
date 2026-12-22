@@ -12,6 +12,7 @@ public sealed class ResumeWindow {
     private readonly List<byte[]?> waiting = [];
     // Of a state that only counts in its newest form (a position): where the waiting one is.
     private readonly Dictionary<long, int> newest = new();
+    private int empty; // the places in waiting that a newer state left
 
     public ResumeWindow(int capBytes) {
         this.capBytes = capBytes;
@@ -48,12 +49,33 @@ public sealed class ResumeWindow {
             if (newest.TryGetValue(newestKey, out int index)) {
                 Bytes -= waiting[index]!.Length;
                 waiting[index] = null;
+                empty++;
+                if (empty > 1024 && empty > waiting.Count / 2) {
+                    CloseGaps();
+                }
             }
             newest[newestKey] = waiting.Count;
         }
         waiting.Add(packet);
         Bytes += packet.Length;
         return Bytes <= capBytes;
+    }
+
+    // A crowd that moves through a long hold leaves far more places than packets.
+    private void CloseGaps() {
+        var moved = new int[waiting.Count];
+        int count = 0;
+        for (int i = 0; i < waiting.Count; i++) {
+            moved[i] = count;
+            if (waiting[i] != null) {
+                waiting[count++] = waiting[i];
+            }
+        }
+        waiting.RemoveRange(count, waiting.Count - count);
+        empty = 0;
+        foreach ((long key, int index) in newest) {
+            newest[key] = moved[index];
+        }
     }
 
     /// <summary>The client has every packet up to this number. False for a number that was never sent.</summary>
@@ -95,6 +117,7 @@ public sealed class ResumeWindow {
         waiting.Clear();
         waiting.TrimExcess();
         newest.Clear();
+        empty = 0;
         Bytes = 0;
         foreach (byte[] packet in replay) {
             sent.Enqueue(packet);

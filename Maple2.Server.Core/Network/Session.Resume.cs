@@ -380,6 +380,7 @@ public abstract partial class Session {
         if (by == this || by.window != null || by.served != null || !Monitor.TryEnter(HoldGate, ResumeWait)) {
             return false;
         }
+        int again, bytes;
         try {
             if (Closing || window is not { } sent || windowOff) {
                 return false;
@@ -426,6 +427,7 @@ public abstract partial class Session {
                         by.Enqueue(packet);
                     }
                     held = false;
+                    (again, bytes) = (missed.Count, sent.Bytes);
                 }
                 holdTimer?.Dispose();
                 MarkReceived(Environment.TickCount64);
@@ -442,7 +444,7 @@ public abstract partial class Session {
             by.Cut();
             return true;
         }
-        Logger.Information("{Session} goes on from {New}", this, by.name);
+        Logger.Information("{Session} goes on from {New}: {Count} packets ({Bytes} bytes) sent again", this, by.name, again, bytes);
         if (by.Closing) { // it ended before it carried this session
             LinkLost(by);
         }
