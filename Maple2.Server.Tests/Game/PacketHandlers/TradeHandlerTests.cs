@@ -287,6 +287,60 @@ public class TradeHandlerTests {
         return context.Item.AsNoTracking().Single(row => row.Id == uid).OwnerId;
     }
 
+    private void CompleteTrade() {
+        Send(giver, 11);
+        Send(taker, 11);
+        Send(giver, 13);
+        Send(taker, 13);
+    }
+
+    // The bag's write and the mail of a paid item both fail at the hand-over: its row is the taker's by then, stored
+    // with the trade, and the taker's next login loads it. Before, it stayed the giver's, who had the mesos too.
+    [Test]
+    public void Complete_TheHandOverIsNotStored_TheRowIsTheTakers() {
+        Offer();
+        takerTest.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+                                            .Any(entry => entry.State == EntityState.Modified && entry.Entity.Slot >= 0)
+                                        || context.ChangeTracker.Entries<Maple2.Database.Model.Mail>().Any(entry => entry.State == EntityState.Added);
+        CompleteTrade();
+        takerTest.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(OwnerOf(item.Uid), Is.EqualTo(taker.CharacterId));
+            Assert.That(giver.Item.Inventory.Get(item.Uid), Is.Null);
+            Assert.That(taker.Currency.Meso, Is.EqualTo(4000));
+            Assert.That(giver.Currency.Meso, Is.GreaterThan(0));
+        });
+    }
+
+    // The items' new owners cannot be stored: the trade is cancelled, the item and the mesos go back.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Complete_TheItemsAreNotStored_Cancels(bool paid) {
+        if (paid) {
+            Offer();
+        } else {
+            Send(giver, 8, writer => {
+                writer.WriteLong(item.Uid);
+                writer.WriteInt(3);
+                writer.WriteInt(0);
+            });
+        }
+        long takerId = taker.CharacterId;
+        takerTest.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == EntityState.Modified && entry.Entity.OwnerId == takerId);
+        takerTest.TakeSent();
+        CompleteTrade();
+        takerTest.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(OwnerOf(item.Uid), Is.EqualTo(giver.CharacterId));
+            Assert.That(giver.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(3));
+            Assert.That((giver.Currency.Meso, taker.Currency.Meso), Is.EqualTo((0L, 5000L)));
+            Assert.That(takerTest.TakeSent().Select(packet => Convert.ToHexString(packet)), Does.Contain(Hex(TradePacket.EndTrade(false))));
+        });
+    }
+
     // A cancelled trade gives the offered mesos back in memory. A save made while they were offered (here a purchase
     // save, as a timed save) stored the wallet without them, so the refund is stored too; before, it waited in memory.
     [Test]

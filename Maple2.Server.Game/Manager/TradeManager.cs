@@ -457,11 +457,11 @@ public class TradeManager : IDisposable {
                     return;
                 }
 
-                // Before the items move, both wallets are stored with their own offers taken and nothing paid yet
-                // (StoreOffers): the item rows move at once (HandOver), so a stop before the stores after it kept the
-                // bought item with the payer while the payer's offer, taken in memory only, came back. A store that
-                // fails ends the trade as cancelled before anything moves (each offer back to its owner, the refund
-                // stored): going on, a stop before the next save kept both the item and the mesos.
+                // Before anything is handed over, both wallets are stored with their own offers taken and nothing paid
+                // yet, and every item row moves to its new owner (StoreOffers): a stop before the stores after it kept
+                // the bought item with the payer while the payer's offer, taken in memory only, came back. A store
+                // that fails ends the trade as cancelled before anything moves (each offer back to its owner, the
+                // refund stored): going on, a stop before the next save kept both the item and the mesos.
                 if (!StoreOffers()) {
                     EndTrade(false);
                     ClearTraders();
@@ -478,20 +478,49 @@ public class TradeManager : IDisposable {
         }
     }
 
-    // Stores each wallet holding an offer of mesos (taken from it in memory), before the sessions are swapped; false
-    // at the first store that fails. |mutex| Locking is done externally.
+    // Stores each wallet holding an offer of mesos (taken from it in memory), before the sessions are swapped, and in
+    // the last wallet's transaction the rows of all offered items with their new owners; false at the first store that
+    // fails, with no row moved. Before, each row moved with its own add at the hand-over: one that neither the bag nor
+    // the mail could store stayed with the player who gave it, who kept what was paid for it too.
+    // |mutex| Locking is done externally.
     private bool StoreOffers() {
-        if (sender.Mesos == 0 && receiver.Mesos == 0) {
+        bool mesos = sender.Mesos != 0 || receiver.Mesos != 0;
+        if (mesos && !sender.Session.SavePurchase()) {
+            logger.Error("Trade offer mesos of {CharacterId} not stored before the hand-over, the trade is cancelled",
+                sender.Session.CharacterId);
+            return false;
+        }
+        Item[] sent = sender.Items.ToArray();
+        Item[] received = receiver.Items.ToArray();
+        if (!mesos && sent.Length == 0 && received.Length == 0) {
             return true;
         }
-        foreach (Trader trader in new[] { sender, receiver }) {
-            if (!trader.Session.SavePurchase()) {
-                logger.Error("Trade offer mesos of {CharacterId} not stored before the hand-over, the trade is cancelled",
-                    trader.Session.CharacterId);
-                return false;
+        // The rows are written as items in no slot (their slot is the one in the window, which the hand-over's packets
+        // still name), so a login that loads them before the hand-over places them, and with this trade counted.
+        (Item Item, short Slot)[] slots = sent.Concat(received).Select(item => (item, item.Slot)).ToArray();
+        bool stored = false;
+        try {
+            foreach ((Item item, _) in slots) {
+                item.Slot = -1;
+                if (item.Transfer?.Flag.HasFlag(TransferFlag.LimitTrade) == true) {
+                    item.Transfer.RemainTrades--;
+                }
+            }
+            stored = receiver.Session.TrySavePurchase(db => db.SaveItems(receiver.Session.CharacterId, sent)
+                                                            && db.SaveItems(sender.Session.CharacterId, received));
+        } finally {
+            foreach ((Item item, short slot) in slots) {
+                item.Slot = slot;
+                if (!stored && item.Transfer?.Flag.HasFlag(TransferFlag.LimitTrade) == true) {
+                    item.Transfer.RemainTrades++;
+                }
             }
         }
-        return true;
+        if (!stored) {
+            logger.Error("Trade items of {SenderId} and {ReceiverId} not stored before the hand-over, the trade is cancelled",
+                sender.Session.CharacterId, receiver.Session.CharacterId);
+        }
+        return stored;
     }
 
     // |mutex| Locking is done externally.
@@ -556,18 +585,15 @@ public class TradeManager : IDisposable {
             }
             foreach ((Item item, int slot) in items) {
                 if (success) {
-                    if (item.Transfer?.Flag.HasFlag(TransferFlag.LimitTrade) == true) {
-                        item.Transfer.RemainTrades--;
-                    }
                     trader.Session.Send(TradePacket.AddItem(true, item));
                 }
                 trader.Session.Send(TradePacket.RemoveItem(true, slot, item.Uid));
-                // The row moves to the receiver at once (commit). Before, it stayed the giver's until the receiver's
-                // next save, so the giver loaded the item again on a relog in between. A failed bag write mails the
-                // row; when that fails too the row stays with its old owner and the item is logged here.
+                // The row is this player's already (StoreOffers, or never moved on a cancel) and gets its slot here
+                // (commit). A failed bag write mails the row; when that fails too it stays this player's row, which
+                // the next login loads.
                 if (!trader.Session.Item.AddOrMail(item, commit: true)) {
-                    logger.Error("Trade item {Uid} ({ItemId} x{Amount}) not handed to {CharacterId}", item.Uid, item.Id, item.Amount,
-                        trader.Session.CharacterId);
+                    logger.Error("Trade item {Uid} ({ItemId} x{Amount}) not handed to {CharacterId}; the next login loads it", item.Uid,
+                        item.Id, item.Amount, trader.Session.CharacterId);
                 }
             }
 
