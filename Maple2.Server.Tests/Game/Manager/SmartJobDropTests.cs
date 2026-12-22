@@ -47,4 +47,8 @@ public class SmartJobDropTests {
     // No row has a weight for an Archer: the group gives nothing rather than another job's gear.
     [Test]
     public void Archer_GetsNothing() => Assert.That(Open(Job.Archer), Is.Empty);
+
+    // A beginner counts as a knight, as in the select box: before, the box gave a beginner nothing.
+    [Test]
+    public void Newbie_GetsTheKnightRowOnly() => Assert.That(Open(Job.Newbie), Is.EquivalentTo(new[] { KnightItem }));
 }

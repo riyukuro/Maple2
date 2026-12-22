@@ -518,12 +518,13 @@ public class ItemDropManager {
     // A smart drop row's weight for a job: properJobWeight when the item recommends the job (or every job),
     // improperJobWeight when it recommends other jobs, the plain weight when it recommends none. A box made of
     // one group per job (KR 320000497: 11 groups of one row, each with a plain weight too) shows a row of
-    // another job is not rolled by its plain weight: the box would give every job's item.
+    // another job is not rolled by its plain weight: the box would give every job's item. A beginner counts as a
+    // knight, as in the select box (IsRecommendedInSelectBox).
     internal static int JobWeight(JobCode[] recommends, JobCode job, int weight, int properJobWeight, int improperJobWeight) {
         if (recommends.Length == 0) {
             return weight;
         }
-        if (!recommends.Contains(job) && !recommends.Contains(JobCode.None)) {
+        if (!recommends.Contains(job == JobCode.Newbie ? JobCode.Knight : job) && !recommends.Contains(JobCode.None)) {
             return improperJobWeight;
         }
         return properJobWeight;
@@ -538,7 +539,8 @@ public class ItemDropManager {
             return true;
         }
 
-        return itemMetadata.Limit.JobRecommends.Contains(job) || itemMetadata.Limit.JobRecommends.Contains(JobCode.None);
+        return itemMetadata.Limit.JobRecommends.Contains(job == JobCode.Newbie ? JobCode.Knight : job)
+               || itemMetadata.Limit.JobRecommends.Contains(JobCode.None);
     }
 
     public Item? CreateItem(int itemId, int rarity = -1, int amount = 1, bool rollMax = false) {
