@@ -878,41 +878,65 @@ public class BuffManager : IUpdatable {
         }
     }
 
-    // The effects of a worn item or gem that its wearer does not hold yet. Every stat refresh applies the worn
-    // items' effects again; an effect already held is left alone, so a refresh never adds a stack to it (168 item
-    // and gem effects have a stack maximum above 1) nor restarts it.
-    public static IEnumerable<ItemMetadataAdditionalEffect> ItemEffectsToAdd(IEnumerable<ItemMetadataAdditionalEffect> effects, Func<int, short, bool> held) {
-        return effects.Where(effect => !held(effect.Id, effect.Level));
-    }
-
-    public void AddItemBuffs(Item item) {
-        foreach (ItemMetadataAdditionalEffect buff in ItemEffectsToAdd(item.Metadata.AdditionalEffects, (id, level) => HasBuff(id, level))) {
-            AddBuff(Actor, Actor, buff.Id, buff.Level, Actor.Field.FieldTick);
-        }
-
-        if (item.Socket != null) {
-            foreach (ItemGemstone? gem in item.Socket.Sockets) {
-                if (gem != null && Actor.Field.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? metadata)) {
-                    foreach (ItemMetadataAdditionalEffect buff in ItemEffectsToAdd(metadata.AdditionalEffects, (id, level) => HasBuff(id, level))) {
-                        AddBuff(Actor, Actor, buff.Id, buff.Level, Actor.Field.FieldTick);
-                    }
-                }
-            }
-        }
-    }
-
-    // The effect ids of a worn item and of its gems, the ones AddItemBuffs gives.
-    public IEnumerable<int> ItemEffectIds(Item item) {
-        foreach (ItemMetadataAdditionalEffect buff in item.Metadata.AdditionalEffects) {
-            yield return buff.Id;
+    // The effects of a worn item and of its gems.
+    public IEnumerable<ItemMetadataAdditionalEffect> ItemEffects(Item item) {
+        foreach (ItemMetadataAdditionalEffect effect in item.Metadata.AdditionalEffects) {
+            yield return effect;
         }
         if (item.Socket == null) {
             yield break;
         }
         foreach (ItemGemstone? gem in item.Socket.Sockets) {
             if (gem != null && Actor.Field.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? metadata)) {
-                foreach (ItemMetadataAdditionalEffect buff in metadata.AdditionalEffects) {
-                    yield return buff.Id;
+                foreach (ItemMetadataAdditionalEffect effect in metadata.AdditionalEffects) {
+                    yield return effect;
+                }
+            }
+        }
+    }
+
+    public IEnumerable<int> ItemEffectIds(Item item) => ItemEffects(item).Select(effect => effect.Id);
+
+    // The effects the worn items gave at the last sync, with the level and the number of items and gems giving each.
+    private Dictionary<int, (short Level, int Count)> itemEffects = new();
+
+    // Each effect the given items and gems carry, at its highest level and with how many of them carry it.
+    public static Dictionary<int, (short Level, int Count)> CountItemEffects(IEnumerable<ItemMetadataAdditionalEffect> effects) {
+        return effects.GroupBy(effect => effect.Id)
+            .ToDictionary(group => group.Key, group => (group.Max(effect => effect.Level), group.Count()));
+    }
+
+    /// <summary>
+    /// Makes the worn items' effects held follow what is worn: every stat refresh calls it. An effect no counted item or
+    /// gem gives any more is taken (a gem that left its socket, an item taken off or run out). An effect with a stack
+    /// maximum has one stack per item or gem that gives it, up to the maximum, as the client's texts say: six gems of
+    /// 40220121 ("Equip 6 to increase bonus attack by 220", effect 90051022 needs six stacks of 90051021), each armour piece
+    /// of a set "adds 6% attack speed and physical damage" (90050809, maximum 5). An effect whose givers did not change
+    /// is left alone, so a refresh neither adds a stack nor restarts it.
+    /// </summary>
+    public void SyncItemEffects(IEnumerable<Item> counted, IEnumerable<Item> uncounted) {
+        Dictionary<int, (short Level, int Count)> before = itemEffects;
+        Dictionary<int, (short Level, int Count)> now = CountItemEffects(counted.SelectMany(ItemEffects));
+        itemEffects = now;
+
+        // A lower level than before is given anew: AddBuff only raises a level.
+        IEnumerable<int> lowered = now.Where(effect => before.TryGetValue(effect.Key, out (short Level, int Count) old) && effect.Value.Level < old.Level)
+            .Select(effect => effect.Key);
+        int[] taken = ItemEffectsToTake(uncounted.SelectMany(ItemEffectIds).Union(before.Keys), now.Keys, id => HasBuff(id, 0))
+            .Union(lowered).ToArray();
+        Remove(taken.Select(id => (id, Actor.ObjectId)).ToArray());
+
+        foreach ((int id, (short level, int count)) in now) {
+            if (!HasBuff(id, level)) {
+                AddBuff(Actor, Actor, id, level, Actor.Field.FieldTick, count);
+            } else if (before.TryGetValue(id, out (short Level, int Count) old) && GetBuff(id, Actor.ObjectId) is { } buff) {
+                int stacks = Buff.AddStacks(count, buff.Metadata.Property.MaxCount) - Buff.AddStacks(old.Count, buff.Metadata.Property.MaxCount);
+                if (stacks > 0) {
+                    AddBuff(Actor, Actor, id, level, Actor.Field.FieldTick, stacks);
+                } else if (stacks < 0) {
+                    // One stays while an item gives it, also when something else had taken stacks off.
+                    buff.RemoveStack(Math.Min(-stacks, buff.Stacks - 1));
+                    Actor.Field.Broadcast(BuffPacket.Update(buff));
                 }
             }
         }
@@ -925,22 +949,7 @@ public class BuffManager : IUpdatable {
     }
 
     public void RemoveItemBuffs(Item item) {
-        List<(int id, int casterId)> buffsToRemove = [];
-        foreach (ItemMetadataAdditionalEffect buff in item.Metadata.AdditionalEffects) {
-            buffsToRemove.Add((buff.Id, Actor.ObjectId));
-        }
-
-        if (item.Socket != null) {
-            foreach (ItemGemstone? gem in item.Socket.Sockets) {
-                if (gem != null && Actor.Field.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? metadata)) {
-                    foreach (ItemMetadataAdditionalEffect buff in metadata.AdditionalEffects) {
-                        buffsToRemove.Add((buff.Id, Actor.ObjectId));
-                    }
-                }
-            }
-        }
-
-        Remove(buffsToRemove.ToArray());
+        Remove(ItemEffectIds(item).Select(id => (id, Actor.ObjectId)).ToArray());
     }
 
     public void SetCacheBuffs(IList<BuffInfo> cacheBuffs, long currentTick) {

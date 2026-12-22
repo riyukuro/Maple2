@@ -311,7 +311,7 @@ public class StatsManager {
             item.Metadata.Limit.RequireVip, vip, item.Transfer?.Binding?.CharacterId ?? 0, characterId, item.Metadata.Limit.Level, characterLevel,
             item.Metadata.Limit.RequirePcBang, pcBang);
 
-    // The effects of the worn gear and its gems (AddItemBuffs) leave with the stats: a worn item that runs out (or
+    // The effects of the worn gear and its gems (SyncItemEffects) leave with the stats: a worn item that runs out (or
     // otherwise stops counting) keeps its place, but the client rebuilds its abilities from the items it can use only
     // (equipment.cpp:2950 marks it, :3021 re-adds CanUseItem items), so its effects are taken here as an unequip
     // takes them. An effect another counted item gives too stays. Before the totals are rebuilt, as the set effects.
@@ -320,14 +320,7 @@ public class StatsManager {
     private static void SyncItemEffects(FieldPlayer player) {
         Func<Item, int, bool> gives = Gives(player, DateTime.Now.ToEpochSeconds());
         ILookup<bool, Item> gear = player.Session.Item.Equips.Gear.Values.ToLookup(item => gives(item, 0));
-        int[] taken = BuffManager.ItemEffectsToTake(gear[false].SelectMany(player.Buffs.ItemEffectIds),
-            gear[true].SelectMany(player.Buffs.ItemEffectIds), id => player.Buffs.HasBuff(id));
-        if (taken.Length > 0) {
-            player.Buffs.Remove(taken.Select(id => (id, player.ObjectId)).ToArray());
-        }
-        foreach (Item item in gear[true]) {
-            player.Buffs.AddItemBuffs(item);
-        }
+        player.Buffs.SyncItemEffects(gear[true], gear[false]);
     }
 
     private void AddEquips(FieldPlayer player) {

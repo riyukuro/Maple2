@@ -1367,7 +1367,7 @@ public class BuffAttributeTests {
         Assert.That(buff.ProcCount, Is.EqualTo(1), "one proc at the arrival, not one per second of the load");
     }
 
-    // A worn item's socketed gem gives its effects with the item's own (AddItemBuffs) and they go with the item
+    // A worn item's socketed gem gives its effects with the item's own (SyncItemEffects) and they go with the item
     // (RemoveItemBuffs); its effect ids are the item's (ItemEffectIds). KR gem 40220121 gives 90051021 and 90051022.
     [Test]
     public void AGemsEffectsComeAndGoWithItsItem() {
@@ -1381,7 +1381,7 @@ public class BuffAttributeTests {
             Socket = new ItemSocket(2, [new ItemGemstone(40220121, stats: new ItemStats()), null]),
         };
 
-        Buffs.AddItemBuffs(item);
+        Buffs.SyncItemEffects([item], []);
         Assert.That(Held(), Is.EqualTo(new[] { 90000001, 90051021, 90051022 }));
         Assert.That(Buffs.ItemEffectIds(item).Order(), Is.EqualTo(new[] { 90000001, 90051021, 90051022 }));
 

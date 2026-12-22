@@ -21,18 +21,16 @@ public class BuffStackTests {
         Assert.That(Buff.AmountByStacks(150, 0), Is.EqualTo(150));
     }
 
-    // A stat refresh applies a worn item's effects again: one already held is skipped, at its level or above.
+    // Several worn items and gems with one effect: it is counted once per giver, at the highest level given.
     [Test]
-    public void ItemEffectHeldIsNotAppliedAgain() {
-        ItemMetadataAdditionalEffect[] effects = [new(90050809, 1, false), new(90050816, 1, false), new(90050820, 2, false)];
-        var heldLevels = new System.Collections.Generic.Dictionary<int, short> { [90050809] = 1, [90050820] = 1 };
-        bool Held(int id, short level) => heldLevels.TryGetValue(id, out short have) && have >= level;
+    public void ItemEffects_AreCountedPerGiver() {
+        ItemMetadataAdditionalEffect[] effects = [new(90050809, 1, false), new(90050820, 2, false), new(90050809, 1, false), new(90050820, 1, false),
+            new(90050816, 1, false)];
 
-        Assert.That(BuffManager.ItemEffectsToAdd(effects, Held).Select(effect => effect.Id), Is.EqualTo(new[] { 90050816, 90050820 }));
-        // Applied once, a second refresh adds nothing.
-        heldLevels[90050816] = 1;
-        heldLevels[90050820] = 2;
-        Assert.That(BuffManager.ItemEffectsToAdd(effects, Held), Is.Empty);
+        Assert.That(BuffManager.CountItemEffects(effects), Is.EquivalentTo(new System.Collections.Generic.Dictionary<int, (short, int)> {
+            [90050809] = (1, 2), [90050820] = (2, 2), [90050816] = (1, 1),
+        }));
+        Assert.That(BuffManager.CountItemEffects([]), Is.Empty);
     }
 
     // Invoke values are summed over the buffs held: times the stack count, the same buff from two casters twice,
