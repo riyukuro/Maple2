@@ -292,6 +292,83 @@ public class HomeCubesMySqlTests {
         });
     }
 
+    // The mannequin's cube goes on another channel while an item is put on it, or swapped with its own: the put on waits
+    // for that and finds the cube gone, so no row stays on a removed cube.
+    [Test]
+    public void PutOnAMannequin_WaitsForTheCubesRemoval([Values] bool swap) {
+        test.Register(TestGameSession.Metadata(Top, EquipSlot.CL));
+        PlotCube cube;
+        Item held;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            cube = db.CreateCube(plot, new PlotCube(furniture[0]) { Position = new Vector3B(-1, -1, 1), Type = PlotCube.CubeType.Construction })!;
+            held = db.CreateItem(test.CharacterId, new Item(TestGameSession.Metadata(Top, EquipSlot.CL)))!;
+        }
+        held.Group = ItemGroup.FittingDoll;
+        Task<ItemMove> move;
+        using (var context = new Ms2Context(options)) {
+            using var removal = context.Database.BeginTransaction();
+            Assert.That(context.UgcMapCube.Where(row => row.Id == cube.Id).ExecuteDelete(), Is.EqualTo(1));
+            move = Task.Run(() => {
+                using GameStorage.Request db = test.Storage.Context();
+                return swap ? db.SwapFittingDoll(cube.Id, plot.Id, test.CharacterId, [held], []) : db.PutOnFittingDoll(held, cube.Id, plot.Id);
+            });
+            Assert.That(move.Wait(500), Is.False);
+            removal.Commit();
+        }
+
+        Assert.That(move.Wait(30_000), Is.True);
+        Assert.That(move.Result, Is.EqualTo(ItemMove.TargetGone));
+        using var after = new Ms2Context(options);
+        Assert.That(after.Item.AsNoTracking().Single(row => row.Id == held.Uid).OwnerId, Is.EqualTo(test.CharacterId));
+    }
+
+    // An item put on through another channel after the cube's return began, before the mannequin's items are read:
+    // it goes back to its owner with the others.
+    [Test]
+    public void AMannequinGoesBack_WithAnItemPutOnMeanwhile() {
+        ItemMetadata top = TestGameSession.Metadata(Top, EquipSlot.CL);
+        test.Register(top);
+        FieldManager field = session.Field!;
+        FieldInfo dolls = typeof(FieldManager).GetField("fittingDolls", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        dolls.SetValue(field, Activator.CreateInstance(dolls.FieldType)); // the test's field is made without it
+        var position = new Vector3B(-1, -1, 1);
+        long itemUid = session.Item.Furnishing.AddCube(furniture[0].Id);
+        session.Item.Furnishing.AddCube(furniture[0].Id); // one stays, so the cube's own expiry makes a new storage row
+        PlotCube cube;
+        Item late;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            cube = db.CreateCube(plot, new PlotCube(furniture[0]) { Position = position, Type = PlotCube.CubeType.Construction })!;
+            late = db.CreateItem(test.CharacterId, new Item(top))!;
+        }
+        cube.Interact = new InteractCube("func_cube_doll", new FunctionCubeMetadata(1001, 0, default, default, InteractCubeControlType.None, [], 0, null) {
+            FittingDoll = new FunctionCubeMetadata.FittingDollData(Gender.Male, 0),
+        }, null, null);
+        Assert.That(session.Item.Furnishing.TryAddCube(itemUid, cube), Is.True);
+        cube.ExpiryTime = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        plot.Cubes[position] = cube;
+        field.AddFieldFunctionInteract(cube, plot, announce: false);
+        late.Group = ItemGroup.FittingDoll;
+        late.Slot = (short) EquipSlot.CL;
+        ItemMove? put = null;
+        // The return's save after the new row's, whose id its transaction has read.
+        test.FailSave = context => {
+            if (context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added)) {
+                return false;
+            }
+            test.FailSave = null;
+            using GameStorage.Request other = test.Storage.Context();
+            put = other.PutOnFittingDoll(late, cube.Id, plot.Id);
+            return false;
+        };
+
+        bool removed = session.Housing.TryRemoveCube(plot, position, out _);
+
+        Assert.That((put, removed), Is.EqualTo(((ItemMove?) ItemMove.Moved, true)));
+        using var after = new Ms2Context(options);
+        Assert.That(after.Item.AsNoTracking().Single(row => row.Id == late.Uid).OwnerId, Is.EqualTo(test.CharacterId));
+        Assert.That(session.Item.Inventory.Get(late.Uid), Is.Not.Null, "in the bag");
+    }
+
     // A model house applied to an unnamed home that holds cubes: its cubes, the old ones' return, the storage stacks,
     // the home's size and its name are stored together, or the home is as it was and still unnamed.
     [TestCase("stored")]

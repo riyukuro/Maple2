@@ -1809,7 +1809,8 @@ public class HousingManager {
         IReadOnlyList<Item>? worn = [];
         lock (session.Item) {
             using (GameStorage.Request db = session.GameStorage.Context()) {
-                db.BeginTransaction();
+                // Read committed: the mannequin's items are read after its cube's row is locked (TakeFittingDollItems).
+                db.BeginTransaction(IsolationLevel.ReadCommitted);
                 itemUid = session.Item.Furnishing.RetrieveCube(cube.Id, db, out bool created);
                 if (itemUid == 0) {
                     // RetrieveCube kept the cube in the furnishing inventory.
@@ -1823,7 +1824,7 @@ public class HousingManager {
                     moved = db.MoveMaid(cube.Id, itemUid);
                 }
                 if (stored && dressed) {
-                    worn = db.TakeFittingDollItems(cube.Id, item => FittingDollHandler.OwnerOf(session, item));
+                    worn = db.TakeFittingDollItems(cube.Id, plot.Id, item => FittingDollHandler.OwnerOf(session, item));
                 }
                 stored = stored && worn != null && db.DeleteCube(cube) && CommitCubes(db, plot, cube.Id, false, out _);
                 if (!stored) {

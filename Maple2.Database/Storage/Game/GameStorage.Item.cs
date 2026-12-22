@@ -504,9 +504,11 @@ public partial class GameStorage {
         // The items on the fitting doll of cube cubeUid leave it for their owners (ownerOf), written in the caller's
         // transaction, which is the one the cube's row goes in: the items leave the doll when that is committed, or
         // stay on it. An item another instance of the home took off meanwhile is left out. Null when the database did
-        // not take it; the caller's transaction must not be committed then.
-        public IReadOnlyList<Item>? TakeFittingDollItems(long cubeUid, Func<Item, long> ownerOf) {
+        // not take it; the caller's transaction must not be committed then. The cube's row is locked first, so no item
+        // is put on after the read; the transaction must be read committed to see one put on just before.
+        public IReadOnlyList<Item>? TakeFittingDollItems(long cubeUid, long plotId, Func<Item, long> ownerOf) {
             try {
+                LockDollCube(cubeUid, plotId);
                 List<Item> items = GetItemGroups(cubeUid, ItemGroup.FittingDoll).TryGetValue(ItemGroup.FittingDoll, out List<Item>? worn) ? worn : [];
                 if (items.Count == 0) {
                     return [];
@@ -538,13 +540,25 @@ public partial class GameStorage {
             }
         }
 
+        // Whether the mannequin's cube still has its row on the plot, which is locked until the end of the transaction:
+        // the cube's return or a plot save that deletes the row waits for a put on, or the put on for it, and the later
+        // one sees what the earlier one stored.
+        private bool LockDollCube(long cubeUid, long plotId) {
+            if (!Context.Database.IsRelational()) {
+                return Context.UgcMapCube.Any(cube => cube.Id == cubeUid && cube.UgcMapId == plotId);
+            }
+            return Context.Database
+                .SqlQueryRaw<long>("SELECT `Id` AS `Value` FROM `ugcmap-cube` WHERE `Id` = {0} AND `UgcMapId` = {1} FOR UPDATE", cubeUid, plotId)
+                .ToList().Count > 0;
+        }
+
         // Puts a character's inventory item on the fitting doll of cube cubeUid, in the same transaction checking that the
         // cube is still placed on plot plotId. The row is not tested: the inventory is saved lazily, so the row of an
         // item just unequipped or taken from mail may not be the character's yet; the session's inventory holds it.
         public ItemMove PutOnFittingDoll(Item item, long cubeUid, long plotId) {
             try {
                 using IDbContextTransaction transaction = Context.Database.BeginTransaction();
-                if (!Context.UgcMapCube.Any(cube => cube.Id == cubeUid && cube.UgcMapId == plotId)) {
+                if (!LockDollCube(cubeUid, plotId)) {
                     return ItemMove.TargetGone;
                 }
                 if (!SaveItems(cubeUid, item)) {
@@ -569,7 +583,7 @@ public partial class GameStorage {
                                         IReadOnlyCollection<Item> toCharacter) {
             try {
                 using IDbContextTransaction transaction = Context.Database.BeginTransaction();
-                if (!Context.UgcMapCube.Any(cube => cube.Id == cubeUid && cube.UgcMapId == plotId)) {
+                if (!LockDollCube(cubeUid, plotId)) {
                     return ItemMove.TargetGone;
                 }
                 foreach (Item item in toCharacter) {

@@ -770,8 +770,9 @@ public partial class GameStorage {
 
         // Whether no cube row stands on these cells, asked before a place writes its own: another instance of the plot
         // may have built there since this one loaded it. The rows this instance is about to delete (StrayRows) do not
-        // count, nor do those of unknown items (UnknownRows), which nobody sees there. Null when the database did not answer. Call it first in the place's transaction: it locks the plot's
-        // row until the end of it, so two places on one cell come one after the other, and the read sees the first.
+        // count, nor do those of unknown items (UnknownRows), which nobody sees there. Null when the database did not
+        // answer. Call it first in the place's transaction: it locks the plot's row until the end of it, so two places
+        // on one cell come one after the other, and the read sees the first.
         public bool? CellsFree(Plot plot, IReadOnlyCollection<Vector3B> cells) {
             try {
                 if (Context.Database.IsRelational()) {
