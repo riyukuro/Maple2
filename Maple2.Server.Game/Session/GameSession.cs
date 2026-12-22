@@ -44,7 +44,8 @@ public sealed partial class GameSession : Core.Network.Session {
     protected override ExtensionSet Offer => GameOffer
         .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
         .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty);
-    private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript));
+    private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
+        ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
     internal (long Id, int Version) DesignLabScriptKnown;
@@ -774,6 +775,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // Online Notifications
 
         SendResumeOptions();
+        SendBalanceHash();
         entered = true;
         return true;
     }

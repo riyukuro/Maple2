@@ -288,6 +288,9 @@ public abstract partial class Session : IDisposable {
         return Interlocked.CompareExchange(ref channelLoadAt, now, last) == last;
     }
 
+    // The client has no copy of the balance tables whose hash it got (ExtensionCommand.BalanceTables).
+    public virtual void OnBalanceAsk() { }
+
     // False for an op the session takes no packet of yet (PacketRouter drops it): a game session before its login.
     public virtual bool AcceptsPacket(RecvOp op) => true;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();

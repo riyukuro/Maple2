@@ -23,6 +23,10 @@ public enum ServerExtension {
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).
     WebLogin = 8,
+    // The numbers this server uses that the client also shows from its own files (game connections only): the server
+    // names its set by hash at the entry, and gives it to a client that has no copy of it (extension command
+    // BalanceTables).
+    BalanceTables = 9,
     // Design lab scripts (game connections only): extension command DesignLabScript gives the owner the stored script of
     // the project its room holds, and an empty script in a Ugd Save is a wanted erase (DesignLabProjects.Save).
     DesignLabScript = 10,
