@@ -33,7 +33,8 @@ public class GlobalLoginBanTimeTests {
 
     [TearDown]
     public void TearDown() {
-        if (Connection == null) {
+        // No database, or a host on UTC: SetUp stopped before anything was made.
+        if (options == null) {
             return;
         }
         using var context = new Ms2Context(options);
