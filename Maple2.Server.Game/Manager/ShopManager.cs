@@ -336,12 +336,6 @@ public sealed class ShopManager {
                 RestockTime = restockTime,
                 ShopId = metadata.Id,
             };
-
-            if (metadata.RestockData.AccountWide) {
-                accountShopData[metadata.Id] = data;
-            } else {
-                characterShopData[metadata.Id] = data;
-            }
         }
 
         // We do not save shops with default reset type to database
@@ -354,6 +348,13 @@ public sealed class ShopManager {
             }
         }
 
+        // Kept once its row is stored: kept before, a failed store left the shop with no row for the whole session,
+        // and what was bought in it was not counted at the next login.
+        if (metadata.RestockData.AccountWide) {
+            accountShopData[metadata.Id] = data;
+        } else {
+            characterShopData[metadata.Id] = data;
+        }
         return data;
     }
 
