@@ -13,14 +13,15 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
-// The market's searches: a page read from the database holds what sorting every listing and cutting the page gives.
-// The items and listings are made up.
+// The market's searches: a page read from the database holds what sorting every listing and cutting the page gives,
+// and a character's searches have a rate limit. The items and listings are made up.
 public class MeretMarketSearchTests {
     private const int FirstItem = 11390100, Kinds = 12;
     private const int Tab = 50, SubTab = 51;
@@ -202,5 +203,27 @@ public class MeretMarketSearchTests {
         byte[] answer = Send(mode).Single();
         // 0x66 counts the promoted and the new designs in one number.
         Assert.That(BitConverter.ToInt32(answer, 3), Is.EqualTo(1));
+    }
+
+    // Past the burst a search is answered with an empty page, without a search; one more comes back in with time. The
+    // requests share one bucket.
+    [Test]
+    public void SearchesPastTheBurst_GetAnEmptyPage([Values((byte) 27, (byte) 28, (byte) 102, (byte) 104, (byte) 105)] byte mode) {
+        List(0, 1);
+        for (int i = 0; i < AbuseLimitSetting.DefaultMarketSearchBurst; i++) {
+            Assert.That(BitConverter.ToInt32(Send(mode).Single(), 3), Is.EqualTo(1), $"search {i}");
+        }
+        // The searches above took some time, in which a few more came back in.
+        int more = 0;
+        while (BitConverter.ToInt32(Send(mode).Single(), 3) == 1) {
+            Assert.That(++more, Is.LessThan(30));
+        }
+
+        long now = Environment.TickCount64;
+        Assert.That(CharacterLimits.RefuseMarketSearch(session, now + AbuseLimitSetting.DefaultMarketSearchRefillMs), Is.False, "one more after the refill");
+        session.Player.Value.Account.AdminPermissions = AdminPermissions.GameMaster;
+        for (int i = 0; i < 50; i++) {
+            Assert.That(CharacterLimits.RefuseMarketSearch(session, now), Is.False, "a GM is not limited");
+        }
     }
 }

@@ -1,16 +1,18 @@
 using System.Collections.Concurrent;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Game.Util;
 
-// Rate limits on a character's chat lines, whispers and trade requests, on top of the client's own spam
+// Rate limits on a character's chat lines, whispers, trade requests and market searches, on top of the client's own spam
 // restriction (ChatRestriction, the constants table's FastChat and SameChat values). Each limit is a burst and the
 // time one more use comes back in; a burst or a refill time of 0 turns the limit off. The values come from the
 // environment at start (AbuseLimitSetting); every default is chosen here, far above what a player types by hand:
 // - chat lines of any type the player types (not whispers): 10 at once, then one a second;
 // - whispers: 6 at once, then one each 2 s;
-// - trade requests: 3 at once, then one each 10 s.
+// - trade requests: 3 at once, then one each 10 s;
+// - searches of the Meret market and the Black Market (a page, a tab or a text asked for): 30 at once, then two a second.
 // A GM (AdminLevel 50 and up) is not limited by these (MS2_ABUSE_GM_EXEMPT=off limits one); the spam restriction holds for everyone.
 public static class AbuseLimitSetting {
     public const string ChatBurst = "MS2_CHAT_BURST";
@@ -19,6 +21,8 @@ public static class AbuseLimitSetting {
     public const string WhisperRefillMs = "MS2_WHISPER_REFILL_MS";
     public const string TradeBurst = "MS2_TRADE_BURST";
     public const string TradeRefillMs = "MS2_TRADE_REFILL_MS";
+    public const string MarketSearchBurst = "MS2_MARKET_SEARCH_BURST";
+    public const string MarketSearchRefillMs = "MS2_MARKET_SEARCH_REFILL_MS";
 
     public const int DefaultChatBurst = 10;
     public const long DefaultChatRefillMs = 1000;
@@ -26,6 +30,8 @@ public static class AbuseLimitSetting {
     public const long DefaultWhisperRefillMs = 2000;
     public const int DefaultTradeBurst = 3;
     public const long DefaultTradeRefillMs = 10000;
+    public const int DefaultMarketSearchBurst = 30;
+    public const long DefaultMarketSearchRefillMs = 500;
 
     // "off" checks a GM as a player is checked, by these limits and the move check (a test with GM accounts);
     // anything else, or nothing, keeps a GM exempt.
@@ -44,6 +50,7 @@ public static class AbuseLimitSetting {
     public static readonly (int Burst, long RefillMs) Chat = Read(ChatBurst, ChatRefillMs, DefaultChatBurst, DefaultChatRefillMs);
     public static readonly (int Burst, long RefillMs) Whisper = Read(WhisperBurst, WhisperRefillMs, DefaultWhisperBurst, DefaultWhisperRefillMs);
     public static readonly (int Burst, long RefillMs) Trade = Read(TradeBurst, TradeRefillMs, DefaultTradeBurst, DefaultTradeRefillMs);
+    public static readonly (int Burst, long RefillMs) MarketSearch = Read(MarketSearchBurst, MarketSearchRefillMs, DefaultMarketSearchBurst, DefaultMarketSearchRefillMs);
 
     private static (int, long) Read(string burstName, string refillName, int burst, long refillMs) =>
         (Parse(Environment.GetEnvironmentVariable(burstName), burst), Parse(Environment.GetEnvironmentVariable(refillName), refillMs));
@@ -64,20 +71,41 @@ public sealed class CharacterLimits {
     public readonly TokenBucket ChatLines;
     public readonly TokenBucket Whispers;
     public readonly TokenBucket TradeRequests;
+    public readonly TokenBucket MarketSearches;
     // The lines on what the limits dropped, at most one in LogGate.EveryMs with the count since the last one.
     public readonly LogGate FloodLog = new();
     public readonly LogGate TradeLog = new();
+    public readonly LogGate MarketSearchLog = new();
     internal long LastUsed;
 
-    // A limit was asked (a line, a whisper or a trade request): the entry is kept ForgetAfterMs from now.
+    // A limit was asked (a line, a whisper, a trade request or a market search): the entry is kept ForgetAfterMs from now.
     public void Used(long now) => Interlocked.Exchange(ref LastUsed, now);
 
-    public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade) { }
+    public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade, AbuseLimitSetting.MarketSearch) { }
 
-    public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade) {
+    public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade,
+                           (int Burst, long RefillMs) marketSearch) {
         ChatLines = new TokenBucket(chat.Burst, chat.RefillMs);
         Whispers = new TokenBucket(whisper.Burst, whisper.RefillMs);
         TradeRequests = new TokenBucket(trade.Burst, trade.RefillMs);
+        MarketSearches = new TokenBucket(marketSearch.Burst, marketSearch.RefillMs);
+    }
+
+    // The rate limit on market searches (MarketSearches), which read the whole list of listings each: true when this
+    // one is past it, and the handler answers without a search. A GM is not limited.
+    public static bool RefuseMarketSearch(GameSession session, long now) {
+        if (Exempt(session.Player.AdminPermissions)) {
+            return false;
+        }
+        session.Limits.Used(now);
+        if (session.Limits.MarketSearches.TryTake(now, out _)) {
+            return false;
+        }
+        if (session.Limits.MarketSearchLog.Count(now) is > 0 and int count) {
+            Serilog.Log.Logger.ForContext<CharacterLimits>().Information("Market search dropped by the rate limit: {Player} ({CharacterId}) ({Count} since the last line)",
+                session.PlayerName, session.CharacterId, count);
+        }
+        return true;
     }
 
     // The bucket a chat line of this type takes from: whispers their own, every other line the player types the

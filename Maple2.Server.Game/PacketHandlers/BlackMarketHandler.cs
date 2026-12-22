@@ -83,6 +83,11 @@ public class BlackMarketHandler : FieldPacketHandler {
     }
 
     private void HandleSearch(GameSession session, IByteReader packet) {
+        if (CharacterLimits.RefuseMarketSearch(session, Environment.TickCount64)) {
+            session.Send(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_not_useable, 4));
+            return;
+        }
+
         int minCategoryId = packet.ReadInt();
         int maxCategoryId = packet.ReadInt();
         int minLevel = packet.ReadInt();

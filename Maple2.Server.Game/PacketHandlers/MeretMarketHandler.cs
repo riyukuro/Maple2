@@ -499,7 +499,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private void HandleOpenShop(GameSession session, IByteReader packet) {
         MeretMarketSearch meretMarketSearch = packet.ReadClass<MeretMarketSearch>();
 
-        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, MeretMarketSection.All);
+        (ICollection<MarketItem> entries, int totalItems) = AnswerSearch(session, meretMarketSearch, MeretMarketSection.All);
 
         session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
@@ -979,6 +979,11 @@ public class MeretMarketHandler : FieldPacketHandler {
     }
 
     private void HandleOpenUgcShop(GameSession session) {
+        if (CharacterLimits.RefuseMarketSearch(session, Environment.TickCount64)) {
+            session.Send(MeretMarketPacket.FeaturedUgc([], []));
+            return;
+        }
+
         using GameStorage.Request db = session.GameStorage.Context();
 
         ICollection<UgcMarketItem> newItems = db.GetUgcMarketNewItems();
@@ -1025,7 +1030,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         MeretMarketSection section = ToMarketSection(packet.ReadByte());
 
-        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, section);
+        (ICollection<MarketItem> entries, int totalItems) = AnswerSearch(session, meretMarketSearch, section);
 
         session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
@@ -1033,7 +1038,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private void HandleBlueprintSearch(GameSession session, IByteReader packet) {
         MeretMarketSearch meretMarketSearch = packet.ReadClass<MeretMarketSearch>();
 
-        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, MeretMarketSection.Ugc);
+        (ICollection<MarketItem> entries, int totalItems) = AnswerSearch(session, meretMarketSearch, MeretMarketSection.Ugc);
 
         session.Send(MeretMarketPacket.LoadBlueprints(entries, totalItems, meretMarketSearch.ItemsPerPage, meretMarketSearch.Page));
     }
@@ -1062,6 +1067,10 @@ public class MeretMarketHandler : FieldPacketHandler {
     }
 
     #region Helpers
+    // A search past the rate limit finds nothing: the client waits for a page, and an empty one ends its wait.
+    private (ICollection<MarketItem> Entries, int Total) AnswerSearch(GameSession session, MeretMarketSearch search, MeretMarketSection section) =>
+        CharacterLimits.RefuseMarketSearch(session, Environment.TickCount64) ? ([], 0) : SearchPage(session, search, section);
+
     // The listings a search answers (PageRange) and how many it finds in all. The designs are counted, ordered and cut
     // in the database, so only the ones on the page are read; the premium products are in memory.
     internal (ICollection<MarketItem> Entries, int Total) SearchPage(GameSession session, MeretMarketSearch search, MeretMarketSection section) {

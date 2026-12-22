@@ -13,6 +13,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using Microsoft.EntityFrameworkCore;
 
@@ -910,5 +911,27 @@ public class BlackMarketRefusalTests {
             Assert.That(db.GetBlackMarketListing(listing.Id), Is.Null, $"round {round}");
             Assert.That(test.Errors.Concat(buyerTest.Errors), Is.Empty, $"round {round}");
         }
+    }
+
+    // A search past the rate limit does not reach World; the answer (request mode 4) ends the client's search wait.
+    [Test]
+    public void SearchesPastTheBurst_DoNotReachWorld() {
+        test = new TestGameSession();
+        test.SetTable(new BlackMarketTable(new Dictionary<int, string[]>()));
+        GameSession session = Login(test, 0);
+        test.World.BlackMarketReply = _ => new BlackMarketResponse { Search = new BlackMarketResponse.Types.Search() };
+        session.Limits.Used(0);
+        for (int i = 0; i < AbuseLimitSetting.DefaultMarketSearchBurst; i++) {
+            Assert.That(CharacterLimits.RefuseMarketSearch(session, long.MaxValue / 2), Is.False);
+        }
+
+        new BlackMarketHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(4);
+            writer.WriteBytes(new byte[200]);
+        }));
+
+        Assert.That(test.World.BlackMarketRequests, Is.Empty);
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.BlackMarket).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Hex(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_not_useable, 4)) }));
     }
 }

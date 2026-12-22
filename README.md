@@ -96,7 +96,8 @@ Servers:
 | `MS2_CHAT_BURST`, `MS2_CHAT_REFILL_MS` | Game | `10`, `1000` | The chat lines (not whispers) a character may type at once, and the milliseconds one more comes back in. A burst or a refill time of `0` turns the limit off. A refused line gets the client's own spam notice. See "Rate limits" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MS2_WHISPER_BURST`, `MS2_WHISPER_REFILL_MS` | Game | `6`, `2000` | The same for whispers. |
 | `MS2_TRADE_BURST`, `MS2_TRADE_REFILL_MS` | Game | `3`, `10000` | The same for trade requests. A refused request gets the client's "already requested" answer (Trade mode 14). A declined request still counts. |
-| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper and trade limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
+| `MS2_MARKET_SEARCH_BURST`, `MS2_MARKET_SEARCH_REFILL_MS` | Game | `30`, `500` | The same for searches of the Meret Market and the Black Market (a page, a tab or a text asked for). A refused Meret Market search gets an empty page, a refused Black Market search the client's "not usable" notice. |
+| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper, trade and market search limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
 | `MS2_DEBUG_FLOOD` | Game | off | `on` turns on the GM test hook `/debug flood`, which hands the server bursts of client packets to trigger these limits. Keep it off on a public server: a GM is not limited, so the hook could flood players. |
 | `MS2_CONTENT_SHUTDOWN` | Game | none | Content ids (1 to 116, comma separated, decimal or `0x` hex) that the client turns off. It changes only the client's windows: the server does not refuse a shut content's requests. |
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |
