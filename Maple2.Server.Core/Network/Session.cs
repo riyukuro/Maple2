@@ -136,7 +136,10 @@ public abstract class Session : IDisposable {
             Logger.Debug(ex, "Complete() threw during Dispose");
         }
         try {
-            thread.Join(STOP_TIMEOUT);
+            // The session's own thread (it handles the packets) would only wait for itself.
+            if (Thread.CurrentThread != thread) {
+                thread.Join(STOP_TIMEOUT);
+            }
         } catch (Exception ex) {
             Logger.Debug(ex, "thread.Join failed");
         }
@@ -395,6 +398,9 @@ public abstract class Session : IDisposable {
                     break;
                 }
             } while (!disposed && !result.IsCompleted);
+
+            // The client closed in order: what it sent before is still handled, then ReadRecvPipe closes the session.
+            await writer.CompleteAsync();
         } catch (Exception ex) when (disposed) {
             // Suppress exceptions if we're already disposed
             Logger.Debug(ex, "WriteRecvPipe exception during disposal account={AccountId} char={CharacterId}", AccountId, CharacterId);
