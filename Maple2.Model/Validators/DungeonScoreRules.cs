@@ -66,6 +66,20 @@ public static class DungeonScoreRules {
         }
     }
 
+    public const int SeasonTokenId = 30000895; // Distinguished Service Token
+
+    // The Distinguished Service Tokens in a weekly rank box of the seasons 2, 1001 and 1002 (Bronze to Diamond), 0 for
+    // another item. The boxes are in the item data only under a feature that is off in KR, the token always is; the
+    // counts are the ones the client shows for these seasons (string/dungeonseasonreward.xml).
+    public static int SeasonBoxTokens(int itemId) => itemId switch {
+        20301064 => 50,
+        20301065 => 100,
+        20301066 => 150,
+        20301067 => 250,
+        20301068 => 300,
+        _ => 0,
+    };
+
     // DungeonRoomData::IsSeasonRankRoom: a chaos raid whose limitPlayerLevel is at least DungeonSeasonRankMinLevel.
     public static bool IsSeasonRankRoom(DungeonGroupType groupType, int limitPlayerLevel, int seasonRankMinLevel) {
         return groupType == DungeonGroupType.chaosRaid && limitPlayerLevel >= seasonRankMinLevel;

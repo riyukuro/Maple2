@@ -16,6 +16,7 @@ namespace Maple2.Server.Tests.Game.Manager;
 // week's end would write the new week's score over the ended one, so the ended week is mailed first, once.
 public class DungeonSeasonMailTests {
     private const int Room = 23000101, OtherRoom = 23000102, RewardItem = 20300001, MailId = 9001;
+    private const int GoldBox = 20301066;
 
     // seasonStartHour: the season's start time of day, its weekly end. stored: season records written before the
     // session (room, score, expiry).
@@ -105,6 +106,64 @@ public class DungeonSeasonMailTests {
         });
         session.Dungeon.MailSeasonRewards();
         Assert.That(Mails(test), Has.Count.EqualTo(1));
+    }
+
+    // The reward boxes of the seasons 2, 1001 and 1002 are not in the item data: the week was tried again, and refused,
+    // at every login. The tokens a box holds are mailed instead, once.
+    [Test]
+    public void ABoxTheItemDataDoesNotHave_IsMailedAsItsTokensOnce() {
+        (TestGameSession test, GameSession session) = StartInSeasonRoom();
+        test.SetTable(Season(new DungeonSeasonTable.Reward(100, GoldBox)));
+        test.Register(TestGameSession.Metadata(DungeonScoreRules.SeasonTokenId));
+        DungeonRecord record = EndedWeek(session);
+
+        session.Dungeon.MailSeasonRewards();
+        session.Dungeon.MailSeasonRewards();
+
+        Maple2.Database.Model.Mail mail = Mails(test).Single();
+        Assert.That(mail.Content, Is.EqualTo(MailId.ToString()));
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.Item.AsNoTracking().Where(item => item.OwnerId == mail.Id).Select(item => new { item.ItemId, item.Amount }).ToList(),
+            Is.EqualTo(new[] { new { ItemId = DungeonScoreRules.SeasonTokenId, Amount = 150 } }));
+        Assert.That(record.CurrentRecord, Is.EqualTo(0));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    [TestCase(GoldBox, TestName = "ARewardThatCannotBeMade_SettlesTheWeekWithoutMail_NoToken")]
+    [TestCase(20399999, TestName = "ARewardThatCannotBeMade_SettlesTheWeekWithoutMail_UnknownItem")]
+    public void ARewardThatCannotBeMade_SettlesTheWeekWithoutMail(int itemId) {
+        (TestGameSession test, GameSession session) = StartInSeasonRoom();
+        test.SetTable(Season(new DungeonSeasonTable.Reward(100, itemId)));
+        DungeonRecord record = EndedWeek(session);
+
+        session.Dungeon.MailSeasonRewards();
+
+        Assert.That(Mails(test), Is.Empty);
+        Assert.That(record.CurrentRecord, Is.EqualTo(0));
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.DungeonRecord.AsNoTracking().Single(row => row.DungeonId == Room).CurrentRecord, Is.EqualTo(0),
+            "stored, so the next login has nothing to try");
+    }
+
+    [TestCase(20301064, 50)]
+    [TestCase(20301065, 100)]
+    [TestCase(20301066, 150)]
+    [TestCase(20301067, 250)]
+    [TestCase(20301068, 300)]
+    [TestCase(20300997, 0)]
+    public void SeasonBoxTokens(int itemId, int tokens) {
+        Assert.That(DungeonScoreRules.SeasonBoxTokens(itemId), Is.EqualTo(tokens));
+    }
+
+    private static DungeonSeasonTable Season(DungeonSeasonTable.Reward reward) => new([
+        new DungeonSeasonTable.Entry(1, DateTime.Today.AddDays(-30), DateTime.Today.AddDays(30), 0, MailId, 6, [reward]),
+    ]);
+
+    private static DungeonRecord EndedWeek(GameSession session) {
+        DungeonRecord record = session.Dungeon.Records[Room];
+        record.CurrentRecord = 500;
+        record.CooldownTimestamp = DateTime.Now.ToEpochSeconds() - 3600;
+        return record;
     }
 
     [Test]

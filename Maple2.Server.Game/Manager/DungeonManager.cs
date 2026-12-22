@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Collections.Concurrent;
+using System.Net;
 using Grpc.Core;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
@@ -42,6 +43,8 @@ public class DungeonManager {
 
     private readonly ILogger logger = Log.Logger.ForContext<DungeonManager>();
     private readonly object seasonMailLock = new();
+    // Season reward items this server cannot make: named in the log once per server start.
+    private static readonly ConcurrentDictionary<int, byte> MissingSeasonItems = new();
     // The account reward rooms whose account record exists; their counts are saved for the account too.
     private readonly HashSet<int> accountRooms = [];
 
@@ -180,8 +183,9 @@ public class DungeonManager {
     // nothing it shows changes). Run at login, at the weekly reset and before a season rank clear writes its score
     // (a week that ended while the player was online would otherwise lose its score to the new week's); a week that
     // ended while the player was offline is mailed at the next login. The season of a week is the one holding the
-    // second before its end. A week whose reward item cannot be made keeps its scores and is tried again. One run at
-    // a time (the reset and a clear come on different threads), and a mailed week's scores are 0, so it goes once.
+    // second before its end. A reward box the item data does not have is mailed as what it holds (MakeSeasonReward);
+    // a week with nothing to mail is settled too, so it is not tried at every login. One run at a time (the reset and
+    // a clear come on different threads), and a settled week's scores are 0, so it goes once.
     // How long a clear's store waits for a reset being stored (tests shorten it).
     internal static TimeSpan ClearResetWait { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -213,10 +217,7 @@ public class DungeonManager {
                 int total = DungeonScoreRules.SeasonTotal(week.Select(record => record.CurrentRecord));
                 DungeonSeasonTable.Reward? reward = season.GetReward(total);
                 if (reward != null && reward.ItemId != 0) {
-                    item = MakeRewardItem(field, reward.ItemId, reward.Grade, reward.Count, season.SystemMailId);
-                    if (item == null) {
-                        continue;
-                    }
+                    item = MakeSeasonReward(field, reward, season);
                     systemMailId = season.SystemMailId;
                 }
             }
@@ -242,6 +243,24 @@ public class DungeonManager {
             }
             NotifyMail(mail);
         }
+    }
+
+    // The season's reward item, or what it holds when the item data does not have it (DungeonScoreRules.SeasonBoxTokens);
+    // null when neither can be made. Item data does not change while the server runs, so that is no reason to wait.
+    private Item? MakeSeasonReward(FieldManager field, DungeonSeasonTable.Reward reward, DungeonSeasonTable.Entry season) {
+        Item? item = field.ItemDrop.CreateItem(reward.ItemId, reward.Grade, reward.Count);
+        if (item != null) {
+            return item;
+        }
+        int tokens = DungeonScoreRules.SeasonBoxTokens(reward.ItemId) * reward.Count;
+        if (tokens > 0) {
+            item = field.ItemDrop.CreateItem(DungeonScoreRules.SeasonTokenId, amount: tokens);
+        }
+        if (MissingSeasonItems.TryAdd(reward.ItemId, 0)) {
+            logger.Warning("Season {SeasonId} reward item {ItemId} is not in the item data, given instead: {TokenId} x{Count}",
+                season.SeasonId, reward.ItemId, item?.Id ?? 0, item?.Amount ?? 0);
+        }
+        return item;
     }
 
     // A reward item for a system mail (systemMailId, an id of string/systemmailcontent); null when it cannot be made.
