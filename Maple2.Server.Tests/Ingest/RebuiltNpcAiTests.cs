@@ -92,6 +92,16 @@ public class RebuiltNpcAiTests {
         Assert.That(trees[npcs[0].AiPath].Battle.Single(), Is.TypeOf<SkillNode>());
     }
 
+    // The name is the key of the ai table: 60 skills written out would not fit it.
+    [Test]
+    public void ALongSkillListIsNamedAfterItsNpc() {
+        (int, short, int)[] many = Enumerable.Range(0, 60).Select(i => (i % 3 + 1, (short) 1, 0)).ToArray();
+        (NpcMetadata[] npcs, var trees, _) = Build("", Npc(7, "AI_DefaultNew.xml", many), Npc(8, "AI_DefaultNew.xml", many[..59]));
+        Assert.That(npcs.Select(npc => npc.AiPath), Is.EqualTo(new[] { "Rebuilt/Npc7.xml", "Rebuilt/Npc8.xml" }));
+        Assert.That(Casts(trees[npcs[0].AiPath].Battle), Has.Length.EqualTo(60));
+        Assert.That(Casts(trees[npcs[1].AiPath].Battle), Has.Length.EqualTo(59));
+    }
+
     [Test]
     public void AnNpcThatCannotRunHasNoTrace() {
         NpcMetadata still = Npc(1, "AI_DefaultNew.xml", (1, 1, 0));
@@ -214,6 +224,7 @@ public class RebuiltNpcAiTests {
                 Is.EquivalentTo(new[] { "AI_Default.xml", "Pet/AI_DefaultPetBattle.xml", "Pet/AI_DefaultPetTaming.xml" }));
             foreach (AiMetadata tree in byName.Values) {
                 Assert.That(Nodes(tree.Battle).Select(node => node.Name), Is.Unique, tree.Name);
+                Assert.That(tree.Name, Has.Length.LessThanOrEqualTo(RebuiltNpcAi.MaxName));
             }
             foreach (NpcMetadata npc in npcs.Results.Where(npc => npc.AiPath != "")) {
                 Assert.That(byName, Does.ContainKey(npc.AiPath), $"{npc.Id}");

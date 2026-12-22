@@ -19,6 +19,8 @@ public sealed class RebuiltNpcAi {
     public const string Folder = "Rebuilt/";
     public const string PetBattlePath = "Pet/AI_DefaultPetBattle.xml";
     private const string DefaultNewPath = "AI_DefaultNew.xml";
+    // The ai table's key is a varchar(255).
+    public const int MaxName = 255;
 
     // A recorded run ends after 4.1 to 4.25 s when the target was not reached; the next cast then comes in 8 of 100, against 40 of
     // 100 after a shorter run.
@@ -139,7 +141,7 @@ public sealed class RebuiltNpcAi {
     }
 
     // Npcs with the same shares, reaches and legs have the same tree; its name says them: Rebuilt/Skill1x70_2x30s.xml is
-    // skill 1 at 70 and skill 2 at 30 without a reach.
+    // skill 1 at 70 and skill 2 at 30 without a reach. A name too long for the ai table's key is the npc's own instead.
     private AiMetadata GeneralTree(NpcMetadata npc) {
         (int Index, int Weight)[] shares = Shares(npc);
         if (shares.Length == 0) {
@@ -148,6 +150,9 @@ public sealed class RebuiltNpcAi {
         }
         bool runs = CanRun(npc);
         string name = $"{Folder}Skill{string.Join('_', shares.Select(share => $"{share.Index + 1}x{share.Weight}{(Shape(npc, share.Index)!.HasReach ? "" : "s")}"))}{(runs ? "" : "_Stays")}.xml";
+        if (name.Length > MaxName) {
+            name = $"{Folder}Npc{npc.Id}.xml";
+        }
         var names = new Names();
         return Tree(name, Select(names, shares.Select(share =>
             (names.Move([(share.Index + 1, Shape(npc, share.Index)!.HasReach)], runs, 0, Rest(share.Index)), share.Weight)).ToArray()));
