@@ -132,6 +132,18 @@ public class MetadataReadTests {
         Assert.That(achievements.TryGet(1, out AchievementMetadata? later) ? later : null, Is.SameAs(held));
     }
 
+    // The debug command that gives all trophies read the whole table again, on the thread of the map.
+    [Test]
+    public void AllTrophiesComeFromTheHeldList() {
+        var achievements = new AchievementMetadataStorage(context);
+        achievements.Load();
+        int rows = 0;
+        MetadataRows.OnRead((_, _) => Interlocked.Increment(ref rows));
+
+        Assert.That(achievements.GetAll().Select(trophy => trophy.Id), Is.EqualTo(new[] { 1 }));
+        Assert.That(rows, Is.Zero);
+    }
+
     [Test]
     public void AFailedReadIsDoneAgain() {
         slow.Release.Set();

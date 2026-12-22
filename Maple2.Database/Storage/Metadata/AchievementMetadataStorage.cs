@@ -61,8 +61,12 @@ public class AchievementMetadataStorage(MetadataContext context) : MetadataStora
         byType = null;
     }
 
+    // All trophies with a grade, in id order.
     public ICollection<AchievementMetadata> GetAll() {
-        return Read(context => context.AchievementMetadata.ToList());
+        return (byType ?? Load()).Values.SelectMany(achievements => achievements)
+            .DistinctBy(achievement => achievement.Id)
+            .OrderBy(achievement => achievement.Id)
+            .ToList();
     }
 
     public List<AchievementMetadata> Search(string name) {
