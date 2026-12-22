@@ -51,10 +51,10 @@ public partial class FieldManager {
             return false;
         }
 
-        plot.OwnerId = plotInfo.OwnerId;
-        plot.Name = plotInfo.Name;
-        plot.ExpiryTime = plotInfo.ExpiryTime;
-        plot.MapId = plotInfo.MapId;
+        // A name that is gone too: a forfeited plot does not keep its old owner's.
+        lock (plot.EditLock) {
+            plot.TakeStored(plotInfo);
+        }
 
         Broadcast(CubePacket.UpdatePlot(plot));
         return true;

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Maple2.Model.Common;
+using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -104,6 +105,26 @@ public class FieldUgcTests {
 
         Assert.That(session.Field.UpdatePlotInfo(Info(session.Field.MapId, plot.Number, 5, "New", 99)), Is.True);
         Assert.That((plot.OwnerId, plot.Name, plot.ExpiryTime), Is.EqualTo((5L, "New", 99L)));
+    }
+
+    // A forfeited plot has no name any more, and its next owner does not find it in the old one's planner. The change
+    // waits for whoever is changing the plot.
+    [Test]
+    public void UpdatePlotInfo_OfAFreedPlot_ClearsTheNameAndTheMode_UnderTheEditLock() {
+        Plot plot = session.Field!.Plots.Values.Single();
+        (plot.OwnerId, plot.Name, plot.PlotMode) = (5, "Old", PlotMode.DecorPlanner);
+        PlotInfo freed = Info(session.Field.MapId, plot.Number, 0, "", 0);
+        freed.Id = plot.Id;
+
+        System.Threading.Tasks.Task change;
+        lock (plot.EditLock) {
+            change = System.Threading.Tasks.Task.Run(() => session.Field.UpdatePlotInfo(freed));
+            Assert.That(change.Wait(200), Is.False);
+            Assert.That(plot.OwnerId, Is.EqualTo(5));
+        }
+        Assert.That(change.Wait(10_000), Is.True);
+
+        Assert.That((plot.OwnerId, plot.Name, plot.PlotMode), Is.EqualTo((0L, "", PlotMode.Normal)));
     }
 
     // Who holds the field's plot goes on with it: another object is never put in its place.
