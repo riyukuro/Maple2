@@ -234,7 +234,8 @@ public class ServerExtensionTests {
         login.WriteHello();
 
         Assert.Multiple(() => {
-            Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(ServerExtension.ChannelLoad, ServerExtension.RemoteMotion)));
+            Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(
+                ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.DesignLabScript)));
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.RemoteMotion), Is.False);
         });
         login.Dispose();
