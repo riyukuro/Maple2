@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Linq;
 using System.Xml;
@@ -310,5 +311,24 @@ public class PlayedClientQuestsTests {
             Assert.That((rows[0].start.npc, rows[0].complete.npc), Is.EqualTo((11000001, 11000002)));
             Assert.That(rows[1].completeReward.essentialJobItem, Is.Empty);
         });
+    }
+
+    // A quest's update can complete it and start the next one, so the candidates do not follow the held quests.
+    [Test]
+    public void UpdateCandidates_AQuestStartedByAnUpdate_DoesNotEndTheLoop() {
+        var quests = new List<Quest> {
+            Stored(1, false, QuestState.Started, ConditionType.npc),
+            Stored(2, false, QuestState.Started, ConditionType.npc),
+        };
+        var updated = new List<int>();
+
+        Assert.DoesNotThrow(() => {
+            foreach (Quest quest in QuestRules.UpdateCandidates(quests, ConditionType.npc)) {
+                updated.Add(quest.Id);
+                quests.Add(Stored(10 + quest.Id, false, QuestState.Started, ConditionType.npc));
+            }
+        });
+
+        Assert.That(updated, Is.EqualTo(new[] { 1, 2 }));
     }
 }

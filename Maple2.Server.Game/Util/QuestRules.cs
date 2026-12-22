@@ -273,9 +273,10 @@ public static class QuestRules {
 
     // The stored quests a condition of this type can move on: not completed, with such a condition, and known to
     // the played client (PlayedClientQuests). The client would get an update for a quest it never loaded otherwise.
+    // A list of its own: an update can complete a quest and start the next one, which changes the quests given.
     public static IEnumerable<Quest> UpdateCandidates(IEnumerable<Quest> quests, ConditionType type) =>
         quests.Where(quest => quest.State != QuestState.Completed && PlayedClientQuests.Known(quest.Metadata.Basic)
-                              && quest.Conditions.Values.Any(condition => condition.Metadata.Type == type));
+                              && quest.Conditions.Values.Any(condition => condition.Metadata.Type == type)).ToList();
 
     // item_exist (and item_inven, which KR does not use): the client's progress is the count of the item the player
     // holds (CQuestManager::UpdateQuestProgress counts the item's inventory tab, the first code only), not a count
