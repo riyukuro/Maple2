@@ -949,14 +949,14 @@ public sealed class TestGameSession {
 
         // The plot changes sent to the other channels.
         public readonly List<FieldPlotRequest> PlotUpdates = [];
-        // Thrown by UpdateFieldPlot: a World server that cannot be reached.
-        public RpcException? PlotUpdateError;
+        // The World's failure to take one (a deadline that passed).
+        public Exception? PlotUpdateError;
 
         public override FieldPlotResponse UpdateFieldPlot(FieldPlotRequest request, CallOptions options) {
+            PlotUpdates.Add(request);
             if (PlotUpdateError != null) {
                 throw PlotUpdateError;
             }
-            PlotUpdates.Add(request);
             return new FieldPlotResponse();
         }
 
