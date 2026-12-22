@@ -1390,7 +1390,7 @@ public class HousingManager {
                     Position = entry.Cube.Position,
                     Rotation = entry.Cube.Rotation,
                     ExpiryTime = entry.Check.ExpiryTime,
-                    Interact = entry.Function is null ? null : new InteractCube(entry.Cube.Position, entry.Function),
+                    Interact = LayoutInteract(entry.Cube, entry.Function),
                 }).ToList());
                 if (placed is null) {
                     return null;
@@ -2139,13 +2139,27 @@ public class HousingManager {
         return true;
     }
 
+    // The function of a layout's cube on the plot. It starts with a copy of the layout's portal settings: with the
+    // layout's own, a portal changed in the home later changed the saved layout too.
+    private static InteractCube? LayoutInteract(PlotCube source, FunctionCubeMetadata? function) {
+        if (function is null) {
+            return null;
+        }
+        var interact = new InteractCube(source.Position, function);
+        if (source.Interact?.PortalSettings is { } settings) {
+            interact.PortalSettings = settings.Copy();
+        }
+        return interact;
+    }
+
     private void AnnounceLayoutCube(Plot plot, PlotCube source, PlotCube placed) {
         ByteWriter packet = placed.Position.Z == 0
             ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
             : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed);
 
-        if (placed.Interact is not null && source.Interact?.PortalSettings is not null) {
-            placed.Interact.PortalSettings = source.Interact.PortalSettings;
+        // A cube placed alone (TryPlaceCube) does not know its layout; the next save of the plot stores the settings.
+        if (placed.Interact is not null && source.Interact?.PortalSettings is { } settings) {
+            placed.Interact.PortalSettings = settings.Copy();
         }
 
         session.Field!.Broadcast(packet);

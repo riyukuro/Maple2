@@ -22,6 +22,14 @@ public class CubePortalSettings : IByteSerializable {
         DestinationTarget = string.Empty;
     }
 
+    // The same settings for another cube, which has no portal yet.
+    public CubePortalSettings Copy() => new() {
+        PortalName = PortalName,
+        Method = Method,
+        Destination = Destination,
+        DestinationTarget = DestinationTarget,
+    };
+
     public void WriteTo(IByteWriter writer) {
         writer.WriteUnicodeString(PortalName);
         writer.WriteByte((byte) Method);

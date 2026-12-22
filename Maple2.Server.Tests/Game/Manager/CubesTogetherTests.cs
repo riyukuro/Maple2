@@ -444,4 +444,36 @@ public class CubesTogetherTests {
             Assert.That(Held(Second), Is.EqualTo(5));
         });
     }
+
+    // The portals of a layout get its settings, stored with the cubes, and each its own copy: changing a portal in the
+    // home changed the layout too, and the next save of the home stored that.
+    [Test]
+    public void Apply_CopiesThePortalSettings() {
+        const int portalId = 50420003;
+        var function = new FunctionCubeMetadata(portalId, 0, ConfigurableCubeType.UGCPortal, InteractCubeState.Available,
+            InteractCubeControlType.None, [], 0, null);
+        ItemMetadata portal = Furniture(portalId) with { Install = new ItemMetadataInstall(true, 0, portalId, false, MapAttribute.none) };
+        test.Register(portal);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[portalId] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        Stock(portalId, 1);
+        Stock(First, 1);
+        HomeLayout layout = Layout(1);
+        var cell = new Vector3B(-5, -5, 1);
+        var source = new PlotCube(portal, 0) { Position = cell, Type = PlotCube.CubeType.Default, Interact = new InteractCube(cell, function) };
+        source.Interact.PortalSettings = new CubePortalSettings { PortalName = "north", DestinationTarget = "south" };
+        layout.Cubes.Add(source);
+
+        session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+
+        CubePortalSettings placed = plot.Cubes[cell].Interact!.PortalSettings!;
+        Assert.That((placed.PortalName, placed.DestinationTarget), Is.EqualTo(("north", "south")));
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.UgcMapCube.Single(row => row.ItemId == portalId).Interact?.PortalSettings?.PortalName, Is.EqualTo("north"));
+
+        placed.PortalName = "changed";
+        Assert.That(source.Interact.PortalSettings.PortalName, Is.EqualTo("north"));
+    }
 }
