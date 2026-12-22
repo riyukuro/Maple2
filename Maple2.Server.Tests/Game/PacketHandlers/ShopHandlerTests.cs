@@ -1689,13 +1689,12 @@ public class ShopHandlerTests {
         });
     }
 
-    // A stored buy whose item can be neither added nor mailed (both writes fail): the price is given back and the
-    // bought stock uncounted, both stored, and the answer is the error with no notice (an error log names the
-    // character, the item and the price). Before, it was logged and the price kept.
+    // A buy whose item cannot be written: nothing is stored, so the price stays and no stock is counted, and the answer
+    // is the error with no notice.
     [TestCase(StockProductId)]
     [TestCase(TrevaProductId)]
     [TestCase(ItemCostProductId)]
-    public void Buy_WhoseItemIsNeitherAddedNorMailed_GivesThePriceBack(int productId) {
+    public void Buy_WhoseItemIsNotStored_TakesNothing(int productId) {
         Item payment = null!;
         beforeStart = () => payment = test.Store(TestGameSession.Metadata(PaymentItemId), amount: 5);
         GameSession session = Login();
@@ -1708,6 +1707,8 @@ public class ShopHandlerTests {
 
         Buy(session, productId, 1);
         test.FailSave = null;
+        // The test store has no rollback: what the wallet is after the refused store is what the next one writes.
+        session.SavePurchase();
 
         using GameStorage.Request db = test.Storage.Context();
         Assert.Multiple(() => {
@@ -1720,7 +1721,7 @@ public class ShopHandlerTests {
             Assert.That(ItemRows(ProductItemId), Is.Empty);
             Assert.That(db.GetAllMail(test.CharacterId), Is.Empty);
             Assert.That(Purchased(session, StockProductId), Is.Zero);
-            Assert.That(StoredStock(StockProductId), Is.EqualTo(productId == StockProductId ? 0 : null));
+            Assert.That(StoredStock(StockProductId), Is.Null);
             Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(NoNotice));
         });
     }
@@ -1752,15 +1753,26 @@ public class ShopHandlerTests {
             Hex(ShopPacket.Error(ShopError.s_err_lack_shopitem, BuyCommand)),
         }));
     }
-    // A pack above SlotMax goes into the bag in pieces (here 3 packs of 10 with SlotMax 10: 3 pieces), and a failed
-    // piece write leaves the pieces given before it in the bag. The rest goes by mail; when that mail is refused too,
-    // only the rest's share of the price comes back and only its packs are uncounted. Before this fix, the whole
-    // price came back and the whole count was taken off, so the pieces given were free.
+
+    // An item row names its owner by id alone, and the test store numbers the mails from 1 as it does the characters:
+    // the mail ids are moved clear of the characters'.
+    private void MoveMailIdsClear() {
+        using GameStorage.Request db = test.Storage.Context();
+        for (int i = 0; i < 30; i++) {
+            db.CreateMail(new Mail { ReceiverId = 999999 });
+        }
+    }
+
+    // A pack above SlotMax is one stored row, bought with its price, and goes into the bag in pieces (here 3 packs of 10
+    // with SlotMax 10). A failed piece write leaves the pieces given before it in the bag and the rest on the row, which
+    // goes by mail; when that mail is refused too, the row stays the character's and the next login loads it. All 30
+    // are there and paid once either way.
     [TestCase(false)]
     [TestCase(true)]
-    public void Buy_OfAPackWhoseLastPieceIsNotWritten_PaysBackOnlyTheRest(bool mailFails) {
+    public void Buy_OfAPackWhosePieceIsNotWritten_LosesNothing(bool mailFails) {
         beforeStart = () => test.Register(TestGameSession.Metadata(ProductItemId, slotMax: 10));
         GameSession session = Login();
+        MoveMailIdsClear();
         int productRows = 0;
         test.FailSave = context => {
             if (mailFails && context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added && entry.Entity is Maple2.Database.Model.Mail)) {
@@ -1778,27 +1790,20 @@ public class ShopHandlerTests {
         using GameStorage.Request db = test.Storage.Context();
         List<Mail> mails = db.GetAllMail(test.CharacterId).ToList();
         Assert.Multiple(() => {
-            Assert.That(session.Item.Inventory.Find(ProductItemId).Sum(item => item.Amount), Is.EqualTo(20));
-            if (mailFails) {
-                Assert.That(mails, Is.Empty);
-                Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 120 + 40));
-                Assert.That(StoredMeso(), Is.EqualTo(10000 - 120 + 40));
-                Assert.That(Purchased(session, PackProductId), Is.EqualTo(2));
-                Assert.That(StoredStock(PackProductId), Is.EqualTo(2));
-                Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(NoNotice));
-            } else {
-                // One mail with the rest: 30 stored in all, 20 of them in the bag.
-                Assert.That(mails, Has.Count.EqualTo(1));
-                Assert.That(ItemRows(ProductItemId).Sum(row => row.Amount), Is.EqualTo(30));
-                Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 120));
-                Assert.That(Purchased(session, PackProductId), Is.EqualTo(3));
-                Assert.That(StoredStock(PackProductId), Is.EqualTo(3));
-            }
+            // The first new row is the pack's own, the third the second piece's.
+            Assert.That(session.Item.Inventory.Find(ProductItemId).Sum(item => item.Amount), Is.EqualTo(10));
+            Assert.That(mails, Has.Count.EqualTo(mailFails ? 0 : 1));
+            Assert.That(ItemRows(ProductItemId).Where(row => row.Owner == test.CharacterId).Sum(row => row.Amount), Is.EqualTo(mailFails ? 30 : 10));
+            Assert.That(ItemRows(ProductItemId).Sum(row => row.Amount), Is.EqualTo(30));
+            Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 120));
+            Assert.That(StoredMeso(), Is.EqualTo(10000 - 120));
+            Assert.That(Purchased(session, PackProductId), Is.EqualTo(3));
+            Assert.That(StoredStock(PackProductId), Is.EqualTo(3));
         });
     }
 
-    // Merets given back are not counted as spent (use_merat): a meret buy whose item is neither added nor mailed
-    // counts nothing; a delivered one counts its price.
+    // Merets given back are not counted as spent (use_merat): a meret buy whose item is not stored counts nothing; a
+    // delivered one counts its price.
     [TestCase(true, 0)]
     [TestCase(false, 40)]
     public void Buy_WithMeretsGivenBack_CountsNoMeretSpent(bool fails, long counted) {
@@ -1818,6 +1823,57 @@ public class ShopHandlerTests {
             Assert.That(session.Currency.GameMeret, Is.EqualTo(fails ? 100 : 60));
             Assert.That(test.TrophyCounter(23200200) ?? 0, Is.EqualTo(counted));
         });
+    }
+
+    // The price and the bought item are written by one request, so by one transaction: no crash finds the price taken
+    // and the item missing. Before, the price had a store of its own and the item came after it.
+    [Test]
+    public void Buy_TheItemIsWrittenWithThePrice() {
+        GameSession session = Login();
+        session.SavePurchase();
+        var price = new List<Guid>();
+        var item = new List<Guid>();
+        test.FailSave = context => {
+            if (context.ChangeTracker.Entries<Maple2.Database.Model.Character>().Any(entry => entry.State == EntityState.Modified)) {
+                price.Add(context.ContextId.InstanceId);
+            }
+            if (TestGameSession.NewItem(ProductItemId)(context)) {
+                item.Add(context.ContextId.InstanceId);
+            }
+            return false;
+        };
+
+        Buy(session, StockProductId, 1);
+        test.FailSave = null;
+
+        Assert.That(item, Has.Count.EqualTo(1));
+        Assert.That(price, Does.Contain(item.Single()));
+        Assert.That((StoredMeso(), StoredStock(StockProductId)), Is.EqualTo((10000L - 20, (int?) 1)));
+        Assert.That(ItemRows(ProductItemId), Is.EqualTo(new[] { (test.CharacterId, 1) }));
+    }
+
+    // The restock's price and its count are in the database at once, as the new products are; a store that fails takes
+    // neither. Before, both waited for the next session save, so a crash gave the price back.
+    [Test]
+    public void InstantRestock_StoresThePriceAndTheCount() {
+        restockData = new ShopRestockData(ResetType.Day, ShopCurrencyType.Meso, ShopCurrencyType.Meso, 0, 0, 300, false, false, false);
+        enableReset = true;
+        GameSession session = Login();
+        session.SavePurchase();
+        int Count() {
+            using GameStorage.Request db = test.Storage.Context();
+            return db.GetCharacterShopData(test.CharacterId, ShopId)?.RestockCount ?? 0;
+        }
+
+        test.FailSave = WalletSave;
+        Restock(session, 300);
+        test.FailSave = null;
+        Assert.That((session.Currency.Meso, StoredMeso(), Count()), Is.EqualTo((10000L, 10000L, 0)));
+        test.Errors.Clear();
+
+        Restock(session, 300);
+        Assert.That((session.Currency.Meso, StoredMeso(), Count()), Is.EqualTo((9700L, 9700L, 1)));
+        Assert.That(test.Errors, Is.Empty);
     }
 
     // On MySQL the buy's wallet and stock row are one transaction (the in-memory store cannot show it): a stock row

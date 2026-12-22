@@ -410,17 +410,16 @@ public sealed class ShopManager {
         (ShopCurrencyType currencyType, int cost) = activeShop.RestockCost;
         // The window shows the price lowered by the shop's NpcShopResetPriceSale event; the packet keeps the full one.
         cost = EventSaleRules.NpcShopResetPrice(cost, EventSaleRules.NpcShopResetRate(session.FindEvent(GameEventType.NpcShopResetPriceSale), activeShop.Id));
-        if (!Pay(new ShopCost { Amount = cost, Type = currencyType }, cost)) {
+        TryGetShopData(shop.Id, out CharacterShopData? data);
+        if (!PayRestock(new ShopCost { Amount = cost, Type = currencyType }, cost, shop.Metadata, data)) {
             session.Send(ShopPacket.Error(ShopError.s_err_lack_shopitem)); // not neccessarily the right error.
             return;
         }
 
-        if (!TryGetShopData(shop.Id, out CharacterShopData? data)) {
+        if (data == null) {
             data = CreateShopData(shop.Metadata, GetInstantRestockTime(shop.RestockData.ResetType));
-        } else {
-            data.RestockTime = GetInstantRestockTime(activeShop.RestockData.ResetType);
+            data.RestockCount++;
         }
-        data.RestockCount++;
         activeShop = CreateInstancedShop(shop.Metadata, data, data.RestockTime);
         session.Send(ShopPacket.InstantRestock());
         session.Send(ShopPacket.Open(activeShop, shopNpcId));
@@ -630,45 +629,27 @@ public sealed class ShopManager {
             return;
         }
 
-        // The price is taken in memory first (held: its balance packet waits), then the wallet, the payment items' rows
-        // and the bought stock are stored in one transaction; the item is given only once that is kept. A store that
-        // fails gives the price back and gives nothing, so a crash at any point never leaves a free item. Accepted
-        // losses, crash only: after the commit and before the item's write, the item; between the hold and the
-        // transaction, the price, when a timed session save ran in that gap and stored the lowered wallet (the buy
-        // back's held mesos too). Before, the item was added and the stock counted first and the wallet stored after,
-        // so a crash in between kept the item with the price unpaid.
+        // The price is taken in memory first (held: its balance packet waits), then the wallet, the payment items' rows,
+        // the bought stock and the item's row are stored in one transaction (StoredGift). A store that fails gives the
+        // price back and gives nothing, so a crash at any point leaves neither a free item nor a paid one that is lost.
+        // Accepted loss, crash only: between the hold and the transaction, the price, when a timed session save ran in
+        // that gap and stored the lowered wallet (the buy back's held mesos too). Before, the item was written after
+        // the price, so a crash or a failed write in between lost it.
         if (HoldPayment(shopItem.Metadata.Cost, price, BuyCommand) is not { } held) {
             return;
         }
-        if (!session.TrySavePurchase(db => SavePayment(db, held) && (shopItem.StockCount <= 0 || SaveStock(db, shopItem, quantity)))) {
-            ReleasePayment(held);
+        StoredGift? gift = StoredGift.Store(session, [item],
+            alsoSave: db => SavePayment(db, held) && (shopItem.StockCount <= 0 || SaveStock(db, shopItem, quantity)),
+            undo: () => ReleasePayment(held));
+        if (gift == null) {
             logger.Error("Shop {ShopId} buy of item {ItemId} x{Amount} for {CharacterId} not stored; the price {Price} {Currency} is given back",
                 activeShop.Id, item.Id, item.Amount, session.CharacterId, price, shopItem.Metadata.Cost.Type);
             session.Send(ShopPacket.Error(ShopError.s_err_no_notice, BuyCommand));
             return;
         }
         SettlePayment(held);
-
-        // The room was checked above, so only a failed item write leaves it out of the bag: then it goes by mail. When
-        // the mail is refused too, the part not given is paid back and uncounted, stored on their own. An add above
-        // SlotMax gives pieces, and the pieces given before the failed write stay given (the item keeps the rest), so
-        // only that rest's share of the price comes back (rounded down) and only its whole packs are uncounted.
-        int bought = item.Amount;
-        if (!session.Item.AddOrMail(item, true, commit: true)) {
-            int left = Math.Clamp(item.Amount, 0, bought);
-            int refund = bought > 0 ? (int) ((long) price * left / bought) : price;
-            logger.Error("Shop {ShopId} item {ItemId} x{Bought} bought by {CharacterId} for {Price} {Currency}: x{Left} neither added nor mailed; {Refund} is given back",
-                activeShop.Id, item.Id, bought, session.CharacterId, price, shopItem.Metadata.Cost.Type, left, refund);
-            RefundPayment(held, refund);
-            if (shopItem.StockCount > 0) {
-                CountStock(shopItem, -(left / shopItem.SellUnit));
-            }
-            SaveStockRow(shopItem);
-            ReportPaid(held, shopItem, price - refund);
-            session.Send(ShopPacket.Error(ShopError.s_err_no_notice, BuyCommand));
-            return;
-        }
         // KMS2 order: the payment, the item, the bought count, then the result.
+        gift.Hand();
         if (shopItem.StockCount > 0) {
             session.Send(ShopPacket.Update(shopItem.Id, shopItem.StockPurchased * shopItem.SellUnit));
         }
@@ -1009,9 +990,21 @@ public sealed class ShopManager {
         }
     }
 
-    // Takes the price at once, stored by the next session save (the instant restock). The guild fund is spent by the
+    // Takes the price of an instant restock and stores it at once with the restock's time and count (data; null: the
+    // shop has none yet), or takes nothing. Before, both waited for the next session save, while the new products' rows
+    // were written at once: a crash in between gave the price back and kept the products. The guild fund is spent by the
     // World.
-    private bool Pay(ShopCost cost, int price) {
+    private bool PayRestock(ShopCost cost, int price, ShopMetadata shop, CharacterShopData? data) {
+        (long time, int count) = (data?.RestockTime ?? 0, data?.RestockCount ?? 0);
+        void Count() {
+            if (data != null) {
+                (data.RestockTime, data.RestockCount) = (GetInstantRestockTime(shop.RestockData.ResetType), count + 1);
+            }
+        }
+        // A shop of the default reset type has no row (see Save).
+        bool SaveCount(GameStorage.Request db) => data == null || data.Interval == ResetType.Default
+            || db.SaveCharacterShopData(shop.RestockData.AccountWide ? session.AccountId : session.CharacterId, [data]);
+
         if (cost.Type == ShopCurrencyType.GuildFund) {
             GuildError fundError = session.Guild.SpendFund(price, default);
             if (fundError != GuildError.none) {
@@ -1021,15 +1014,25 @@ public sealed class ShopManager {
                 }
                 return false;
             }
+            // Paid by the guild: a count that is not stored now stays in memory for the next session save.
+            Count();
+            session.SavePurchase(db => SaveCount(db));
             return true;
         }
         if (HoldPayment(cost, price, 0) is not { } held) {
             return false;
         }
-        foreach ((long uid, int amount, _) in held.Stacks ?? []) {
-            if (!session.Item.Inventory.Consume(uid, amount)) {
-                logger.Error("Payment item {Uid} x{Amount} of {CharacterId} not taken", uid, amount, session.CharacterId);
-            }
+        if (!session.TrySavePurchase(db => {
+                Count();
+                return SavePayment(db, held) && SaveCount(db);
+            }, undo: () => {
+                if (data != null) {
+                    (data.RestockTime, data.RestockCount) = (time, count);
+                }
+                ReleasePayment(held);
+            })) {
+            logger.Error("Shop {ShopId} restock of {CharacterId} not stored; the price {Price} {Currency} is given back", shop.Id, session.CharacterId, price, cost.Type);
+            return false;
         }
         SettlePayment(held);
         if (held.Type is ShopCurrencyType.Meret or ShopCurrencyType.EventMeret or ShopCurrencyType.GameMeret) {
@@ -1106,45 +1109,6 @@ public sealed class ShopManager {
                 break;
             default:
                 session.Currency.Return(held.Currency, held.Price);
-                break;
-        }
-    }
-
-    // Gives back amount of a stored and sent payment (the bought item, or part of it, could be neither added nor
-    // mailed). Payment items come back as new copies of the rarities taken (the last stacks taken first), to the bag
-    // or else by mail; one that neither takes is logged and mailed later.
-    private void RefundPayment(HeldPayment held, int amount) {
-        amount = Math.Clamp(amount, 0, held.Price);
-        switch (held.Type) {
-            case ShopCurrencyType.Meso:
-                session.Currency.ReturnMeso(amount);
-                break;
-            case ShopCurrencyType.Item:
-                int left = amount;
-                foreach ((_, int taken, int rarity) in Enumerable.Reverse(held.Stacks ?? [])) {
-                    if (left <= 0) {
-                        break;
-                    }
-                    int back = Math.Min(left, taken);
-                    left -= back;
-                    Item? copy = session.Item.CreateItem(held.ItemId, rarity, back);
-                    if (copy == null || !session.Item.AddOrKeep(copy, true, commit: true)) {
-                        logger.Error("Payment item {ItemId} x{Amount} (rarity {Rarity}) could not be given back to {CharacterId}",
-                            held.ItemId, back, rarity, session.CharacterId);
-                    }
-                }
-                break;
-            case ShopCurrencyType.Meret:
-            case ShopCurrencyType.EventMeret:
-            case ShopCurrencyType.GameMeret:
-                if (held.Red) {
-                    session.Currency.ReturnGameMeret(amount);
-                } else {
-                    session.Currency.ReturnMeret(amount);
-                }
-                break;
-            default:
-                session.Currency.Return(held.Currency, amount);
                 break;
         }
     }
