@@ -136,40 +136,30 @@ public class EquipManager {
             }
 
             ConcurrentDictionary<EquipSlot, Item> equips = Tab(kind);
-            // The worn items that come off: the one in the slot and, for a two-handed weapon or an overall, those
-            // in its other slots. The new item's bag slot is free for the first of them, each further one needs a
-            // free slot; without it the bag is full (the client checks no bag space before it asks).
-            var displaced = new HashSet<long>();
-            if (equips.TryGetValue(slot, out Item? worn)) {
-                displaced.Add(worn.Uid);
-            }
-            if (item.Metadata.SlotNames.Length > 1) {
-                foreach (EquipSlot removeSlot in item.Metadata.SlotNames) {
-                    if (equips.TryGetValue(removeSlot, out worn)) {
-                        displaced.Add(worn.Uid);
-                    }
-                }
-            }
+            // The worn items that come off: those whose slots overlap the new item's. An overall or a two-handed weapon
+            // is worn under its first slot only, so pants find the overall by its slots, not by the key PA: the client
+            // writes the new item into its own slot (equipment.cpp:2174) and waits for the server's take-off. The new
+            // item's bag slot is free for the first of them, each further one needs a free slot; without it the bag
+            // is full (the client checks no bag space before it asks).
+            List<EquipSlot> displaced = FittingDollRules.Displaced(slot, item.Metadata.SlotNames, Worn(equips, slot));
             if (displaced.Count > session.Item.Inventory.FreeSlots(isSkin ? InventoryType.Outfit : InventoryType.Gear) + 1) {
                 session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
                 return false;
             }
 
-            bool wornFirst = closet && !equips.ContainsKey(slot) && !item.Metadata.SlotNames.Any(equips.ContainsKey);
+            bool wornFirst = closet && displaced.Count == 0;
             // Remove item being equipped from inventory so unequipped items and be moved there.
             if (!session.Item.Inventory.Remove(itemUid, out item, notify: !wornFirst)) {
                 return false;
             }
 
-            if (!UnequipInternal(slot, kind, item.Slot)) {
-                throw new InvalidOperationException("Failed to unequip item");
-            }
-            if (item.Metadata.SlotNames.Length > 1) { // Two-Handed Weapon, Overall Armor
-                foreach (EquipSlot unequipSlot in item.Metadata.SlotNames) {
-                    if (!UnequipInternal(unequipSlot, kind)) {
-                        throw new InvalidOperationException("Failed to unequip item");
-                    }
+            // The first one goes to the new item's place in the bag.
+            short bagSlot = item.Slot;
+            foreach (EquipSlot unequipSlot in displaced) {
+                if (!UnequipInternal(unequipSlot, kind, bagSlot)) {
+                    throw new InvalidOperationException("Failed to unequip item");
                 }
+                bagSlot = -1;
             }
 
             if (item.Metadata.Limit.TransferType is TransferType.BindOnEquip or TransferType.BindOnLoot) {
@@ -358,6 +348,28 @@ public class EquipManager {
             }
             return true;
         }
+    }
+
+    // The worn items with the slots they take (FittingDollRules.Displaced), the one worn in slot first.
+    private static IEnumerable<(EquipSlot, IReadOnlyCollection<EquipSlot>, EquipSlot)> Worn(ConcurrentDictionary<EquipSlot, Item> equips, EquipSlot slot) =>
+        equips.OrderBy(entry => entry.Key != slot)
+            .Select(entry => (entry.Key, (IReadOnlyCollection<EquipSlot>) entry.Value.Metadata.SlotNames, entry.Key));
+
+    // Takes the worn overalls and two-handed weapons out whose slots another worn item of the tab takes too (pants put
+    // on over an overall left both on before Equip looked at the worn item's slots). The single-slot item was put on
+    // last, so it stays, as Equip leaves it. Only at load: nothing is sent, the caller puts the items in the bag or
+    // the mail (InventoryManager).
+    internal List<Item> TakeOverlapping() {
+        var taken = new List<Item>();
+        foreach (ConcurrentDictionary<EquipSlot, Item> equips in new[] { Gear, Outfit, Outfit2 }) {
+            foreach ((EquipSlot slot, Item item) in equips.Where(entry => entry.Value.Metadata.SlotNames.Length > 1).ToList()) {
+                bool overlaps = FittingDollRules.Displaced(slot, item.Metadata.SlotNames, Worn(equips, slot)).Any(other => other != slot);
+                if (overlaps && equips.TryRemove(slot, out _)) {
+                    taken.Add(item);
+                }
+            }
+        }
+        return taken;
     }
 
     private ConcurrentDictionary<EquipSlot, Item> Tab(byte kind) {

@@ -32,7 +32,9 @@ public class InventoryManager {
 
     private readonly ILogger logger = Log.Logger.ForContext<InventoryManager>();
 
-    public InventoryManager(GameStorage.Request db, GameSession session) {
+    // takenOff: worn items that come off at load (EquipManager.TakeOverlapping). They take a free slot after the bag's
+    // own items, or go by mail; one that cannot be mailed keeps its row as it is and the next load tries again.
+    public InventoryManager(GameStorage.Request db, GameSession session, IReadOnlyCollection<Item>? takenOff = null) {
         this.session = session;
         tabs = new Dictionary<InventoryType, ItemCollection>();
         foreach (InventoryType type in Enum.GetValues<InventoryType>()) {
@@ -48,6 +50,17 @@ public class InventoryManager {
                 if (items.Add(item).Count != 0) continue;
                 overflow.Add(item);
             }
+        }
+        foreach (Item item in takenOff ?? []) {
+            (ItemGroup group, short slot) = (item.Group, item.Slot);
+            item.Group = ItemGroup.Default;
+            item.Slot = -1;
+            if (tabs[item.Inventory].Add(item).Count != 0) {
+                logger.Information("Worn item {ItemUid} ({ItemId}) shared a slot with another one: put in the bag", item.Uid, item.Id);
+                continue;
+            }
+            (item.Group, item.Slot) = (group, slot);
+            overflow.Add(item);
         }
         MailOverflow(overflow);
     }
@@ -70,7 +83,8 @@ public class InventoryManager {
         // Another request: the rows loaded above are tracked by the caller's context.
         using GameStorage.Request db = session.GameStorage.Context();
         foreach (Item item in overflow) {
-            short slot = item.Slot;
+            (ItemGroup group, short slot) = (item.Group, item.Slot);
+            item.Group = ItemGroup.Default;
             item.Slot = -1;
             var mail = new Mail {
                 Type = MailType.System,
@@ -82,7 +96,7 @@ public class InventoryManager {
                 logger.Warning("Item {ItemUid} ({ItemId}) found no slot in inventory {InventoryType}: mailed ({MailId})",
                     item.Uid, item.Id, item.Inventory, created.Id);
             } else {
-                item.Slot = slot;
+                (item.Group, item.Slot) = (group, slot);
                 logger.Error("Item {ItemUid} ({ItemId}) found no slot in inventory {InventoryType} and could not be mailed",
                     item.Uid, item.Id, item.Inventory);
             }

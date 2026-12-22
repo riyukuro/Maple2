@@ -27,7 +27,7 @@ public class ItemManager {
         this.itemStatsCalc = itemStatsCalc;
 
         Equips = new EquipManager(db, session);
-        Inventory = new InventoryManager(db, session);
+        Inventory = new InventoryManager(db, session, Equips.TakeOverlapping());
         Furnishing = new FurnishingManager(db, session);
     }
 
