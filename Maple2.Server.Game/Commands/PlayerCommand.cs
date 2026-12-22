@@ -701,7 +701,7 @@ public class PlayerCommand : GameCommand {
                     return;
                 }
 
-                UnlockTrophy(trophyId, achievementMetadata, maxGrade);
+                UnlockTrophy(trophyId, achievementMetadata, grade);
                 bool hasRow = session.Achievement.TryGetAchievement(trophyId, out Achievement? after);
                 (bool ok, string line) = TrophyReportRules.GmTrophyOutcome(trophyId, locked: false, hasRow, after?.CurrentGrade ?? 0, after?.Counter ?? 0);
                 if (ok) {
@@ -716,8 +716,8 @@ public class PlayerCommand : GameCommand {
             }
         }
 
-        private void UnlockTrophy(int trophyId, AchievementMetadata achievementMetadata, int maxGrade) {
-            ConditionMetadata conditionMetadata = achievementMetadata.Grades[maxGrade].Condition;
+        private void UnlockTrophy(int trophyId, AchievementMetadata achievementMetadata, int grade) {
+            ConditionMetadata conditionMetadata = achievementMetadata.Grades[grade].Condition;
 
             long targetValue = conditionMetadata.Value;
             long remainingProgress = targetValue;

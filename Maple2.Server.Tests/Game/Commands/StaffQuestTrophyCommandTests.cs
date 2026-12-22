@@ -31,4 +31,19 @@ public class StaffQuestTrophyCommandTests {
         Assert.That(session.Quest.TryGetQuest(questId, out Quest? quest), Is.True);
         Assert.That(quest!.State, Is.EqualTo(QuestState.Completed));
     }
+
+    // Before, every grade up to the last was given.
+    [TestCase("1", 1L)]
+    [TestCase("2", 10L)]
+    [TestCase("0", 100L)]
+    public void Trophy_GivesTheGradeAskedFor(string grade, long counter) {
+        const int trophyId = 21000001;
+        var test = new TestGameSession();
+        test.AddAchievement(TestGameSession.Trophy(trophyId, ConditionType.map, [1, 10, 100]));
+        GameSession session = test.Start();
+
+        new PlayerCommand(session, session.AchievementMetadata).Invoke(["trophy", $"{trophyId}", "--grade", grade], new TestConsole());
+
+        Assert.That(test.TrophyCounter(trophyId), Is.EqualTo(counter));
+    }
 }
