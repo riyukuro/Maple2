@@ -956,10 +956,12 @@ public sealed partial class GameSession : Core.Network.Session {
     private bool PrepareFieldInternal(int mapId, out FieldManager? newField, int portalId, long ownerId, int roomId, in Vector3 position, in Vector3 rotation,
                                       Action? beforeMove, Action? moveUndone = null) {
         // A save that fails for good ends the session: it moves nowhere then.
-        if (running != null) {
+        // One that is still a move's save is decided first: once it left for another server, no field takes the player.
+        if (running != null || leaving) {
             SettleSaves();
-            if (CloseBegun) {
+            if (CloseBegun || leaving) {
                 fieldChangeRefusal = "the session is closed";
+                fieldChangeMigrated = leaving;
                 newField = null;
                 return false;
             }
@@ -1598,6 +1600,7 @@ public sealed partial class GameSession : Core.Network.Session {
         if (Field?.NoRewards == true) {
             return;
         }
+        StateChanged();
         Achievement.Update(conditionType, counter, targetString, targetLong, codeString, codeLong);
         Quest.Update(conditionType, counter, targetString, targetLong, codeString, codeLong, fieldMapId);
         EventConditionUpdate(conditionType, targetString, targetLong, codeString, codeLong);
@@ -2060,18 +2063,26 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     public void MigrateToPlanner(PlotMode plotMode) {
-        SessionState state = State;
-        bool moved = false, saved = false;
-        try {
-            // The home is on the instanced Game server when the server has one; the way back is to this channel.
-            Character character = Player.Value.Character;
-            character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
-            // Saved before the World is asked for the move (see Migrate).
-            saved = !preMigrationSaved;
-            if (!MigrationSave()) {
-                Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-                return;
+        if (!MoveSettled()) {
+            return;
+        }
+        // The home is on the instanced Game server when the server has one; the way back is to this channel.
+        Character character = Player.Value.Character;
+        character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
+        // Saved before the World is asked for the move (see Migrate).
+        bool saved = !preMigrationSaved;
+        SaveForMove(undo: null, stored: () => MoveToPlanner(plotMode, saved), refused: () => {
+            Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            if (saved) {
+                MigrationRefused();
             }
+        });
+    }
+
+    private void MoveToPlanner(PlotMode plotMode, bool saved) {
+        SessionState state = State;
+        bool moved = false;
+        try {
             State = SessionState.ChangeMap;
 
             var request = new MigrateOutRequest {
@@ -2110,7 +2121,7 @@ public sealed partial class GameSession : Core.Network.Session {
                     MigrationRefused();
                 }
             } else {
-                Disconnect();
+                LeaveServer();
             }
         }
     }
@@ -2150,12 +2161,17 @@ public sealed partial class GameSession : Core.Network.Session {
             return;
         }
 
+        // Before this move changes the character.
+        if (!MoveSettled()) {
+            return;
+        }
+
         bool isInstanced = ServerTableMetadata.InstanceFieldTable.Entries.ContainsKey(mapId);
 
         Character character = Player.Value.Character;
         (int mapBefore, short returnBefore, Vector3 returnPositionBefore, SessionState state) =
             (character.MapId, character.ReturnChannel, character.ReturnPosition, State);
-        bool moved = false, saved = false, beforeMoveRan = false;
+        bool beforeMoveRan = false;
         // Not moved: the character stays where it is, and the session's last save (at Dispose) stores that. Run also
         // by a save that does not store, before it ends the session (MigrationSave). The return position is the one
         // beforeMove sets; its other change (home_goto, HomeHandler) is kept: the client was sent the trophy update
@@ -2177,23 +2193,58 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         // From the instanced Game server to a map of the list: back to the channel the player came from.
         int? returnChannel = InstancedGameRules.ReturnChannelRequest(GameServer.InstancedContent, isInstanced, character.ReturnChannel);
-        try {
-            if (isInstanced) {
-                character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
-            } else {
-                character.MapId = mapId;
-                character.ReturnChannel = 0;
-            }
+        if (isInstanced) {
+            character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
+        } else {
+            character.MapId = mapId;
+            character.ReturnChannel = 0;
+        }
 
-            // Saved before the World is asked for the move, as the channel change does. The move's token lives 30 s
-            // (MigrateOut): a save after it that waited longer (on a reset being stored, up to 60 s) outlived the token
-            // and the move failed. Saved after the move was sent, the client could enter the other server while the
-            // save still waited, and that entry's claim of the account refused the save.
-            saved = !preMigrationSaved;
-            if (!MigrationSave(Undo)) {
-                Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-                return;
+        // Saved before the World is asked for the move, as the channel change does. The move's token lives 30 s
+        // (MigrateOut): a save after it that waited longer (on a reset being stored, up to 60 s) outlived the token
+        // and the move failed. Saved after the move was sent, the client could enter the other server while the
+        // save still waited, and that entry's claim of the account refused the save.
+        // A move with a held payment (a fare) is decided before this returns: the caller gives back at once what the
+        // move did not take.
+        bool saved = !preMigrationSaved, atOnce = moveUndone != null;
+        Save(AskWorld);
+        return;
+
+        void Save(Action stored) {
+            if (!atOnce) {
+                SaveForMove(Undo, stored, () => Refused(MigrationError.s_move_err_default));
+            } else if (MigrationSave(Undo)) {
+                stored();
+            } else {
+                Refused(MigrationError.s_move_err_default);
             }
+        }
+
+        void Refused(MigrationError error) {
+            Send(MigrationPacket.GameToGameError(error));
+            PutBack();
+        }
+
+        void PutBack() {
+            Undo();
+            if (saved) {
+                MigrationRefused();
+            }
+        }
+
+        void AskWorld() {
+            try {
+                Ask();
+            } catch (RpcException ex) {
+                Logger.Warning("Move of character {CharacterId} to map {MapId} refused by the World server: {Status}", CharacterId, mapId, ex.StatusCode);
+                Refused(MoveRefusedError(ex.StatusCode));
+            } catch {
+                PutBack();
+                throw;
+            }
+        }
+
+        void Ask() {
             State = SessionState.ChangeMap;
 
             var request = new MigrateOutRequest {
@@ -2221,7 +2272,7 @@ public sealed partial class GameSession : Core.Network.Session {
             MigrateOutResponse response = World.MigrateOut(request);
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Field migration", response.IpAddress, response.Port, CharacterId);
-                Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+                Refused(MigrationError.s_move_err_default);
                 return;
             }
             if (beforeMove != null) {
@@ -2230,28 +2281,20 @@ public sealed partial class GameSession : Core.Network.Session {
                 if (saved) {
                     // What it changed (a trophy count, the return position) is stored with the move: a second save,
                     // short, since a reset the first save waited on is stored by now.
-                    MigrationRefused();
-                    if (!MigrationSave(Undo)) {
-                        Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-                        return;
-                    }
+                    preMigrationSaved = moveStored = false;
+                    State = state;
+                    Save(() => Go(endpoint, response.Token));
+                    return;
                 }
             }
+            Go(endpoint, response.Token);
+        }
+
+        void Go(IPEndPoint endpoint, ulong token) {
+            State = SessionState.ChangeMap;
             Dungeon?.LeaveStage();
-            Send(MigrationPacket.GameToGame(endpoint, response.Token, mapId));
-            moved = true;
-        } catch (RpcException ex) {
-            Logger.Warning("Move of character {CharacterId} to map {MapId} refused by the World server: {Status}", CharacterId, mapId, ex.StatusCode);
-            Send(MigrationPacket.GameToGameError(MoveRefusedError(ex.StatusCode)));
-        } finally {
-            if (!moved) {
-                Undo();
-                if (saved) {
-                    MigrationRefused();
-                }
-            } else {
-                Disconnect();
-            }
+            Send(MigrationPacket.GameToGame(endpoint, token, mapId));
+            LeaveServer();
         }
     }
 
@@ -2556,7 +2599,11 @@ public sealed partial class GameSession : Core.Network.Session {
     // its first read), so the reset never waits on it. 60 s bounds a reset that hangs (its statements time out at
     // 30 s each); before the share-lock read, the same save waited on the reset's rows in the database, up to 50 s.
     public bool MigrationSave(Action? undo = null) {
-        SaveResult result = SaveBeforeLeaving();
+        return MoveSettled() && MoveStoredOrEnded(SaveBeforeLeaving(), undo);
+    }
+
+    // The answer of a move's save: true when it is stored, else what follows a refused one.
+    private bool MoveStoredOrEnded(SaveResult result, Action? undo) {
         if (result == SaveResult.Stored) {
             return true;
         }
@@ -2587,6 +2634,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // went through changed under it), and a handler of the player still running there (past PacketBatchWait) ends
     // first, so the last save after it does not store a change half made. Waited up to CloseWait.
     private void CloseLeaveField() {
+        if (left) {
+            return;
+        }
         FieldManager? field = Field;
         if (field == null) {
             LeaveField();
@@ -2637,6 +2687,8 @@ public sealed partial class GameSession : Core.Network.Session {
 
     // Dispose's last save: as a move's, with no session left to end.
     private void LastSave() {
+        // A move whose save just ended on the field's thread is decided first.
+        SettleSaves();
         if (SaveBeforeLeaving(last: true) != SaveResult.Stored) {
             Logger.Error("LastSave: not stored, the stored state is the last full save AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
         }
@@ -2649,6 +2701,20 @@ public sealed partial class GameSession : Core.Network.Session {
     // the session's state is lost when it is not stored (LockedSave).
     private SaveResult SaveBeforeLeaving(bool last = false) {
         if (preMigrationSaved) return SaveResult.Stored;
+        BeginLeaving(last ? CloseWaitLeft() : InlineGateWait);
+
+        // An unknown commit is not cut there: MigrationSave cuts after its undo (Dispose's own save needs no cut).
+        SaveResult result = LockedSave(tries: 2, ResetWait, last, cutUnknown: false);
+        if (result != SaveResult.Stored) {
+            preMigrationSaved = false;
+        }
+        moveStored = result == SaveResult.Stored;
+        return result;
+    }
+
+    // Before the save of a move or of the close: the session handles no packet from here on, and what it holds in
+    // memory only goes back to the wallet and the bag.
+    private void BeginLeaving(TimeSpan gateWait) {
         // A handler the receive thread runs (a guild fund donation, a limit break) ends before the flag is set, and
         // the ones read after it are dropped: none changes the wallet or the inventory while the save reads them, or
         // after it. Every move's save comes here (channel change, quit, portal and warp moves, dungeon and PvP moves,
@@ -2657,10 +2723,8 @@ public sealed partial class GameSession : Core.Network.Session {
         // does not hold the field thread longer; the save then goes on, logged.
         // The close's save waits longer (what is left of CloseWait): no player waits on it, and saved beside a running
         // handler it would store that handler's change half made.
-        TimeSpan gateWait = last ? CloseWaitLeft() : InlineGateWait;
         bool gated = Monitor.TryEnter(InlineGate, gateWait);
         try {
-            if (preMigrationSaved) return SaveResult.Stored;
             preMigrationSaved = true;
         } finally {
             if (gated) Monitor.Exit(InlineGate);
@@ -2684,14 +2748,6 @@ public sealed partial class GameSession : Core.Network.Session {
         CardReverseGameHandler.PayPicksLeft(this);
         // An open storage and the summoned pet are stored by the save below (SaveRows), with the bag. Once the move's
         // save stored, they write nothing more (MoveStored).
-
-        // An unknown commit is not cut there: MigrationSave cuts after its undo (Dispose's own save needs no cut).
-        SaveResult result = LockedSave(tries: 2, ResetWait, last, cutUnknown: false);
-        if (result != SaveResult.Stored) {
-            preMigrationSaved = false;
-        }
-        moveStored = result == SaveResult.Stored;
-        return result;
     }
 
     // The start of a close (a dropped connection, a kick, the server's stop): no packet of the session is handled from
@@ -2727,6 +2783,7 @@ public sealed partial class GameSession : Core.Network.Session {
     internal void MigrationRefused() {
         preMigrationSaved = false;
         moveStored = false;
+        MoveEnded(false);
     }
 
     // The save before a move stored the session, its open storage and its pet's bag: the next server may load them
@@ -2976,7 +3033,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Cut();
     }
 
-    private bool TimedSaveDue(FieldManager field) => State == SessionState.Connected && Field == field && !preMigrationSaved;
+    private bool TimedSaveDue(FieldManager field) => State == SessionState.Connected && Field == field && !preMigrationSaved && !leaving;
 
     /// <summary>
     /// Stores the currency right after a purchase, together with any rows of the same purchase,

@@ -159,6 +159,7 @@ public class InventoryManager {
     }
 
     public bool Move(long uid, short dstSlot) {
+        session.StateChanged();
         lock (session.Item) {
             if (dstSlot < 0) {
                 session.Send(ItemInventoryPacket.Error(s_item_err_Invalid_slot));
@@ -226,6 +227,7 @@ public class InventoryManager {
     }
 
     private bool AddItem(Item add, bool notifyNew, bool commit, Action<Item>? onAdded, bool returned) {
+        session.StateChanged();
         lock (session.Item) {
             if (session.Field is null) {
                 logger.Warning("Tried to add item while not in a field");
@@ -1200,6 +1202,7 @@ public class InventoryManager {
 
     #region Internal (No Locks)
     private bool RemoveInternal(long uid, int amount, [NotNullWhen(true)] out Item? removed, bool notify = true, long splitOwner = 0) {
+        session.StateChanged();
         ItemCollection? items = tabs.Values.FirstOrDefault(collection => collection.Contains(uid));
         if (items == null || amount == 0) {
             removed = null;
@@ -1247,6 +1250,7 @@ public class InventoryManager {
     // held: when given, the item id is added to it instead of updating the quests' held counts (the caller does it
     // once no purchase save holds the account lock).
     private bool ConsumeInternal(long uid, int amount, bool commit = false, List<int>? held = null) {
+        session.StateChanged();
         ItemCollection? items = tabs.Values.FirstOrDefault(collection => collection.Contains(uid));
         if (items == null || amount == 0) {
             return false;

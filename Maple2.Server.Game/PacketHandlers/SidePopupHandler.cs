@@ -65,10 +65,11 @@ public class SidePopupHandler : FieldPacketHandler {
         }
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
-        if (!session.MigrationSave()) {
-            Refuse(session, MigrationError.s_move_err_default);
-            return;
-        }
+        session.SaveForMove(undo: null, stored: () => MoveToFieldWar(session, war),
+            refused: () => Refuse(session, MigrationError.s_move_err_default));
+    }
+
+    private void MoveToFieldWar(GameSession session, FieldWarInfo war) {
         bool moved = false;
         try {
             MigrateOutResponse response = World.MigrateOut(new MigrateOutRequest {
@@ -90,7 +91,7 @@ public class SidePopupHandler : FieldPacketHandler {
             session.Send(MigrationPacket.GameToGame(endpoint, response.Token, war.MapId));
             moved = true;
             session.State = SessionState.ChangeMap;
-            session.Disconnect();
+            session.LeaveServer();
         } catch (RpcException ex) {
             Logger.Error(ex, "Field war move of character {CharacterId}", session.CharacterId);
             Refuse(session, GameSession.MoveRefusedError(ex.StatusCode));

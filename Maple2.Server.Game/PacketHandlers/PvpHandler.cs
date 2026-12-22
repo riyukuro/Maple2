@@ -289,6 +289,9 @@ public class PvpHandler : FieldPacketHandler {
     // Moves the character into the match field the World named; a failed move sends `failed` (the client's way back to
     // state 0).
     private static void MoveToMatch(GameSession session, int channel, int mapId, int roomId, Maple2.PacketLib.Tools.ByteWriter failed) {
+        if (!session.MoveSettled()) {
+            return;
+        }
         // Back to this spot after the match (GameSession.ReturnField), when this is the return field. The field's own
         // map: an instanced field (a dungeon hall, a channelScale map) leaves Character.MapId at the open field it was
         // entered from, so a join from a hall kept the hall's spot as the town's return position.
@@ -302,11 +305,13 @@ public class PvpHandler : FieldPacketHandler {
         // back before the session's last save. A move the World refuses after the save stored puts it back too, as
         // GameSession.Migrate does: the session plays on, and its next save stores the spot from before the join.
         void Undo() => character.ReturnPosition = returnBefore;
-        if (!session.MigrationSave(Undo)) {
+        session.SaveForMove(Undo, stored: () => EnterMatch(session, channel, mapId, roomId, failed, Undo), refused: () => {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
             session.Send(failed);
-            return;
-        }
+        });
+    }
+
+    private static void EnterMatch(GameSession session, int channel, int mapId, int roomId, Maple2.PacketLib.Tools.ByteWriter failed, Action undo) {
         try {
             MigrateOutResponse migrate = session.World.MigrateOut(new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -323,7 +328,7 @@ public class PvpHandler : FieldPacketHandler {
             if (!PlayerWarpUtil.TryEndpoint(migrate.IpAddress, migrate.Port, out IPEndPoint? endpoint)) {
                 Log.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}, map {MapId}", "PvP match",
                     migrate.IpAddress, migrate.Port, session.CharacterId, mapId);
-                Undo();
+                undo();
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 session.Send(failed);
                 session.MigrationRefused();
@@ -335,13 +340,13 @@ public class PvpHandler : FieldPacketHandler {
             Log.Warning("Move of character {CharacterId} to the PvP match on map {MapId} refused by the World server: {Status}", session.CharacterId, mapId, ex.StatusCode);
             // The World counts the character as joined (it is not told again at the end): its client goes back to
             // state 0 here.
-            Undo();
+            undo();
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
             session.Send(failed);
             session.MigrationRefused();
             return;
         }
-        session.Disconnect();
+        session.LeaveServer();
     }
 
     internal static PvpResponse? Request(GameSession session, PvpRequest request) {

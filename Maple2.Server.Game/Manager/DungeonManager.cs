@@ -1630,23 +1630,29 @@ public class DungeonManager {
             return;
         }
 
+        if (!session.MoveSettled()) {
+            return;
+        }
+
         // The room is on the instanced Game server when the server has one (World RoomChannel); the way back is
         // to this channel. Saved with the move.
         Character character = session.Player.Value.Character;
         character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
         // A save that did not store refuses the move (GameSession.MigrationSave).
-        if (!session.MigrationSave()) {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-            return;
-        }
+        (int lobbyFieldId, int lobbyRoomId) = (Metadata.LobbyFieldId, LobbyRoomId);
+        session.SaveForMove(undo: null, stored: () => MoveToLobby(lobbyFieldId, lobbyRoomId),
+            refused: () => session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default)));
+    }
+
+    private void MoveToLobby(int lobbyFieldId, int lobbyRoomId) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
                 CharacterId = session.CharacterId,
                 MachineId = session.MachineId.ToString(),
                 Server = Server.World.Service.Server.Game,
-                MapId = Metadata.LobbyFieldId,
-                RoomId = LobbyRoomId,
+                MapId = lobbyFieldId,
+                RoomId = lobbyRoomId,
                 // To the instanced Game server, where the World made the room; a World without one picks as before.
                 InstancedContent = true,
                 Type = MigrationType.Dungeon,
@@ -1661,13 +1667,13 @@ public class DungeonManager {
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
             }
-            session.Send(MigrationPacket.GameToGame(endpoint, response.Token, Metadata.LobbyFieldId));
+            session.Send(MigrationPacket.GameToGame(endpoint, response.Token, lobbyFieldId));
             session.State = SessionState.ChangeMap;
-            session.Disconnect();
+            session.LeaveServer();
         } catch (RpcException ex) {
             // A refused move (the client shows its move error box, CNetworkService::OnGameToGame) leaves the player
             // where they stand, as GameSession.Migrate does; it used to end the connection.
-            logger.Warning("Move of character {CharacterId} to the dungeon lobby {MapId} refused by the World server: {Status}", session.CharacterId, Metadata.LobbyFieldId, ex.StatusCode);
+            logger.Warning("Move of character {CharacterId} to the dungeon lobby {MapId} refused by the World server: {Status}", session.CharacterId, lobbyFieldId, ex.StatusCode);
             session.MigrationRefused();
             session.Send(MigrationPacket.GameToGameError(GameSession.MoveRefusedError(ex.StatusCode)));
         }

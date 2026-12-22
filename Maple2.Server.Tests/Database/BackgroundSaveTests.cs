@@ -393,6 +393,232 @@ public class BackgroundSaveTests {
         Assert.That(handler.Handled, Has.Count.EqualTo(3));
     }
 
+    private const int Elsewhere = 2000062;
+
+    // The close of a move runs on a thread of its own.
+    private void Closed() => Assert.That(session.WaitDisposed(Long), Is.True, "the close did not end");
+
+    private int StoredMap() {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).MapId;
+    }
+
+    // A move to another server: the field goes on while its save is written, and the World is asked once it is stored.
+    [Test]
+    public void Move_IsAskedOnceItsSaveIsStored() {
+        session.Currency.Meso = 100;
+        session.Migrate(Elsewhere);
+        WriteBegins();
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.State, Is.EqualTo(SessionState.Connected));
+        });
+        mayWrite.Set();
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves.Single().MapId, Is.EqualTo(Elsewhere));
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.GameToGame));
+            // Left at once, by the field's thread.
+            Assert.That(field.Players, Is.Empty);
+        });
+        Closed();
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeso(), Is.EqualTo(100));
+            Assert.That(StoredMap(), Is.EqualTo(Elsewhere));
+            Assert.That(writesBegun, Is.EqualTo(1));
+        });
+    }
+
+    // What the field gives the player while the move's save is written is stored before the move is asked for.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Move_WhatChangedDuringTheWriteIsStored(bool counted) {
+        session.Currency.Meso = 100;
+        session.Migrate(Elsewhere);
+        WriteBegins();
+        if (counted) {
+            session.StateChanged();
+        } else {
+            session.Currency.Meso = 250;
+        }
+        mayWrite.Set();
+        SaveEnds();
+        Closed();
+        Assert.Multiple(() => {
+            Assert.That(writesBegun, Is.EqualTo(2));
+            Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+            Assert.That(test.StoredMeso(), Is.EqualTo(counted ? 100 : 250));
+        });
+    }
+
+    // Refused by the World after the save: the player plays on here, and the next save stores the map they are on.
+    [Test]
+    public void Move_RefusedByTheWorld_PlaysOn() {
+        int map = session.Player.Value.Character.MapId;
+        test.World.MoveError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "refused"));
+        mayWrite.Set();
+        session.Migrate(Elsewhere);
+        bool? went = null;
+        Assert.That(session.WhenMoveEnds(answer => went = answer), Is.True);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(went, Is.False);
+            Assert.That(session.State, Is.EqualTo(SessionState.Connected));
+            Assert.That(session.Player.Value.Character.MapId, Is.EqualTo(map));
+            Assert.That(field.Players, Is.Not.Empty);
+        });
+        session.Currency.Meso = 300;
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeso(), Is.EqualTo(300));
+            Assert.That(StoredMap(), Is.EqualTo(map));
+        });
+    }
+
+    // A save that does not store moves nobody: the session is ended, as before.
+    [Test]
+    public void Move_SaveNotStored_IsNotAsked() {
+        int map = session.Player.Value.Character.MapId;
+        test.FailSave = _ => true;
+        mayWrite.Set();
+        session.Migrate(Elsewhere);
+        SaveEnds();
+        Closed();
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Player.Value.Character.MapId, Is.EqualTo(map));
+            Assert.That(writesBegun, Is.GreaterThanOrEqualTo(2));
+        });
+    }
+
+    // The connection drops while the move's save is written: no move, and the last save stores the map the player is on.
+    [Test]
+    public void Move_ClosedDuringTheWrite_StaysHere() {
+        int map = session.Player.Value.Character.MapId;
+        session.Currency.Meso = 100;
+        session.Migrate(Elsewhere);
+        bool? went = null;
+        session.WhenMoveEnds(answer => went = answer);
+        WriteBegins();
+        Task close = Task.Run(session.Dispose);
+        Assert.That(SpinWait.SpinUntil(() => session.CloseBegun, Long), Is.True);
+        session.Currency.Meso = 400;
+        mayWrite.Set();
+        Assert.That(SpinWait.SpinUntil(() => {
+            field.RunFieldActions();
+            return close.IsCompleted;
+        }, Long), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(went, Is.False);
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(StoredMap(), Is.EqualTo(map));
+            Assert.That(test.StoredMeso(), Is.EqualTo(400));
+        });
+    }
+
+    // The connection drops after the move's save was written, just before the move is given up: the last save waits for
+    // that, and does not take what the move stored for the last state.
+    [Test]
+    public void Move_ClosedAsItsSaveEnds_LastStateIsStored() {
+        int map = session.Player.Value.Character.MapId;
+        session.Currency.Meso = 100;
+        session.Migrate(Elsewhere);
+        WriteBegins();
+        Task? close = null;
+        session.BeforeFollow = () => {
+            session.BeforeFollow = null;
+            session.Currency.Meso = 400;
+            close = Task.Run(session.Dispose);
+            Assert.That(SpinWait.SpinUntil(() => session.CloseBegun, Long), Is.True);
+            Assert.That(close.Wait(Short), Is.False, "closed before the move was given up");
+        };
+        mayWrite.Set();
+        SaveEnds();
+        Assert.That(SpinWait.SpinUntil(() => {
+            field.RunFieldActions();
+            return close!.IsCompleted;
+        }, Long), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(StoredMap(), Is.EqualTo(map));
+            Assert.That(test.StoredMeso(), Is.EqualTo(400));
+        });
+    }
+
+    // A second move or field change waits for the first one's answer, and a player who left goes nowhere else.
+    [Test]
+    public void Move_ASecondOneAfterItGoesNowhere() {
+        mayWrite.Set();
+        session.Migrate(Elsewhere);
+        bool? went = null;
+        session.WhenMoveEnds(answer => went = answer);
+        session.Migrate(2000023);
+        Assert.Multiple(() => {
+            Assert.That(went, Is.True);
+            Assert.That(test.World.Moves.Single().MapId, Is.EqualTo(Elsewhere));
+            Assert.That(session.PrepareField(2000023), Is.False);
+            // What the first one stored stands: the close writes nothing over it.
+            Assert.That(session.MigrationSaved, Is.True);
+            Assert.That(session.FieldChangeMigrated, Is.True);
+        });
+        Closed();
+        Assert.That(StoredMap(), Is.EqualTo(Elsewhere));
+    }
+
+    // A second move asked for while the first is still saved starts from where the player is once the first is refused.
+    [Test]
+    public void Move_ASecondOneAfterARefusedOne_KeepsThePlace() {
+        int map = session.Player.Value.Character.MapId;
+        test.World.MoveError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "refused"));
+        mayWrite.Set();
+        session.Migrate(Elsewhere);
+        session.Migrate(2000023);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves.Select(move => move.MapId), Is.EqualTo(new[] { Elsewhere, 2000023 }));
+            Assert.That(session.Player.Value.Character.MapId, Is.EqualTo(map));
+            Assert.That(session.State, Is.EqualTo(SessionState.Connected));
+        });
+    }
+
+    // A move with a held fare is decided before it returns: its caller gives the fare back when it was not taken.
+    [Test]
+    public void Move_WithAFare_IsDecidedAtOnce() {
+        mayWrite.Set();
+        bool paid = false;
+        session.Migrate(Elsewhere, beforeMove: () => paid = true, moveUndone: () => paid = false);
+        Assert.Multiple(() => {
+            Assert.That(paid, Is.True);
+            Assert.That(session.SavePending(), Is.False);
+            Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+        });
+        Closed();
+    }
+
+    // A server stop returns once the last save of a session that closes on another thread is written.
+    [Test]
+    public void ServerStop_WaitsForTheLastSave() {
+        var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(session)!;
+        typeof(GameServer).GetField("sessions", Any)!.SetValue(server,
+            new ConcurrentDictionary<long, GameSession> { [session.CharacterId] = session });
+        session.Currency.Meso = 100;
+        session.TimedSaveOnField(field);
+        WriteBegins();
+        session.Currency.Meso = 500;
+        Task close = OnFieldThread(session.Dispose);
+        Assert.That(SpinWait.SpinUntil(() => session.CloseBegun, Long), Is.True);
+        Task stop = Task.Run(server.CloseSessions);
+        Assert.That(stop.Wait(Short), Is.False, "stopped during the write");
+        mayWrite.Set();
+        Assert.That(SpinWait.SpinUntil(() => {
+            field.RunFieldActions();
+            return stop.IsCompleted;
+        }, Long), Is.True);
+        Assert.That(test.StoredMeso(), Is.EqualTo(500));
+        Assert.That(close.Wait(Long), Is.True);
+    }
+
     private sealed class TestGameSessionScope : IDisposable {
         public readonly GameSession Session;
         public TestGameSessionScope() {

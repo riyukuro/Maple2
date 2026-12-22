@@ -69,10 +69,11 @@ public class ChannelHandler : FieldPacketHandler {
             return;
         }
         // A save that did not store refuses the change (GameSession.MigrationSave).
-        if (!session.MigrationSave()) {
-            Refuse(session, MigrationError.s_move_err_default, listed);
-            return;
-        }
+        session.SaveForMove(undo: null, stored: () => Change(session, channel),
+            refused: () => Refuse(session, MigrationError.s_move_err_default, listed));
+    }
+
+    private void Change(GameSession session, short channel) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -94,7 +95,7 @@ public class ChannelHandler : FieldPacketHandler {
             }
             session.Send(MigrationPacket.GameToGame(endpoint, response.Token, session.Field?.MapId ?? 0));
             session.State = SessionState.ChangeChannel;
-            session.Disconnect();
+            session.LeaveServer();
         } catch (RpcException ex) {
             Logger.Warning("Channel change of character {CharacterId} to {Channel} refused by the World server: {Status}", session.CharacterId, channel, ex.StatusCode);
             session.MigrationRefused();

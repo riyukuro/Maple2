@@ -441,13 +441,26 @@ public class GameServer : Server<GameSession> {
         keepAliveTimer?.Dispose();
 
         CloseConnecting();
+        CloseSessions();
+        fieldFactory.Dispose();
+
+        return base.StopAsync(cancellationToken);
+    }
+
+    // Every session's close has ended when this returns, also one that runs on a thread of its own (a move's, a quit's, a
+    // dropped connection's): its last save would else be cut off with the process.
+    internal void CloseSessions() {
+        GameSession[] playing = [.. sessions.Values, .. Closing.Values];
         foreach (GameSession session in sessions.Values) {
             session.Send(NoticePacket.Disconnect(new InterfaceText("GameServer Maintenance")));
             session.Dispose();
         }
-        fieldFactory.Dispose();
-
-        return base.StopAsync(cancellationToken);
+        long end = Environment.TickCount64 + (long) GameSession.CloseWait.TotalMilliseconds;
+        foreach (GameSession session in playing.Concat(Closing.Values).Distinct()) {
+            if (!session.WaitDisposed(TimeSpan.FromMilliseconds(Math.Max(0, end - Environment.TickCount64)))) {
+                Logger.Warning("Server stop: the close of {Session} still runs after {Wait}, stopping beside it", session, GameSession.CloseWait);
+            }
+        }
     }
 
     // The sessions not yet loading a character are closed outside the lock: the close of one whose character's load

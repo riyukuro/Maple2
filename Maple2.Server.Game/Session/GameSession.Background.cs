@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
+using Maple2.Model.Game;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Util.Sync;
@@ -16,6 +18,8 @@ namespace Maple2.Server.Game.Session;
 //  - The session's packets wait in the field's queue until the save has ended (FieldManager.ProcessPackets).
 //  - A reset or another store of the session that came between the copy and its write makes the copy old: nothing of it
 //    is written, and a new copy is made.
+//  - A move to another server goes on when its save is stored (SaveForMove). What changed the character meanwhile (a kill
+//    of the party, a timer) is saved again first.
 //  - Purchases, trades and the entry's first save (EntrySave) are not made here: they answer before anything is given.
 public partial class GameSession {
     // The copies made again for one save before it is made on the field's thread.
@@ -25,10 +29,22 @@ public partial class GameSession {
     private volatile BackgroundSave? running;
     // Counts the session's other stores, each at its begin and its end: a copy made before or during one is old.
     private int otherStores;
+    // Counts what changes the character without a packet of its own (StateMark).
+    private int stateChanges;
+    // The player left for another server or quit (LeaveServer): the close follows on a thread of its own.
+    private volatile bool leaving;
+    // LeaveServer left the field: the close does not leave it again.
+    private volatile bool left;
+    // The ended save whose Then or Dropped still runs.
+    private volatile BackgroundSave? following;
+    // What waits for the end of the move being saved (WhenMoveEnds).
+    private Action<bool>? moveEnds;
     // Tests: true saves in the background without a running field loop, false never does.
     internal bool? SavesBehind;
     // Tests: runs on the writing thread before anything of the copy is written.
     internal Action? BeforeWrite;
+    // Tests: run between a save's end and what follows it.
+    internal Action? BeforeFollow;
 
     private sealed class BackgroundSave(GameStorage.Request db, RowTokens tokens) {
         public readonly GameStorage.Request Db = db;
@@ -42,6 +58,10 @@ public partial class GameSession {
         public required bool CutUnknown;
         public required int OldCopies;
         public required Action<SaveResult> Then;
+        // A move's save: run instead of Then when the session closes meanwhile. Null for any other save.
+        public Action? Dropped;
+        // The state a move's copy was made from: one that changed since is saved again.
+        public CharacterMark? Mark;
 
         // Known once the copy is made: what the store changes in memory, and AfterStore's steps queued meanwhile.
         public long[] UgcRemovals = [];
@@ -62,6 +82,8 @@ public partial class GameSession {
         private volatile int endThread;
         public readonly ManualResetEventSlim Written = new();
         public readonly ManualResetEventSlim Ended = new();
+        // What follows the save has run too (Then, Dropped, a new copy).
+        public readonly ManualResetEventSlim Followed = new();
 
         public bool TakeWrite() => Interlocked.Exchange(ref writer, 1) == 0;
 
@@ -79,10 +101,11 @@ public partial class GameSession {
 
     // Saves the session and calls then with the result: later, on the field's thread, when the save can be made beside
     // it, else before this returns (LockedSave). A session that closes meanwhile hears nothing: its last save follows.
-    private void SaveThen(int tries, TimeSpan resetWait, bool cutUnknown, Action<SaveResult> then) =>
-        SaveThen(tries, resetWait, cutUnknown, then, oldCopies: 0);
-
-    private void SaveThen(int tries, TimeSpan resetWait, bool cutUnknown, Action<SaveResult> then, int oldCopies) {
+    private void SaveThen(int tries, TimeSpan resetWait, bool cutUnknown, Action<SaveResult> then, Action? dropped = null, int oldCopies = 0) {
+        if (dropped != null && CloseBegun) {
+            dropped();
+            return;
+        }
         if (oldCopies >= MaxOldCopies || !CanSaveBehind(out FieldManager? field)) {
             then(LockedSave(tries, resetWait, cutUnknown: cutUnknown));
             return;
@@ -97,7 +120,7 @@ public partial class GameSession {
 
         BackgroundSave? save = null;
         while (tries > 0 && save == null) {
-            save = CopyState(--tries, resetWait, cutUnknown, then, oldCopies);
+            save = CopyState(--tries, resetWait, cutUnknown, then, dropped, oldCopies);
         }
         if (save == null) {
             then(SaveResult.Failed);
@@ -115,14 +138,14 @@ public partial class GameSession {
     // Only on the thread of the player's own field, whose loop will run the end; not inside another store.
     private bool CanSaveBehind([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldManager? field) {
         field = Field;
-        if (field == null || CloseBegun || afterStore != null || Storing) {
+        if (field == null || CloseBegun || leaving || afterStore != null || Storing) {
             return false;
         }
         return SavesBehind ?? (field.OnFieldThread && field.LoopRuns);
     }
 
     // The copy of the state, in the order SaveRows writes it; null when a component could not be copied (logged).
-    private BackgroundSave? CopyState(int tries, TimeSpan resetWait, bool cutUnknown, Action<SaveResult> then, int oldCopies) {
+    private BackgroundSave? CopyState(int tries, TimeSpan resetWait, bool cutUnknown, Action<SaveResult> then, Action? dropped, int oldCopies) {
         var watch = Stopwatch.StartNew();
         GameStorage.Request db = gameStorage.Context();
         var save = new BackgroundSave(db, new RowTokens(Player)) {
@@ -131,6 +154,8 @@ public partial class GameSession {
             CutUnknown = cutUnknown,
             OldCopies = oldCopies,
             Then = then,
+            Dropped = dropped,
+            Mark = dropped != null ? StateMark() : null,
             Seen = SeenResets(),
             OtherStores = Volatile.Read(ref otherStores),
         };
@@ -275,9 +300,20 @@ public partial class GameSession {
     // Ends the session's save, and the ones it is followed by (a second try, a new copy): called where the state is
     // the caller's and nothing of a store is under way.
     private void SettleSaves() {
-        while (running is { } save && !save.EndsHere) {
-            WaitForWrite();
-            EndSave(save);
+        while (true) {
+            if (running is { EndsHere: false } save) {
+                WaitForWrite();
+                EndSave(save);
+            } else if (following is { EndsHere: false } last && !last.Followed.IsSet) {
+                // A close on another thread: what follows decides what its last save must store (a dropped move takes
+                // back "stored by its move"). Bounded: a World call of a move that goes on may be under way there.
+                if (!last.Followed.Wait(InlineGateWait)) {
+                    Logger.Warning("What follows a save still runs after {Wait}, going on beside it AccountId={AccountId} CharacterId={CharacterId}", InlineGateWait, AccountId, CharacterId);
+                    return;
+                }
+            } else {
+                return;
+            }
         }
     }
 
@@ -300,6 +336,20 @@ public partial class GameSession {
             }
             return;
         }
+        following = save;
+        try {
+            FinishSave(save);
+            BeforeFollow?.Invoke();
+            FollowSave(save);
+        } finally {
+            if (following == save) {
+                following = null;
+            }
+            save.Followed.Set();
+        }
+    }
+
+    private void FinishSave(BackgroundSave save) {
         EnterStore();
         bool outer = BeginStoreScope();
         try {
@@ -326,26 +376,35 @@ public partial class GameSession {
             EndStoreScope(outer);
         }
         LogSave(save);
+    }
 
-        if (!CloseBegun) {
+    private void FollowSave(BackgroundSave save) {
+        if (save.Result == SaveResult.Stored && save.Mark is { } mark && mark != StateMark()) {
+            save.Old = true;
+        }
+
+        bool closing = CloseBegun;
+        if (!closing) {
             if (save.Stamps is { } stamps) {
                 // A reset the copy did not hold; else this only records the first times the session sees.
                 TakeResets(stamps);
             }
             if (save.Old) {
-                SaveThen(save.Tries + 1, save.ResetWait, save.CutUnknown, save.Then, save.OldCopies + 1);
+                SaveThen(save.Tries + 1, save.ResetWait, save.CutUnknown, save.Then, save.Dropped, save.OldCopies + 1);
                 return;
             }
             if (save.Result == SaveResult.Failed && save.Tries > 0 && !save.NoSecondTry) {
-                SaveThen(save.Tries, save.ResetWait, save.CutUnknown, save.Then, save.OldCopies);
+                SaveThen(save.Tries, save.ResetWait, save.CutUnknown, save.Then, save.Dropped, save.OldCopies);
                 return;
             }
         }
         if (save.Result == SaveResult.Unknown && save.CutUnknown) {
             Cut();
         }
-        if (!CloseBegun) {
+        if (!closing) {
             save.Then(save.Result);
+        } else {
+            save.Dropped?.Invoke();
         }
     }
 
@@ -389,5 +448,97 @@ public partial class GameSession {
             Cut();
         });
         return true;
+    }
+
+    // What a move's save must hold of the character. While that save is written the player's packets wait, but the field
+    // goes on: a kill of the party gives experience, a timer or a trigger an item, a currency or a quest's count.
+    private readonly record struct CharacterMark(int Changes, long Meso, long Meret, long GameMeret, int Level, long Exp, long PrestigeExp, long SurvivalExp);
+
+    private CharacterMark StateMark() {
+        (Account account, Character character) = (Player.Value.Account, Player.Value.Character);
+        return new CharacterMark(Volatile.Read(ref stateChanges), Currency.Meso, Currency.Meret, Currency.GameMeret,
+            character.Level, character.Exp, account.PrestigeExp, account.SurvivalExp);
+    }
+
+    // The bag, a quest or a trophy changed.
+    internal void StateChanged() => Interlocked.Increment(ref stateChanges);
+
+    // The save of a move to another server or to the character select (MigrationSave), and what follows it: stored when
+    // the character is stored, else refused after `undo` (which runs as MigrationSave's). On the player's field, whose
+    // loop goes on meanwhile, one of the two runs once the save is written; else before this returns. A session that
+    // closes meanwhile moves nowhere: only `undo` runs, before its last save. The session's state (SessionState) is
+    // changed in `stored`, not before: a close that finds it Connected tells the World that the player is offline.
+    internal void SaveForMove(Action? undo, Action stored, Action refused) {
+        SettleSaves();
+        if (preMigrationSaved || !CanSaveBehind(out _)) {
+            if (MigrationSave(undo)) {
+                stored();
+            } else {
+                refused();
+            }
+            return;
+        }
+        BeginLeaving(InlineGateWait);
+        SaveThen(tries: 2, ResetWait, cutUnknown: false, result => {
+            preMigrationSaved = moveStored = result == SaveResult.Stored;
+            if (MoveStoredOrEnded(result, Undo)) {
+                stored();
+            } else {
+                refused();
+            }
+        }, dropped: () => {
+            MigrationRefused();
+            Undo();
+        });
+
+        void Undo() {
+            undo?.Invoke();
+            MoveEnded(false);
+        }
+    }
+
+    // For the caller of a field change that went to another server (FieldChangeMigrated): when that move's save is
+    // still being written, `ends` runs once the move is decided, with true when the player left. False: it is decided.
+    internal bool WhenMoveEnds(Action<bool> ends) {
+        if (running?.Dropped == null) {
+            return false;
+        }
+        moveEnds = ends;
+        return true;
+    }
+
+    private void MoveEnded(bool went) => Interlocked.Exchange(ref moveEnds, null)?.Invoke(went);
+
+    // A move that is still being saved is decided before another one changes the character: false when it left, and
+    // nothing moves the player here any more.
+    internal bool MoveSettled() {
+        SettleSaves();
+        return !leaving;
+    }
+
+    // The close of a player who leaves by themselves: a move that was sent, or a quit. On the player's field, whose
+    // thread this is, the field is left now, so nothing changes the character after its save, and the rest of the
+    // close (the last packets sent, the socket, the cache config, the last save) runs on a thread of its own.
+    internal void LeaveServer([CallerMemberName] string caller = "", [CallerLineNumber] int line = 0, [CallerFilePath] string filePath = "") {
+        if (!CanSaveBehind(out _)) {
+            Disconnect(caller, line, filePath);
+            return;
+        }
+        ClosePackets();
+        try {
+            LeaveField();
+        } catch (Exception ex) {
+            Logger.Error(ex, "Leaving the field failed for {Player}", PlayerName);
+        }
+        left = true;
+        leaving = true;
+        MoveEnded(true);
+        Task.Factory.StartNew(() => {
+            try {
+                Disconnect(caller, line, filePath);
+            } catch (Exception ex) {
+                Logger.Error(ex, "Close of {Session} failed", this);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 }

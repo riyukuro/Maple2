@@ -36,7 +36,7 @@ public class QuitHandler : FieldPacketHandler {
 
         // Fully close client
         if (quitGame) {
-            session.Disconnect();
+            session.LeaveServer();
             return;
         }
 
@@ -45,11 +45,13 @@ public class QuitHandler : FieldPacketHandler {
         // trying one last save, which stores the map the character is on (the return map set above is put back). A quit
         // the World refuses after the save stored puts it back as well before the session ends.
         void Undo() => session.Player.Value.Character.MapId = mapBefore;
-        if (!session.MigrationSave(Undo)) {
+        session.SaveForMove(Undo, stored: () => Quit(session, Undo), refused: () => {
             session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
             session.CutAfterSend();
-            return;
-        }
+        });
+    }
+
+    private void Quit(GameSession session, Action undo) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -61,20 +63,22 @@ public class QuitHandler : FieldPacketHandler {
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Quit to login", response.IpAddress, response.Port, session.CharacterId);
-                Undo();
+                undo();
                 session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
                 session.CutAfterSend();
                 return;
             }
             session.Send(MigrationPacket.GameToLogin(endpoint, response.Token));
+            session.LeaveServer();
         } catch (RpcException ex) {
             Logger.Error(ex, "MigrateOut failed for account={AccountId} char={CharacterId}",
                 session.AccountId, session.CharacterId);
-            Undo();
+            undo();
             session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
             session.CutAfterSend();
-        } finally {
+        } catch {
             session.Disconnect();
+            throw;
         }
     }
 }

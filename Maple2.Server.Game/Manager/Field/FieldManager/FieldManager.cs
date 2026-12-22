@@ -1257,12 +1257,18 @@ public partial class FieldManager : IField {
         // condition is counted by the field entry that follows (GameSession.EnterField), not here: a count here
         // too made each move by portal count twice.
         bool entered = session.PrepareFieldByPortal(srcPortal.TargetMapId, portalId: srcPortal.TargetPortalId, roomId: fieldPortal.RoomId);
-        if (!entered) {
-            character.ReturnPosition = spotBefore;
+        void Ended(bool went) {
+            if (!entered) {
+                character.ReturnPosition = spotBefore;
+            }
+            // Used up by the move, also by one that goes to another server (no field entered here, the session is leaving).
+            if (went && srcPortal.Type == PortalType.Quest) {
+                RemovePortal(fieldPortal.ObjectId);
+            }
         }
-        // Used up by the move, also by one that goes to another server (no field entered here, the session is leaving).
-        if (srcPortal.Type == PortalType.Quest && (entered || (session.FieldChangeMigrated && session.State is (SessionState.ChangeMap or SessionState.Disconnected)))) {
-            RemovePortal(fieldPortal.ObjectId);
+        // The spot stays while the save of a move to another server is written: a second copy stores it too.
+        if (entered || !session.WhenMoveEnds(Ended)) {
+            Ended(entered || (session.FieldChangeMigrated && session.State is (SessionState.ChangeMap or SessionState.Disconnected)));
         }
 
         session.SendFieldEnter(entered);

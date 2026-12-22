@@ -79,10 +79,11 @@ public class GlobalPortal : FieldPacketHandler {
         GlobalPortalInfo portal = eventResponse.GlobalPortalInfo;
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
-        if (!session.MigrationSave()) {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-            return;
-        }
+        session.SaveForMove(undo: null, stored: () => MoveToPortal(session, portal),
+            refused: () => session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default)));
+    }
+
+    private void MoveToPortal(GameSession session, GlobalPortalInfo portal) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -104,9 +105,9 @@ public class GlobalPortal : FieldPacketHandler {
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
             }
-            session.Send(MigrationPacket.GameToGame(endpoint, response.Token, eventResponse.GlobalPortalInfo.MapId));
+            session.Send(MigrationPacket.GameToGame(endpoint, response.Token, portal.MapId));
             session.State = SessionState.ChangeMap;
-            session.Disconnect();
+            session.LeaveServer();
         } catch (RpcException ex) {
             // A refused move (the client shows its move error box) leaves the player where they stand, as
             // GameSession.Migrate does; it used to end the connection.
