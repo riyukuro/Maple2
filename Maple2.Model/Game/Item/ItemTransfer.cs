@@ -20,6 +20,9 @@ public sealed class ItemTransfer : IByteSerializable, IByteDeserializable {
     // CItemTransfer m_b3F: the item may not be dismantled (CItemTransfer::CanBreak). Set on an item a drop row gives
     // with disableBreak, and on an extraction result (the client's preview, UIItemExtractionScrollDialog, sets it).
     public bool DisableBreak { get; set; }
+    // Server only, never sent: the item is its owner's own, on its way back to a full bag by mail, so collecting it does
+    // not bind it. Not part of Equals: it says how the item travels, not what it is.
+    public bool Returned { get; set; }
 
     public ItemTransfer(TransferFlag flag = 0, int remainTrades = 0, int repackageCount = 0, ItemBinding? binding = null) {
         Flag = flag;
@@ -29,7 +32,7 @@ public sealed class ItemTransfer : IByteSerializable, IByteDeserializable {
     }
 
     public ItemTransfer Clone() {
-        return new ItemTransfer(Flag, RemainTrades, RepackageCount, Binding?.Clone()) { SocketTransfer = SocketTransfer, DisableBreak = DisableBreak };
+        return new ItemTransfer(Flag, RemainTrades, RepackageCount, Binding?.Clone()) { SocketTransfer = SocketTransfer, DisableBreak = DisableBreak, Returned = Returned };
     }
 
     public bool Bind(Character character) {

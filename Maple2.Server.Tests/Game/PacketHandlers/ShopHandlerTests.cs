@@ -1964,4 +1964,25 @@ public class ShopHandlerTests {
             Assert.That(ItemRows(20000003), Is.EqualTo(new[] { (test.CharacterId, 5) }));
         });
     }
+
+    // An item sold and bought back is the item it was: a bind-on-loot one came back bound.
+    [Test]
+    public void BuyBack_DoesNotBindOnLoot() {
+        GameSession session = Login();
+        ItemMetadata metadata = TestGameSession.Metadata(20000476);
+        metadata = metadata with {
+            Limit = metadata.Limit with { TransferType = TransferType.BindOnLoot },
+            Property = metadata.Property with { SellPrices = [70, 70, 70, 70, 70, 70] },
+        };
+        Item item = test.Store(metadata, amount: 5);
+        session.Item.Inventory.Add(item, returned: true);
+        test.TakeSent();
+        Sell(session, item.Uid, 5);
+        int entryId = BitConverter.ToInt32(test.TakeSent()[1], 5);
+
+        BuyBack(session, entryId);
+
+        Item got = session.Item.Inventory.Find(20000476).Single();
+        Assert.That((got.Amount, got.Transfer?.Binding), Is.EqualTo((5, (ItemBinding?) null)));
+    }
 }

@@ -232,13 +232,13 @@ public class ItemManager {
     }
 
     // Adds the item to the inventory; when the bag does not take it, it goes by mail. A new item (no uid) becomes a
-    // mail row; an item that already has a row moves that row to the mail.
-    public bool AddOrMail(Item item, bool notifyNew = false, bool commit = false) {
+    // mail row; an item that already has a row moves that row to the mail. returned: see InventoryManager.Add.
+    public bool AddOrMail(Item item, bool notifyNew = false, bool commit = false, bool returned = false) {
         lock (session.Item) {
-            if (Inventory.Add(item, notifyNew, commit)) {
+            if (Inventory.Add(item, notifyNew, commit, returned: returned)) {
                 return true;
             }
-            return item.Uid == 0 ? MailItem(item) : MailHeldItem(item);
+            return item.Uid == 0 ? MailItem(item) : MailHeldItem(item, returned);
         }
     }
 
@@ -251,7 +251,8 @@ public class ItemManager {
     }
 
     // Mails an item row that another owner holds (a mannequin's item): the row moves to the mail as it is.
-    public bool MailHeldItem(Item item) {
+    // returned: the player's own item on its way back; the mark on its transfer keeps it unbound when it is collected.
+    public bool MailHeldItem(Item item, bool returned = false) {
         lock (session.Item) {
             using GameStorage.Request db = session.GameStorage.Context();
             Mail? mail = db.CreateMail(new Mail {
@@ -267,8 +268,14 @@ public class ItemManager {
             (ItemGroup group, short slot) = (item.Group, item.Slot);
             item.Group = ItemGroup.Default;
             item.Slot = -1;
+            if (returned && item.Transfer != null) {
+                item.Transfer.Returned = true;
+            }
             if (!db.SaveItems(mail.Id, item)) {
                 // No empty mail is left behind, and the item keeps its place for its old owner.
+                if (returned && item.Transfer != null) {
+                    item.Transfer.Returned = false;
+                }
                 (item.Group, item.Slot) = (group, slot);
                 DeleteFailedMail(mail.Id);
                 LogNotMailed(item, "left to the caller");

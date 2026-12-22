@@ -827,7 +827,7 @@ public sealed class ShopManager {
             // KMS2 order: the entry leaves the list, the item comes back, then the mesos are taken.
             session.Send(ShopPacket.RemoveBuyBackItem(id));
             // Its room was checked above; a bag filled meanwhile, or a failed write, sends the row by mail.
-            if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailHeldItem(item)) {
+            if (!session.Item.Inventory.Add(item, true, commit: true, returned: true) && !session.Item.MailHeldItem(item, returned: true)) {
                 logger.Error("Bought-back item {Uid} ({ItemId} x{Amount}) of {CharacterId}, paid {Price}, stored to the character but neither added nor mailed",
                     item.Uid, item.Id, item.Amount, session.CharacterId, buyBackItem.Price);
             }

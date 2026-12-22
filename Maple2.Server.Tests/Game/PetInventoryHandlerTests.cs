@@ -243,4 +243,22 @@ public class PetInventoryHandlerTests {
             Assert.That(context.PetConfig.Any(row => row.ItemUid == pet.Uid), Is.False);
         }
     }
+
+    // An item put into the pet's bag and taken out again is the item it was: a bind-on-loot one came out bound, beside
+    // the stack it was split from.
+    [TestCase(5)]
+    [TestCase(2)]
+    public void TakeOut_DoesNotBindOnLoot(int amount) {
+        Setup();
+        ItemMetadata metadata = TestGameSession.Metadata(2000003);
+        Item item = test.Store(metadata with { Limit = metadata.Limit with { TransferType = TransferType.BindOnLoot } }, amount: 5);
+        session.Item.Inventory.Add(item, returned: true);
+
+        handler.Handle(session, Transfer(0, item.Uid, 0, amount));
+        Assert.That(session.Item.Inventory.Find(2000003).Sum(left => left.Amount), Is.EqualTo(5 - amount));
+        handler.Handle(session, Transfer(1, bag.Single().Uid, -1, amount));
+
+        Item got = session.Item.Inventory.Find(2000003).Single();
+        Assert.That((got.Amount, got.Transfer?.Binding), Is.EqualTo((5, (ItemBinding?) null)));
+    }
 }

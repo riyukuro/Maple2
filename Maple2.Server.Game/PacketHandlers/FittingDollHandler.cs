@@ -139,7 +139,7 @@ public class FittingDollHandler : FieldPacketHandler {
                     }
                     item.Group = ItemGroup.Default;
                     item.Slot = inventorySlot;
-                    if (!session.Item.AddOrMail(item)) {
+                    if (!session.Item.AddOrMail(item, returned: true)) {
                         Serilog.Log.Logger.Error("Failed to put item {ItemUid} back after a failed fitting doll save", item.Uid);
                     }
                     if (moved == ItemMove.SourceGone) {
@@ -484,10 +484,10 @@ public class FittingDollHandler : FieldPacketHandler {
 
     // A doll item whose row is the owner's already (group Default) goes to the inventory, or by mail when it has no room.
     private static void ToInventoryStored(GameSession owner, Item item) {
-        if (owner.Field != null && owner.Item.Inventory.FreeSlots(item.Inventory) > 0 && owner.Item.Inventory.Add(item, commit: true)) {
+        if (owner.Field != null && owner.Item.Inventory.FreeSlots(item.Inventory) > 0 && owner.Item.Inventory.Add(item, commit: true, returned: true)) {
             return;
         }
-        if (!owner.Item.MailHeldItem(item)) {
+        if (!owner.Item.MailHeldItem(item, returned: true)) {
             // The row is the character's now (group Default), so it is in the inventory at the next login.
             Serilog.Log.Logger.Error("Failed to return fitting doll item {ItemUid} to {CharacterId}", item.Uid, owner.CharacterId);
         }

@@ -422,9 +422,11 @@ public sealed class MailManager {
     private MailError CollectItems(Mail mail, long now) {
         // The slot of an attachment is its place in the list (Mail.WriteTo).
         MailError error = MailError.none;
+        // A listing taken back, or one that was not made, is the seller's own item.
+        bool returned = mail.Type is MailType.BlackMarketListingCancel or MailType.BlackMarketFail;
         for (int i = mail.Items.Count - 1; i >= 0; i--) {
             Item item = mail.Items[i];
-            if (!session.Item.Inventory.Add(item, notifyNew: true, commit: true)) {
+            if (!session.Item.Inventory.Add(item, notifyNew: true, commit: true, returned: returned)) {
                 logger.Error("Mail {MailId} was collected but items could not be added to inventory. Item: {Item}", mail.Id, item);
                 error = MailError.s_mail_error_receiveitem_to_inven;
                 break;

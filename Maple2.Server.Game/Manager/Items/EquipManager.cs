@@ -359,7 +359,7 @@ public class EquipManager {
 
             // KMS2 order: the badge leaves its slot (BadgeEquip 1), then the bag add.
             session.Field?.Broadcast(EquipPacket.UnequipBadge(session.Player, unequipBadge.Badge.Type));
-            bool success = session.Item.Inventory.Add(unequipBadge);
+            bool success = session.Item.Inventory.Add(unequipBadge, returned: true);
             if (!success) {
                 throw new InvalidOperationException($"Failed to unequip badge: {unequipBadge.Uid}");
             }
@@ -434,7 +434,7 @@ public class EquipManager {
             session.Item.Inventory.Discard(unequipItem);
             success = true;
         } else {
-            success = session.Item.Inventory.Add(unequipItem);
+            success = session.Item.Inventory.Add(unequipItem, returned: true);
         }
 
         if (!success) {

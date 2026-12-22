@@ -1129,4 +1129,77 @@ public class TradeHandlerTests {
             Assert.That(giverTest.Errors.Concat(takerTest.Errors), Is.Empty, $"round {round}");
         }
     }
+
+    // The bag's rows of item 20000001 in memory and as the next login loads them: uid, amount, transfer rule, trades
+    // left and the character it is bound to.
+    private static string[] Rows(IEnumerable<Item> items) => items.Where(row => row.Id == 20000001).OrderBy(row => row.Uid)
+        .Select(row => $"{row.Uid} x{row.Amount} {row.Transfer?.Flag} {row.Transfer?.RemainTrades} {row.Transfer?.Binding?.CharacterId}").ToArray();
+
+    private string[] StoredRows(long characterId) {
+        using GameStorage.Request db = giverTest.Storage.Context();
+        return db.GetItemGroups(characterId, ItemGroup.Default).TryGetValue(ItemGroup.Default, out List<Item>? rows) ? Rows(rows) : [];
+    }
+
+    private static ItemMetadata Ruled(TransferType type, int trades = 0) {
+        ItemMetadata metadata = TestGameSession.Metadata(20000001);
+        return metadata with {
+            Limit = metadata.Limit with { TransferType = type },
+            Property = metadata.Property with { TradableCount = trades },
+        };
+    }
+
+    // An offer taken back, a cancelled trade and a trade the server refuses at the end change nothing on the item, for
+    // every transfer rule, a whole stack and a part of one: the part joins its stack again. The client changes nothing
+    // on an item for an offer. A bind-on-loot item came back bound, so it could not be offered again, and a part of a
+    // stack stayed a stack of its own.
+    [Test, Combinatorial]
+    public void AnUnfinishedTradeChangesNothingOnTheItem([Values] TransferType type, [Values(0, 2)] int trades, [Values(3, 1)] int amount,
+                                                         [Values("take back", "cancel", "refused")] string end) {
+        StartTrade(Ruled(type, trades), takerBagFull: end == "refused");
+        string[] before = Rows(giver.Item.Inventory.Find(20000001));
+        Assert.That(before, Has.Length.EqualTo(1));
+        bool offered = type is not TransferType.Untradeable;
+
+        OfferItem(amount);
+        Assert.That(Held(giver), Is.EqualTo(offered ? 3 - amount : 3));
+        switch (end) {
+            case "take back":
+                if (offered) {
+                    long offer = BitConverter.ToInt64(giverTest.TakeSent().Last(packet => TestGameSession.Op(packet) == SendOp.Trade), 2 + 1 + 1 + 4);
+                    Send(giver, 9, writer => {
+                        writer.WriteLong(offer);
+                        writer.WriteInt(0);
+                    });
+                }
+                break;
+            case "cancel":
+                Send(giver, 7);
+                break;
+            case "refused":
+                CompleteTrade();
+                break;
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(Rows(giver.Item.Inventory.Find(20000001)), Is.EqualTo(before));
+            Assert.That(StoredRows(giver.CharacterId), Is.EqualTo(before));
+            Assert.That(StoredRows(taker.CharacterId), Is.Empty);
+            Assert.That(giverTest.Errors.Concat(takerTest.Errors), Is.Empty);
+        });
+    }
+
+    // A trade that completes still binds a bind-on-loot item to the player who received it.
+    [TestCase(3)]
+    [TestCase(1)]
+    public void ACompletedTradeBindsOnLootToTheReceiver(int amount) {
+        StartTrade(Ruled(TransferType.BindOnLoot));
+        OfferItem(amount);
+        CompleteTrade();
+
+        Item got = taker.Item.Inventory.Find(20000001).Single();
+        Assert.Multiple(() => {
+            Assert.That((got.Amount, got.Transfer?.Binding?.CharacterId), Is.EqualTo((amount, taker.CharacterId)));
+            Assert.That(giver.Item.Inventory.Find(20000001).Select(left => left.Transfer?.Binding), Is.All.Null);
+        });
+    }
 }

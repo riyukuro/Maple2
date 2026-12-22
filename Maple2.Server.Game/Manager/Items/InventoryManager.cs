@@ -206,7 +206,26 @@ public class InventoryManager {
     }
 
     // onAdded: called with each inventory item that took part of the amount (a new row or a stack it merged into).
-    public bool Add(Item add, bool notifyNew = false, bool commit = false, Action<Item>? onAdded = null) {
+    // returned: the player's own item comes back as it left (a trade that did not complete, the bank, the pet's bag, an
+    // equip slot, a listing taken back), so a bind-on-loot item is not bound by it. The client changes nothing on an
+    // item for an offer. Before, every add bound it: the player could not trade it again, and a part split off a stack
+    // no longer joined the stack it came from.
+    public bool Add(Item add, bool notifyNew = false, bool commit = false, Action<Item>? onAdded = null, bool returned = false) {
+        lock (session.Item) {
+            // A returned item the full bag sent by mail carries a mark, used up by the add that takes it.
+            if (add.Transfer is not { Returned: true } transfer) {
+                return AddItem(add, notifyNew, commit, onAdded, returned);
+            }
+            transfer.Returned = false;
+            if (AddItem(add, notifyNew, commit, onAdded, returned: true)) {
+                return true;
+            }
+            transfer.Returned = true;
+            return false;
+        }
+    }
+
+    private bool AddItem(Item add, bool notifyNew, bool commit, Action<Item>? onAdded, bool returned) {
         lock (session.Item) {
             if (session.Field is null) {
                 logger.Warning("Tried to add item while not in a field");
@@ -248,7 +267,7 @@ public class InventoryManager {
             }
 
             // Bound before the split, so the pieces and the stacks they are matched with carry the same transfer.
-            if (add.Metadata.Limit.TransferType is TransferType.BindOnLoot) {
+            if (!returned && add.Metadata.Limit.TransferType is TransferType.BindOnLoot) {
                 add.Transfer?.Bind(session.Player.Value.Character);
             }
 
@@ -295,7 +314,7 @@ public class InventoryManager {
                         piece.Amount = Math.Min(slotMax, remaining);
                     }
                     int chunk = piece.Amount; // An add that merges away completely leaves the piece at 0.
-                    if (!Add(piece, notifyNew, commit, onAdded)) {
+                    if (!Add(piece, notifyNew, commit, onAdded, returned)) {
                         // Only a database write fails here after the check. The pieces already given stay given;
                         // the item keeps the rest (its row too: a split lowered it), so a caller that drops or
                         // mails it on false hands out only that.

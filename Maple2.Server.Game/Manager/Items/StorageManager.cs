@@ -175,7 +175,7 @@ public sealed class StorageManager : IDisposable {
                     deposit.Uid, deposit.Id, session.CharacterId, deposit.Amount);
                 deposit.Slot = -1;
                 deposit.Binding = bagBinding;
-                if (!session.Item.AddOrMail(deposit, commit: true)) {
+                if (!session.Item.AddOrMail(deposit, commit: true, returned: true)) {
                     Log.Error("Storage deposit {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", deposit.Uid, deposit.Id,
                         deposit.Amount, session.CharacterId);
                 }
@@ -217,7 +217,7 @@ public sealed class StorageManager : IDisposable {
         // only (an add without commit writes nothing), so the next bag save writes its row with the stack it joined.
         // Left out, a split piece's row stayed the account's while the bag's next save wrote the stack's whole
         // amount, and a reload had the piece in storage and in the bag.
-        if (!session.Item.AddOrMail(deposit, commit: true) && !session.Item.Inventory.Add(deposit, commit: false)) {
+        if (!session.Item.AddOrMail(deposit, commit: true, returned: true) && !session.Item.Inventory.Add(deposit, commit: false, returned: true)) {
             Log.Error("Storage deposit {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", deposit.Uid, deposit.Id, deposit.Amount, session.CharacterId);
         }
         session.Send(StorageInventoryPacket.Error(s_store_err_code));
@@ -269,7 +269,7 @@ public sealed class StorageManager : IDisposable {
             if (transfer) {
                 withdraw.Transfer?.Rebind(session.Player.Value.Character);
             }
-            if (!session.Item.Inventory.Add(withdraw, commit: true)) {
+            if (!session.Item.Inventory.Add(withdraw, commit: true, returned: true)) {
                 // The bag did not take it (no field yet, or no such tab): it goes back into the storage.
                 withdraw.Slot = storedSlot;
                 withdraw.Binding = storedBy;

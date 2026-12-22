@@ -199,7 +199,7 @@ public sealed class PetManager : IDisposable {
                 // Not reached after TakesAll; the item goes back to the inventory rather than being lost.
                 Log.Error("Pet bag refused deposit {Uid} of {CharacterId}; given back", deposit.Uid, session.CharacterId);
                 deposit.Slot = -1;
-                session.Item.Inventory.Add(deposit, commit: true);
+                session.Item.Inventory.Add(deposit, commit: true, returned: true);
                 return StringCode.s_pet_inventory_not_sendin;
             }
             StoreDeposit(deposit, result.Select(entry => entry.Item1).ToArray());
@@ -242,7 +242,7 @@ public sealed class PetManager : IDisposable {
             }
 
             withdraw.Slot = slot;
-            session.Item.Inventory.Add(withdraw, commit: true);
+            session.Item.Inventory.Add(withdraw, commit: true, returned: true);
             return StringCode.s_empty_string;
         }
     }

@@ -473,4 +473,60 @@ public class MailCollectTests {
         session.Mail.Notify(force: true);
         Assert.That(session.Mail.UnreadCount, Is.EqualTo(unread + 1));
     }
+
+    // A black market listing taken back or not made comes by mail as the seller's own item and stays unbound; what a
+    // player buys there or is given is a new item, which binds when its data says so.
+    [TestCase(MailType.BlackMarketListingCancel, false)]
+    [TestCase(MailType.BlackMarketFail, false)]
+    [TestCase(MailType.BlackMarketSale, true)]
+    [TestCase(MailType.System, true)]
+    public void Collect_OnlyANewItemBindsOnLoot(MailType type, bool binds) {
+        GameSession session = Start();
+        ItemMetadata metadata = BindOnLoot();
+        test.Register(metadata);
+        long mailId = Mail(session, new Mail { ReceiverId = test.CharacterId, Type = type, Title = "t", Content = "c" }, new StoredItem(metadata, 1, 2));
+
+        Assert.That(session.Mail.Collect(mailId), Is.EqualTo(MailError.none));
+
+        Assert.That(session.Item.Inventory.Find(Potion).Single().Transfer?.Binding?.CharacterId, Is.EqualTo(binds ? test.CharacterId : (long?) null));
+    }
+
+    // The player's own item that finds the bag full on its way back goes by mail, and the mail keeps it unbound: in the
+    // bag it joins a stack like it. The mark is used up by the collect, so the same row binds when it is new to
+    // another player.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Collect_AReturnedItemStaysAsItWas(bool returned) {
+        GameSession session = Start();
+        StoredItem item = test.Store(BindOnLoot(), amount: 2);
+        test.Store(TestGameSession.Metadata(20000009));
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
+            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
+            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
+        }
+
+        Assert.That(session.Item.MailHeldItem(item, returned), Is.True);
+        long mailId;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            mailId = db.GetAllMail(test.CharacterId).Single().Id;
+        }
+        session.Mail.Notify(force: true);
+        Assert.That(session.Mail.Collect(mailId), Is.EqualTo(MailError.none));
+
+        StoredItem got = session.Item.Inventory.Find(Potion).Single();
+        using GameStorage.Request reload = test.Storage.Context();
+        StoredItem row = reload.GetItemGroups(test.CharacterId, ItemGroup.Default)[ItemGroup.Default].Single(stored => stored.Id == Potion);
+        Assert.Multiple(() => {
+            Assert.That(got.Transfer?.Binding?.CharacterId, Is.EqualTo(returned ? (long?) null : test.CharacterId));
+            Assert.That((row.Transfer?.Binding?.CharacterId, row.Transfer?.Returned), Is.EqualTo((got.Transfer?.Binding?.CharacterId, (bool?) false)));
+        });
+    }
+
+    private const int Potion = 20000476;
+
+    private static ItemMetadata BindOnLoot() {
+        ItemMetadata metadata = TestGameSession.Metadata(Potion, type: 2);
+        return metadata with { Limit = metadata.Limit with { TransferType = TransferType.BindOnLoot } };
+    }
 }

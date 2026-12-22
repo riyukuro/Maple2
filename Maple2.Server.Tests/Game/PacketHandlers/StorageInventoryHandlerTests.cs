@@ -894,4 +894,34 @@ public class StorageInventoryHandlerTests {
         Assert.That(session.Storage, Is.Null);
         Assert.That(test.Errors, Has.Some.Contains("not stored: the write threw"));
     }
+
+    // A stack, or a part of one, that goes to the bank and back is the item it was, for every transfer rule, and one
+    // stack again. A bind-on-loot item came out bound, and beside the stack it was split from.
+    [Test, Combinatorial]
+    public void DepositAndWithdraw_ChangeNothingOnTheItem([Values] TransferType type, [Values(5, 2)] int amount) {
+        GameSession session = Open();
+        Maple2.Model.Metadata.ItemMetadata metadata = TestGameSession.Metadata(20000003, type: 2);
+        Item item = test.Store(metadata with { Limit = metadata.Limit with { TransferType = type } }, amount: 5);
+        session.Item.Inventory.Add(item, returned: true);
+        test.TakeSent();
+        string Rows() => string.Join(", ", session.Item.Inventory.Find(20000003)
+            .Select(row => $"x{row.Amount} {row.Transfer?.Flag} {row.Transfer?.RemainTrades} {row.Transfer?.Binding?.CharacterId}"));
+        string before = Rows();
+        Assert.That(item.Transfer?.Binding, Is.Null, "the stack starts unbound");
+
+        Item(session, 0, item.Uid, amount);
+        Assert.That(session.Item.Inventory.Find(20000003).Sum(row => row.Amount), Is.EqualTo(5 - amount));
+        byte[] stored = test.TakeSent().Last(packet => TestGameSession.Op(packet) == SendOp.StorageInventory && packet[2] == 0);
+        Item(session, 1, StoredUid(session), amount);
+
+        Assert.That(stored, Is.Not.Empty);
+        Assert.That(Rows(), Is.EqualTo(before));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    private static long StoredUid(GameSession session) {
+        var items = (Maple2.Server.Game.Manager.Items.ItemCollection) typeof(Maple2.Server.Game.Manager.Items.StorageManager)
+            .GetField("items", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(session.Storage)!;
+        return items.Single().Uid;
+    }
 }

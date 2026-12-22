@@ -261,7 +261,7 @@ public class TradeManager : IDisposable {
                     }
                     logger.Error("Trade offer {Uid} ({ItemId}) of {CharacterId}: the window took {Added} of {Amount}", item.Uid, item.Id,
                         caller.CharacterId, results.Sum(result => result.Added), amount);
-                    if (!caller.Item.AddOrMail(item, commit: true)) {
+                    if (!caller.Item.AddOrMail(item, commit: true, returned: true)) {
                         logger.Error("Trade item {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", item.Uid, item.Id, item.Amount, caller.CharacterId);
                     }
                     return;
@@ -303,7 +303,7 @@ public class TradeManager : IDisposable {
             GetTraders(caller).self.Items.Remove(item.Uid, out _);
         }
         logger.Error("Trade offer {Uid} ({ItemId}) of {CharacterId}: the window's stack was not written", item.Uid, item.Id, caller.CharacterId);
-        if (!caller.Item.AddOrMail(item, commit: true)) {
+        if (!caller.Item.AddOrMail(item, commit: true, returned: true)) {
             logger.Error("Trade item {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", item.Uid, item.Id, item.Amount, caller.CharacterId);
         }
         return false;
@@ -347,7 +347,7 @@ public class TradeManager : IDisposable {
                 // The room was checked under the same lock, so the add takes it; should it not, the item's row (the
                 // caller's own) goes to the mail and is not dropped. Written at once, so the piece's row and the
                 // lowered stack's are one stack again.
-                if (!caller.Item.AddOrMail(item, commit: true)) {
+                if (!caller.Item.AddOrMail(item, commit: true, returned: true)) {
                     logger.Error("Trade item {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", item.Uid, item.Id, item.Amount, caller.CharacterId);
                 }
             }
@@ -592,7 +592,7 @@ public class TradeManager : IDisposable {
                 // The row is this player's already (StoreTrade, or never moved on a cancel) and gets its slot here
                 // (commit). A failed bag write mails the row; when that fails too it stays this player's row, which
                 // the next login loads.
-                if (!trader.Session.Item.AddOrMail(item, commit: true)) {
+                if (!trader.Session.Item.AddOrMail(item, commit: true, returned: !success)) {
                     logger.Error("Trade item {Uid} ({ItemId} x{Amount}) not handed to {CharacterId}; the next login loads it", item.Uid,
                         item.Id, item.Amount, trader.Session.CharacterId);
                 }
