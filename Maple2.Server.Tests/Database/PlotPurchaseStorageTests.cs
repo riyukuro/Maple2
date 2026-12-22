@@ -7,6 +7,7 @@ using Caching;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Tests.Game;
@@ -27,6 +28,7 @@ public class PlotPurchaseStorageTests(bool mysql) {
     private const int MapId = 99000101;
     private const int Number = 7;
     private const int CubeItemId = 50000101;
+    private const int UnknownItemId = 50000999; // no metadata
     private static readonly TimeSpan Days = TimeSpan.FromDays(15);
 
     private TestGameSession test = null!;
@@ -97,6 +99,7 @@ public class PlotPurchaseStorageTests(bool mysql) {
         context.Maid.Where(maid => cubeIds.Contains(maid.Id)).ExecuteDelete();
         context.UgcMapCube.Where(cube => cube.UgcMapId == plotId).ExecuteDelete();
         context.UgcMap.Where(map => map.Id == plotId).ExecuteDelete();
+        context.Item.Where(item => item.OwnerId == owner).ExecuteDelete();
     }
 
     private static PlotCube Cube(int x) =>
@@ -142,6 +145,27 @@ public class PlotPurchaseStorageTests(bool mysql) {
         Assert.That(Buy(owner), Is.Not.Null);
         using GameStorage.Request db = storage.Context();
         cubeIds = [.. cubeIds, db.CreateCube(Info(owner), Cube(3))!.Id];
+    }
+
+    // A cube with a maid whose item the server does not know (an item taken out of the data).
+    private long AddUnknownCube(int x = 9) {
+        using var context = new Ms2Context(plain);
+        var cube = new Maple2.Database.Model.UgcMapCube { UgcMapId = plotId, X = (sbyte) x, Y = 2, Z = 3, ItemId = UnknownItemId };
+        context.UgcMapCube.Add(cube);
+        context.SaveChanges();
+        cubeIds = [.. cubeIds, cube.Id];
+        using GameStorage.Request db = storage.Context();
+        Assert.That(db.CreateMaid(new Maid {
+            Uid = cube.Id, OwnerId = owner, ItemId = UnknownItemId, MaidId = 4, CreationTime = 1700000000, ExpiryTime = 1702592000,
+            Profile = new MaidProfile { Name = "u" },
+        }), Is.Not.Null);
+        return cube.Id;
+    }
+
+    private (long[] Cubes, long[] Maids) RowIds() {
+        using var check = new Ms2Context(plain);
+        return ([.. check.UgcMapCube.Where(cube => cube.UgcMapId == plotId).Select(cube => cube.Id)],
+            [.. check.Maid.Where(maid => cubeIds.Contains(maid.Id)).Select(maid => maid.Id)]);
     }
 
     private void RequireMySql() {
@@ -272,6 +296,65 @@ public class PlotPurchaseStorageTests(bool mysql) {
             Assert.That(Forfeit(owner)?.OwnerId, Is.EqualTo(0));
             Assert.That(Row().Owner, Is.EqualTo(0));
             Assert.That(Rows(), Is.EqualTo((0, 0)));
+        });
+    }
+
+    // A cube of an unknown item is on no field and in no list, so nobody gave it up: its row and its maid stay.
+    [Test]
+    public void ForfeitKeepsTheCubeOfAnUnknownItem() {
+        Bought();
+        long unknown = AddUnknownCube();
+
+        Assert.That(Forfeit(owner)?.OwnerId, Is.EqualTo(0));
+        (long[] cubes, long[] maids) = RowIds();
+        Assert.Multiple(() => {
+            Assert.That(cubes, Is.EqualTo(new[] { unknown }));
+            Assert.That(maids, Is.EqualTo(new[] { unknown }));
+        });
+    }
+
+    [Test]
+    public void BuyKeepsTheCubeOfAnUnknownItem() {
+        long unknown = AddUnknownCube();
+
+        Assert.That(Buy(owner)?.OwnerId, Is.EqualTo(owner));
+        (long[] cubes, long[] maids) = RowIds();
+        Assert.Multiple(() => {
+            Assert.That(cubes, Is.EqualTo(new[] { unknown }));
+            Assert.That(maids, Is.EqualTo(new[] { unknown }));
+        });
+    }
+
+    // An expired plot's cubes go to its owner's storage. One of an unknown item goes there too, with its maid: the
+    // storage does not show the row, and has the cube once the item is known.
+    [Test]
+    public void ExpirySendsTheCubeOfAnUnknownItemToTheStorage() {
+        Bought();
+        long unknown = AddUnknownCube();
+        using (var context = new Ms2Context(plain)) {
+            context.UgcMap.Single(map => map.Id == plotId).ExpiryTime = DateTimeOffset.UtcNow.AddMinutes(-1);
+            context.SaveChanges();
+        }
+
+        using (GameStorage.Request db = storage.Context()) {
+            Assert.That(db.ExpirePlot(Info(owner), id => id == CubeItemId ? new Item(TestGameSession.Metadata(id)) : null), Is.True);
+        }
+        using (GameStorage.Request db = storage.Context()) {
+            Assert.That(db.GetItemGroups(owner, ItemGroup.Furnishing)[ItemGroup.Furnishing].Select(item => (item.Id, item.Amount)),
+                Is.EqualTo(new[] { (CubeItemId, 1) }), "the storage as loaded");
+        }
+        using var check = new Ms2Context(plain);
+        Maple2.Database.Model.Item stored = check.Item.AsNoTracking().Single(item => item.OwnerId == owner && item.ItemId == UnknownItemId);
+        Maple2.Database.Model.Maid maid = check.Maid.AsNoTracking().Single(row => row.OwnerId == owner && row.ItemId == UnknownItemId);
+        cubeIds = [.. cubeIds, maid.Id];
+        Assert.Multiple(() => {
+            Assert.That(Row().Owner, Is.EqualTo(0));
+            Assert.That(RowIds().Cubes, Is.Empty);
+            Assert.That((stored.Group, stored.Amount), Is.EqualTo((ItemGroup.Furnishing, 1)));
+            Assert.That(maid.Id, Is.EqualTo(stored.Id), "the maid follows its item");
+            Assert.That(maid.Id, Is.Not.EqualTo(unknown));
+            // Known again: the row loads as a cube item.
+            Assert.That(stored.Convert(TestGameSession.Metadata(UnknownItemId)).Amount, Is.EqualTo(1));
         });
     }
 

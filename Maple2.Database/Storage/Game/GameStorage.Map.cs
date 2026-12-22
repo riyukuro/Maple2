@@ -244,7 +244,8 @@ public partial class GameStorage {
         // Takes back an expired outdoor plot of plot.OwnerId: the row is left without an owner (pending sale), its cubes
         // are deleted and go to the owner's furnishing storage as new rows (a stored stack is not raised: a game server
         // that holds the storage writes its own amounts back), and a maid cube's maid moves to its item's row, as on a
-        // pickup. createItem makes the item of a cube's item id (null skips the cube). One transaction on a relational
+        // pickup. createItem makes the item of a cube's item id (null skips the cube). The cube of an unknown item goes to
+        // the storage too, as a row the storage leaves off until the item is known. One transaction on a relational
         // DB, on the owner and expiry re-read: a plot extended or given up since it was listed, or a cube removed
         // meanwhile, writes nothing, and a later check takes the plot. False then and on any failure; nothing is
         // written then. The request tracks none of the plot's rows after it, so a later save on it (the next plot of
@@ -298,7 +299,22 @@ public partial class GameStorage {
                 Context.UgcMapCube.RemoveRange(cubes);
                 var returned = new List<Maple2.Model.Game.Item>();
                 var maidItems = new List<(Model.Maid Maid, Maple2.Model.Game.Item Item)>();
+                var maidRows = new List<(Model.Maid Maid, Model.Item Row)>();
                 foreach (UgcMapCube cube in cubes) {
+                    if (!game.itemMetadata.TryGet(cube.ItemId, out _)) {
+                        // Its rarity is in the missing data: a row of 1 loads at the item's default (Item.LoadedRarity).
+                        var unknown = new Model.Item {
+                            ItemId = cube.ItemId, Rarity = 1, Group = ItemGroup.Furnishing, OwnerId = ownerId,
+                            Appearance = new ColorAppearance(default), SubType = cube.Template == null ? null : new ItemUgc(cube.Template, new Maple2.Model.Game.ItemBlueprint()),
+                        };
+                        Context.Item.Add(unknown);
+                        if (maids.Remove(cube.Id, out Model.Maid? kept)) {
+                            maidRows.Add((kept, unknown));
+                        }
+                        Logger.LogWarning("Expired plot {PlotId}: cube {CubeId} of unknown item {ItemId} goes to the storage of {OwnerId}",
+                            id, cube.Id, cube.ItemId, ownerId);
+                        continue;
+                    }
                     Maple2.Model.Game.Item? item = createItem(cube.ItemId);
                     if (item == null) {
                         Logger.LogWarning("Expired plot {PlotId}: cube {CubeId} item {ItemId} not returned (no item)", id, cube.Id, cube.ItemId);
@@ -338,15 +354,16 @@ public partial class GameStorage {
                     Context.Item.Add(row);
                     rows[item] = row;
                 }
+                maidRows.AddRange(maidItems.Select(entry => (entry.Maid, rows[entry.Item])));
 
                 if (!Context.TrySaveChanges()) {
                     return false;
                 }
                 // Each maid is re-keyed to its item's new row (as MoveMaid does on a pickup), in the same transaction.
-                if (maidItems.Count > 0) {
-                    foreach ((Model.Maid maid, Maple2.Model.Game.Item item) in maidItems) {
+                if (maidRows.Count > 0) {
+                    foreach ((Model.Maid maid, Model.Item row) in maidRows) {
                         Model.Maid moved = (Maple2.Model.Game.Maid) maid!;
-                        moved.Id = rows[item].Id;
+                        moved.Id = row.Id;
                         Context.Maid.Remove(maid);
                         Context.Maid.Add(moved);
                     }
@@ -949,16 +966,26 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
-        // Deletes a plot's cubes and their maids (the cubes do not go back to storage). On a relational DB the rows
-        // go at once, in the caller's transaction; otherwise they are removed with the caller's next save.
+        // Deletes a plot's cubes and their maids (the cubes do not go back to storage). The cube of an unknown item
+        // keeps its row and its maid, as in a save (SaveCubes): it is on no field, so nobody gave it up, and its cell
+        // is free (CellsFree). On a relational DB the rows go at once, in the caller's transaction; otherwise they are
+        // removed with the caller's next save.
         private void DeletePlotCubes(long ugcMapId) {
+            List<int> unknown = Context.UgcMapCube.Where(cube => cube.UgcMapId == ugcMapId).Select(cube => cube.ItemId).Distinct()
+                .AsEnumerable()
+                .Where(itemId => !game.itemMetadata.TryGet(itemId, out _))
+                .ToList();
+            if (unknown.Count > 0) {
+                Logger.LogWarning("Plot {PlotId}: the cubes of unknown items {ItemIds} keep their rows", ugcMapId, string.Join(", ", unknown));
+            }
             if (Context.Database.IsRelational()) {
                 // One statement each, maids first (a maid row has the id of its cube).
-                Context.Maid.Where(maid => Context.UgcMapCube.Any(cube => cube.Id == maid.Id && cube.UgcMapId == ugcMapId)).ExecuteDelete();
-                Context.UgcMapCube.Where(cube => cube.UgcMapId == ugcMapId).ExecuteDelete();
+                Context.Maid.Where(maid => Context.UgcMapCube.Any(cube => cube.Id == maid.Id && cube.UgcMapId == ugcMapId && !unknown.Contains(cube.ItemId)))
+                    .ExecuteDelete();
+                Context.UgcMapCube.Where(cube => cube.UgcMapId == ugcMapId && !unknown.Contains(cube.ItemId)).ExecuteDelete();
                 return;
             }
-            List<UgcMapCube> cubes = Context.UgcMapCube.Where(cube => cube.UgcMapId == ugcMapId).ToList();
+            List<UgcMapCube> cubes = Context.UgcMapCube.Where(cube => cube.UgcMapId == ugcMapId && !unknown.Contains(cube.ItemId)).ToList();
             List<long> ids = cubes.Select(cube => cube.Id).ToList();
             Context.Maid.RemoveRange(Context.Maid.Where(maid => ids.Contains(maid.Id)).ToList());
             Context.UgcMapCube.RemoveRange(cubes);
