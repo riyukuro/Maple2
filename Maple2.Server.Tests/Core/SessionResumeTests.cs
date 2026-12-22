@@ -31,6 +31,7 @@ public class SessionResumeTests {
         public int Disposes;
         public int Loops;
         public Action? WhenHeld;
+        public Action<int>? WhenRequest;
 
         protected override PatchType Type => PatchType.Ignore;
         protected override TimeSpan HoldTime => hold;
@@ -41,7 +42,9 @@ public class SessionResumeTests {
         public void Record() {
             OnPacket += (_, packet) => {
                 if (packet.Read<RecvOp>() == Request) {
-                    lock (Requests) Requests.Add(packet.ReadInt());
+                    int request = packet.ReadInt();
+                    lock (Requests) Requests.Add(request);
+                    WhenRequest?.Invoke(request);
                 }
             };
             OnLoop += () => Interlocked.Increment(ref Loops);
@@ -475,6 +478,45 @@ public class SessionResumeTests {
         session.Disconnect();
         Until(() => session.Closed && by.Closed, "both closed");
         Assert.That(session.Disposes, Is.EqualTo(1));
+    }
+
+    // A handler that closes the session while the next resume waits for it to end: neither waits for the other.
+    [Test]
+    public void ACloseByAHandler_DoesNotWaitForAResumeThatWaitsForIt() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Hold(client, session);
+        using CoreSession by = Reconnect(client, session);
+        Until(() => session.ResumedCount == 1, "resumed");
+        using var inHandler = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        long took = -1;
+        session.WhenRequest = _ => {
+            inHandler.Set();
+            go.Wait(Wait);
+            long start = Environment.TickCount64;
+            session.Disconnect();
+            Interlocked.Exchange(ref took, Environment.TickCount64 - start);
+        };
+        client.Send(1);
+        Assert.That(inHandler.Wait(Wait), Is.True);
+
+        using var next = new Client();
+        CoreSession second = next.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        bool resumed = true;
+        var resume = new Thread(() => resumed = session.ResumeOn(second, client.Received));
+        resume.Start();
+        Until(() => session.Held, "the resume took the session off its connection and waits for the handler");
+        go.Set();
+        Until(() => Interlocked.Read(ref took) >= 0, "the close ended");
+        Assert.That(resume.Join(Wait), Is.True);
+        second.Dispose();
+        Assert.Multiple(() => {
+            Assert.That(took, Is.LessThan(3000));
+            Assert.That(resumed, Is.False);
+            Assert.That(session.HeldCount, Is.EqualTo(1), "nothing is saved for a hold that is none");
+            Assert.That(session.Disposes, Is.EqualTo(1));
+        });
     }
 
     [Test]

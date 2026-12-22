@@ -277,6 +277,12 @@ public abstract partial class Session {
     }
 
     private void LinkLost(Session from) {
+        // A close ends its connection from a thread that may be in a handler, and a resume that waits for that handler
+        // has the HoldGate: not waited for.
+        if (Closing) {
+            from.CloseLink();
+            return;
+        }
         bool cut;
         lock (HoldGate) {
             if (Closing || held || Link != from) {
@@ -312,6 +318,9 @@ public abstract partial class Session {
             return false;
         }
         try {
+            if (Closing) { // by that handler: the close saves
+                return false;
+            }
             OnHeld();
         } catch (Exception ex) {
             Logger.Error(ex, "{Session} is not held", this);
@@ -402,6 +411,9 @@ public abstract partial class Session {
                 return false;
             }
             try {
+                if (Closing) {
+                    return false;
+                }
                 lock (sent) {
                     if (holdOver) {
                         return false;
