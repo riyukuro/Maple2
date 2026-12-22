@@ -40,7 +40,7 @@ public static class MiniGameBonus {
                     Logger.Error("Mini game bonus event {EventId}: item {ItemId} could not be made", gameEvent.Id, rewardItem.ItemId);
                     continue;
                 }
-                if (session.Item.AddOrMail(item, true)) {
+                if (session.Item.AddOrKeep(item, true)) {
                     record.RewardItems.Add(rewardItem);
                 } else {
                     Logger.Error("Mini game bonus event {EventId}: item {ItemId} went to neither bag nor mail", gameEvent.Id, rewardItem.ItemId);

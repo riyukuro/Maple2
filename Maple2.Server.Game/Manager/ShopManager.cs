@@ -1111,7 +1111,7 @@ public sealed class ShopManager {
 
     // Gives back amount of a stored and sent payment (the bought item, or part of it, could be neither added nor
     // mailed). Payment items come back as new copies of the rarities taken (the last stacks taken first), to the bag
-    // or else by mail; one that cannot be given is logged.
+    // or else by mail; one that neither takes is logged and mailed later.
     private void RefundPayment(HeldPayment held, int amount) {
         amount = Math.Clamp(amount, 0, held.Price);
         switch (held.Type) {
@@ -1127,7 +1127,7 @@ public sealed class ShopManager {
                     int back = Math.Min(left, taken);
                     left -= back;
                     Item? copy = session.Item.CreateItem(held.ItemId, rarity, back);
-                    if (copy == null || !session.Item.AddOrMail(copy, true, commit: true)) {
+                    if (copy == null || !session.Item.AddOrKeep(copy, true, commit: true)) {
                         logger.Error("Payment item {ItemId} x{Amount} (rarity {Rarity}) could not be given back to {CharacterId}",
                             held.ItemId, back, rarity, session.CharacterId);
                     }

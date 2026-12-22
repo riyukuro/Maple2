@@ -686,7 +686,7 @@ public sealed class HideAndSeekField {
             logger.Error("Hide and Seek game on {MapId}: reward item {ItemId} could not be made", field.MapId, itemId);
             return (0, 0);
         }
-        if (!player.Session.Item.AddOrMail(item, true)) {
+        if (!player.Session.Item.AddOrKeep(item, true)) {
             logger.Error("Hide and Seek game on {MapId}: reward item {ItemId} went to neither bag nor mail for {Player}", field.MapId, itemId, player.Value.Character.Name);
             return (0, 0);
         }

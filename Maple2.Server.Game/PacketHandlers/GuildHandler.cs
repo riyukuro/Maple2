@@ -619,7 +619,7 @@ public class GuildHandler : FieldPacketHandler {
             return;
         }
         Item? guildCoin = session.Field?.ItemDrop.CreateItem(Constant.GuildCoinId, Constant.GuildCoinRarity, coin);
-        if (guildCoin == null || !session.Item.AddOrMail(guildCoin, true)) {
+        if (guildCoin == null || !session.Item.AddOrKeep(guildCoin, true)) {
             Logger.Error("Guild {Source} coin of {CharacterId} not given", source, session.CharacterId);
         }
     }

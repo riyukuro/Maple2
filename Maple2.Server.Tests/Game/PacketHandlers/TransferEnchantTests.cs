@@ -61,6 +61,36 @@ public class TransferEnchantTests {
         });
     }
 
+    // Neither the bag nor the mail can store the output: the session keeps it, and its next save mails it once. Before, the
+    // gear and the meso were gone and the output with them.
+    [Test]
+    public void FailedBagAndMailWrite_MailsTheOutputAtTheNextSave() {
+        GameSession session = StartTransform(out Item gear);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
+        }
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
+                                                                               && entry.Entity.GetType().Name == "Item");
+        new TransferEnchantHandler { TableMetadata = test.TableMetadata }
+            .Handle(session, TestGameSession.Packet(writer => writer.WriteLong(gear.Uid)));
+        test.FailSave = null;
+        Assert.That(session.Item.Inventory.Find(GearId), Is.Empty);
+        Assert.That(MailedOutputs(), Is.Zero);
+
+        session.SessionSave();
+        session.SessionSave();
+
+        Assert.Multiple(() => {
+            Assert.That(MailedOutputs(), Is.EqualTo(3));
+            Assert.That(session.Item.Inventory.Find(OutputId), Is.Empty);
+        });
+    }
+
+    private int MailedOutputs() {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.GetAllMail(test.CharacterId).SelectMany(mail => mail.Items).Where(item => item.Id == OutputId).Sum(item => item.Amount);
+    }
+
     // EnchantTransform01 off: the inventory hides the transform button (uiinventorydialog.cpp:1008), so nothing is
     // transformed and nothing paid.
     [Test]

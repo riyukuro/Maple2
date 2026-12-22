@@ -568,7 +568,7 @@ public sealed class NpcScriptManager {
         foreach (Item newItem in presents) {
             int itemId = newItem.Id, amount = newItem.Amount;
             // The mesos are already taken: what the bag (or furnishing storage) cannot take goes by mail.
-            if (!session.Item.AddOrMail(newItem, true)) {
+            if (!session.Item.AddOrKeep(newItem, true)) {
                 logger.Error("Script reward {ItemId} x{Amount} of {CharacterId} not given", itemId, amount, session.CharacterId);
                 continue;
             }
@@ -714,7 +714,7 @@ public sealed class NpcScriptManager {
             }
         }
         foreach (Item item in taken) {
-            if (!session.Item.AddOrMail(item, true)) {
+            if (!session.Item.AddOrKeep(item, true)) {
                 logger.Error("Script function {FunctionId} price {ItemId} x{Amount} of {CharacterId} not given back", scriptFunction.FunctionId, item.Id, item.Amount, session.CharacterId);
             }
         }

@@ -182,7 +182,7 @@ public sealed class GuildVsGameField {
                             continue;
                         }
                         Item? item = field.ItemDrop.CreateItem(Constant.GuildCoinId, Constant.GuildCoinRarity, playerCoin);
-                        if (item == null || !player.Session.Item.AddOrMail(item, true)) {
+                        if (item == null || !player.Session.Item.AddOrKeep(item, true)) {
                             logger.Error("Guild vs game coin of {CharacterId} not given", player.Session.CharacterId);
                         }
                     }

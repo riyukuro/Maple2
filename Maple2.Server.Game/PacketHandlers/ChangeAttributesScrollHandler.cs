@@ -181,7 +181,7 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             // here: its copy would carry the uid of a row that may be marked to be deleted), by mail when the bag
             // refuses it.
             Item? back = session.Field?.ItemDrop.CreateItem(scroll.Id, scroll.Rarity, 1);
-            if (back == null || !session.Item.AddOrMail(back, commit: true)) {
+            if (back == null || !session.Item.AddOrKeep(back, commit: true)) {
                 Serilog.Log.Logger.Error("Remake scroll {ItemId} of {CharacterId} not given back", scroll.Id, session.CharacterId);
             }
             return ChangeAttributesScrollError.s_itemremake_error_server_fail_lack_lock_consume_item;

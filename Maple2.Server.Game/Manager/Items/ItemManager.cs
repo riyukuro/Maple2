@@ -242,6 +242,14 @@ public class ItemManager {
         }
     }
 
+    // AddOrMail for a new item its caller cannot take back or pay back: when the mail is not stored either, the item is
+    // kept and mailed again (MailOrKeep). False when the player does not have it yet.
+    public bool AddOrKeep(Item item, bool notifyNew = false, bool commit = false) {
+        lock (session.Item) {
+            return Inventory.Add(item, notifyNew, commit) || MailOrKeep(item);
+        }
+    }
+
     // Mails an item row that another owner holds (a mannequin's item): the row moves to the mail as it is.
     public bool MailHeldItem(Item item) {
         lock (session.Item) {

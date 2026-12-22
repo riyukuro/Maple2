@@ -408,7 +408,7 @@ public sealed class QuestManager {
             }
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
             mapCounted = CountMapAtStart(quest);
-            // The started row is stored before the accept items, which get their rows at once (AddOrMail): left to
+            // The started row is stored before the accept items, which get their rows at once (AddOrKeep): left to
             // the next session save, a crash or a failed save kept the stored row completed, so the quest could be
             // started again and its accept items given again. Not stored: the quest stays completed, nothing given.
             // The grant of the accept items is stored with it.
@@ -452,7 +452,7 @@ public sealed class QuestManager {
         }
 
         foreach (Item reward in acceptItems) {
-            if (!session.Item.AddOrMail(reward, true)) {
+            if (!session.Item.AddOrKeep(reward, true)) {
                 logger.Error("Failed to give quest reward {RewardId}", reward.Id);
             }
         }

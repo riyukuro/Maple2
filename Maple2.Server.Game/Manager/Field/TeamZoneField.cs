@@ -212,7 +212,7 @@ public sealed class TeamZoneField : IPvpZoneField {
                     Item? item = field.ItemDrop.CreateItem(constants.pvpBtiRewardItem, amount: count);
                     if (item == null) {
                         logger.Error("Team zone reward {ItemId} of {CharacterId} not given: no such item", constants.pvpBtiRewardItem, entry.CharacterId);
-                    } else if (!player.Session.Item.AddOrMail(item, notifyNew: true, commit: true)) {
+                    } else if (!player.Session.Item.AddOrKeep(item, notifyNew: true, commit: true)) {
                         logger.Warning("Team zone reward {ItemId} x{Count} of {CharacterId} not given", constants.pvpBtiRewardItem, count, entry.CharacterId);
                     }
                 }

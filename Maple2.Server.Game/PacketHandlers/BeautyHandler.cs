@@ -970,7 +970,7 @@ public class BeautyHandler : FieldPacketHandler {
     }
 
     // Gives back a stored and sent fee whose change could not be applied after its store. Paying items come back as
-    // new copies of the ids and rarities taken, to the bag or else by mail; one that cannot be given is logged.
+    // new copies of the ids and rarities taken, to the bag or else by mail; one that neither takes is logged and mailed later.
     private void RefundFee(GameSession session, HeldFee fee) {
         switch (fee.Type) {
             case ShopCurrencyType.Meso:
@@ -979,7 +979,7 @@ public class BeautyHandler : FieldPacketHandler {
             case ShopCurrencyType.Item:
                 foreach ((_, int amount, int itemId, int rarity) in fee.Stacks ?? []) {
                     Item? copy = session.Item.CreateItem(itemId, rarity, amount);
-                    if (copy == null || !session.Item.AddOrMail(copy, true, commit: true)) {
+                    if (copy == null || !session.Item.AddOrKeep(copy, true, commit: true)) {
                         Logger.Error("Beauty fee item {ItemId} x{Amount} (rarity {Rarity}) could not be given back to {CharacterId}",
                             itemId, amount, rarity, session.CharacterId);
                     }

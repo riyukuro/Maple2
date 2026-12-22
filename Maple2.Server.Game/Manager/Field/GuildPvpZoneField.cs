@@ -407,7 +407,7 @@ public sealed class GuildPvpZoneField : IPvpZoneField {
                     Item? item = field.ItemDrop.CreateItem(constants.PvpGuildRewardItem, amount: count);
                     if (item == null) {
                         logger.Error("Guild PvP reward {ItemId} of {CharacterId} not given: no such item", constants.PvpGuildRewardItem, characterId);
-                    } else if (!player.Session.Item.AddOrMail(item, notifyNew: true, commit: true)) {
+                    } else if (!player.Session.Item.AddOrKeep(item, notifyNew: true, commit: true)) {
                         logger.Warning("Guild PvP reward {ItemId} x{Count} of {CharacterId} not given", constants.PvpGuildRewardItem, count, characterId);
                     }
                 }

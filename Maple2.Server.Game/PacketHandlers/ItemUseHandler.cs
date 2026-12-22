@@ -1062,7 +1062,7 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
         foreach (Item reward in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
-            if (!session.Item.AddOrMail(reward, true)) {
+            if (!session.Item.AddOrKeep(reward, true)) {
                 Logger.Error("Festival item {ItemId} reward {RewardId} x{Amount} was neither added nor mailed to {CharacterId}",
                     item.Id, reward.Id, reward.Amount, session.CharacterId);
             }
@@ -1594,7 +1594,7 @@ public class ItemUseHandler : FieldPacketHandler {
         foreach (Item reward in rewards) {
             // Only a failed item write gets here (TakesAll checked the bag and furnishing storage); the map is
             // gone, so the reward goes by mail.
-            if (!session.Item.AddOrMail(reward, true)) {
+            if (!session.Item.AddOrKeep(reward, true)) {
                 Logger.Error("Treasure map {ItemId} reward {RewardId} x{Amount} was neither added nor mailed to {CharacterId}",
                     item.Id, reward.Id, reward.Amount, session.CharacterId);
             }
