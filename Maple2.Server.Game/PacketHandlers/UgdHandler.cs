@@ -82,7 +82,7 @@ public class UgdHandler : FieldPacketHandler {
                 }
                 session.Send(UgdPacket.Project(sub, code, saved));
                 // Refused for a project the room does not hold: the list tells the client which one it holds.
-                if (code == DesignLabProjects.Code.Failed && session.Field?.DesignLab?.Project?.Id != id) {
+                if (code == DesignLabProjects.Code.Failed && id != 0 && session.Field?.DesignLab?.Project?.Id != id) {
                     HandleProject(session, UgdSub.List, packet, banned);
                 }
                 return;
