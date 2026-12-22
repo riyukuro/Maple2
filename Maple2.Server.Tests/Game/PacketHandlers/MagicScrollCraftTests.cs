@@ -234,4 +234,32 @@ public class MagicScrollCraftTests {
             Assert.That(session.Currency.Meso, Is.EqualTo(Meso + 7));
         });
     }
+
+    // The scroll's row cannot be written: the stones and the meso stay, in the database too, and the next craft gives
+    // one scroll. Before, the price was stored first and the scroll was lost.
+    [Test]
+    public void Craft_TheScrollIsNotStored_ThePriceStays() {
+        GameSession session = Start(3000, 0, Meso + 7);
+        long stoneUid = session.Item.Inventory.Find(StoneId).Single().Uid;
+        test.FailSave = TestGameSession.NewItem(ScrollId);
+
+        Craft(session);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(Count(session, ScrollId), Is.Zero);
+            Assert.That(Count(session, StoneId), Is.EqualTo(3000));
+            Assert.That(test.Row(stoneUid)?.Amount, Is.EqualTo(3000));
+            Assert.That(session.Currency.Meso, Is.EqualTo(Meso + 7));
+        });
+
+        Craft(session);
+        Craft(session); // too few stones and mesos for another
+
+        Assert.Multiple(() => {
+            Assert.That(Count(session, ScrollId), Is.EqualTo(1));
+            Assert.That(test.Row(stoneUid)?.Amount, Is.EqualTo(1000));
+            Assert.That(StoredMeso(), Is.EqualTo(7));
+        });
+    }
 }

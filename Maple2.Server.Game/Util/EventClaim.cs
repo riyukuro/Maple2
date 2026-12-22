@@ -38,30 +38,9 @@ public static class EventClaim {
             rows.Clear();
             mails.Clear();
             foreach (Item item in items) {
-                item.Slot = -1;
-                if (toBag) {
-                    Item? row = db.CreateItem(session.CharacterId, item);
-                    if (row == null) {
-                        return false;
-                    }
-                    rows.Add(row);
-                    continue;
-                }
-                Mail? mail = db.CreateMail(new Mail {
-                    Type = MailType.System,
-                    ReceiverId = session.CharacterId,
-                    Content = "50000000", // id from string/en/systemmailcontentna.xml, as ItemManager.MailItem
-                });
-                if (mail == null) {
+                if (!StoredGift.Write(session, db, item, toBag, rows, mails)) {
                     return false;
                 }
-                Item? attached = db.CreateItem(mail.Id, item);
-                if (attached == null) {
-                    return false;
-                }
-                mail.Items.Add(attached);
-                mails.Add(mail);
-                rows.Add(attached);
             }
             if (!SaveValues(db, session, characterValues, accountValues)) {
                 return false;
@@ -90,13 +69,7 @@ public static class EventClaim {
                 // The claim is stored: a throw from here on is logged and the claim still answers as given (a throw out
                 // of the commit's actions answered "not stored" for a claim that was, and the handler sent no reply).
                 // Each mark is set on its own, so one that throws does not keep the others from memory.
-                foreach (Mark mark in marks) {
-                    try {
-                        session.GameEvent.Set(mark.EventId, mark.Type, mark.Value);
-                    } catch (Exception ex) {
-                        Logger.Error(ex, "Event claim: stored mark {Type} of event {EventId} not set in memory for {CharacterId}", mark.Type, mark.EventId, session.CharacterId);
-                    }
-                }
+                SetMarks(session, marks);
                 try {
                     afterCommit?.Invoke();
                 } catch (Exception ex) {
@@ -120,7 +93,7 @@ public static class EventClaim {
                 });
             } catch { /* ignored */ }
         }
-        return rows;
+        return toBag ? rows : mails.SelectMany(mail => mail.Items).ToList();
     }
 
     // One mail of an event's own gift: the mail as it is to be made (its text, meso and merets) and its items.
@@ -165,6 +138,25 @@ public static class EventClaim {
             session.Mail.Notify(true);
         }
         return true;
+    }
+
+    // Marks stored in a caller's own transaction (StoredGift): save writes them, set puts them in memory once it
+    // committed. Null (logged) when a mark's value is not held.
+    internal static (Func<GameStorage.Request, bool> Save, Action Set)? Marks(GameSession session, IReadOnlyList<Mark> marks) {
+        if (Values(session, marks) is not var (characterValues, accountValues)) {
+            return null;
+        }
+        return (db => SaveValues(db, session, characterValues, accountValues), () => SetMarks(session, marks));
+    }
+
+    private static void SetMarks(GameSession session, IReadOnlyList<Mark> marks) {
+        foreach (Mark mark in marks) {
+            try {
+                session.GameEvent.Set(mark.EventId, mark.Type, mark.Value);
+            } catch (Exception ex) {
+                Logger.Error(ex, "Event claim: stored mark {Type} of event {EventId} not set in memory for {CharacterId}", mark.Type, mark.EventId, session.CharacterId);
+            }
+        }
     }
 
     // The marks as the values to store, split by where they are kept; null (logged) when one is not held.

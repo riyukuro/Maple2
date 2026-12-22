@@ -77,6 +77,32 @@ public sealed class TestGameSession {
     }
     private readonly SaveFault faults = new();
 
+    // For FailSave: refuses the write of a new row of the item (a gift that cannot be stored), nothing else.
+    public static Func<DbContext, bool> NewItem(int itemId) => context =>
+        context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State == EntityState.Added && entry.Entity.ItemId == itemId);
+
+    // The amount of the item in the character's mails, as the database has them.
+    public int Mailed(int itemId) {
+        using GameStorage.Request db = Storage.Context();
+        return db.GetAllMail(CharacterId).SelectMany(mail => mail.Items).Where(item => item.Id == itemId).Sum(item => item.Amount);
+    }
+
+    // The wallet and an item's owner as the database has them, whatever the session holds in memory.
+    public long StoredMeso() {
+        using var context = new Maple2.Database.Context.Ms2Context(Options);
+        return context.Character.AsNoTracking().Single(row => row.Id == CharacterId).Currency.Meso;
+    }
+
+    public long StoredMeret() {
+        using var context = new Maple2.Database.Context.Ms2Context(Options);
+        return context.Account.AsNoTracking().Single(row => row.Id == AccountId).Currency.Meret;
+    }
+
+    public bool StoredInBag(long uid) {
+        using var context = new Maple2.Database.Context.Ms2Context(Options);
+        return context.Item.AsNoTracking().Any(row => row.Id == uid && row.OwnerId == CharacterId && row.Amount > 0);
+    }
+
     private readonly LRUCache<int, ItemMetadata> items = new(1024, 1);
     private readonly ScriptMetadataStorage scripts = new(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
     private readonly Dictionary<int, GameEvent> events = new();

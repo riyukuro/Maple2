@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -145,49 +146,34 @@ public class MasteryHandler : FieldPacketHandler {
             return;
         }
 
-        // The fee and the materials are stored in one transaction before the product is given (TrySavePurchase stores
-        // the currency with the materials' rows as the take leaves them; memory at the commit). Before, both were taken
-        // in memory only, left to the next session save, while the product was a new row at once: a crash in between
-        // kept the product, the fee and the materials, so the craft could be made again.
+        // The fee, the materials and the products' rows are stored in one transaction (StoredGift). Before, the products
+        // were written after the take's own save, so a crash or a failed write in between lost them with the price paid.
         Dictionary<long, int>? materials = session.Item.Inventory.PickCraftIngredients(entry.RequiredItems);
         if (materials == null) {
             session.Currency.ReturnMeso(entry.RequiredMeso, notify: false);
             session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_lack_item));
             return;
         }
-        bool taken = false;
-        if (!session.TrySavePurchase(db => {
-                foreach ((long uid, int amount) in materials) {
-                    if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
-                        return false;
-                    }
-                }
-                db.AfterCommit(() => {
-                    taken = true;
-                    foreach ((long uid, int amount) in materials) {
-                        if (!session.Item.Inventory.ConsumeStored(uid, amount)) {
-                            // Stored as taken, but the stack left the bag between its save and the commit: where it
-                            // went keeps it, so the craft gives nothing (logged so it is seen).
-                            taken = false;
-                            Logger.Error("Mastery craft {RecipeId}: material {ItemUid} x{Amount} stored as taken but not taken from the bag of {CharacterId}",
-                                recipeId, uid, amount, session.CharacterId);
-                        }
-                    }
-                });
-                return true;
-            })) {
-            // Nothing stored: the fee comes back, the materials stay.
+        int factor = session.Mastery.DoubleFactor(MasteryRules.DoubleReward(entry.Type));
+        List<Item> items = entry.RewardItems
+            .Select(reward => session.Field?.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount * factor))
+            .OfType<Item>()
+            .ToList();
+        // Nothing is taken when no product can be made.
+        if (items.Count == 0 && entry.RewardItems.Count > 0) {
             session.Currency.ReturnMeso(entry.RequiredMeso, notify: false);
+            session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_unknown));
+            return;
+        }
+        // Nothing stored, or a material that left the bag meanwhile: nothing given, the fee back. The client still
+        // waits for an answer: the craft is refused as with a material missing.
+        StoredGift? gift = StoredGift.Store(session, items, materials.Select(pair => (pair.Key, pair.Value)).ToList(),
+            undo: () => session.Currency.ReturnMeso(entry.RequiredMeso, notify: false));
+        if (gift == null) {
             session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_lack_item));
             return;
         }
-
         session.Currency.NotifyMeso();
-        if (!taken) {
-            // The client still waits for an answer: the craft is refused as with a material missing.
-            session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_lack_item));
-            return;
-        }
 
         if (!entry.NoRewardExp) {
             // The gain the client's craft dialog shows: the recipe's mastery raised by the type's ability.
@@ -205,17 +191,7 @@ public class MasteryHandler : FieldPacketHandler {
             }
         }
 
-        int factor = session.Mastery.DoubleFactor(MasteryRules.DoubleReward(entry.Type));
-        foreach (ItemComponent rewardItem in entry.RewardItems) {
-            Item? item = session.Field?.ItemDrop.CreateItem(rewardItem.ItemId, rewardItem.Rarity, rewardItem.Amount * factor);
-            if (item == null) {
-                continue;
-            }
-
-            if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailOrKeep(item);
-            }
-        }
+        gift.Hand();
         // KMS2 sends the crafted item list right after the bag updates, before the exp and the trophies.
         session.Send(MasteryPacket.GetCraftedItem(entry.Type, (ICollection<ItemComponent>) entry.RewardItems));
         // A recipe with exceptRewardExp gives no exp, as a gather of one gives none (MasteryManager.Gather). The KR quest

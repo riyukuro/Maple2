@@ -536,8 +536,9 @@ public class InventoryManager {
     }
 
     // Whether Add of each of the items in turn takes all of them. Currency and medals need no slot; the
-    // furnishing items need room in furnishing storage for all of them together.
-    public bool TakesAll(IEnumerable<Item> adds) {
+    // furnishing items need room in furnishing storage for all of them together. taken: amounts used up before the adds
+    // (uid, amount), whose room counts.
+    public bool TakesAll(IEnumerable<Item> adds, IReadOnlyDictionary<long, int>? taken = null) {
         lock (session.Item) {
             Item[] furnishings = adds.Where(item => !item.IsCurrency() && !item.Type.IsMedal && item.Type.IsFurnishing).ToArray();
             if (furnishings.Length > 0 && !session.Item.Furnishing.Takes(furnishings)) {
@@ -546,7 +547,7 @@ public class InventoryManager {
             foreach (IGrouping<InventoryType, Item> group in adds
                          .Where(item => !item.IsCurrency() && !item.Type.IsMedal && !item.Type.IsFurnishing)
                          .GroupBy(item => item.Inventory)) {
-                if (!tabs.TryGetValue(group.Key, out ItemCollection? items) || !items.TakesAll(group)) {
+                if (!tabs.TryGetValue(group.Key, out ItemCollection? items) || !items.TakesAll(group, taken)) {
                     return false;
                 }
             }
@@ -747,32 +748,23 @@ public class InventoryManager {
     }
 
     // Takes a plan's amounts from the bag and stores their rows at once, in one purchase save (with the currency) or
-    // not at all, for a use whose gift gets its rows at once (an item box's items, a ticket's reward): left to the
-    // session save, a crash after the gift was stored kept the box, key or ticket, which then gave it again. Memory
-    // follows once the save is committed. False when the plan is null or the save is refused (nothing is taken then),
-    // or when a stored take was not taken from the bag (below): no gift is given then.
-    // A uid named more than once (a craft's materials and its scroll from one stack) is taken once, the amounts
-    // summed, so the stored check sees the whole take against the stack.
+    // not at all: left to the session save, a crash after the use's gift was stored kept the box, key or ticket, which
+    // then gave it again. For a use that gives new items, StoredGift stores them in the same transaction. Memory
+    // follows once the save is committed. False when the plan is null or the save is refused, or when a stack left the
+    // bag before the commit (TakeStored): nothing is taken then, and the caller gives nothing.
     public bool ConsumeNow(IReadOnlyList<(long Uid, int Amount)>? parts) {
         if (parts == null || parts.Count == 0) {
             return false;
         }
-        List<(long Uid, int Amount)> plan = parts.GroupBy(part => part.Uid)
-            .Select(group => (group.Key, group.Sum(part => part.Amount))).ToList();
-        bool taken = true;
+        List<(long Uid, int Amount)> plan = MergeTake(parts);
+        bool taken = false;
         var held = new List<int>();
         if (!session.TrySavePurchase(db => {
-                foreach ((long uid, int amount) in plan) {
-                    if (!SaveConsumed(db, uid, amount)) {
-                        return false;
-                    }
+                if (!SaveTaken(db, plan)) {
+                    return false;
                 }
                 // Under the account lock, so no session save between the commit and memory writes the old amount.
-                db.AfterCommit(() => {
-                    foreach ((long uid, int amount) in plan) {
-                        taken &= ConsumeStored(uid, amount, held);
-                    }
-                });
+                db.AfterCommit(() => taken = TakeStored(plan, held));
                 return true;
             })) {
             return false;
@@ -780,15 +772,36 @@ public class InventoryManager {
         // The held counts after the save, which no longer holds the account lock: a quest they complete stores
         // itself with a purchase save of its own (QuestManager.Complete).
         UpdateHeld(held);
-        // Not taken: an item left the bag between its save and the commit (the bag lock is not held across the
-        // transaction); its row is stored as spent while the item where it went keeps its amount in memory, and that
-        // place's next save writes it back. Chosen here: no gift then, so the kept item does not give it a second
-        // time; what of the plan was taken stays taken.
-        if (!taken) {
-            logger.Error("ConsumeNow: a stored take was not taken from the bag of {CharacterId}; nothing given", session.CharacterId);
+        return taken;
+    }
+
+    // A uid named more than once (a craft's materials and its scroll from one stack) is taken once, the amounts
+    // summed, so the stored check sees the whole take against the stack.
+    public static List<(long Uid, int Amount)> MergeTake(IReadOnlyList<(long Uid, int Amount)> parts) {
+        return parts.GroupBy(part => part.Uid).Select(group => (group.Key, group.Sum(part => part.Amount))).ToList();
+    }
+
+    // Writes the plan's stacks as the take leaves them (SaveConsumed); false when the bag does not hold one of them.
+    public bool SaveTaken(GameStorage.Request db, IReadOnlyList<(long Uid, int Amount)> plan) {
+        return plan.All(part => SaveConsumed(db, part.Uid, part.Amount));
+    }
+
+    // Takes the plan from the bag in memory once SaveTaken committed, all of it or none. None (false, logged) when a
+    // stack left the bag between its save and the commit (the bag lock is not held across the transaction): the place
+    // it went to keeps it and writes it with its next save, the stacks still here are written back now, and the caller
+    // gives nothing, so what is kept does not give it a second time.
+    public bool TakeStored(IReadOnlyList<(long Uid, int Amount)> plan, List<int> held) {
+        lock (session.Item) {
+            if (plan.All(part => Get(part.Uid) is { } item && !item.IsExpired() && item.Amount >= part.Amount)) {
+                return plan.All(part => ConsumeStored(part.Uid, part.Amount, held));
+            }
+            Item[] kept = plan.Select(part => Get(part.Uid)).OfType<Item>().ToArray();
+            using GameStorage.Request db = session.GameStorage.Context();
+            bool written = kept.Length == 0 || db.SaveItems(session.CharacterId, kept);
+            logger.Error("A stored take of {Uids} was not taken from the bag of {CharacterId}; nothing given (stacks kept written: {Written})",
+                string.Join(",", plan.Select(part => part.Uid)), session.CharacterId, written);
             return false;
         }
-        return true;
     }
 
     // The held counts of quests for the items a ConsumeStored with a held list took (once per item id).

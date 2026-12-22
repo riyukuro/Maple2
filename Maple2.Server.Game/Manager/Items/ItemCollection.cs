@@ -311,16 +311,22 @@ public class ItemCollection : IEnumerable<Item> {
     // to its own slot when that slot is free, else on the stacks it can join (the bag's and the items placed before
     // it), and what is left takes an open slot. An item of more than SlotMax goes in as pieces of at most SlotMax
     // (InventoryManager.Add), each on the stacks first, so what is left of it takes a slot per SlotMax.
-    public bool TakesAll(IEnumerable<Item> adds) {
+    // spent: amounts taken from the stacks before the adds (uid, amount); a stack taken whole leaves its slot open.
+    public bool TakesAll(IEnumerable<Item> adds, IReadOnlyDictionary<long, int>? spent = null) {
         mutex.EnterReadLock();
         try {
             var placed = new List<(Item Item, int Amount)>();
             var taken = new HashSet<short>();
+            int open = OpenSlots;
             foreach (Item existing in GetInternalEnumerator()) {
-                placed.Add((existing, existing.Amount));
+                int left = existing.Amount - (spent?.GetValueOrDefault(existing.Uid) ?? 0);
+                if (left <= 0) {
+                    open++;
+                    continue;
+                }
+                placed.Add((existing, left));
                 taken.Add(existing.Slot);
             }
-            int open = OpenSlots;
             foreach (Item add in adds) {
                 int remaining = add.Amount;
                 int slotMax = Math.Max(1, add.Metadata.Property.SlotMax);

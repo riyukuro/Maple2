@@ -10,6 +10,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 using static Maple2.Model.Error.EnchantScrollError;
 
@@ -253,32 +254,29 @@ public class EnchantScrollHandler : FieldPacketHandler {
         }
 
         // The ingredients are counted as the client counts them (a tag by any item of the tag, an id at any rank);
-        // locked and expired items are not taken. The meso and the ingredients are stored in one save before the
-        // rewards are given (their rows are made by the bag's add right after). Before, both were taken in memory
-        // only, left to the next session save, while each reward was a new row at once: a crash in between kept the
-        // rewards and gave the price back, so the craft could be made again. Not under the bag lock (a session save
-        // takes the account lock, then the bag's); a stack that changes between the pick and the save fails the save's
-        // check or its take, and the craft gives nothing with the meso back.
+        // locked and expired items are not taken. The meso, the ingredients and the rewards' rows are stored in one
+        // transaction (StoredGift). Before, the rewards were written after the take's own save, so a crash or a failed
+        // write in between lost them with the price paid.
         Dictionary<long, int>? ingredients = session.Item.Inventory.PickCraftIngredients(recipe.RequiredItems);
-        if (ingredients == null || !session.Item.Inventory.ConsumeNow(ingredients.Select(pair => (pair.Key, pair.Value)).ToList())) {
+        IEnumerable<ItemComponent> rewards = recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll);
+        List<Item> items = rewards
+            .Select(reward => session.Field.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount))
+            .OfType<Item>()
+            .ToList();
+        // Nothing is taken when the ingredients are not there or no reward can be made.
+        if (ingredients == null || items.Count == 0) {
             session.Currency.ReturnMeso(recipe.RequiredMeso);
             return;
         }
-        session.Currency.NotifyMeso();
-
-        var given = new List<(int, short)>();
-        IEnumerable<ItemComponent> rewards = recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll);
-        foreach (ItemComponent reward in rewards) {
-            Item? item = session.Field?.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount);
-            if (item == null) {
-                continue;
-            }
-
-            given.Add((item.Id, (short) item.Rarity));
-            if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailOrKeep(item);
-            }
+        List<(int, short)> given = items.Select(item => (item.Id, (short) item.Rarity)).ToList();
+        StoredGift? gift = StoredGift.Store(session, items, ingredients.Select(pair => (pair.Key, pair.Value)).ToList(),
+            undo: () => session.Currency.ReturnMeso(recipe.RequiredMeso));
+        if (gift == null) {
+            return;
         }
+        session.Currency.NotifyMeso();
+        gift.Hand();
+
         // Client OnEnchantScroll mode 4: the notice of the items made, then the mastery window is refreshed.
         session.Send(EnchantScrollPacket.Reward(given));
     }

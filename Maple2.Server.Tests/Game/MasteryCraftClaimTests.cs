@@ -19,14 +19,14 @@ public class MasteryCraftClaimTests {
     private const int Product = 20099901;
     private TestGameSession test = null!;
 
-    private (GameSession Session, Item Stack) Start() {
+    private (GameSession Session, Item Stack) Start(int product = Product) {
         test = new TestGameSession();
         test.Register(TestGameSession.Metadata(Product));
         Item stack = test.Store(TestGameSession.Metadata(Material, type: 4, slotMax: 99), amount: 5);
         var recipe = new MasteryRecipeTable.Entry(RecipeId, MasteryType.Blacksmithing, NoRewardExp: true, RequiredMastery: 0,
             RequiredMeso: 100, RequiredQuests: [], RequiredLevel: 0, RewardExp: 0, RewardMastery: 10, HighRateLimitCount: 5,
             NormalRateLimitCount: 10, RequiredItems: [new ItemComponent(Material, 1, 3, ItemTag.None)], HabitatMapId: [],
-            RewardItems: [new ItemComponent(Product, 1, 1, ItemTag.None)]);
+            RewardItems: [new ItemComponent(product, 1, 1, ItemTag.None)]);
         test.SetTable(new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry> { [RecipeId] = recipe }));
         test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
         GameSession session = test.Start();
@@ -116,6 +116,48 @@ public class MasteryCraftClaimTests {
             Assert.That(Held(session, Material), Is.EqualTo(2));
             Assert.That(test.Row(stack.Uid)!.Amount, Is.EqualTo(2));
             Assert.That(session.Currency.Meso, Is.EqualTo(900));
+        });
+    }
+
+    // The product's row cannot be written: the materials and the fee stay, and the next craft gives one product.
+    // Before, the materials were stored taken first and the product was lost.
+    [Test]
+    public void AProductThatIsNotStoredTakesNothing() {
+        (GameSession session, Item stack) = Start();
+        test.FailSave = TestGameSession.NewItem(Product);
+
+        Craft(session);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(test.Row(stack.Uid)!.Amount, Is.EqualTo(5));
+            Assert.That(Held(session, Material), Is.EqualTo(5));
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(Held(session, Product), Is.EqualTo(0));
+        });
+
+        Craft(session);
+
+        Assert.Multiple(() => {
+            Assert.That(Held(session, Product), Is.EqualTo(1));
+            Assert.That(Held(session, Material), Is.EqualTo(2));
+            Assert.That(session.Currency.Meso, Is.EqualTo(900));
+        });
+    }
+
+    // A recipe whose product no item table has: the client is answered and nothing is taken. Before, the materials and
+    // the fee were taken for nothing.
+    [Test]
+    public void AProductThatCannotBeMadeTakesNothing() {
+        (GameSession session, Item stack) = Start(product: 29999999);
+
+        Craft(session);
+
+        Assert.Multiple(() => {
+            Assert.That(test.Row(stack.Uid)!.Amount, Is.EqualTo(5));
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(test.TakeSent().Select(System.Convert.ToHexString),
+                Does.Contain(System.Convert.ToHexString(MasteryPacket.Error(MasteryError.s_mastery_error_unknown).ToArray())));
         });
     }
 }
