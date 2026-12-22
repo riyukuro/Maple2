@@ -138,7 +138,18 @@ public sealed partial class GameSession : Core.Network.Session {
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global
     // ReSharper disable UnusedAutoPropertyAccessor.Global
-    public required GameStorage GameStorage { get; init; }
+    public required GameStorage GameStorage {
+        // A write of the session's rows made on a field's thread beside its save (an item given, a quest's row) comes
+        // after a save of it that is still being written (GameSession.Background.cs), as it did when that save ran here.
+        get {
+            if (running != null && WorldCallDeadline.FieldThread) {
+                WaitForWrite();
+            }
+            return gameStorage;
+        }
+        init => gameStorage = value;
+    }
+    private readonly GameStorage gameStorage = null!;
     public required WorldClient World { get; init; }
     public required ItemMetadataStorage ItemMetadata { get; init; }
     public required SkillMetadataStorage SkillMetadata { get; init; }
@@ -793,6 +804,8 @@ public sealed partial class GameSession : Core.Network.Session {
     public long SummonedPetUid => Pet?.Pet.Uid ?? resummonPetUid;
 
     private void LeaveField() {
+        // The end of a save that is still being written changes the state it was made from: before anything is left.
+        SettleSaves();
         entryCounted = default;
         InteractStarted.Clear();
         InteractStartTick = null;
@@ -942,6 +955,15 @@ public sealed partial class GameSession : Core.Network.Session {
 
     private bool PrepareFieldInternal(int mapId, out FieldManager? newField, int portalId, long ownerId, int roomId, in Vector3 position, in Vector3 rotation,
                                       Action? beforeMove, Action? moveUndone = null) {
+        // A save that fails for good ends the session: it moves nowhere then.
+        if (running != null) {
+            SettleSaves();
+            if (CloseBegun) {
+                fieldChangeRefusal = "the session is closed";
+                newField = null;
+                return false;
+            }
+        }
         InvincibleArrival = false;
         fieldChangeMigrated = false;
         fieldChangeRefusal = null;
@@ -1337,7 +1359,7 @@ public sealed partial class GameSession : Core.Network.Session {
         EntryConditions();
 
         // A save that cannot be stored ends the session: nothing more is done on it.
-        if (!SessionSave()) {
+        if (!SaveAtEntry()) {
             return false;
         }
 
@@ -2374,6 +2396,8 @@ public sealed partial class GameSession : Core.Network.Session {
             Scheduler.Stop();
             if (OnLoop != null) OnLoop -= Scheduler.InvokeAll;
             server.OnDisconnected(this);
+            // A save that is still being written: waited for here, not on the field's thread, which only ends it.
+            WaitForWrite();
             CloseLeaveField();
             Player.Value.Character.Channel = -1;
             Player.Value.Account.Online = false;
@@ -2809,6 +2833,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (StoreRefused("SessionSave") || NestedStore("SessionSave")) {
             return SaveResult.Failed;
         }
+        // One save at a time: one still being written ends first, with what it changes in memory.
+        SettleSaves();
         // Rows of their own, so a mail that fails again does not fail the save.
         Item?.MailKept();
         bool outer = BeginStoreScope();
@@ -2817,6 +2843,7 @@ public sealed partial class GameSession : Core.Network.Session {
         long lockToken = 0;
         bool unknown = false;
         try {
+            BeginOtherStore();
             LockTake take = AcquireLock(AccountId, out lockToken, last ? LastSaveLockTries : 5);
             locked = take == LockTake.Taken;
             if (take == LockTake.Held) {
@@ -2845,6 +2872,7 @@ public sealed partial class GameSession : Core.Network.Session {
             Logger.Error(ex, "SessionSave failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return SaveResult.Failed;
         } finally {
+            EndOtherStore();
             if (locked) {
                 ReleaseLock(AccountId, lockToken);
             }
@@ -2908,7 +2936,11 @@ public sealed partial class GameSession : Core.Network.Session {
         if (!TimedSaveDue(field)) {
             return;
         }
-        switch (LockedSave(tries: 1, TimeSpan.Zero)) {
+        SaveThen(tries: 1, TimeSpan.Zero, cutUnknown: true, result => TimedSaveEnded(field, result));
+    }
+
+    private void TimedSaveEnded(FieldManager field, SaveResult result) {
+        switch (result) {
             case SaveResult.Stored:
                 return;
             case SaveResult.ResetRunning:
@@ -2926,7 +2958,11 @@ public sealed partial class GameSession : Core.Network.Session {
         if (!TimedSaveDue(field)) {
             return;
         }
-        switch (LockedSave(tries: 1, TimeSpan.Zero)) {
+        SaveThen(tries: 1, TimeSpan.Zero, cutUnknown: true, result => TimedSaveRetryEnded(field, result));
+    }
+
+    private void TimedSaveRetryEnded(FieldManager field, SaveResult result) {
+        switch (result) {
             case SaveResult.Stored:
                 return;
             case SaveResult.ResetRunning:
@@ -3152,6 +3188,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             EnterStore();
             entered = true;
+            BeginOtherStore();
             LockTake take;
             try {
                 take = AcquireLock(AccountId, out lockToken);
@@ -3170,6 +3207,9 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             return result;
         } finally {
+            if (entered) {
+                EndOtherStore();
+            }
             if (locked) {
                 ReleaseLock(AccountId, lockToken);
             }
@@ -3199,6 +3239,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             EnterStore();
             entered = true;
+            BeginOtherStore();
             // AcquireLock answers only an unreachable World itself; any other World error refuses the store, as does
             // a lock held elsewhere.
             LockTake take;
@@ -3227,6 +3268,9 @@ public sealed partial class GameSession : Core.Network.Session {
                     Logger.Error(ex, "SavePurchase: undo failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 }
             }
+            if (entered) {
+                EndOtherStore();
+            }
             if (locked) {
                 ReleaseLock(AccountId, lockToken);
             }
@@ -3245,7 +3289,7 @@ public sealed partial class GameSession : Core.Network.Session {
     private SaveResult PurchaseRows(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused, TimeSpan resetWait,
             (GameSession Session, long Mesos)? partner, long gain) {
         try {
-            using GameStorage.Request db = GameStorage.Context();
+            using GameStorage.Request db = gameStorage.Context();
             using var tokens = new RowTokens(Player);
             // A reset stored since the session's state was read is taken first, so the rows written hold it.
             BeginWithResets(db, resetWait, partner?.Session);
@@ -3326,7 +3370,7 @@ public sealed partial class GameSession : Core.Network.Session {
     private bool? MarkStored(string where, long mark) {
         try {
             MarkReadFault?.Invoke();
-            using GameStorage.Request read = GameStorage.Context();
+            using GameStorage.Request read = gameStorage.Context();
             return read.ReadStoreMark(AccountId, MarkLockWaitSeconds) == mark;
         } catch (Exception ex) {
             Logger.Error(ex, "{Where}: the mark of a commit that threw could not be read AccountId={AccountId} CharacterId={CharacterId}", where, AccountId, CharacterId);
@@ -3397,7 +3441,7 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     private bool SaveRows(TimeSpan resetWait) {
-        using GameStorage.Request db = GameStorage.Context();
+        using GameStorage.Request db = gameStorage.Context();
         using var tokens = new RowTokens(Player);
         // A reset stored since the session's state was read is taken first, so the rows written hold it.
         BeginWithResets(db, resetWait);
@@ -3414,31 +3458,7 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         // SavePlayer may fail a save on a concurrency conflict it then retries; count from after it.
         int failedSaves = db.FailedSaves;
-        bool threw = false;
-        long[] ugcRemovals = [];
-        // Taken before the trophies and quests are read, so no join is stored as counted without its count.
-        ClubManager[] countedJoins = Clubs?.Values.Where(club => club.JoinToStore).ToArray() ?? [];
-        GuildManager.GuildJoin? guildJoin = Guild?.Join is { ToStore: true } join ? join : null;
-        TrySaveComponent(UgcMarket, (manager, request) => ugcRemovals = manager.Save(request));
-        TrySaveComponent(Shop, (manager, request) => manager.Save(request));
-        TrySaveComponent(Item, (manager, request) => manager.Save(request));
-        TrySaveComponent(Config, (manager, request) => manager.Save(request));
-        TrySaveComponent(Survival, (manager, request) => manager.Save(request));
-        TrySaveComponent(Housing, (manager, request) => manager.Save(request));
-        TrySaveComponent(GameEvent, (manager, request) => manager.Save(request));
-        TrySaveComponent(Achievement, (manager, request) => manager.Save(request));
-        TrySaveComponent(Quest, (manager, request) => manager.Save(request));
-        TrySaveComponent(Dungeon, (manager, request) => manager.Save(request));
-        // An open storage and the summoned pet, with the bag: their own writes came only at their close, after a
-        // move's save had given the account lock back and with no generation check, so they could land after the next
-        // server's load (the storage mesos written whole undid a withdrawal stored there; the pet's config overwrote
-        // the next session's).
-        TrySaveComponent(Storage, (manager, request) => threw |= !manager.Save(request));
-        TrySaveComponent(Pet, (manager, request) => threw |= !manager.Save(request));
-        if (countedJoins.Length > 0) {
-            TrySaveComponent(countedJoins, (clubs, request) => request.StoreClubJoinCounted(CharacterId, clubs.Select(club => club.Id).ToArray()));
-        }
-        TrySaveComponent(guildJoin, (joined, request) => request.StoreGuildJoinCounted(joined.GuildId, CharacterId));
+        bool threw = !SaveComponents(db, out long[] ugcRemovals, out ClubManager[] countedJoins, out GuildManager.GuildJoin? guildJoin);
         if (threw || !db.SaveChanges() || db.FailedSaves != failedSaves) {
             Logger.Error("Save: a component was not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return false;
@@ -3464,6 +3484,40 @@ public sealed partial class GameSession : Core.Network.Session {
             guildJoin.ToStore = false;
         }
         return true;
+    }
+
+    // Every component after the player's row; false when one threw or answered false (logged).
+    private bool SaveComponents(GameStorage.Request db, out long[] removals, out ClubManager[] joins,
+                                out GuildManager.GuildJoin? guild) {
+        bool threw = false;
+        long[] ugcRemovals = [];
+        // Taken before the trophies and quests are read, so no join is stored as counted without its count.
+        ClubManager[] countedJoins = Clubs?.Values.Where(club => club.JoinToStore).ToArray() ?? [];
+        GuildManager.GuildJoin? guildJoin = Guild?.Join is { ToStore: true } join ? join : null;
+        TrySaveComponent(UgcMarket, (manager, request) => ugcRemovals = manager.Save(request));
+        TrySaveComponent(Shop, (manager, request) => manager.Save(request));
+        TrySaveComponent(Item, (manager, request) => manager.Save(request));
+        TrySaveComponent(Config, (manager, request) => manager.Save(request));
+        TrySaveComponent(Survival, (manager, request) => manager.Save(request));
+        TrySaveComponent(Housing, (manager, request) => manager.Save(request));
+        TrySaveComponent(GameEvent, (manager, request) => manager.Save(request));
+        TrySaveComponent(Achievement, (manager, request) => manager.Save(request));
+        TrySaveComponent(Quest, (manager, request) => manager.Save(request));
+        TrySaveComponent(Dungeon, (manager, request) => manager.Save(request));
+        // An open storage and the summoned pet, with the bag: their own writes came only at their close, after a
+        // move's save had given the account lock back and with no generation check, so they could land after the next
+        // server's load (the storage mesos written whole undid a withdrawal stored there; the pet's config overwrote
+        // the next session's).
+        TrySaveComponent(Storage, (manager, request) => threw |= !manager.Save(request));
+        TrySaveComponent(Pet, (manager, request) => threw |= !manager.Save(request));
+        if (countedJoins.Length > 0) {
+            TrySaveComponent(countedJoins, (clubs, request) => request.StoreClubJoinCounted(CharacterId, clubs.Select(club => club.Id).ToArray()));
+        }
+        TrySaveComponent(guildJoin, (joined, request) => request.StoreGuildJoinCounted(joined.GuildId, CharacterId));
+        removals = ugcRemovals;
+        joins = countedJoins;
+        guild = guildJoin;
+        return !threw;
 
         // A manager that was never built (the load threw before it, and the session is torn down) has nothing of its
         // own to store: the rows it would write are as loaded. It is skipped.

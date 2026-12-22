@@ -39,6 +39,7 @@ public abstract class DatabaseRequest<TContext> : IDisposable
         public readonly List<(Func<bool> Write, bool Required)> Writes = [];
         public readonly List<Action> Ended = [];
         public bool Taken; // the copy is complete, the writes follow
+        public readonly Action<bool>? CommitFault = DatabaseRequest<TContext>.CommitFault; // of the thread that made it
     }
 
     private Copy? copy;
@@ -84,6 +85,18 @@ public abstract class DatabaseRequest<TContext> : IDisposable
         }
         return true;
     }
+
+    // What the copy's commit changes on the rows' versions, which the next write of the same rows needs, also one made
+    // before RunEndSteps. Once: a later write's versions are not put back.
+    private Action? rowTimes;
+
+    protected void RowTimesAfterCommit(Action set) {
+        rowTimes = set;
+        AfterCommit(SetRowTimes);
+    }
+
+    // On the state's thread, or while it waits. Only after a WriteCopy that was committed.
+    public void SetRowTimes() => Interlocked.Exchange(ref rowTimes, null)?.Invoke();
 
     // Runs what waited for the end of the copy's transaction (AfterEnd's steps), on the thread the state belongs to.
     // Once; the request may be disposed already.
@@ -138,9 +151,10 @@ public abstract class DatabaseRequest<TContext> : IDisposable
             return false;
         }
 
-        CommitFault?.Invoke(false);
+        Action<bool>? fault = copy == null ? CommitFault : copy.CommitFault;
+        fault?.Invoke(false);
         transaction.Commit();
-        CommitFault?.Invoke(true);
+        fault?.Invoke(true);
         transaction.Dispose();
         Committed();
         return true;

@@ -481,7 +481,7 @@ public partial class GameStorage {
 
             var stored = new RowTimes();
             if (Copying) {
-                AfterCommit(() => stored.SetOn(player));
+                RowTimesAfterCommit(() => stored.SetOn(player));
             }
             return Step(() => {
                 if (!WritePlayer(account, character, unlock, stored)) {

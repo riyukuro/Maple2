@@ -576,7 +576,16 @@ public partial class FieldManager : IField {
 
     private void ProcessPackets() {
         lock (queuedPackets) {
+            List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
+            HashSet<GameSession>? waiting = null;
             foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in queuedPackets) {
+                // Its save is being written: what the player asks next waits for its end, in order, so the field's
+                // thread never waits for that write itself.
+                if (waiting?.Contains(packet.session) == true || packet.session.SavePending()) {
+                    (held ??= []).Add(packet);
+                    (waiting ??= []).Add(packet.session);
+                    continue;
+                }
                 try {
                     // A session that made the save of its move: what a later packet gives (an item row is stored at once)
                     // or takes would not be saved, and the next server loads the saved state.
@@ -603,6 +612,9 @@ public partial class FieldManager : IField {
             }
 
             queuedPackets.Clear();
+            if (held != null) {
+                queuedPackets.AddRange(held);
+            }
         }
     }
 
@@ -648,7 +660,7 @@ public partial class FieldManager : IField {
     // The caller is the field's own thread.
     internal bool OnFieldThread => thread != null && Thread.CurrentThread == thread;
     // The field's loop runs, so an action RunOnField queues will be run.
-    private bool LoopRuns => thread is { IsAlive: true } && cancel is { IsCancellationRequested: false };
+    internal bool LoopRuns => thread is { IsAlive: true } && cancel is { IsCancellationRequested: false };
 
     // A close waited its whole time for this thread (RunOnFieldAndWait): later closes on the field go on beside it at
     // once (a server stop closes its sessions one by one) until the loop runs its actions again.

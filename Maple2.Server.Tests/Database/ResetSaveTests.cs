@@ -15,6 +15,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World.Service;
 using Maple2.Tools.Scheduler;
@@ -91,6 +92,39 @@ public class ResetSaveTests {
         Assert.Multiple(() => {
             Assert.That(Stored(), Is.EqualTo((0, 0)));
             Assert.That((session.Player.Value.Account.PrestigeLevelsGained, session.Config.InstantReviveCount), Is.EqualTo((0, 0)));
+        });
+    }
+
+    // The save is written on another thread than the state's: a reset stored after the copy was made and before it is
+    // written makes the copy old. Nothing of it is written, the session takes the reset, and a new copy is stored.
+    [Test]
+    public void ResetBetweenTheCopyAndItsWrite_StoresTheReset() {
+        Played();
+        typeof(GameSession).GetField("gameDisposeState", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, 0);
+        typeof(GameSession).GetField("preMigrationSaved", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, false);
+        session.State = SessionState.Connected;
+        session.SavesBehind = true;
+        int writes = 0;
+        session.BeforeWrite = () => {
+            if (Interlocked.Increment(ref writes) == 1) {
+                WorldDailyReset();
+            }
+        };
+        WorldCallDeadline.FieldThread = true;
+        try {
+            session.TimedSaveOnField(session.Field!);
+            Assert.That(SpinWait.SpinUntil(() => {
+                session.Field!.RunFieldActions();
+                return !session.SavePending();
+            }, TimeSpan.FromSeconds(20)), Is.True);
+        } finally {
+            WorldCallDeadline.FieldThread = false;
+        }
+        Assert.Multiple(() => {
+            Assert.That(writes, Is.EqualTo(2));
+            Assert.That(Stored(), Is.EqualTo((0, 0)));
+            Assert.That((session.Player.Value.Account.PrestigeLevelsGained, session.Config.InstantReviveCount), Is.EqualTo((0, 0)));
+            Assert.That(test.Errors, Is.Empty);
         });
     }
 

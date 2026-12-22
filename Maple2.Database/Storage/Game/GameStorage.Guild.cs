@@ -302,7 +302,12 @@ public partial class GameStorage {
         }
 
         // Part of the player's save, in its transaction. A guild left since has no row and is passed over.
-        public void StoreGuildJoinCounted(long guildId, long characterId) {
+        public void StoreGuildJoinCounted(long guildId, long characterId) => Step(() => {
+            StoreJoinCounted(guildId, characterId);
+            return true;
+        });
+
+        private void StoreJoinCounted(long guildId, long characterId) {
             IQueryable<Model.GuildMember> rows = Context.GuildMember
                 .Where(member => member.GuildId == guildId && member.CharacterId == characterId);
             if (Context.Database.IsRelational()) {
