@@ -98,6 +98,28 @@ public class AnimationKeyTests : NpcCastFixture {
         });
     }
 
+    // A sequence told to loop (SetLoopSequence, a player's held skill) sends its keys and goes back to loopstart once,
+    // as the client's skill state does at loopend while the skill is held (StateSkill::TextKeyEvent). No key came while
+    // it was told to: neither the attack points nor loopend, so it ran past its end without a loop.
+    [Test]
+    public void ASequenceToldToLoop_SendsItsKeysAndGoesBackOnce() {
+        StartCaster(Rig, new Dictionary<string, (string Name, float Time)[]> {
+            ["Attack_01_F"] = [("loopstart", 0.25f), ("p0", 0.55f), ("loopend", 1.05f), ("end", 1.55f)],
+        }, Skill(50100036, ("Attack_01_F", "p0")));
+        NpcTask task = Cast(50100036);
+        InTheBox();
+        npc.Animation.SetLoopSequence(true, true);
+
+        Play(1000);
+        int first = Sent(SendOp.SkillDamage, out _);
+        Play(1000);
+        int second = Sent(SendOp.SkillDamage, out _);
+        bool looping = !task.IsDone;
+        Play(500);
+
+        Assert.That((first, second, looping, task.IsDone), Is.EqualTo((1, 1, true, true)));
+    }
+
     // The next motion a key event started keeps its cast skill (AnimationRecord.Skill, which an additional effect's
     // activeSkill condition reads, SkillUtils): the queued play dropped it.
     [Test]

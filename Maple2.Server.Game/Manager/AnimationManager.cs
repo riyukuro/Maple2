@@ -368,7 +368,9 @@ public class AnimationManager {
     /// <param name="key">The keyframe to check</param>
     /// <returns>True if the keyframe has been hit, false otherwise</returns>
     private bool HasHitKeyframe(float sequenceTime, AnimationKey key) {
-        bool keyBeforeLoop = !Current?.IsLooping ?? true || Current?.Loop.end == 0 || key.Time <= Current?.Loop.end + 0.001f;
+        // While it loops, a sequence plays up to its loopend. Without the brackets "??" took in all that follows, and a
+        // looping sequence had no keys at all, not even the loopend that turns it back.
+        bool keyBeforeLoop = (!Current?.IsLooping ?? true) || Current?.Loop.end == 0 || key.Time <= Current?.Loop.end + 0.001f;
 
         return keyBeforeLoop && KeyComes(key.Time, lastSequenceTime, sequenceTime, firstUpdate);
     }
