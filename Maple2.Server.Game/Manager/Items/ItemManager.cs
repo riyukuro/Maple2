@@ -13,8 +13,10 @@ public class ItemManager {
     private readonly ItemStatsCalculator itemStatsCalc;
     private readonly Serilog.ILogger logger = Serilog.Log.Logger.ForContext<ItemManager>();
 
-    // Items the player was given whose mail was not stored (MailOrKeep).
-    private readonly List<(Item Item, Action<Item>? OnAdded)> unmailed = [];
+    // Items the player was given whose mail was not stored (MailOrKeep). Under the bag lock.
+    private readonly List<OwedItem> unmailed = [];
+    // The session's last mail run is over (MailKept): nothing kept from here on would be mailed. Under the bag lock.
+    private bool lastMailed;
 
     public readonly EquipManager Equips;
     public readonly InventoryManager Inventory;
@@ -116,52 +118,51 @@ public class ItemManager {
     // onAdded: called with the item the mail holds (for a new item, its stored row with the uid). A mail that is not
     // stored is logged with the item: false, and the item is still the caller's.
     public bool MailItem(Item item, Action<Item>? onAdded = null) {
-        if (TryMailItem(item, onAdded)) {
+        if (TryMailItem(new OwedItem(item, onAdded))) {
             return true;
         }
         LogNotMailed(item, "left to the caller");
         return false;
     }
 
-    // For an item the player was given already (a chest's drop, a quest's or an event's reward), which its caller cannot
-    // take back: when the mail is not stored, the item is kept here and mailed again at each save of the session, the
-    // last one at the session's end. Before, the item was lost without a word. False when it is not in the mail yet.
+    // For a new item the player was given already (a chest's drop, a quest's or an event's reward), which its caller
+    // cannot take back: when the mail is not stored, the item is kept here and mailed again at each save of the session,
+    // the last one at the session's end. Before, the item was lost without a word. False when it is not in the mail yet.
     public bool MailOrKeep(Item item, Action<Item>? onAdded = null) {
-        if (TryMailItem(item, onAdded)) {
-            return true;
+        lock (session.Item) {
+            var owed = new OwedItem(item, onAdded);
+            if (TryMailItem(owed)) {
+                return true;
+            }
+            if (lastMailed) {
+                LogNotMailed(item, "lost, the session ends");
+                return false;
+            }
+            LogNotMailed(item, "kept, mailed again at the next save");
+            unmailed.Add(owed);
+            return false;
         }
-        LogNotMailed(item, "kept, mailed again at the next save");
-        lock (unmailed) {
-            unmailed.Add((item, onAdded));
-        }
-        return false;
     }
 
     // Before a save of the session (not under its account lock). last: the session ends, an item that is still not
-    // mailed is lost with it.
+    // mailed is lost with it. Under the bag lock as a whole, so the last run waits for one that is still mailing and
+    // tries what that one could not mail.
     internal void MailKept(bool last = false) {
-        (Item Item, Action<Item>? OnAdded)[] kept;
-        lock (unmailed) {
-            if (unmailed.Count == 0) {
-                return;
-            }
-            kept = unmailed.ToArray();
-            unmailed.Clear();
+        if (!last && unmailed.Count == 0) {
+            return;
         }
-        foreach ((Item item, Action<Item>? onAdded) in kept) {
-            bool mailed = false;
-            try {
-                mailed = TryMailItem(item, onAdded);
-            } catch (Exception ex) {
-                logger.Error(ex, "Mail of a kept item to {CharacterId} failed", session.CharacterId);
-            }
-            if (mailed) {
-                logger.Information("Kept item {ItemId} rarity {Rarity} x{Amount} mailed to {CharacterId}", item.Id, item.Rarity, item.Amount, session.CharacterId);
-            } else if (last) {
-                LogNotMailed(item, "lost, the session ends");
-            } else {
-                lock (unmailed) {
-                    unmailed.Add((item, onAdded));
+        lock (session.Item) {
+            lastMailed |= last;
+            OwedItem[] kept = unmailed.ToArray();
+            unmailed.Clear();
+            foreach (OwedItem owed in kept) {
+                Item item = owed.Item;
+                if (TryMailItem(owed)) {
+                    logger.Information("Kept item {ItemId} rarity {Rarity} x{Amount} mailed to {CharacterId}", item.Id, item.Rarity, item.Amount, session.CharacterId);
+                } else if (lastMailed) {
+                    LogNotMailed(item, "lost, the session ends");
+                } else {
+                    unmailed.Add(owed);
                 }
             }
         }
@@ -172,38 +173,61 @@ public class ItemManager {
             item.Id, item.Rarity, item.Amount, item.Uid, session.CharacterId, what);
     }
 
-    private bool TryMailItem(Item item, Action<Item>? onAdded = null) {
-        lock (session.Item) {
-            using GameStorage.Request db = session.GameStorage.Context();
-            var mail = new Mail {
-                Type = MailType.System,
-                ReceiverId = session.CharacterId,
-                Content = "50000000", // id from string/en/systemmailcontentna.xml
-            };
+    // A new item to mail. MailId: the mail of a try that failed and could not be deleted.
+    private sealed class OwedItem(Item item, Action<Item>? onAdded) {
+        public readonly Item Item = item;
+        public readonly Action<Item>? OnAdded = onAdded;
+        public long MailId;
+    }
 
-            mail = db.CreateMail(mail);
-            if (mail == null) {
+    // False only when the item is not in the mail: what goes wrong after it is stored is logged, or the item would be
+    // mailed again.
+    private bool TryMailItem(OwedItem owed) {
+        Item? stored;
+        lock (session.Item) {
+            Mail? mail = null;
+            try {
+                using GameStorage.Request db = session.GameStorage.Context();
+                // A failed write can be stored all the same (its answer was lost), and so can the item in a mail that
+                // was then not deleted: that mail is looked at first. Mailed anew, the item was given twice.
+                if (owed.MailId != 0) {
+                    mail = db.GetMail(owed.MailId, session.CharacterId);
+                }
+                stored = mail?.Items.FirstOrDefault();
+                if (stored == null) {
+                    mail ??= db.CreateMail(new Mail {
+                        Type = MailType.System,
+                        ReceiverId = session.CharacterId,
+                        Content = "50000000", // id from string/en/systemmailcontentna.xml
+                    });
+                    if (mail == null) {
+                        return false;
+                    }
+                    owed.MailId = mail.Id;
+                    owed.Item.Slot = -1;
+                    stored = db.CreateItem(mail.Id, owed.Item);
+                    if (stored == null) {
+                        // No empty mail is left behind when the item could not be created.
+                        if (DeleteFailedMail(mail.Id)) {
+                            owed.MailId = 0;
+                        }
+                        return false;
+                    }
+                }
+            } catch (Exception ex) {
+                logger.Error(ex, "Mail of item {ItemId} to {CharacterId} failed", owed.Item.Id, session.CharacterId);
                 return false;
             }
 
-            if (item.Uid == 0) {
-                item.Slot = -1;
-                Item? newAdd = db.CreateItem(mail.Id, item);
-                if (newAdd == null) {
-                    // No empty mail is left behind when the item could not be created.
-                    DeleteFailedMail(mail.Id);
-                    return false;
-                }
-                item = newAdd;
-            }
-
-            mail.Items.Add(item);
-
             try {
-                session.World.NotifyMail(session.CharacterId, mail.Id);
+                session.World.NotifyMail(session.CharacterId, mail!.Id);
             } catch { /* ignored */ }
         }
-        onAdded?.Invoke(item);
+        try {
+            owed.OnAdded?.Invoke(stored);
+        } catch (Exception ex) {
+            logger.Error(ex, "Item {ItemId} mailed to {CharacterId}, its caller failed", stored.Id, session.CharacterId);
+        }
         return true;
     }
 
@@ -252,11 +276,13 @@ public class ItemManager {
 
     // On its own request: the failed write's changes are still tracked by the request that tried it, and its next save
     // would write them again (the item row moved to, or created for, the deleted mail).
-    private void DeleteFailedMail(long mailId) {
+    private bool DeleteFailedMail(long mailId) {
         using GameStorage.Request db = session.GameStorage.Context();
-        if (!db.DeleteMail(mailId, session.CharacterId)) {
-            logger.Error("Empty mail {MailId} of {CharacterId} not deleted", mailId, session.CharacterId);
+        if (db.DeleteMail(mailId, session.CharacterId)) {
+            return true;
         }
+        logger.Error("Empty mail {MailId} of {CharacterId} not deleted", mailId, session.CharacterId);
+        return false;
     }
 
     public void Save(GameStorage.Request db) {

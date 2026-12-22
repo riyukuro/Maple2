@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -209,6 +210,71 @@ public class DungeonClearMailTests {
         Assert.That(logged.Where(line => line.Contains("lost, the session ends")
                                          && line.Contains(RewardItem.ToString()) && line.Contains(test.CharacterId.ToString())),
             Has.Exactly(1).Items);
+    }
+
+    // The mail's item row is stored but the answer is lost, and the mail cannot be deleted either: the next save finds
+    // the item in that mail and does not mail it again. Before, the player had it twice.
+    [Test]
+    public void KeptItem_StoredThoughItsWriteFailed_IsNotMailedTwice() {
+        GameSession session = Start(fullBag: true);
+        bool storing = false;
+        test.FailSave = context => {
+            if (storing) {
+                return false;
+            }
+            Maple2.Database.Model.Item? row = context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+                .FirstOrDefault(entry => entry.State == EntityState.Added)?.Entity;
+            if (row != null) {
+                storing = true;
+                using var other = new Ms2Context(test.Options);
+                other.Item.Add(row);
+                other.SaveChanges();
+                storing = false;
+                return true;
+            }
+            return context.ChangeTracker.Entries<Maple2.Database.Model.Mail>().Any(entry => entry.State == EntityState.Deleted);
+        };
+        room.ChangeState(DungeonState.Clear);
+        test.FailSave = null;
+        Assert.That(Mailed(), Is.EqualTo(1), "the write is stored");
+
+        session.SessionSave();
+
+        Assert.Multiple(() => {
+            Assert.That(Mailed(), Is.EqualTo(1));
+            Assert.That(Mails(), Has.Count.EqualTo(1));
+            Assert.That(test.World.MailNotifications, Has.Count.EqualTo(1));
+        });
+    }
+
+    // A caller's own step that throws after the kept item is mailed does not have it mailed again at each save.
+    [Test]
+    public void KeptItem_CallerThrowsAfterTheMail_IsMailedOnce() {
+        GameSession session = Start(fullBag: true);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
+                                                                               && entry.Entity.GetType().Name == "Item");
+        session.Item.MailOrKeep(session.Field!.ItemDrop.CreateItem(RewardItem)!, _ => throw new System.InvalidOperationException("caller"));
+        test.FailSave = null;
+
+        session.SessionSave();
+        session.SessionSave();
+
+        Assert.That(Mailed(), Is.EqualTo(1));
+    }
+
+    // An item given after the session's last mail run (a field's reward to a player who is leaving) is not kept, as
+    // nothing would mail it: the log names it as lost. Before, it was gone with only "kept" in the log.
+    [Test]
+    public void Item_NotMailedAfterTheLastRun_IsLoggedAsLost() {
+        GameSession session = Start(fullBag: true);
+        Item item = session.Field!.ItemDrop.CreateItem(RewardItem)!;
+        typeof(GameSession).GetMethod("LastSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
+                                                                               && entry.Entity.GetType().Name == "Item");
+
+        session.Item.MailOrKeep(item);
+
+        Assert.That(logged.Where(line => line.Contains("lost, the session ends") && line.Contains(RewardItem.ToString())), Has.Exactly(1).Items);
     }
 
     private sealed class ErrorLines(List<string> errors) : Serilog.Core.ILogEventSink {
