@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using Maple2.Server.Core.Helpers;
@@ -367,7 +366,10 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 Group = ItemGroup.Outfit,
                 Slot = (short) slot,
             };
-            Debug.Assert(outfit.Appearance != null, "equip.Appearance == null");
+            if (outfit.Appearance == null) {
+                session.Send(CharacterListPacket.CreateError(s_char_err_invalid_def_item));
+                return;
+            }
             outfit.Appearance.ReadFrom(packet);
             outfits.Add(outfit);
         }

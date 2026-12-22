@@ -172,10 +172,8 @@ public class ItemSocketHandler : FieldPacketHandler {
     }
 
     private void HandleStageUnlockSocket(GameSession session, IByteReader packet) {
-        long zero = packet.ReadLong(); // 0
-        byte max = packet.ReadByte(); // 0xFF (-1/255)
-        Debug.Assert(zero == 0 && max == byte.MaxValue);
-
+        packet.ReadLong(); // 0, not used
+        packet.ReadByte(); // 0xFF (-1/255), not used
         long itemUid = packet.ReadLong();
 
         Item? item = session.Item.GetSocketItem(itemUid);
@@ -367,9 +365,13 @@ public class ItemSocketHandler : FieldPacketHandler {
                 case SocketState.Used:
                     session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_socket_used));
                     return;
+                case SocketState.Empty:
+                    break;
+                default:
+                    session.Send(ItemSocketPacket.Error(code: 8, error: s_itemsocketsystem_error_server_default));
+                    return;
             }
 
-            Debug.Assert(state == SocketState.Empty);
             if (!session.Item.Inventory.Consume(gemUid, amount: 1)) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target_gemstone));
                 return;
@@ -410,9 +412,13 @@ public class ItemSocketHandler : FieldPacketHandler {
                 case SocketState.Empty:
                     session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_socket_empty));
                     return;
+                case SocketState.Used:
+                    break;
+                default:
+                    session.Send(ItemSocketPacket.Error(code: 10, error: s_itemsocketsystem_error_server_default));
+                    return;
             }
 
-            Debug.Assert(state == SocketState.Used);
             // item.Socket cannot be null after CheckSocketSlot()
             // itemGemstone cannot be null if SocketState.Used
             ItemGemstone itemGemstone = item.Socket!.Sockets[socketSlot]!;

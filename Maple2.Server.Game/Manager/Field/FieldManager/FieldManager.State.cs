@@ -1314,7 +1314,10 @@ public partial class FieldManager {
     }
 
     public void AddSkill(IActor caster, SkillEffectMetadata effect, Vector3[] points, in Vector3 rotation = default) {
-        Debug.Assert(effect.Splash != null, "Cannot add non-splash skill to field");
+        if (effect.Splash == null) {
+            logger.Error("Cannot add a skill without a splash to the field: {Skills}", string.Join(',', effect.Skills.Select(skill => skill.Id)));
+            return;
+        }
 
         foreach (SkillEffectMetadata.Skill skill in effect.Skills) {
             short level = SkillCastRules.LinkedLevel(caster, skill);

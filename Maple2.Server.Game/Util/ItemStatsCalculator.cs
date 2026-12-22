@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -222,13 +221,19 @@ public sealed class ItemStatsCalculator {
         foreach (LockOption lockOption in presets) {
             if (lockOption.TryGet(out BasicAttribute basic, out bool lockBasicValue)) {
                 if (lockBasicValue) {
-                    Debug.Assert(randomOption.Basic.ContainsKey(basic), "Missing basic attribute after using lock.");
-                    randomOption.Basic[basic] = option.Basic[basic];
+                    // Refused, the item unchanged: the item has no such option, or its option table lost it.
+                    if (!randomOption.Basic.ContainsKey(basic) || !option.Basic.TryGetValue(basic, out BasicOption kept)) {
+                        return false;
+                    }
+                    randomOption.Basic[basic] = kept;
                 }
             } else if (lockOption.TryGet(out SpecialAttribute special, out bool lockSpecialValue)) {
                 if (lockSpecialValue) {
-                    Debug.Assert(randomOption.Special.ContainsKey(special), "Missing special attribute after using lock.");
-                    randomOption.Special[special] = option.Special[special];
+                    // Refused, the item unchanged: the item has no such option, or its option table lost it.
+                    if (!randomOption.Special.ContainsKey(special) || !option.Special.TryGetValue(special, out SpecialOption kept)) {
+                        return false;
+                    }
+                    randomOption.Special[special] = kept;
                 }
             }
         }
@@ -267,13 +272,17 @@ public sealed class ItemStatsCalculator {
         foreach (LockOption lockOption in presets) {
             if (lockOption.TryGet(out BasicAttribute basic, out bool lockBasicValue)) {
                 if (lockBasicValue) {
-                    Debug.Assert(option.Basic.ContainsKey(basic), "Missing basic attribute after using lock.");
-                    fixedOption.Basic[basic] = option.Basic[basic];
+                    if (!option.Basic.TryGetValue(basic, out BasicOption kept)) {
+                        return false;
+                    }
+                    fixedOption.Basic[basic] = kept;
                 }
             } else if (lockOption.TryGet(out SpecialAttribute special, out bool lockSpecialValue)) {
                 if (lockSpecialValue) {
-                    Debug.Assert(option.Special.ContainsKey(special), "Missing special attribute after using lock.");
-                    fixedOption.Special[special] = option.Special[special];
+                    if (!option.Special.TryGetValue(special, out SpecialOption kept)) {
+                        return false;
+                    }
+                    fixedOption.Special[special] = kept;
                 }
             }
         }

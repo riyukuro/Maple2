@@ -1,5 +1,4 @@
 ﻿using System.Data;
-using System.Diagnostics;
 using Maple2.Database.Extensions;
 using Maple2.Database.Model;
 using Maple2.Model.Common;
@@ -54,6 +53,16 @@ public partial class GameStorage {
             return plotCubes;
         }
 
+        // The row with the plot's id is that plot's own row. Another one is refused: the write would change a stranger's plot.
+        private bool IsPlotRow(UgcMap row, PlotInfo plot) {
+            if (row.MapId == plot.MapId && row.Number == plot.Number && row.ApartmentNumber == plot.ApartmentNumber) {
+                return true;
+            }
+            Logger.LogError("Plot {PlotId} is map {MapId} number {Number} apartment {Apartment}, its row is map {RowMapId} number {RowNumber} apartment {RowApartment}",
+                plot.Id, plot.MapId, plot.Number, plot.ApartmentNumber, row.MapId, row.Number, row.ApartmentNumber);
+            return false;
+        }
+
         // Buys an outdoor plot that has no owner and is past its expiry. On a relational DB the claim is one
         // conditional update (owner 0, expired) in a transaction with the deletes of the old cubes and their maids,
         // so a second buyer of the same plot (another channel) updates no row and gets null. Null on any failure,
@@ -70,7 +79,9 @@ public partial class GameStorage {
                     return null;
                 }
 
-                Debug.Assert(ugcMap.MapId == plot.MapId && ugcMap.Number == plot.Number && ugcMap.ApartmentNumber == plot.ApartmentNumber);
+                if (!IsPlotRow(ugcMap, plot)) {
+                    return null;
+                }
                 DateTimeOffset now = DateTimeOffset.Now;
                 if (ugcMap.OwnerId != 0 || ugcMap.ExpiryTime >= now) {
                     return null;
@@ -130,7 +141,9 @@ public partial class GameStorage {
                     return null;
                 }
 
-                Debug.Assert(model.MapId == plot.MapId && model.Number == plot.Number && model.ApartmentNumber == plot.ApartmentNumber);
+                if (!IsPlotRow(model, plot)) {
+                    return null;
+                }
                 if (model.ExpiryTime < DateTimeOffset.Now) {
                     return null;
                 }
@@ -178,7 +191,9 @@ public partial class GameStorage {
                     return null;
                 }
 
-                Debug.Assert(model.MapId == plot.MapId && model.Number == plot.Number && model.ApartmentNumber == plot.ApartmentNumber);
+                if (!IsPlotRow(model, plot)) {
+                    return null;
+                }
                 if (model.ExpiryTime < DateTimeOffset.Now) {
                     return null;
                 }

@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Numerics;
+﻿using System.Numerics;
 using System.Text;
 using Maple2.Tools.Extensions;
 
@@ -11,7 +10,9 @@ public abstract class Polygon : IPolygon {
 
     public virtual bool Contains(in Vector2 point, float epsilon = 1e-5f) {
         // Check if a triangle or higher n-gon
-        Debug.Assert(Points.Length >= 3);
+        if (Points.Length < 3) {
+            return false;
+        }
 
         // n>2 Keep track of cross product sign changes
         int pos = 0;

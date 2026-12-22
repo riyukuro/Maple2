@@ -1,5 +1,4 @@
 ﻿using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
@@ -92,15 +91,17 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     protected virtual void Dispose(bool disposing) { }
 
     public virtual void ApplyEffect(IActor caster, IActor owner, SkillEffectMetadata effect, long startTick, EventConditionType type = EventConditionType.Activate, int skillId = 0, int buffId = 0, bool notifyField = true) {
-        Debug.Assert(effect.Condition != null);
+        if (effect.Condition == null) {
+            return;
+        }
 
-        if (effect.Condition?.RandomCast == true) {
+        if (effect.Condition.RandomCast) {
             int index = Random.Shared.Next(effect.Skills.Length);
             SkillEffectMetadata.Skill picked = effect.Skills[index];
             owner.Buffs.AddBuff(caster, owner, picked.Id, SkillCastRules.LinkedLevel(caster, picked), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type);
         } else {
             foreach (SkillEffectMetadata.Skill skill in effect.Skills) {
-                owner.Buffs.AddBuff(caster, owner, skill.Id, SkillCastRules.LinkedLevel(caster, skill), startTick, stacks: effect.Condition!.OverlapCount, notifyField: notifyField, type: type);
+                owner.Buffs.AddBuff(caster, owner, skill.Id, SkillCastRules.LinkedLevel(caster, skill), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type);
             }
         }
     }

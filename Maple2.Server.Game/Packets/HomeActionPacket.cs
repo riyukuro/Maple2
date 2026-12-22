@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Numerics;
+﻿using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -86,7 +85,7 @@ public static class HomeActionPacket {
     }
 
     public static ByteWriter SendCubePortalSettings(PlotCube cube, List<string> otherPortalsNames) {
-        Debug.Assert(cube.Interact?.PortalSettings != null, nameof(cube.Interact.PortalSettings) + " != null");
+        ArgumentNullException.ThrowIfNull(cube.Interact?.PortalSettings);
 
         var pWriter = Packet.Of(SendOp.HomeAction);
         pWriter.Write<HomeActionCommand>(HomeActionCommand.PortalCube);
@@ -102,7 +101,7 @@ public static class HomeActionPacket {
     }
 
     public static ByteWriter SendCubeNoticeSettings(PlotCube cube, bool editing = false) {
-        Debug.Assert(cube.Interact?.NoticeSettings != null, nameof(cube.Interact.NoticeSettings) + " != null");
+        ArgumentNullException.ThrowIfNull(cube.Interact?.NoticeSettings);
 
         var pWriter = Packet.Of(SendOp.HomeAction);
         pWriter.Write<HomeActionCommand>(HomeActionCommand.NoticeCube);

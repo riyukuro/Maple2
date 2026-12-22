@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Numerics;
+﻿using System.Numerics;
 using Maple2.Database.Context;
 using Maple2.Model.Common;
 using Maple2.Model.Metadata;
@@ -121,7 +120,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                         AddEventItemSpawn(eventItemSpawns, eventItemNames, entity.Name, eventItemSpawn);
                         break;
                     case TaxiStation taxiStation:
-                        Debug.Assert(taxi == null, $"Multiple taxi stations found in xblock:{xblock}");
+                        // One station a map; of several the last one read is used.
                         taxi = taxiStation;
                         break;
                     case TriggerModel triggerModel:

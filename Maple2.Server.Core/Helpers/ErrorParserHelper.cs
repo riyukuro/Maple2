@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 
@@ -14,9 +13,14 @@ public static partial class ErrorParserHelper {
             throw new ArgumentException($"Failed to parse error: {error}");
         }
 
+        // The text is the client's: a number that does not fit is a text that does not parse, not a server fault.
+        if (!ushort.TryParse(match.Groups[1].Value, out ushort op) || !uint.TryParse(match.Groups[2].Value, out uint offset)) {
+            throw new ArgumentException($"Failed to parse error: {error}");
+        }
+
         SockExceptionInfo info;
-        info.SendOp = (SendOp) ushort.Parse(match.Groups[1].Value);
-        info.Offset = uint.Parse(match.Groups[2].Value);
+        info.SendOp = (SendOp) op;
+        info.Offset = offset;
         info.Hint = match.Groups[3].Value.ToSockHint();
 
         return info;
@@ -114,8 +118,10 @@ public static class SockHintExtensions {
             "sa" => SockHint.DecodeStrA.ToString(),
             _ => sockHint,
         };
-        bool result = Enum.TryParse(sockHint, out SockHint hint);
-        Debug.Assert(result, $"Failed to parse SockHint:{sockHint}");
+        // TryParse also takes any number, which names no hint.
+        if (!Enum.TryParse(sockHint, out SockHint hint) || !Enum.IsDefined(hint)) {
+            throw new ArgumentException($"Failed to parse SockHint:{sockHint}");
+        }
 
         return hint;
     }

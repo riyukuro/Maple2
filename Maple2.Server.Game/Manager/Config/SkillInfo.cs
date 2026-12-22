@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using Maple2.Database.Storage;
+﻿using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -80,7 +79,10 @@ public class SkillInfo : IByteSerializable {
 
         var baseSkills = new HashSet<int>(jobTableEntry.BaseSkills);
         foreach ((SkillRank rank, JobTable.Skill[] jobSkills) in jobTableEntry.Skills) {
-            Debug.Assert(rank is SkillRank.Basic or SkillRank.Awakening);
+            if (rank is not (SkillRank.Basic or SkillRank.Awakening)) {
+                Log.Warning("Skipping the skills of job {Job} at rank {Rank}", job, rank);
+                continue;
+            }
             if (rank == SkillRank.Awakening && !job.IsAwakening()) {
                 continue;
             }
