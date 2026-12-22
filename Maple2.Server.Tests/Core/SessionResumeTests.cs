@@ -38,6 +38,8 @@ public class SessionResumeTests {
         protected override TimeSpan HoldTime => hold;
         protected override bool Holdable => MayHold;
 
+        public object Gate => InlineGate;
+
         public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
 
         public void Record() {
@@ -583,6 +585,28 @@ public class SessionResumeTests {
             Assert.That(session.HeldCount, Is.EqualTo(1), "nothing is saved for a hold that is none");
             Assert.That(session.Disposes, Is.EqualTo(1));
         });
+    }
+
+    // A move (a portal, the channel change, the way home, the quit) runs on the field's thread while the receive thread
+    // waits for it, and its save takes the InlineGate: the receive thread has it only around a handler of its own.
+    [Test]
+    public void APacketThatWaitsForAnotherThread_DoesNotHoldTheInlineGate() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        bool free = false;
+        using var handled = new ManualResetEventSlim();
+        session.WhenRequest = _ => {
+            var field = new Thread(() => {
+                free = Monitor.TryEnter(session.Gate, 1000);
+                if (free) Monitor.Exit(session.Gate);
+            });
+            field.Start();
+            field.Join();
+            handled.Set();
+        };
+        client.Send(1);
+        Assert.That(handled.Wait(Wait), Is.True);
+        Assert.That(free, Is.True);
     }
 
     [Test]

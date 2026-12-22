@@ -11,8 +11,9 @@ namespace Maple2.Server.Core.Network;
 // where it is, takes no packets and sends none. A new connection of the client that proves it is the same one takes
 // the session over (Resume): that connection, itself a session without a character, only carries the packets then.
 //
-// Locks, in this order: holdGate, InlineGate, the window. The packets of a resumable session are counted and handled
-// under its InlineGate, so none is handled beside a loss or a resume.
+// Locks, in this order: holdGate, packetGate, InlineGate, the window. The packets of a resumable session are counted and
+// handled under its packetGate, so none is handled beside a loss or a resume. Not under its InlineGate: the receive
+// thread waits there for a move that the field's thread runs, and that move's save takes the InlineGate.
 public abstract partial class Session {
     // The packets kept for one session (chosen here). Connected, the client confirms at least every PING_BYTES, so
     // only a slow connection has more than a few hundred KB waiting. Held, a session over it ends.
@@ -47,6 +48,9 @@ public abstract partial class Session {
     private int ended;
     private object? holdGate;
     private object HoldGate => LazyInitializer.EnsureInitialized(ref holdGate);
+
+    private object? packetGate;
+    private object PacketGate => LazyInitializer.EnsureInitialized(ref packetGate);
 
     private Session Link => carrier ?? this;
 
@@ -110,7 +114,7 @@ public abstract partial class Session {
         }
 
         bool broken = false;
-        lock (target.InlineGate) {
+        lock (target.PacketGate) {
             switch (target.Take(this, packet.Buffer.AsSpan(0, packet.Available))) {
                 case Taken.Handle:
                     target.Handle(packet);
@@ -138,7 +142,7 @@ public abstract partial class Session {
     private enum Taken { Handle, Drop, Broken }
 
     // Counts a packet as the client numbers it and takes the ones that belong to the connection. A packet dropped here
-    // is not counted, so the client sends it again on its next connection. Under InlineGate.
+    // is not counted, so the client sends it again on its next connection. Under PacketGate.
     private Taken Take(Session from, ReadOnlySpan<byte> packet) {
         if (held || Link != from || packet.Length < 2) {
             return Taken.Drop;
@@ -339,20 +343,22 @@ public abstract partial class Session {
         Logger.Information("Holding {Session} for {Seconds} s: its connection is lost", this, (int) time.TotalSeconds);
 
         // A handler that still runs ends first; none starts while held.
-        if (!Monitor.TryEnter(InlineGate, ResumeWait)) {
+        if (!Monitor.TryEnter(PacketGate, ResumeWait)) {
             Logger.Warning("{Session} is not held: a handler still runs", this);
             return false;
         }
         try {
-            if (Closing) { // by that handler: the close saves
-                return false;
+            lock (InlineGate) { // a close and a move's save wait for it, as for a handler
+                if (Closing) { // by that handler: the close saves
+                    return false;
+                }
+                OnHeld();
             }
-            OnHeld();
         } catch (Exception ex) {
             Logger.Error(ex, "{Session} is not held", this);
             return false;
         } finally {
-            Monitor.Exit(InlineGate);
+            Monitor.Exit(PacketGate);
         }
 
         Interlocked.Exchange(ref holdEndMs, Environment.TickCount64 + (long) time.TotalMilliseconds);
@@ -396,7 +402,7 @@ public abstract partial class Session {
             target.OnLoop?.Invoke();
             return;
         }
-        lock (target.InlineGate) {
+        lock (target.PacketGate) {
             if (target.held ? target == this : target.Link == this) {
                 target.OnLoop?.Invoke();
             }
@@ -433,7 +439,7 @@ public abstract partial class Session {
                     return false;
                 }
             }
-            if (!Monitor.TryEnter(InlineGate, ResumeWait)) {
+            if (!Monitor.TryEnter(PacketGate, ResumeWait)) {
                 return false;
             }
             try {
@@ -455,7 +461,7 @@ public abstract partial class Session {
                     waitsForAck = true;
                     waitsForEnd = false;
                     // Before anything is sent: the client's answer is this session's from the first packet on (it waits
-                    // for InlineGate).
+                    // for PacketGate).
                     by.served = this;
                     carrier = by;
                     // Before the result: with the result the client sends new requests again, and the ones it sent
@@ -472,7 +478,7 @@ public abstract partial class Session {
                 MarkReceived(Environment.TickCount64);
                 OnResumed();
             } finally {
-                Monitor.Exit(InlineGate);
+                Monitor.Exit(PacketGate);
             }
         } finally {
             Monitor.Exit(HoldGate);
