@@ -54,6 +54,18 @@ public partial class GameStorage {
             return stored;
         }
 
+        // The next save writes these columns of the row and no other: a request does not track what it loads, and a
+        // whole row written back (Update) took the partner's change made meanwhile with it.
+        private void Changed(Model.Marriage model, params string[] columns) {
+            var entry = Context.Entry(model);
+            if (entry.State == EntityState.Detached) {
+                entry.State = EntityState.Unchanged;
+            }
+            foreach (string column in columns) {
+                entry.Property(column).IsModified = true;
+            }
+        }
+
         // Writes only the message of one partner, so a stale copy of the other partner's text is never written back.
         public bool SaveCoupleMessage(long marriageId, long characterId, string message) {
             Model.Marriage? model = Context.Marriage.Find(marriageId);
@@ -63,13 +75,14 @@ public partial class GameStorage {
 
             if (model.Partner1Id == characterId) {
                 model.Partner1Message = message;
+                Changed(model, nameof(model.Partner1Message));
             } else if (model.Partner2Id == characterId) {
                 model.Partner2Message = message;
+                Changed(model, nameof(model.Partner2Message));
             } else {
                 return false;
             }
 
-            Context.Marriage.Update(model); // requests do not track what they load
             return Context.TrySaveChanges();
         }
 
@@ -83,13 +96,14 @@ public partial class GameStorage {
 
             if (model.Partner1Id == characterId) {
                 model.Partner1Profile = path;
+                Changed(model, nameof(model.Partner1Profile));
             } else if (model.Partner2Id == characterId) {
                 model.Partner2Profile = path;
+                Changed(model, nameof(model.Partner2Profile));
             } else {
                 return false;
             }
 
-            Context.Marriage.Update(model); // requests do not track what they load
             return Context.TrySaveChanges();
         }
 
@@ -200,7 +214,7 @@ public partial class GameStorage {
 
             model.Status = MaritalStatus.Married;
             model.MarriageTime = time;
-            Context.Marriage.Update(model); // requests do not track what they load
+            Changed(model, nameof(model.Status), nameof(model.MarriageTime));
             return Context.TrySaveChanges();
         }
 

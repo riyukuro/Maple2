@@ -18,13 +18,21 @@ public class MarriageStorageTests {
     private long second;
     private long marriageId;
 
+    private string database = null!;
+
+    private GameStorage Storage(params IInterceptor[] interceptors) {
+        DbContextOptions options = new DbContextOptionsBuilder()
+            .UseInMemoryDatabase(database)
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .AddInterceptors(interceptors)
+            .Options;
+        return new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
+    }
+
     [SetUp]
     public void SetUp() {
-        DbContextOptions options = new DbContextOptionsBuilder()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-        storage = new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
+        database = Guid.NewGuid().ToString();
+        storage = Storage();
 
         using GameStorage.Request db = storage.Context();
         first = Create(db, "first");
@@ -100,6 +108,61 @@ public class MarriageStorageTests {
         Marriage view = Load(first);
         Assert.That(MessageOf(view, first), Is.EqualTo("new"));
         Assert.That(MessageOf(view, second), Is.EqualTo("mine"));
+    }
+
+    // Runs a write of the partner's between a request's read of the row and its save.
+    private sealed class BeforeSave(Action write) : SaveChangesInterceptor {
+        private Action? pending = write;
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
+            Action? run = pending;
+            pending = null;
+            run?.Invoke();
+            return result;
+        }
+    }
+
+    // The two partners write at the same moment: each write keeps the other's. Before, the later save wrote every
+    // column of the row it had read, and the partner's message, picture or exp entry was gone.
+    [TestCase("message")]
+    [TestCase("profile")]
+    [TestCase("exp")]
+    public void APartnersWriteBetweenReadAndSave_IsKept(string write) {
+        Marry();
+        GameStorage racing = Storage(new BeforeSave(() => {
+            using GameStorage.Request db = storage.Context();
+            Assert.That(db.SaveCoupleMessage(marriageId, second, "from second"), Is.True);
+            Assert.That(db.SaveWeddingProfile(marriageId, second, "picture of second"), Is.True);
+        }));
+        using (GameStorage.Request db = racing.Context()) {
+            Assert.That(write switch {
+                "message" => db.SaveCoupleMessage(marriageId, first, "from first"),
+                "profile" => db.SaveWeddingProfile(marriageId, first, "picture of first"),
+                _ => db.AddWeddingMissionExp(marriageId, first, 5, DateTime.Now),
+            }, Is.True);
+        }
+
+        Marriage view = Load(first); // Partner1 is the other one
+        Assert.Multiple(() => {
+            Assert.That(view.Partner1.Message, Is.EqualTo("from second"));
+            Assert.That(view.Partner1.Profile, Is.EqualTo("picture of second"));
+            Assert.That(view.Partner2.Message, Is.EqualTo(write == "message" ? "from first" : ""));
+            Assert.That(view.Partner2.Profile, Is.EqualTo(write == "profile" ? "picture of first" : ""));
+            Assert.That(view.ExpHistory, Has.Count.EqualTo(write == "exp" ? 1 : 0));
+        });
+    }
+
+    [Test]
+    public void AMessageWhileTheVowIsStored_IsKept() {
+        GameStorage racing = Storage(new BeforeSave(() => {
+            using GameStorage.Request db = storage.Context();
+            Assert.That(db.SaveCoupleMessage(marriageId, second, "from second"), Is.True);
+        }));
+        using (GameStorage.Request db = racing.Context()) {
+            Assert.That(db.SetMarried(marriageId, DateTime.Now), Is.True);
+        }
+        Marriage view = Load(first);
+        Assert.That((view.Status, view.Partner1.Message), Is.EqualTo((MaritalStatus.Married, "from second")));
     }
 
     [Test]
