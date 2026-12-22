@@ -1296,31 +1296,35 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        GuildError error;
-        try {
-            GuildResponse response = session.World.Guild(new GuildRequest {
-                RequestorId = session.CharacterId,
-                Rename = new GuildRequest.Types.Rename {
-                    GuildId = guild.Id,
-                    Name = name,
-                },
-            });
-            error = (GuildError) response.Error;
-        } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
-            // The call ran out: the World may still rename the guild, so the ticket is used as for a rename.
-            Logger.Error(ex, "Guild {GuildId} rename ran out: the outcome is unknown, ticket {ItemUid} is used", guild.Id, item.Uid);
-            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
-            error = GuildError.none;
-        } catch (RpcException) {
-            error = GuildError.s_guild_err_unknown;
+        // The World is asked once the ticket's use is written, and the use is kept only when the World renamed the
+        // guild. Before, the ticket was stored used after the rename, so a use that could not be written renamed the
+        // guild for nothing.
+        GuildError? error = null;
+        bool ranOut = false;
+        bool stored = StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: _ => {
+            try {
+                GuildResponse response = session.World.Guild(new GuildRequest {
+                    RequestorId = session.CharacterId,
+                    Rename = new GuildRequest.Types.Rename {
+                        GuildId = guild.Id,
+                        Name = name,
+                    },
+                });
+                error = (GuildError) response.Error;
+            } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
+                // The call ran out: the World may still rename the guild, so the ticket is used as for a rename.
+                Logger.Error(ex, "Guild {GuildId} rename ran out: the outcome is unknown, ticket {ItemUid} is used", guild.Id, item.Uid);
+                error = GuildError.none;
+                ranOut = true;
+            } catch (RpcException) {
+                error = GuildError.s_guild_err_unknown;
+            }
+            return error == GuildError.none;
+        }, refused: () => error is not (null or GuildError.none));
+        if (error != GuildError.none || ranOut) {
+            session.Send(GuildPacket.Error(error is null or GuildError.none ? GuildError.s_guild_err_unknown : error.Value));
         }
-        if (error != GuildError.none) {
-            session.Send(GuildPacket.Error(error));
-            return;
-        }
-        // Stored taken at once: the World stores the new name at once, so a ticket taken in memory only came back on
-        // a crash before the session save, with the guild renamed.
-        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+        if (!stored && error == GuildError.none) {
             Logger.Warning("Guild {GuildId} renamed, but rename ticket {ItemUid} was not used", guild.Id, item.Uid);
         }
     }

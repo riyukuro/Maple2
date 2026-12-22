@@ -117,6 +117,21 @@ public class ChangeGuildNameTests {
         Assert.That(Tickets(), Is.EqualTo(2));
     }
 
+    // A ticket whose use cannot be written renames nothing: the World is not asked. Before, it was asked first, so the
+    // guild was renamed and the ticket kept.
+    [Test]
+    public void TicketNotStored_RenamesNothing() {
+        Join();
+
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State == EntityState.Modified);
+        Use("NewName");
+        test.FailSave = null;
+
+        Assert.That(test.World.GuildRequests, Is.Empty);
+        Assert.That(Tickets(), Is.EqualTo(2));
+        Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
+    }
+
     // The World's answer ran out: the guild may be renamed there, so the ticket is used (an error is shown).
     [Test]
     public void RanOut_UsesTheTicket() {
