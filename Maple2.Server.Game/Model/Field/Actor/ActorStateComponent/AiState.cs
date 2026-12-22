@@ -934,7 +934,7 @@ public class AiState {
             return;
         }
 
-        target.Buffs.AddBuff(actor, actor, node.Id, BuffNodeLevel(node.Level), actor.Field.FieldTick);
+        target.Buffs.AddBuff(actor, target, node.Id, BuffNodeLevel(node.Level), actor.Field.FieldTick);
     }
 
     // Most AI buff nodes (859 of 1620) carry no level attribute and parse as level 0, which no additional effect has;
