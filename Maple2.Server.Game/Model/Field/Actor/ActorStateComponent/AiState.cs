@@ -728,7 +728,10 @@ public class AiState {
             HoldBattle();
         }
 
-        SetNodeTask(task, node.Limit);
+        // A stand ends by its limit only. 76 stands of the server pack write limit="0": a stand of no length, over at the
+        // next update, not one without an end. No standby node leaves the attribute out, as the other nodes do when they
+        // have no limit, and 22 of the 76 hold every skill of their monster but its openers under them (24003330).
+        SetNodeTask(task, Math.Max(node.Limit, 1));
     }
 
     private void ProcessNode(SetDataNode node) {

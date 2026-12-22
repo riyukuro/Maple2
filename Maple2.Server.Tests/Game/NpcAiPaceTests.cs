@@ -88,6 +88,24 @@ public class NpcAiPaceTests : NpcCastFixture {
         Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(6.5).Within(0.25));
     }
 
+    // A stand with limit 0 is over at once: the skill under it is cast, and its cooltime runs from there (the treasure map
+    // monsters, 24003330: a stand with limit 0 and a cooltime, the skills under it).
+    [Test]
+    public void AStandOfNoLengthGoesOnToTheNodesUnderIt() {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [1.37f], new StandbyNode("standby", [
+            new SkillNode("skill", [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+        ], 0, 100, "", Vector3.Zero, 1, 0, 7000, false));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4).And.All.InRange(7000, 7300));
+    }
+
+    // The same stand as the last pick of a select (the summoned golems, 21400011): the npc goes on fighting after it.
+    [Test]
+    public void AStandOfNoLengthDoesNotEndTheFight() {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [1f],
+            new SkillNode("skill", [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 4000, 0, false), Standby(0));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4).And.All.InRange(5000, 5300));
+    }
+
     // A node with a cooltime and no step of its own (its skill is not on the npc) cools from its start: the cast under it
     // does not count.
     [Test]
