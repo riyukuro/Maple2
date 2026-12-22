@@ -1881,21 +1881,17 @@ public partial class FieldManager {
         RoomTimer = timer;
     }
 
-    public void AddHongBao(FieldPlayer owner, int sourceItemId, int itemId, int totalUser, int durationSec, int itemCount) {
-        var hongBao = new HongBao(this, owner, sourceItemId, NextLocalId(), itemId, totalUser, FieldTick, durationSec, itemCount);
+    // A red envelope's shares, not on the field yet: nobody can claim one until AddHongBao.
+    public HongBao CreateHongBao(FieldPlayer owner, int sourceItemId, int itemId, int totalUser, int durationSec, int itemCount) =>
+        new(this, owner, sourceItemId, NextLocalId(), itemId, totalUser, FieldTick, durationSec, itemCount);
+
+    // Opens the envelope to the others on the field once its opener has a share (ownerAmount).
+    public void AddHongBao(HongBao hongBao, int ownerAmount) {
         if (!hongBaos.TryAdd(hongBao.ObjectId, hongBao)) {
             logger.Error("Failed to add hongbao {ObjectId}", hongBao.ObjectId);
             return;
         }
-
-        Item? item = hongBao.Claim(owner);
-        if (item == null) {
-            return;
-        }
-        if (!owner.Session.Item.Inventory.Add(item, true)) {
-            owner.Session.Item.MailOrKeep(item);
-        }
-        Broadcast(PlayerHostPacket.UseHongBao(hongBao, item.Amount));
+        Broadcast(PlayerHostPacket.UseHongBao(hongBao, ownerAmount));
     }
 
     // False when the cell already holds a reactor (the client checks the same by name). A character may place any

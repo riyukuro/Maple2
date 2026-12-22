@@ -771,6 +771,26 @@ public class ItemFunctionUseTests {
         }
     }
 
+    // A share that cannot be written keeps the envelope, and nobody is offered a share.
+    [Test]
+    public void HongBao_ShareNotStored_KeepsTheEnvelope() {
+        Item envelope = Login(20300964, ItemFunction.HongBao,
+            "<v itemId=\"90000020\" totalCount=\"50\" totalUser=\"6\" durationSec=\"300\" />", amount: 2,
+            setup: () => test.Register(TestGameSession.Metadata(90000020)));
+        FillField("hongBaos");
+        long before = session.Currency.Meret;
+        test.TakeSentOps();
+
+        test.FailSave = TestGameSession.NewItem(90000020);
+        Use(envelope);
+        test.FailSave = null;
+
+        Assert.That(session.Item.Inventory.Get(envelope.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(test.Row(envelope.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(session.Currency.Meret, Is.EqualTo(before));
+        Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.PlayerHost));
+    }
+
     // The same envelope with no items or no users is kept and gives nothing; it gave the opener a share of 0.
     [TestCase(0, 6)]
     [TestCase(50, 0)]

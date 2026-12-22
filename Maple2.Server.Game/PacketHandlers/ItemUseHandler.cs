@@ -1065,7 +1065,7 @@ public class ItemUseHandler : FieldPacketHandler {
     internal static bool FestivalUsable(int[] fieldIds, int mapId, bool eventRunning, int useType, int[] festivalTypes) =>
         fieldIds.Any(id => id == 0 || id == mapId) && eventRunning && (useType == 0 ? festivalTypes.Length > 0 : festivalTypes.Contains(useType));
 
-    private static void HandleHongBao(GameSession session, Item item) {
+    private void HandleHongBao(GameSession session, Item item) {
         Dictionary<string, string> xmlParameters = XmlParseUtil.GetParameters(item.Metadata.Function?.Parameters);
         if (!xmlParameters.ContainsKey("itemId") || !int.TryParse(xmlParameters["itemId"], out int itemId) ||
             !xmlParameters.ContainsKey("totalCount") || !int.TryParse(xmlParameters["totalCount"], out int totalCount) ||
@@ -1078,12 +1078,21 @@ public class ItemUseHandler : FieldPacketHandler {
         if (totalCount < 1 || totalUser < 1 || session.Field == null) {
             return;
         }
-        // Stored taken at once: the owner's share and the others' claims get their rows at once, so an envelope taken
-        // in memory only came back on a crash before the session save, next to what it gave.
-        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+        // The envelope and the opener's share are stored together, and the others can claim only then. Before, the
+        // envelope was stored taken first, so a share that could not be written was lost.
+        FieldManager field = session.Field;
+        HongBao hongBao = field.CreateHongBao(session.Player, item.Id, itemId, totalUser, durationSec, totalCount);
+        Item? share = hongBao.Claim(session.Player);
+        if (share == null) {
+            Logger.Error("Red envelope {ItemId}: no item {ShareId} to share, the envelope is kept", item.Id, itemId);
             return;
         }
-        session.Field.AddHongBao(session.Player, item.Id, itemId, totalUser, durationSec, totalCount);
+        int amount = share.Amount;
+        if (!StoredGift.Give(session, [share], [(item.Uid, 1)])) {
+            Logger.Warning("Red envelope {ItemId} of {CharacterId} not stored, nothing taken or given", item.Id, session.CharacterId);
+            return;
+        }
+        field.AddHongBao(hongBao, amount);
     }
 
     private void HandleAddAdditionalEffect(GameSession session, Item item) {
