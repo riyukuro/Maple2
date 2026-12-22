@@ -14,22 +14,25 @@ public static class ChatUtil {
         }
 
         // Saving the item to ensure the latest changes can be seen when broadcasted
-        GameStorage.Request db = session.GameStorage.Context();
+        using GameStorage.Request db = session.GameStorage.Context();
         db.SaveItems(session.CharacterId, item);
 
         const int unknownMode = 3;
         string message = string.Join(",", unknownMode, item.Uid, (int) AnnounceType.s_itemenchant_success_notice, session.PlayerName);
 
-        ChatResponse? chatResponse = session.World.Chat(new ChatRequest {
-            AccountId = session.AccountId,
-            CharacterId = session.CharacterId,
-            Name = session.PlayerName,
-            Message = message,
-            ItemUids = { item.Uid },
-            // KMS2 item announcements carry the announcer's channel, from any field.
-            Channel = GameServer.GetChannel(),
-            SystemNotice = new ChatRequest.Types.SystemNotice(),
-        });
+        // The enchant is done; a world server that cannot be reached only costs the announcement.
+        try {
+            session.World.Chat(new ChatRequest {
+                AccountId = session.AccountId,
+                CharacterId = session.CharacterId,
+                Name = session.PlayerName,
+                Message = message,
+                ItemUids = { item.Uid },
+                // KMS2 item announcements carry the announcer's channel, from any field.
+                Channel = GameServer.GetChannel(),
+                SystemNotice = new ChatRequest.Types.SystemNotice(),
+            });
+        } catch (RpcException) { /* ignored */ }
     }
 
     // The client's item announcement line (FUN_140d2ab10): "3,<item uid>,<kind>,<args>". For kind 3 the args are

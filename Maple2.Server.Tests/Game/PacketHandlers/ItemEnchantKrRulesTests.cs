@@ -420,4 +420,28 @@ public class ItemEnchantKrRulesTests {
             Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(onyx));
         });
     }
+
+    // The announcement of a high grade goes through the World server. Without it the enchant still ends as usual: its
+    // result is sent and the item is stored. Before, the failure ended the handler before the result.
+    [Test]
+    public void ASuccessWhoseAnnouncementFails_StillEnds() {
+        GameSession session = Login(4, new ItemEnchant(enchants: 0));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { enchantSuccessBroadcastingLevel = 1 });
+        int asked = 0;
+        test.World.ChatDelivery = _ => {
+            asked++;
+            throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "down"));
+        };
+        Item item = session.Item.Inventory.Get(gear.Uid)!;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
+        test.TakeSent();
+
+        Assert.That(() => session.ItemEnchant.Enchant(gear.Uid), Throws.Nothing);
+
+        Assert.Multiple(() => {
+            Assert.That(item.Enchant!.Enchants, Is.EqualTo(1));
+            Assert.That(asked, Is.EqualTo(1));
+            Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.Member(SendOp.ItemEnchant));
+        });
+    }
 }
