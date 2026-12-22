@@ -297,16 +297,15 @@ public class HousingManager {
             return null;
         }
 
-        if (fieldManager.UpdatePlotInfo(plotInfo) != true) {
-            logger.Warning("Failed to update map plot in field: {PlotId}", plotInfo.Id);
-            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_system_error));
-            return null;
+        // The plots are the field thread's, and the owner can give the plot up from any map.
+        if (session.Field == fieldManager) {
+            ForfeitPlotOnField(fieldManager, plot, plotInfo, session.AccountId);
+        } else {
+            FieldManager plotField = fieldManager;
+            PlotInfo forfeited = plotInfo;
+            long accountId = session.AccountId;
+            plotField.RunOnField(() => ForfeitPlotOnField(plotField, plot, forfeited, accountId));
         }
-        // The forfeit deleted the rows of the plot's cubes and their maids: they leave the plot here as well, or its next
-        // owner would have them.
-        fieldManager.ForfeitPlotOnField(plot, session.AccountId);
-
-        fieldManager.Broadcast(CubePacket.ForfeitPlot(plotInfo));
         SetPlot(null);
         session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
@@ -318,6 +317,18 @@ public class HousingManager {
             },
         });
         return plotInfo;
+    }
+
+    // Puts a stored forfeit on the field of the plot. Not when the field has read the rows of a new owner since.
+    private void ForfeitPlotOnField(FieldManager field, Plot plot, PlotInfo forfeited, long previousOwnerId) {
+        if (plot.OwnerId != 0 && plot.OwnerId != previousOwnerId) {
+            return;
+        }
+        UpdatePlotOnField(field, forfeited);
+        // The forfeit deleted the rows of the plot's cubes and their maids: they leave the plot here as well, or its next
+        // owner would have them.
+        field.ForfeitPlotOnField(plot, previousOwnerId);
+        field.Broadcast(CubePacket.ForfeitPlot(forfeited));
     }
 
     public void ExtendPlot() {

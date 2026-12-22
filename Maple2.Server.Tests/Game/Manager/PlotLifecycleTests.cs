@@ -229,6 +229,45 @@ public class PlotLifecycleTests {
         Assert.That(Sent(), Does.Contain(Convert.ToHexString(CubePacket.RemoveCube(field.FieldActor.ObjectId, cube.Position).ToArray())));
     }
 
+    // Given up from another map, the plot changes on the thread of its own field.
+    [Test]
+    public void Forfeit_FromAnotherMap_FreesThePlotOnItsFieldsThread() {
+        (FieldManager plotField, Plot plot) = ForfeitFromAnotherMap();
+        Assert.That((plot.OwnerId, plot.Cubes.Count), Is.EqualTo((session.AccountId, 1)));
+        Assert.That((Row().OwnerId, session.Player.Value.Home.Outdoor), Is.EqualTo((0L, (PlotInfo?) null)));
+
+        plotField.RunFieldActions();
+
+        Assert.That((plot.OwnerId, plot.Name, plot.Cubes.Count), Is.EqualTo((0L, "", 0)));
+    }
+
+    // Bought and read again before the field came to it: the new owner's plot stays as it is.
+    [Test]
+    public void Forfeit_FromAnotherMap_LeavesThePlotOfTheNextOwner() {
+        (FieldManager plotField, Plot plot) = ForfeitFromAnotherMap();
+        (plot.OwnerId, plot.Name) = (session.AccountId + 1, "next");
+
+        plotField.RunFieldActions();
+
+        Assert.That((plot.OwnerId, plot.Name, plot.Cubes.Count), Is.EqualTo((session.AccountId + 1, "next", 1)));
+    }
+
+    private (FieldManager Field, Plot Plot) ForfeitFromAnotherMap() {
+        Start(owner: 1);
+        FieldManager plotField = session.Field!;
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(plotField, new FieldActor(plotField, 99, plotField.Metadata, null!));
+        Plot plot = plotField.Plots[PlotNumber];
+        plot.Name = "old";
+        var cube = new PlotCube(TestGameSession.Metadata(50420001), 900) { Position = new Vector3B(1, 2, 3), Type = PlotCube.CubeType.Construction };
+        plot.Cubes[cube.Position] = cube;
+        plot.MarkCubesChanged();
+        test.EnterMap(TestGameSession.Map(2000001));
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Not.Null);
+        return (plotField, plot);
+    }
+
     [Test]
     public void Forfeit_Twice_FindsNothingToGiveUp() {
         Start(owner: 1);
