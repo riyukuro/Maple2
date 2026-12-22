@@ -559,6 +559,27 @@ public class BackgroundSaveTests {
         });
     }
 
+    // What a move does once its save is stored fails with something else than the World's refusal: the player plays on
+    // here, and is not left with the flags of one that went (its packets dropped, nothing stored any more).
+    [Test]
+    public void Move_ThatFailsAfterItsSave_PlaysOn() {
+        bool undone = false, refused = false;
+        mayWrite.Set();
+        session.SaveForMove(() => undone = true, stored: () => throw new InvalidOperationException("the move failed"), refused: () => refused = true);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(session.MigrationSaved, Is.False);
+            Assert.That(session.MoveStored, Is.False);
+            Assert.That(session.DropsPackets, Is.False);
+            Assert.That(undone, Is.True);
+            Assert.That(refused, Is.True, "the client still waits for the move");
+        });
+        session.Currency.Meso = 300;
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.EqualTo(300));
+    }
+
     // A save that does not store moves nobody: the session is ended, as before.
     [Test]
     public void Move_SaveNotStored_IsNotAsked() {

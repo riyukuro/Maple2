@@ -493,7 +493,7 @@ public partial class GameSession {
         SettleSaves();
         if (preMigrationSaved || !CanSaveBehind(out _)) {
             if (MigrationSave(undo)) {
-                stored();
+                Stored();
             } else {
                 refused();
             }
@@ -503,7 +503,7 @@ public partial class GameSession {
         SaveThen(tries: 2, ResetWait, cutUnknown: false, result => {
             preMigrationSaved = moveStored = result == SaveResult.Stored;
             if (MoveStoredOrEnded(result, Undo)) {
-                stored();
+                Stored();
             } else {
                 refused();
             }
@@ -515,6 +515,19 @@ public partial class GameSession {
         void Undo() {
             undo?.Invoke();
             MoveEnded(false);
+        }
+
+        // Whatever fails before the player left refuses the move: a session that stayed with the flags of one that left
+        // would drop every packet of the player and store nothing any more, not even at its close.
+        void Stored() {
+            try {
+                stored();
+            } catch (Exception ex) when (!leaving && !CloseBegun) {
+                Logger.Error(ex, "Move of character {CharacterId} failed after its save: the player stays", CharacterId);
+                MigrationRefused();
+                undo?.Invoke();
+                refused();
+            }
         }
     }
 
