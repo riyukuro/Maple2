@@ -468,6 +468,8 @@ public class ResetSaveTests {
         gameServer.GetField("mutex", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new object());
         gameServer.GetField("connectingSessions", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new HashSet<GameSession>());
         gameServer.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(server, new System.Collections.Concurrent.ConcurrentDictionary<long, GameSession>());
+        // The key comes on a new socket, which holds no account yet (a second key on a logged-in one is cut).
+        typeof(Maple2.Server.Core.Network.Session).GetProperty(nameof(GameSession.AccountId))!.SetValue(session, 0L);
         test.World.MigrateInAnswer = new MigrateInResponse { CharacterId = test.CharacterId, Channel = 1, MapId = 2000023 };
         test.TakeSent();
 
