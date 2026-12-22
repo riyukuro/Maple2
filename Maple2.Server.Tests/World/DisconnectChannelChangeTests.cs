@@ -184,4 +184,32 @@ public class DisconnectChannelChangeTests {
             Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
         });
     }
+
+    // A ban names the account: its online character is ended, whichever it is. Before, only the named character was
+    // looked for, and a player on another character of the banned account played on.
+    [TestCase(CharacterId)]
+    [TestCase(12)]
+    public void ByAccount_EndsTheCharacterThatIsOnline(long named) {
+        players[12] = new PlayerInfo(new CharacterInfo(CharacterId, 12, "second", "", "", Gender.Male, Job.Newbie, 1), "", new AchievementInfo(), []) { Channel = -1 };
+        left.HasSession = true;
+
+        DisconnectResponse response = service.Disconnect(new DisconnectRequest {
+            CharacterId = named, AccountId = CharacterId, Force = true,
+        }, null!).Result;
+
+        Assert.That(response.Success, Is.True);
+        Assert.That(left.Disconnects, Is.EqualTo(new[] { CharacterId }));
+    }
+
+    // The account id of a player who is not online ends nobody else.
+    [Test]
+    public void ByAccount_NobodyOnline_EndsNobody() {
+        players[12] = new PlayerInfo(new CharacterInfo(99, 12, "second", "", "", Gender.Male, Job.Newbie, 1), "", new AchievementInfo(), []) { Channel = -1 };
+        left.HasSession = true;
+
+        var error = Assert.Throws<RpcException>(() => service.Disconnect(new DisconnectRequest { CharacterId = 12, AccountId = 99, Force = true }, null!));
+
+        Assert.That(error!.StatusCode, Is.EqualTo(StatusCode.NotFound));
+        Assert.That(left.Disconnects, Is.Empty);
+    }
 }

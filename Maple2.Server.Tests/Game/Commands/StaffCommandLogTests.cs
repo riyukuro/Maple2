@@ -78,6 +78,8 @@ public class StaffCommandLogTests {
         Assert.Multiple(() => {
             Assert.That(lines, Has.Some.Contains($"Staff account {session.AccountId} character {session.CharacterId} banned account {accountId}"));
             Assert.That(lines, Has.Some.Contains($"Staff account {session.AccountId} character {session.CharacterId} removed "));
+            // The kick names the account: the player may be on another of its characters.
+            Assert.That(() => test.World.Disconnects.ToArray().Select(request => request.AccountId), Is.EqualTo(new[] { accountId }).After(3000, 20));
         });
     }
 }

@@ -534,6 +534,8 @@ message DisconnectRequest {
   int64 character_id = 1;
   bool all = 2;
   bool force = 3;
+  // The account's character that is online, whichever it is; character_id when none is.
+  int64 account_id = 4;
 }
 
 message DisconnectResponse {

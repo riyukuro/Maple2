@@ -145,7 +145,10 @@ public partial class WorldService {
             });
         }
 
-        if (!playerLookup.TryGet(request.CharacterId, out PlayerInfo? info) || info is { Online: false }) {
+        // A ban names the account: the player may be on another of its characters than the one named.
+        PlayerInfo? info = null;
+        if ((request.AccountId <= 0 || !playerLookup.TryGetByAccountId(request.AccountId, out info))
+            && (!playerLookup.TryGet(request.CharacterId, out info) || info is { Online: false })) {
             logger.Error("Unable to find player info for character: {CharacterId}", request.CharacterId);
             throw new RpcException(new Status(StatusCode.NotFound, $"Unable to find: {request.CharacterId}"));
         }

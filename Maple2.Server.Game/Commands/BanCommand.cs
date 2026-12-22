@@ -100,11 +100,15 @@ public class BanCommand : GameCommand {
         string durationLabel = expiryUtc == null ? "Permanently" : $"until {expiryUtc:yyyy-MM-dd HH:mm:ss} UTC";
         ctx.Console.Out.WriteLine($"Banned '{targetAccount.Username}' (Account {targetAccount.Id}) {durationLabel}. BanId={banIdNew} Reason='{reason}'.");
 
-        Kick(characterId, targetAccount.Username);
+        Kick(targetAccount.Id, characterId, targetAccount.Username);
     }
 
     private void HandleIpBan(InvocationContext ctx, GameStorage.Request db, Account targetAccount, long characterId, string reason) {
+        // The player may be on another character of the account than the one named.
         if (!session.FindSession(characterId, out GameSession? targetSession)) {
+            targetSession = session.FindSessionByAccountId(targetAccount.Id);
+        }
+        if (targetSession == null) {
             ctx.Console.Out.WriteLine($"Player '{targetAccount.Username}' must be online for IP ban (no stored IP).");
             ctx.ExitCode = 1;
             return;
@@ -123,7 +127,7 @@ public class BanCommand : GameCommand {
         LogBan("address", targetAccount.Id, banId);
         ctx.Console.Out.WriteLine($"IP banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. IP={ip} BanId={banId} Reason='{reason}'.");
 
-        Kick(characterId, targetAccount.Username);
+        Kick(targetAccount.Id, characterId, targetAccount.Username);
     }
 
     private void HandleHardwareBan(InvocationContext ctx, GameStorage.Request db, Account targetAccount, long characterId, string reason) {
@@ -142,7 +146,7 @@ public class BanCommand : GameCommand {
         LogBan("hardware", targetAccount.Id, banId);
         ctx.Console.Out.WriteLine($"Hardware banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. MachineId={machineId} BanId={banId} Reason='{reason}'.");
 
-        Kick(characterId, targetAccount.Username);
+        Kick(targetAccount.Id, characterId, targetAccount.Username);
     }
 
     // Who banned whom, by id. The banned address and machine id stay in the ban's row.
@@ -151,9 +155,12 @@ public class BanCommand : GameCommand {
             session.AccountId, session.CharacterId, accountId, type, banId);
     }
 
-    // The kick runs off the field's thread (GameSession.Kick); the GM is told once the World answers, if it failed.
-    private void Kick(long characterId, string username) {
+    // The account's online character is kicked, whichever it is (the named one alone left a player on another of the
+    // account's characters in the game). The kick runs off the field's thread (GameSession.Kick); the GM is told once
+    // the World answers, if it failed.
+    private void Kick(long accountId, long characterId, string username) {
         session.Kick(new DisconnectRequest {
+            AccountId = accountId,
             CharacterId = characterId,
             Force = true,
         }).ContinueWith(kick => {
