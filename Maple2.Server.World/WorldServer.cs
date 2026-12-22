@@ -103,7 +103,12 @@ public class WorldServer : ILoginGate {
             try {
                 Task.Delay(TimeSpan.FromMilliseconds(HeartbeatRules.IntervalMs), tokenSource.Token).Wait(tokenSource.Token);
 
-                login.Heartbeat(new HeartbeatRequest(), cancellationToken: tokenSource.Token);
+                // A Login server that is down has its own players only: the channels' players are still checked.
+                try {
+                    login.Heartbeat(new HeartbeatRequest(), cancellationToken: tokenSource.Token);
+                } catch (RpcException ex) {
+                    logger.Warning("Login server heartbeat failed: {Status}", ex.StatusCode);
+                }
 
                 foreach (PlayerInfo playerInfo in playerInfoLookup.GetOnlinePlayerInfos()) {
                     if (playerInfo.CharacterId == 0) {
@@ -247,13 +252,7 @@ public class WorldServer : ILoginGate {
     }
 
     private void NotifyChannels(GameResetRequest request) {
-        foreach ((int channelId, ChannelClient channelClient) in channelClients) {
-            try {
-                channelClient.GameReset(request);
-            } catch (Exception ex) {
-                logger.Error(ex, "Channel {ChannelId} not told of the reset", channelId);
-            }
-        }
+        channelClients.TellAll($"the {request.ResetCase} reset", (_, channel) => channel.GameReset(request));
     }
 
     #region Daily Reset
@@ -624,17 +623,15 @@ public class WorldServer : ILoginGate {
                 }
 
                 // Notify channels about the expired plots
-                foreach ((int _, ChannelClient channelClient) in channelClients) {
-                    logger.Information("Notifying channel about expired plot {PlotId}", plot.Id);
-                    channelClient.UpdateFieldPlot(new FieldPlotRequest {
-                        MapId = plot.MapId,
-                        PlotNumber = plot.Number,
-                        UpdatePlot = new FieldPlotRequest.Types.UpdatePlot() {
-                            AccountId = plot.OwnerId,
-                            Forfeit = forfeit,
-                        },
-                    });
-                }
+                logger.Information("Notifying the channels about expired plot {PlotId}", plot.Id);
+                channelClients.TellAll($"expired plot {plot.Id}", (_, channel) => channel.UpdateFieldPlot(new FieldPlotRequest {
+                    MapId = plot.MapId,
+                    PlotNumber = plot.Number,
+                    UpdatePlot = new FieldPlotRequest.Types.UpdatePlot() {
+                        AccountId = plot.OwnerId,
+                        Forfeit = forfeit,
+                    },
+                }));
             }
         }
 
@@ -681,23 +678,19 @@ public class WorldServer : ILoginGate {
     }
 
     private void AddGameEvent(int eventId) {
-        foreach ((int channelId, ChannelClient channelClient) in channelClients) {
-            channelClient.GameEvent(new GameEventRequest {
-                Add = new GameEventRequest.Types.Add {
-                    EventId = eventId,
-                },
-            });
-        }
+        channelClients.TellAll($"the start of game event {eventId}", (_, channel) => channel.GameEvent(new GameEventRequest {
+            Add = new GameEventRequest.Types.Add {
+                EventId = eventId,
+            },
+        }));
     }
 
     private void RemoveGameEvent(int eventId) {
-        foreach ((int channelId, ChannelClient channelClient) in channelClients) {
-            channelClient.GameEvent(new GameEventRequest {
-                Remove = new GameEventRequest.Types.Remove {
-                    EventId = eventId,
-                },
-            });
-        }
+        channelClients.TellAll($"the end of game event {eventId}", (_, channel) => channel.GameEvent(new GameEventRequest {
+            Remove = new GameEventRequest.Types.Remove {
+                EventId = eventId,
+            },
+        }));
     }
 
     private static int NextGlobalId() => Interlocked.Increment(ref _globalIdCounter);

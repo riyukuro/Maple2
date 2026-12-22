@@ -92,11 +92,16 @@ public partial class WorldService {
 
         PlayerInfo? playerInfo = playerLookup.GetPlayerInfo(purchase.SellerId);
         if (playerInfo != null && channelClients.TryGetClient(playerInfo.Channel, out ChannelClient? client)) {
-            client.BlackMarket(new Channel.Service.BlackMarketRequest {
-                PurchaseResponse = new Channel.Service.BlackMarketRequest.Types.PurchaseResponse {
-                    SellerId = playerInfo.CharacterId,
-                },
-            });
+            // The purchase stands whether or not the seller hears of it: the buyer is not told of a failure.
+            try {
+                client.BlackMarket(new Channel.Service.BlackMarketRequest {
+                    PurchaseResponse = new Channel.Service.BlackMarketRequest.Types.PurchaseResponse {
+                        SellerId = playerInfo.CharacterId,
+                    },
+                });
+            } catch (RpcException ex) {
+                logger.Warning("Seller {CharacterId} not told of the sale of listing {ListingId}: {Status}", playerInfo.CharacterId, purchase.ListingId, ex.StatusCode);
+            }
         }
 
         return new BlackMarketResponse();

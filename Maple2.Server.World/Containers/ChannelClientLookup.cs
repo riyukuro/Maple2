@@ -317,6 +317,18 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         return GetEnumerator();
     }
 
+    // Tells every active channel of a change the World server has already made. A channel that does not take it is
+    // logged; the others are still told, and the caller goes on (the change is not undone by a missing notice).
+    public void TellAll(string what, Action<int, ChannelClient> tell) {
+        foreach ((int channelId, ChannelClient client) in this) {
+            try {
+                tell(channelId, client);
+            } catch (Exception ex) {
+                logger.Error(ex, "Channel {Channel} not told of {What}", channelId, what);
+            }
+        }
+    }
+
     // A channel that became inactive (its game server is gone).
     public event Action<int>? ChannelInactive;
 
@@ -363,14 +375,18 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
 
     private void Active(Channel channel) {
         UpdateChannels(channel.Id);
-        // Load custom string boards
-        foreach ((int id, string message) in worldServer.GetCustomStringBoards()) {
-            channel.Client.Admin(new AdminRequest {
-                AddStringBoard = new AdminRequest.Types.AddStringBoard {
-                    Id = id,
-                    Message = message,
-                },
-            });
+        // Load custom string boards. A failed replay leaves the channel up, as the banner's below.
+        try {
+            foreach ((int id, string message) in worldServer.GetCustomStringBoards()) {
+                channel.Client.Admin(new AdminRequest {
+                    AddStringBoard = new AdminRequest.Types.AddStringBoard {
+                        Id = id,
+                        Message = message,
+                    },
+                });
+            }
+        } catch (RpcException ex) {
+            logger.Warning(ex, "Channel {Channel}: string board replay failed", channel.Id);
         }
         // The notice banner, when on (a new channel starts with it off). A failed replay leaves the channel up.
         if (worldServer.NoticeConfig().banner) {

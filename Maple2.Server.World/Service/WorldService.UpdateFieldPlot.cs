@@ -13,9 +13,7 @@ public partial class WorldService {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid map ID"));
         }
 
-        foreach ((int, Channel.Service.Channel.ChannelClient) channel in channelClients) {
-            channel.Item2.UpdateFieldPlot(request);
-        }
+        channelClients.TellAll($"the change of plot {request.PlotNumber} in map {request.MapId}", (_, channel) => channel.UpdateFieldPlot(request));
 
         return Task.FromResult(new FieldPlotResponse());
     }

@@ -26,8 +26,8 @@ public partial class WorldService {
         }
     }
 
-    // Sent to every channel: an alert, a shutdown notice or the ban-word list to all players, an account restriction to
-    // whichever channel has the account.
+    // Sent to every channel: an alert, a shutdown notice, a string board or the ban-word list to all players, an account
+    // restriction to whichever channel has the account.
     private AdminResponse Alert(AdminRequest request) {
         string responseMessage = string.Empty;
         foreach (int channel in channelClients.Keys) {
@@ -109,31 +109,12 @@ public partial class WorldService {
             };
         }
 
-        string responseMessage = string.Empty;
-        foreach (int channel in channelClients.Keys) {
-            if (!channelClients.TryGetClient(channel, out Channel.Service.Channel.ChannelClient? channelClient)) {
-                responseMessage += $"Channel {channel} could not be found. \n";
-                continue;
-            }
-
-            AdminResponse? channelResponse = channelClient.Admin(new AdminRequest {
-                AddStringBoard = new AdminRequest.Types.AddStringBoard {
-                    Id = id,
-                    Message = add.Message,
-                },
-            });
-            if (channelResponse == null) {
-                responseMessage += $"Channel {channel} failed: null response\n";
-                continue;
-            }
-            if (channelResponse.Error > 0 || !string.IsNullOrEmpty(channelResponse.Message)) {
-                responseMessage += $"Channel {channel} failed: {channelResponse.Error} - {channelResponse.Message}\n";
-            }
-        }
-
-        return new AdminResponse {
-            Message = responseMessage,
-        };
+        return Alert(new AdminRequest {
+            AddStringBoard = new AdminRequest.Types.AddStringBoard {
+                Id = id,
+                Message = add.Message,
+            },
+        });
     }
 
     private AdminResponse RemoveStringBoard(AdminRequest.Types.RemoveStringBoard remove) {
@@ -143,30 +124,11 @@ public partial class WorldService {
             };
         }
 
-        string responseMessage = string.Empty;
-        foreach (int channel in channelClients.Keys) {
-            if (!channelClients.TryGetClient(channel, out Channel.Service.Channel.ChannelClient? channelClient)) {
-                responseMessage += $"Channel {channel} could not be found. \n";
-                continue;
-            }
-
-            AdminResponse? channelResponse = channelClient.Admin(new AdminRequest {
-                RemoveStringBoard = new AdminRequest.Types.RemoveStringBoard {
-                    Id = remove.Id,
-                },
-            });
-            if (channelResponse == null) {
-                responseMessage += $"Channel {channel} failed: null response\n";
-                continue;
-            }
-            if (channelResponse.Error > 0 || !string.IsNullOrEmpty(channelResponse.Message)) {
-                responseMessage += $"Channel {channel} failed: {channelResponse.Error} - {channelResponse.Message}\n";
-            }
-        }
-
-        return new AdminResponse {
-            Message = responseMessage,
-        };
+        return Alert(new AdminRequest {
+            RemoveStringBoard = new AdminRequest.Types.RemoveStringBoard {
+                Id = remove.Id,
+            },
+        });
     }
 
     private AdminResponse ListStringBoards() {

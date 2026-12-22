@@ -109,6 +109,7 @@ public partial class WorldService {
 
         if (request.All) {
             // Disconnect all players in the world.
+            var unanswered = new HashSet<int>();
             foreach (PlayerInfo playerInfo in playerLookup.GetOnlinePlayerInfos()) {
                 // don't dc players with admin or game master permissions
                 if (AdminLevel.IsGm(playerInfo.AccountAdminPermissions)) {
@@ -116,14 +117,28 @@ public partial class WorldService {
                 }
                 // The record is set offline only while it still names the channel that was asked to disconnect.
                 int askedChannel = playerInfo.Channel;
+                if (unanswered.Contains(askedChannel)) {
+                    continue;
+                }
                 if (!channelClients.TryGetClient(askedChannel, out channelClient)) {
                     logger.Error("No registry for channel: {Channel}", askedChannel);
                     continue;
                 }
 
-                channelClient.Disconnect(new DisconnectRequest {
-                    CharacterId = playerInfo.CharacterId,
-                });
+                // A channel that does not answer keeps its own players' records (they may still play there; the
+                // heartbeat and the channel's health check settle them) and is not asked for each of them; the other
+                // players are still disconnected.
+                try {
+                    channelClient.Disconnect(new DisconnectRequest {
+                        CharacterId = playerInfo.CharacterId,
+                    });
+                } catch (RpcException ex) {
+                    logger.Error(ex, "Disconnect all: {CharacterId} on channel {Channel} not disconnected", playerInfo.CharacterId, askedChannel);
+                    if (ex.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded) {
+                        unanswered.Add(askedChannel);
+                    }
+                    continue;
+                }
                 worldServer.SetOfflineIfOn(playerInfo, askedChannel);
             }
             return Task.FromResult(new DisconnectResponse {
