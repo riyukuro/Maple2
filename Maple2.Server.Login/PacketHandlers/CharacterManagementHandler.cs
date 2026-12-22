@@ -188,16 +188,20 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             session.Send(MigrationPacket.LoginToGame(endpoint, response.Token, character.MapId));
             session.Disconnect();
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
-            session.Send(MigrationPacket.LoginToGameError(s_move_err_no_server, ex.Message));
+            Logger.Warning("Login to game of character {CharacterId}: no world or no channel to enter ({Detail})", characterId, ex.Status.Detail);
+            session.Send(MigrationPacket.LoginToGameError(s_move_err_no_server, string.Empty));
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.ResourceExhausted) {
-            session.Send(MigrationPacket.LoginToGameError(s_move_err_member_limit, ex.Message));
+            Logger.Information("Login to game of character {CharacterId}: {Detail}", characterId, ex.Status.Detail);
+            session.Send(MigrationPacket.LoginToGameError(s_move_err_member_limit, string.Empty));
         } catch (RpcException ex) {
-            session.Send(MigrationPacket.LoginToGameError(s_move_err_default, ex.Message));
+            Logger.Error(ex, "Login to game refused by the world for character {CharacterId}", characterId);
+            session.Send(MigrationPacket.LoginToGameError(s_move_err_default, string.Empty));
             session.CutAfterSend();
         } catch (Exception ex) {
-            // A failed load (a bad stored row, say) would otherwise leave only the client's error code.
+            // A failed load (a bad stored row, say) would otherwise leave only the client's error code. What failed is
+            // for the log: the client's text comes from the code, so it gets no words of the exception.
             Logger.Error(ex, "Login to game failed for character {CharacterId}", characterId);
-            session.Send(MigrationPacket.LoginToGameError(s_move_err_default, ex.Message));
+            session.Send(MigrationPacket.LoginToGameError(s_move_err_default, string.Empty));
             session.CutAfterSend();
         }
     }

@@ -76,7 +76,7 @@ public class CharacterSelectChannelTests {
         Select(3);
 
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Convert.ToHexString(MigrationPacket.LoginToGameError(s_move_err_no_server, gone.Message).ToArray()),
+            Convert.ToHexString(MigrationPacket.LoginToGameError(s_move_err_no_server, "").ToArray()),
         }));
         // Still open: a second pick is answered.
         test.World.MigrateOutError = null;

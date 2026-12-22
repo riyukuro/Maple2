@@ -82,7 +82,7 @@ public class CharacterSelectErrorTests {
         Select(test.CharacterId);
 
         Assert.Multiple(() => {
-            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_member_limit, full.Message) }));
+            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_member_limit, "") }));
             Assert.That(StillOpen(), Is.True);
         });
     }
@@ -95,7 +95,7 @@ public class CharacterSelectErrorTests {
         Select(test.CharacterId);
 
         Assert.Multiple(() => {
-            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_default, refused.Message) }));
+            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_default, "") }));
             Assert.That(StillOpen(), Is.False);
         });
     }
@@ -113,7 +113,8 @@ public class CharacterSelectErrorTests {
         });
     }
 
-    // A failure that is not a world refusal (here the account lookup): logged, the default text, then cut.
+    // A failure that is not a world refusal (here the account lookup): logged, the default text, then cut. The packet's
+    // text field stays empty: what failed inside the server is for its log only.
     [Test]
     public void Failure_DefaultText_ThenCut() {
         test.World.AccountInfoError = new InvalidOperationException("lookup failed");
@@ -121,7 +122,7 @@ public class CharacterSelectErrorTests {
         Select(test.CharacterId);
 
         Assert.Multiple(() => {
-            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_default, "lookup failed") }));
+            Assert.That(SentHex(), Is.EqualTo(new[] { Error(s_move_err_default, "") }));
             Assert.That(test.World.Moves, Is.Empty);
             Assert.That(StillOpen(), Is.False);
         });

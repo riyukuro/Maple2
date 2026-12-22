@@ -90,7 +90,7 @@ public class SidePopupHandler : FieldPacketHandler {
             session.State = SessionState.ChangeMap;
         } catch (RpcException ex) {
             session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-            session.Send(NoticePacket.Disconnect(new InterfaceText(ex.Message)));
+            Logger.Error(ex, "Field war move of character {CharacterId}", session.CharacterId);
         } finally {
             session.Disconnect();
         }
