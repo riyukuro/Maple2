@@ -480,31 +480,48 @@ public class MaidCraftMeretReceiveTests {
         Assert.That(context.Account.AsNoTracking().Single(account => account.Id == session.AccountId).Currency.Meret, Is.EqualTo(100 - 27));
     }
 
-    // What an add put in comes out again: the stack it filled goes back to its amount, the new row goes.
-    [Test]
-    public void TakeBackUndoesAnAdd() {
-        Login(slotMax: 4);
-        Item? stack = session.Field!.ItemDrop.CreateItem(Product, 1, 3);
-        Assert.That(session.Item.Inventory.Add(stack!), Is.True);
-        Dictionary<long, int> held = session.Item.Inventory.Filter(item => item.Id == Product).ToDictionary(item => item.Uid, item => item.Amount);
-        var added = new List<Item>();
-
-        Assert.That(session.Item.Inventory.Add(session.Field.ItemDrop.CreateItem(Product, 1, 3)!, onAdded: item => added.Add(item)), Is.True);
-        Assert.That(Held(Product), Is.EqualTo(6));
-
-        Assert.That(MaidCraftItemHandler.TakeBack(session, added, held), Is.True);
-        Assert.Multiple(() => {
-            List<Item> left = session.Item.Inventory.Filter(item => item.Id == Product).ToList();
-            Assert.That(left, Has.Count.EqualTo(1));
-            Assert.That(left[0].Amount, Is.EqualTo(3));
-        });
-    }
-
     [Test]
     public void TheMode7AnswerIsTheReceiveResultUnderMode7() {
         Assert.Multiple(() => {
             Assert.That(MaidCraftItemPacket.MeretReceiveResult(2).ToArray().Skip(2), Is.EqualTo(new byte[] { 7, 2, 0, 0, 0 }));
             Assert.That(MaidCraftItemPacket.ReceiveResult(2).ToArray().Skip(2), Is.EqualTo(new byte[] { 6, 2, 0, 0, 0 }));
+        });
+    }
+
+    // The product's row cannot be written: the craft and the merets stay, and the next receive gives the product once.
+    // 6: the plain receive of a ready craft; 7: for merets. Before, the craft was cleared and stored first, and its
+    // way back was three more saves.
+    [TestCase(6)]
+    [TestCase(7)]
+    public void AProductThatIsNotStoredKeepsTheCraft(byte mode) {
+        Login();
+        long start = DateTime.UtcNow.ToEpochSeconds() - (mode == 6 ? 4000 : 0);
+        Place(RecipeId, start, 3700);
+        session.Currency.Meret = 100;
+        test.TakeSent();
+        var cleared = false;
+        test.FailSave = context => {
+            cleared |= Stored() == (0, 0L, 0);
+            return TestGameSession.NewItem(Product)(context);
+        };
+
+        Send(mode);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(cleared, Is.False, "the craft is not cleared before the product is stored");
+            Assert.That(session.Currency.Meret, Is.EqualTo(100));
+            Assert.That(Held(Product), Is.EqualTo(0));
+            Assert.That(Stored(), Is.EqualTo((RecipeId, start, 3700)));
+        });
+
+        Send(mode);
+        List<byte[]> repeated = Send(mode);
+
+        Assert.Multiple(() => {
+            Assert.That(Held(Product), Is.EqualTo(2));
+            Assert.That(Stored(), Is.EqualTo((0, 0L, 0)));
+            Assert.That(Crafts(repeated), Has.Count.EqualTo(1), "one refusal, nothing removed or given");
         });
     }
 }

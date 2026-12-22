@@ -14,6 +14,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -186,8 +187,6 @@ public class MaidCraftItemHandler : FieldPacketHandler {
             return;
         }
         MaidTable table = TableMetadata.MaidTable;
-        IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
-        int affinityMax = Constants.MaidAffinityMax;
         field.Scheduler.Schedule(() => {
             Maid? maid = field.GetMaid(maidUid);
             if (!MaidRules.StillPlaced(maid, found) || found.OwnerId != session.AccountId || session.Field != field) {
@@ -208,7 +207,6 @@ public class MaidCraftItemHandler : FieldPacketHandler {
             if (product == null) {
                 return;
             }
-            float expRate = (float) session.Player.Stats.Values[SpecialAttribute.MaidExp].Multiplier();
             lock (session.Item) {
                 if (!session.Item.Inventory.HasRoomFor(product)) {
                     // The craft stays until there is room. The client has no receive result for a full bag and has
@@ -217,43 +215,13 @@ public class MaidCraftItemHandler : FieldPacketHandler {
                     session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
                     return;
                 }
-                // The craft is cleared in storage first, tested against the one this field holds: of two receives
-                // of the same craft (the home open in two channels) only one clears it and only that one gives the
-                // product. The other answers from the stored craft.
-                (int recipeId, long start, int duration) = (found.CraftRecipeId, found.CraftStartTime, found.CraftDuration);
-                if (!field.SetMaidCraft(found, 0, 0, 0)) {
-                    SendRecord(session, found);
-                    int? failed = debug ? MaidRules.IsCrafting(found) ? null : MaidRules.CraftNoRecord : MaidRules.FailedReceiveResult(found, now);
-                    if (failed != null) {
-                        session.Send(ReceiveAnswer(debug, failed.Value));
-                    }
-                    return;
-                }
-                int amount = product.Amount, rarity = product.Rarity;
-                bool addedAny = false;
-                if (!session.Item.Inventory.Add(product, true, onAdded: _ => addedAny = true)) {
-                    if (addedAny) {
-                        // Part of the product is in the bag: the craft stays received, as a second receive would
-                        // give the whole product again.
-                        Logger.Error("Maid craft {RecipeId} of maid {MaidUid}: product {ItemId} only partly added",
-                            recipeId, maidUid, product.Id);
-                    } else {
-                        // The bag took nothing: the craft is stored again, to be received later.
-                        if (!field.SetMaidCraft(found, recipeId, start, duration)) {
-                            Logger.Error("Maid craft {RecipeId} of maid {MaidUid}: product {ItemId} not added and the craft not restored",
-                                recipeId, maidUid, product.Id);
-                        }
-                        return;
-                    }
-                }
-                int level = found.Level;
-                int gained = MaidRules.Finish(found, recipe, expRate, exps, affinityMax);
-                field.SaveMaid(found);
-                CountReceive(session, found, product.Id, level, jackpot);
-                session.Send(MaidCraftItemPacket.Remove(maidUid));
-                session.Send(ReceiveAnswer(debug, jackpot ? MaidRules.CraftJackpot : MaidRules.CraftReceived));
-                session.Send(MaidCraftItemPacket.Reward(product.Id, amount, rarity, gained, jackpot));
             }
+            GiveProduct(session, field, found, recipe, product, jackpot, 0, code => ReceiveAnswer(debug, code), () => {
+                int? failed = debug ? MaidRules.IsCrafting(found) ? null : MaidRules.CraftNoRecord : MaidRules.FailedReceiveResult(found, now);
+                if (failed != null) {
+                    session.Send(ReceiveAnswer(debug, failed.Value));
+                }
+            });
         });
     }
 
@@ -299,10 +267,8 @@ public class MaidCraftItemHandler : FieldPacketHandler {
     // Mode 7 (CManufactureManager::SendRequest7): the craft is received now, ready or not, for the merets the dialog
     // shows (UIManufactureDialog::OnRecieveByMerat). The client tests only the meret balance (vfunc_40; red merets
     // count only with feature 0x102, which FUN_14036d710 tests
-    // only while feature 0x43 is on, and 0x43 is off here). The cost is worked out here from the stored craft. The merets are
-    // taken and the craft cleared in one stored step, then the product is added; an add that fails or puts in only part of it is taken
-    // out again, the merets are given back and the craft is stored again. Every product kind follows this order (a
-    // currency, medal or furnishing product is never added in part).
+    // only while feature 0x43 is on, and 0x43 is off here). The cost is worked out here from the stored craft and
+    // stored with the receive (GiveProduct).
     private void HandleMeretReceive(GameSession session, IByteReader packet) {
         long maidUid = packet.ReadLong();
         FieldManager? field = session.Field;
@@ -311,8 +277,6 @@ public class MaidCraftItemHandler : FieldPacketHandler {
             return;
         }
         MaidTable table = TableMetadata.MaidTable;
-        IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
-        int affinityMax = Constants.MaidAffinityMax;
         field.Scheduler.Schedule(() => {
             Maid? maid = field.GetMaid(maidUid);
             if (!MaidRules.StillPlaced(maid, found) || found.OwnerId != session.AccountId || session.Field != field) {
@@ -333,10 +297,6 @@ public class MaidCraftItemHandler : FieldPacketHandler {
             }
             long now = DateTime.UtcNow.ToEpochSeconds();
             long cost = Math.Max(0L, Lua.CalcManufactureCompleteByMerat(MaidRules.CraftReadyTime(found) - now));
-            float expRate = (float) session.Player.Stats.Values[SpecialAttribute.MaidExp].Multiplier();
-            int recipeId;
-            long start;
-            int duration;
             lock (session.Item) {
                 if (!HasMerets(session, cost)) {
                     session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_lack_merat));
@@ -349,94 +309,66 @@ public class MaidCraftItemHandler : FieldPacketHandler {
                     session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
                     return;
                 }
-                // The merets are taken before the add, under the same lock, so a balance spent meanwhile is found
-                // before anything is given (TryTakeMeret checks and takes in one step). Its packet and use_merat go
-                // out once the take is stored.
-                (recipeId, start, duration) = (found.CraftRecipeId, found.CraftStartTime, found.CraftDuration);
+                // TryTakeMeret checks and takes in one step, so a balance spent meanwhile is found before anything is
+                // stored. Its packet and use_merat go out once the take is stored.
                 if (cost > 0 && !session.Currency.TryTakeMeret(cost, notify: false)) {
                     session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_lack_merat));
                     return;
                 }
             }
-            // The craft is cleared and the merets taken in one transaction (TrySavePurchase stores the currency), before
-            // the product is given. The clear is tested against the craft this field holds, as in mode 6: of two receives
-            // of one craft (the home open in two channels) only one clears it. Before, the clear was a commit of its own
-            // and the merets were stored after it: a failure in between left the craft cleared with nothing given. Outside
-            // the bag lock, since a session save takes the account lock and then the bag lock. Not stored: the merets
-            // come back and the client gets the craft as stored.
-            bool craftRefused = false;
-            if (!session.TrySavePurchase(db => {
-                    if (!db.SetMaidCraft(found.Uid, recipeId, start, 0, 0, 0)) {
-                        craftRefused = true;
-                        return false;
-                    }
-                    db.AfterCommit(() => (found.CraftRecipeId, found.CraftStartTime, found.CraftDuration) = (0, 0L, 0));
-                    return true;
-                }, () => craftRefused, out _)) {
-                if (cost > 0) {
-                    session.Currency.ReturnMeret(cost);
-                }
-                field.ReloadMaidCraft(found);
-                SendRecord(session, found);
+            GiveProduct(session, field, found, recipe, product, jackpot, cost, MaidCraftItemPacket.MeretReceiveResult, () => {
                 if (!MaidRules.IsCrafting(found)) {
                     session.Send(MaidCraftItemPacket.MeretReceiveResult(MaidRules.CraftNoRecord));
                 }
-                return;
-            }
-            if (cost > 0) {
-                session.Currency.NotifyMeretTaken(cost);
-            }
-            lock (session.Item) {
-                int amount = product.Amount, rarity = product.Rarity;
-                Dictionary<long, int> held = session.Item.Inventory
-                    .Filter(item => item.Id == product.Id && item.Rarity == product.Rarity)
-                    .ToDictionary(item => item.Uid, item => item.Amount);
-                var added = new List<Item>();
-                bool whole = session.Item.Inventory.Add(product, true, onAdded: item => added.Add(item));
-                if (!whole) {
-                    bool back = TakeBack(session, added, held);
-                    if (cost > 0) {
-                        session.Currency.ChangeMeret(cost);
-                    }
-                    Logger.Warning("Maid craft {RecipeId} of maid {MaidUid}: product {ItemId} not added whole, {Cost} merets given back to {CharacterId}",
-                        recipeId, maidUid, product.Id, cost, session.CharacterId);
-                    if (!back) {
-                        Logger.Error("Maid craft {RecipeId} of maid {MaidUid}: product {ItemId} not taken back after a failed meret receive",
-                            recipeId, maidUid, product.Id);
-                        return;
-                    }
-                    if (!field.SetMaidCraft(found, recipeId, start, duration)) {
-                        Logger.Error("Maid craft {RecipeId} of maid {MaidUid}: the craft not restored after a failed meret receive",
-                            recipeId, maidUid);
-                    }
-                    return;
-                }
-                Logger.Information("Maid craft {RecipeId} of maid {MaidUid} received for {Cost} merets by {CharacterId}",
-                    recipeId, maidUid, cost, session.CharacterId);
-                int level = found.Level;
-                int gained = MaidRules.Finish(found, recipe, expRate, exps, affinityMax);
-                field.SaveMaid(found);
-                CountReceive(session, found, product.Id, level, jackpot);
-                session.Send(MaidCraftItemPacket.Remove(maidUid));
-                session.Send(MaidCraftItemPacket.MeretReceiveResult(jackpot ? MaidRules.CraftJackpot : MaidRules.CraftReceived));
-                session.Send(MaidCraftItemPacket.Reward(product.Id, amount, rarity, gained, jackpot));
-            }
+            });
         });
     }
 
     private static bool HasMerets(GameSession session, long cost) => session.Currency.CanAddMeret(-cost) == -cost;
 
-    // Takes out of the bag what an add put in: each stack it merged into back to the amount |held| before it, each new
-    // row whole. False when a part could not be taken.
-    internal static bool TakeBack(GameSession session, IEnumerable<Item> added, IReadOnlyDictionary<long, int> held) {
-        bool all = true;
-        foreach (Item item in added.DistinctBy(item => item.Uid)) {
-            int put = item.Amount - held.GetValueOrDefault(item.Uid);
-            if (put > 0 && !session.Item.Inventory.Consume(item.Uid, put)) {
-                all = false;
+    // The end of a receive (6, 7 or 9): the craft cleared, the |cost| merets the caller took and the product's row are
+    // stored in one transaction, then the product goes into the bag. Before, the clear was a commit of its own and the
+    // product was written after it: a crash or a failed write in between left the craft received with nothing given.
+    // The clear is tested against the craft this field holds: of two receives of one craft (the home open in two
+    // channels) only one clears it, and only that one gives the product. Not stored: the merets come back, the craft
+    // stays, and the client gets the craft as stored, then |notStored| answers.
+    // Not under the bag lock, since a session save takes the account lock and then the bag lock; a bag filled since the
+    // caller's room check gets the product by mail. It stays on the field thread, as every paid store of a field
+    // handler: the save of a move runs there too, so it never falls between the store and the bag.
+    private void GiveProduct(GameSession session, FieldManager field, Maid maid, MaidTable.Recipe recipe, Item product, bool jackpot,
+                             long cost, Func<int, ByteWriter> answer, Action notStored) {
+        IReadOnlyDictionary<int, int> exps = TableMetadata.MaidTable.Exps ?? new Dictionary<int, int>();
+        float expRate = (float) session.Player.Stats.Values[SpecialAttribute.MaidExp].Multiplier();
+        (int recipeId, long start) = (maid.CraftRecipeId, maid.CraftStartTime);
+        (int itemId, int amount, int rarity) = (product.Id, product.Amount, product.Rarity);
+        bool craftRefused = false;
+        StoredGift? gift = StoredGift.Store(session, [product], alsoSave: db => {
+            craftRefused = !db.SetMaidCraft(maid.Uid, recipeId, start, 0, 0, 0);
+            return !craftRefused;
+        }, afterCommit: () => (maid.CraftRecipeId, maid.CraftStartTime, maid.CraftDuration) = (0, 0L, 0), undo: () => {
+            if (cost > 0) {
+                session.Currency.ReturnMeret(cost);
             }
+        }, refused: () => craftRefused);
+        if (gift == null) {
+            field.ReloadMaidCraft(maid);
+            SendRecord(session, maid);
+            notStored();
+            return;
         }
-        return all;
+        if (cost > 0) {
+            session.Currency.NotifyMeretTaken(cost);
+            Logger.Information("Maid craft {RecipeId} of maid {MaidUid} received for {Cost} merets by {CharacterId}",
+                recipeId, maid.Uid, cost, session.CharacterId);
+        }
+        gift.Hand();
+        int level = maid.Level;
+        int gained = MaidRules.Finish(maid, recipe, expRate, exps, Constants.MaidAffinityMax);
+        field.SaveMaid(maid);
+        CountReceive(session, maid, itemId, level, jackpot);
+        session.Send(MaidCraftItemPacket.Remove(maid.Uid));
+        session.Send(answer(jackpot ? MaidRules.CraftJackpot : MaidRules.CraftReceived));
+        session.Send(MaidCraftItemPacket.Reward(itemId, amount, rarity, gained, jackpot));
     }
 
     // A cancelled craft gives nothing back.
