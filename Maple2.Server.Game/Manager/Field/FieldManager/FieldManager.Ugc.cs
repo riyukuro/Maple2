@@ -125,6 +125,9 @@ public partial class FieldManager {
                         return false;
                     }
                 } else {
+                    if (!SettlePlot(plot)) {
+                        return false;
+                    }
                     rows = db.GetCubeIds(plot.Id);
                 }
                 // The rows of the cubes the load left off stay until the owner has the cubes back.
@@ -190,6 +193,73 @@ public partial class FieldManager {
                 homeField?.Saved(plot);
             }
             return true;
+        }
+    }
+
+    // Brings the cubes of an outdoor plot left unsettled (Plot.Unsettled) to what the database holds; called under its
+    // edit lock. False when the rows cannot be read now: the plot stays unsettled, and nothing of it is saved.
+    internal bool SettlePlot(Plot plot) {
+        if (!plot.Unsettled) {
+            return true;
+        }
+        Plot? stored;
+        try {
+            using GameStorage.Request db = GameStorage.Context();
+            stored = db.ReadPlotAgain(plot.Id, GameSession.MarkLockWaitSeconds);
+        } catch (Exception ex) {
+            logger.Error(ex, "Plot {PlotId}: its cubes could not be read again, nothing of it is saved", plot.Id);
+            return false;
+        }
+        if (stored == null) {
+            return false;
+        }
+
+        Dictionary<long, PlotCube> rows = stored.Cubes.Values.Concat(stored.LeftOut).ToDictionary(cube => cube.Id);
+        foreach (PlotCube cube in plot.Cubes.Values.Where(cube => !rows.ContainsKey(cube.Id)).ToList()) {
+            plot.Cubes.Remove(cube.Position);
+            TakeCubeOffField(cube, plot.OwnerId);
+        }
+        HashSet<long> held = plot.Cubes.Values.Select(cube => cube.Id).ToHashSet();
+        plot.StrayRows.IntersectWith(rows.Keys);
+        plot.LeftOut.Clear();
+        foreach (PlotCube cube in rows.Values.Where(cube => !held.Contains(cube.Id) && !plot.StrayRows.Contains(cube.Id)).OrderBy(cube => cube.Id)) {
+            if (!plot.Cubes.TryAdd(cube.Position, cube)) {
+                plot.LeftOut.Add(cube);
+                continue;
+            }
+            if (cube.Interact is not null) {
+                AddFieldFunctionInteract(cube, plot, announce: false);
+            }
+            AddMaid(cube, plot);
+            Broadcast(CubePacket.PlaceCube(FieldActor.ObjectId, plot, cube));
+            AnnounceFunctionCube(cube);
+            if (cube.Metadata.Install is { IndoorPortal: true } && SpawnFieldToHomePortal(cube, plot.OwnerId) is { } portal) {
+                Broadcast(PortalPacket.Add(portal));
+            }
+        }
+        plot.MarkCubesChanged();
+        plot.Unsettled = false;
+        logger.Information("Plot {PlotId}: its cubes were read again, {Count} stand on it", plot.Id, plot.Cubes.Count);
+        return true;
+    }
+
+    // A cube that left its outdoor plot leaves the field: its portal, its function, its door home and its maid.
+    private void TakeCubeOffField(PlotCube cube, long ownerId) {
+        if (cube.Interact?.PortalSettings is not null && fieldPortals != null) {
+            RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
+        }
+        if (cube.Interact is not null && fieldFunctionInteracts != null) {
+            RemoveFieldFunctionInteract(cube.Interact.Id);
+        }
+        if (cube.Metadata.Install is { IndoorPortal: true } && ownerId > 0 && fieldPortals != null) {
+            FieldPortal? homePortal = GetPortals().FirstOrDefault(p => p.HomeId == ownerId);
+            if (homePortal is not null) {
+                RemovePortal(homePortal.ObjectId);
+            }
+        }
+        RemoveMaid(cube.Id);
+        if (FieldActor != null) {
+            Broadcast(CubePacket.RemoveCube(FieldActor.ObjectId, cube.Position));
         }
     }
 
@@ -327,21 +397,7 @@ public partial class FieldManager {
             lock (plot.EditLock) {
                 long ownerId = previousOwnerId > 0 ? previousOwnerId : plot.OwnerId;
                 foreach (PlotCube cube in plot.Cubes.Values) {
-                    if (cube.Interact?.PortalSettings is not null && fieldPortals != null) {
-                        RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
-                    }
-                    if (cube.Interact is not null && fieldFunctionInteracts != null) {
-                        RemoveFieldFunctionInteract(cube.Interact.Id);
-                    }
-                    if (cube.Metadata.Install is { IndoorPortal: true } && ownerId > 0 && fieldPortals != null) {
-                        FieldPortal? homePortal = GetPortals().FirstOrDefault(p => p.HomeId == ownerId);
-                        if (homePortal is not null) {
-                            RemovePortal(homePortal.ObjectId);
-                        }
-                    }
-                    if (FieldActor != null) {
-                        Broadcast(CubePacket.RemoveCube(FieldActor.ObjectId, cube.Position));
-                    }
+                    TakeCubeOffField(cube, ownerId);
                 }
                 plot.Cubes.Clear();
                 plot.StrayRows.Clear();

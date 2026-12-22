@@ -73,8 +73,11 @@ public class HomeCubesMySqlTests {
 
     [TearDown]
     public void TearDown() {
+        DatabaseRequest<Ms2Context>.CommitFault = null;
         if (Connection != null && test != null) {
             using var context = new Ms2Context(options);
+            long[] slots = session.Player.Value.Home.Layouts.Select(layout => layout.Uid).ToArray();
+            context.HomeLayout.Where(row => slots.Contains(row.Uid)).ExecuteDelete();
             context.UgcMapCube.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
             context.UgcMap.Where(row => row.Id == plotRow).ExecuteDelete();
             context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
@@ -169,6 +172,83 @@ public class HomeCubesMySqlTests {
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, count)));
         });
+    }
+
+    // The next commit throws: before it reached the database, or after it landed.
+    private static void ThrowOnCommit(bool afterIt) {
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after == afterIt) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new InvalidOperationException("the commit's answer was lost");
+            }
+        };
+    }
+
+    // The commit of all cubes throws. The cube rows tell which way it ended: kept, or gone and stored one by one.
+    // Either way each cube is there once, and paid once.
+    [Test]
+    public void TheCommitThrows_NothingIsLostOrDoubled([Values] bool afterItLanded) {
+        const int count = 60, stocked = 25;
+        for (int i = 0; i < stocked; i++) {
+            session.Item.Furnishing.AddCube(furniture[i].Id);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Furnishing.Save(db);
+        }
+        var layout = new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(count).ToList());
+
+        ThrowOnCommit(afterItLanded);
+        session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+        bool applyThrew = DatabaseRequest<Ms2Context>.CommitFault == null;
+        (int Cubes, int Stored) afterApply = Rows();
+        int applied = plot.Cubes.Count;
+        long paid = 1_000_000 - session.Currency.Meso;
+        ThrowOnCommit(afterItLanded);
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(31)));
+        bool clearThrew = DatabaseRequest<Ms2Context>.CommitFault == null;
+
+        Assert.Multiple(() => {
+            Assert.That((applyThrew, clearThrew), Is.EqualTo((true, true)));
+            Assert.That(applied, Is.EqualTo(count));
+            Assert.That(afterApply, Is.EqualTo((count, 0)));
+            Assert.That(paid, Is.EqualTo((count - stocked) * 10));
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(Rows(), Is.EqualTo((0, count)));
+            Assert.That(session.StoreUnknown, Is.False);
+        });
+    }
+
+    // A lost connection can leave the commit still at work in the database. The question whether it landed waits for
+    // it, and one that waited too long has no answer.
+    [Test]
+    public void TheRowIsAskedFor_OnceItsTransactionEnded([Values] bool kept) {
+        PlotCube cube;
+        Task<bool> stored;
+        Task<Plot?> read;
+        using (GameStorage.Request store = test.Storage.Context()) {
+            store.BeginTransaction();
+            cube = store.CreateCube(plot, new PlotCube(furniture[0], 0) { Position = new Vector3B(-1, -1, 1), Type = PlotCube.CubeType.Construction })!;
+            using (GameStorage.Request tooShort = test.Storage.Context()) {
+                Assert.That(() => tooShort.CubeStored(cube.Id, 1), Throws.Exception);
+            }
+
+            stored = Task.Run(() => {
+                using GameStorage.Request db = test.Storage.Context();
+                return db.CubeStored(cube.Id, 20);
+            });
+            read = Task.Run(() => {
+                using GameStorage.Request db = test.Storage.Context();
+                return db.ReadPlotAgain(plot.Id, 20);
+            });
+            Assert.That(Task.WaitAny([stored, read], TimeSpan.FromSeconds(1)), Is.EqualTo(-1), "both wait");
+            if (kept) {
+                Assert.That(store.Commit(), Is.True);
+            }
+        }
+
+        Assert.That(Task.WaitAll([stored, read], TimeSpan.FromSeconds(20)), Is.True);
+        Assert.That(stored.Result, Is.EqualTo(kept));
+        Assert.That(read.Result!.Cubes, Has.Count.EqualTo(kept ? 1 : 0));
     }
 
     // Two instances of the home build on one cell at once: the second place waits for the first one's transaction and

@@ -1207,7 +1207,7 @@ public class HousingManager {
                 bought = true;
             }
 
-            if (!db.Commit()) {
+            if (!CommitCubes(db, plot, placed.Id, true, out _)) {
                 logger.Error("Cube {ItemId} of plot {PlotId} not stored; nothing placed", cube.ItemId, plot.Number);
                 return Fail(UgcMapError.s_ugcmap_db);
             }
@@ -1236,7 +1236,7 @@ public class HousingManager {
                 // The place is stored already: the cube goes back to storage as a pickup does (its row deleted and the
                 // stack given back in one transaction). Before, its row was deleted and the stack's take kept, so the
                 // cube was in neither. When that store fails too, the cube stays placed, without its portal.
-                if (ReturnToStorage(result)) {
+                if (ReturnToStorage(plot, result)) {
                     if (result.Interact is not null) {
                         session.Field.RemoveFieldFunctionInteract(result.Interact.Id);
                     }
@@ -1344,7 +1344,10 @@ public class HousingManager {
                 foreach (LayoutPlan.Entry entry in plan.Entries.Where(entry => !entry.Check.FromStorage)) {
                     session.Item.Furnishing.RefundCube(entry.Check.ShopEntry!);
                 }
-                if (!unknown) {
+                if (unknown) {
+                    // The session is answered and ended (CommitCubes): nothing more is placed.
+                    rest = [];
+                } else {
                     rest.InsertRange(0, plan.Entries.Select(entry => entry.Cube));
                 }
                 return [];
@@ -1413,7 +1416,7 @@ public class HousingManager {
                     undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
                     stacks.Add(uid);
                 }
-                stored = furnishing.SaveStacks(db, stacks) && CommitCubes(db, placed[0].Id, true, out unknown);
+                stored = furnishing.SaveStacks(db, stacks) && CommitCubes(db, plot, placed[0].Id, true, out unknown);
                 return stored ? placed : null;
             } catch (Exception ex) {
                 logger.Error(ex, "Storing {Count} cubes of plot {PlotId} failed", plan.Entries.Count, plot.Number);
@@ -1429,24 +1432,35 @@ public class HousingManager {
         }
     }
 
-    // Commits a store of many cubes. When the commit throws, one of its cube rows tells whether the store was kept:
-    // there after a place, gone after a clear. unknown: the row could not be read.
-    private bool CommitCubes(GameStorage.Request db, long cubeId, bool placed, out bool unknown) {
+    // Commits a store of cubes. When the commit throws, one of its cube rows tells whether the store was kept: there
+    // after a place, gone after a return. unknown: the row could not be read. The caller then puts memory back as after
+    // a store that failed, which may not be what the database holds: written later, the storage stacks would have their
+    // pieces twice (a place that was kept) or lose them (a return that was kept). So the session stores nothing more and
+    // is ended, and an outdoor plot, which its map keeps, is read again before it is saved (a home's field finds its
+    // rows changed: HomeFieldManager.Outdated).
+    private bool CommitCubes(GameStorage.Request db, Plot plot, long cubeId, bool placed, out bool unknown) {
         unknown = false;
         try {
             return db.Commit();
         } catch (Exception ex) {
             bool? kept = db.SettleCommit(() => {
                 try {
+                    session.MarkReadFault?.Invoke();
                     using GameStorage.Request read = session.GameStorage.Context();
-                    return read.CubeExists(cubeId) == placed;
+                    return read.CubeStored(cubeId, GameSession.MarkLockWaitSeconds) == placed;
                 } catch (Exception readEx) {
                     logger.Error(readEx, "Cube {CubeId} not read after a commit that threw", cubeId);
                     return null;
                 }
             });
-            logger.Error(ex, "The commit of many cubes threw, kept: {Kept}", kept);
+            logger.Error(ex, "The commit of cubes of plot {PlotId} threw, kept: {Kept}", plot.Number, kept);
             unknown = kept == null;
+            if (unknown) {
+                plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId;
+                // Before the end, which closes the connection on another thread.
+                session.Send(CubePacket.EditError(placed ? CubePacket.Edit.Place : CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
+                session.EndUnknownStore(placed ? "PlaceCubes" : "ReturnCubes");
+            }
             return kept == true;
         }
     }
@@ -1471,8 +1485,8 @@ public class HousingManager {
                         }
                         rest = cubes.Except(together);
                     } else if (unknown) {
-                        session.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
-                        rest = cubes.Except(together);
+                        // The session is ended (CommitCubes): nothing more is taken off.
+                        rest = [];
                     }
                 }
             }
@@ -1513,7 +1527,7 @@ public class HousingManager {
                     returned.Add(cube);
                 }
                 stored = returned.Count == 0 || furnishing.SaveStacks(db, stacks) && db.DeleteCubes(returned.Select(cube => cube.Id).ToList())
-                    && CommitCubes(db, returned[0].Id, false, out unknown);
+                    && CommitCubes(db, plot, returned[0].Id, false, out unknown);
                 return stored ? returned : null;
             } catch (Exception ex) {
                 logger.Error(ex, "Return of {Count} cubes of plot {PlotId} to storage failed", cubes.Count, plot.Number);
@@ -1600,7 +1614,7 @@ public class HousingManager {
             FittingDollHandler.ReturnItems(session, cube.Id);
         }
 
-        if (!ReturnToStorage(cube)) {
+        if (!ReturnToStorage(plot, cube)) {
             // The cube stays where it is: on the plot and in its row (and in storage nothing changed).
             plot.Cubes[position] = cube;
             plot.MarkCubesChanged();
@@ -1633,6 +1647,16 @@ public class HousingManager {
         }
     }
 
+    // After the owner entered the map of their outdoor plot: cubes left unsettled there are read again.
+    public void SettleOutdoorPlot() {
+        if (GetOwnFieldPlot() is not { } plot) {
+            return;
+        }
+        lock (plot.EditLock) {
+            session.Field?.SettlePlot(plot);
+        }
+    }
+
     // After the owner entered the field of their plot: the cubes its load left off (a second row on one cell,
     // GameStorage.ToPlot) go back to storage. One that storage does not take now stays for the next entry.
     public void ReturnLeftOut() {
@@ -1659,7 +1683,7 @@ public class HousingManager {
                 if (cube.Interact?.Metadata.FittingDoll != null) {
                     FittingDollHandler.ReturnItems(session, cube.Id);
                 }
-                if (ReturnToStorage(cube)) {
+                if (ReturnToStorage(plot, cube)) {
                     plot.LeftOut.Remove(cube);
                     logger.Information("Plot {PlotId}: left off cube {CubeId} (item {ItemId}) is back in storage", plot.Id, cube.Id, cube.ItemId);
                 }
@@ -1671,7 +1695,7 @@ public class HousingManager {
     // along and the cube row's delete are stored in one transaction, and the bag follows. Before, the cube row went
     // at once and the stack waited for the session's next save, so a stop before it lost the cube. False when
     // nothing was stored (the cube is in the furnishing inventory and its row as before).
-    private bool ReturnToStorage(PlotCube cube) {
+    private bool ReturnToStorage(Plot plot, PlotCube cube) {
         long itemUid;
         Maid? moved = null;
         lock (session.Item) {
@@ -1689,7 +1713,7 @@ public class HousingManager {
                 // A maid that cannot move goes with the cube row, as before.
                 moved = db.MoveMaid(cube.Id, itemUid);
             }
-            stored = stored && db.DeleteCube(cube) && db.Commit();
+            stored = stored && db.DeleteCube(cube) && CommitCubes(db, plot, cube.Id, false, out _);
             if (!stored) {
                 logger.Error("Return of cube {CubeId} to storage not stored; the cube stays placed", cube.Id);
                 session.Item.Furnishing.UndoRetrieve(itemUid, cube, created);

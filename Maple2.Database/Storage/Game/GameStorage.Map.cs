@@ -850,6 +850,43 @@ public partial class GameStorage {
 
         public bool CubeExists(long cubeId) => Context.UgcMapCube.AsNoTracking().Any(cube => cube.Id == cubeId);
 
+        // CubeExists after a commit that threw. The read locks the row, so a transaction that still holds it (one whose
+        // connection is ending) is waited for, up to lockWaitSeconds, and the answer is the one it left; a longer wait
+        // throws. A plain read could say "not there" of a row whose commit lands a moment later.
+        public bool CubeStored(long cubeId, int lockWaitSeconds) {
+            if (!Context.Database.IsRelational()) {
+                return CubeExists(cubeId);
+            }
+            return LockedRead(lockWaitSeconds, () => Context.Database
+                .SqlQueryRaw<long>("SELECT `Id` AS `Value` FROM `ugcmap-cube` WHERE `Id` = {0} FOR UPDATE", cubeId)
+                .ToList().Count > 0);
+        }
+
+        // The plot with the cubes the database holds, once no other transaction writes them (as CubeStored).
+        public Plot? ReadPlotAgain(long plotId, int lockWaitSeconds) {
+            Plot? Read() => ToPlot(Context.UgcMap.AsNoTracking().Include(map => map.Cubes).FirstOrDefault(map => map.Id == plotId));
+            if (!Context.Database.IsRelational()) {
+                return Read();
+            }
+            return LockedRead(lockWaitSeconds, () => {
+                _ = Context.Database.SqlQueryRaw<long>("SELECT `Id` AS `Value` FROM `ugcmap-cube` WHERE `UgcMapId` = {0} FOR UPDATE", plotId).ToList();
+                return Read();
+            });
+        }
+
+        private T LockedRead<T>(int lockWaitSeconds, Func<T> read) {
+            Context.Database.OpenConnection();
+            try {
+                Context.Database.ExecuteSqlRaw($"SET SESSION innodb_lock_wait_timeout = {lockWaitSeconds}");
+                using IDbContextTransaction transaction = Context.Database.BeginTransaction();
+                T result = read();
+                transaction.Commit();
+                return result;
+            } finally {
+                Context.Database.CloseConnection();
+            }
+        }
+
         public bool DeleteCube(PlotCube cube) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 

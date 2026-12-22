@@ -563,15 +563,14 @@ public class FurnishingManager {
     // Writes the storage stack uid as it is now in db's transaction (a place's take, a pickup's return, written with
     // the cube's own row; before, the stack waited for the session's next save, so a stop before it kept the cube on
     // the plot and in storage both, or in neither).
-    public bool SaveStack(GameStorage.Request db, long uid) {
-        lock (session.Item) {
-            Item? item = storage.Get(uid);
-            return item != null && db.SaveItems(session.AccountId, item);
-        }
-    }
+    public bool SaveStack(GameStorage.Request db, long uid) => SaveStacks(db, [uid]);
 
-    // SaveStack for several stacks, in one save.
+    // SaveStack for several stacks, in one save. Refused once a store of the session ended unknown: the stacks in
+    // memory may not be the stored ones (GameSession.EndUnknownStore).
     public bool SaveStacks(GameStorage.Request db, IEnumerable<long> uids) {
+        if (session.StoreUnknown) {
+            return false;
+        }
         lock (session.Item) {
             var items = new List<Item>();
             foreach (long uid in uids) {

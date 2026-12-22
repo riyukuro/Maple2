@@ -1253,6 +1253,7 @@ public sealed partial class GameSession : Core.Network.Session {
         RunPlayerActionsAtEntry();
         // Before the stats packets below: the summon rebuilds the owner's stats with the pet's.
         ResummonPet();
+        Housing.SettleOutdoorPlot();
         Housing.EnterBuildField();
         Housing.ReturnLeftOut();
         _ = HomeHandler.AnswerInviteOnArrival(this);
@@ -2740,15 +2741,28 @@ public sealed partial class GameSession : Core.Network.Session {
     // What the last store wrote may be in the database: nothing of it is given again in another way.
     internal bool StoreEndUnknown => storeUnknown;
     // How long the read of a purchase save's mark waits for the row's lock (a transaction whose connection is ending).
-    private const int MarkLockWaitSeconds = 10;
+    internal const int MarkLockWaitSeconds = 10;
     // Tests only: runs before the mark of a commit that threw is read again; a throw there is a read that failed.
     internal Action? MarkReadFault;
+
+    // True once a store of this session ended unknown: what is in memory may not be written any more.
+    internal bool StoreUnknown => storeUnknown;
+
+    // A store made outside the session's saves (cubes placed or taken back, with their storage stacks) ended unknown:
+    // as for a purchase save, nothing more of this session is stored and it is ended, and the next login loads what the
+    // database holds. The caller may hold the plot's and the item lock, so the session is ended on another thread.
+    internal void EndUnknownStore(string where) {
+        storeUnknown = true;
+        Logger.Error("{Where}: the commit threw and whether it was kept cannot be read; nothing more of this session is stored and it is ended, the next login loads what the database holds AccountId={AccountId} CharacterId={CharacterId}",
+            where, AccountId, CharacterId);
+        Task.Run(() => Cut());
+    }
 
     private bool StoreRefused(string where) {
         if (!storeUnknown) {
             return false;
         }
-        Logger.Error("{Where}: an earlier save of this session (a purchase or a session save) ended unknown, nothing more is stored AccountId={AccountId} CharacterId={CharacterId}",
+        Logger.Error("{Where}: an earlier store of this session ended unknown, nothing more is stored AccountId={AccountId} CharacterId={CharacterId}",
             where, AccountId, CharacterId);
         return true;
     }

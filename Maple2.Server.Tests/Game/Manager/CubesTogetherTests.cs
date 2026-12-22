@@ -2,13 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
@@ -59,7 +63,33 @@ public class CubesTogetherTests {
     }
 
     [TearDown]
-    public void TearDown() => test.FailSave = null;
+    public void TearDown() {
+        test.FailSave = null;
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+    }
+
+    // The next commit lands and its answer is lost.
+    private static void LoseTheAnswer() {
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new InvalidOperationException("the commit's answer was lost");
+            }
+        };
+    }
+
+    // The next commit's answer is lost, and the database cannot be asked whether it landed.
+    private void LoseTheEnd() {
+        LoseTheAnswer();
+        session.MarkReadFault = () => throw new InvalidOperationException("the row cannot be read");
+    }
+
+    // The session is ended on another thread (the caller holds the plot's lock).
+    private bool Ended() => SpinWait.SpinUntil(() => (int) typeof(Maple2.Server.Core.Network.Session)
+        .GetField("disconnecting", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)! == 1, TimeSpan.FromSeconds(5));
+
+    private string DbError(CubePacket.Edit edit) => Convert.ToHexString(CubePacket.EditError(edit, UgcMapError.s_ugcmap_db, session.Player.ObjectId).ToArray());
+    private int Sent(string packet) => test.TakeSent().Count(sent => Convert.ToHexString(sent) == packet);
 
     // count cubes, the two items by turns.
     private HomeLayout Layout(int count) => new(1, "layout", 10, 4, DateTimeOffset.UtcNow, Enumerable.Range(0, count)
@@ -217,6 +247,150 @@ public class CubesTogetherTests {
             Assert.That(Rows(), Is.EqualTo(placed));
             Assert.That((Held(First), Held(Second)), Is.EqualTo((0, 0)));
         });
+    }
+
+    // The rows are there, so the apply was stored: the cubes stay placed and the pieces stay used.
+    [Test]
+    public void Apply_WhoseAnswerIsLost_IsKept() {
+        Stock(First, 5);
+        Stock(Second, 5);
+        LoseTheAnswer();
+
+        Apply(10);
+
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes, Has.Count.EqualTo(10));
+            Assert.That(Rows(), Is.EqualTo(Placed()));
+            Assert.That((Held(First), Held(Second)), Is.EqualTo((0, 0)));
+            Assert.That(session.SavePurchase(), Is.True, "the session stores on");
+        });
+    }
+
+    [Test]
+    public void Clear_WhoseAnswerIsLost_IsKept() {
+        Stock(First, 5);
+        Stock(Second, 5);
+        Apply(10);
+        LoseTheAnswer();
+
+        Clear();
+
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(Rows(), Is.Empty);
+            Assert.That((Held(First), Held(Second)), Is.EqualTo((5, 5)));
+            Assert.That((Stored(First), Stored(Second)), Is.EqualTo((5, 5)));
+        });
+    }
+
+    // The database holds the ten cubes and no pieces, memory has the pieces back. Written later, the pieces would be
+    // there twice: nothing more of the session is stored, no cube is tried one by one, and the player is told.
+    [Test]
+    public void Apply_WithAnUnknownEnd_EndsTheSession_AndStoresNothingMore() {
+        Stock(First, 5);
+        Stock(Second, 5);
+        LoseTheEnd();
+        test.TakeSent();
+
+        Apply(10);
+
+        // In this order: TakeSent opens the test's connection again.
+        Assert.That(Ended(), Is.True);
+        Assert.That(Sent(DbError(CubePacket.Edit.Place)), Is.EqualTo(1));
+        session.MarkReadFault = null;
+        Assert.Multiple(() => {
+            Assert.That(session.SavePurchase(), Is.False);
+            Assert.That(session.SessionSave(), Is.False);
+            Assert.That(Rows(), Has.Length.EqualTo(10));
+            Assert.That((Stored(First), Stored(Second)), Is.EqualTo((0, 0)));
+        });
+    }
+
+    // The other way round: the database holds the returned pieces and no cubes, memory has the cubes back.
+    [Test]
+    public void Clear_WithAnUnknownEnd_EndsTheSession_AndStoresNothingMore() {
+        Stock(First, 5);
+        Stock(Second, 5);
+        Apply(10);
+        LoseTheEnd();
+        test.TakeSent();
+
+        Clear();
+
+        // In this order: TakeSent opens the test's connection again.
+        Assert.That(Ended(), Is.True);
+        Assert.That(Sent(DbError(CubePacket.Edit.Remove)), Is.EqualTo(1));
+        session.MarkReadFault = null;
+        Assert.Multiple(() => {
+            Assert.That(session.SavePurchase(), Is.False);
+            Assert.That(session.SessionSave(), Is.False);
+            Assert.That(Rows(), Is.Empty);
+            Assert.That((Stored(First), Stored(Second)), Is.EqualTo((5, 5)));
+        });
+    }
+
+    // One cube (what a layout falls back to, and a build by hand) ends the same way.
+    [Test]
+    public void OneCube_WhoseAnswerIsLost_IsKept() {
+        Stock(First, 1);
+        LoseTheAnswer();
+        Apply(1);
+        Assert.That((plot.Cubes.Count, Rows().Length, Held(First), Stored(First)), Is.EqualTo((1, 1, 0, 0)));
+
+        LoseTheAnswer();
+        Assert.That(session.Housing.TryRemoveCube(plot, plot.Cubes.Keys.Single(), out _), Is.True);
+        Assert.That((plot.Cubes.Count, Rows().Length, Held(First), Stored(First)), Is.EqualTo((0, 0, 1, 1)));
+    }
+
+    [Test]
+    public void OneCubeTakenOff_WithAnUnknownEnd_EndsTheSession() {
+        Stock(First, 1);
+        Apply(1);
+        LoseTheEnd();
+
+        Assert.That(session.Housing.TryRemoveCube(plot, plot.Cubes.Keys.Single(), out _), Is.False);
+
+        Assert.That(Ended(), Is.True);
+        session.MarkReadFault = null;
+        Assert.That(session.SavePurchase(), Is.False);
+        Assert.That((Rows().Length, Stored(First)), Is.EqualTo((0, 1)));
+    }
+
+    // An outdoor plot stays in its map's memory after the session ended. Its cubes may not be the stored ones: a save
+    // reads the rows first, and one that cannot read them writes nothing.
+    [Test]
+    public void AnOutdoorPlot_WithAnUnknownEnd_IsReadAgainBeforeItIsSaved() {
+        const int mapId = 2000902;
+        Stock(First, 5);
+        Stock(Second, 5);
+        test.EnterMap(TestGameSession.Map(mapId));
+        plot = new Plot(plot.Metadata) { Id = session.Player.Value.Home.Indoor.Id, MapId = mapId, Number = plot.Number, OwnerId = session.AccountId };
+        using (var context = new Ms2Context(test.Options)) {
+            context.UgcMap.Single(row => row.Id == plot.Id).MapId = mapId;
+            context.SaveChanges();
+        }
+        session.Housing.SetPlot(plot);
+        FieldManager field = session.Field!;
+        field.Plots[plot.Number] = plot;
+        Apply(10);
+        long[] placed = Placed();
+        Assert.That(placed, Has.Length.EqualTo(10));
+        LoseTheEnd();
+        Assert.That(session.Housing.TryRemoveCube(plot, plot.Cubes.Keys.First(), out _), Is.False);
+        Assert.That((plot.Cubes.Count, Rows().Length, plot.Unsettled), Is.EqualTo((10, 9, true)));
+
+        Assert.That(field.SettlePlot(plot), Is.True);
+
+        Assert.That(Placed(), Is.EqualTo(Rows()));
+        Assert.That(plot.Unsettled, Is.False);
+
+        // A place that was kept: the rows hold a cube the plot does not.
+        PlotCube missing = plot.Cubes.Values.First();
+        plot.Cubes.Remove(missing.Position);
+        plot.Unsettled = true;
+        Assert.That(field.SettlePlot(plot), Is.True);
+        Assert.That(Placed(), Is.EqualTo(Rows()));
+        Assert.That(Rows(), Has.Length.EqualTo(9));
     }
 
     // Storage takes none of the first item's cubes (its stack is full and there is no other slot): those stay.
