@@ -211,17 +211,18 @@ public class LookupDisbandRaceTests {
         });
     }
 
-    // A club still in memory whose row is gone already is taken out by the next disband.
+    // A club still in memory whose row is gone already: the disband is refused and the copy is forgotten.
     [Test]
-    public void Club_KeptWithoutARow_CanBeDisbanded() {
+    public void Club_KeptWithoutARow_IsForgottenByTheNextDisband() {
         (ClubLookup lookup, long clubId) = StoredClub();
         Assume.That(lookup.TryGet(clubId, out _), Is.True);
         using (GameStorage.Request db = test.Storage.Context()) {
             Assume.That(db.DeleteClub(clubId), Is.True);
         }
 
-        Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.none));
+        Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.s_club_err_unknown));
         Assert.That(Field<ConcurrentDictionary<long, WorldClubManager>>(lookup, "clubs"), Is.Empty);
+        Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.s_club_err_null_club));
     }
 
     private static void LoseTheNextCommitAnswer() {
