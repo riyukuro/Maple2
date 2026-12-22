@@ -98,7 +98,8 @@ public partial class ChannelService {
         }
 
         // The cubes are changed under the plot's edit lock, as a player can build on this channel at that moment. The
-        // row is read before it and the field follows after it (a maid and a mannequin read their rows).
+        // row is read before it and the field follows after it (a maid and a mannequin read their rows). Only the
+        // portals change under it, as on the channel of the change: a door home has its cube and a cube its door.
         switch (request.RequestCase) {
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Replace:
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Add:
@@ -124,6 +125,12 @@ public partial class ChannelService {
                     plot.Cubes.Remove(plotCube.Position);
                     plot.Cubes.Add(plotCube.Position, plotCube);
                     plot.MarkCubesChanged();
+                    if (replaced is not null) {
+                        fieldManager.RemoveCubePortals(replaced, plot.OwnerId);
+                    }
+                    if (plotCube.Metadata.Install is { IndoorPortal: true } && fieldManager.SpawnFieldToHomePortal(plotCube, plot.OwnerId) is { } portal) {
+                        fieldManager.Broadcast(PortalPacket.Add(portal));
+                    }
                 }
 
                 if (replaced is not null) {
@@ -153,6 +160,7 @@ public partial class ChannelService {
                         return;
                     }
                     plot.MarkCubesChanged();
+                    fieldManager.RemoveCubePortals(cubeToRemove, plot.OwnerId);
                 }
                 if (cubeToRemove.Interact is not null) {
                     fieldManager.RemoveFieldFunctionInteract(cubeToRemove.Interact.Id);

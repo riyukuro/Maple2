@@ -285,21 +285,30 @@ public partial class FieldManager {
 
     // A cube that left its outdoor plot leaves the field: its portal, its function, its door home and its maid.
     private void TakeCubeOffField(PlotCube cube, long ownerId) {
-        if (cube.Interact?.PortalSettings is not null && fieldPortals != null) {
-            RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
-        }
+        RemoveCubePortals(cube, ownerId);
         if (cube.Interact is not null && fieldFunctionInteracts != null) {
             RemoveFieldFunctionInteract(cube.Interact.Id);
-        }
-        if (cube.Metadata.Install is { IndoorPortal: true } && ownerId > 0 && fieldPortals != null) {
-            FieldPortal? homePortal = GetPortals().FirstOrDefault(p => p.HomeId == ownerId);
-            if (homePortal is not null) {
-                RemovePortal(homePortal.ObjectId);
-            }
         }
         RemoveMaid(cube.Id);
         if (FieldActor != null) {
             Broadcast(CubePacket.RemoveCube(FieldActor.ObjectId, cube.Position));
+        }
+    }
+
+    // The portals of a cube that left its plot: a portal cube's own, and the door to the owner's home. The door is found
+    // by its type too, as the portal of a friend's portal cube to that home has the same home id.
+    internal void RemoveCubePortals(PlotCube cube, long ownerId) {
+        if (fieldPortals == null) {
+            return;
+        }
+        if (cube.Interact?.PortalSettings is not null) {
+            RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
+        }
+        if (cube.Metadata.Install is { IndoorPortal: true } && ownerId > 0) {
+            FieldPortal? homePortal = GetPortals().FirstOrDefault(p => p.HomeId == ownerId && p.Value.Type == PortalType.FieldToHome);
+            if (homePortal is not null) {
+                RemovePortal(homePortal.ObjectId);
+            }
         }
     }
 

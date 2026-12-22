@@ -2,12 +2,14 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
@@ -28,6 +30,8 @@ public class FieldPlotUpdateTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int PlotNumber = 1;
     private const int CubeItemId = 50100000;
+    private const int DoorItemId = 50100001; // a door to the owner's home
+    private const long OwnerId = 4000;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
@@ -38,7 +42,7 @@ public class FieldPlotUpdateTests {
     [SetUp]
     public void Channel() {
         test = new TestGameSession();
-        test.Register(TestGameSession.Metadata(CubeItemId));
+        test.Register(TestGameSession.Metadata(CubeItemId), Door);
         test.Start();
         field = session.Field!;
         typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), Any)!.SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
@@ -71,11 +75,11 @@ public class FieldPlotUpdateTests {
     private void Block(FieldPlotRequest.Types.UpdateBlock block) => Update(new FieldPlotRequest { UpdateBlock = block });
 
     // The cube row the other channel saved, as GameStorage keeps it.
-    private PlotCube Saved(Vector3B position) {
+    private PlotCube Saved(Vector3B position, ItemMetadata? item = null) {
         using GameStorage.Request db = test.Storage.Context();
         var info = new PlotInfo(new UgcMapGroup(PlotNumber, 0, 0, new UgcMapGroup.Cost(0, 0, 0), new UgcMapGroup.Cost(0, 0, 0),
             new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0))) { Id = 77, MapId = field.MapId, Number = PlotNumber };
-        var cube = new PlotCube(TestGameSession.Metadata(CubeItemId)) { Position = position, Type = PlotCube.CubeType.Construction };
+        var cube = new PlotCube(item ?? TestGameSession.Metadata(CubeItemId)) { Position = position, Type = PlotCube.CubeType.Construction };
         return db.CreateCube(info, cube) ?? throw new InvalidOperationException("cube row not created");
     }
 
@@ -85,6 +89,18 @@ public class FieldPlotUpdateTests {
         };
         plot.Cubes[position] = cube;
         return cube;
+    }
+
+    private static ItemMetadata Door => TestGameSession.Metadata(DoorItemId) with {
+        Install = new ItemMetadataInstall(true, 0, 0, IndoorPortal: true, MapAttribute.none),
+    };
+
+    // A door home as the load of the map puts it on the plot, with its portal.
+    private FieldPortal PlacedDoor(Vector3B position) {
+        plot.OwnerId = OwnerId;
+        var cube = new PlotCube(Door, 900 + position.X) { Position = position, Type = PlotCube.CubeType.Construction };
+        plot.Cubes[position] = cube;
+        return field.SpawnFieldToHomePortal(cube, OwnerId)!;
     }
 
     private string[] Sent() => test.TakeSent().Select(Convert.ToHexString).ToArray();
@@ -215,6 +231,89 @@ public class FieldPlotUpdateTests {
 
         Assert.That(plot.Cubes, Is.Empty);
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(CubePacket.RemoveCube(field.FieldActor.ObjectId, position)) }));
+    }
+
+    // The door to the owner's home is a portal of the field: it comes and goes with its cube on every channel.
+    [Test]
+    public void Add_OfADoorHome_MakesItsPortal() {
+        var position = new Vector3B(1, 2, 3);
+        plot.OwnerId = OwnerId;
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { BlockUid = Saved(position, Door).Id, Add = new() });
+
+        Assert.That(field.GetPortals(), Has.Count.EqualTo(1));
+        FieldPortal portal = field.GetPortals().Single();
+        Assert.Multiple(() => {
+            Assert.That(portal.Value.Type, Is.EqualTo(PortalType.FieldToHome));
+            Assert.That(portal.HomeId, Is.EqualTo(OwnerId));
+            Assert.That(Sent(), Is.EqualTo(new[] {
+                Hex(PortalPacket.Add(portal)),
+                Hex(CubePacket.PlaceCube(field.FieldActor.ObjectId, plot, plot.Cubes[position])),
+            }));
+        });
+    }
+
+    // Only its own portal goes: a neighbour's door stays, and so does a portal cube that leads to the owner's home.
+    [Test]
+    public void Remove_OfADoorHome_TakesItsPortal() {
+        var position = new Vector3B(1, 2, 3);
+        FieldPortal toTheOwner = field.SpawnPortal(new Portal(500, Constant.DefaultHomeMapId, -1, PortalType.InHome, PortalActionType.Interact,
+            new Vector3(450, 600, 150), Vector3.Zero, new Vector3(75, 75, 75), 0, 0, true, false, true));
+        toTheOwner.HomeId = OwnerId;
+        FieldPortal door = PlacedDoor(position);
+        FieldPortal neighbours = field.SpawnFieldToHomePortal(new PlotCube(Door, 5) { Position = new Vector3B(9, 9, 3), Type = PlotCube.CubeType.Construction }, OwnerId + 1)!;
+        test.TakeSent();
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { X = position.X, Y = position.Y, Z = position.Z, Remove = new() });
+
+        Assert.That(field.GetPortals(), Is.EquivalentTo(new[] { toTheOwner, neighbours }));
+        Assert.That(Sent(), Is.EqualTo(new[] {
+            Hex(PortalPacket.Remove(door.Value.Id)),
+            Hex(CubePacket.RemoveCube(field.FieldActor.ObjectId, position)),
+        }));
+    }
+
+    [Test]
+    public void Replace_OfOrByADoorHome_ChangesThePortalWithTheCube([Values] bool wasDoor, [Values] bool isDoor) {
+        var position = new Vector3B(1, 2, 3);
+        plot.OwnerId = OwnerId;
+        FieldPortal? old = null;
+        if (wasDoor) {
+            old = PlacedDoor(position);
+        } else {
+            Placed(position);
+        }
+        test.TakeSent();
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { BlockUid = Saved(position, isDoor ? Door : null).Id, Replace = new() });
+
+        Assert.That(field.GetPortals(), Has.Count.EqualTo(isDoor ? 1 : 0));
+        var expected = new List<string>();
+        if (old != null) {
+            Assert.That(field.GetPortals(), Does.Not.Contain(old));
+            expected.Add(Hex(PortalPacket.Remove(old.Value.Id)));
+        }
+        if (isDoor) {
+            expected.Add(Hex(PortalPacket.Add(field.GetPortals().Single())));
+        }
+        expected.Add(Hex(CubePacket.ReplaceCube(field.FieldActor.ObjectId, plot.Cubes[position])));
+        Assert.That(Sent(), Is.EqualTo(expected));
+    }
+
+    // The portal of a portal cube goes with it too.
+    [Test]
+    public void RemoveOrReplace_OfAPortalCube_TakesItsPortal([Values] bool replace) {
+        var position = new Vector3B(1, 2, 3);
+        PlotCube cube = Placed(position);
+        cube.Interact = new InteractCube(position, new FunctionCubeMetadata(CubeItemId, 0, ConfigurableCubeType.UGCPortal,
+            InteractCubeState.Available, InteractCubeControlType.None, [], 0, null));
+        Assert.That(field.SpawnCubePortal(cube), Is.Not.Null);
+
+        Block(replace
+            ? new FieldPlotRequest.Types.UpdateBlock { BlockUid = Saved(position).Id, Replace = new() }
+            : new FieldPlotRequest.Types.UpdateBlock { X = position.X, Y = position.Y, Z = position.Z, Remove = new() });
+
+        Assert.That(field.GetPortals(), Is.Empty);
     }
 
     // A change for a plot this field does not have, or a block change of no kind, is dropped.

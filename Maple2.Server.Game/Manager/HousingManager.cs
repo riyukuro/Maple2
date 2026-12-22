@@ -1750,18 +1750,9 @@ public class HousingManager {
 
     // The portals and the function of a cube that left its plot.
     private void RemoveFromField(Plot plot, PlotCube cube) {
-        if (cube.Interact?.PortalSettings is not null) {
-            session.Field?.RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
-        }
+        session.Field?.RemoveCubePortals(cube, plot.OwnerId);
         if (cube.Interact is not null) {
             session.Field?.RemoveFieldFunctionInteract(cube.Interact.Id);
-        }
-
-        if (plot.MapId is not Constant.DefaultHomeMapId && cube.Metadata.Install is { IndoorPortal: true }) {
-            FieldPortal? portal = session.Field?.GetPortals().FirstOrDefault(x => x.HomeId == plot.OwnerId);
-            if (portal is not null) {
-                session.Field?.RemovePortal(portal.ObjectId);
-            }
         }
     }
 
