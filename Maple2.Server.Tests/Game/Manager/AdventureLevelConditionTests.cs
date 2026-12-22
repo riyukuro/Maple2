@@ -164,4 +164,70 @@ public class AdventureLevelConditionTests {
         var writer = Maple2.Server.Game.Packets.PrestigePacket.LevelUp(objectId, level);
         return writer.Buffer[..writer.Length];
     }
+
+    // The commit's answer was lost, so the level and its items may be stored: nothing is given again beside them.
+    [Test]
+    public void PrestigeLevelUp_AStoreWhoseEndIsUnknown_GivesTheItemsOnce() {
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(30001133));
+        test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { AdventureLevelStartLevel = 50, AdventureLevelLimit = 100, characterMaxLevel = 99 });
+        GameSession session = test.Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+        PacketHandlers.ProgressionOrderTests.LoadConfig(test, session);
+        session.Player.Value.Character.Level = 50;
+        session.Exp.PrestigeLevel = 9;
+        Maple2.Database.Storage.DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = after => {
+            if (after) {
+                Maple2.Database.Storage.DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = null;
+                throw new System.InvalidOperationException("the commit's answer was lost");
+            }
+        };
+
+        try {
+            session.Exp.PrestigeLevelUp(2);
+        } finally {
+            Maple2.Database.Storage.DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = null;
+        }
+
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Assert.That(context.Item.Where(item => item.ItemId == 30001133).ToList().Sum(item => item.Amount), Is.EqualTo(2));
+        Assert.That(session.Item.Inventory.Find(30001133), Is.Empty);
+    }
+
+    // The level and its item are one store: at the item's write the stored level is still the old one. Before, the level
+    // had a store of its own and the item was written after it, so a crash in between lost the item.
+    [Test]
+    public void PrestigeLevelUp_TheItemIsWrittenWithTheLevel() {
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(30001133));
+        test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { AdventureLevelStartLevel = 50, AdventureLevelLimit = 100, characterMaxLevel = 99 });
+        GameSession session = test.Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+        PacketHandlers.ProgressionOrderTests.LoadConfig(test, session);
+        session.Player.Value.Character.Level = 50;
+        session.Exp.PrestigeLevel = 9;
+        session.SavePurchase(db => db.SavePrestigeProgress(session.Player));
+        int StoredLevel() {
+            using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+            return db.GetAccount(test.AccountId)!.PrestigeLevel;
+        }
+        var levels = new List<int>();
+        test.FailSave = context => {
+            if (TestGameSession.NewItem(30001133)(context)) {
+                levels.Add(StoredLevel());
+            }
+            return false;
+        };
+
+        session.Exp.PrestigeLevelUp();
+        test.FailSave = null;
+
+        Assert.That(levels, Is.EqualTo(new[] { 9 }));
+        Assert.That(StoredLevel(), Is.EqualTo(10));
+        Assert.That(session.Item.Inventory.Find(30001133).Sum(item => item.Amount), Is.EqualTo(1));
+    }
 }

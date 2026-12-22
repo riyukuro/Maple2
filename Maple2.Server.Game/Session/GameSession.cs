@@ -2693,6 +2693,8 @@ public sealed partial class GameSession : Core.Network.Session {
     // of the session is refused from then on, its last one at Dispose too, and the session is ended: the next login
     // loads what the database holds, the purchase with its price or neither.
     private volatile bool storeUnknown;
+    // What the last store wrote may be in the database: nothing of it is given again in another way.
+    internal bool StoreEndUnknown => storeUnknown;
     // How long the read of a purchase save's mark waits for the row's lock (a transaction whose connection is ending).
     private const int MarkLockWaitSeconds = 10;
     // Tests only: runs before the mark of a commit that threw is read again; a throw there is a read that failed.

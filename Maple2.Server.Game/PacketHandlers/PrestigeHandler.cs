@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -77,18 +78,17 @@ public class PrestigeHandler : FieldPacketHandler {
             return;
         }
 
-        // KMS2 order: the claim, then the item. The claim is stored before the item's row is made, so a crash between
-        // them cannot give the reward again after a relog; a refused store gives nothing and leaves the level to claim.
+        // KMS2 order: the claim, then the item. The claim and the item's row are stored together, so a crash neither
+        // gives the reward again nor loses it; a refused store gives nothing and leaves the level to claim.
         session.Exp.PrestigeRewardsClaimed.Add(level);
-        if (!session.TrySavePurchase(db => db.SavePrestigeClaims(session.Player))) {
-            session.Exp.PrestigeRewardsClaimed.Remove(level);
+        StoredGift? gift = StoredGift.Store(session, [item], alsoSave: db => db.SavePrestigeClaims(session.Player),
+            undo: () => session.Exp.PrestigeRewardsClaimed.Remove(level));
+        if (gift == null) {
             Logger.Warning("Prestige rank reward {Level} claim not stored, nothing given CharacterId={CharacterId}", level, session.CharacterId);
             return;
         }
         session.Send(PrestigePacket.ClaimReward(level));
-        if (!session.Item.Inventory.Add(item, true, commit: true)) {
-            session.Item.MailOrKeep(item);
-        }
+        gift.Hand();
     }
 
     private void HandleMissionReward(GameSession session, IByteReader packet) {
@@ -116,16 +116,15 @@ public class PrestigeHandler : FieldPacketHandler {
             return;
         }
 
-        // KMS2 order: the missions, then the item; the claim is stored first, as for the rank reward.
+        // KMS2 order: the missions, then the item; both are stored together, as for the rank reward.
         mission.Awarded = true;
-        if (!session.TrySavePurchase(db => db.SavePrestigeClaims(session.Player))) {
-            mission.Awarded = false;
+        StoredGift? gift = StoredGift.Store(session, [item], alsoSave: db => db.SavePrestigeClaims(session.Player),
+            undo: () => mission.Awarded = false);
+        if (gift == null) {
             Logger.Warning("Prestige mission {MissionId} claim not stored, nothing given CharacterId={CharacterId}", missionId, session.CharacterId);
             return;
         }
         session.Send(PrestigePacket.UpdateMissions(session.Player.Value.Account));
-        if (!session.Item.Inventory.Add(item, true, commit: true)) {
-            session.Item.MailOrKeep(item);
-        }
+        gift.Hand();
     }
 }

@@ -241,4 +241,29 @@ public class PrestigeHandlerTests {
         PrestigeMission stored = StoredAccount().PrestigeMissions.Single(mission => mission.Id == MissionId);
         Assert.That((stored.Awarded, stored.GainedLevels), Is.EqualTo((true, 5L)));
     }
+    // The reward cannot be written: the claim stays open, and the next one gives it once. Before, the claim was stored
+    // first and the reward was lost.
+    [TestCase((byte) 3, 3, 2)]
+    [TestCase((byte) 5, MissionId, 4)]
+    public void Reward_NotStored_TheClaimStays(byte command, int id, int amount) {
+        GameSession session = Login();
+        test.FailSave = TestGameSession.NewItem(RewardId);
+
+        Claim(session, command, id);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(Held(session), Is.EqualTo(0));
+            Assert.That(session.Exp.PrestigeRewardsClaimed, Is.Empty);
+            Assert.That(session.Exp.PrestigeMissions[0].Awarded, Is.False);
+        });
+        test.Errors.Clear();
+
+        Claim(session, command, id);
+        Claim(session, command, id);
+
+        Assert.That(Held(session), Is.EqualTo(amount));
+        Assert.That(session.Item.Inventory.Find(RewardId).Sum(item => test.Row(item.Uid)?.Amount ?? 0), Is.EqualTo(amount));
+        Assert.That(command == 3 ? StoredAccount().PrestigeRewardsClaimed.Contains(id) : StoredAccount().PrestigeMissions.Single().Awarded, Is.True);
+    }
 }

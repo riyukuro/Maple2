@@ -382,23 +382,21 @@ public sealed class ExperienceManager {
         // one. The level's store and its item's were refused there (the World's account lock is not re-entrant). The
         // level and the missions above are sent at once; the item and the trophies follow in the same order.
         session.AfterStore(() => {
-            // The level is in the database before its items are given (they get their rows at once), so a crash
-            // between them cannot give a level's item again when the exp is earned a second time; the level stayed in
-            // memory until the next save. A refused store does not take back a level already earned and shown: its
-            // items are given as before, and the next save stores the level.
-            if (!session.TrySavePurchase(db => db.SavePrestigeProgress(session.Player))) {
-                Log.Logger.Warning("Prestige level {Level} not stored before its items, the next save stores it", PrestigeLevel);
-            }
-            for (int i = 0; i < amount; i++) {
-                Item? item = session.Field?.ItemDrop.CreateItem(Constants.AdventureLevelLvUpRewardItem);
-                if (item == null) {
-                    break;
-                }
-
-                if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
-                    Log.Logger.Error("Prestige level {Level} item {ItemId} x{Amount} neither added nor mailed", PrestigeLevel, item.Id, item.Amount);
+            // The level and its items' rows are stored together, so a crash neither gives a level's item again when the
+            // exp is earned a second time nor loses it. A refused store does not take back a level already earned and
+            // shown: its items are given on their own, and the next save stores the level.
+            StoredGift? gift = StoredGift.Store(session, LevelItems(amount), alsoSave: db => db.SavePrestigeProgress(session.Player));
+            if (gift == null) {
+                Log.Logger.Warning("Prestige level {Level} not stored with its items, the next save stores it", PrestigeLevel);
+                foreach (Item item in LevelItems(amount)) {
+                    // A store whose end is unknown may hold the items already: the next login loads them, or the level is
+                    // reached again.
+                    if (session.StoreEndUnknown || !session.Item.AddOrKeep(item, true, commit: true)) {
+                        Log.Logger.Error("Prestige level {Level} item {ItemId} x{Amount} not given", PrestigeLevel, item.Id, item.Amount);
+                    }
                 }
             }
+            gift?.Hand();
 
             // The prestige rank reached (21100052 "Reach Prestige Rank {0}", grades 10, 20, ...), kept at the highest.
             session.ConditionUpdate(ConditionType.adventure_level, counter: PrestigeLevel);
@@ -409,5 +407,15 @@ public sealed class ExperienceManager {
             // Every statPoint row up to the new level, also those of levels a gain passed over.
             session.Config.RecountPrestigeStatPoints();
         });
+    }
+
+    private List<Item> LevelItems(int levels) {
+        var items = new List<Item>();
+        for (int i = 0; i < levels; i++) {
+            if (session.Item.CreateItem(Constants.AdventureLevelLvUpRewardItem) is { } item) {
+                items.Add(item);
+            }
+        }
+        return items;
     }
 }
