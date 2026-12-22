@@ -387,16 +387,17 @@ public class WorldServer : ILoginGate {
         }
     }
 
-    // A run of a field war event: one war of its group (by pickWeight) opens for the event's lifeTime.
-    private void FieldWar(FieldWarEventMetadata data, DateTime startTime) {
-        IReadOnlyCollection<FieldWarMetadata> wars = (serverTableMetadata.TimeEventTable.FieldWar ?? new Dictionary<int, FieldWarMetadata>()).Values.ToList();
-        int total = FieldWarRules.TotalWeight(wars, data.GroupId);
-        if (total > 0 && TimeEventRules.Runs(data.Probability, Random.Shared.Next(100))
-            && FieldWarRules.Pick(wars, data.GroupId, Random.Shared.Next(total)) is { } war) {
-            long uid = fieldWarLookup.Open(war, new DateTimeOffset(startTime + data.LifeTime));
-            logger.Information("Field war {FieldWarId} (map {MapId}) open for {LifeTime}", war.Id, war.MapId, data.LifeTime);
-            scheduler.Schedule(() => fieldWarLookup.Close(uid), data.LifeTime);
+    // One run of a scheduled event. A run that fails is logged: the event's next run is queued after it all the same.
+    private void RunEvent(string what, Action run) {
+        try {
+            run();
+        } catch (Exception ex) {
+            logger.Error(ex, "{Event}: this run failed", what);
         }
+    }
+
+    private void FieldWar(FieldWarEventMetadata data, DateTime startTime) {
+        RunEvent($"Field war group {data.GroupId}", () => OpenFieldWar(data, startTime));
 
         DateTime nextRunTime = startTime + data.CycleTime;
         if (data.RandomTime > TimeSpan.Zero) {
@@ -406,6 +407,18 @@ public class WorldServer : ILoginGate {
             return;
         }
         scheduler.Schedule(() => FieldWar(data, nextRunTime), nextRunTime - DateTime.Now);
+    }
+
+    // A run of a field war event: one war of its group (by pickWeight) opens for the event's lifeTime.
+    private void OpenFieldWar(FieldWarEventMetadata data, DateTime startTime) {
+        IReadOnlyCollection<FieldWarMetadata> wars = (serverTableMetadata.TimeEventTable.FieldWar ?? new Dictionary<int, FieldWarMetadata>()).Values.ToList();
+        int total = FieldWarRules.TotalWeight(wars, data.GroupId);
+        if (total > 0 && TimeEventRules.Runs(data.Probability, Random.Shared.Next(100))
+            && FieldWarRules.Pick(wars, data.GroupId, Random.Shared.Next(total)) is { } war) {
+            long uid = fieldWarLookup.Open(war, new DateTimeOffset(startTime + data.LifeTime));
+            logger.Information("Field war {FieldWarId} (map {MapId}) open for {LifeTime}", war.Id, war.MapId, data.LifeTime);
+            scheduler.Schedule(() => fieldWarLookup.Close(uid), data.LifeTime);
+        }
     }
 
     // The debug command's opening of a war now, out of its schedule: it runs for its group's event lifeTime and closes
@@ -426,24 +439,8 @@ public class WorldServer : ILoginGate {
 
     private void GlobalPortal(GlobalPortalMetadata data, DateTime startTime) {
         // check probability
-        bool run = TimeEventRules.Runs(data.Probability, Random.Shared.Next(100));
-
-        if (run) {
-            DateTime now = DateTime.Now;
-            globalPortalLookup.Create(data, new DateTimeOffset(now).ToUnixTimeMilliseconds() + (long) data.LifeTime.TotalMilliseconds, out int eventId);
-            if (!globalPortalLookup.TryGet(out GlobalPortalManager? manager)) {
-                logger.Error("Failed to create global portal");
-                return;
-            }
-
-            manager.CreateFields();
-
-            // Closed by the scheduler at the end of its life (a pool thread slept through it before).
-            scheduler.Schedule(() => {
-                if (globalPortalLookup.TryGet(out GlobalPortalManager? globalPortalManager) && globalPortalManager.Portal.Id == eventId) {
-                    globalPortalLookup.Dispose();
-                }
-            }, data.LifeTime);
+        if (TimeEventRules.Runs(data.Probability, Random.Shared.Next(100))) {
+            RunEvent($"Global portal {data.Id}", () => OpenGlobalPortal(data));
         }
 
         DateTime nextRunTime = startTime + data.CycleTime;
@@ -456,6 +453,25 @@ public class WorldServer : ILoginGate {
         }
 
         scheduler.Schedule(() => GlobalPortal(data, nextRunTime), nextRunTime - DateTime.Now);
+    }
+
+    private void OpenGlobalPortal(GlobalPortalMetadata data) {
+        DateTime now = DateTime.Now;
+        globalPortalLookup.Create(data, new DateTimeOffset(now).ToUnixTimeMilliseconds() + (long) data.LifeTime.TotalMilliseconds, out int eventId);
+        if (!globalPortalLookup.TryGet(out GlobalPortalManager? manager)) {
+            logger.Error("Failed to create global portal");
+            return;
+        }
+
+        // Closed by the scheduler at the end of its life (a pool thread slept through it before). Queued before the
+        // fields are made: a portal whose fields fail is closed as well.
+        scheduler.Schedule(() => {
+            if (globalPortalLookup.TryGet(out GlobalPortalManager? globalPortalManager) && globalPortalManager.Portal.Id == eventId) {
+                globalPortalLookup.Dispose();
+            }
+        }, data.LifeTime);
+
+        manager.CreateFields();
     }
 
     private void StartWorldBossEvents() {
@@ -489,6 +505,17 @@ public class WorldServer : ILoginGate {
         }
         long nextSpawnTimestamp = nextSpawn <= metadata.EndTime ? new DateTimeOffset(nextSpawn).ToUnixTimeSeconds() : 0;
 
+        RunEvent($"World boss {metadata.Id}", () => StartScheduledBoss(metadata, shouldSpawn, nextSpawn, nextSpawnTimestamp));
+
+        if (nextSpawn > metadata.EndTime) {
+            logger.Information("WorldBoss {Id} will not respawn — next spawn {NextSpawn} is past EndTime {EndTime}", metadata.Id, nextSpawn, metadata.EndTime);
+            return;
+        }
+
+        scheduler.Schedule(() => SpawnWorldBoss(metadata, nextSpawn), nextSpawn - DateTime.Now);
+    }
+
+    private void StartScheduledBoss(WorldBossMetadata metadata, bool shouldSpawn, DateTime nextSpawn, long nextSpawnTimestamp) {
         if (!shouldSpawn) {
             logger.Debug("WorldBoss {Id} roll failed (probability {Probability}%) — skipping spawn, next at {NextSpawn:HH:mm:ss} UTC",
                 metadata.Id, metadata.Probability, nextSpawn.ToUniversalTime());
@@ -498,13 +525,6 @@ public class WorldServer : ILoginGate {
             logger.Information("WorldBoss {Id} (NpcId: {NpcId}) spawned — eventId: {EventId}, alive for {LifeTime:mm\\:ss}, next spawn at {NextSpawn:HH:mm:ss} UTC",
                 metadata.Id, metadata.NpcIds.Length > 0 ? metadata.NpcIds[0] : 0, eventId, metadata.LifeTime, nextSpawn.ToUniversalTime());
         }
-
-        if (nextSpawn > metadata.EndTime) {
-            logger.Information("WorldBoss {Id} will not respawn — next spawn {NextSpawn} is past EndTime {EndTime}", metadata.Id, nextSpawn, metadata.EndTime);
-            return;
-        }
-
-        scheduler.Schedule(() => SpawnWorldBoss(metadata, nextSpawn), nextSpawn - DateTime.Now);
     }
 
     // One run of a boss, the scheduled one and the debug command's alike: the event, the announce to every channel and
@@ -595,7 +615,22 @@ public class WorldServer : ILoginGate {
 
     private static readonly TimeSpan PlotRetryDelay = TimeSpan.FromMinutes(1);
 
+    // The scheduled check: it queues the next one whatever this one ran into (a task run once that throws is dropped by
+    // the scheduler, and no plot would expire until the World server restarts).
     public void FieldPlotExpiryCheck() {
+        TimeSpan delay = PlotRetryDelay;
+        try {
+            delay = CheckPlots();
+        } catch (Exception ex) {
+            logger.Error(ex, "Plot expiry check failed, next one in {Delay}", delay);
+        } finally {
+            scheduler.Schedule(FieldPlotExpiryCheck, delay);
+        }
+    }
+
+    // Takes back the plots that have run out and opens the ones given up long enough ago; returns the time until the
+    // next plot is due.
+    private TimeSpan CheckPlots() {
         using GameStorage.Request db = gameStorage.Context();
         // Get all plots that have expired but are not yet pending
         List<PlotInfo> expiredPlots = db.GetPlotsToExpire();
@@ -635,7 +670,7 @@ public class WorldServer : ILoginGate {
             }
         }
 
-        // Schedule next check for the next soonest expiry
+        // The next check is at the next soonest expiry
         PlotInfo? nextPlot = db.GetSoonestPlotFromExpire(Constants.UgcHomeSaleWaitingTime);
         TimeSpan delay;
         if (nextPlot is not null) {
@@ -650,7 +685,7 @@ public class WorldServer : ILoginGate {
         if (retry && delay < PlotRetryDelay) {
             delay = PlotRetryDelay; // A plot not taken back is still the soonest: do not check again at once
         }
-        scheduler.Schedule(FieldPlotExpiryCheck, delay);
+        return delay;
     }
 
     // Marks a plot as pending, removes its cubes, and adds them to the owner's furnishing storage, all in one write
