@@ -572,7 +572,8 @@ public class SessionResumeTests {
     }
 
     // What the kept packets cost a client that agreed on the extension, on a field where 100 others move: a round of
-    // 100 movement packets every 100 ms to each of 20 sessions, over real connections. Prints only.
+    // 100 movement packets every 100 ms to each of 20 sessions, over real connections; the same without the extension, and
+    // while the sessions are held. A field's thread sends these, so it is what its tick pays. Prints only.
     [Test]
     [Explicit("measurement")]
     public void CostOnABusyField() {
@@ -580,9 +581,13 @@ public class SessionResumeTests {
         const int movers = 100;
         const int rounds = 80;
         for (int pair = 0; pair < 4; pair++) { // the first pair warms up
-            foreach (bool agreed in pair % 2 == 0 ? new[] { false, true } : [true, false]) {
+            foreach (string what in pair % 2 == 0 ? new[] { "without", "agreed", "held" } : ["held", "agreed", "without"]) {
                 Client[] clients = Enumerable.Range(0, sessions).Select(_ => new Client()).ToArray();
-                HeldSession[] all = clients.Select(client => Login(client, agreed: agreed)).ToArray();
+                HeldSession[] all = clients.Select(client => Login(client, agreed: what != "without")).ToArray();
+                if (what == "held") {
+                    foreach (Client client in clients) client.Drop();
+                    Until(() => all.All(session => session.Held), "every session is held");
+                }
                 var packet = new byte[70];
                 BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort) SendOp.UserSync);
                 var watch = new System.Diagnostics.Stopwatch();
@@ -593,6 +598,8 @@ public class SessionResumeTests {
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     watch.Start();
                     for (int mover = 0; mover < movers; mover++) {
+                        packet = (byte[]) packet.Clone();
+                        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(2), mover);
                         foreach (HeldSession session in all) session.Send(packet);
                     }
                     watch.Stop();
@@ -604,7 +611,7 @@ public class SessionResumeTests {
                     Thread.Sleep((int) Math.Max(0, next - Environment.TickCount64));
                 }
                 const int count = sessions * movers * rounds;
-                TestContext.Out.WriteLine($"pair {pair} agreed {agreed,-5}: {watch.Elapsed.TotalNanoseconds / count:F0} ns and " +
+                TestContext.Out.WriteLine($"pair {pair} {what,-7}: {watch.Elapsed.TotalNanoseconds / count:F0} ns and " +
                     $"{allocated / count} B allocated a packet; kept a session: {sum / rounds / sessions} B on average, {peak} B at most");
                 foreach (HeldSession session in all) session.Dispose();
                 foreach (Client client in clients) client.Dispose();

@@ -13,6 +13,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
@@ -439,12 +440,47 @@ public class SessionHoldTests {
         Assert.That(asker.TakeSentOps(), Is.EqualTo(new[] { SendOp.Trade }));
     }
 
+    // The original client on this server: it is offered the resume and answers with its own ResponseVersion, which ends
+    // at the region. It gets the packets it got before, on its entry and while it plays, and its loss ends the session.
+    // The same connection with a client that asks for the resume shows what is left out.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheOriginalClient_IsSentNothingNew_AndIsNotHeld(bool asks) {
+        (TestGameSession test, GameServer server) = Online(agreed: false);
+        GameSession session = test.Session;
+        typeof(CoreSession).GetProperty(nameof(CoreSession.ExtensionsOffered))!.SetValue(session,
+            typeof(GameSession).GetProperty("Offer", Any)!.GetValue(session));
+        Assert.That(session.ExtensionsOffered.Has(ServerExtension.SessionResume), Is.True, "not offered");
+
+        new ResponseVersionHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteInt((int) CoreSession.VERSION);
+            writer.WriteShort(47);
+            writer.WriteShort(0);
+            if (asks) {
+                ExtensionBlock.Write(writer, ExtensionSet.Of(ServerExtension.SessionResume));
+            }
+        }));
+        typeof(GameSession).GetMethod("SendResumeOptions", Any)!.Invoke(session, null);
+        for (int i = 0; i < 2000; i++) {
+            session.Send(NoticePacket.Message("moves"));
+        }
+
+        Assert.That(session.Extensions.Has(ServerExtension.SessionResume), Is.EqualTo(asks));
+        SendOp[] added = test.TakeSent().Select(TestGameSession.Op).Where(op => op != SendOp.Notice).Distinct().ToArray();
+        if (asks) {
+            Assert.That(added, Is.SupersetOf(new[] { SendOp.RequestKey, SendOp.Gvg, SendOp.Reconnect, SendOp.Extension }));
+            return;
+        }
+        Assert.That(added, Is.EqualTo(new[] { SendOp.RequestKey }));
+        Lose(session);
+        Assert.That((session.Held, Ended(session)), Is.EqualTo((false, true)));
+    }
+
     // The three packets the client's reconnect needs, at the end of the entry, and nothing without the extension.
     [TestCase(true)]
     [TestCase(false)]
     public void TheEntryTurnsTheClientsReconnectOn_WithTheExtensionAlone(bool agreed) {
         (TestGameSession test, _) = Online(agreed);
-        typeof(GameServer).GetField("channel", Any)?.SetValue(typeof(GameSession).GetField("server", Any)!.GetValue(test.Session), (short) 1);
 
         typeof(GameSession).GetMethod("SendResumeOptions", Any)!.Invoke(test.Session, null);
 
