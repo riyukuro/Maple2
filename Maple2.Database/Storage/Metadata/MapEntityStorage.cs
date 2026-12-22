@@ -43,7 +43,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
     }
 
     public MapEntityMetadata? Get(string xblock) {
-        if (Cache.TryGet(xblock, out MapEntityMetadata mapEntity)) {
+        if (Cache.TryGet(xblock, out MapEntityMetadata? mapEntity)) {
             return mapEntity;
         }
 

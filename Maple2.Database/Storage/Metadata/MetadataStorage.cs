@@ -5,7 +5,7 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.Database.Storage;
 
-public abstract class MetadataStorage<TK, TV> {
+public abstract class MetadataStorage<TK, TV> where TK : notnull {
     protected readonly MetadataContext Context;
     protected readonly LRUCache<TK, TV> Cache;
 
