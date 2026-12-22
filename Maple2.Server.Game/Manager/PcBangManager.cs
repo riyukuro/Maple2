@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -151,20 +152,20 @@ public sealed class PcBangManager {
             SendStatus();
             return;
         }
-        if (!Store(record => PcBangRules.Claim(record, index))) {
+        if (Store(item, record => PcBangRules.Claim(record, index)) is not { } claimed) {
             logger.Warning("PcBang: row {Index} claim not stored, nothing given CharacterId={CharacterId}", index, session.CharacterId);
             SendStatus();
             return;
         }
-        Give(item);
+        claimed.Hand();
         session.Send(PcBangPacket.Played(index, session.Player.Value.Account.PcBang!.Claimed));
     }
 
-    // The record changed by change, stored at once (GameStorage.Request.SavePcBang): the claim is in the database
-    // before its item is made, so a crash between them cannot give the item twice. A failed store keeps the record
-    // as it was, and the caller gives nothing. The save takes the account lock outside gate: a session save holds the
-    // account lock and then takes gate (Fold), so holding gate here while waiting for the account lock could deadlock.
-    private bool Store(Func<PcBangRecord, PcBangRecord> change) {
+    // The record changed by change, stored at once with the claimed item's row (StoredGift): a crash neither gives the
+    // item twice nor loses it. A failed store (null) keeps the record as it was, and nothing is given. The save takes
+    // the account lock outside gate: a session save holds the account lock and then takes gate (Fold), so holding gate
+    // here while waiting for the account lock could deadlock.
+    private StoredGift? Store(Item item, Func<PcBangRecord, PcBangRecord> change) {
         Account account = session.Player.Value.Account;
         PcBangRecord? before;
         PcBangRecord after;
@@ -173,9 +174,11 @@ public sealed class PcBangManager {
             after = change(PcBangRules.Today(before, DateTime.Now));
             account.PcBang = after;
         }
-        if (session.TrySavePurchase(db => db.SavePcBang(session.Player))) {
-            return true;
-        }
+        return StoredGift.Store(session, [item], alsoSave: db => db.SavePcBang(session.Player), undo: () => TakeBack(before, after));
+    }
+
+    private void TakeBack(PcBangRecord? before, PcBangRecord after) {
+        Account account = session.Player.Value.Account;
         lock (gate) {
             // A fold since then carried the claim into its new record: take the bit back out of the record now held.
             if (ReferenceEquals(account.PcBang, after)) {
@@ -189,14 +192,6 @@ public sealed class PcBangManager {
                     Gifts = held.Gifts.Where(gift => !addedGifts.Contains(gift)).ToList(),
                 };
             }
-        }
-        return false;
-    }
-
-    // The stored claim's item: to the inventory, or by mail when the inventory no longer takes it.
-    private void Give(Item item) {
-        if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
-            logger.Error("PcBang: claimed item {ItemId} x{Amount} neither added nor mailed CharacterId={CharacterId}", item.Id, item.Amount, session.CharacterId);
         }
     }
 
@@ -240,13 +235,13 @@ public sealed class PcBangManager {
             session.Send(NoticePacket.MessageBox(StringCode.s_err_inventory));
             return;
         }
-        if (!Store(record => PcBangRules.ReceiveGift(record, giftId))) {
+        if (Store(item, record => PcBangRules.ReceiveGift(record, giftId)) is not { } received) {
             logger.Warning("PcBang: gift {GiftId} not stored, nothing given CharacterId={CharacterId}", giftId, session.CharacterId);
             SendStatus();
             session.Send(NoticePacket.MessageBox(new InterfaceText(StringCode.s_item_err_code, gift.ItemId.ToString())));
             return;
         }
-        Give(item);
+        received.Hand();
         session.Send(PcBangPacket.Reward(giftId));
     }
 }

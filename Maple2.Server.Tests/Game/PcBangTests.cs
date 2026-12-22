@@ -156,12 +156,12 @@ public class PcBangTests {
         }
         test.Start();
         test.EnterMap(TestGameSession.Map(2000062));
-        EffectField(100000006, 100000010);
+        EffectField(test, 100000006, 100000010);
         test.TakeSent();
     }
 
     // The field's skill data holds the KR level 1 buffs (as ItemFunctionUseTests.EffectField).
-    private void EffectField(params int[] ids) {
+    internal static void EffectField(TestGameSession test, params int[] ids) {
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var skills = new SkillMetadataStorage(new Maple2.Database.Context.MetadataContext(
             new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
@@ -407,5 +407,40 @@ public class PcBangTests {
         Assert.That(PcBangSent(), Is.Empty);
         Assert.That(Count(70100009), Is.Zero);
         Assert.That(test.Session.Player.Value.Account.PcBang, Is.Null);
+    }
+    // The item cannot be written: the bonus row and the gift stay to claim, and the next claims give each once. Before,
+    // the claim was stored first and the item was lost.
+    [Test]
+    public void ItemNotStored_TheClaimStays() {
+        StartSession();
+        Assume.That(DateTime.Now.TimeOfDay, Is.LessThan(new TimeSpan(23, 58, 0)));
+        Account account = test.Session.Player.Value.Account;
+        account.PcBang = new PcBangRecord(PcBangRules.Day(DateTime.Now), 31 * 60_000L, 0, []);
+        test.Session.PcBang.SetGrade(1);
+        test.TakeSent();
+        void ClaimBoth() {
+            Send(writer => { writer.WriteByte(1); writer.WriteByte(2); });
+            Send(writer => { writer.WriteByte(2); writer.WriteInt(1); });
+        }
+
+        test.FailSave = context => TestGameSession.NewItem(20302777)(context) || TestGameSession.NewItem(70100009)(context);
+        ClaimBoth();
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That((Count(20302777), Count(70100009)), Is.EqualTo((0, 0)));
+            Assert.That(account.PcBang!.Claimed, Is.Zero);
+            Assert.That(account.PcBang.Gifts, Is.Empty);
+        });
+        test.Errors.Clear();
+
+        ClaimBoth();
+        ClaimBoth();
+
+        Assert.Multiple(() => {
+            Assert.That((Count(20302777), Count(70100009)), Is.EqualTo((10, 1)));
+            Assert.That(StoredPcBang()!.Claimed, Is.EqualTo(4));
+            Assert.That(StoredPcBang()!.Gifts, Is.EqualTo(new[] { 1 }));
+        });
     }
 }
