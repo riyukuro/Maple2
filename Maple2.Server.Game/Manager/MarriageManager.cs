@@ -870,12 +870,16 @@ public sealed class MarriageManager {
             switch (function) {
                 case DivorceRules.FunctionFile:
                     // The fee is taken first (above) and saved in the transaction of the filing, so that no filed
-                    // divorce is stored without its fee paid; a filing that is not stored gives it back.
-                    stored = db.FileDivorce(marriageId, session.CharacterId, now.FromEpochSeconds(), session.Player);
-                    if (!stored) {
-                        // In one step, as the take above: a gain on the field's thread meanwhile is kept.
-                        session.Currency.ChangeMeso(DivorceRules.MesoAfterFiling(0, fee, stored));
-                    } else {
+                    // divorce is stored without its fee paid; a filing that is not stored gives it back (in one step,
+                    // as the take above: a gain on the field's thread meanwhile is kept). A purchase save: before, the
+                    // filing had a transaction of its own without the account lock, and one whose end was unknown gave
+                    // the fee back for a filing that may be stored.
+                    bool refused = false;
+                    stored = session.TrySavePurchase(purchase => {
+                        refused = !purchase.FileDivorce(marriageId, session.CharacterId, now.FromEpochSeconds());
+                        return !refused;
+                    }, () => refused, () => session.Currency.ChangeMeso(DivorceRules.MesoAfterFiling(0, fee, stored: false)), out _);
+                    if (stored) {
                         string end = MailDate(DivorceRules.CoolingOffEnd(now, constants.WeddingCoolingOffDay));
                         SendDivorceMail(db, session.CharacterId, MailFiled, 0, partnerName, end);
                         SendDivorceMail(db, partnerId, MailFiledOn, 0, session.PlayerName, end);

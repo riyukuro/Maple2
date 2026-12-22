@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Tests.Database;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -20,12 +21,15 @@ public class MarriageDivorceMySqlTests {
 
     private TestGameSession test = null!;
     private long marriageId;
+    private StoreFaults faults = null!;
 
     private void Start(int marriedDaysAgo, bool engagedOnly = false) {
         if (Connection == null) {
             Assert.Ignore("the divorce's writes are bulk updates: set MS2_TEST_GAME_DB");
         }
-        DbContextOptions options = new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options;
+        faults = new StoreFaults();
+        DbContextOptions options = new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection))
+            .AddInterceptors(faults.Interceptors).Options;
         using (var context = new Ms2Context(options)) {
             context.Database.EnsureCreated();
         }
@@ -45,6 +49,7 @@ public class MarriageDivorceMySqlTests {
             test.Session.Marriage.Marriage = db.GetMarriage(test.CharacterId)!;
         }
         test.Session.Currency.Meso = 5000;
+        Assume.That(test.Session.SavePurchase(), Is.True, "the wallet stored before the divorce");
         test.TakeSent();
     }
 
@@ -65,6 +70,78 @@ public class MarriageDivorceMySqlTests {
             Assert.That(DivorceRules.IsFiled(StoredStatus()), Is.True);
             Assert.That(DivorceRules.IsFiled(test.Session.Marriage.Marriage.Status), Is.True);
         });
+    }
+
+    // A filing whose store fails (here its last write) takes no fee and files nothing, in storage and in memory.
+    [Test]
+    public void Filing_NotStored_KeepsTheFee() {
+        Start(marriedDaysAgo: 40);
+        faults.Statement = "store-mark";
+
+        bool filed = test.Session.Marriage.DivorceFunction(DivorceRules.FunctionFile);
+        faults.Statement = null;
+
+        Assert.Multiple(() => {
+            Assert.That(filed, Is.False);
+            Assert.That(test.Session.Currency.Meso, Is.EqualTo(5000));
+            Assert.That(test.StoredMeso(), Is.EqualTo(5000));
+            Assert.That(StoredStatus(), Is.EqualTo(MaritalStatus.Married));
+        });
+    }
+
+    // The filing is stored but the commit's answer is lost: it is filed and paid, in storage and in memory. Before, it
+    // counted as failed, and the fee came back for a divorce that was filed.
+    [Test]
+    public void Filing_WhoseCommitAnswerIsLost_IsFiledAndPaid() {
+        Start(marriedDaysAgo: 40);
+        faults.LoseCommitAnswer = true;
+
+        bool filed = test.Session.Marriage.DivorceFunction(DivorceRules.FunctionFile);
+
+        Assert.Multiple(() => {
+            Assert.That(faults.LoseCommitAnswer, Is.False, "the filing's commit lost its answer");
+            Assert.That(filed, Is.True);
+            Assert.That(test.Session.Currency.Meso, Is.EqualTo(5000 - Fee));
+            Assert.That(test.StoredMeso(), Is.EqualTo(5000 - Fee));
+            Assert.That(DivorceRules.IsFiled(StoredStatus()), Is.True);
+        });
+    }
+
+    // The filed divorce ends as the other partner agrees, and the filer gets the fee back by mail, both or nothing: a
+    // refund that cannot be written keeps the divorce filed, and the next agreement refunds the fee once.
+    [Test]
+    public void Agreeing_RefundNotStored_StaysFiled_ThenRefundsOnce() {
+        Start(marriedDaysAgo: 40);
+        long filer = test.Session.Marriage.Partner.CharacterId;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.FileDivorce(marriageId, filer, DateTime.UtcNow), Is.True);
+            test.Session.Marriage.Marriage = db.GetMarriage(test.CharacterId)!;
+        }
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Mail>()
+            .Any(entry => entry.State == EntityState.Added && entry.Entity.Currency.Meso > 0);
+
+        bool failed = test.Session.Marriage.DivorceFunction(DivorceRules.FunctionAgree);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(failed, Is.False);
+            Assert.That(DivorceRules.IsFiled(StoredStatus()), Is.True);
+            Assert.That(Refunds(filer), Is.Empty);
+        });
+
+        bool agreed = test.Session.Marriage.DivorceFunction(DivorceRules.FunctionAgree);
+        bool again = test.Session.Marriage.DivorceFunction(DivorceRules.FunctionAgree);
+
+        Assert.Multiple(() => {
+            Assert.That((agreed, again), Is.EqualTo((true, false)));
+            Assert.That(StoredStatus(), Is.EqualTo(MaritalStatus.Divorced));
+            Assert.That(Refunds(filer), Is.EqualTo(new long[] { Fee }));
+        });
+    }
+
+    private long[] Refunds(long characterId) {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.GetAllMail(characterId).Select(mail => mail.Meso).Where(meso => meso > 0).ToArray();
     }
 
     [Test]

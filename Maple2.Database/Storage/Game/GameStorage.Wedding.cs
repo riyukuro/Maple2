@@ -228,9 +228,8 @@ public partial class GameStorage {
 
         // One partner files a divorce alone. Only from married; the stored state names the filer by the stored
         // order of the partners. The state changes in one update that tests the stored state, so of two filings
-        // at the same time one is stored. With a payer, that player's currency (the fee already taken off) is
-        // saved in the same transaction: the filing and the paid fee are stored together or not at all.
-        public bool FileDivorce(long marriageId, long filerId, DateTime time, Player? payer = null) {
+        // at the same time one is stored. Run it in the purchase save that stores the paid fee.
+        public bool FileDivorce(long marriageId, long filerId, DateTime time) {
             Model.Marriage? model = Context.Marriage.Find(marriageId);
             if (model == null || model.Status != MaritalStatus.Married || (model.Partner1Id != filerId && model.Partner2Id != filerId)) {
                 return false;
@@ -238,26 +237,11 @@ public partial class GameStorage {
 
             MaritalStatus filed = DivorceRules.FiledStatus(filerId, model.Partner1Id);
             DateTime? divorceTime = time;
-            QueryTrackingBehavior tracking = Context.ChangeTracker.QueryTrackingBehavior;
-            try {
-                using IDbContextTransaction transaction = Context.Database.BeginTransaction();
-                int rows = Context.Marriage
-                    .Where(marriage => marriage.Id == marriageId && marriage.Status == MaritalStatus.Married)
-                    .ExecuteUpdate(update => update
-                        .SetProperty(marriage => marriage.Status, filed)
-                        .SetProperty(marriage => marriage.DivorceTime, divorceTime));
-                if (!DivorceRules.Stored(rows) || (payer != null && !SaveCurrency(payer))) {
-                    return false; // the transaction is rolled back when it is disposed
-                }
-
-                transaction.Commit();
-                return true;
-            } catch (Exception ex) {
-                Logger.LogError(ex, "Failed to file the divorce of marriage {MarriageId}", marriageId);
-                return false;
-            } finally {
-                Context.ChangeTracker.QueryTrackingBehavior = tracking;
-            }
+            return TryUpdate(() => Context.Marriage
+                .Where(marriage => marriage.Id == marriageId && marriage.Status == MaritalStatus.Married)
+                .ExecuteUpdate(update => update
+                    .SetProperty(marriage => marriage.Status, filed)
+                    .SetProperty(marriage => marriage.DivorceTime, divorceTime)));
         }
 
         // The filer takes the divorce back: married again, as if it was never filed. One update that tests the
