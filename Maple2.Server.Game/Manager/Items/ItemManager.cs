@@ -13,6 +13,9 @@ public class ItemManager {
     private readonly ItemStatsCalculator itemStatsCalc;
     private readonly Serilog.ILogger logger = Serilog.Log.Logger.ForContext<ItemManager>();
 
+    // Items the player was given whose mail was not stored (MailOrKeep).
+    private readonly List<(Item Item, Action<Item>? OnAdded)> unmailed = [];
+
     public readonly EquipManager Equips;
     public readonly InventoryManager Inventory;
     public FurnishingManager Furnishing { get; private set; }
@@ -110,8 +113,66 @@ public class ItemManager {
         return true;
     }
 
-    // onAdded: called with the item the mail holds (for a new item, its stored row with the uid).
+    // onAdded: called with the item the mail holds (for a new item, its stored row with the uid). A mail that is not
+    // stored is logged with the item: false, and the item is still the caller's.
     public bool MailItem(Item item, Action<Item>? onAdded = null) {
+        if (TryMailItem(item, onAdded)) {
+            return true;
+        }
+        LogNotMailed(item, "left to the caller");
+        return false;
+    }
+
+    // For an item the player was given already (a chest's drop, a quest's or an event's reward), which its caller cannot
+    // take back: when the mail is not stored, the item is kept here and mailed again at each save of the session, the
+    // last one at the session's end. Before, the item was lost without a word. False when it is not in the mail yet.
+    public bool MailOrKeep(Item item, Action<Item>? onAdded = null) {
+        if (TryMailItem(item, onAdded)) {
+            return true;
+        }
+        LogNotMailed(item, "kept, mailed again at the next save");
+        lock (unmailed) {
+            unmailed.Add((item, onAdded));
+        }
+        return false;
+    }
+
+    // Before a save of the session (not under its account lock). last: the session ends, an item that is still not
+    // mailed is lost with it.
+    internal void MailKept(bool last = false) {
+        (Item Item, Action<Item>? OnAdded)[] kept;
+        lock (unmailed) {
+            if (unmailed.Count == 0) {
+                return;
+            }
+            kept = unmailed.ToArray();
+            unmailed.Clear();
+        }
+        foreach ((Item item, Action<Item>? onAdded) in kept) {
+            bool mailed = false;
+            try {
+                mailed = TryMailItem(item, onAdded);
+            } catch (Exception ex) {
+                logger.Error(ex, "Mail of a kept item to {CharacterId} failed", session.CharacterId);
+            }
+            if (mailed) {
+                logger.Information("Kept item {ItemId} rarity {Rarity} x{Amount} mailed to {CharacterId}", item.Id, item.Rarity, item.Amount, session.CharacterId);
+            } else if (last) {
+                LogNotMailed(item, "lost, the session ends");
+            } else {
+                lock (unmailed) {
+                    unmailed.Add((item, onAdded));
+                }
+            }
+        }
+    }
+
+    private void LogNotMailed(Item item, string what) {
+        logger.Error("Item {ItemId} rarity {Rarity} x{Amount} uid {Uid} not mailed to {CharacterId}: {What}",
+            item.Id, item.Rarity, item.Amount, item.Uid, session.CharacterId, what);
+    }
+
+    private bool TryMailItem(Item item, Action<Item>? onAdded = null) {
         lock (session.Item) {
             using GameStorage.Request db = session.GameStorage.Context();
             var mail = new Mail {
@@ -167,6 +228,7 @@ public class ItemManager {
                 Content = "50000000", // id from string/en/systemmailcontentna.xml
             });
             if (mail == null) {
+                LogNotMailed(item, "left to the caller");
                 return false;
             }
 
@@ -177,6 +239,7 @@ public class ItemManager {
                 // No empty mail is left behind, and the item keeps its place for its old owner.
                 (item.Group, item.Slot) = (group, slot);
                 DeleteFailedMail(mail.Id);
+                LogNotMailed(item, "left to the caller");
                 return false;
             }
 

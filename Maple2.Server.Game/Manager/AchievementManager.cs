@@ -355,7 +355,7 @@ public sealed class AchievementManager {
                     return;
                 }
                 if (!session.Item.Inventory.Add(item, true, commit: true)) {
-                    session.Item.MailItem(item);
+                    session.Item.MailOrKeep(item);
                 }
                 return;
             case AchievementRewardType.title:

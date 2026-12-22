@@ -148,7 +148,7 @@ public class MapleopolyHandler : FieldPacketHandler {
             case BlueMarbleSlotType.Item:
             case BlueMarbleSlotType.Paradise:
                 if (tileItem != null && !session.Item.Inventory.Add(tileItem, true)) {
-                    session.Item.MailItem(tileItem);
+                    session.Item.MailOrKeep(tileItem);
                 }
                 break;
             case BlueMarbleSlotType.Backward:

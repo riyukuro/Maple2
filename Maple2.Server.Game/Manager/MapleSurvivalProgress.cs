@@ -111,7 +111,7 @@ public static class MapleSurvivalProgress {
         }
         session.Currency.NotifyMeretTaken(purchase.Value.Cost);
         if (bonus != null && (session.Field == null || !session.Item.Inventory.Add(bonus, true))) {
-            session.Item.MailItem(bonus);
+            session.Item.MailOrKeep(bonus);
         }
         // survival_buy_gold_pass (23200042 "(Account) Royalety: Activate {0} Gold Royale Pass").
         session.ConditionUpdate(ConditionType.survival_buy_gold_pass);

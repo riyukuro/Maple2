@@ -658,7 +658,7 @@ public sealed class GameEventManager {
             }
             foreach (Item item in items) {
                 if (!session.Item.Inventory.Add(item, true)) {
-                    session.Item.MailItem(item);
+                    session.Item.MailOrKeep(item);
                 }
             }
             if (items.Count > 0) {

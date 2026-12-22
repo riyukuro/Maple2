@@ -125,7 +125,7 @@ public class BonusGameHandler : FieldPacketHandler {
             // The made item has no uid; the bag and the mail store a copy of it.
             Item won = createdItem;
             if (!session.Item.Inventory.Add(createdItem, true, onAdded: added => won = added)) {
-                session.Item.MailItem(createdItem, added => won = added);
+                session.Item.MailOrKeep(createdItem, added => won = added);
             }
             rewardedItems.Add(new KeyValuePair<Item, int>(createdItem, result.Index));
             wins.Add((result.DropItem, won));

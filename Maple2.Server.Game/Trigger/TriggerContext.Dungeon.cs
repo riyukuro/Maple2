@@ -264,7 +264,7 @@ public partial class TriggerContext {
                 continue;
             }
             if (!player.Session.Item.Inventory.Add(item, true)) {
-                player.Session.Item.MailItem(item);
+                player.Session.Item.MailOrKeep(item);
             }
         }
     }

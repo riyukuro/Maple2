@@ -76,7 +76,7 @@ public class ItemBillboardHandler : FieldPacketHandler {
 
         session.Send(PlayerHostPacket.GiftHongBao(session.Player, hongBao, item.Amount));
         if (!session.Item.Inventory.Add(item, true)) {
-            session.Item.MailItem(item);
+            session.Item.MailOrKeep(item);
         }
     }
 }

@@ -78,7 +78,7 @@ public class CardReverseGameHandler : FieldPacketHandler {
         // The notice links the held item (the bag's or the mail's row), not the made item without a uid.
         Item won = item;
         if (!session.Item.Inventory.Add(item, true, onAdded: added => won = added)) {
-            session.Item.MailItem(item, added => won = added);
+            session.Item.MailOrKeep(item, added => won = added);
         }
         BonusGameHandler.SendDropNotices(session, [(card, won)]);
     }

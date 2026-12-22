@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -163,6 +164,51 @@ public class DungeonClearMailTests {
                                              && line.Contains(RewardItem.ToString()) && line.Contains(test.CharacterId.ToString())),
                 Has.Exactly(1).Items);
         });
+    }
+
+    // The clear is paid and stored, so an item whose mail was not stored is still owed: it is mailed at the session's
+    // next save, or at its end, and once only. Before, it was lost.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Clear_FullBagAndTheMailFails_TheItemIsMailedLaterOnce(bool sessionEnds) {
+        GameSession session = Start(fullBag: true);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
+                                                                               && entry.Entity.GetType().Name == "Item");
+        room.ChangeState(DungeonState.Clear);
+        // Still failing at the next save: the item stays owed.
+        session.SessionSave();
+        Assert.That(Mails(), Is.Empty);
+        test.FailSave = null;
+
+        if (sessionEnds) {
+            typeof(GameSession).GetMethod("LastSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
+        } else {
+            session.SessionSave();
+        }
+        int mailed = Mailed();
+        session.SessionSave();
+
+        Assert.Multiple(() => {
+            Assert.That(mailed, Is.EqualTo(1));
+            Assert.That(Mailed(), Is.EqualTo(1));
+            Assert.That(BagSplitTests.Held(session, RewardItem), Is.Zero);
+            Assert.That(test.World.MailNotifications, Has.Count.EqualTo(1));
+        });
+    }
+
+    // An item that is still not mailed when the session ends is named in the log with its owner.
+    [Test]
+    public void Clear_FullBagAndEveryMailFails_LogsTheLostItem() {
+        GameSession session = Start(fullBag: true);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
+                                                                               && entry.Entity.GetType().Name == "Item");
+        room.ChangeState(DungeonState.Clear);
+
+        typeof(GameSession).GetMethod("LastSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
+
+        Assert.That(logged.Where(line => line.Contains("lost, the session ends")
+                                         && line.Contains(RewardItem.ToString()) && line.Contains(test.CharacterId.ToString())),
+            Has.Exactly(1).Items);
     }
 
     private sealed class ErrorLines(List<string> errors) : Serilog.Core.ILogEventSink {

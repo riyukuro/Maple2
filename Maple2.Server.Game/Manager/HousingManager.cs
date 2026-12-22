@@ -652,7 +652,7 @@ public class HousingManager {
         }
         foreach (Item item in items) {
             if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailItem(item);
+                session.Item.MailOrKeep(item);
             }
         }
         session.Send(CubePacket.DesignRankReward(Home));
@@ -688,7 +688,7 @@ public class HousingManager {
             return;
         }
         if (!session.Item.Inventory.Add(rewardItem, true)) {
-            session.Item.MailItem(rewardItem);
+            session.Item.MailOrKeep(rewardItem);
         }
         session.Send(CubePacket.DesignRankReward(Home));
     }

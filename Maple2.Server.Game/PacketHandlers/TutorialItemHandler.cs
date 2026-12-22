@@ -52,7 +52,9 @@ public class TutorialItemHandler : FieldPacketHandler {
             // A full bag sends the item by mail (chosen here; the request, CGuideActionRequestTutorialItem::vfunc_3,
             // guideaction.cpp:1340, has no body and the client waits for no reply). The bag's refusal used to drop it,
             // and the guide asks only once.
-            session.Item.AddOrMail(tutorialItem, true);
+            if (!session.Item.Inventory.Add(tutorialItem, true)) {
+                session.Item.MailOrKeep(tutorialItem);
+            }
         }
     }
 }

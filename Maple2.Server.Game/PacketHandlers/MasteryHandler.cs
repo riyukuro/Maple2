@@ -108,7 +108,7 @@ public class MasteryHandler : FieldPacketHandler {
         }
 
         // The stored claim's box: to the inventory, or by mail when the inventory no longer takes it.
-        if (!session.Item.Inventory.Add(rewardItem, true, commit: true) && !session.Item.MailItem(rewardItem)) {
+        if (!session.Item.Inventory.Add(rewardItem, true, commit: true) && !session.Item.MailOrKeep(rewardItem)) {
             Logger.Error("Mastery: claimed reward {RewardId} item {ItemId} x{Amount} neither added nor mailed", rewardBoxDetails, rewardItem.Id, rewardItem.Amount);
         }
         session.Send(MasteryPacket.ClaimReward(rewardBoxDetails, new List<ItemComponent>() {
@@ -213,7 +213,7 @@ public class MasteryHandler : FieldPacketHandler {
             }
 
             if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailItem(item);
+                session.Item.MailOrKeep(item);
             }
         }
         // KMS2 sends the crafted item list right after the bag updates, before the exp and the trophies.

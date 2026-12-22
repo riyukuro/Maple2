@@ -224,7 +224,7 @@ public class ItemBoxManager {
                 // A copy with the amount the box gave: a failed add leaves the item with only the rest it mails.
                 totalItems.Add(newItem.Clone());
                 if (!AddFromBox(item, newItem)) {
-                    session.Item.MailItem(newItem);
+                    session.Item.MailOrKeep(newItem);
                 }
             }
 
@@ -281,7 +281,7 @@ public class ItemBoxManager {
                 // A copy with the amount the box gave: a failed add leaves the item with only the rest it mails.
                 totalItems.Add(newItem.Clone());
                 if (!AddFromBox(item, newItem)) {
-                    session.Item.MailItem(newItem);
+                    session.Item.MailOrKeep(newItem);
                 }
             }
 
@@ -336,7 +336,7 @@ public class ItemBoxManager {
 
         foreach ((Item newItem, _) in results) {
             if (!AddFromBox(item, newItem)) {
-                session.Item.MailItem(newItem);
+                session.Item.MailOrKeep(newItem);
             }
         }
 
@@ -378,7 +378,7 @@ public class ItemBoxManager {
             }
             foreach (Item newItem in itemList) {
                 if (!AddFromBox(item, newItem)) {
-                    session.Item.MailItem(newItem);
+                    session.Item.MailOrKeep(newItem);
                     error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
                 }
             }
@@ -448,7 +448,7 @@ public class ItemBoxManager {
                     // A fixed item that cannot be made does not cost the box its roll (it was skipped with the box taken).
                     Item? newItem = session.Field.ItemDrop.CreateItem(itemId, item.Metadata.Option?.ConstantId ?? 1);
                     if (newItem != null && !AddFromBox(item, newItem)) {
-                        session.Item.MailItem(newItem);
+                        session.Item.MailOrKeep(newItem);
                         error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
                     }
                 }
@@ -460,7 +460,7 @@ public class ItemBoxManager {
                 itemList = itemList.Concat(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, individualDropBoxId));
                 foreach (Item newItem in itemList) {
                     if (!AddFromBox(item, newItem)) {
-                        session.Item.MailItem(newItem);
+                        session.Item.MailOrKeep(newItem);
                         error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
                     }
                 }
@@ -505,14 +505,14 @@ public class ItemBoxManager {
             if (itemId > 0) {
                 Item? newItem = session.Field.ItemDrop.CreateItem(itemId, item.Metadata.Option?.ConstantId ?? 1);
                 if (newItem != null && !AddFromBox(item, newItem)) {
-                    session.Item.MailItem(newItem);
+                    session.Item.MailOrKeep(newItem);
                 }
             }
 
             // Each box opened is rolled on its own (the roll was made once and its items given for every box).
             foreach (Item newItem in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
                 if (!AddFromBox(item, newItem)) {
-                    session.Item.MailItem(newItem);
+                    session.Item.MailOrKeep(newItem);
                 }
             }
             BoxCount++;
@@ -569,7 +569,7 @@ public class ItemBoxManager {
                 // A copy with the amount the capsule gave: a failed add leaves the item with only the rest it mails.
                 totalItems.Add(createdItem.Clone());
                 if (!AddFromBox(item, createdItem)) {
-                    session.Item.MailItem(createdItem);
+                    session.Item.MailOrKeep(createdItem);
                 }
             }
             BoxCount++;

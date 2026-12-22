@@ -395,7 +395,7 @@ public sealed class ExperienceManager {
                     break;
                 }
 
-                if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailItem(item)) {
+                if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
                     Log.Logger.Error("Prestige level {Level} item {ItemId} x{Amount} neither added nor mailed", PrestigeLevel, item.Id, item.Amount);
                 }
             }

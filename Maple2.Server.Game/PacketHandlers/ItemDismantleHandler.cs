@@ -312,7 +312,7 @@ public class ItemDismantleHandler : FieldPacketHandler {
                     }
                     // The room check counts each stack on its own, so a stack it misjudged goes by mail.
                     if (!session.Item.Inventory.Add(item, true)) {
-                        session.Item.MailItem(item);
+                        session.Item.MailOrKeep(item);
                     }
                 }
             }

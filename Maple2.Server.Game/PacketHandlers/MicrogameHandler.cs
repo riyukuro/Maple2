@@ -134,7 +134,7 @@ public class MicrogameHandler : FieldPacketHandler {
         var delivered = new List<Item>();
         foreach (Item item in items) {
             bool added = session.Item.Inventory.HasRoomFor(item) && session.Item.Inventory.Add(item, true);
-            if (added || session.Item.MailItem(item)) {
+            if (added || session.Item.MailOrKeep(item)) {
                 delivered.Add(item);
                 continue;
             }

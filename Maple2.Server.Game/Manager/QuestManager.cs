@@ -1245,7 +1245,7 @@ public sealed class QuestManager {
 
         foreach (Item item in rewards) {
             if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailItem(item);
+                session.Item.MailOrKeep(item);
             }
         }
 
@@ -2015,7 +2015,7 @@ public sealed class QuestManager {
                     }
 
                     if (!session.Item.Inventory.Add(item, true)) {
-                        session.Item.MailItem(item);
+                        session.Item.MailOrKeep(item);
                     }
                 }
             }
@@ -2077,7 +2077,7 @@ public sealed class QuestManager {
 
         if (metadata.Item != null) {
             Item? item = session.Field?.ItemDrop.CreateItem(metadata.Item.ItemId, metadata.Item.Rarity, metadata.Item.Amount);
-            if (item != null && !session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailItem(item)) {
+            if (item != null && !session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
                 logger.Error("Exploration round {Mission} item {ItemId} x{Amount} neither added nor mailed", mission, item.Id, item.Amount);
             }
         }

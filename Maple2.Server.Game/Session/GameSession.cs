@@ -1719,7 +1719,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             foreach (Item item in items) {
                 if (!Item.Inventory.Add(item, true)) {
-                    Item.MailItem(item);
+                    Item.MailOrKeep(item);
                 }
             }
         }
@@ -2543,6 +2543,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (SaveBeforeLeaving(last: true) != SaveResult.Stored) {
             Logger.Error("LastSave: not stored, the stored state is the last full save AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
         }
+        // Also after a move's save, which stored the session before: the mail is no part of it.
+        Item?.MailKept(last: true);
     }
 
     // Stored also when an earlier save of this move (or of the session's close) stored it. A save that did not store
@@ -2714,6 +2716,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (StoreRefused("SessionSave") || NestedStore("SessionSave")) {
             return SaveResult.Failed;
         }
+        // Rows of their own, so a mail that fails again does not fail the save.
+        Item?.MailKept();
         bool outer = BeginStoreScope();
         EnterStore();
         bool locked = false;

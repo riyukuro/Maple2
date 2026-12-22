@@ -172,7 +172,7 @@ public class ItemExchangeScroll : FieldPacketHandler {
 
         session.Currency.NotifyMeso();
         if (!session.Item.Inventory.Add(rewardItem, true)) {
-            session.Item.MailItem(rewardItem);
+            session.Item.MailOrKeep(rewardItem);
         }
         session.Send(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_ok));
     }
@@ -309,7 +309,7 @@ public class ItemExchangeScroll : FieldPacketHandler {
                     continue;
                 }
                 if (!session.Item.Inventory.Add(item, true)) {
-                    session.Item.MailItem(item);
+                    session.Item.MailOrKeep(item);
                 }
             }
         }

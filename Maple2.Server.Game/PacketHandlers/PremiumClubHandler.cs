@@ -105,7 +105,7 @@ public class PremiumClubHandler : FieldPacketHandler {
         }
 
         // The stored claim's item: to the inventory, or by mail when the inventory no longer takes it.
-        if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailItem(item)) {
+        if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
             Logger.Error("PremiumClub: claimed benefit {BenefitId} item {ItemId} x{Amount} neither added nor mailed", benefitId, item.Id, item.Amount);
         }
         session.Send(PremiumCubPacket.ClaimItem(benefitId));

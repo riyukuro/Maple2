@@ -530,7 +530,7 @@ public class BeautyHandler : FieldPacketHandler {
                 // went by mail; 0 says no coupon. The coupon added to the bag used to be answered as none.
                 if (session.Item.Inventory.Add(voucher, true)) {
                     voucherItemId = voucher.Id;
-                } else if (session.Item.MailItem(voucher)) {
+                } else if (session.Item.MailOrKeep(voucher)) {
                     voucherItemId = voucher.Id;
                     mailed = true;
                 }

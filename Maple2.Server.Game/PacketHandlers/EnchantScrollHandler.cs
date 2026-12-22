@@ -276,7 +276,7 @@ public class EnchantScrollHandler : FieldPacketHandler {
 
             given.Add((item.Id, (short) item.Rarity));
             if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailItem(item);
+                session.Item.MailOrKeep(item);
             }
         }
         // Client OnEnchantScroll mode 4: the notice of the items made, then the mastery window is refreshed.

@@ -1893,7 +1893,7 @@ public partial class FieldManager {
             return;
         }
         if (!owner.Session.Item.Inventory.Add(item, true)) {
-            owner.Session.Item.MailItem(item);
+            owner.Session.Item.MailOrKeep(item);
         }
         Broadcast(PlayerHostPacket.UseHongBao(hongBao, item.Amount));
     }

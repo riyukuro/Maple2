@@ -429,7 +429,7 @@ public class InteractObjectHandler : FieldPacketHandler {
         }
         foreach (Item item in items) {
             if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailItem(item);
+                session.Item.MailOrKeep(item);
             }
         }
     }

@@ -87,7 +87,7 @@ public class PrestigeHandler : FieldPacketHandler {
         }
         session.Send(PrestigePacket.ClaimReward(level));
         if (!session.Item.Inventory.Add(item, true, commit: true)) {
-            session.Item.MailItem(item);
+            session.Item.MailOrKeep(item);
         }
     }
 
@@ -125,7 +125,7 @@ public class PrestigeHandler : FieldPacketHandler {
         }
         session.Send(PrestigePacket.UpdateMissions(session.Player.Value.Account));
         if (!session.Item.Inventory.Add(item, true, commit: true)) {
-            session.Item.MailItem(item);
+            session.Item.MailOrKeep(item);
         }
     }
 }
