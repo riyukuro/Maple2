@@ -161,14 +161,25 @@ public class ClubLookup : IDisposable {
     // after its entry was dropped, so the one that refuses later joins and leaves is the one disbanded.
     private ClubError Disband(ClubManager manager) {
         long clubId = manager.Club.Id;
+        bool deleted;
         using (GameStorage.Request db = gameStorage.Context()) {
-            if (!db.DeleteClub(clubId)) {
+            try {
+                deleted = db.DeleteClub(clubId);
+            } catch (Exception ex) {
+                // A commit whose answer was lost may have been kept: the row tells.
+                deleted = db.SettleCommit(() => !db.ClubExists(clubId)) == true;
+                logger.Warning(ex, "Disband of club {ClubId} threw, its row is {Row}", clubId, deleted ? "gone" : "kept");
+            }
+            if (!deleted && db.ClubExists(clubId)) {
                 return ClubError.s_club_err_unknown;
             }
         }
 
         // Any copy: the row is gone, and a lookup may have cached one of its own (FetchClub).
-        clubs.TryRemove(clubId, out _);
+        if (!clubs.TryRemove(clubId, out _) && !deleted) {
+            // Another disband took the row and the entry, and tells the members.
+            return ClubError.s_club_err_unknown;
+        }
         manager.Disband();
         return ClubError.none;
     }

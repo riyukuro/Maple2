@@ -104,6 +104,7 @@ public class GuildDisbandApplicantTests {
 
     [TearDown]
     public void TearDown() {
+        DatabaseRequest<Ms2Context>.CommitFault = null;
         lookup.Dispose();
         playerLookup.Dispose();
         Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = null;
@@ -139,6 +140,33 @@ public class GuildDisbandApplicantTests {
         Assert.That(result.ApplicationResult.GuildName, Is.EqualTo("Gone"));
         Assert.That(result.ApplicationResult.Joined, Is.False);
         Assert.That(toOffline.Id, Is.Not.EqualTo(toOnline.Id));
+    }
+
+    // The delete's commit was kept but its answer was lost: the guild and its requests are gone, so the master is told
+    // it is disbanded and the applicants are answered. Before, the call failed and nobody was told.
+    [Test]
+    public void DisbandWhoseCommitAnswerIsLost_AnswersTheApplicants() {
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.CreateGuildApplication(guild.Id, online);
+        }
+        // The guild is saved first, then deleted.
+        int commits = 0;
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after && ++commits == 2) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new TimeoutException("commit answer lost");
+            }
+        };
+
+        GuildError? error = null;
+        Assert.That(() => error = lookup.Disband(test.CharacterId, guild.Id), Throws.Nothing);
+
+        Assert.Multiple(() => {
+            Assert.That(error, Is.EqualTo(GuildError.none));
+            Assert.That(MailOf(online), Has.Count.EqualTo(1));
+            Assert.That(channel.Guilds, Has.Count.EqualTo(1));
+            Assert.That(lookup.TryGet(guild.Id, out _), Is.False);
+        });
     }
 
     [Test]

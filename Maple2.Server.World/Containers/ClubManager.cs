@@ -459,6 +459,10 @@ public class ClubManager : IDisposable {
     // The club rows are already deleted (ClubLookup.Disband), so nothing is saved.
     public void Disband() {
         using (clubSteps.Enter()) {
+            // Two disbands at once may both find the row gone: the members are told once.
+            if (disbanded) {
+                return;
+            }
             disbanded = true;
             Broadcast(new ClubRequest {
                 ClubId = Club.Id,

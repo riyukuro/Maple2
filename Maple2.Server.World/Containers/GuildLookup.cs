@@ -132,7 +132,15 @@ public class GuildLookup : IDisposable {
             // The delete drops the guild's open join requests; each applicant is answered as for a declined request.
             open = db.GetGuildApplications(guildId);
             // Of two disbands at once, the second finds no row.
-            if (!db.DeleteGuild(guildId)) {
+            bool deleted;
+            try {
+                deleted = db.DeleteGuild(guildId);
+            } catch (Exception ex) {
+                // A commit whose answer was lost may have been kept: the row tells.
+                deleted = db.SettleCommit(() => !db.GuildExists(guildId)) == true;
+                logger.Warning(ex, "Disband of guild {GuildId} threw, its row is {Row}", guildId, deleted ? "gone" : "kept");
+            }
+            if (!deleted) {
                 return GuildError.s_guild_err_unknown;
             }
         } finally {

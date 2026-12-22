@@ -89,6 +89,7 @@ public class LookupDisbandRaceTests {
 
     [TearDown]
     public void TearDown() {
+        DatabaseRequest<Ms2Context>.CommitFault = null;
         players.Dispose();
         Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = null;
     }
@@ -190,5 +191,45 @@ public class LookupDisbandRaceTests {
         Assert.That(lookup.TryGet(guildId, out _), Is.False);
         using GameStorage.Request db = test.Storage.Context();
         Assert.That(db.GetGuild(guildId), Is.Null);
+    }
+
+    // The delete's commit was kept but its answer was lost: the row is asked for, and the club is disbanded as after
+    // any other delete. Before, it stayed in memory and its members kept a club without a row.
+    [Test]
+    public void Club_DisbandWhoseCommitAnswerIsLost_IsDisbanded() {
+        (ClubLookup lookup, long clubId) = StoredClub();
+        Assume.That(lookup.TryGet(clubId, out WorldClubManager? manager), Is.True);
+        LoseTheNextCommitAnswer();
+
+        ClubError? error = null;
+        Assert.That(() => error = lookup.Disband(clubId), Throws.Nothing);
+
+        Assert.Multiple(() => {
+            Assert.That(error, Is.EqualTo(ClubError.none));
+            Assert.That(Field<bool>(manager!, "disbanded"), Is.True);
+            Assert.That(Field<ConcurrentDictionary<long, WorldClubManager>>(lookup, "clubs"), Is.Empty);
+        });
+    }
+
+    // A club still in memory whose row is gone already is taken out by the next disband.
+    [Test]
+    public void Club_KeptWithoutARow_CanBeDisbanded() {
+        (ClubLookup lookup, long clubId) = StoredClub();
+        Assume.That(lookup.TryGet(clubId, out _), Is.True);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.DeleteClub(clubId), Is.True);
+        }
+
+        Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.none));
+        Assert.That(Field<ConcurrentDictionary<long, WorldClubManager>>(lookup, "clubs"), Is.Empty);
+    }
+
+    private static void LoseTheNextCommitAnswer() {
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new TimeoutException("commit answer lost");
+            }
+        };
     }
 }
