@@ -97,6 +97,16 @@ public class SessionCloseSaveTests {
         return Task.Run(() => channel.Disconnect(new DisconnectRequest { CharacterId = session.CharacterId }, null!));
     }
 
+    // Its socket would stay open, and count as an open connection of its address.
+    [Test]
+    public void ACleanupThatFails_StillClosesTheConnection() {
+        Playing();
+        typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(session, null);
+
+        session.Dispose();
+        Assert.That(session.Closed, Is.True);
+    }
+
     [Test]
     public void AKickOfASessionClosingElsewhere_IsAnsweredAfterItsDispose() {
         ClosingElsewhere();

@@ -2264,6 +2264,7 @@ public sealed partial class GameSession : Core.Network.Session {
             } catch (Exception ex) {
                 Logger.Error(ex, "Error during cleanup of a session without a character");
             } finally {
+                base.Dispose(disposing); // when the cleanup threw before it: an open socket still counts (ConnectionLimits)
                 Interlocked.Exchange(ref gameDisposeState, 2);
                 server?.OnClosed(this);
             }
@@ -2299,6 +2300,7 @@ public sealed partial class GameSession : Core.Network.Session {
         } catch (Exception ex) {
             Logger.Error(ex, "Error during session cleanup for {Player}", PlayerName);
         } finally {
+            base.Dispose(disposing); // when the cleanup threw before it: an open socket still counts (ConnectionLimits)
             if (sendOffline) {
                 try { SendOffline(); } catch (Exception ex) { Logger.Error(ex, "Error sending the logout of {Player}", PlayerName); }
             }
