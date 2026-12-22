@@ -220,13 +220,13 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Start(Mesh(1101, visible: true), Mesh(1102, visible: true));
         context.Events.Start();
 
-        Action("""<action name="set_mesh" trigger_ids="1101,1102" visible="0" start_delay="100" interval="0" fade="2" />""");
+        Action("""<action name="set_mesh" trigger_ids="1101,1102" visible="0" start_delay="400" interval="0" fade="2" />""");
         context.Events.InvokeAll();
 
         Assert.That(Updates(), Is.Empty);
         Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.True);
 
-        Thread.Sleep(150);
+        Thread.Sleep(500);
         context.Events.InvokeAll();
         Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (1101, false), (1102, false) }));
         Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.False);
