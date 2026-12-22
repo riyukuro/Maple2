@@ -234,13 +234,15 @@ public partial class HomeActionHandler : FieldPacketHandler {
         cube.Interact.PortalSettings.Destination = (CubePortalDestination) destination;
         cube.Interact.PortalSettings.DestinationTarget = target;
 
-        foreach (FieldPortal portal in session.Field.GetPortals()) {
-            session.Field.RemovePortal(portal.ObjectId);
-        }
-
         List<PlotCube> cubePortals = plot.Cubes.Values
             .Where(x => x.ItemId is Constant.InteriorPortalCubeId && x.Interact?.PortalSettings is not null)
             .ToList();
+
+        // Only the portals of the plot's own cubes are made again: the map's exit, a quest's or an event's portal stays.
+        foreach (PlotCube cubePortal in cubePortals) {
+            session.Field.RemovePortal(cubePortal.Interact!.PortalSettings!.PortalObjectId);
+            cubePortal.Interact.PortalSettings.PortalObjectId = 0;
+        }
 
         foreach (PlotCube cubePortal in cubePortals) {
             FieldPortal? fieldPortal = session.Field.SpawnCubePortal(cubePortal);

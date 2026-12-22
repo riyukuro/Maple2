@@ -103,6 +103,28 @@ public class HomeActionHandlerTests {
         });
     }
 
+    // An edit makes the portals of the plot's own cubes again and leaves every other portal of the field: the exit,
+    // a quest's, an event's.
+    [Test]
+    public void Portal_Saved_KeepsTheOtherPortalsOfTheField() {
+        FieldPortal exit = session.Field!.SpawnPortal(new Portal(500, session.Field.MapId, -1, default, PortalActionType.Interact,
+            new Vector3(450, 600, 150), Vector3.Zero, new Vector3(75, 75, 75), 0, 0, true, false, true));
+        int cubePortals = plot.Cubes.Values.Count(x => x.Interact?.PortalSettings is not null);
+
+        Portal(PortalCell, "gate");
+        int[] first = session.Field.GetPortals().Select(x => x.ObjectId).ToArray();
+        Portal(PortalCell, "door");
+        int[] second = session.Field.GetPortals().Select(x => x.ObjectId).ToArray();
+
+        Assert.Multiple(() => {
+            Assert.That(first, Does.Contain(exit.ObjectId));
+            Assert.That(second, Does.Contain(exit.ObjectId));
+            Assert.That(first, Has.Length.EqualTo(cubePortals + 1));
+            Assert.That(second, Has.Length.EqualTo(cubePortals + 1));
+            Assert.That(second, Does.Contain(PortalSettings.PortalObjectId));
+        });
+    }
+
     [TestCase("taken", 0, 0, TestName = "Portal_NameOfAnotherPortal_Refused")]
     [TestCase("a-name-that-is-far-too-long-for-the-dialog-a-name-that-is-far-too-long-for-the-dialog", 0, 0, TestName = "Portal_NameTooLong_Refused")]
     [TestCase("gate", 2, 0, TestName = "Portal_MethodOutOfRange_Refused")]
