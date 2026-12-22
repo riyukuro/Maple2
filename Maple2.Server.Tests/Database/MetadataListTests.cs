@@ -71,6 +71,26 @@ public class MetadataListTests {
     }
 
     [Test]
+    public void TheQuestListKeepsAHeldQuest() {
+        slow.Release.Set();
+        Assert.That(quests.TryGet(First, out QuestMetadata? held), Is.True);
+
+        Assert.That(quests.GetQuests().Single(quest => quest.Id == First), Is.SameAs(held));
+        Assert.That(quests.TryGet(First, out QuestMetadata? later) ? later : null, Is.SameAs(held));
+    }
+
+    // The list was empty for good once the cache was cleared.
+    [Test]
+    public void AClearedQuestListIsReadAgain() {
+        slow.Release.Set();
+        Assert.That(quests.GetQuests().Count(), Is.EqualTo(Quests));
+
+        quests.InvalidateCache();
+
+        Assert.That(quests.GetQuests().Count(), Is.EqualTo(Quests));
+    }
+
+    [Test]
     public void TheQuestListDoesNotHoldUpASkill() {
         var skills = new SkillMetadataStorage(context);
         Task<int> list = Ask();

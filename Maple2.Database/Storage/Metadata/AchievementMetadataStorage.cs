@@ -43,11 +43,8 @@ public class AchievementMetadataStorage(MetadataContext context) : MetadataStora
                 return loaded;
             }
 
-            List<AchievementMetadata> achievements = context.AchievementMetadata.OrderBy(achievement => achievement.Id).ToList();
-            foreach (AchievementMetadata achievement in achievements) {
-                Cache.AddReplace(achievement.Id, achievement);
-            }
-            return byType = ByType(achievements);
+            return byType = ByType(context.AchievementMetadata.OrderBy(achievement => achievement.Id).ToList()
+                .Select(achievement => Cache.GetOrAdd(achievement.Id, achievement)));
         })!;
     }
 

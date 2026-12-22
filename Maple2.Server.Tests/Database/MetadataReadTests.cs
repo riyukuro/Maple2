@@ -50,7 +50,8 @@ public class MetadataReadTests {
         context = MetadataRows.Database(rows => {
             foreach (int id in new[] { Slow, Other }) {
                 SkillMetadata skill = QuestConditionWiringTests.CastSkill(id);
-                rows.SkillMetadata.Add(new StoredSkillMetadata(id, skill.Name, skill.Property, skill.State, new Dictionary<short, SkillMetadataLevel> { [1] = skill.Data }));
+                rows.SkillMetadata.Add(new StoredSkillMetadata(id, skill.Name, skill.Property, skill.State, 
+                    id == Slow ? new Dictionary<short, SkillMetadataLevel> { [1] = skill.Data, [2] = skill.Data } : new Dictionary<short, SkillMetadataLevel> { [1] = skill.Data }));
             }
             rows.AchievementMetadata.Add(TestGameSession.Trophy(1, ConditionType.map, [1]));
         });
@@ -65,7 +66,7 @@ public class MetadataReadTests {
         context.Dispose();
     }
 
-    private Task<SkillMetadata?> Ask(int id) => Task.Factory.StartNew(() => skills.TryGet(id, 1, out SkillMetadata? skill) ? skill : null, TaskCreationOptions.LongRunning);
+    private Task<SkillMetadata?> Ask(int id, short level = 1) => Task.Factory.StartNew(() => skills.TryGet(id, level, out SkillMetadata? skill) ? skill : null, TaskCreationOptions.LongRunning);
 
     [Test]
     public void ASlowSkillDoesNotHoldUpAnotherSkill() {
@@ -105,6 +106,30 @@ public class MetadataReadTests {
         Assert.That(slow.Reads, Is.EqualTo(1));
         Assert.That(skills.TryGet(Slow, 1, out SkillMetadata? later), Is.True);
         Assert.That(later, Is.SameAs(askers[0].Result));
+    }
+
+    // One row holds all levels. Each level had a read of its own, and the later one replaced the objects of the first.
+    [Test]
+    public void AskersOfTwoLevelsShareOneRead() {
+        Task<SkillMetadata?> first = Ask(Slow);
+        Assert.That(slow.Started.Wait(Limit), Is.True);
+        Task<SkillMetadata?> second = Ask(Slow, 2);
+        Assert.That(second.Wait(TimeSpan.FromMilliseconds(300)), Is.False);
+        slow.Release.Set();
+
+        Assert.That(Task.WaitAll([first, second], Limit), Is.True);
+        Assert.That(slow.Reads, Is.EqualTo(1));
+        Assert.That((first.Result!.Level, second.Result!.Level), Is.EqualTo(((short) 1, (short) 2)));
+        Assert.That(skills.TryGet(Slow, 1, out SkillMetadata? held) && ReferenceEquals(held, first.Result), Is.True);
+    }
+
+    [Test]
+    public void TheTrophyListKeepsAHeldTrophy() {
+        var achievements = new AchievementMetadataStorage(context);
+        Assert.That(achievements.TryGet(1, out AchievementMetadata? held), Is.True);
+
+        Assert.That(achievements.GetType(ConditionType.map).Single(), Is.SameAs(held));
+        Assert.That(achievements.TryGet(1, out AchievementMetadata? later) ? later : null, Is.SameAs(held));
     }
 
     [Test]

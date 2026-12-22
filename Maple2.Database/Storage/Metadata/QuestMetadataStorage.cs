@@ -45,13 +45,16 @@ public class QuestMetadataStorage(MetadataContext context) : MetadataStorage<int
                 throw new Exception("Cache size exceeded the limit.");
             }
 
-            foreach (QuestMetadata quest in allQuestsList) {
-                Cache.AddReplace(quest.Id, quest);
-            }
-
+            List<QuestMetadata> held = allQuestsList.Select(quest => Cache.GetOrAdd(quest.Id, quest)).ToList();
             isInitialized = true;
-            return (ICollection<QuestMetadata>) allQuestsList;
+            return (ICollection<QuestMetadata>) held;
         })!;
+    }
+
+    public override void InvalidateCache() {
+        base.InvalidateCache();
+        isInitialized = false;
+        groups = null;
     }
 
     // require groupID: the ids of a group's quests the played client has, in id order, as the client's group list

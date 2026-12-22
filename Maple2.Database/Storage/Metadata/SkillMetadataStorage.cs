@@ -21,28 +21,13 @@ public class SkillMetadataStorage : MetadataStorage<(int, short), SkillMetadata>
             return true;
         }
 
-        skill = ReadOnce((id, level), context => {
-            if (Cache.TryGet((id, level), out SkillMetadata? held)) {
-                return held;
-            }
-
-            StoredSkillMetadata? storedSkill = context.SkillMetadata.Find(id);
-            if (storedSkill == null) {
-                return null;
-            }
-
-            SkillMetadata? row = null;
-            foreach ((short dataLevel, SkillMetadataLevel data) in storedSkill.Levels) {
-                var metadata = new SkillMetadata(id, dataLevel, storedSkill.Name, storedSkill.Property, storedSkill.State, data);
-                Cache.AddReplace((id, dataLevel), metadata);
-
-                if (dataLevel == level) {
-                    row = metadata;
-                }
-            }
-            return row;
+        // One row holds all levels, so those that ask for another level of the skill share the read.
+        Dictionary<short, SkillMetadata>? levels = ReadOnce(id, context => {
+            StoredSkillMetadata? row = context.SkillMetadata.Find(id);
+            return row?.Levels.ToDictionary(entry => entry.Key, entry => Cache.GetOrAdd((id, entry.Key),
+                new SkillMetadata(id, entry.Key, row.Name, row.Property, row.State, entry.Value)));
         });
-        return skill != null;
+        return levels != null && levels.TryGetValue(level, out skill);
     }
 
     public bool TryGetEffect(int id, short level, [NotNullWhen(true)] out AdditionalEffectMetadata? effect) {

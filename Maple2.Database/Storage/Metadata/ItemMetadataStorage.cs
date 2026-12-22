@@ -46,7 +46,7 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
     public void Load(IEnumerable<int> ids) {
         foreach (int[] missing in ids.Distinct().Where(id => !Cache.TryGet(id, out _)).Chunk(1000)) {
             foreach (ItemMetadata row in Read(context => context.ItemMetadata.Where(item => missing.Contains(item.Id)).ToList())) {
-                Cache.AddReplace(row.Id, row);
+                Cache.GetOrAdd(row.Id, row);
             }
         }
     }
@@ -93,8 +93,7 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
                 .ToList();
 
             foreach (ItemMetadata item in result) {
-                Cache.AddReplace(item.Id, item);
-                IndexPetItem(petToItem, item);
+                IndexPetItem(petToItem, Cache.GetOrAdd(item.Id, item));
             }
         }
     }

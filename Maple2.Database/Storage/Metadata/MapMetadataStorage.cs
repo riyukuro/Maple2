@@ -68,8 +68,7 @@ public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable
 
     public IEnumerable<UgcMapMetadata> GetAllUgc() {
         foreach (UgcMapMetadata map in Read(context => context.UgcMapMetadata.ToList())) {
-            UgcCache.AddReplace(map.Id, map);
-            yield return map;
+            yield return UgcCache.GetOrAdd(map.Id, map);
         }
     }
 
