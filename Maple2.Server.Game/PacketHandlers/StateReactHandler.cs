@@ -57,8 +57,7 @@ public class StateReactHandler : FieldPacketHandler {
         }
 
         // An event reactor's reward state takes its condition items in the claim's transaction (ReactorEvent.Claim),
-        // so a claim not stored takes nothing; the other states take them here.
-        bool eventReward = gameEvent != null && state.Type != ReactorStateType.Connect;
+        // so a claim not stored takes nothing; the other states take them below.
         List<(long Uid, int Amount)>? plan;
         lock (session.Item) {
             // Every condition item must be held before any is taken (ReactorRules.Plan).
@@ -80,15 +79,12 @@ public class StateReactHandler : FieldPacketHandler {
                 return;
             }
         }
-        // The other states' take is stored at once (ConsumeNow, outside the bag lock as its purchase save needs): a
-        // reward state gives its items as rows at once, so a take in memory only came back on a crash before the
-        // session save, with the reward kept. A take that is not stored gives nothing.
-        if (!eventReward && plan.Count > 0 && !session.Item.Inventory.ConsumeNow(plan)) {
-            Logger.Error("Reactor {ReactorId}: the condition items of {CharacterId} were not taken", reactor.Metadata.Id, session.CharacterId);
-            return;
-        }
-
         if (state.Type == ReactorStateType.Connect) {
+            // Stored at once (outside the bag lock, as its purchase save needs). A take that is not stored connects nobody.
+            if (plan.Count > 0 && !session.Item.Inventory.ConsumeNow(plan)) {
+                Logger.Error("Reactor {ReactorId}: the condition items of {CharacterId} were not taken", reactor.Metadata.Id, session.CharacterId);
+                return;
+            }
             reactor.Connect(session.CharacterId);
             return;
         }
@@ -108,12 +104,11 @@ public class StateReactHandler : FieldPacketHandler {
                 reactor.Disconnect(session.CharacterId);
                 return;
             }
-        } else {
-            foreach (Item item in items) {
-                if (!session.Item.Inventory.Add(item, true)) {
-                    session.Item.MailOrKeep(item);
-                }
-            }
+        } else if (!StoredGift.Give(session, items, plan)) {
+            // The condition items and the reward are stored together. Before, the take was stored first, so a reward
+            // that could not be written lost them.
+            Logger.Error("Reactor {ReactorId}: the reward of {CharacterId} was not stored, nothing taken", reactor.Metadata.Id, session.CharacterId);
+            return;
         }
         session.Send(ReactorPacket.Reward(reactor.Metadata.Rewards));
         reactor.Disconnect(session.CharacterId);
