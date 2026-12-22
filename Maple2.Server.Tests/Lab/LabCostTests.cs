@@ -106,21 +106,28 @@ public class LabCostTests {
         }, 10_000);
     }
 
-    // Each of these loops spends almost all its time inside one C call per step.
-    [TestCase("local t = {} for i = 1, 50000 do t[i] = (i * 7919) % 50001 end\nwhile true do table.sort(t) local a = t[1] t[1] = t[#t] t[#t] = a end")]
-    [TestCase("local s = ('a'):rep(256 * 1024)\nwhile true do local u = s:upper() local r = s:reverse() end")]
-    [TestCase("local s = ('a'):rep(256 * 1024)\nwhile true do local u = s:lower() end")]
-    [TestCase("local t = {} for i = 1, 25000 do t[i] = 'abcdefghij' end\nwhile true do local s = table.concat(t) end")]
-    [TestCase("local t = {} for i = 1, 25000 do t[i] = i end\nwhile true do local n = select('#', table.unpack(t)) end")]
-    [TestCase("while true do local s = ('ab'):rep(100000, ',') end")]
-    [TestCase("local s = ('a'):rep(200000)\nwhile true do local n = #string.format('%s%s', s, s) end")]
-    public void BigLibraryCallsAreCharged(string source) {
-        LabHarness.Isolated(null, lab => {
-            var watch = Stopwatch.StartNew();
-            LabResult result = lab.Play(source);
-            Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
-            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
-        }, 10_000);
+    // Each of these loops spends almost all its time inside one C call per step. The budget clock stands still, so
+    // only the charges can stop a loop, on any machine: the instruction budget must not pay for all the steps, which
+    // are at most a few more than it pays for today. The work up to that stop fits the wall time of a Play (the
+    // least of three).
+    [TestCase("local t = {} for i = 1, 50000 do t[i] = (i * 7919) % 50001 end", "table.sort(t) local a = t[1] t[1] = t[#t] t[#t] = a", 4)]
+    [TestCase("local s = ('a'):rep(256 * 1024)", "local u = s:upper() local r = s:reverse()", 31)]
+    [TestCase("local s = ('a'):rep(256 * 1024)", "local u = s:lower()", 62)]
+    [TestCase("local t = {} for i = 1, 25000 do t[i] = 'abcdefghij' end", "local s = table.concat(t)", 25)]
+    [TestCase("local t = {} for i = 1, 25000 do t[i] = i end", "local n = select('#', table.unpack(t))", 39)]
+    [TestCase("", "local s = ('ab'):rep(100000, ',')", 56)]
+    [TestCase("local s = ('a'):rep(200000)", "local n = #string.format('%s%s', s, s)", 41)]
+    public void BigLibraryCallsAreCharged(string setup, string step, int steps) {
+        double least = double.MaxValue;
+        for (int i = 0; i < 3; i++) {
+            LabHarness.Isolated(null, lab => {
+                WorkTime work = WorkTime.Start();
+                LabResult result = lab.Play($"{setup}\nfor _ = 1, {steps} do {step} end");
+                least = Math.Min(least, work.ElapsedMs);
+                Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message ?? $"the budget paid for {steps} steps");
+            }, 10_000, clock: new FakeTicks());
+        }
+        Assert.That(least, Is.LessThan(LabBudget.Default.PlayWallMs));
     }
 
     [Test]

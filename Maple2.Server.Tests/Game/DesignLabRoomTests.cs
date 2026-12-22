@@ -1289,21 +1289,34 @@ public partial class DesignLabRoomTests : NpcCastFixture {
 
     [Test]
     public void FillLoop_EndsWithinTheTickTime() {
-        // The handler's refused fills run until the time check after a host call stops it (no hit). The least of
-        // three rooms: one preempted tick on a loaded machine is not the room's time, a slow refuse path makes all
-        // three slow.
+        // The handler's refused fills run until the time check after a host call stops it (no hit). The time is the
+        // thread's own work, as another process on the processor is not the room's time, and the least of three
+        // rooms: a slow refuse path makes all three slow.
         Lab();
-        var watch = new Stopwatch();
-        long least = long.MaxValue;
+        double least = double.MaxValue;
         for (int i = 0; i < 3; i++) {
             Tick(1000);
             Play($"fill({FullBox}) every(0.1, function() for i = 1, 1000000 do pcall(fill, {FullBox}) end end)");
-            watch.Restart();
+            WorkTime work = WorkTime.Start();
             Tick(100);
-            least = Math.Min(least, watch.ElapsedMilliseconds);
+            least = Math.Min(least, work.ElapsedMs);
             Assert.That(room.IsRunning, Is.False, "the handler was stopped");
         }
         Assert.That(least, Is.LessThan(20));
+    }
+
+    // The same loop on a clock that moves 2 us each time it is read, so the tick's 2 ms are 1000 reads: the first
+    // look after a refused fill past them stops the handler, not the hook some fills later.
+    [Test]
+    public void FillLoop_StopsAtTheFirstCallPastTheTickTime() {
+        var clock = new FakeTicks { StepMs = 0.002 };
+        Lab(scriptClock: clock);
+        Tick(1000);
+        Play($"fill({FullBox}) every(0.1, function() for i = 1, 1000000 do pcall(fill, {FullBox}) end end)");
+        int before = clock.Reads;
+        Tick(100);
+        Assert.That(room.IsRunning, Is.False, "the handler was stopped");
+        Assert.That(clock.Reads - before, Is.InRange(1000, 1006));
     }
 
     // Twenty handlers of twenty refused fills each (a box past the cube cap, refused before any work): a refused

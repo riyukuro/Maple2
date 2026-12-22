@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System;
 using Maple2.Lab;
@@ -20,13 +22,52 @@ internal sealed class FakeTicks : TimeProvider {
 
     public double StepMs { get; init; }
 
+    /// <summary>How often the clock was read.</summary>
+    public int Reads { get; private set; }
+
     public override long GetTimestamp() {
         long now = ticks;
+        Reads++;
         AdvanceMs(StepMs);
         return now;
     }
 
     public void AdvanceMs(double ms) => ticks += (long) (ms * TimestampFrequency / 1000.0);
+}
+
+/// <summary>
+/// Processor time of the calling thread: the time a call works, without the time other processes hold the
+/// processor. Off Linux it is the wall time.
+/// </summary>
+internal readonly struct WorkTime {
+    private const int ThreadCpuTime = 3; // CLOCK_THREAD_CPUTIME_ID
+
+    private readonly double start;
+
+    private WorkTime(double start) => this.start = start;
+
+    public static WorkTime Start() => new(NowMs());
+
+    public double ElapsedMs => NowMs() - start;
+
+    private static double NowMs() {
+        if (!OperatingSystem.IsLinux()) {
+            return Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+        }
+        if (clock_gettime(ThreadCpuTime, out Timespec time) != 0) {
+            throw new InvalidOperationException("the thread's processor time cannot be read");
+        }
+        return time.Seconds * 1000.0 + time.Nanoseconds / 1e6;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Timespec {
+        public nint Seconds;
+        public nint Nanoseconds;
+    }
+
+    [DllImport("libc")]
+    private static extern int clock_gettime(int clock, out Timespec time);
 }
 
 internal sealed class LabHarness : IDisposable {
@@ -56,11 +97,12 @@ internal sealed class LabHarness : IDisposable {
     /// Runs body with a new harness on its own thread (a field-thread sized stack) and fails when it does not
     /// finish in time, so a hang fails the test instead of the run.
     /// </summary>
-    public static void Isolated(LabBudget? budget, Action<LabHarness> body, int timeoutMs = 30_000, LabApi? api = null) {
+    public static void Isolated(LabBudget? budget, Action<LabHarness> body, int timeoutMs = 30_000, LabApi? api = null,
+        TimeProvider? clock = null) {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() => {
             try {
-                using var lab = new LabHarness(budget, api);
+                using var lab = new LabHarness(budget, api, clock: clock);
                 body(lab);
             } catch (Exception ex) {
                 failure = ExceptionDispatchInfo.Capture(ex);
