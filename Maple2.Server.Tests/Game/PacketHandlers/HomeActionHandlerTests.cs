@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -128,6 +129,23 @@ public class HomeActionHandlerTests {
             Assert.That(second, Has.Length.EqualTo(cubePortals + 1));
             Assert.That(second, Does.Contain(PortalSettings.PortalObjectId));
         });
+    }
+
+    // A portal to another portal cube of the home puts the player on that cube, turned the way it stands: the KMS2
+    // recorded moves carry the destination cube's own yaw (90 for cubes placed at 90) in UserMoveByPortal.
+    [TestCase(90f)]
+    [TestCase(180f)]
+    public void Portal_ToAnotherCube_TurnsThePlayerAsTheCube(float rotation) {
+        plot.Cubes[OtherPortalCell].Rotation = rotation;
+        Portal(PortalCell, "gate", 1, 0, "taken");
+        test.TakeSent();
+
+        int portalId = session.Field!.GetPortals().Single(portal => portal.ObjectId == PortalSettings.PortalObjectId).Value.Id;
+        Assert.That(session.Field.UsePortal(session, portalId, string.Empty), Is.True);
+
+        byte[] moved = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.UserMoveByPortal);
+        Assert.That(moved, Is.EqualTo(PortalPacket.MoveByPortal(session.Player, plot.Cubes[OtherPortalCell].Position,
+            new Vector3(0, 0, rotation), flyCamera: true).ToArray()));
     }
 
     // The end of a plot save, a build helper or another channel holds the plot's edit lock while it changes the cubes:

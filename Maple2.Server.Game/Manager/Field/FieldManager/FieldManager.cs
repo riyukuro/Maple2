@@ -1135,7 +1135,9 @@ public partial class FieldManager : IField {
                             return false;
                         }
 
-                        session.Send(PortalPacket.MoveByPortal(session.Player, destinationCube.Position, default, flyCamera: true));
+                        // KMS2 turns the player the way the destination cube stands (its yaw, as its portal's in FieldPortal).
+                        var facing = new Vector3(0, 0, destinationCube.Rotation);
+                        session.Send(PortalPacket.MoveByPortal(session.Player, destinationCube.Position, facing, flyCamera: true));
                         return true;
                     case CubePortalDestination.SelectedMap:
                         session.Migrate(srcPortal.TargetMapId);
