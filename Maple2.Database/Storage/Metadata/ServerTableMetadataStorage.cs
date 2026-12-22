@@ -134,14 +134,12 @@ public class ServerTableMetadataStorage {
 
     private static Lazy<T> Retrieve<T>(MetadataContext context, string key) where T : ServerTable {
         var result = new Lazy<T>(() => {
-            lock (context) {
-                ServerTableMetadata? row = context.ServerTableMetadata.Find(key);
-                if (row?.Table is not T result) {
-                    throw new InvalidOperationException($"Row does not exist: {key}");
-                }
-
-                return result;
+            ServerTableMetadata? row = context.Read(read => read.ServerTableMetadata.Find(key));
+            if (row?.Table is not T result) {
+                throw new InvalidOperationException($"Row does not exist: {key}. Rerun Ingest!");
             }
+
+            return result;
         });
 
 #if !DEBUG

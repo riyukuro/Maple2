@@ -10,7 +10,7 @@ public class FunctionCubeMetadataStorage : MetadataStorage<int, FunctionCubeMeta
     public FunctionCubeMetadataStorage(MetadataContext context) : base(context, capacity: 500) {
         FunctionCubeMetadata = new Dictionary<int, FunctionCubeMetadata>();
 
-        foreach (FunctionCubeMetadata functionCube in context.FunctionCubeMetadata) {
+        foreach (FunctionCubeMetadata functionCube in Read(context => context.FunctionCubeMetadata.ToList())) {
             FunctionCubeMetadata.Add(functionCube.Id, functionCube);
         }
     }

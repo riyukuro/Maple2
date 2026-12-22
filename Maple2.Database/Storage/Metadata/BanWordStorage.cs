@@ -127,8 +127,7 @@ public class BanWordStorage {
         }
         lock (matcherLock) {
             if (matcher == null) {
-                using MetadataContext words = context.Open();
-                matcher = new BanTextMatcher(words.BanWordMetadata.ToList());
+                matcher = new BanTextMatcher(context.Read(words => words.BanWordMetadata.ToList()));
             }
             return matcher;
         }

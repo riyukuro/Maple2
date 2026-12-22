@@ -14,24 +14,23 @@ public class MetadataFirstReads(MetadataContext context, SkillMetadataStorage sk
     private const int ROWS = 8;
 
     public void Run() {
-        using MetadataContext read = context.Open();
-        First(read.SkillMetadata, skill => skill.Id, id => skills.TryGet(id, 1, out _));
-        First(read.AdditionalEffectMetadata, effect => new { effect.Id, effect.Level }, key => skills.TryGetEffect(key.Id, key.Level, out _));
-        First(read.NpcMetadata, npc => npc.Id, id => npcs.TryGet(id, out _));
-        First(read.AnimationMetadata, animation => animation.Model, model => npcs.GetAnimation(model));
-        First(read.ItemMetadata, item => item.Id, id => items.TryGet(id, out _));
-        First(read.MapMetadata, map => map.Id, id => maps.TryGet(id, out _));
-        First(read.UgcMapMetadata, map => map.Id, id => maps.TryGetUgc(id, out _));
-        First(read.MapEntity, entity => entity.XBlock, xblock => mapEntities.Get(xblock));
-        First(read.MapDataMetadata, data => data.XBlock, xblock => mapData.TryGet(xblock, out _), 1);
-        First(read.AiMetadata, ai => ai.Name, name => ais.TryGet(name, out _));
-        First(read.TriggerMetadata, trigger => new { trigger.MapXBlock, trigger.Name }, key => triggers.TryGet(key.MapXBlock, key.Name, out _));
-        First(read.ScriptMetadata, script => script.Id, id => scripts.TryGet(id, out _));
-        First(read.RideMetadata, ride => ride.Id, id => rides.TryGet(id, out _));
+        First(read => read.SkillMetadata, skill => skill.Id, id => skills.TryGet(id, 1, out _));
+        First(read => read.AdditionalEffectMetadata, effect => new { effect.Id, effect.Level }, key => skills.TryGetEffect(key.Id, key.Level, out _));
+        First(read => read.NpcMetadata, npc => npc.Id, id => npcs.TryGet(id, out _));
+        First(read => read.AnimationMetadata, animation => animation.Model, model => npcs.GetAnimation(model));
+        First(read => read.ItemMetadata, item => item.Id, id => items.TryGet(id, out _));
+        First(read => read.MapMetadata, map => map.Id, id => maps.TryGet(id, out _));
+        First(read => read.UgcMapMetadata, map => map.Id, id => maps.TryGetUgc(id, out _));
+        First(read => read.MapEntity, entity => entity.XBlock, xblock => mapEntities.Get(xblock));
+        First(read => read.MapDataMetadata, data => data.XBlock, xblock => mapData.TryGet(xblock, out _), 1);
+        First(read => read.AiMetadata, ai => ai.Name, name => ais.TryGet(name, out _));
+        First(read => read.TriggerMetadata, trigger => new { trigger.MapXBlock, trigger.Name }, key => triggers.TryGet(key.MapXBlock, key.Name, out _));
+        First(read => read.ScriptMetadata, script => script.Id, id => scripts.TryGet(id, out _));
+        First(read => read.RideMetadata, ride => ride.Id, id => rides.TryGet(id, out _));
     }
 
-    private static void First<T, TKey>(IQueryable<T> table, Expression<Func<T, TKey>> key, Action<TKey> get, int rows = ROWS) {
-        foreach (TKey id in table.Select(key).Distinct().Take(rows).ToList()) {
+    private void First<T, TKey>(Func<MetadataContext, IQueryable<T>> table, Expression<Func<T, TKey>> key, Action<TKey> get, int rows = ROWS) {
+        foreach (TKey id in context.Read(read => table(read).Select(key).Distinct().Take(rows).ToList())) {
             get(id);
         }
     }

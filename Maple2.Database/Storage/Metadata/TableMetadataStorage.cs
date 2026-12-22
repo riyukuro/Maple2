@@ -299,14 +299,12 @@ public class TableMetadataStorage {
 
     private static Lazy<T> Retrieve<T>(MetadataContext context, string key) where T : Table {
         var result = new Lazy<T>(() => {
-            lock (context) {
-                TableMetadata? row = context.TableMetadata.Find(key);
-                if (row?.Table is not T result) {
-                    throw new InvalidOperationException($"Row does not exist: {key}. Rerun Ingest!");
-                }
-
-                return result;
+            TableMetadata? row = context.Read(read => read.TableMetadata.Find(key));
+            if (row?.Table is not T result) {
+                throw new InvalidOperationException($"Row does not exist: {key}. Rerun Ingest!");
             }
+
+            return result;
         });
 
 #if !DEBUG
@@ -319,9 +317,7 @@ public class TableMetadataStorage {
     // As Retrieve, but a missing row gives the fallback instead of throwing.
     private static Lazy<T> Retrieve<T>(MetadataContext context, string key, T fallback) where T : Table {
         var result = new Lazy<T>(() => {
-            lock (context) {
-                return context.TableMetadata.Find(key)?.Table as T ?? fallback;
-            }
+            return context.Read(read => read.TableMetadata.Find(key))?.Table as T ?? fallback;
         });
 
 #if !DEBUG

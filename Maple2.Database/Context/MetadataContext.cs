@@ -7,12 +7,33 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Maple2.Database.Context;
 
 public sealed class MetadataContext(DbContextOptions options) : DbContext(options) {
-    // A context of its own on the same database. A context serves one reader at a time, so a read that must not wait for
-    // the others takes its own; the connections are pooled. The rows are cached by the storages, never tracked.
-    public MetadataContext Open() {
-        var context = new MetadataContext(options);
-        context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
-        return context;
+    // The reads that run at the same time in one server, and so its connections to this database. Every server of a
+    // group has a pool of its own on one MySQL server (151 connections unless it is set up otherwise), and a read that
+    // finds its pool empty fails after 15 seconds. One more read than this waits its turn instead.
+    public const int MAX_READS = 16;
+
+    private readonly SemaphoreSlim reads = new(MAX_READS);
+    // The context this thread reads for now.
+    [ThreadStatic] private static MetadataContext? reading;
+
+    // Reads with a context of its own on the same database: a context serves one reader at a time. The rows are cached
+    // by the storages, never tracked. read must not start another read: with all turns taken it would wait for itself.
+    public T Read<T>(Func<MetadataContext, T> read) {
+        if (reading == this) {
+            throw new InvalidOperationException("A metadata read started inside another one.");
+        }
+
+        reads.Wait();
+        MetadataContext? outer = reading;
+        reading = this;
+        try {
+            using var context = new MetadataContext(options);
+            context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+            return read(context);
+        } finally {
+            reading = outer;
+            reads.Release();
+        }
     }
 
     public DbSet<SchemaVersion> SchemaVersion { get; set; } = null!;

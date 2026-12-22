@@ -21,7 +21,7 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
         subTagLookup = new Dictionary<string, HashSet<int>>();
         AniCache = new LRUCache<string, AnimationMetadata>(ANI_CACHE_SIZE, (int) (ANI_CACHE_SIZE * 0.05));
 
-        foreach (NpcMetadata npc in Context.NpcMetadata.Where(npc => npc.Id > MOB_BASE_ID)) {
+        foreach (NpcMetadata npc in Read(context => context.NpcMetadata.Where(npc => npc.Id > MOB_BASE_ID).ToList())) {
             Cache.AddReplace(npc.Id, npc);
             foreach (string tag in npc.Basic.MainTags) {
                 if (!tagLookup.ContainsKey(tag)) {

@@ -18,7 +18,7 @@ public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable
         UgcCache = new LRUCache<int, UgcMapMetadata>(UGC_CACHE_SIZE, (int) (UGC_CACHE_SIZE * 0.05));
         ExportedUgcCache = [];
 
-        foreach (ExportedUgcMapMetadata exportedUgcMap in context.ExportedUgcMapMetadata) {
+        foreach (ExportedUgcMapMetadata exportedUgcMap in Read(context => context.ExportedUgcMapMetadata.ToList())) {
             ExportedUgcCache.Add(exportedUgcMap.Id, exportedUgcMap);
         }
     }

@@ -17,11 +17,10 @@ public abstract class MetadataStorage<TK, TV> where TK : notnull {
     // The reads that run now, one for each kind of row and key.
     private ConcurrentDictionary<(Type, object), Lazy<object?>>? running;
 
-    // Reads with a context of its own: no read waits for another one, whatever the storage. The storages of a server
-    // share Context, so a lock on it made every field and session wait for the slowest read.
+    // Reads with a context of its own: a slow read does not hold up another one, whatever the storage. The storages of a
+    // server share Context, so a lock on it made every field and session wait for the slowest read.
     protected T Read<T>(Func<MetadataContext, T> read) {
-        using MetadataContext context = Context.Open();
-        return read(context);
+        return Context.Read(read);
     }
 
     // One read for all that ask for the same key at the same time. read looks in the cache first (the row may have

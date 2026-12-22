@@ -18,7 +18,7 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
     public ItemMetadataStorage(MetadataContext context) : base(context, CACHE_SIZE) {
         IndexPets();
 
-        foreach (PetMetadata metadata in Context.PetMetadata) {
+        foreach (PetMetadata metadata in Read(context => context.PetMetadata.ToList())) {
             petLookup.TryAdd(metadata.Id, metadata.NpcId, metadata);
         }
     }
@@ -87,14 +87,12 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
     private void IndexPets() {
         petToItem.Clear();
 
-        lock (Context) {
-            List<ItemMetadata> result = Context.ItemMetadata
-                .FromSql($"SELECT * FROM `item` WHERE JSON_EXTRACT(Property, '$.PetId') > 0")
-                .ToList();
+        List<ItemMetadata> result = Read(context => context.ItemMetadata
+            .FromSql($"SELECT * FROM `item` WHERE JSON_EXTRACT(Property, '$.PetId') > 0")
+            .ToList());
 
-            foreach (ItemMetadata item in result) {
-                IndexPetItem(petToItem, Cache.GetOrAdd(item.Id, item));
-            }
+        foreach (ItemMetadata item in result) {
+            IndexPetItem(petToItem, Cache.GetOrAdd(item.Id, item));
         }
     }
 
