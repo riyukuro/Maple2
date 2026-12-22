@@ -629,15 +629,9 @@ public sealed class MarriageManager {
     // another channel), so the one who reads it divorced counts the divorce. A partner offline at that time is
     // not counted: the marriage is read divorced at login, with nothing to tell it from an older divorce.
     public void Reload() {
-        long beforeId = Marriage.Id;
-        MaritalStatus before = Marriage.Status;
-        using (GameStorage.Request db = session.GameStorage.Context()) {
-            Marriage = db.GetMarriage(session.CharacterId) ?? Marriage.Default;
-            session.Player.Value.Character.MarriageInfo = db.GetMarriageInfo(session.CharacterId);
-        }
-        Marriage.Exp = GetExp();
+        bool divorced = Read();
         session.Send(WeddingPacket.UpdateMarriage(Marriage));
-        if (DivorceRules.JustDivorced(beforeId, before, Marriage.Id, Marriage.Status)) {
+        if (divorced) {
             session.ConditionUpdate(ConditionType.wedding_divorce);
         }
         // A wedding recall can no longer be answered once the couple cannot recall (divorced).
@@ -645,6 +639,30 @@ public sealed class MarriageManager {
             session.CloseRecall(RecallScrollType.Wedding);
         }
         ScheduleSkillBuffs();
+    }
+
+    // The marriage and its hall again, for a session that is not in its field yet (GameSession.RereadWorldState): Load
+    // shows them at the field entry.
+    public void Reread() {
+        bool divorced = Read();
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            WeddingHall = db.GetWeddingHall(Marriage) ?? WeddingHall.Default;
+        }
+        if (divorced) {
+            session.ConditionUpdate(ConditionType.wedding_divorce);
+        }
+    }
+
+    // True when the marriage was completed as a divorce since it was read last.
+    private bool Read() {
+        long beforeId = Marriage.Id;
+        MaritalStatus before = Marriage.Status;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            Marriage = db.GetMarriage(session.CharacterId) ?? Marriage.Default;
+            session.Player.Value.Character.MarriageInfo = db.GetMarriageInfo(session.CharacterId);
+        }
+        Marriage.Exp = GetExp();
+        return DivorceRules.JustDivorced(beforeId, before, Marriage.Id, Marriage.Status);
     }
 
     // RefreshSkillBuffs on the field's thread, which owns the player's buffs: Reload and RemoveMarriage also run

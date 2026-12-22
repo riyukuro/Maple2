@@ -11,6 +11,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
 using Maple2.Tools.Extensions;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
+using ChannelGuildResponse = Maple2.Server.Channel.Service.GuildResponse;
 using Maple2.Model.Validators;
 
 namespace Maple2.Server.World.Containers;
@@ -89,7 +90,8 @@ public class GuildManager : IDisposable {
                                      && HasPermission(member.CharacterId, GuildPermission.InviteMembers));
     }
 
-    public void Broadcast(GuildRequest request, Func<GuildMember, bool>? filter = null) {
+    // done: run after the calls, with the channels' answers.
+    public void Broadcast(GuildRequest request, Func<GuildMember, bool>? filter = null, Action<IList<ChannelGuildResponse>>? done = null) {
         if (request.GuildId > 0 && request.GuildId != Guild.Id) {
             throw new InvalidOperationException($"Broadcasting {request.GuildCase} for incorrect guild: {request.GuildId} => {Guild.Id}");
         }
@@ -101,6 +103,7 @@ public class GuildManager : IDisposable {
             (short Channel, long[] Ids)[] targets = receivers.GroupBy(member => member.Info.Channel)
                 .Select(group => (group.Key, group.Select(member => member.Info.CharacterId).ToArray())).ToArray();
             LockedSteps.Defer(() => {
+                var answers = new List<ChannelGuildResponse>();
                 foreach ((short channel, long[] ids) in targets) {
                     if (!ChannelClients.TryGetClient(channel, out ChannelClient? client)) {
                         continue;
@@ -110,9 +113,10 @@ public class GuildManager : IDisposable {
                     request.ReceiverIds.AddRange(ids);
 
                     try {
-                        client.Guild(request);
+                        answers.Add(client.Guild(request));
                     } catch { /* ignored */ }
                 }
+                done?.Invoke(answers);
             });
         }
     }
@@ -230,19 +234,22 @@ public class GuildManager : IDisposable {
             return GuildError.s_guild_err_unknown;
         }
 
-        // An online member gets Guild 9 from the broadcast; an offline one is told at its next login (Guild 76).
-        if (!member.Info.Online) {
-            var notice = new GuildExpelNotice(requestor.Name, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            if (!db.CreateGuildExpelNotice(member.CharacterId, notice)) {
-                Serilog.Log.Warning("Failed to keep guild expel notice for {CharacterId}", member.CharacterId);
-            }
-        }
-
+        // A member with a session gets Guild 9 from the broadcast; one without (offline, or between two channels, where
+        // the record still names the channel it left) is told at its next entry (Guild 76).
+        var notice = new GuildExpelNotice(requestor.Name, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         Broadcast(new GuildRequest {
             RemoveMember = new GuildRequest.Types.RemoveMember {
                 CharacterId = member.CharacterId,
                 RequestorName = requestor.Name,
             },
+        }, done: answers => {
+            if (answers.Any(answer => answer.MemberTold)) {
+                return;
+            }
+            using GameStorage.Request store = GameStorage.Context();
+            if (!store.CreateGuildExpelNotice(member.CharacterId, notice)) {
+                Serilog.Log.Warning("Failed to keep guild expel notice for {CharacterId}", member.CharacterId);
+            }
         });
         Guild.Members.TryRemove(member.CharacterId, out _);
         return GuildError.none;

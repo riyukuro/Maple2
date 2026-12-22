@@ -32,7 +32,7 @@ public partial class ChannelService {
 
         IEnumerable<long> characterIds = receiverIds.ToList();
         foreach (long characterId in characterIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.GroupChats, out GameSession? session)) {
                 continue;
             }
 
@@ -68,13 +68,17 @@ public partial class ChannelService {
             });
         }
 
-        session.GroupChats.TryAdd(groupChatInfo.Id, new GroupChatManager(groupChatInfo, session));
+        var manager = new GroupChatManager(groupChatInfo, session);
+        if (!session.GroupChats.TryAdd(groupChatInfo.Id, manager)) {
+            // The entry's read had it already (GameSession.RereadWorldState).
+            manager.Release();
+        }
         session.Send(GroupChatPacket.Join(inviterName, session.PlayerName, groupChatInfo.Id));
     }
 
     private GroupChatResponse RemoveGroupChatMember(int groupChatId, IEnumerable<long> receiverIds, GroupChatRequest.Types.RemoveMember remove) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.GroupChats, out GameSession? session)) {
                 continue;
             }
 
@@ -115,7 +119,7 @@ public partial class ChannelService {
 
     private GroupChatResponse DisbandGroupChat(int groupChatId, IEnumerable<long> receiverIds, GroupChatRequest.Types.Disband disband) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || !session.GroupChats.TryGetValue(groupChatId, out GroupChatManager? manager)) {
+            if (!TryGetTold(characterId, told => told.GroupChats, out GameSession? session) || !session.GroupChats.TryGetValue(groupChatId, out GroupChatManager? manager)) {
                 continue;
             }
 

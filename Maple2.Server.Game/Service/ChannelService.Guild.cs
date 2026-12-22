@@ -84,7 +84,7 @@ public partial class ChannelService {
     // The guild vs game's notices (World GuildVsGameLookup): Guild 118, 119 or 117 to the guild's members here.
     private GuildResponse GuildVsGameNotice(long guildId, IEnumerable<long> receiverIds, Maple2.PacketLib.Tools.ByteWriter packet) {
         foreach (long characterId in receiverIds) {
-            if (server.GetSession(characterId, out GameSession? session) && session.Guild.Id == guildId) {
+            if (TryGetTold(characterId, told => told.Guild, out GameSession? session) && session.Guild.Id == guildId) {
                 session.Send(packet);
             }
         }
@@ -98,7 +98,7 @@ public partial class ChannelService {
             ? JsonSerializer.Deserialize<GuildPvp>(request.PvpRating.Pvp)
             : null;
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Guild.Id != guildId || session.Guild.Guild == null) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session) || session.Guild.Id != guildId || session.Guild.Guild == null) {
                 continue;
             }
             Guild guild = session.Guild.Guild;
@@ -135,7 +135,7 @@ public partial class ChannelService {
         // There really should only be 1 receiver here, but whatever.
         foreach (long receiverId in receiverIds) {
             // Gone from this channel (logged out on the way): not found (10), as for an offline player.
-            if (!server.GetSession(receiverId, out GameSession? session)) {
+            if (!TryGetTold(receiverId, told => told.Guild, out GameSession? session)) {
                 return new GuildResponse { Error = (int) GuildError.s_guild_err_null_user };
             }
             if (session.Buddy.IsBlocked(invite.SenderId)) {
@@ -159,7 +159,7 @@ public partial class ChannelService {
 
     private GuildResponse GuildInviteReply(IEnumerable<long> receiverIds, GuildRequest.Types.InviteReply reply) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -175,7 +175,7 @@ public partial class ChannelService {
         }
 
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -192,25 +192,27 @@ public partial class ChannelService {
     }
 
     private GuildResponse RemoveGuildMember(IEnumerable<long> receiverIds, GuildRequest.Types.RemoveMember remove) {
+        bool memberTold = false;
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
             if (characterId == remove.CharacterId) {
                 session.Send(GuildPacket.NotifyExpel(remove.RequestorName));
                 session.Guild.RemoveGuild();
+                memberTold = true;
             } else {
                 session.Guild.RemoveMember(remove.CharacterId, remove.RequestorName);
             }
         }
 
-        return new GuildResponse();
+        return new GuildResponse { MemberTold = memberTold };
     }
 
     private GuildResponse UpdateGuildMember(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateMember update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -230,7 +232,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildContribution(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateContribution guild) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -244,7 +246,7 @@ public partial class ChannelService {
     private GuildResponse UpdateGuildStorage(long guildId, IEnumerable<long> receiverIds, GuildRequest.Types.UpdateStorage update) {
         var item = new RewardItem(update.ItemId, (short) update.Rarity, update.Amount);
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Guild.Guild is not { } guild || guild.Id != guildId) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session) || session.Guild.Guild is not { } guild || guild.Id != guildId) {
                 continue;
             }
 
@@ -257,7 +259,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildLeader(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateLeader update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -269,7 +271,7 @@ public partial class ChannelService {
 
     private GuildResponse UseGuildBuff(IEnumerable<long> receiverIds, GuildRequest.Types.UseBuff update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -284,7 +286,7 @@ public partial class ChannelService {
 
     private GuildResponse OpenGuildEvent(IEnumerable<long> receiverIds, GuildRequest.Types.OpenEvent update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -297,7 +299,7 @@ public partial class ChannelService {
     // The guild recall: stored for the answer (RecallScrollHandler) and shown as RecallScroll type 1.
     private GuildResponse RecallGuild(long guildId, IEnumerable<long> receiverIds, GuildRequest.Types.Recall recall) {
         foreach (long characterId in receiverIds) {
-            if (characterId == recall.CharacterId || !server.GetSession(characterId, out GameSession? session)) {
+            if (characterId == recall.CharacterId || !TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
             if (session.Guild.Id != guildId) {
@@ -312,7 +314,7 @@ public partial class ChannelService {
 
     private GuildResponse UpgradeGuildBuff(IEnumerable<long> receiverIds, GuildRequest.Types.UpgradeBuff update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -326,7 +328,7 @@ public partial class ChannelService {
 
     private GuildResponse UpgradeGuildNpc(IEnumerable<long> receiverIds, GuildRequest.Types.UpgradeNpc update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -340,7 +342,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildHouse(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateHouse update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -352,7 +354,7 @@ public partial class ChannelService {
 
     private GuildResponse GuildTrophyNotice(IEnumerable<long> receiverIds, GuildRequest.Types.TrophyNotice notice) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -364,7 +366,7 @@ public partial class ChannelService {
 
     private GuildResponse GuildMemberRaid(IEnumerable<long> receiverIds, GuildRequest.Types.MemberRaid raid) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -376,7 +378,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildNotice(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateNotice update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -388,7 +390,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildRank(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateRank update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -400,7 +402,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildFocus(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateFocus update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -418,7 +420,7 @@ public partial class ChannelService {
         }
 
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Guild.Guild == null) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session) || session.Guild.Guild == null) {
                 continue;
             }
 
@@ -436,7 +438,7 @@ public partial class ChannelService {
     // Guild 46: the row leaves the list.
     private GuildResponse GuildApplicationRemoved(IEnumerable<long> receiverIds, GuildRequest.Types.ApplicationRemoved removed) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -449,7 +451,7 @@ public partial class ChannelService {
     // Guild 47: the row leaves the list and the chat names who answered whom.
     private GuildResponse GuildApplicationAnswered(IEnumerable<long> receiverIds, GuildRequest.Types.ApplicationAnswered answered) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -463,7 +465,7 @@ public partial class ChannelService {
     // it has no guild, so it goes out before the guild is loaded.
     private GuildResponse GuildApplicationResult(long guildId, IEnumerable<long> receiverIds, GuildRequest.Types.ApplicationResult result) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Guild.Guild != null) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session) || session.Guild.Guild != null) {
                 continue;
             }
 
@@ -486,7 +488,7 @@ public partial class ChannelService {
 
     private GuildResponse RenameGuild(IEnumerable<long> receiverIds, GuildRequest.Types.Rename rename) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -498,7 +500,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildEmblem(IEnumerable<long> receiverIds, GuildRequest.Types.UpdateEmblem update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 
@@ -510,7 +512,7 @@ public partial class ChannelService {
 
     private GuildResponse UpdateGuildPoster(IEnumerable<long> receiverIds, GuildRequest.Types.UpdatePoster update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetTold(characterId, told => told.Guild, out GameSession? session)) {
                 continue;
             }
 

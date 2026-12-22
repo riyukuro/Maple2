@@ -62,6 +62,9 @@ public class BuddyManager : IDisposable {
         }
     }
 
+    // Replaced by another manager (GameSession.RereadWorldState): the friends are followed by that one.
+    public void Release() => tokenSource.Cancel();
+
     public void Dispose() {
         tokenSource.Cancel();
         tokenSource.Dispose();

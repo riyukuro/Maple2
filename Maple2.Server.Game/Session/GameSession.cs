@@ -463,15 +463,6 @@ public sealed partial class GameSession : Core.Network.Session {
             return false;
         }
         CommandHandler.RegisterCommands(); // Refresh commands with proper permissions
-        GroupChatInfoResponse groupChatInfoRequest = World.GroupChatInfo(new GroupChatInfoRequest {
-            CharacterId = CharacterId,
-        });
-
-        foreach (GroupChatInfo groupChatInfo in groupChatInfoRequest.Infos) {
-            var manager = new GroupChatManager(groupChatInfo, this);
-            GroupChats.TryAdd(groupChatInfo.Id, manager);
-        }
-
         int fieldId = mapId == 0 ? player.Character.MapId : mapId;
         // A login on the return field arrives at its spot: the player logged out in a field it left to from there.
         position = FieldEntryRules.LoginPosition(position, mapId, migrationType, ownerId, roomId, fieldId, player.Character);
@@ -602,6 +593,7 @@ public sealed partial class GameSession : Core.Network.Session {
         }
 
         PlayerInfo.SendUpdate(WorldUpdate());
+        RereadWorldState();
 
         //session.Send(Packet.Of(SendOp.REQUEST_SYSTEM_INFO));
         Send(MigrationPacket.MoveResult(MigrationError.ok));
@@ -1642,6 +1634,69 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             ConditionUpdate(ConditionType.club_join);
             club.JoinToStore = true;
+        }
+    }
+
+    private int worldChanges;
+
+    // A change of the player's guild, friends, group chats or marriage reached this session (ChannelService), noted
+    // before it is applied.
+    internal void NoteWorldChange() => Interlocked.Increment(ref worldChanges);
+
+    // The World sends a player's changes to the channel its record names. Until this session's own update of the record
+    // (WorldUpdate) that is the channel the player left, or none, so a guild application accepted, a friend removed, a
+    // group chat opened or a divorce completed after the managers read their state is told to nobody. They are read
+    // again once the record names this channel: a change before it is in the read, a later one is sent here. One that
+    // comes while the state is read moves the counter, and the state is read once more.
+    internal void RereadWorldState() {
+        for (int i = 0; i < 5; i++) {
+            int changes = Volatile.Read(ref worldChanges);
+            RereadGuild();
+            BuddyManager buddy = Buddy;
+            using (GameStorage.Request db = GameStorage.Context()) {
+                Buddy = new BuddyManager(db, this);
+            }
+            buddy.Release();
+            Marriage.Reread();
+            RereadGroupChats();
+            if (Volatile.Read(ref worldChanges) == changes) {
+                return;
+            }
+        }
+    }
+
+    private void RereadGuild() {
+        long guildId;
+        using (GameStorage.Request db = GameStorage.Context()) {
+            guildId = db.GetGuildId(CharacterId);
+        }
+        if (guildId == 0) {
+            Guild.RemoveGuild();
+            Player.Value.Character.GuildId = 0;
+            Player.Value.Character.GuildName = string.Empty;
+            return;
+        }
+        Player.Value.Character.GuildId = guildId;
+        GuildManager guild = Guild;
+        Guild = new GuildManager(this, guild);
+        guild.Release();
+    }
+
+    private void RereadGroupChats() {
+        GroupChatInfoResponse response = World.GroupChatInfo(new GroupChatInfoRequest {
+            CharacterId = CharacterId,
+        });
+        foreach (GroupChatInfo info in response.Infos) {
+            var manager = new GroupChatManager(info, this);
+            GroupChats.Remove(info.Id, out GroupChatManager? previous);
+            GroupChats[info.Id] = manager;
+            previous?.Release();
+        }
+        foreach (int id in GroupChats.Keys.Except(response.Infos.Select(info => info.Id)).ToArray()) {
+            // Read before, and gone since.
+            if (GroupChats.Remove(id, out GroupChatManager? manager) && manager.Disband()) {
+                Send(GroupChatPacket.Leave(id));
+            }
         }
     }
 

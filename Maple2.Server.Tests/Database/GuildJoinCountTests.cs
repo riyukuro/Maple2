@@ -129,6 +129,7 @@ public class GuildJoinCountTests(bool mysql) {
         test.SavingConfig(session);
         session.Survival = new SurvivalManager(session);
         session.Clubs = new ConcurrentDictionary<long, ClubManager>();
+        session.GroupChats = new ConcurrentDictionary<int, GroupChatManager>();
         session.Guild = new GuildManager(session);
     }
 
@@ -193,6 +194,74 @@ public class GuildJoinCountTests(bool mysql) {
         AcceptedMessage();
 
         Assert.That(Count(), Is.EqualTo(1));
+    }
+
+    // A login on the way to its field: the guild is looked up with the managers, before the World's record names this
+    // channel (GameSession.EnterServer), and read again once it does.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AcceptedAfterTheGuildLookup_IsReadAndCounted(bool messageToo) {
+        Assert.That(session.Guild.Id, Is.Zero);
+        Accept();
+        session.RereadWorldState();
+        Assert.That(session.Guild.Id, Is.EqualTo(guildId));
+        Assert.That(session.Player.Value.Character.GuildId, Is.EqualTo(guildId));
+        if (messageToo) {
+            AcceptedMessage();
+        }
+        session.CountGuildJoin();
+        Assert.That(Count(), Is.EqualTo(1));
+        Save();
+
+        Assert.That(Stored(), Is.True);
+    }
+
+    // The message counted the join before the guild is read again: the open mark goes over to the new manager.
+    [Test]
+    public void ReadAgainAfterTheCount_KeepsTheMark() {
+        Accept();
+        AcceptedMessage();
+        session.RereadWorldState();
+        session.CountGuildJoin();
+        test.RunFieldQueue();
+        Assert.That(Count(), Is.EqualTo(1));
+        Save();
+
+        Assert.That(Stored(), Is.True);
+    }
+
+    [Test]
+    public void ExpelledAfterTheGuildLookup_HasNoGuild() {
+        Accept();
+        LoginWithGuild();
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.DeleteGuildMember(guildId, session.CharacterId), Is.True);
+        }
+        session.RereadWorldState();
+
+        Assert.That(session.Guild.Id, Is.Zero);
+        Assert.That(session.Player.Value.Character.GuildId, Is.Zero);
+    }
+
+    // The World told this session of a change while the state was read: the read may be the older one.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ChangeDuringTheRead_IsReadOnceMore(bool told) {
+        int reads = 0;
+        // The group chats are read last, after the guild.
+        test.World.GroupChatInfoWorld = _ => {
+            if (++reads == 1) {
+                Accept();
+                if (told) {
+                    session.NoteWorldChange();
+                }
+            }
+            return new GroupChatInfoResponse();
+        };
+        session.RereadWorldState();
+
+        Assert.That(reads, Is.EqualTo(told ? 2 : 1));
+        Assert.That(session.Guild.Id, Is.EqualTo(told ? guildId : 0));
     }
 
     // The message arrives between the login's guild lookup and its count.

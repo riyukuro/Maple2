@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Reflection;
+using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -10,12 +13,18 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World.Containers;
+using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
+using GuildRequest = Maple2.Server.Channel.Service.GuildRequest;
+using GuildResponse = Maple2.Server.Channel.Service.GuildResponse;
 
 namespace Maple2.Server.Tests.World;
 
 // A guild member expelled while offline (CGuildManager::OnPacketExpelledOfflineMembers): the world keeps the expel and
-// the member gets Guild 76 at its next login, once. An online member gets Guild 9 from the broadcast instead.
+// the member gets Guild 76 at its next login, once. One
+// whose channel has its session gets Guild 9 from the broadcast instead.
 public class GuildExpelNoticeTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
     private TestGameSession test = null!;
     private Guild guild = null!;
     private GuildManager manager = null!;
@@ -78,11 +87,35 @@ public class GuildExpelNoticeTests {
         Assert.That(Take(), Is.Empty, "the notices are deleted once taken");
     }
 
+    // A channel that has the member's session, or none: the record still names the channel the member left while it is on
+    // its way to another one.
+    private sealed class Channel(long told) : ChannelClient {
+        public override GuildResponse Guild(GuildRequest request, CallOptions options) =>
+            new() { MemberTold = request.ReceiverIds.Contains(told) && request.RemoveMember.CharacterId == told };
+    }
+
+    private void AddChannel(int id, ChannelClient client) {
+        Type type = typeof(ChannelClientLookup).GetNestedType("Channel", BindingFlags.NonPublic)!;
+        object active = Enum.Parse(typeof(ChannelClientLookup).GetNestedType("ChannelStatus", BindingFlags.NonPublic)!, "Active");
+        object entry = Activator.CreateInstance(type, Any, null, [active, id, false, new IPEndPoint(IPAddress.Loopback, 0), client, null, (ushort) 0, 0], null)!;
+        ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(manager.ChannelClients)!)[id] = entry;
+    }
+
     [Test]
-    public void OnlineMember_IsNotKept() {
+    public void MemberToldByItsChannel_IsNotKept() {
+        AddChannel(2, new Channel(member.CharacterId));
         member.Info.Channel = 2;
         Assert.That(manager.Expel(master.CharacterId, member.CharacterId), Is.EqualTo(GuildError.none));
         Assert.That(Take(), Is.Empty);
+    }
+
+    // The member is between two channels: its record says online, and no channel has its session.
+    [Test]
+    public void MemberBetweenTwoChannels_IsKept() {
+        AddChannel(2, new Channel(0));
+        member.Info.Channel = 2;
+        Assert.That(manager.Expel(master.CharacterId, member.CharacterId), Is.EqualTo(GuildError.none));
+        Assert.That(Take().Select(notice => notice.Name), Is.EqualTo(new[] { "Master" }));
     }
 
     [Test]

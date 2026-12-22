@@ -45,7 +45,9 @@ public class GuildManager : IDisposable {
 
     private readonly ILogger logger = Log.Logger.ForContext<GuildManager>();
 
-    public GuildManager(GameSession session) {
+    // previous: the manager this one replaces (GameSession.RereadWorldState). A join of the same guild stays the one it
+    // was, taken or not, so it counts once.
+    public GuildManager(GameSession session, GuildManager? previous = null) {
         this.session = session;
         UpdateProperties();
         tokenSource = new CancellationTokenSource();
@@ -58,9 +60,12 @@ public class GuildManager : IDisposable {
             GuildId = session.Player.Value.Character.GuildId,
         });
         if (response.Guild != null) {
-            SetGuild(response.Guild, false);
+            SetGuild(response.Guild, false, previous);
         }
     }
+
+    // Replaced by another manager: the members are followed by that one. The session goes on.
+    public void Release() => tokenSource.Cancel();
 
     public void Dispose() {
         session.Dispose();
@@ -90,7 +95,7 @@ public class GuildManager : IDisposable {
         }
     }
 
-    public bool SetGuild(GuildInfo info, bool addTag = true) {
+    public bool SetGuild(GuildInfo info, bool addTag = true, GuildManager? previous = null) {
         if (Guild != null) {
             return false;
         }
@@ -178,7 +183,9 @@ public class GuildManager : IDisposable {
             }
         }
 
-        Join = new GuildJoin(guild.Id);
+        GuildJoin? known = previous?.Join;
+        bool sameGuild = known != null && known.GuildId == guild.Id;
+        Join = sameGuild ? known : new GuildJoin(guild.Id);
         Guild = guild;
         UpdateProperties();
 
@@ -189,7 +196,9 @@ public class GuildManager : IDisposable {
             session.Field?.Broadcast(GuildPacket.AddTag(session.PlayerName, Guild.Name));
         }
 
-        session.ConditionUpdate(ConditionType.guild_join_req);
+        if (!sameGuild) {
+            session.ConditionUpdate(ConditionType.guild_join_req);
+        }
         return true;
     }
 

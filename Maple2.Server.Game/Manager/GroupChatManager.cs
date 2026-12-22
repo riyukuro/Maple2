@@ -25,6 +25,9 @@ public class GroupChatManager : IDisposable {
         SetGroupChat(info);
     }
 
+    // Replaced by another manager (GameSession.RereadWorldState): the members are followed by that one. The session goes on.
+    public void Release() => tokenSource.Cancel();
+
     public void Dispose() {
         session.Dispose();
         tokenSource.Dispose();

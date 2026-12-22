@@ -299,6 +299,7 @@ message GuildRequest {
 
 message GuildResponse {
   int32 error = 1;
+  bool member_told = 2; // RemoveMember: the removed member has a session here, which was told
 }
 
 message PartyRequest {
