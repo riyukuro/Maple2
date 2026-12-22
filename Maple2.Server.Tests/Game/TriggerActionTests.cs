@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
 using System.Xml;
 using Maple2.Database.Context;
 using Maple2.Database.Extensions;
@@ -211,6 +212,41 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(context.Events.Count, Is.EqualTo(2));
         Assert.That(Updates(), Is.Empty);
         Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.True);
+    }
+
+    // A start delay without an interval: the meshes change together, but only once the delay is over.
+    [Test]
+    public void SetMesh_DelayWithoutIntervalWaits() {
+        Start(Mesh(1101, visible: true), Mesh(1102, visible: true));
+        context.Events.Start();
+
+        Action("""<action name="set_mesh" trigger_ids="1101,1102" visible="0" start_delay="100" interval="0" fade="2" />""");
+        context.Events.InvokeAll();
+
+        Assert.That(Updates(), Is.Empty);
+        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.True);
+
+        Thread.Sleep(150);
+        context.Events.InvokeAll();
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (1101, false), (1102, false) }));
+        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.False);
+    }
+
+    // Two delayed actions on one mesh: the second one is not dropped because the mesh still looks the way it asks for.
+    [Test]
+    public void SetMesh_LaterDelayedActionIsKept() {
+        Start(Mesh(1101, visible: false));
+        context.Events.Start();
+
+        Action("""<action name="set_mesh" trigger_ids="1101" visible="1" start_delay="50" interval="0" />""");
+        Action("""<action name="set_mesh" trigger_ids="1101" visible="0" start_delay="600" interval="0" />""");
+        Assert.That(context.Events.Count, Is.EqualTo(2));
+
+        Thread.Sleep(100);
+        context.Events.InvokeAll();
+        Thread.Sleep(600);
+        context.Events.InvokeAll();
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (1101, true), (1101, false) }));
     }
 
     // set_effect (12766): the first effect shows at once, the next ones after the interval.

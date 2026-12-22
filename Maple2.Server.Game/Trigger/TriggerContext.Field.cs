@@ -330,9 +330,16 @@ public partial class TriggerContext {
         int intervalTotal = 0;
         // A trigger that names a mesh range the map lacks is one warning per call, not one per mesh id.
         List<int>? missing = null;
+        // A start delay alone: the list changes together, once it is over. The packet has no delay (TriggerObjectMesh,
+        // triggeractioncli.cpp:643-651, applies it as it comes), so the wait is here.
+        List<TriggerObjectMesh>? delayed = delay > 0 && interval <= 0 ? [] : null;
         foreach (int triggerId in triggerIds) {
             if (!Objects.Meshes.TryGetValue(triggerId, out TriggerObjectMesh? mesh)) {
                 (missing ??= []).Add(triggerId);
+                continue;
+            }
+            if (delayed != null) {
+                delayed.Add(mesh);
                 continue;
             }
             if (mesh.Visible == visible) {
@@ -345,6 +352,17 @@ public partial class TriggerContext {
             } else {
                 UpdateSetMesh(mesh);
             }
+        }
+
+        if (delayed is { Count: > 0 }) {
+            Events.Schedule(() => {
+                // What a mesh shows is asked now: another action may have changed it since.
+                foreach (TriggerObjectMesh mesh in delayed) {
+                    if (mesh.Visible != visible) {
+                        UpdateSetMesh(mesh);
+                    }
+                }
+            }, TimeSpan.FromMilliseconds(delay));
         }
 
         if (missing != null) {
