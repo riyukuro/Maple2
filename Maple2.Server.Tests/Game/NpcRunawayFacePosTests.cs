@@ -18,6 +18,9 @@ namespace Maple2.Server.Tests.Game;
 public class NpcRunawayFacePosTests : NpcCastFixture {
     private static readonly string[] Walker = ["Idle_A", "Attack_Idle_A", "Walk_A", "Run_A"];
 
+    [SetUp]
+    public void ResetSpawn() => SpawnAt = new Vector3(1000, 0, 0);
+
     private NpcTask? Runaway(Vector3 facePos) {
         StartCaster(Walker);
         var node = new AiMetadata.RunawayNode("runaway", [], "", 0, 1500, 1000, facePos, 0, 0);
@@ -51,13 +54,31 @@ public class NpcRunawayFacePosTests : NpcCastFixture {
         });
     }
 
-    // Without a facePos the runaway still keeps its till from the target (the test field has no room to path away in,
-    // so the task is checked, not the walk).
+    // Without a facePos the runaway keeps its till from the target. The spot 1500 past the npc is 500 beyond the edge
+    // of the floor (2000): the npc backs off as far as the floor goes, instead of standing still.
     [Test]
-    public void NoFacePos_KeepsTheTillFromTheTarget() {
+    public void NoFacePos_BacksOffToTheEdgeOfTheFloor() {
         NpcTask? task = Runaway(Vector3.Zero);
+        Vector3 way = Walk(300);
 
-        Assert.That(task, Is.InstanceOf<MovementState.NpcMoveTargetDistanceTask>());
+        Assert.Multiple(() => {
+            Assert.That(task, Is.InstanceOf<MovementState.NpcMoveTargetDistanceTask>());
+            Assert.That(way.Length(), Is.GreaterThan(1f), "the npc runs");
+            Assert.That(Vector3.Normalize(way).X, Is.GreaterThan(0.9f), "the npc runs away from the target");
+        });
+
+        Walk(20_000);
+
+        Assert.That(npc.Position.X, Is.InRange(1100f, 2000f), "the npc stays on the floor");
+    }
+
+    // At the edge already there is no way back: no path, and the npc stands there.
+    [Test]
+    public void NoFacePos_AtTheEdge_StandsThere() {
+        SpawnAt = new Vector3(1980, 0, 0);
+        StartCaster(Walker);
+
+        Assert.That(npc.Navigation!.PathAwayFrom(Vector3.Zero, 2500), Is.False);
     }
 
     // Every AI file of the data pack's Server.m2d as the ingest maps it (AiMapper): each runaway node with a facePos

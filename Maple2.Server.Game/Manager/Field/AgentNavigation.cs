@@ -1083,6 +1083,10 @@ public sealed class AgentNavigation {
         return currentPath is not null;
     }
 
+    // The least way to the edge of its floor an npc still backs off when the whole distance leaves the navmesh; with
+    // less it stands at the edge and its AI goes on. Chosen here: an npc's body width (2 x AGENT_RADIUS).
+    private const float MinRetreat = 2 * AGENT_RADIUS;
+
     public bool PathAwayFrom(Vector3 goal, int distance) {
         if (!field.FindNearestPoly(agent.npos, out _, out RcVec3f position)) {
             return false;
@@ -1114,9 +1118,14 @@ public sealed class AgentNavigation {
             return false;
         }
 
+        // No floor that far away (the npc fights near the edge of its floor): it backs off as far as its floor goes that way.
         if (awayRef == 0) {
-            LogOffMesh(navigation.NpcPosition(positionAway));
-            return false;
+            Vector3 stand = navigation.NpcPosition(position);
+            if (StraightEnd(stand, navigation.NpcPosition(positionAway)) is not { } edge
+                || Vector2.Distance(new Vector2(edge.X, edge.Y), new Vector2(stand.X, stand.Y)) < MinRetreat) {
+                return false;
+            }
+            positionAwayNavMesh = navigation.MeshPoint(edge);
         }
 
         return SetPathAway(positionAwayNavMesh);
