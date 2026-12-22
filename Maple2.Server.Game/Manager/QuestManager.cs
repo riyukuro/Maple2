@@ -1770,7 +1770,7 @@ public sealed class QuestManager {
             quest.LastEndTime = 0;
             return true;
         }
-        return Remove(quest);
+        return Remove(quest, keepAcceptReward: true);
     }
 
     // The epic quest restart (EpicRestart): every epic quest of the character the event does not keep is deleted,
@@ -1789,6 +1789,12 @@ public sealed class QuestManager {
             session.Send(QuestPacket.Reset(quest.Id));
             removed.Add(quest.Id);
         }
+        // The epic quests abandoned before the restart too: only their accept grants are left.
+        using GameStorage.Request db = session.GameStorage.Context();
+        if (!db.DeleteQuestAcceptRewards(session.CharacterId, id => !kept(id) && !characterValues.ContainsKey(id)
+                && session.QuestMetadata.TryGet(id, out QuestMetadata? metadata) && metadata.Basic.Type == QuestType.EpicQuest)) {
+            logger.Error("Failed to delete the accept grants for the epic restart of {CharacterId}", session.CharacterId);
+        }
         return removed;
     }
 
@@ -1800,12 +1806,13 @@ public sealed class QuestManager {
             .ToList();
     }
 
-    public bool Remove(Quest quest) {
+    // Deletes the quest's row and, unless kept (Drop), the grant of its accept items: a reset quest starts from nothing.
+    public bool Remove(Quest quest, bool keepAcceptReward = false) {
         using GameStorage.Request db = session.GameStorage.Context();
         if (quest.Metadata.Basic.Account > 0) {
-            return accountValues.Remove(quest.Id) && db.DeleteQuest(session.AccountId, quest.Id);
+            return accountValues.Remove(quest.Id) && db.DeleteQuest(session.AccountId, quest.Id, keepAcceptReward);
         }
-        return characterValues.Remove(quest.Id) && db.DeleteQuest(session.CharacterId, quest.Id);
+        return characterValues.Remove(quest.Id) && db.DeleteQuest(session.CharacterId, quest.Id, keepAcceptReward);
     }
 
     // A quest-only drop (constraintsQuest: a global drop set, or an individual drop row) is for a player with a started

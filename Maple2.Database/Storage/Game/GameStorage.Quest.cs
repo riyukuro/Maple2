@@ -23,7 +23,9 @@ public partial class GameStorage {
                 .ToDictionary(quest => quest!.Id, quest => quest!);
         }
 
-        public bool DeleteQuest(long ownerId, int questId) {
+        // Deletes a quest's row and its accept reward grant, so that a later start is a first one. keepAcceptReward:
+        // the grant stays, for an abandon or an expiry (the start after it gives no items again).
+        public bool DeleteQuest(long ownerId, int questId, bool keepAcceptReward = false) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             Model.Quest? quest = Context.Quest.Find(ownerId, questId);
@@ -32,7 +34,20 @@ public partial class GameStorage {
             }
 
             Context.Quest.Remove(quest);
+            if (!keepAcceptReward && Context.QuestAcceptReward.Find(ownerId, questId) is { } grant) {
+                Context.QuestAcceptReward.Remove(grant);
+            }
             return SaveChanges();
+        }
+
+        // Deletes the owner's accept reward grants of the quests that match, for a restart of quests whose rows an
+        // abandon already deleted.
+        public bool DeleteQuestAcceptRewards(long ownerId, Func<int, bool> match) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            List<Model.QuestAcceptReward> grants = Context.QuestAcceptReward.Where(model => model.OwnerId == ownerId).ToList();
+            Context.QuestAcceptReward.RemoveRange(grants.Where(grant => match(grant.QuestId)));
+            return Context.TrySaveChanges();
         }
 
         public bool SaveQuests(long ownerId, ICollection<Quest> quests) {

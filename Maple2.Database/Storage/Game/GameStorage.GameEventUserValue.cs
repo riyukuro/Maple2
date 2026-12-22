@@ -79,6 +79,8 @@ public partial class GameStorage {
                 Context.AccountEventValue.RemoveRange(Context.AccountEventValue.Where(model => model.EventId == eventId).ToList());
                 if (questIds.Count > 0) {
                     Context.Quest.RemoveRange(Context.Quest.Where(model => questIds.Contains(model.Id)).ToList());
+                    // Their accept items come again with the new run.
+                    Context.QuestAcceptReward.RemoveRange(Context.QuestAcceptReward.Where(model => questIds.Contains(model.QuestId)).ToList());
                 }
             }
             run.LastModified = DateTimeOffset.FromUnixTimeSeconds(end).UtcDateTime;

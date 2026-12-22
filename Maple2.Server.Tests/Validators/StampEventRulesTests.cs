@@ -260,6 +260,26 @@ public class StampEventRulesTests {
         });
     }
 
+    // A new run deletes the stamp quests, so their accept items come again: the grants go with them, no others.
+    [Test]
+    public void BeginEventRun_ANewRun_DropsTheStampQuestsAcceptGrants() {
+        var test = new TestGameSession();
+        const int eventId = 990046;
+        const long end1 = 2000000000, end2 = 2000500000;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.StageQuestAcceptReward(test.AccountId, 880001, 0, end1 - 1000);
+            db.StageQuestAcceptReward(test.AccountId, 880009, 0, end1 - 1000);
+            Assert.That(db.BeginEventRun(eventId, end1, end1 - 1000, [880001]), Is.False);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.BeginEventRun(eventId, end2, end1 + 100, [880001]), Is.True);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.GetQuestAcceptReward(test.AccountId, 880001), Is.Null);
+            Assert.That(db.GetQuestAcceptReward(test.AccountId, 880009), Is.Not.Null);
+        }
+    }
+
     // The run of an event: a moved end while the kept end is not over is the same run and keeps everything; an
     // event live again after the kept end is a new run that starts without the old values, claims and quests.
     [Test]

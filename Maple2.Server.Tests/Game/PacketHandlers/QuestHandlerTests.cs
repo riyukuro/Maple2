@@ -504,6 +504,25 @@ public class QuestHandlerTests {
         });
     }
 
+    // The epic restart deletes the quests, so they start from nothing: their accept items come again, also those of a
+    // quest abandoned before it. A quest it keeps stays as it was.
+    [Test]
+    public void Accept_AfterAnEpicRestart_GivesTheAcceptItemsAgain([Values] bool abandoned, [Values] bool kept) {
+        GameSession session = Login();
+        test.Register(Data(acceptItem: true));
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(1));
+        if (abandoned) {
+            Abandon(session);
+        }
+
+        session.Quest.ResetEpicQuests(_ => kept);
+        Accept(session);
+
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.True);
+        Assert.That(Held(session), Is.EqualTo(kept ? 1 : 2));
+    }
+
     private static string Error(QuestError error) => Convert.ToHexString(QuestPacket.Error(error).ToArray());
 
     private static int Held(GameSession session) => session.Item.Inventory.Find(RewardId).Sum(item => item.Amount);
