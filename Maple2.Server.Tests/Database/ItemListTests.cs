@@ -11,8 +11,6 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -23,16 +21,15 @@ public class ItemListTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     // The contexts that read an item: each read has its own.
-    private sealed class ReadCount : IMaterializationInterceptor {
+    private sealed class ReadCount {
         public readonly ConcurrentDictionary<DbContextId, int> Reads = new();
         public int Rows;
 
-        public object InitializedInstance(MaterializationInterceptionData data, object entity) {
+        public void OnRead(DbContext context, object entity) {
             if (entity is ItemMetadata) {
-                Reads.AddOrUpdate(data.Context.ContextId, 1, (_, rows) => rows + 1);
+                Reads.AddOrUpdate(context.ContextId, 1, (_, rows) => rows + 1);
                 System.Threading.Interlocked.Increment(ref Rows);
             }
-            return entity;
         }
     }
 
@@ -43,16 +40,12 @@ public class ItemListTests {
     [SetUp]
     public void SetUp() {
         count = new ReadCount();
-        string name = Guid.NewGuid().ToString();
-        var root = new InMemoryDatabaseRoot(); // one store for both options
-        using (var rows = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).Options)) {
+        context = MetadataRows.Database(rows => {
             rows.ItemMetadata.AddRange(Enumerable.Range(1, 20)
                 .Select(i => TestGameSession.Metadata(Shard + i) with { Skill = new ItemMetadataSkill(90000000 + i % 5, 1, 0, 0) }));
             rows.ItemMetadata.Add(TestGameSession.Metadata(Plain));
-            rows.SaveChanges();
-        }
-        context = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).AddInterceptors(count).Options);
-        context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        });
+        MetadataRows.OnRead(count.OnRead);
         // The constructor runs SQL the in-memory provider lacks.
         items = (ItemMetadataStorage) RuntimeHelpers.GetUninitializedObject(typeof(ItemMetadataStorage));
         typeof(MetadataStorage<int, ItemMetadata>).GetField("Context", Any)!.SetValue(items, context);
@@ -61,6 +54,7 @@ public class ItemListTests {
 
     [TearDown]
     public void TearDown() {
+        MetadataRows.OnRead(null);
         context.Dispose();
     }
 

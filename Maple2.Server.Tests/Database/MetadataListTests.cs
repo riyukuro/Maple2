@@ -8,8 +8,6 @@ using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -19,17 +17,16 @@ public class MetadataListTests {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // Holds the read of the first quest until the test lets it go.
-    private sealed class SlowQuests : IMaterializationInterceptor, IDisposable {
+    private sealed class SlowQuests : IDisposable {
         public readonly ManualResetEventSlim Started = new(), Release = new();
         public int Rows;
 
-        public object InitializedInstance(MaterializationInterceptionData data, object entity) {
+        public void OnRead(object entity) {
             if (entity is QuestMetadata) {
                 Interlocked.Increment(ref Rows);
                 Started.Set();
                 Release.Wait(Limit * 3);
             }
-            return entity;
         }
 
         public void Dispose() {
@@ -44,21 +41,18 @@ public class MetadataListTests {
     [SetUp]
     public void SetUp() {
         slow = new SlowQuests();
-        string name = Guid.NewGuid().ToString();
-        var root = new InMemoryDatabaseRoot(); // one store for both options
-        using (var rows = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).Options)) {
+        context = MetadataRows.Database(rows => {
             rows.QuestMetadata.AddRange(Enumerable.Range(First, Quests).Select(id => TestGameSession.QuestData(id)));
             SkillMetadata skill = QuestConditionWiringTests.CastSkill(Skill);
             rows.SkillMetadata.Add(new StoredSkillMetadata(Skill, skill.Name, skill.Property, skill.State, new Dictionary<short, SkillMetadataLevel> { [1] = skill.Data }));
-            rows.SaveChanges();
-        }
-        context = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).AddInterceptors(slow).Options);
-        context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        });
+        MetadataRows.OnRead((_, row) => slow.OnRead(row));
         quests = new QuestMetadataStorage(context);
     }
 
     [TearDown]
     public void TearDown() {
+        MetadataRows.OnRead(null);
         slow.Dispose();
         context.Dispose();
     }

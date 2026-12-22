@@ -9,8 +9,6 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -21,12 +19,12 @@ public class MetadataReadTests {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // Holds the read of the row Slow until the test lets it go.
-    private sealed class SlowRow : IMaterializationInterceptor, IDisposable {
+    private sealed class SlowRow : IDisposable {
         public readonly ManualResetEventSlim Started = new(), Release = new();
         public volatile bool Fail;
         public int Reads;
 
-        public object InitializedInstance(MaterializationInterceptionData data, object entity) {
+        public void OnRead(object entity) {
             if (entity is StoredSkillMetadata { Id: Slow }) {
                 Interlocked.Increment(ref Reads);
                 Started.Set();
@@ -35,7 +33,6 @@ public class MetadataReadTests {
                     throw new InvalidOperationException("The read failed.");
                 }
             }
-            return entity;
         }
 
         public void Dispose() {
@@ -50,23 +47,20 @@ public class MetadataReadTests {
     [SetUp]
     public void SetUp() {
         slow = new SlowRow();
-        string name = Guid.NewGuid().ToString();
-        var root = new InMemoryDatabaseRoot(); // one store for both options
-        using (var rows = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).Options)) {
+        context = MetadataRows.Database(rows => {
             foreach (int id in new[] { Slow, Other }) {
                 SkillMetadata skill = QuestConditionWiringTests.CastSkill(id);
                 rows.SkillMetadata.Add(new StoredSkillMetadata(id, skill.Name, skill.Property, skill.State, new Dictionary<short, SkillMetadataLevel> { [1] = skill.Data }));
             }
             rows.AchievementMetadata.Add(TestGameSession.Trophy(1, ConditionType.map, [1]));
-            rows.SaveChanges();
-        }
-        context = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(name, root).AddInterceptors(slow).Options);
-        context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        });
+        MetadataRows.OnRead((_, row) => slow.OnRead(row));
         skills = new SkillMetadataStorage(context);
     }
 
     [TearDown]
     public void TearDown() {
+        MetadataRows.OnRead(null);
         slow.Dispose();
         context.Dispose();
     }
