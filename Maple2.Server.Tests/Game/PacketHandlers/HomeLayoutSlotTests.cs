@@ -1,3 +1,4 @@
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Packets;
 using System;
@@ -165,4 +166,51 @@ public class HomeLayoutSlotTests {
         using GameStorage.Request db = test.Storage.Context();
         Assert.That(db.GetHomeLayout(first.Uid)?.Name, Is.EqualTo("first"));
     }
+
+    // The commit lands and its answer is lost: the slot has the new layout, in memory and in the home's row.
+    [Test]
+    public void Save_WhoseAnswerIsLost_IsKept() {
+        Save(2, "first");
+        HomeLayout first = session.Player.Value.Home.Layouts.Single();
+        test.TakeSent();
+
+        LoseTheAnswer();
+        Save(2, "second");
+
+        HomeLayout second = session.Player.Value.Home.Layouts.Single();
+        Assert.That(second.Name, Is.EqualTo("second"));
+        Assert.That(session.StoreUnknown, Is.False);
+        Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(CubePacket.SaveLayout(session.AccountId, second).ToArray()) }));
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetHomeLayout(second.Uid)?.Name, Is.EqualTo("second"));
+        Assert.That(db.GetHomeLayout(first.Uid), Is.Null);
+    }
+
+    // The database cannot be asked whether the commit landed: the player is told of the error, and the session stores
+    // nothing more, as its slots may not be the stored ones.
+    [Test]
+    public void Save_WithAnUnknownEnd_EndsTheSession() {
+        Save(2, "first");
+        test.TakeSent();
+
+        LoseTheAnswer();
+        session.MarkReadFault = () => throw new InvalidOperationException("the row cannot be read");
+        Save(2, "second");
+
+        Assert.That(session.StoreUnknown, Is.True);
+        Assert.That(Sent(), Does.Contain(Convert.ToHexString(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db).ToArray())));
+    }
+
+    // The next commit lands and its answer is lost.
+    private static void LoseTheAnswer() {
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new InvalidOperationException("the commit's answer was lost");
+            }
+        };
+    }
+
+    [TearDown]
+    public void TearDown() => DatabaseRequest<Ms2Context>.CommitFault = null;
 }

@@ -891,7 +891,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     // lists the slots) and the removal of the slot's old layout are one transaction, and the slots in memory are put
     // back when it is not stored: null then, and the slot still has its old layout. Before, the old one was removed
     // first, so a failed save lost both.
-    private static HomeLayout? StoreLayoutSlot(GameSession session, List<HomeLayout> slots, HomeLayout layout) {
+    private HomeLayout? StoreLayoutSlot(GameSession session, List<HomeLayout> slots, HomeLayout layout) {
         HomeLayout[] before = slots.ToArray();
         HomeLayout[] replaced = slots.Where(slot => slot.Id == layout.Id).ToArray();
 
@@ -905,13 +905,38 @@ public class RequestCubeHandler : FieldPacketHandler {
             }
             slots.RemoveAll(replaced.Contains);
             slots.Add(saved);
-            stored = db.SaveHome(session.Player.Value.Home) && replaced.All(old => db.RemoveHomeLayout(old.Uid)) && db.Commit();
+            stored = db.SaveHome(session.Player.Value.Home) && replaced.All(old => db.RemoveHomeLayout(old.Uid)) && CommitLayout(session, db, saved.Uid);
             return stored ? saved : null;
         } finally {
             if (!stored) {
                 slots.Clear();
                 slots.AddRange(before);
             }
+        }
+    }
+
+    // When the commit throws, the new layout's row tells whether it was kept. Taken for a failed store, a kept one left
+    // the old slots in memory, and the next save of the home listed the removed layout: both were lost. A row that
+    // cannot be read ends the session, and nothing more of it is stored (GameSession.EndUnknownStore).
+    private bool CommitLayout(GameSession session, GameStorage.Request db, long layoutUid) {
+        try {
+            return db.Commit();
+        } catch (Exception ex) {
+            bool? kept = db.SettleCommit(() => {
+                try {
+                    session.MarkReadFault?.Invoke();
+                    using GameStorage.Request read = session.GameStorage.Context();
+                    return read.HomeLayoutStored(layoutUid, GameSession.MarkLockWaitSeconds);
+                } catch (Exception readEx) {
+                    Logger.Error(readEx, "Layout {LayoutUid} not read after a commit that threw", layoutUid);
+                    return null;
+                }
+            });
+            Logger.Error(ex, "The commit of layout {LayoutUid} threw, kept: {Kept}", layoutUid, kept);
+            if (kept == null) {
+                session.EndUnknownStore("HomeLayout");
+            }
+            return kept == true;
         }
     }
 

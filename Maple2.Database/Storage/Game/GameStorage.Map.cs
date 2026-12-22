@@ -863,6 +863,16 @@ public partial class GameStorage {
                 .ToList().Count > 0);
         }
 
+        // Whether a saved layout's row is there after a commit that threw (as CubeStored).
+        public bool HomeLayoutStored(long layoutUid, int lockWaitSeconds) {
+            if (!Context.Database.IsRelational()) {
+                return Context.HomeLayout.AsNoTracking().Any(layout => layout.Uid == layoutUid);
+            }
+            return LockedRead(lockWaitSeconds, () => Context.Database
+                .SqlQueryRaw<long>("SELECT `Uid` AS `Value` FROM `home-layout` WHERE `Uid` = {0} FOR UPDATE", layoutUid)
+                .ToList().Count > 0);
+        }
+
         // The plot with the cubes the database holds, once no other transaction writes them (as CubeStored).
         public Plot? ReadPlotAgain(long plotId, int lockWaitSeconds) {
             Plot? Read() => ToPlot(Context.UgcMap.AsNoTracking().Include(map => map.Cubes).FirstOrDefault(map => map.Id == plotId));

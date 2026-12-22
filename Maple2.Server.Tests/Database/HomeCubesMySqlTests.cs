@@ -251,6 +251,31 @@ public class HomeCubesMySqlTests {
         Assert.That(read.Result!.Cubes, Has.Count.EqualTo(kept ? 1 : 0));
     }
 
+    // A layout slot whose commit throws holds the new layout when it landed and the old one when it did not, in memory
+    // as in the database.
+    [Test]
+    public void TheCommitOfALayoutSlotThrows_TheSlotIsTheStoredOne([Values] bool afterItLanded) {
+        void Save(string name) => handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(46);
+            writer.WriteInt(2);
+            writer.WriteUnicodeString(name);
+        }));
+        Save("first");
+        long first = session.Player.Value.Home.Layouts.Single().Uid;
+
+        ThrowOnCommit(afterItLanded);
+        Save("second");
+
+        HomeLayout slot = session.Player.Value.Home.Layouts.Single();
+        Assert.That(DatabaseRequest<Ms2Context>.CommitFault, Is.Null, "the commit threw");
+        Assert.That(slot.Name, Is.EqualTo(afterItLanded ? "second" : "first"));
+        Assert.That(session.StoreUnknown, Is.False);
+        using var context = new Ms2Context(options);
+        Assert.That(context.HomeLayout.Any(row => row.Uid == slot.Uid), Is.True);
+        Assert.That(context.HomeLayout.Any(row => row.Uid == first), Is.EqualTo(!afterItLanded));
+        Assert.That(context.Home.AsNoTracking().Single(row => row.AccountId == test.AccountId).Layouts, Is.EqualTo(new[] { slot.Uid }));
+    }
+
     // Two instances of the home build on one cell at once: the second place waits for the first one's transaction and
     // then finds the cell taken. Another cell of the home stays free.
     [Test]
