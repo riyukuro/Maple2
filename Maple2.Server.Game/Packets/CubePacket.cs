@@ -245,7 +245,14 @@ public static class CubePacket {
         pWriter.WriteBool(false); // Unknown
         pWriter.WriteFloat(cube.Rotation);
         pWriter.WriteInt(); // Unknown
-        pWriter.WriteBool(false);
+        // A notice cube that has a text already (from a layout): the client reads the text and its distance here
+        // (scenestategame.cpp:10000). One without a text ends as every other cube, as KMS2 sends it.
+        CubeNoticeSettings? notice = cube.Interact?.NoticeSettings;
+        bool hasNotice = !string.IsNullOrEmpty(notice?.Notice);
+        pWriter.WriteBool(hasNotice);
+        if (hasNotice) {
+            pWriter.WriteClass<CubeNoticeSettings>(notice!);
+        }
 
         return pWriter;
     }

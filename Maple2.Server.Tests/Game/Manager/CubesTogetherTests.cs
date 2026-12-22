@@ -604,4 +604,61 @@ public class CubesTogetherTests {
         placed.PortalName = "changed";
         Assert.That(source.Interact.PortalSettings.PortalName, Is.EqualTo("north"));
     }
+
+    // The notice cubes of a layout keep their text and distance, stored with the cubes, and each its own copy. The
+    // players in the home get them with the place; the packet that replaces a floor cube has no notice, so the notice's own
+    // packet follows it. One by one: the cubes placed one at a time, after a refused store of all or in the planner.
+    [Test]
+    public void Apply_CopiesTheNoticeSettings([Values] bool oneByOne, [Values(0, 1)] int z) {
+        const int noticeId = 50420004;
+        var function = new FunctionCubeMetadata(noticeId, 0, ConfigurableCubeType.UGCNotice, InteractCubeState.Available,
+            InteractCubeControlType.None, [], 0, null);
+        ItemMetadata speaker = Furniture(noticeId) with { Install = new ItemMetadataInstall(true, 0, noticeId, false, MapAttribute.none) };
+        test.Register(speaker);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[noticeId] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        Stock(noticeId, 1);
+        Stock(First, 1);
+        HomeLayout layout = Layout(1);
+        var cell = new Vector3B(-5, -5, z);
+        var source = new PlotCube(speaker, 0) { Position = cell, Type = PlotCube.CubeType.Default, Interact = new InteractCube(cell, function) };
+        source.Interact.NoticeSettings = new CubeNoticeSettings { Notice = "hey", Distance = 3 };
+        layout.Cubes.Add(source);
+        session.Field!.Players[session.Player.ObjectId] = session.Player;
+        test.TakeSent();
+        if (oneByOne) {
+            RefuseTogether(EntityState.Added);
+        }
+
+        session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+
+        test.FailSave = null;
+        PlotCube cube = plot.Cubes[cell];
+        CubeNoticeSettings placed = cube.Interact!.NoticeSettings!;
+        string place = Convert.ToHexString((z == 0
+            ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
+            : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube)).ToArray());
+        string notice = Convert.ToHexString(HomeActionPacket.SendCubeNoticeSettings(cube).ToArray());
+        List<string> sent = test.TakeSent().Select(Convert.ToHexString).ToList();
+        Assert.Multiple(() => {
+            Assert.That((placed.Notice, placed.Distance), Is.EqualTo(("hey", (byte) 3)));
+            Assert.That(sent.Count(packet => packet == place), Is.EqualTo(1), "the place");
+            Assert.That(sent.Count(packet => packet == notice), Is.EqualTo(z == 0 ? 1 : 0), "the notice's own packet");
+            Assert.That(sent.IndexOf(notice), z == 0 ? Is.GreaterThan(sent.IndexOf(place)) : Is.EqualTo(-1));
+            Assert.That(z == 0 || place.EndsWith("01" + "0300" + "680065007900" + "03"), Is.True, "the place has the notice");
+        });
+        if (oneByOne) {
+            // A cube placed alone is stored before it has the settings; the save of the plot stores them.
+            using GameStorage.Request db = session.GameStorage.Context();
+            Assert.That(db.SaveCubes(plot, plot.Cubes.Values.ToList(), session.CharacterId), Is.Not.Null);
+        }
+        using var context = new Ms2Context(test.Options);
+        var stored = context.UgcMapCube.Single(row => row.ItemId == noticeId).Interact?.NoticeSettings;
+        Assert.That((stored?.Notice, stored?.Distance), Is.EqualTo(("hey", (byte?) 3)));
+
+        placed.Notice = "changed";
+        Assert.That(source.Interact.NoticeSettings.Notice, Is.EqualTo("hey"));
+    }
 }

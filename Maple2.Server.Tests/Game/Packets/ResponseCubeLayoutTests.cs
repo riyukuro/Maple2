@@ -108,6 +108,7 @@ public class ResponseCubeLayoutTests {
     }
 
     // 0xa: u8 err; 0: i32, i32, i32, i32, i32 packed, i64, CubeItemInfo, u8, f32, i32, u8 notice; else i32, i32.
+    // With notice 1: unicode text, u8 distance.
     // 0xc: u8 err; 0: i32, i32, i32 packed, u8. 0xe: ... packed, f32. 0xf: ... packed, i64, CubeItemInfo, u8, f32, i32.
     [Test]
     public void Edits() {
@@ -126,6 +127,15 @@ public class ResponseCubeLayoutTests {
         place.WriteInt(0);
         place.WriteBool(false);
         Assert.That(Body(CubePacket.PlaceCube(0x21, Plot(), Cube())), Is.EqualTo(place.ToArray()));
+
+        // A notice cube: without a text it ends as every cube, with one the text and its distance follow.
+        PlotCube notice = Cube();
+        notice.Interact = new InteractCube("4_1", new FunctionCubeMetadata(1, 0, ConfigurableCubeType.UGCNotice,
+            InteractCubeState.Available, InteractCubeControlType.None, [], 0, null), null, new CubeNoticeSettings { Distance = 2 });
+        Assert.That(Body(CubePacket.PlaceCube(0x21, Plot(), notice)), Is.EqualTo(place.ToArray()));
+        notice.Interact.NoticeSettings!.Notice = "hey";
+        byte[] withNotice = [.. place.ToArray()[..^1], 1, 3, 0, (byte) 'h', 0, (byte) 'e', 0, (byte) 'y', 0, 2];
+        Assert.That(Body(CubePacket.PlaceCube(0x21, Plot(), notice)), Is.EqualTo(withNotice));
 
         var purchase = new ByteWriter();
         purchase.WriteByte(10);

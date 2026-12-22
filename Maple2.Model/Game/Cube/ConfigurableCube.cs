@@ -42,6 +42,12 @@ public class CubeNoticeSettings : IByteSerializable {
     public string Notice { get; set; } = string.Empty;
     public byte Distance { get; set; } = 1;
 
+    // The same settings for another cube.
+    public CubeNoticeSettings Copy() => new() {
+        Notice = Notice,
+        Distance = Distance,
+    };
+
     public void WriteTo(IByteWriter writer) {
         writer.WriteUnicodeString(Notice);
         writer.WriteByte(Distance);

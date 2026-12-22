@@ -2221,31 +2221,42 @@ public class HousingManager {
         return true;
     }
 
-    // The function of a layout's cube on the plot. It starts with a copy of the layout's portal settings: with the
-    // layout's own, a portal changed in the home later changed the saved layout too.
+    // The function of a layout's cube on the plot, with a copy of the layout's portal and notice settings.
     private static InteractCube? LayoutInteract(PlotCube source, FunctionCubeMetadata? function) {
         if (function is null) {
             return null;
         }
         var interact = new InteractCube(source.Position, function);
-        if (source.Interact?.PortalSettings is { } settings) {
-            interact.PortalSettings = settings.Copy();
-        }
+        CopySettings(source, interact);
         return interact;
     }
 
-    private void AnnounceLayoutCube(Plot plot, PlotCube source, PlotCube placed) {
-        ByteWriter packet = placed.Position.Z == 0
-            ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
-            : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed);
+    // Copies: with the layout's own, a portal or a notice changed in the home later changed the saved layout too.
+    private static void CopySettings(PlotCube source, InteractCube interact) {
+        if (source.Interact?.PortalSettings is { } portal) {
+            interact.PortalSettings = portal.Copy();
+        }
+        if (source.Interact?.NoticeSettings is { } notice) {
+            interact.NoticeSettings = notice.Copy();
+        }
+    }
 
+    private void AnnounceLayoutCube(Plot plot, PlotCube source, PlotCube placed) {
         // A cube placed alone (TryPlaceCube) does not know its layout; the next save of the plot stores the settings.
-        if (placed.Interact is not null && source.Interact?.PortalSettings is { } settings) {
-            placed.Interact.PortalSettings = settings.Copy();
+        // Before the packet: the place has the notice in it.
+        if (placed.Interact is not null) {
+            CopySettings(source, placed.Interact);
         }
 
-        session.Field!.Broadcast(packet);
+        bool floor = placed.Position.Z == 0;
+        session.Field!.Broadcast(floor
+            ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
+            : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed));
         session.Field.AnnounceFunctionCube(placed);
+        // The client reads no notice in the replace (scenestategame.cpp:10105), so it gets it as after an edit.
+        if (floor && placed.Interact?.NoticeSettings is { Notice.Length: > 0 }) {
+            session.Field.Broadcast(HomeActionPacket.SendCubeNoticeSettings(placed));
+        }
     }
 
     public void ApplyLayout(Plot plot, HomeLayout layout, bool isBlueprint = false) {
