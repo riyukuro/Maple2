@@ -178,7 +178,10 @@ public partial class MovementState {
         } else {
             castMoveTick = actor.Animation.GetSequenceSegmentTime(castMoveStartKeyframe, castMoveEndKeyframe);
 
-            if (castMoveFinished) {
+            // Behind the last step: the motion's loop went back to a loopstart past move0, which does not start the
+            // dash again (the client arms it again only when move0 lies in the loop, StateSkill @0x1417f1a90). The dash
+            // ends there, a full movedistance from its start: going on from the lower time would pull the npc back.
+            if (castMoveFinished || castMoveTick != -1 && castMoveTick < castMoveLastTick) {
                 castMoveTick = 1;
             }
 

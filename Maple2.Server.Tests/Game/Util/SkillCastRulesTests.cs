@@ -1060,9 +1060,9 @@ public class SkillCastRulesTests {
     [Test]
     public void MotionTimingIsTheClients() {
         // Motions as the played client gives them (SkillMotionData::Load reads sequenceName, sequenceSpeed, movedistance,
-        // splashLifeTick and keyMove from the <motion>, "", 1, 0, 0 and 0 when not given): 10100171 plays at 1.15 where
+        // splashLifeTick, keyMove and loopCount from the <motion>, "", 1, 0, 0, 0 and 0 when not given): 10100171 plays at 1.15 where
         // the data pack says 1, 10700273 moves 0 where the data pack says 400, 10400292's region stays 8000 ms and
-        // 10200252 moves 100 by key. The motion's attack points come along in order, with the level's motion count.
+        // 10200252 moves 100 by key, and 50001335's second motion loops twice more. The motion's attack points come along in order, with the level's motion count.
         var document = new System.Xml.XmlDocument();
         document.LoadXml("""
             <ms2>
@@ -1070,6 +1070,7 @@ public class SkillCastRulesTests {
               <skill id="10700273"><level value="1"><motion sequenceName="Thief_ChaseSlash_01_A"><attack point="p0" /></motion></level></skill>
               <skill id="10400292"><level value="1"><motion /><motion splashLifeTick="8000" movedistance="50"><attack point="p0" /></motion></level></skill>
               <skill id="10200252"><level value="1"><motion sequenceName="Berserker_BloodSlash_01_A" keyMove="100"><attack point="p0" /></motion></level></skill>
+              <skill id="50001335"><level value="1"><motion sequenceName="Attack_01_D" /><motion sequenceName="Attack_02_D" loopCount="2"><attack point="p0" /></motion></level></skill>
             </ms2>
             """);
         Dictionary<(int Skill, short Level, int Motion), PlayedClientSkills.MotionTiming> read = PlayedClientSkills.ReadMotionTimings([document]);
@@ -1079,6 +1080,8 @@ public class SkillCastRulesTests {
             [(10400292, 1, 0)] = new("", 1, 0, 0, "", 2),
             [(10400292, 1, 1)] = new("", 1, 50, 8000, "p0", 2),
             [(10200252, 1, 0)] = new("Berserker_BloodSlash_01_A", 1, 0, 0, "p0", 1, 100),
+            [(50001335, 1, 0)] = new("Attack_01_D", 1, 0, 0, "", 2),
+            [(50001335, 1, 1)] = new("Attack_02_D", 1, 0, 0, "p0", 2, LoopCount: 2),
         }));
     }
 

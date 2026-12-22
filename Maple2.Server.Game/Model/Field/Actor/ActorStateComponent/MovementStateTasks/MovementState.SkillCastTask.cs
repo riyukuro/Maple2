@@ -138,7 +138,8 @@ public partial class MovementState {
 
         AnimationSequenceMetadata? sequence = null;
         SkillCastRules.CastStart start = SkillCastRules.StartOf(cast.Metadata.Data.Motions,
-            () => actor.Animation.TryPlaySequence(cast.Motion.MotionProperty.SequenceName, cast.Motion.MotionProperty.SequenceSpeed, AnimationType.Skill, out sequence, skill: cast.Metadata),
+            () => actor.Animation.TryPlaySequence(cast.Motion.MotionProperty.SequenceName, cast.Motion.MotionProperty.SequenceSpeed, AnimationType.Skill, out sequence, skill: cast.Metadata,
+                repeats: cast.Motion.MotionProperty.LoopCount),
             hasRig: actor.Animation.RigMetadata is not null);
         if (start == SkillCastRules.CastStart.Cancel) {
             task.Cancel();

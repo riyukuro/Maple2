@@ -567,6 +567,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 SequenceSpeed: motion.motionProperty.sequenceSpeed,
                 MoveDistance: motion.motionProperty.movedistance,
                 MoveAngle: motion.motionProperty.moveangle,
+                LoopCount: motion.motionProperty.loopCount,
                 FaceTarget: motion.motionProperty.faceTarget,
                 MoveType: moveTypes.Get(id, level, motionIndex),
                 SplashLifeTick: motion.motionProperty.splashLifeTick,
@@ -791,7 +792,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     }
 
 
-    // The played client's sequence name, sequence speed, move distance, splash life tick and key move where it has the
+    // The played client's sequence name, sequence speed, move distance, splash life tick, key move and loop count where it has the
     // motion at that place (PlayedClientSkills.SameMotion), else the data pack's (which has no key move); the rest of
     // the motion is the data pack's.
     private SkillMetadataMotionProperty WithClientMotion(int id, short level, int motion, int motions, string points, SkillMetadataMotionProperty pack) {
@@ -807,6 +808,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             SequenceSpeed = played.SequenceSpeed,
             MoveDistance = played.MoveDistance,
             MoveAngle = played.MoveAngle,
+            LoopCount = played.LoopCount,
             SplashLifeTick = played.SplashLifeTick,
             KeyMove = played.KeyMove,
         };

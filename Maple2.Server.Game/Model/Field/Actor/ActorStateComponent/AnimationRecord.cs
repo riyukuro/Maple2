@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model.Enum;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.Model.ActorStateComponent;
 
@@ -14,6 +15,10 @@ public class AnimationRecord {
     public long LoopEndTick { get; set; }
     public bool IsLooping { get; set; }
     public bool LoopOnlyOnce { get; set; }
+    // How many more times the sequence goes back from its loopend to its loopstart: a skill motion's loopCount
+    // (SkillMetadataMotionProperty.LoopCount). Always 0 for a sequence without both keys, which has nothing to repeat.
+    public int RepeatsLeft { get; set; }
+    public LoopData Repeat { get; }
     public SkillMetadata? Skill { get; private set; }
 
     public AnimationRecord() {
@@ -25,11 +30,20 @@ public class AnimationRecord {
         Type = AnimationType.Misc;
     }
 
-    public AnimationRecord(AnimationSequenceMetadata sequence, float speed, AnimationType type, SkillMetadata? skill = null) : this() {
+    public AnimationRecord(AnimationSequenceMetadata sequence, float speed, AnimationType type, SkillMetadata? skill = null, int repeats = 0) : this() {
         Sequence = sequence;
         Speed = speed;
         Type = type;
         Skill = skill;
+
+        if (repeats > 0) {
+            float? start = SkillCastRules.KeyTime(sequence.Keys, "loopstart");
+            float? end = SkillCastRules.KeyTime(sequence.Keys, "loopend");
+            if (end > start) {
+                Repeat = new LoopData(start.Value, end.Value);
+                RepeatsLeft = repeats;
+            }
+        }
     }
 
     public struct LoopData {

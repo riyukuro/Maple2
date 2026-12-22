@@ -127,8 +127,9 @@ public class AnimationManager {
     /// <param name="speed">The speed at which to play the animation</param>
     /// <param name="type">The type of animation (Move, Skill, or Misc)</param>
     /// <param name="skill">Optional skill metadata associated with this animation</param>
+    /// <param name="repeats">How many more times the sequence plays its loop (loopstart to loopend) before it goes on</param>
     /// <returns>True if the sequence was found and started (or queued), false otherwise</returns>
-    public bool TryPlaySequence(string name, float speed, AnimationType type, SkillMetadata? skill = null) {
+    public bool TryPlaySequence(string name, float speed, AnimationType type, SkillMetadata? skill = null, int repeats = 0) {
         // Can't play animations without metadata
         if (RigMetadata is null || !RigMetadata.Sequences.TryGetValue(name, out AnimationSequenceMetadata? sequence)) {
             DebugPrint($"Attempt to play nonexistent sequence '{name}' at x{speed} speed, previous: '{PlayingSequence?.Name ?? "none"}' x{SequenceSpeed}");
@@ -138,13 +139,13 @@ public class AnimationManager {
 
         // If we're currently processing a keyframe event, queue this sequence for later
         if (isHandlingKeyframe) {
-            queued = new AnimationRecord(sequence, speed, type, skill);
+            queued = new AnimationRecord(sequence, speed, type, skill, repeats);
             sequenceChanged = true;
             return true;
         }
 
         // Play the sequence immediately
-        PlaySequence(sequence, speed, type, skill);
+        PlaySequence(sequence, speed, type, skill, repeats);
         return true;
     }
 
@@ -156,10 +157,11 @@ public class AnimationManager {
     /// <param name="type">The type of animation (Move, Skill, or Misc)</param>
     /// <param name="sequence">When this method returns, contains the animation sequence metadata if found; otherwise, null</param>
     /// <param name="skill">Optional skill metadata associated with this animation</param>
+    /// <param name="repeats">How many more times the sequence plays its loop (loopstart to loopend) before it goes on</param>
     /// <returns>True if the sequence was found and started (or queued), false otherwise</returns>
-    public bool TryPlaySequence(string name, float speed, AnimationType type, out AnimationSequenceMetadata? sequence, SkillMetadata? skill = null) {
+    public bool TryPlaySequence(string name, float speed, AnimationType type, out AnimationSequenceMetadata? sequence, SkillMetadata? skill = null, int repeats = 0) {
         // Try to play the sequence
-        if (!TryPlaySequence(name, speed, type, skill)) {
+        if (!TryPlaySequence(name, speed, type, skill, repeats)) {
             sequence = null;
             return false;
         }
@@ -185,7 +187,8 @@ public class AnimationManager {
     /// <param name="speed">The speed at which to play the animation</param>
     /// <param name="type">The type of animation (Move, Skill, or Misc)</param>
     /// <param name="skill">Optional skill metadata associated with this animation</param>
-    private void PlaySequence(AnimationSequenceMetadata sequenceMetadata, float speed, AnimationType type, SkillMetadata? skill = null) {
+    /// <param name="repeats">How many more times the sequence plays its loop</param>
+    private void PlaySequence(AnimationSequenceMetadata sequenceMetadata, float speed, AnimationType type, SkillMetadata? skill = null, int repeats = 0) {
         // Log the sequence change
         DebugPrint($"Playing sequence '{sequenceMetadata.Name}' at x{speed} speed, previous: '{PlayingSequence?.Name ?? "none"}' x{SequenceSpeed}");
 
@@ -193,7 +196,7 @@ public class AnimationManager {
         ResetSequence();
 
         // Set the new sequence properties
-        Current = new AnimationRecord(sequenceMetadata, speed, type, skill);
+        Current = new AnimationRecord(sequenceMetadata, speed, type, skill, repeats);
 
         // Start tracking from current tick
         lastTick = Actor.Field.FieldTick;
@@ -246,6 +249,26 @@ public class AnimationManager {
         float speed = SequenceSpeed * sequenceSpeedModifier / 1000;
         float delta = (float) (tickCount - lastServerTick) * speed;
         float sequenceTime = lastSequenceTime + delta;
+
+        // The passes of a repeated loop that end in this update (AnimationRecord.RepeatsLeft): each one's keys up to its
+        // loopend, then the time goes back to loopstart with what is left of the update. The end key waits for the last
+        // pass (StateSkill::EndOfSequence does nothing while repeats are left); some sequences have it at loopend.
+        while (Current is { RepeatsLeft: > 0 } repeated && sequenceTime >= repeated.Repeat.end) {
+            foreach (AnimationKey key in repeated.Sequence!.Keys) {
+                if (key.Name != "end" && KeyComes(key.Time, lastSequenceTime, repeated.Repeat.end, firstUpdate)) {
+                    HitKeyframe(sequenceTime, key, speed);
+                    if (sequenceChanged) {
+                        EndKeyEvents();
+                        return;
+                    }
+                }
+            }
+            firstUpdate = false;
+            isHandlingKeyframe = false;
+            repeated.RepeatsLeft--;
+            sequenceTime -= repeated.Repeat.end - repeated.Repeat.start;
+            lastSequenceTime = repeated.Repeat.start;
+        }
 
         // Process keyframe events
         if (PlayingSequence != null && PlayingSequence.Keys.Count > 0) {
@@ -318,7 +341,7 @@ public class AnimationManager {
         if (queued != null) {
             AnimationRecord next = queued;
             queued = null;
-            PlaySequence(next.Sequence!, next.Speed, next.Type, next.Skill);
+            PlaySequence(next.Sequence!, next.Speed, next.Type, next.Skill, next.RepeatsLeft);
         } else {
             ResetSequence();
         }

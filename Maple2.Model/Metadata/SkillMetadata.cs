@@ -175,7 +175,11 @@ public record SkillMetadataMotionProperty(
     float KeyMove = 0,
     // moveangle: the turn, in degrees about the up axis, from the caster's facing to the way its movedistance moves it
     // (180 moves it straight back).
-    float MoveAngle = 0);
+    float MoveAngle = 0,
+    // loopCount: how many more times the motion plays its sequence from loopstart to loopend, its attacks there again
+    // each time, before it goes on to its end (StateSkill m_nRepeat, stateskill.cpp:2232 and :878). A sequence without
+    // both keys plays once.
+    int LoopCount = 0);
 
 public record SkillMetadataAttack(
     string Point,
