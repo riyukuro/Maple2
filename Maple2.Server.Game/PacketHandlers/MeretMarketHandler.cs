@@ -499,9 +499,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private void HandleOpenShop(GameSession session, IByteReader packet) {
         MeretMarketSearch meretMarketSearch = packet.ReadClass<MeretMarketSearch>();
 
-        ICollection<MarketItem> entries = GetItems(session, meretMarketSearch, MeretMarketSection.All).ToList();
-        int totalItems = entries.Count;
-        entries = TakeLimit(entries, meretMarketSearch.StartPage, meretMarketSearch.ItemsPerPage);
+        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, MeretMarketSection.All);
 
         session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
@@ -1027,9 +1025,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         MeretMarketSection section = ToMarketSection(packet.ReadByte());
 
-        ICollection<MarketItem> entries = GetItems(session, meretMarketSearch, section).ToList();
-        int totalItems = entries.Count;
-        entries = TakeLimit(entries, meretMarketSearch.StartPage, meretMarketSearch.ItemsPerPage);
+        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, section);
 
         session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
     }
@@ -1037,9 +1033,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private void HandleBlueprintSearch(GameSession session, IByteReader packet) {
         MeretMarketSearch meretMarketSearch = packet.ReadClass<MeretMarketSearch>();
 
-        ICollection<MarketItem> entries = GetItems(session, meretMarketSearch, MeretMarketSection.Ugc).ToList();
-        int totalItems = entries.Count;
-        entries = TakeLimit(entries, meretMarketSearch.StartPage, meretMarketSearch.ItemsPerPage);
+        (ICollection<MarketItem> entries, int totalItems) = SearchPage(session, meretMarketSearch, MeretMarketSection.Ugc);
 
         session.Send(MeretMarketPacket.LoadBlueprints(entries, totalItems, meretMarketSearch.ItemsPerPage, meretMarketSearch.Page));
     }
@@ -1068,44 +1062,74 @@ public class MeretMarketHandler : FieldPacketHandler {
     }
 
     #region Helpers
-    private IEnumerable<MarketItem> GetItems(GameSession session, MeretMarketSearch meretMarketSearch, MeretMarketSection section) {
+    // The listings a search answers (PageRange) and how many it finds in all. The designs are counted, ordered and cut
+    // in the database, so only the ones on the page are read; the premium products are in memory.
+    internal (ICollection<MarketItem> Entries, int Total) SearchPage(GameSession session, MeretMarketSearch search, MeretMarketSection section) {
         int[] tabIds = [];
         bool sortGender = false;
         bool sortJob = false;
-        if (meretMarketSearch.TabId is not 1) {
-            if (!GetTab(section, meretMarketSearch.TabId, out MeretMarketCategoryTable.Tab? tab)) {
-                return new List<MarketItem>();
+        if (search.TabId is not 1) {
+            if (!GetTab(section, search.TabId, out MeretMarketCategoryTable.Tab? tab)) {
+                return ([], 0);
             }
             // get any sub tabs
             tabIds = new[] {
-                meretMarketSearch.TabId,
+                search.TabId,
             }.Concat(tab.SubTabIds).ToArray();
             sortGender = tab.SortGender;
             sortJob = tab.SortJob;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        IEnumerable<MarketItem> items;
-        switch (section) {
-            case MeretMarketSection.All:
-                items = db.GetUgcMarketItems(tabIds);
-                items = items.Concat(session.GetPremiumMarketItems(tabIds));
-                items = Filter(items, meretMarketSearch.Gender, meretMarketSearch.Job, meretMarketSearch.SearchString);
-                return Sort(items, meretMarketSearch.SortBy, sortJob, sortGender);
-            case MeretMarketSection.Premium:
-            case MeretMarketSection.RedMeret:
-                items = session.GetPremiumMarketItems(tabIds);
-                items = Filter(items, meretMarketSearch.Gender, meretMarketSearch.Job, meretMarketSearch.SearchString);
-                return Sort(items, meretMarketSearch.SortBy, sortJob, sortGender);
-            case MeretMarketSection.Ugc:
-                items = db.GetUgcMarketItems(tabIds);
-                items = Filter(items, meretMarketSearch.Gender, meretMarketSearch.Job, meretMarketSearch.SearchString);
-                return Sort(items, meretMarketSearch.SortBy, sortJob, sortGender);
-            default:
-                Logger.Warning("Unimplemented Market section {section}", section);
-                return new List<MarketItem>();
+        bool Offered(ItemMetadata item) => IsFor(item, search.Gender, search.Job);
+        string? text = string.IsNullOrWhiteSpace(search.SearchString) ? null : search.SearchString;
+        (int skip, int take) = PageRange(search.StartPage, search.ItemsPerPage);
+
+        var premium = new List<MarketItem>();
+        if (section != MeretMarketSection.Ugc) {
+            IEnumerable<MarketItem> items = session.GetPremiumMarketItems(tabIds);
+            if (text != null) {
+                items = FilterByString(items, text);
+            }
+            premium.AddRange(items.Where(item => Offered(item.ItemMetadata)));
         }
+        if (section is MeretMarketSection.Premium or MeretMarketSection.RedMeret) {
+            return (Sort(premium, search.SortBy, sortJob, sortGender).Skip(skip).Take(take).ToList(), premium.Count);
+        }
+
+        using GameStorage.Request db = session.GameStorage.Context();
+        List<(ItemMetadata Item, int Count)> designs = db.CountUgcMarketItems(text, tabIds).Where(entry => Offered(entry.Item)).ToList();
+        int total = premium.Count + designs.Sum(entry => entry.Count);
+        if (take == 0 || skip >= total) {
+            return ([], total);
+        }
+
+        // Up to premium.Count of the entries before the page can be products, so the designs on it start at least at
+        // skip - premium.Count: from there on they are sorted together with the products.
+        int first = Math.Max(0, skip - premium.Count);
+        List<UgcMarketItem> order = db.GetUgcMarketOrder(text, tabIds, ItemGroups(designs.Select(entry => entry.Item), sortJob, sortGender),
+            search.SortBy, first, skip - first + take);
+        List<MarketItem> page = Sort(order.Concat(premium), search.SortBy, sortJob, sortGender).Skip(skip - first).Take(take).ToList();
+
+        Dictionary<long, UgcMarketItem> listings = db.GetUgcMarketItems(page.OfType<UgcMarketItem>().Select(item => item.Id).ToArray());
+        var entries = new List<MarketItem>();
+        foreach (MarketItem item in page) {
+            if (item is not UgcMarketItem design) {
+                entries.Add(item);
+            } else if (listings.TryGetValue(design.Id, out UgcMarketItem? listing)) { // else removed since
+                entries.Add(listing);
+            }
+        }
+        return (entries, total);
     }
+
+    // The item ids in the order Sort puts equal listings of a tab in: by job, then by gender, where the tab sorts by them.
+    private static List<int[]> ItemGroups(IEnumerable<ItemMetadata> items, bool sortJob, bool sortGender) =>
+        items.GroupBy(item => (sortJob ? string.Join(',', item.Limit.JobLimits.Select(job => (int) job)) : "", sortGender ? item.Limit.Gender : default))
+            .Select(group => group.ToArray())
+            .OrderBy(group => sortJob ? group[0].Limit.JobLimits : [], JobOrder)
+            .ThenBy(group => sortGender ? group[0].Limit.Gender : default)
+            .Select(group => group.Select(item => item.Id).ToArray())
+            .ToList();
 
     // Job by job; an item for every job (no limit) comes first.
     private static readonly Comparer<JobCode[]> JobOrder = Comparer<JobCode[]>.Create((left, right) => {
@@ -1185,46 +1209,19 @@ public class MeretMarketHandler : FieldPacketHandler {
         }
     }
 
-    private static IEnumerable<MarketItem> Filter(IEnumerable<MarketItem> items, GenderFilterFlag gender, JobFilterFlag job, string searchString) {
-        if (!string.IsNullOrWhiteSpace(searchString)) {
-            items = FilterByString(items, searchString);
+    // GenderFilterFlag.None means no genders are eligible, JobFilterFlag.None no jobs.
+    internal static bool IsFor(ItemMetadata item, GenderFilterFlag gender, JobFilterFlag job) {
+        if (gender != GenderFilterFlag.All && (gender & item.Limit.Gender.FilterFlag()) == GenderFilterFlag.None) {
+            return false;
         }
-
-        // GenderFilterFlag.None means no genders are eligible.
-        if (gender != GenderFilterFlag.All) {
-            items = items.Where(entry => (gender & entry.ItemMetadata.Limit.Gender.FilterFlag()) != GenderFilterFlag.None);
-        }
-
-        // JobFilterFlag.None means no jobs are eligible.
-        return items.Where(entry => entry.ItemMetadata.Limit.JobRecommends.Length == 0 ||
-                                    entry.ItemMetadata.Limit.JobRecommends.Contains(JobCode.None) ||
-                                    (job & entry.ItemMetadata.Limit.JobRecommends.FilterFlags()) != JobFilterFlag.None);
+        return item.Limit.JobRecommends.Length == 0 || item.Limit.JobRecommends.Contains(JobCode.None) ||
+               (job & item.Limit.JobRecommends.FilterFlags()) != JobFilterFlag.None;
     }
 
     internal static IEnumerable<MarketItem> FilterByString(IEnumerable<MarketItem> items, string searchString) {
-        foreach (MarketItem item in items) {
-            if (item is UgcMarketItem ugc) {
-                if (ugc.Name.Contains(searchString, StringComparison.OrdinalIgnoreCase)) {
-                    yield return ugc;
-                    continue;
-                }
-
-                if (ugc.Description.Contains(searchString, StringComparison.OrdinalIgnoreCase)) {
-                    yield return ugc;
-                    continue;
-                }
-
-                // One row per listing, however many of its tags match.
-                if (ugc.Tags.Any(tag => tag.Contains(searchString, StringComparison.OrdinalIgnoreCase))) {
-                    yield return ugc;
-                }
-                continue;
-            }
-
-            if (item.ItemMetadata.Name != null && item.ItemMetadata.Name.Contains(searchString, StringComparison.OrdinalIgnoreCase)) {
-                yield return item;
-            }
-        }
+        return items.Where(item => item is UgcMarketItem ugc
+            ? ugc.HasText(searchString)
+            : item.ItemMetadata.Name != null && item.ItemMetadata.Name.Contains(searchString, StringComparison.OrdinalIgnoreCase));
     }
 
     // The client's sort names (asbilldata.cpp:32): 1 Buy, 5 ChartOrder, 6 BuyTotal. ChartOrder is the shop table's own
@@ -1263,20 +1260,18 @@ public class MeretMarketHandler : FieldPacketHandler {
     // meratmarketbasketinfo.cpp:1793, and UIMeratMarketDialog, uimeratmarketdialog.cpp:6647).
     public const int MaxItemsPerPage = 0x12;
 
-    /// <summary>
-    /// Limits the amount of market items returned to the client: the five pages from startPage, at most
-    /// MaxItemsPerPage a page (a larger page byte is not the client's and answered as the client's page size). The
-    /// offset is long math, so a large startPage gives no entries instead of wrapping to an earlier page.
-    /// </summary>
-    internal static ICollection<MarketItem> TakeLimit(IEnumerable<MarketItem> entries, int startPage, int itemsPerPage) {
+    // The entries a search answers: the five pages from startPage, at most MaxItemsPerPage a page (a larger page byte is
+    // not the client's and answered as the client's page size). The offset is long math, so a large startPage gives no
+    // entries instead of wrapping to an earlier page.
+    internal static (int Skip, int Take) PageRange(int startPage, int itemsPerPage) {
         const int numPages = 5;
         int perPage = Math.Min(itemsPerPage, MaxItemsPerPage);
         long offset = ((long) startPage - 1) * perPage;
         long take = numPages * perPage + Math.Min(0, offset);
         if (offset > int.MaxValue || take <= 0) {
-            return [];
+            return (0, 0);
         }
-        return entries.Skip((int) Math.Max(0, offset)).Take((int) take).ToList();
+        return ((int) Math.Max(0, offset), (int) take);
     }
     #endregion
 

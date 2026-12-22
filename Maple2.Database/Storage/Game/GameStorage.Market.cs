@@ -332,33 +332,121 @@ public partial class GameStorage {
             return SaveChanges();
         }
 
-        public ICollection<UgcMarketItem> GetUgcMarketItems(params int[] tabIds) {
-            if (tabIds.Length == 0) {
-                return Context.UgcMarketItem
-                    .Where(item => item.ListingEndTime > DateTime.Now)
-                    .AsEnumerable()
-                    .Select(ToMarketEntry)
-                    .OfType<UgcMarketItem>()
-                    .ToList();
+        // The listings a market search finds, before the item's own filters: still running, of the tabs (all without
+        // any) and, with a text, with it in the name, the description or a tag (UgcMarketItem.HasText). A row that
+        // cannot be shown (ToMarketEntry) is left out.
+        private IQueryable<Model.UgcMarketItem> FindUgcMarketItems(string? text, int[] tabIds) {
+            IQueryable<Model.UgcMarketItem> items;
+            if (!Context.Database.IsRelational()) {
+                // The JSON columns need MySQL; an in-memory store reads the rows.
+                items = Context.UgcMarketItem.AsEnumerable()
+                    .Where(row => ToMarketEntry(row) is { } entry && (text == null || entry.HasText(text)))
+                    .AsQueryable();
+            } else if (text == null) {
+                items = Context.UgcMarketItem
+                    .FromSql($"SELECT * FROM `ugc-market-item` WHERE JSON_TYPE(Look) = 'OBJECT' AND JSON_TYPE(Blueprint) = 'OBJECT'");
+            } else {
+                // Without case but otherwise letter by letter, as HasText: hence LOWER and the binary collation. The tags
+                // are compared inside their JSON (its escapes are lower case already); an EXISTS over JSON_TABLE is
+                // no way to do it, as MySQL 8.0 finds nothing with some query plans.
+                string tag = $"%{text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
+                items = Context.UgcMarketItem.FromSql($"""
+                    SELECT * FROM `ugc-market-item` WHERE JSON_TYPE(Look) = 'OBJECT' AND JSON_TYPE(Blueprint) = 'OBJECT' AND (
+                    INSTR(LOWER(JSON_UNQUOTE(IF(COALESCE(JSON_EXTRACT(MusicScore, '$.ItemUid'), 0) <> 0,
+                        JSON_EXTRACT(MusicScore, '$.Title'), JSON_EXTRACT(Look, '$.Name')))) COLLATE utf8mb4_bin, LOWER({text}) COLLATE utf8mb4_bin) > 0
+                    OR INSTR(LOWER(Description) COLLATE utf8mb4_bin, LOWER({text}) COLLATE utf8mb4_bin) > 0
+                    OR JSON_SEARCH(LOWER(CAST(Tags AS CHAR)), 'one', LOWER({tag})) IS NOT NULL)
+                    """);
             }
 
-            return Context.UgcMarketItem
-                .Where(item => item.ListingEndTime > DateTime.Now && tabIds.Contains(item.TabId))
-                .AsEnumerable()
-                .Select(ToMarketEntry)
-                .OfType<UgcMarketItem>()
-                .ToList();
+            items = items.Where(item => item.ListingEndTime > DateTime.Now);
+            return tabIds.Length == 0 ? items : items.Where(item => tabIds.Contains(item.TabId));
         }
 
+        // How many listings a search finds of each item.
+        public List<(ItemMetadata Item, int Count)> CountUgcMarketItems(string? text, int[] tabIds) {
+            var counts = FindUgcMarketItems(text, tabIds)
+                .GroupBy(item => item.ItemId)
+                .Select(group => new { ItemId = group.Key, Count = group.Count() })
+                .ToList();
+
+            var result = new List<(ItemMetadata, int)>();
+            foreach (var count in counts) {
+                if (game.TryGetItemMetadata(count.ItemId, out ItemMetadata? metadata)) {
+                    result.Add((metadata, count.Count));
+                }
+            }
+            return result;
+        }
+
+        // A part of a search's listings in the order of the sort, equal ones by the group of their item and then by
+        // id. Only listings of the items in itemGroups. Each has only what the order goes by (id, item, price, sales,
+        // time); GetUgcMarketItems reads the listings themselves.
+        public List<UgcMarketItem> GetUgcMarketOrder(string? text, int[] tabIds, IReadOnlyList<int[]> itemGroups, MeretMarketSort sort, int skip, int take) {
+            int[] itemIds = itemGroups.SelectMany(group => group).ToArray();
+            if (itemIds.Length == 0 || take <= 0) {
+                return [];
+            }
+
+            IQueryable<Model.UgcMarketItem> items = FindUgcMarketItems(text, tabIds).Where(item => itemIds.Contains(item.ItemId));
+            IOrderedQueryable<Model.UgcMarketItem>? ordered = sort switch {
+                MeretMarketSort.MostRecent => items.OrderByDescending(item => item.CreationTime),
+                MeretMarketSort.PriceHighest => items.OrderByDescending(item => item.Price),
+                MeretMarketSort.PriceLowest => items.OrderBy(item => item.Price),
+                MeretMarketSort.MostPopularPremium or MeretMarketSort.MostPopularUgc or MeretMarketSort.TopSeller =>
+                    items.OrderByDescending(item => item.SalesCount),
+                _ => null,
+            };
+            foreach (int[] group in itemGroups.SkipLast(1)) {
+                ordered = ordered == null
+                    ? items.OrderByDescending(item => group.Contains(item.ItemId))
+                    : ordered.ThenByDescending(item => group.Contains(item.ItemId));
+            }
+            ordered = ordered == null ? items.OrderBy(item => item.Id) : ordered.ThenBy(item => item.Id);
+
+            var rows = ordered.Skip(skip).Take(take)
+                .Select(item => new { item.Id, item.ItemId, item.Price, item.SalesCount, item.CreationTime })
+                .ToList();
+            var result = new List<UgcMarketItem>();
+            foreach (var row in rows) {
+                if (game.TryGetItemMetadata(row.ItemId, out ItemMetadata? metadata)) {
+                    result.Add(new UgcMarketItem(metadata) {
+                        Id = row.Id,
+                        Price = row.Price,
+                        SalesCount = row.SalesCount,
+                        CreationTime = row.CreationTime.ToEpochSeconds(),
+                        Status = UgcMarketListingStatus.Active,
+                        ListingEndTime = 0,
+                        PromotionEndTime = 0,
+                        SellerAccountId = 0,
+                        SellerCharacterId = 0,
+                        SellerCharacterName = string.Empty,
+                        Description = string.Empty,
+                        Tags = [],
+                        Look = new Maple2.Model.Game.UgcItemLook(),
+                        Blueprint = new Maple2.Model.Game.ItemBlueprint(),
+                    });
+                }
+            }
+            return result;
+        }
+
+        // The listings of these ids; one that is gone or cannot be shown is left out.
+        public Dictionary<long, UgcMarketItem> GetUgcMarketItems(long[] ids) {
+            if (ids.Length == 0) {
+                return [];
+            }
+            return ToMarketEntries(Context.UgcMarketItem.Where(item => ids.Contains(item.Id))).ToDictionary(item => item.Id);
+        }
+
+        private List<UgcMarketItem> ToMarketEntries(IQueryable<Model.UgcMarketItem> items) =>
+            items.AsEnumerable().Select(ToMarketEntry).OfType<UgcMarketItem>().ToList();
+
         public ICollection<UgcMarketItem> GetUgcMarketPromotedItems() {
-            ICollection<UgcMarketItem> items = Context.UgcMarketItem
+            List<UgcMarketItem> items = ToMarketEntries(Context.UgcMarketItem
                 .Where(item => item.PromotionEndTime > DateTime.Now)
                 .OrderBy(item => EF.Functions.Random())
-                .Take(12)
-                .AsEnumerable()
-                .Select(ToMarketEntry)
-                .OfType<UgcMarketItem>()
-                .ToList();
+                .Take(12));
 
             foreach (UgcMarketItem item in items) {
                 item.Category = UgcMarketHomeCategory.Promoted;
@@ -367,15 +455,10 @@ public partial class GameStorage {
         }
 
         public ICollection<UgcMarketItem> GetUgcMarketNewItems() {
-            ICollection<UgcMarketItem> items = Context.UgcMarketItem
+            List<UgcMarketItem> items = ToMarketEntries(Context.UgcMarketItem
                 .Where(item => item.ListingEndTime > DateTime.Now)
                 .OrderByDescending(item => item.CreationTime)
-                .Take(6)
-                .AsEnumerable()
-                .Select(ToMarketEntry)
-                .OfType<UgcMarketItem>()
-                .ToList();
-
+                .Take(6));
 
             foreach (UgcMarketItem item in items) {
                 item.Category = UgcMarketHomeCategory.New;

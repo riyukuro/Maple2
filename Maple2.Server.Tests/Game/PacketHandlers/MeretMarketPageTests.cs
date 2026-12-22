@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Linq;
-using Maple2.Model.Game;
 using Maple2.Server.Game.PacketHandlers;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -9,13 +7,10 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // (meratmarketbasketinfo.cpp:1793); the page byte was taken as it came (255 gave 1275 entries) and a large start
 // page wrapped the int offset to an earlier page.
 public class MeretMarketPageTests {
-    private sealed class Entry(int index) : MarketItem(TestGameSession.Metadata(20000001)) {
-        public readonly int Index = index;
+    private static int[] Take(int startPage, int perPage) {
+        (int skip, int take) = MeretMarketHandler.PageRange(startPage, perPage);
+        return Enumerable.Range(0, 1000).Skip(skip).Take(take).ToArray();
     }
-
-    private static int[] Take(int startPage, int perPage) =>
-        MeretMarketHandler.TakeLimit(Enumerable.Range(0, 1000).Select(i => new Entry(i)), startPage, perPage)
-            .Cast<Entry>().Select(entry => entry.Index).ToArray();
 
     [Test]
     public void TheClientsPage_IsFivePagesFromTheStart() {

@@ -22,6 +22,10 @@ public class UgcMarketItem(ItemMetadata metadata) : MarketItem(metadata) {
     public bool IsMusicScore => MusicScore.ItemUid != 0;
     // The product's name: a design's look name, a score's title.
     public string Name => IsMusicScore ? MusicScore.Title : Look.Name;
+    // What a market search looks for: the text in the name, the description or a tag, in any case.
+    public bool HasText(string text) =>
+        Name.Contains(text, StringComparison.OrdinalIgnoreCase) || Description.Contains(text, StringComparison.OrdinalIgnoreCase)
+                                                                || Tags.Any(tag => tag.Contains(text, StringComparison.OrdinalIgnoreCase));
     public UgcMarketHomeCategory Category = UgcMarketHomeCategory.None;
     // The kind of an expired listing (CUgcMarketProduct+0x70): StoppedKind when the owner stopped the sale
     // (uimeratmarketdialog.cpp:6245 logs it), FreeRelistKind when the time ran out and the free first relist is still

@@ -19,7 +19,8 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
-// The market's searches. The items and listings are made up.
+// The market's searches: a page read from the database holds what sorting every listing and cutting the page gives.
+// The items and listings are made up.
 public class MeretMarketSearchTests {
     private const int FirstItem = 11390100, Kinds = 12;
     private const int Tab = 50, SubTab = 51;
@@ -67,6 +68,10 @@ public class MeretMarketSearchTests {
                 id => session.ItemMetadata.TryGet(id, out ItemMetadata? item) ? item : null));
     }
 
+    private static MeretMarketItemMetadata Premium(int id, int kind, int tab, long price) =>
+        new(id, 0, tab, string.Empty, MeretMarketBannerTag.None, FirstItem + kind, 1, 1, 0, 0, MeretMarketItemSaleTag.None, MeretMarketCurrencyType.Meret,
+            price, 0, 0, 0, JobFilterFlag.None, false, 0, 0, 0, 0, false, false, false, string.Empty, 0, 0);
+
     private UgcMarketItem List(int kind, int tab, long price = 100, int sales = 0, string name = "Design", bool ended = false) {
         session.ItemMetadata.TryGet(FirstItem + kind, out ItemMetadata? metadata);
         using GameStorage.Request db = test.Storage.Context();
@@ -89,6 +94,8 @@ public class MeretMarketSearchTests {
 
     private MeretMarketHandler Handler() =>
         new() { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null! };
+
+    private static long Id(MarketItem item) => item is UgcMarketItem design ? design.Id : ((PremiumMarketItem) item).Id;
 
     // CMeratMarketSchCond::Write.
     private static void Condition(ByteWriter writer, int tab, byte gender, int job, MeretMarketSort sort, string text, int startPage, byte perPage) {
@@ -118,6 +125,54 @@ public class MeretMarketSearchTests {
             }
         }));
         return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.MeretMarket).ToList();
+    }
+
+    // The order is the sort's, then by job, by gender (where the tab sorts by them), a design before a product, by id.
+    [Test]
+    public void Page_IsTheOneOfTheWholeSortedList([Values] bool sortGender, [Values] bool sortJob) {
+        SetTab(sortGender, sortJob);
+        var random = new Random(3);
+        for (int i = 0; i < 90; i++) {
+            List(random.Next(Kinds), random.Next(2) == 0 ? Tab : SubTab + random.Next(2), random.Next(1, 6), random.Next(4), random.Next(3) == 0 ? "Red one" : "Blue", random.Next(8) == 0);
+        }
+        SetPremium(Enumerable.Range(0, 25).Select(i => Premium(900000 + i, random.Next(Kinds), random.Next(3) == 0 ? SubTab : Tab, random.Next(1, 6))).ToArray());
+
+        List<MarketItem> listings;
+        using (GameStorage.Request db = test.Storage.Context())
+        using (var context = new Ms2Context(test.Options)) {
+            long[] running = context.UgcMarketItem.Where(row => row.ListingEndTime > DateTime.Now).OrderBy(row => row.Id).Select(row => row.Id).ToArray();
+            listings = running.Select(id => (MarketItem) db.GetUgcMarketItem(id)!).ToList();
+        }
+        listings.AddRange(session.GetPremiumMarketItems(Tab, SubTab));
+
+        MeretMarketHandler handler = Handler();
+        for (int i = 0; i < 400; i++) {
+            var section = (MeretMarketSection) new[] { (int) MeretMarketSection.All, (int) MeretMarketSection.Premium, (int) MeretMarketSection.Ugc }[random.Next(3)];
+            int tab = random.Next(3) == 0 ? 1 : Tab;
+            byte gender = (byte) random.Next(1, 4);
+            int job = random.Next(3) == 0 ? (int) JobCode.Knight.FilterFlag() : 0xfff;
+            var sort = (MeretMarketSort) random.Next(0, 7);
+            string text = new[] { "", "", "rED", "Product 1", "none" }[random.Next(5)];
+            int startPage = random.Next(0, 9);
+            byte perPage = (byte) random.Next(0, 5);
+
+            IEnumerable<MarketItem> found = listings.Where(item => section == MeretMarketSection.All || item is UgcMarketItem == (section == MeretMarketSection.Ugc));
+            if (tab != 1) {
+                found = found.Where(item => item.TabId is Tab or SubTab);
+            }
+            if (text.Length > 0) {
+                found = MeretMarketHandler.FilterByString(found, text);
+            }
+            found = found.Where(item => MeretMarketHandler.IsFor(item.ItemMetadata, (GenderFilterFlag) gender, (JobFilterFlag) job));
+            long[] all = MeretMarketHandler.Sort(found, sort, tab != 1 && sortJob, tab != 1 && sortGender).Select(Id).ToArray();
+            (int skip, int take) = MeretMarketHandler.PageRange(startPage, perPage);
+
+            var search = TestGameSession.Packet(writer => Condition(writer, tab, gender, job, sort, text, startPage, perPage)).ReadClass<MeretMarketSearch>();
+            (ICollection<MarketItem> entries, int total) = handler.SearchPage(session, search, section);
+            string asked = $"{section} tab {tab} gender {gender} job {job:x} {sort} '{text}' page {startPage} of {perPage}";
+            Assert.That(total, Is.EqualTo(all.Length), asked);
+            Assert.That(entries.Select(Id), Is.EqualTo(all.Skip(skip).Take(take)), asked);
+        }
     }
 
     // A tab that sorts by job, with items of different jobs.
