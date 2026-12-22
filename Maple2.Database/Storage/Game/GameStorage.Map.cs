@@ -1112,28 +1112,41 @@ public partial class GameStorage {
             return Context.UgcMapCube.Where(cube => cube.UgcMapId == plotInfoId).ToDictionary(cube => cube.Id, cube => cube.Rotation);
         }
 
-        // Writes a cube's rotation to its row. False when the row is gone.
+        // Writes a cube's rotation to its row. False when the row is gone or cannot be read or written.
         public bool SetCubeRotation(long cubeId, float rotation) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
-            UgcMapCube? model = Context.UgcMapCube.Find(cubeId);
-            if (model == null) {
+            try {
+                UgcMapCube? model = Context.UgcMapCube.Find(cubeId);
+                if (model == null) {
+                    return false;
+                }
+                model.Rotation = rotation;
+                return Context.TrySaveChanges();
+            } catch (Exception ex) {
+                // The read of the row: TrySaveChanges answers for the write.
+                Logger.LogError(ex, "Failed to read the row of cube {CubeId} to write its rotation", cubeId);
                 return false;
             }
-            model.Rotation = rotation;
-            return Context.TrySaveChanges();
         }
 
-        // Writes the interact part of a cube (its portal or notice settings) to its row. False when the row is gone.
+        // Writes the interact part of a cube (its portal or notice settings) to its row. False when the row is gone or
+        // cannot be read or written.
         public bool SetCubeSettings(PlotCube cube) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
-            UgcMapCube? model = Context.UgcMapCube.Find(cube.Id);
-            if (model == null) {
+            try {
+                UgcMapCube? model = Context.UgcMapCube.Find(cube.Id);
+                if (model == null) {
+                    return false;
+                }
+                model.Interact = cube.Interact;
+                return Context.TrySaveChanges();
+            } catch (Exception ex) {
+                // The read of the row: TrySaveChanges answers for the write.
+                Logger.LogError(ex, "Failed to read the row of cube {CubeId} to write its settings", cube.Id);
                 return false;
             }
-            model.Interact = cube.Interact;
-            return Context.TrySaveChanges();
         }
 
         public PlotCube? GetCube(long cubeId) {

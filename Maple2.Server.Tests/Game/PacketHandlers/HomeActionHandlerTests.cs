@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using System.Threading.Tasks;
 using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -200,6 +202,51 @@ public class HomeActionHandlerTests {
 
         Assert.That(NoticeSettings.Notice, Is.EqualTo("hello"));
         Assert.That(Row(plot.Cubes[NoticeCell]).Interact?.NoticeSettings?.Notice, Is.Empty);
+    }
+
+    // Runs action with a database that does not answer: nothing listens there, so already the read of a row throws.
+    private void WithoutDatabase(Action action) {
+        FieldInfo options = typeof(GameStorage).GetField("options", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        object there = options.GetValue(test.Storage)!;
+        options.SetValue(test.Storage, new DbContextOptionsBuilder()
+            .UseMySql("Server=127.0.0.1;Port=1;User ID=nobody;Database=nothing;Connection Timeout=2", new MySqlServerVersion(new Version(8, 0, 33))).Options);
+        try {
+            action();
+        } finally {
+            options.SetValue(test.Storage, there);
+        }
+    }
+
+    // No database at that moment is as a write that fails: the cube keeps the notice, and the field is told.
+    [Test]
+    public void Settings_WithoutDatabase_StayOnTheCube() {
+        plot.Id = 77;
+        AddRow(plot.Cubes[NoticeCell]);
+
+        WithoutDatabase(() => Notice(NoticeCell, "hello", 3));
+
+        Assert.Multiple(() => {
+            Assert.That(NoticeSettings.Notice, Is.EqualTo("hello"));
+            Assert.That(SentHex(), Does.Contain(Convert.ToHexString(HomeActionPacket.SendCubeNoticeSettings(plot.Cubes[NoticeCell], editing: false).ToArray())));
+            Assert.That(Row(plot.Cubes[NoticeCell]).Interact?.NoticeSettings?.Notice, Is.Empty);
+        });
+    }
+
+    // A rotation that cannot be stored is undone, also when the database does not answer.
+    [Test]
+    public void Rotation_WithoutDatabase_IsUndone() {
+        plot.Id = 77;
+        PlotCube cube = plot.Cubes[NoticeCell];
+        AddRow(cube);
+        float before = cube.Rotation;
+        bool turned = true;
+
+        WithoutDatabase(() => turned = session.Housing.TryRotateCube(plot, NoticeCell, clockwise: true, out _));
+
+        Assert.Multiple(() => {
+            Assert.That(turned, Is.False);
+            Assert.That(cube.Rotation, Is.EqualTo(before));
+        });
     }
 
     [TestCase("taken", 0, 0, TestName = "Portal_NameOfAnotherPortal_Refused")]
