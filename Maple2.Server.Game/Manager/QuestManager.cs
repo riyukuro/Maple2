@@ -387,41 +387,44 @@ public sealed class QuestManager {
         }
 
         Quest? quest;
-        bool mapCounted;
+        bool mapCounted = false;
         StoredGift? acceptGift = null;
         if (held != null) {
             // The stored row is reused: started again with fresh conditions, its completion count kept. The client
             // takes the Start packet as a new quest in place of the completed one. The times of the last completion
             // are kept beside the new ones for an abandon.
             quest = held;
-            (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
-                SortedDictionary<int, Quest.Condition> conditions) = (quest.LastStartTime, quest.LastEndTime, quest.Track,
-                quest.State, quest.StartTime, quest.EndTime, quest.Conditions);
-            quest.LastStartTime = quest.StartTime;
-            quest.LastEndTime = quest.EndTime;
-            quest.Track = true;
-            quest.State = QuestState.Started;
-            quest.StartTime = acceptTime;
-            quest.EndTime = 0;
-            quest.Conditions = new SortedDictionary<int, Quest.Condition>();
-            for (int i = 0; i < metadata.Conditions.Length; i++) {
-                quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
-            }
-            QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
-            mapCounted = CountMapAtStart(quest);
             // The started row, the grant of the accept items and their rows are stored together: none is there without
             // the others after a crash, so the items are given once. Not stored: the quest stays completed, nothing given.
+            // The quest is changed, and changed back when it is not stored, under the account lock: a session save
+            // of another thread writes it completed, or started with its items, never started without them.
             Quest started = quest;
+            Action? restore = null;
             bool grant = acceptItems.Count > 0;
             acceptGift = StoredGift.Store(session, acceptItems, alsoSave: db => {
+                (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
+                    SortedDictionary<int, Quest.Condition> conditions) = (started.LastStartTime, started.LastEndTime, started.Track,
+                    started.State, started.StartTime, started.EndTime, started.Conditions);
+                restore = () => (started.LastStartTime, started.LastEndTime, started.Track, started.State, started.StartTime,
+                    started.EndTime, started.Conditions) = (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
+                started.LastStartTime = startTime;
+                started.LastEndTime = endTime;
+                started.Track = true;
+                started.State = QuestState.Started;
+                started.StartTime = acceptTime;
+                started.EndTime = 0;
+                started.Conditions = new SortedDictionary<int, Quest.Condition>();
+                for (int i = 0; i < metadata.Conditions.Length; i++) {
+                    started.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
+                }
+                QuestRules.CountLevelAtStart(started.Conditions.Values, session.Player.Value.Character.Level);
+                mapCounted = CountMapAtStart(started);
                 if (grant) {
                     db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
                 }
                 return db.SaveQuests(ownerId, [started]);
-            });
+            }, undo: () => restore?.Invoke());
             if (acceptGift == null) {
-                (quest.LastStartTime, quest.LastEndTime, quest.Track, quest.State, quest.StartTime, quest.EndTime, quest.Conditions) =
-                    (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
                 logger.Error("Failed to store the started quest {questId}", metadata.Id);
                 return QuestError.s_quest_error_accept_fail;
             }
@@ -1163,17 +1166,12 @@ public sealed class QuestManager {
         long rue = QuestRewardEventRules.Raise(reward.Rue, rewardEvent, QuestRewardEventRules.Rue);
 
         // The order KMS2 sends: the quest's complete packet, the meso, the exp, the items, then what counts the quest.
-        (long endTime, long lastStartTime, long lastEndTime, QuestState state, int completionCount) =
-            (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount);
-        quest.EndTime = DateTime.Now.ToEpochSeconds();
-        quest.LastStartTime = 0;
-        quest.LastEndTime = 0;
-        quest.State = QuestState.Completed;
-        quest.CompletionCount++;
         // The completed row and the rows of the reward items are stored together, before anything is paid (StoredGift):
         // a completion left to the next session save paid the rewards again after a crash or a failed save (the stored
         // quest was still open), and items written after it were lost by a crash or a failed write in between. Not
-        // stored: nothing is paid and the quest stays open.
+        // stored: nothing is paid and the quest stays open. The quest is marked, and opened again when it is not stored,
+        // under the account lock like the wallet below: a session save waiting for the lock never writes it completed
+        // with nothing paid.
         // The reward's mesos, treva and rue are stored with the row (the wallet is part of the same store): left to the
         // next session save, a crash in between kept the quest completed without them. They are added unsent there and
         // sent, with the meso quests and the token conditions, once the row is stored; not stored, they are taken back
@@ -1194,7 +1192,24 @@ public sealed class QuestManager {
         rewards.AddRange(ChapterItems(chapters));
         bool chapterPoints = chapters.Any(entry => entry.SkillPoints.Any() || entry.StatPoints > 0);
         bool pointsAdded = false;
+        Action? reopen = null;
+        bool completedMeanwhile = false;
         StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, alsoSave: db => {
+                // Another thread (a field's completion beside the client's request) completed it before this store had
+                // the lock.
+                if (quest.State == QuestState.Completed) {
+                    completedMeanwhile = true;
+                    return false;
+                }
+                (long endTime, long lastStartTime, long lastEndTime, QuestState state, int completionCount) =
+                    (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount);
+                reopen = () => (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount) =
+                    (endTime, lastStartTime, lastEndTime, state, completionCount);
+                quest.EndTime = DateTime.Now.ToEpochSeconds();
+                quest.LastStartTime = 0;
+                quest.LastEndTime = 0;
+                quest.State = QuestState.Completed;
+                quest.CompletionCount++;
                 addedMeso = session.Currency.AddUnsent(meso + extraMeso, 0, 0);
                 addedTreva = session.Currency.AddUnsent(CurrencyType.Treva, treva);
                 addedRue = session.Currency.AddUnsent(CurrencyType.Rue, rue + extraRue);
@@ -1221,6 +1236,7 @@ public sealed class QuestManager {
                 }
                 return true;
             }, undo: () => {
+                reopen?.Invoke();
                 session.Currency.TakeBackAdded(addedMeso);
                 session.Currency.TakeBackAdded(addedTreva);
                 session.Currency.TakeBackAdded(addedRue);
@@ -1229,10 +1245,8 @@ public sealed class QuestManager {
                     AddChapterPoints(chapters, -1);
                     pointsAdded = false;
                 }
-            });
+            }, refused: () => completedMeanwhile);
         if (gift == null) {
-            (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount) =
-                (endTime, lastStartTime, lastEndTime, state, completionCount);
             return false;
         }
         if (consume != null) {
@@ -2013,9 +2027,11 @@ public sealed class QuestManager {
     }
 
     // The chapters quest questId ends: their first quest is completed too.
+    // The quest itself counts as completed: it is asked while its completion is being stored.
     private List<ChapterBookTable.Entry> ChaptersEnded(int questId) {
         return session.TableMetadata.ChapterBookTable.Entries.Values
-            .Where(entry => entry.EndQuestId == questId && TryGetQuest(entry.BeginQuestId, out Quest? quest) && quest.State == QuestState.Completed)
+            .Where(entry => entry.EndQuestId == questId && TryGetQuest(entry.BeginQuestId, out Quest? quest)
+                && (entry.BeginQuestId == questId || quest.State == QuestState.Completed))
             .ToList();
     }
 

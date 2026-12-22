@@ -178,9 +178,14 @@ public class TreasureMapHandlerTests {
         session.Currency.Meso = TreasureMapRules.AppraiseCost * 2;
         test.TakeSent();
         test.FailSave = TestGameSession.NewItem(PaidReward);
+        // What a session save waiting for the account lock would write.
+        long atRelease = 0;
+        test.World.OnRelease = () => atRelease = session.Currency.Meso;
         Use(session, "");
+        test.World.OnRelease = null;
         test.FailSave = null;
         Assert.Multiple(() => {
+            Assert.That(atRelease, Is.EqualTo(TreasureMapRules.AppraiseCost * 2));
             Assert.That(Convert.ToHexString(test.TakeSent()[^1]), Is.EqualTo(Hex(ItemScriptPacket.TreasureMapFailed())));
             Assert.That(Held(session, MapItemId), Is.EqualTo(1));
             Assert.That(test.StoredInBag(map.Uid), Is.True);

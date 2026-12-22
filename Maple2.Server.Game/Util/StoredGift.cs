@@ -70,8 +70,9 @@ public sealed class StoredGift {
                 if (taken) {
                     afterCommit?.Invoke();
                 } else {
-                    gift.Withdraw();
+                    // First, as a withdrawal that throws (the database gone) would skip it.
                     undo?.Invoke();
+                    gift.Withdraw();
                 }
             });
             return true;

@@ -1577,12 +1577,15 @@ public class ItemUseHandler : FieldPacketHandler {
         // The room is checked for the whole roll before the map is taken. The map, the cost and the rewards' rows are
         // stored in one transaction (StoredGift). Before, the rewards were written after the take's own save, so a
         // crash or a failed write in between lost them with the cost paid.
+        // The cost comes back under the store's account lock: a session save waiting for it wrote the wallet with the
+        // cost paid for nothing.
         StoredGift? gift = null;
         if (rewards.Count > 0 && session.Item.Inventory.TakesAll(rewards)) {
-            gift = StoredGift.Store(session, rewards, [(item.Uid, 1)]);
+            gift = StoredGift.Store(session, rewards, [(item.Uid, 1)], undo: () => session.Currency.ReturnMeso(cost, notify: false));
+        } else {
+            session.Currency.ReturnMeso(cost, notify: false);
         }
         if (gift == null) {
-            session.Currency.ReturnMeso(cost, notify: false);
             session.Send(ItemScriptPacket.TreasureMapFailed());
             return;
         }
