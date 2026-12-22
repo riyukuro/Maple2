@@ -163,18 +163,26 @@ public partial class GameStorage {
             }
             IDbContextTransaction? own = Context.Database.CurrentTransaction == null ? Context.Database.BeginTransaction() : null;
             try {
+                // A row this request read before the lock may be stale and is read again; one with changes of its own
+                // not yet saved is kept as it is.
+                Model.Marriage? model = Context.Marriage.Local.FirstOrDefault(entry => entry.Id == marriageId);
+                if (model != null && Context.Entry(model).State == EntityState.Unchanged) {
+                    Context.Entry(model).State = EntityState.Detached;
+                    model = null;
+                }
+                // The lock and the read are one locking select: it reads the row as last committed. A plain read
+                // after the lock read the open transaction's snapshot (a charm's purchase save takes it at its first
+                // read), so an entry the partner's channel had committed since was written away.
                 // The in-memory store (the tests) has no row lock to take.
                 if (Context.Database.IsRelational()) {
-                    Context.Database.ExecuteSqlRaw("SELECT `Id` FROM `marriage` WHERE `Id` = {0} FOR UPDATE", marriageId);
+                    Model.Marriage? locked = Context.Marriage.FromSqlRaw("SELECT * FROM `marriage` WHERE `Id` = {0} FOR UPDATE", marriageId)
+                        .AsNoTracking().AsEnumerable().FirstOrDefault();
+                    model ??= locked;
+                } else {
+                    model ??= Context.Marriage.Find(marriageId);
                 }
-                Model.Marriage? model = Context.Marriage.Find(marriageId);
                 if (model == null) {
                     return false;
-                }
-                // A row this request read before the lock may be stale; one with changes of its own not yet saved is
-                // kept as it is.
-                if (Context.Entry(model).State == EntityState.Unchanged) {
-                    Context.Entry(model).Reload();
                 }
                 if (!MarriageExpRules.CountsWeddingExp(model.Status)
                     || (characterId != 0 && model.Partner1Id != characterId && model.Partner2Id != characterId)) {
@@ -191,7 +199,7 @@ public partial class GameStorage {
                         Time = time,
                     },
                 };
-                Context.Marriage.Update(model);
+                Changed(model, nameof(model.ExpHistory));
                 if (!Context.TrySaveChanges()) {
                     // The write left pending would be written by this request's next save.
                     Context.ChangeTracker.Clear();
