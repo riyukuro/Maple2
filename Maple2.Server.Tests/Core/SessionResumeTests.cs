@@ -587,6 +587,38 @@ public class SessionResumeTests {
         });
     }
 
+    // A move that begins between the loss and the hold (its save is written beside the field's thread): the session is
+    // not held, so the hold's save does not run into the move's, and it closes.
+    [Test]
+    public void AMoveThatBeginsBeforeTheHold_IsNotHeld() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        using var inHandler = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        session.WhenRequest = _ => {
+            inHandler.Set();
+            go.Wait(Wait);
+        };
+        client.Send(1);
+        Assert.That(inHandler.Wait(Wait), Is.True);
+
+        using var next = new Client();
+        CoreSession second = next.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        bool resumed = true;
+        var resume = new Thread(() => resumed = session.ResumeOn(second, client.Received));
+        resume.Start();
+        Until(() => session.Held, "the session is off its connection and the hold waits for the handler");
+        session.MayHold = false;
+        go.Set();
+        Assert.That(resume.Join(Wait), Is.True);
+        Until(() => session.Closed, "closed");
+        second.Dispose();
+        Assert.Multiple(() => {
+            Assert.That(resumed, Is.False);
+            Assert.That(session.HeldCount, Is.Zero);
+        });
+    }
+
     // A move (a portal, the channel change, the way home, the quit) runs on the field's thread while the receive thread
     // waits for it, and its save takes the InlineGate: the receive thread has it only around a handler of its own.
     [Test]

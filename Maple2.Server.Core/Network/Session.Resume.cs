@@ -349,7 +349,9 @@ public abstract partial class Session {
         }
         try {
             lock (InlineGate) { // a close and a move's save wait for it, as for a handler
-                if (Closing) { // by that handler: the close saves
+                // By that handler: the close saves. Or a move that began since the first look, on the field's thread: its
+                // save is being written, and one made here would end it and send the move from this thread.
+                if (Closing || Leaves || !Holdable) {
                     return false;
                 }
                 OnHeld();
