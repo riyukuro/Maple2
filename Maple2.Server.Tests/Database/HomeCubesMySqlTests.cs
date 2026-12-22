@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -24,7 +25,7 @@ namespace Maple2.Server.Tests.Database;
 // Runs only when MS2_TEST_GAME_DB holds the connection string of a scratch MySQL game database. The items are made up.
 public class HomeCubesMySqlTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
-    private const int FirstItem = 50410000, Kinds = 100, Area = 12, Layers = 8, Total = Area * Area * Layers;
+    private const int FirstItem = 50410000, Kinds = 100, Top = 11400001, Bottom = 11500001, Area = 12, Layers = 8, Total = Area * Area * Layers;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
@@ -81,7 +82,7 @@ public class HomeCubesMySqlTests {
             context.HomeLayout.Where(row => slots.Contains(row.Uid)).ExecuteDelete();
             context.UgcMapCube.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
             context.UgcMap.Where(row => row.Id == plotRow).ExecuteDelete();
-            context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
+            context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds || row.ItemId == Top || row.ItemId == Bottom).ExecuteDelete();
         }
         held?.Dispose();
         held = null;
@@ -228,6 +229,66 @@ public class HomeCubesMySqlTests {
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, count)));
             Assert.That(session.StoreUnknown, Is.False);
+        });
+    }
+
+    // A dressed mannequin goes back to storage: its items leave it in the transaction that stores the cube's return.
+    // Each item is on the mannequin or with its owner, once, however the commit ends.
+    [TestCase("stored")]
+    [TestCase("not landed")]
+    [TestCase("landed, answer lost")]
+    [TestCase("away")]
+    public void AMannequinGoesBack_ItsItemsAreThereOnce(string commit) {
+        ItemMetadata top = TestGameSession.Metadata(Top, EquipSlot.CL), bottom = TestGameSession.Metadata(Bottom, EquipSlot.PA);
+        test.Register(top, bottom);
+        FieldManager field = session.Field!;
+        FieldInfo dolls = typeof(FieldManager).GetField("fittingDolls", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        dolls.SetValue(field, Activator.CreateInstance(dolls.FieldType)); // the test's field is made without it
+        var interact = new InteractCube("func_cube_doll", new FunctionCubeMetadata(1001, 0, default, default, InteractCubeControlType.None, [], 0, null) {
+            FittingDoll = new FunctionCubeMetadata.FittingDollData(Gender.Male, 0),
+        }, null, null);
+        var position = new Vector3B(-1, -1, 1);
+        long itemUid = session.Item.Furnishing.AddCube(furniture[0].Id);
+        PlotCube cube;
+        long[] worn;
+        const long otherCharacter = 4_000_000_000_001;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            cube = db.CreateCube(plot, new PlotCube(furniture[0]) { Position = position, Type = PlotCube.CubeType.Construction })!;
+            worn = [
+                db.CreateItem(cube.Id, new Item(top) { Group = ItemGroup.FittingDoll, Slot = (short) EquipSlot.CL })!.Uid,
+                db.CreateItem(cube.Id, new Item(bottom) {
+                    Group = ItemGroup.FittingDoll, Slot = (short) EquipSlot.PA, Transfer = new ItemTransfer(binding: new ItemBinding(otherCharacter, "other")),
+                })!.Uid,
+            ];
+        }
+        cube.Interact = interact;
+        Assert.That(session.Item.Furnishing.TryAddCube(itemUid, cube), Is.True);
+        plot.Cubes[position] = cube;
+        field.AddFieldFunctionInteract(cube, plot, announce: false);
+        Assert.That(field.GetFittingDoll(cube.Id)!.Items, Has.Count.EqualTo(2));
+
+        if (commit == "away") {
+            DatabaseRequest<Ms2Context>.CommitFault = after => {
+                if (!after) {
+                    throw new InvalidOperationException("the database is away");
+                }
+            };
+        } else if (commit != "stored") {
+            ThrowOnCommit(commit != "not landed");
+        }
+        bool removed = session.Housing.TryRemoveCube(plot, position, out _);
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        using var context = new Ms2Context(options);
+        long[] owners = worn.Select(uid => context.Item.AsNoTracking().Single(row => row.Id == uid).OwnerId).ToArray();
+        bool stored = commit is "stored" or "landed, answer lost";
+        Assert.Multiple(() => {
+            Assert.That(removed, Is.EqualTo(stored));
+            Assert.That(context.UgcMapCube.AsNoTracking().Any(row => row.Id == cube.Id), Is.EqualTo(!stored));
+            Assert.That(owners, Is.EqualTo(stored ? new[] { test.CharacterId, otherCharacter } : [cube.Id, cube.Id]));
+            Assert.That(session.Item.Inventory.Get(worn[0]) != null, Is.EqualTo(stored), "in the bag");
+            Assert.That(session.Item.Inventory.Get(worn[1]), Is.Null, "the other character's");
+            Assert.That(field.GetFittingDoll(cube.Id)?.Items.Values.Select(item => item.Uid), stored ? Is.Null : Is.EquivalentTo(worn));
         });
     }
 

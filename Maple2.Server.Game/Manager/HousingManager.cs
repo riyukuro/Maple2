@@ -1618,15 +1618,10 @@ public class HousingManager {
             return true;
         }
 
-        // A mannequin's items go back to the plot owner. Removal always runs on the owner's housing manager (a build
-        // helper's removal goes through owner.Housing), so the owner check only guards that; the doll has already
-        // left the field above, so no put on can add an item after the rows are read.
-        if (mannequin && plot.OwnerId == session.AccountId) {
-            FittingDollHandler.ReturnItems(session, cube.Id);
-        }
-
+        // The doll has left the field above, so no put on can add an item once ReturnToStorage reads its rows.
         if (!ReturnToStorage(plot, cube)) {
-            // The cube stays where it is: on the plot and in its row (and in storage nothing changed).
+            // The cube stays where it is: on the plot and in its row (and in storage nothing changed), a mannequin
+            // with its items, which are read from their rows again.
             plot.Cubes[position] = cube;
             plot.MarkCubesChanged();
             if (mannequin) {
@@ -1691,9 +1686,6 @@ public class HousingManager {
                     logger.Warning("Plot {PlotId}: storage does not take the left off cube {CubeId} (item {ItemId}) now", plot.Id, cube.Id, cube.ItemId);
                     continue;
                 }
-                if (cube.Interact?.Metadata.FittingDoll != null) {
-                    FittingDollHandler.ReturnItems(session, cube.Id);
-                }
                 if (ReturnToStorage(plot, cube)) {
                     plot.LeftOut.Remove(cube);
                     logger.Information("Plot {PlotId}: left off cube {CubeId} (item {ItemId}) is back in storage", plot.Id, cube.Id, cube.ItemId);
@@ -1703,33 +1695,44 @@ public class HousingManager {
     }
 
     // A placed cube goes back to the owner's storage: the storage stack it joins (or its new row), the maid it takes
-    // along and the cube row's delete are stored in one transaction, and the bag follows. Before, the cube row went
-    // at once and the stack waited for the session's next save, so a stop before it lost the cube. False when
-    // nothing was stored (the cube is in the furnishing inventory and its row as before).
+    // along, the items a mannequin wears and the cube row's delete are stored in one transaction, and the bag follows.
+    // Before, the cube row went at once and the stack waited for the session's next save, so a stop before it lost
+    // the cube; and a mannequin's items were given back one by one before it, so a cube that stayed had lost them,
+    // and one whose move failed was left on a cube that no longer exists. False when nothing was stored (the cube is
+    // in the furnishing inventory and its row as before).
     private bool ReturnToStorage(Plot plot, PlotCube cube) {
         long itemUid;
         Maid? moved = null;
+        // A mannequin's items go back to the plot owner. Removal always runs on the owner's housing manager (a build
+        // helper's removal goes through owner.Housing), so the owner check only guards that.
+        bool dressed = cube.Interact?.Metadata.FittingDoll != null && plot.OwnerId == session.AccountId;
+        IReadOnlyList<Item>? worn = [];
         lock (session.Item) {
-            using GameStorage.Request db = session.GameStorage.Context();
-            db.BeginTransaction();
-            itemUid = session.Item.Furnishing.RetrieveCube(cube.Id, db, out bool created);
-            if (itemUid == 0) {
-                // RetrieveCube kept the cube in the furnishing inventory.
-                logger.Error("Failed to deposit cube {CubeId} back into storage.", cube.Id);
-                return false;
+            using (GameStorage.Request db = session.GameStorage.Context()) {
+                db.BeginTransaction();
+                itemUid = session.Item.Furnishing.RetrieveCube(cube.Id, db, out bool created);
+                if (itemUid == 0) {
+                    // RetrieveCube kept the cube in the furnishing inventory.
+                    logger.Error("Failed to deposit cube {CubeId} back into storage.", cube.Id);
+                    return false;
+                }
+                // Before the cube row goes, which would take a maid still keyed by it.
+                bool stored = session.Item.Furnishing.SaveStack(db, itemUid);
+                if (stored && cube.Metadata.Housing?.MaidId is > 0) {
+                    // A maid that cannot move goes with the cube row, as before.
+                    moved = db.MoveMaid(cube.Id, itemUid);
+                }
+                if (stored && dressed) {
+                    worn = db.TakeFittingDollItems(cube.Id, item => FittingDollHandler.OwnerOf(session, item));
+                }
+                stored = stored && worn != null && db.DeleteCube(cube) && CommitCubes(db, plot, cube.Id, false, out _);
+                if (!stored) {
+                    logger.Error("Return of cube {CubeId} to storage not stored; the cube stays placed", cube.Id);
+                    session.Item.Furnishing.UndoRetrieve(itemUid, cube, created);
+                    return false;
+                }
             }
-            // Before the cube row goes, which would take a maid still keyed by it.
-            bool stored = session.Item.Furnishing.SaveStack(db, itemUid);
-            if (stored && cube.Metadata.Housing?.MaidId is > 0) {
-                // A maid that cannot move goes with the cube row, as before.
-                moved = db.MoveMaid(cube.Id, itemUid);
-            }
-            stored = stored && db.DeleteCube(cube) && CommitCubes(db, plot, cube.Id, false, out _);
-            if (!stored) {
-                logger.Error("Return of cube {CubeId} to storage not stored; the cube stays placed", cube.Id);
-                session.Item.Furnishing.UndoRetrieve(itemUid, cube, created);
-                return false;
-            }
+            FittingDollHandler.Give(session, worn!);
         }
         if (moved != null) {
             session.Send(UserMaidPacket.Add(moved));

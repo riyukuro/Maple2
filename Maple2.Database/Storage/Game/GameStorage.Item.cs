@@ -501,6 +501,43 @@ public partial class GameStorage {
             }
         }
 
+        // The items on the fitting doll of cube cubeUid leave it for their owners (ownerOf), written in the caller's
+        // transaction, which is the one the cube's row goes in: the items leave the doll when that is committed, or
+        // stay on it. An item another instance of the home took off meanwhile is left out. Null when the database did
+        // not take it; the caller's transaction must not be committed then.
+        public IReadOnlyList<Item>? TakeFittingDollItems(long cubeUid, Func<Item, long> ownerOf) {
+            try {
+                List<Item> items = GetItemGroups(cubeUid, ItemGroup.FittingDoll).TryGetValue(ItemGroup.FittingDoll, out List<Item>? worn) ? worn : [];
+                if (items.Count == 0) {
+                    return [];
+                }
+                return WriteForgetting<IReadOnlyList<Item>?>(items.Select(item => item.Uid).ToArray(), () => {
+                    var taken = new List<Item>();
+                    foreach (Item item in items) {
+                        long uid = item.Uid;
+                        long ownerId = ownerOf(item);
+                        IQueryable<Model.Item> held = Context.Item.Where(row => row.Id == uid && row.OwnerId == cubeUid && row.Group == ItemGroup.FittingDoll);
+                        int rows = Context.Database.IsRelational()
+                            ? held.ExecuteUpdate(update => update.SetProperty(row => row.OwnerId, ownerId))
+                            : held.AsNoTracking().Count();
+                        if (rows != 1) {
+                            continue;
+                        }
+                        item.Group = ItemGroup.Default;
+                        item.Slot = -1;
+                        if (!SaveItems(ownerId, item)) {
+                            return null;
+                        }
+                        taken.Add(item);
+                    }
+                    return taken;
+                });
+            } catch (Exception ex) {
+                Logger.LogError(ex, "Failed to take the items off fitting doll {CubeUid}", cubeUid);
+                return null;
+            }
+        }
+
         // Puts a character's inventory item on the fitting doll of cube cubeUid, in the same transaction checking that the
         // cube is still placed on plot plotId. The row is not tested: the inventory is saved lazily, so the row of an
         // item just unequipped or taken from mail may not be the character's yet; the session's inventory holds it.

@@ -166,6 +166,38 @@ public class RemoveCubeStorageTests {
         Assert.That(db.GetCube(cube.Id), Is.Null);
     }
 
+    // What a mannequin wears is given back with the cube: a cube whose row stays gives nothing out.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Remove_ADressedMannequin_ItsItemGoesOnlyWithTheCube(bool stored) {
+        const int topItem = 11400001;
+        var position = new Vector3B(-1, -1, 1);
+        PlotCube cube = Place(position, out _);
+        ItemMetadata top = TestGameSession.Metadata(topItem, EquipSlot.CL);
+        test.Register(top);
+        long worn;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            worn = db.CreateItem(cube.Id, new Maple2.Model.Game.Item(top) { Group = ItemGroup.FittingDoll, Slot = (short) EquipSlot.CL })!.Uid;
+        }
+        FieldManager field = session.Field!;
+        FieldInfo dolls = typeof(FieldManager).GetField("fittingDolls", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        dolls.SetValue(field, Activator.CreateInstance(dolls.FieldType)); // the test's field is made without it
+        cube.Interact = new InteractCube("func_cube_doll", new FunctionCubeMetadata(1001, 0, default, default, InteractCubeControlType.None, [], 0, null) {
+            FittingDoll = new FunctionCubeMetadata.FittingDollData(Gender.Male, 0),
+        }, null, null);
+        field.AddFieldFunctionInteract(cube, plot, announce: false);
+        // The delete of the cube's row is what fails, the last write of the return.
+        test.FailSave = stored ? null : context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Deleted);
+
+        bool removed = session.Housing.TryRemoveCube(plot, position, out _);
+        test.FailSave = null;
+
+        Assert.That(removed, Is.EqualTo(stored));
+        Assert.That(session.Item.Inventory.Get(worn) != null, Is.EqualTo(stored));
+        Assert.That(field.GetFittingDoll(cube.Id) != null, Is.EqualTo(!stored));
+    }
+
     // What a cube has on the field (a portal, a function) goes with the cube: it stays while the cube stays.
     [TestCase(true)]
     [TestCase(false)]

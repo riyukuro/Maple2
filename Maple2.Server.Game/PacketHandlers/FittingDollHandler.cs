@@ -414,7 +414,8 @@ public class FittingDollHandler : FieldPacketHandler {
     }
 
     // Gives the owner back every item on the doll with this cube uid: to the inventory, or by mail when it is full
-    // or the owner is not in a field. Used before a recall (mode 10) and when the cube is removed.
+    // or the owner is not in a field. Used before a recall (mode 10); a cube that goes back to storage takes its
+    // items off in its own transaction (OwnerOf, Give).
     public static void ReturnItems(GameSession owner, long cubeUid) {
         FieldFittingDoll? doll = owner.Field?.GetFittingDoll(cubeUid);
         lock (owner.Item) {
@@ -429,6 +430,24 @@ public class FittingDollHandler : FieldPacketHandler {
                 foreach (Item item in items) {
                     ToInventoryOrMail(owner, cubeUid, item);
                 }
+            }
+        }
+    }
+
+    // The character a doll item goes to when it leaves the doll of owner's home.
+    // A recall or a removed cube gives an item bound to another character of the account back to that character:
+    // the row becomes its own, in its inventory at its next login (an inventory save never deletes rows it does
+    // not hold). An item holding a gem bound to another character goes to that character the same way.
+    public static long OwnerOf(GameSession owner, Item item) {
+        long other = FittingDollRules.BoundOtherOwner(item, owner.CharacterId);
+        return other != 0 ? other : owner.CharacterId;
+    }
+
+    // The doll items whose rows are stored as their owners' (OwnerOf): owner's own go to the inventory or by mail.
+    public static void Give(GameSession owner, IEnumerable<Item> stored) {
+        foreach (Item item in stored) {
+            if (OwnerOf(owner, item) == owner.CharacterId) {
+                ToInventoryStored(owner, item);
             }
         }
     }
@@ -465,20 +484,12 @@ public class FittingDollHandler : FieldPacketHandler {
     private static bool ToInventoryOrMail(GameSession owner, long cubeUid, Item item) {
         item.Group = ItemGroup.Default;
         item.Slot = -1;
-        // A recall or a removed cube gives an item bound to another character of the account back to that character:
-        // the row becomes its own, in its inventory at its next login (an inventory save never deletes rows it does
-        // not hold). An item holding a gem bound to another character goes to that character the same way.
-        long other = FittingDollRules.BoundOtherOwner(item, owner.CharacterId);
-        bool toOther = other != 0;
         using (GameStorage.Request db = owner.GameStorage.Context()) {
-            if (!db.MoveItem(item, cubeUid, ItemGroup.FittingDoll, toOther ? other : owner.CharacterId)) {
+            if (!db.MoveItem(item, cubeUid, ItemGroup.FittingDoll, OwnerOf(owner, item))) {
                 return false;
             }
         }
-        if (toOther) {
-            return true;
-        }
-        ToInventoryStored(owner, item);
+        Give(owner, [item]);
         return true;
     }
 
