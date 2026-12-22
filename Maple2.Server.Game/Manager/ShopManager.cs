@@ -36,6 +36,8 @@ public sealed class ShopManager {
     private Shop? activeShop;
     private int shopNpcId;
     private byte systemShopKind;
+    // The day the client got the list of the open shop, on the client's clock (ShopRules.ClockTolerance).
+    private DateTime listDay;
     // The field npc whose talk opened the shop (null for a system shop). The client keeps such a shop only while
     // the talk is on (UIShopDialog::vfunc_72 closes it once MyPC::FUN_141527e60 is 0), and ends the talk once the
     // npc is gone or out of its talk range (UITalkManager::EndTalkIfNpcGone): only a forged client trades on.
@@ -158,6 +160,7 @@ public sealed class ShopManager {
 
         shopNpcId = npcId;
         this.systemShopKind = systemShopKind;
+        listDay = (DateTime.Now + ShopRules.ClockTolerance).Date;
 
         session.Send(ShopPacket.Open(activeShop, shopNpcId));
         session.Send(ShopPacket.LoadItems(activeShop.Items.Values));
@@ -432,14 +435,19 @@ public sealed class ShopManager {
             return;
         }
 
-        var shop = new Shop(activeShop.Metadata);
-        if (!TryGetShopData(shop.Id, out CharacterShopData? data)) {
-            data = CreateShopData(shop.Metadata, GetInstantRestockTime(shop.RestockData.ResetType));
-        } else {
-            data.RestockTime = GetInstantRestockTime(shop.RestockData.ResetType);
+        // Only a restock that is due makes the list anew, with its stock unsold. The client emptied its window before it
+        // asked, so it gets the kept list again when none is.
+        if (ShopRules.RefreshRestocks(activeShop.RestockTime, activeShop.RestockData.EnablePriceMultiplier, listDay, DateTime.Now)) {
+            var shop = new Shop(activeShop.Metadata);
+            if (!TryGetShopData(shop.Id, out CharacterShopData? data)) {
+                data = CreateShopData(shop.Metadata, GetInstantRestockTime(shop.RestockData.ResetType));
+            } else {
+                data.RestockTime = GetInstantRestockTime(shop.RestockData.ResetType);
+            }
+            activeShop = CreateInstancedShop(shop.Metadata, data, data.RestockTime);
         }
 
-        activeShop = CreateInstancedShop(shop.Metadata, data, data.RestockTime);
+        listDay = (DateTime.Now + ShopRules.ClockTolerance).Date;
         session.Send(ShopPacket.Open(activeShop, shopNpcId));
         session.Send(ShopPacket.LoadItems(activeShop.Items.Values));
     }

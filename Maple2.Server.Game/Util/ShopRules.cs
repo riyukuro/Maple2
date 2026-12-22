@@ -1,3 +1,4 @@
+using Maple2.Database.Extensions;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Metadata;
@@ -59,6 +60,16 @@ public static class ShopRules {
 
     public static bool RestockDue(long fixedRestockTime, long restockTime, long now) {
         return fixedRestockTime == 0 && restockTime < now;
+    }
+
+    // The client asks for a new list (Shop 10, UIShopDialog::vfunc_72, uishopdialog.cpp:738-765) once the restock time it
+    // was shown has passed, and, in a shop with its reset limited (EnablePriceMultiplier), once the day changed since it
+    // got the list. Its clock follows the server's and may run a little ahead of it.
+    public static readonly TimeSpan ClockTolerance = TimeSpan.FromSeconds(5);
+
+    public static bool RefreshRestocks(long restockTime, bool resetLimited, DateTime listDay, DateTime now) {
+        DateTime clientNow = now + ClockTolerance;
+        return restockTime < clientNow.ToEpochSeconds() || (resetLimited && listDay < clientNow.Date);
     }
 
     // What the client's shop dialog refuses to sell (UIShopDialog::CanSellItem, client/ms2/uishopdialog.cpp:2076):
