@@ -1,4 +1,5 @@
-﻿using Maple2.Database.Context;
+﻿using System.Security.Cryptography;
+using Maple2.Database.Context;
 using Maple2.Database.Extensions;
 using Maple2.Model.Enum;
 using Microsoft.EntityFrameworkCore;
@@ -29,8 +30,16 @@ public partial class WebStorage {
 
         // uploadUntil opens the resource's upload (the web server takes its files until then, once each); targetId is the
         // folder its files go under (the design's item, the banner, the guild).
+        // The id is random, so that an upload stays tied to the character it was opened for. The client keeps it as an
+        // __int64 and sends it back as it got it (CUgcManager::OnUploadAccepted, ugcmanager_4.cpp:3555;
+        // CSoapClient::UploadUgcFile, soapclient.cpp:302).
         public UgcResource? CreateUgc(UgcType type, long ownerId, long targetId = 0, DateTime? uploadUntil = null) {
+            long id;
+            do {
+                id = NewUgcId();
+            } while (Context.UgcResource.Any(ugc => ugc.Id == id));
             var model = new Model.UgcResource {
+                Id = id,
                 Type = type,
                 OwnerId = ownerId,
                 TargetId = targetId,
@@ -39,6 +48,16 @@ public partial class WebStorage {
             Context.UgcResource.Add(model);
 
             return Context.TrySaveChanges() ? model : null;
+        }
+
+        // A positive 63-bit id from the system's cryptographic generator; 0 is "no resource" everywhere.
+        public static long NewUgcId() {
+            while (true) {
+                long id = BitConverter.ToInt64(RandomNumberGenerator.GetBytes(sizeof(long))) & long.MaxValue;
+                if (id != 0) {
+                    return id;
+                }
+            }
         }
 
         public bool SaveUgc(UgcResource ugc, long ownerId) {

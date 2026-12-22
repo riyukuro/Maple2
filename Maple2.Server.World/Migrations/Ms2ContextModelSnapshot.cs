@@ -2469,7 +2469,6 @@ namespace Maple2.Server.World.Migrations
             modelBuilder.Entity("Maple2.Database.Model.UgcResource", b =>
                 {
                     b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
                     b.Property<DateTime>("LastModified")

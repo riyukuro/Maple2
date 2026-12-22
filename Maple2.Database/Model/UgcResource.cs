@@ -45,6 +45,8 @@ internal class UgcResource {
     public static void Configure(EntityTypeBuilder<UgcResource> builder) {
         builder.ToTable("ugcresource");
         builder.HasKey(ugc => ugc.Id);
+        // Random, not an identity (WebStorage.CreateUgc).
+        builder.Property(ugc => ugc.Id).ValueGeneratedNever();
         builder.HasIndex(ugc => ugc.OwnerId);
 
         builder.Property(ugc => ugc.LastModified)
