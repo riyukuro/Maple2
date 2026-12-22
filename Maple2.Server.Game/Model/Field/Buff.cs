@@ -361,7 +361,8 @@ public class Buff : IUpdatable, IByteSerializable {
     private void ApplySplash() {
         foreach (SkillEffectMetadata effect in Metadata.Skills) {
             if (effect.Splash != null) {
-                Caster.Field.AddSkill(Caster, effect, [Owner.Position], Owner.Rotation);
+                // The holder's field: the holder may have gone to another map with the buff, away from its caster.
+                Owner.Field.AddSkill(Caster, effect, [Owner.Position], Owner.Rotation);
             }
         }
     }

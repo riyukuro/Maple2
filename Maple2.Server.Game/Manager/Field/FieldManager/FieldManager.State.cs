@@ -1647,7 +1647,8 @@ public partial class FieldManager {
         // Caster is always excluded from the pool; re-added explicitly per IncludeCaster semantics
         ICollection<IActor> poolIgnore = ignore != null ? [.. ignore, caster] : [caster];
 
-        bool takesCaster = TakesCaster(caster, range) && (!ServerTableMetadata.FeatureTable.IsOn(SplashIncludeCasterFeature)
+        // A buff's region lies in its holder's field, which its caster may not be in.
+        bool takesCaster = caster.Field == this && TakesCaster(caster, range) && (!ServerTableMetadata.FeatureTable.IsOn(SplashIncludeCasterFeature)
             || AreaHasCaster(prisms, caster));
         switch (takesCaster ? range.IncludeCaster : IncludeCasterType.Exclude) {
             case IncludeCasterType.Priority: {
