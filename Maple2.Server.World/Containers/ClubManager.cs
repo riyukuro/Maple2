@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Club;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -25,7 +26,9 @@ public class ClubManager : IDisposable {
 
     // The members, leader and name change under this lock: two members leaving a club of three at once would each see
     // three members and each only leave, keeping a club of one, and a join could pass the member cap the same way.
-    private readonly object clubLock = new();
+    // The members are told of a step's change after it released the lock, in the order of the steps (Broadcast): a slow
+    // channel does not keep the club's other requests waiting.
+    private readonly LockedSteps clubSteps = new();
     // A rename tests the name against every club, so renames run one at a time: two clubs cannot take one name.
     private static readonly object RenameLock = new();
     private bool disbanded;
@@ -41,7 +44,7 @@ public class ClubManager : IDisposable {
     }
 
     public ClubError NewClubInvite(long characterId, Model.Enum.ClubResponse reply) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             return NewClubInviteLocked(characterId, reply);
         }
     }
@@ -201,7 +204,7 @@ public class ClubManager : IDisposable {
     // beforeNotice (the accepted invite reply, Club 9) goes to the members once the member is stored, before the join
     // notice: a join refused here (full, already a member, the row not written) tells no one the invite was accepted.
     public ClubError Join(string requestorName, PlayerInfo info, ClubRequest? beforeNotice = null) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             return JoinLocked(requestorName, info, beforeNotice);
         }
     }
@@ -244,7 +247,7 @@ public class ClubManager : IDisposable {
     // disbanded (disband: ClubLookup.Disband), a bigger one loses the member. Only a member leaves: a stale
     // request from no member changes nothing.
     public ClubError LeaveOrDisband(long characterId, bool deleted, Func<ClubError> disband) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             if (disbanded) {
                 return ClubError.s_club_err_null_club;
             }
@@ -259,7 +262,7 @@ public class ClubManager : IDisposable {
     }
 
     public ClubError Leave(long characterId, bool deleted = false) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             return LeaveLocked(characterId, deleted);
         }
     }
@@ -320,7 +323,7 @@ public class ClubManager : IDisposable {
     }
 
     public ClubError ChangeLeader(long requesterId, string name) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             return ChangeLeaderLocked(requesterId, name);
         }
     }
@@ -362,7 +365,7 @@ public class ClubManager : IDisposable {
     // the club's lock before the members are told, and a failed write keeps the old buff; before, the members were
     // shown a buff the row did not hold, and the write ran beside a leave or a leader change of the same row.
     public ClubError SetBuff(long requesterId, int buffId, int buffLevel) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             if (disbanded) {
                 return ClubError.s_club_err_null_club;
             }
@@ -400,11 +403,26 @@ public class ClubManager : IDisposable {
     }
 
     public ClubError Rename(string newName) {
+        ClubError error;
+        long changedTime;
         lock (RenameLock) {
-            lock (clubLock) {
-                return RenameLocked(newName);
+            using (clubSteps.Enter()) {
+                error = RenameLocked(newName);
+                changedTime = Club.NameChangeCooldown;
             }
         }
+        if (error != ClubError.none) {
+            return error;
+        }
+        // After both locks: a rename of another club does not wait for this one's channels.
+        Broadcast(new ClubRequest {
+            Rename = new ClubRequest.Types.Rename {
+                Name = newName,
+                ChangedTime = changedTime,
+            },
+            ClubId = Club.Id,
+        });
+        return ClubError.none;
     }
 
     // The name and its cooldown are stored before the members are told; a failed write keeps the old name.
@@ -435,26 +453,18 @@ public class ClubManager : IDisposable {
             Club.NameChangeCooldown = oldCooldown;
             return ClubError.s_club_err_unknown;
         }
-        Broadcast(new ClubRequest {
-            Rename = new ClubRequest.Types.Rename {
-                Name = newName,
-                ChangedTime = Club.NameChangeCooldown,
-            },
-            ClubId = Club.Id,
-        });
-
         return ClubError.none;
     }
 
     // The club rows are already deleted (ClubLookup.Disband), so nothing is saved.
     public void Disband() {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             disbanded = true;
+            Broadcast(new ClubRequest {
+                ClubId = Club.Id,
+                Disband = new ClubRequest.Types.Disband(),
+            });
         }
-        Broadcast(new ClubRequest {
-            ClubId = Club.Id,
-            Disband = new ClubRequest.Types.Disband(),
-        });
     }
 
     // Club 2 to the members' channels, as Broadcast sends it, but the first channel refusal is returned: a channel
@@ -498,7 +508,7 @@ public class ClubManager : IDisposable {
     // Ends a club that can no longer get all its members' accepts, as a declined invite ends it. Under the lock, so
     // the last accept either founded the club before (nothing ends) or finds it disbanded.
     public ClubError EndStaged(Func<ClubError> disband) {
-        lock (clubLock) {
+        using (clubSteps.Enter()) {
             if (disbanded || Club.State != ClubState.Staged) {
                 return ClubError.none;
             }
@@ -512,20 +522,27 @@ public class ClubManager : IDisposable {
             throw new InvalidOperationException($"Broadcasting {request.ClubCase} for incorrect guild: {request.ClubId} => {Club.Id}");
         }
 
-        IEnumerable<ClubMember> receivers = also == null ? Club.Members.Values : Club.Members.Values.Append(also);
-        foreach (IGrouping<short, ClubMember> group in receivers.GroupBy(member => member.Info.Channel)) {
-            if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
-                continue;
-            }
+        using (clubSteps.Enter()) {
+            // The receivers are the members of this moment: a join tells the ones before it.
+            IEnumerable<ClubMember> receivers = also == null ? Club.Members.Values : Club.Members.Values.Append(also);
+            (short Channel, long[] Ids)[] targets = receivers.GroupBy(member => member.Info.Channel)
+                .Select(group => (group.Key, group.Select(member => member.Info.CharacterId).ToArray())).ToArray();
+            LockedSteps.Defer(() => {
+                foreach ((short channel, long[] ids) in targets) {
+                    if (!ChannelClients.TryGetClient(channel, out ChannelClient? client)) {
+                        continue;
+                    }
 
-            request.ReceiverIds.Clear();
-            request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
+                    request.ReceiverIds.Clear();
+                    request.ReceiverIds.AddRange(ids);
 
-            try {
-                client.Club(request);
-            } catch (Exception ex) {
-                Serilog.Log.Warning(ex, "Club {ClubId} {Case} did not reach channel {Channel}", Club.Id, request.ClubCase, group.Key);
-            }
+                    try {
+                        client.Club(request);
+                    } catch (Exception ex) {
+                        Serilog.Log.Warning(ex, "Club {ClubId} {Case} did not reach channel {Channel}", Club.Id, request.ClubCase, channel);
+                    }
+                }
+            });
         }
     }
 

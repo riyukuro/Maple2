@@ -1,6 +1,7 @@
 ﻿using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.GroupChat;
+using Maple2.Model.Game.Party;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
@@ -9,6 +10,9 @@ namespace Maple2.Server.World.Containers;
 public class GroupChatManager : IDisposable {
     public required ChannelClientLookup ChannelClients { get; init; }
     public readonly GroupChat GroupChat;
+    // One change of the members at a time, and one line of messages in that order. They are sent after the step's lock
+    // is released (LockedSteps), so a slow channel holds up no other chat's invites.
+    private readonly LockedSteps steps = new();
 
     public GroupChatManager(GroupChat groupChat) {
         GroupChat = groupChat;
@@ -26,19 +30,28 @@ public class GroupChatManager : IDisposable {
         }
 
         request.GroupChatId = GroupChat.Id;
-        foreach (IGrouping<short, GroupChatMember> group in GroupChat.Members.Values.GroupBy(member => member.Info.Channel)) {
-            if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
-                continue;
-            }
+        using (steps.Enter()) {
+            (short Channel, long[] Ids)[] targets = GroupChat.Members.Values.GroupBy(member => member.Info.Channel)
+                .Select(group => (group.Key, group.Select(member => member.Info.CharacterId).ToArray())).ToArray();
+            LockedSteps.Defer(() => {
+                foreach ((short channel, long[] ids) in targets) {
+                    if (!ChannelClients.TryGetClient(channel, out ChannelClient? client)) {
+                        continue;
+                    }
 
-            request.ReceiverIds.Clear();
-            request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
+                    request.ReceiverIds.Clear();
+                    request.ReceiverIds.AddRange(ids);
 
-            try {
-                client.GroupChat(request);
-            } catch { }
+                    try {
+                        client.GroupChat(request);
+                    } catch { }
+                }
+            });
         }
     }
+
+    // A step of this chat's members (GroupChatLookup.Invite): what it sends goes out after it.
+    public T Step<T>(Func<T> body) => steps.Run(body);
 
     // A chat ends when nobody is left in it or nobody in it is online. One member alone keeps it: the client makes a
     // chat with no one invited (CGroupChatManager::Create), keeps a chat a member left with one name in it
@@ -89,6 +102,7 @@ public class GroupChatManager : IDisposable {
     // The member leaves; the leaver gets the removal too, which closes its window (GroupChat 4). True when the chat
     // ended with it (Ended), for the caller to drop it.
     public bool Leave(long characterId, bool refused = false) {
+        using LockedSteps.Scope step = steps.Enter();
         if (!GroupChat.Members.TryGetValue(characterId, out GroupChatMember? member)) {
             Log.Error("Failed to remove member {CharacterId} from group chat {GroupChatId} because they were not found", characterId, GroupChat.Id);
             return false;

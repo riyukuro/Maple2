@@ -15,7 +15,8 @@ public class GroupChatLookup : IDisposable {
     private readonly ConcurrentDictionary<int, GroupChatManager> groupChats;
     private int nextGroupChatId;
     // Held around every membership check and add, so two requests at once cannot both pass the
-    // per-player chat limit or the per-chat member limit (the client's are 3 and 20).
+    // per-player chat limit or the per-chat member limit (the client's are 3 and 20). A chat's own step comes before
+    // it (Invite), and no channel is called under it.
     private readonly object membershipLock = new();
 
     public GroupChatLookup(ChannelClientLookup channelClients, PlayerInfoLookup playerLookup) {
@@ -73,16 +74,18 @@ public class GroupChatLookup : IDisposable {
     // Checks and adds the invited player as one step. The client's result reader shows no box for a
     // full chat (it warns before sending), so a full chat is answered with s_err_groupchat_add_member_target.
     public GroupChatError Invite(GroupChatManager manager, long requesterId, PlayerInfo info) {
-        lock (membershipLock) {
-            if (!manager.GroupChat.Members.ContainsKey(info.CharacterId)
-                    && TryGetMany(info.CharacterId).Count() >= Constant.GroupChatMaxCount) {
-                return GroupChatError.s_err_groupchat_maxgroup;
+        return manager.Step(() => {
+            lock (membershipLock) {
+                if (!manager.GroupChat.Members.ContainsKey(info.CharacterId)
+                        && TryGetMany(info.CharacterId).Count() >= Constant.GroupChatMaxCount) {
+                    return GroupChatError.s_err_groupchat_maxgroup;
+                }
+                if (manager.GroupChat.Members.Count >= Constant.GroupChatMaxCapacity) {
+                    return GroupChatError.s_err_groupchat_add_member_target;
+                }
+                return manager.Invite(requesterId, info);
             }
-            if (manager.GroupChat.Members.Count >= Constant.GroupChatMaxCapacity) {
-                return GroupChatError.s_err_groupchat_add_member_target;
-            }
-            return manager.Invite(requesterId, info);
-        }
+        });
     }
 
     public void Disband(int groupChatId) {

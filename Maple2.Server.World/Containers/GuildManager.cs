@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
 using Maple2.Tools.Extensions;
@@ -27,7 +28,9 @@ public class GuildManager : IDisposable {
     // and the insert are one step), and every change of the fund or the experience.
     // Lock order: a member's lock first, then this one (Donate takes both). No path takes a member's lock while it
     // holds this one, or two such paths deadlock; GuildLookup.NameLock goes before this one (Rename).
-    private readonly object guildLock = new();
+    // The members are told of a step's change after it released the lock, in the order of the steps (Broadcast): a slow
+    // channel does not keep the guild's other requests waiting.
+    private readonly LockedSteps guildSteps = new();
     // Set by TryClose (a disband): no join after it.
     private bool closed;
 
@@ -43,7 +46,7 @@ public class GuildManager : IDisposable {
     // Before, the check ran without it: a join between the check and the delete added a member to a guild that
     // was then deleted.
     public bool TryClose() {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             if (Guild.Members.Count > 1) {
                 return false;
             }
@@ -53,7 +56,7 @@ public class GuildManager : IDisposable {
     }
 
     public void Dispose() {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             using GameStorage.Request db = GameStorage.Context();
             db.SaveGuild(Guild);
         }
@@ -61,11 +64,11 @@ public class GuildManager : IDisposable {
 
     // The weekly reset of the members held here; the database row is reset after it, so a later save of the
     // guild keeps the 0.
-    // The contribution is reset outside the guild lock: each member under its own lock only (see guildLock's
+    // The contribution is reset outside the guild lock: each member under its own lock only (see guildSteps's
     // order), as a donation holds the member's lock while it waits for the guild lock.
     public void WeeklyReset() {
         GuildRules.ResetWeeklyContribution(Guild.Members.Values);
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             GuildRules.ResetRaids(Guild.Members.Values);
         }
     }
@@ -91,18 +94,25 @@ public class GuildManager : IDisposable {
         }
 
         request.GuildId = Guild.Id;
-        IEnumerable<GuildMember> receivers = filter == null ? Guild.Members.Values : Guild.Members.Values.Where(filter);
-        foreach (IGrouping<short, GuildMember> group in receivers.GroupBy(member => member.Info.Channel)) {
-            if (!ChannelClients.TryGetClient(group.Key, out ChannelClient? client)) {
-                continue;
-            }
+        using (guildSteps.Enter()) {
+            // The receivers are the members of this moment: a join tells the ones before it, an expel its target too.
+            IEnumerable<GuildMember> receivers = filter == null ? Guild.Members.Values : Guild.Members.Values.Where(filter);
+            (short Channel, long[] Ids)[] targets = receivers.GroupBy(member => member.Info.Channel)
+                .Select(group => (group.Key, group.Select(member => member.Info.CharacterId).ToArray())).ToArray();
+            LockedSteps.Defer(() => {
+                foreach ((short channel, long[] ids) in targets) {
+                    if (!ChannelClients.TryGetClient(channel, out ChannelClient? client)) {
+                        continue;
+                    }
 
-            request.ReceiverIds.Clear();
-            request.ReceiverIds.AddRange(group.Select(member => member.Info.CharacterId));
+                    request.ReceiverIds.Clear();
+                    request.ReceiverIds.AddRange(ids);
 
-            try {
-                client.Guild(request);
-            } catch { /* ignored */ }
+                    try {
+                        client.Guild(request);
+                    } catch { /* ignored */ }
+                }
+            });
         }
     }
 
@@ -147,7 +157,7 @@ public class GuildManager : IDisposable {
 
     // beforeNotice goes to the members before the join notice: KMS2 sends the invite answer (Guild 6) first.
     public GuildError Join(string requestorName, PlayerInfo info, GuildRequest? beforeNotice = null) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return JoinLocked(requestorName, info, beforeNotice);
         }
     }
@@ -188,7 +198,7 @@ public class GuildManager : IDisposable {
     // Expel and Leave hold the guild lock, as a storage gift does from its receiver check to its mail: a member
     // removed meanwhile can not receive the gift.
     public GuildError Expel(long requestorId, long characterId) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return ExpelLocked(requestorId, characterId);
         }
     }
@@ -236,7 +246,7 @@ public class GuildManager : IDisposable {
     }
 
     public GuildError Leave(long characterId) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return LeaveLocked(characterId);
         }
     }
@@ -266,7 +276,7 @@ public class GuildManager : IDisposable {
     // Under the guild lock, as an expel: a member expelled or a master changed meanwhile is not given a rank. The
     // member's row is stored at once; a failed write keeps the old rank and motto.
     public GuildError UpdateMember(long requestorId, long characterId, byte? rankId, string? message) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return UpdateMemberLocked(requestorId, characterId, rankId, message);
         }
     }
@@ -375,7 +385,7 @@ public class GuildManager : IDisposable {
         // outside it could be lost against one of those.
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             GuildTable.Property property = GuildProperty();
             Guild.Experience = AddExp(Guild.Experience, property.CheckInExp);
             // The fund stops at the level's ceiling, as a donation is refused above it.
@@ -416,7 +426,7 @@ public class GuildManager : IDisposable {
         GuildBuff upgraded;
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int index = -1;
             for (int i = 0; i < Guild.Buffs.Count; i++) {
                 if (Guild.Buffs[i].Id == buffId) {
@@ -484,7 +494,7 @@ public class GuildManager : IDisposable {
         GuildTable.Buff? row;
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int index = -1;
             for (int i = 0; i < Guild.Buffs.Count; i++) {
                 if (Guild.Buffs[i].Id == buffId) {
@@ -561,7 +571,7 @@ public class GuildManager : IDisposable {
 
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int oldExp = Guild.Experience;
             Guild.Experience = AddExp(oldExp, Math.Max(exp, 0));
             addedExp = Guild.Experience - oldExp;
@@ -594,7 +604,7 @@ public class GuildManager : IDisposable {
 
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             GuildError error = GuildRules.CheckSpendFund(requestorId == Guild.LeaderCharacterId, Guild.Funds, amount);
             if (error != GuildError.none) {
                 return error;
@@ -648,7 +658,7 @@ public class GuildManager : IDisposable {
 
         ConstantsTable constants = ServerTableMetadata.ConstantsTable;
         Mail? mail;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             receiver = Guild.Members.Values.FirstOrDefault(member => member.Name == receiverName);
             int stored = Guild.StoredAmount(itemId, rarity);
             ItemMetadata? metadata = ItemMetadata.TryGet(itemId, out ItemMetadata? found) && PlayedClientItems.CanCreate(found) ? found : null;
@@ -752,7 +762,7 @@ public class GuildManager : IDisposable {
         }
 
         var opened = new GuildEvent(eventId, 0);
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int index = -1;
             for (int i = 0; i < Guild.Events.Count; i++) {
                 if (Guild.Events[i].Id == eventId) {
@@ -788,7 +798,7 @@ public class GuildManager : IDisposable {
     }
 
     public GuildEvent[] OpenedEvents() {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return Guild.Events.ToArray();
         }
     }
@@ -821,7 +831,7 @@ public class GuildManager : IDisposable {
         int guildExp;
         int guildFund;
         int rank;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             GuildTable.House? next = null;
             if (TableMetadata.GuildTable.Houses.TryGetValue(Guild.HouseRank + 1, out IReadOnlyDictionary<int, GuildTable.House>? themes)) {
                 themes.TryGetValue(theme, out next);
@@ -863,7 +873,7 @@ public class GuildManager : IDisposable {
         int guildExp;
         int guildFund;
         int rank;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             GuildTable.House? house = null;
             if (TableMetadata.GuildTable.Houses.TryGetValue(Guild.HouseRank, out IReadOnlyDictionary<int, GuildTable.House>? themes)) {
                 themes.TryGetValue(theme, out house);
@@ -918,7 +928,7 @@ public class GuildManager : IDisposable {
         }
     }
 
-    // Set by a failed save whose change the memory kept; under guildLock as every save.
+    // Set by a failed save whose change the memory kept; under guildSteps as every save.
     private bool rowBehind;
 
     private bool StoredRowHolds(Func<Guild, bool> landed) {
@@ -967,7 +977,7 @@ public class GuildManager : IDisposable {
         GuildNpc upgraded;
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int index = -1;
             for (int i = 0; i < Guild.Npcs.Count; i++) {
                 if (Guild.Npcs[i].Type == type) {
@@ -1037,16 +1047,16 @@ public class GuildManager : IDisposable {
         }
 
         GuildTable.Property property;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             property = GuildProperty(); // reads the experience, which changes under this lock
         }
         int guildExp;
         int guildFund;
-        // The member's lock, then the guild's (guildLock's order).
+        // The member's lock, then the guild's (guildSteps's order).
         lock (member) {
             long dayStart = GuildRules.DayStart();
             int today = GuildRules.DonationsToday(member.DailyDonationCount, member.DonationTime, dayStart);
-            lock (guildLock) {
+            using (guildSteps.Enter()) {
                 if (!GuildRules.CanDonate(count, member.JoinTime, dayStart, today, property.DonateMax, Guild.Funds, fund,
                         Math.Min(property.FundMax, int.MaxValue))) {
                     return GuildError.s_guild_err_unknown;
@@ -1090,7 +1100,7 @@ public class GuildManager : IDisposable {
     // rank change cannot land between the two ranks. Stored at once (the guild row and both members); a failed write
     // keeps the old master.
     public GuildError UpdateLeader(long requestorId, long newLeaderId) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return UpdateLeaderLocked(requestorId, newLeaderId);
         }
     }
@@ -1172,7 +1182,7 @@ public class GuildManager : IDisposable {
         int value;
         int guildExp;
         int guildFund;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             value = GuildRules.AddRaidClear(requestor, raid.DungeonRoomId, raid.ClearRaidPoint);
             TrySaveMember(requestor);
             GuildTable.Property property = GuildProperty();
@@ -1234,7 +1244,7 @@ public class GuildManager : IDisposable {
             requestor.WeeklyContribution += contribution;
             requestor.TotalContribution += contribution;
         }
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             TrySaveMember(requestor);
         }
 
@@ -1263,7 +1273,7 @@ public class GuildManager : IDisposable {
 
         // Stored at once under the guild lock, as a rank or the focus: before, the notice was kept only in memory
         // until another change saved the row, so a crash of the World server lost it. A failed save keeps the old one.
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             string old = Guild.Notice;
             Guild.Notice = message;
             if (!TrySave(row => row.Notice == message)) {
@@ -1301,7 +1311,7 @@ public class GuildManager : IDisposable {
 
         // Under the guild lock, as every save of the guild: a save may not run while a donation or an
         // upgrade is between its change and its own save. A failed save keeps the old rank, as the notice.
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             string oldName = rank.Name;
             GuildPermission oldPermission = rank.Permission;
             rank.Name = name;
@@ -1340,7 +1350,7 @@ public class GuildManager : IDisposable {
         }
 
         // A failed save keeps the old focus, as the notice.
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             bool oldListed = Guild.Listed;
             GuildFocus oldFocus = Guild.Focus;
             Guild.Listed = listed;
@@ -1373,7 +1383,7 @@ public class GuildManager : IDisposable {
         }
 
         // A failed save keeps the old emblem, as the notice.
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             string old = Guild.Emblem;
             Guild.Emblem = emblem;
             if (!TrySave(row => row.Emblem == emblem)) {
@@ -1407,7 +1417,7 @@ public class GuildManager : IDisposable {
             if (db.GuildExists(guildName: name)) {
                 return GuildError.s_guild_err_name_exist;
             }
-            lock (guildLock) {
+            using (guildSteps.Enter()) {
                 string old = Guild.Name;
                 Guild.Name = name;
                 if (!db.SaveGuild(Guild)) {
@@ -1434,7 +1444,7 @@ public class GuildManager : IDisposable {
 
         // Stored before the answer, under the guild lock as every save (the poster list is in the guild row): a poster
         // kept only in memory was lost on a World restart before the next guild save. A failed save undoes it.
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             int index = -1;
             for (int i = 0; i < Guild.Posters.Count; i++) {
                 if (Guild.Posters[i].Id == id) {
@@ -1517,14 +1527,14 @@ public class GuildManager : IDisposable {
     // The guild championship record moves into the current season (GuildPvp.Roll): a record of an earlier season
     // is closed with its rank among the guilds of that season, and the members' season counts start again.
     // Outside every season the record stays. True when it changed (then saved). The closed season's standings are
-    // read before guildLock is taken (a database query); a roll of another season in between takes rank 0.
+    // read before guildSteps is taken (a database query); a roll of another season in between takes rank 0.
     public bool RollPvp(DateTime now) {
         SeasonDataTable.Entry? season = GuildPvp.CurrentSeason(TableMetadata.SeasonDataTable.GuildPvp, now);
         if (season == null) {
             return false;
         }
         int closing;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             if (Guild.Pvp.SeasonId == season.Id) {
                 return false;
             }
@@ -1539,7 +1549,7 @@ public class GuildManager : IDisposable {
                 closingRank = index < 0 ? 0 : index + 1;
             } catch (Exception) { /* the season row keeps rank 0 */ }
         }
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             bool changed = Guild.Pvp.Roll(season.Id, closedId => {
                 TableMetadata.SeasonDataTable.GuildPvp.TryGetValue(closedId, out SeasonDataTable.Entry? closed);
                 return (closed, closedId == closing ? closingRank : 0);
@@ -1556,14 +1566,14 @@ public class GuildManager : IDisposable {
     }
 
     public GuildPvp PvpSnapshot() {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             return Guild.Pvp.Clone();
         }
     }
 
     // The World's registration state of the guild (GuildPvpLookup), sent with the guild to members who log in.
     public void SetPvpState(GuildPvpState state) {
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             Guild.PvpState = state;
         }
     }
@@ -1584,7 +1594,7 @@ public class GuildManager : IDisposable {
         int score;
         int delta;
         bool reward;
-        lock (guildLock) {
+        using (guildSteps.Enter()) {
             (delta, reward) = Guild.Pvp.Settle(fought, payable.Any(Guild.Members.ContainsKey), point, now);
             if (won) {
                 Guild.Pvp.Wins++;

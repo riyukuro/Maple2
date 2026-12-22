@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Model.Game.Party;
@@ -23,6 +24,38 @@ public class LockedStepsTests {
         });
         Assert.That(result, Is.EqualTo(7));
         Assert.That(log, Is.EqualTo(new[] { "inner", "outer", "a held=False", "b held=False" }));
+    }
+
+    // The step as a block, with a step inside it.
+    [Test]
+    public void EnterRunsWhatItDeferredAfterTheOutermostBlock() {
+        var steps = new LockedSteps();
+        var log = new List<string>();
+        using (steps.Enter()) {
+            using (steps.Enter()) {
+                LockedSteps.Defer(() => log.Add($"a held={steps.IsHeld}"));
+            }
+            log.Add("outer");
+        }
+        Assert.That(log, Is.EqualTo(new[] { "outer", "a held=False" }));
+        LockedSteps.Defer(() => log.Add("outside"));
+        Assert.That(log, Has.Count.EqualTo(3));
+    }
+
+    // A step that deferred nothing does not run what another step queued: its caller may hold a lock of its own. The
+    // queue is filled here as it is between the other step's release of the lock and its own run of the queue.
+    [Test]
+    public void AStepThatDeferredNothingRunsNoOtherStepsEffects() {
+        var steps = new LockedSteps();
+        var log = new List<string>();
+        var pending = (Queue<Action>) typeof(LockedSteps).GetField("pending", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(steps)!;
+        pending.Enqueue(() => log.Add("other"));
+
+        steps.Run(() => { });
+        Assert.That(log, Is.Empty);
+
+        steps.Run(() => LockedSteps.Defer(() => log.Add("own")));
+        Assert.That(log, Is.EqualTo(new[] { "other", "own" }));
     }
 
     [Test]

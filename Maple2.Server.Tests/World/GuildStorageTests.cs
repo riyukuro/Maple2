@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -10,6 +10,7 @@ using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World.Containers;
@@ -191,15 +192,12 @@ public class GuildStorageTests {
     [TestCase("expel")]
     [TestCase("leave")]
     public void ExpelAndLeave_WaitForTheGuildLock(string which) {
-        object guildLock = typeof(GuildManager).GetField("guildLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
+        var guildSteps = (LockedSteps) typeof(GuildManager).GetField("guildSteps", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
         Task<GuildError> task;
-        Monitor.Enter(guildLock);
-        try {
+        using (guildSteps.Enter()) {
             task = Task.Run(() => which == "expel" ? manager.Expel(master.CharacterId, member.CharacterId) : manager.Leave(member.CharacterId));
             Thread.Sleep(300);
             Assert.That(task.IsCompleted, Is.False, "ran while the guild lock was held");
-        } finally {
-            Monitor.Exit(guildLock);
         }
         // The in-memory store cannot run the member row delete, so the call may end in an exception; only that it ran
         // after the lock was let go is checked here.
