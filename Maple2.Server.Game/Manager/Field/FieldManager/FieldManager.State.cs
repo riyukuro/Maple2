@@ -2194,13 +2194,6 @@ public partial class FieldManager {
         }
     }
 
-    // Removes the maids of plot's cubes (the plot is forfeited while its cubes are still in memory).
-    public void RemoveMaids(Plot plot) {
-        foreach (PlotCube cube in plot.Cubes.Values) {
-            RemoveMaid(cube.Id);
-        }
-    }
-
     public Maid? GetMaid(long cubeUid) => maids.TryGetValue(cubeUid, out MaidSlot? slot) ? slot.Maid : null;
 
     // The object id of a placed maid's npc, 0 while it is not spawned.

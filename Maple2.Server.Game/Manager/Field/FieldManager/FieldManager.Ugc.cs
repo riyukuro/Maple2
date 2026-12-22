@@ -47,19 +47,14 @@ public partial class FieldManager {
     }
 
     public bool UpdatePlotInfo(PlotInfo plotInfo) {
-        if (MapId != plotInfo.MapId || !Plots.ContainsKey(plotInfo.Number)) {
+        if (MapId != plotInfo.MapId || !Plots.TryGetValue(plotInfo.Number, out Plot? plot)) {
             return false;
         }
 
-        if (plotInfo is Plot plot) {
-            Plots[plot.Number] = plot;
-        } else {
-            plot = Plots[plotInfo.Number];
-            plot.OwnerId = plotInfo.OwnerId;
-            plot.Name = plotInfo.Name;
-            plot.ExpiryTime = plotInfo.ExpiryTime;
-            plot.MapId = plotInfo.MapId;
-        }
+        plot.OwnerId = plotInfo.OwnerId;
+        plot.Name = plotInfo.Name;
+        plot.ExpiryTime = plotInfo.ExpiryTime;
+        plot.MapId = plotInfo.MapId;
 
         Broadcast(CubePacket.UpdatePlot(plot));
         return true;
@@ -220,6 +215,8 @@ public partial class FieldManager {
             plot.Cubes.Remove(cube.Position);
             TakeCubeOffField(cube, plot.OwnerId);
         }
+        // The cubes taken off had their door to the old owner's home, the ones put there have the stored owner's.
+        plot.TakeStored(stored);
         HashSet<long> held = plot.Cubes.Values.Select(cube => cube.Id).ToHashSet();
         plot.StrayRows.IntersectWith(rows.Keys);
         plot.UnknownRows.Clear();
@@ -369,9 +366,12 @@ public partial class FieldManager {
 
     public void UpdateAllPlots(int plotNumber = 0) {
         using GameStorage.Request db = GameStorage.Context();
-        Plots.TryGetValue(plotNumber, out Plot? oldPlot);
-        foreach (Plot plot in db.LoadPlotsForMap(MapId)) {
-            Plots[plot.Number] = plot;
+        bool wasPending = Plots.TryGetValue(plotNumber, out Plot? oldPlot) && oldPlot.State is PlotState.Pending;
+        foreach (Plot stored in db.LoadPlotsForMap(MapId)) {
+            Plot plot = Plots.GetOrAdd(stored.Number, stored);
+            if (plot != stored) {
+                TakeStoredPlot(plot, stored);
+            }
         }
 
         lock (Plots) {
@@ -379,7 +379,7 @@ public partial class FieldManager {
             List<Plot> updateExpirationTime = allPlots.Where(x => x.State is not PlotState.Open).ToList();
 
             Plots.TryGetValue(plotNumber, out Plot? plot);
-            if (oldPlot?.State is PlotState.Pending && plot?.State is PlotState.Open) {
+            if (wasPending && plot?.State is PlotState.Open) {
                 updateExpirationTime.Add(plot);
             }
             Broadcast(LoadCubesPacket.PlotOwners(allPlots.Where(x => x.State is PlotState.Taken).ToList()));
@@ -390,23 +390,51 @@ public partial class FieldManager {
         SyncMaids();
     }
 
+    // The field's plot takes its owner, name and expiry from its row, read without the edit lock. Cubes that differ from
+    // the rows are settled: an edit can have been stored since that read, so they are read again under the lock.
+    private void TakeStoredPlot(Plot plot, Plot stored) {
+        lock (plot.EditLock) {
+            var held = plot.Cubes.Values.Concat(plot.LeftOut).Select(cube => cube.Id).ToHashSet();
+            var rows = stored.Cubes.Values.Concat(stored.LeftOut).Select(cube => cube.Id).ToHashSet();
+            rows.ExceptWith(plot.StrayRows);
+            if (!held.SetEquals(rows) || !plot.UnknownRows.SetEquals(stored.UnknownRows)) {
+                plot.Unsettled = true;
+            }
+            if (!plot.Unsettled || !SettlePlot(plot)) {
+                plot.TakeStored(stored);
+            }
+        }
+    }
+
+    // The cubes of a plot given up or run out leave the field: their rows are deleted, or on their way to the owner's
+    // storage. The rows of unknown items stay in the database, and on the plot. Called under the edit lock.
+    private void TakeCubesOffPlot(Plot plot, long ownerId) {
+        foreach (PlotCube cube in plot.Cubes.Values) {
+            TakeCubeOffField(cube, ownerId);
+        }
+        plot.Cubes.Clear();
+        plot.StrayRows.Clear();
+        plot.LeftOut.Clear();
+        plot.MarkCubesChanged();
+    }
+
+    // The owner gave the plot up here: its cubes leave the field with it.
+    internal void ForfeitPlotOnField(Plot plot, long previousOwnerId) {
+        lock (plot.EditLock) {
+            TakeCubesOffPlot(plot, previousOwnerId);
+        }
+    }
+
     // Shared field-thread path for returning or reloading an outdoor plot (cross-channel forfeit/expiry via
     // ChannelService.UpdatePlotOnField and GM 'home plot clear'): removes cube portals, function interacts,
-    // FieldToHome portals and broadcasts RemoveCube under EditLock, clears cubes/stray rows/walk space, reloads
-    // fresh plots from DB via UpdateAllPlots (resetting Name, State, Cubes and WalkSpace and calling SyncMaids),
+    // FieldToHome portals and broadcasts RemoveCube under EditLock, clears cubes/stray rows/walk space, takes
+    // the plots' rows from the DB via UpdateAllPlots (Name, State and Cubes as stored, then SyncMaids),
     // and optionally broadcasts ForfeitPlot.
     internal void ReturnPlotOnField(int plotNumber, bool forfeit, long previousOwnerId = 0, bool broadcastForfeit = true) {
         if (forfeit && Plots.TryGetValue(plotNumber, out Plot? plot)) {
             lock (plot.EditLock) {
                 long ownerId = previousOwnerId > 0 ? previousOwnerId : plot.OwnerId;
-                foreach (PlotCube cube in plot.Cubes.Values) {
-                    TakeCubeOffField(cube, ownerId);
-                }
-                plot.Cubes.Clear();
-                plot.StrayRows.Clear();
-                plot.LeftOut.Clear();
-                plot.UnknownRows.Clear();
-                plot.MarkCubesChanged();
+                TakeCubesOffPlot(plot, ownerId);
             }
         }
 

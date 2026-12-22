@@ -34,6 +34,18 @@ public class PlotInfo {
         Metadata = metadata;
     }
 
+    // Takes what the plot's row holds, a name that is gone too (the setter of Name keeps the old one then).
+    public void TakeStored(PlotInfo stored) {
+        if (OwnerId != stored.OwnerId) {
+            PlotMode = PlotMode.Normal;
+        }
+        Id = stored.Id;
+        OwnerId = stored.OwnerId;
+        name = stored.name;
+        MapId = stored.MapId;
+        ExpiryTime = stored.ExpiryTime;
+    }
+
     public PlotState State {
         get {
             if (ExpiryTime > 0) {
@@ -55,6 +67,8 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
         public static readonly WalkSpaceSnapshot Empty = new(0, new Dictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry>());
     }
 
+    // A field has one Plot object for each number as long as it lives: whoever holds one (a place that waits for its
+    // edit lock) holds the plot of the field. A change of the row is taken into it (FieldManager.UpdateAllPlots).
     public readonly Dictionary<Vector3B, PlotCube> Cubes = new();
     // Held while a cube is placed, removed, rotated or replaced: the owner and its build helpers edit the
     // same plot from their own sessions.

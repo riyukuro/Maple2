@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -393,10 +394,8 @@ public class CubesTogetherTests {
         Assert.That((Rows().Length, Stored(First)), Is.EqualTo((0, 1)));
     }
 
-    // An outdoor plot stays in its map's memory after the session ended. Its cubes may not be the stored ones: a save
-    // reads the rows first, and one that cannot read them writes nothing.
-    [Test]
-    public void AnOutdoorPlot_WithAnUnknownEnd_IsReadAgainBeforeItIsSaved() {
+    // Ten cubes with their rows on the session's outdoor plot, in a field of its map.
+    private FieldManager StandOutdoors() {
         const int mapId = 2000902;
         Stock(First, 5);
         Stock(Second, 5);
@@ -427,6 +426,15 @@ public class CubesTogetherTests {
         typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
         field.Plots[plot.Number] = plot;
+        test.TakeSent();
+        return field;
+    }
+
+    // An outdoor plot stays in its map's memory after the session ended. Its cubes may not be the stored ones: a save
+    // reads the rows first, and one that cannot read them writes nothing.
+    [Test]
+    public void AnOutdoorPlot_WithAnUnknownEnd_IsReadAgainBeforeItIsSaved() {
+        FieldManager field = StandOutdoors();
         long[] placed = Placed();
         Assert.That(placed, Has.Length.EqualTo(10));
         LoseTheEnd();
@@ -445,6 +453,106 @@ public class CubesTogetherTests {
         Assert.That(field.SettlePlot(plot), Is.True);
         Assert.That(Placed(), Is.EqualTo(Rows()));
         Assert.That(Rows(), Has.Length.EqualTo(9));
+    }
+
+    // The plots of a map are read again when one of them is sold, given up or runs out. Who holds a plot meanwhile (a
+    // place waiting for its lock) goes on with the plot the field has, and the cubes on it stay the same objects.
+    [Test]
+    public void ReadAgain_ThePlotStaysTheSame_AndTakesTheStoredOwner() {
+        FieldManager field = StandOutdoors();
+        PlotCube[] cubes = plot.Cubes.Values.ToArray();
+        long expiry = DateTimeOffset.UtcNow.AddDays(9).ToUnixTimeSeconds();
+        SetRow(row => (row.OwnerId, row.Name, row.ExpiryTime) = (77, "Other", DateTimeOffset.FromUnixTimeSeconds(expiry)));
+
+        field.UpdateAllPlots(plot.Number);
+
+        Assert.Multiple(() => {
+            Assert.That(field.Plots[plot.Number], Is.SameAs(plot));
+            Assert.That((plot.OwnerId, plot.Name, plot.ExpiryTime), Is.EqualTo((77L, "Other", expiry)));
+            Assert.That(plot.Cubes.Values, Is.EqualTo(cubes));
+            Assert.That(test.TakeSentOps(), Has.None.EqualTo(SendOp.ResponseCube), "no cube changed");
+        });
+
+        SetRow(row => (row.OwnerId, row.Name, row.ExpiryTime) = (0, "", DateTimeOffset.MinValue));
+        field.UpdateAllPlots(plot.Number);
+
+        Assert.That((plot.OwnerId, plot.Name, plot.State), Is.EqualTo((0L, "", PlotState.Open)));
+    }
+
+    // The rows hold one cube less and the plot one less: each side takes what the database has.
+    [Test]
+    public void ReadAgain_TheCubesAreTheStoredOnes() {
+        FieldManager field = StandOutdoors();
+        PlotCube missing = plot.Cubes.Values.First(), gone = plot.Cubes.Values.Last();
+        plot.Cubes.Remove(missing.Position);
+        using (var context = new Ms2Context(test.Options)) {
+            context.UgcMapCube.Remove(context.UgcMapCube.Single(row => row.Id == gone.Id));
+            context.SaveChanges();
+        }
+
+        field.UpdateAllPlots();
+
+        Assert.Multiple(() => {
+            Assert.That(field.Plots[plot.Number], Is.SameAs(plot));
+            Assert.That(Placed(), Is.EqualTo(Rows()));
+            Assert.That(plot.Cubes.ContainsKey(missing.Position), Is.True);
+            Assert.That(plot.Cubes.ContainsKey(gone.Position), Is.False);
+            Assert.That(plot.WalkSpace.Cubes, Has.Count.EqualTo(9));
+        });
+    }
+
+    // A cube this instance took off and could not delete has its row still: it is not put back.
+    [Test]
+    public void ReadAgain_ARowTakenOffTheInstanceStaysOff() {
+        FieldManager field = StandOutdoors();
+        PlotCube stray = plot.Cubes.Values.First();
+        plot.Cubes.Remove(stray.Position);
+        plot.StrayRows.Add(stray.Id);
+
+        field.UpdateAllPlots();
+
+        Assert.That(field.Plots[plot.Number], Is.SameAs(plot));
+        Assert.That(plot.Cubes, Has.Count.EqualTo(9));
+        Assert.That(plot.StrayRows, Is.EqualTo(new[] { stray.Id }), "the next save deletes its row");
+    }
+
+    // A builder at work on the plot while the rows are read: the cube it stores then stays.
+    [Test]
+    public void ReadAgain_WhileACubeIsPlaced_KeepsTheCube() {
+        FieldManager field = StandOutdoors();
+        PlotCube late = plot.Cubes.Values.Last();
+        UgcMapCube row;
+        using (var context = new Ms2Context(test.Options)) {
+            row = context.UgcMapCube.AsNoTracking().Single(cube => cube.Id == late.Id);
+            context.UgcMapCube.Remove(context.UgcMapCube.Single(cube => cube.Id == late.Id));
+            context.SaveChanges();
+        }
+        plot.Cubes.Remove(late.Position);
+        SetRow(stored => stored.OwnerId = 77);
+        var reader = new Thread(() => field.UpdateAllPlots()) { IsBackground = true };
+
+        lock (plot.EditLock) {
+            reader.Start();
+            Assert.That(SpinWait.SpinUntil(() => reader.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(10)), Is.True);
+            using (var context = new Ms2Context(test.Options)) {
+                context.UgcMapCube.Add(row);
+                context.SaveChanges();
+            }
+            plot.Cubes.Add(late.Position, late);
+            plot.MarkCubesChanged();
+        }
+
+        Assert.That(reader.Join(TimeSpan.FromSeconds(10)), Is.True);
+        Assert.That(field.Plots[plot.Number], Is.SameAs(plot));
+        Assert.That(plot.Cubes[late.Position], Is.SameAs(late));
+        Assert.That(Placed(), Is.EqualTo(Rows()));
+        Assert.That(plot.OwnerId, Is.EqualTo(77));
+    }
+
+    private void SetRow(Action<UgcMap> set) {
+        using var context = new Ms2Context(test.Options);
+        set(context.UgcMap.Single(row => row.Id == plot.Id));
+        context.SaveChanges();
     }
 
     // Storage takes none of the first item's cubes (its stack is full and there is no other slot): those stay.

@@ -6,10 +6,12 @@ using Caching;
 using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.Model.Common;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
@@ -205,6 +207,26 @@ public class PlotLifecycleTests {
         FieldPlotRequest update = test.World.PlotUpdates.Single();
         Assert.That((update.MapId, update.PlotNumber, update.UpdatePlot.AccountId, update.UpdatePlot.Forfeit),
             Is.EqualTo((MapId, PlotNumber, session.AccountId, true)));
+    }
+
+    // The forfeit deleted the rows of the plot's cubes: they leave the plot, or its next owner would have them.
+    [Test]
+    public void Forfeit_TakesTheCubesOffThePlot() {
+        Start(owner: 1);
+        FieldManager field = session.Field!;
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
+        Plot plot = field.Plots[PlotNumber];
+        var cube = new PlotCube(TestGameSession.Metadata(50420001), 900) { Position = new Vector3B(1, 2, 3), Type = PlotCube.CubeType.Construction };
+        plot.Cubes[cube.Position] = cube;
+        plot.MarkCubesChanged();
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Not.Null);
+
+        Assert.That(field.Plots[PlotNumber], Is.SameAs(plot));
+        Assert.That(plot.Cubes, Is.Empty);
+        Assert.That(plot.WalkSpace.Cubes, Is.Empty);
+        Assert.That(Sent(), Does.Contain(Convert.ToHexString(CubePacket.RemoveCube(field.FieldActor.ObjectId, cube.Position).ToArray())));
     }
 
     [Test]

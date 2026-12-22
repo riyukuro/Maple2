@@ -295,8 +295,9 @@ public class HousingManager {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_system_error));
             return null;
         }
-        // The forfeit deleted the plot's cubes (and their maid rows); the cubes are still on the plot in memory.
-        fieldManager.RemoveMaids(plot);
+        // The forfeit deleted the rows of the plot's cubes and their maids: they leave the plot here as well, or its next
+        // owner would have them.
+        fieldManager.ForfeitPlotOnField(plot, session.AccountId);
 
         fieldManager.Broadcast(CubePacket.ForfeitPlot(plotInfo));
         SetPlot(null);

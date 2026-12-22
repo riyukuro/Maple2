@@ -106,12 +106,14 @@ public class FieldUgcTests {
         Assert.That((plot.OwnerId, plot.Name, plot.ExpiryTime), Is.EqualTo((5L, "New", 99L)));
     }
 
+    // Who holds the field's plot goes on with it: another object is never put in its place.
     [Test]
-    public void UpdatePlotInfo_WithAPlotObject_ReplacesTheField() {
-        Plot old = session.Field!.Plots.Values.Single();
-        var replacement = new Plot(old.Metadata) { Number = old.Number, MapId = old.MapId, OwnerId = 8 };
+    public void UpdatePlotInfo_WithAPlotObject_KeepsTheFieldsPlot() {
+        Plot held = session.Field!.Plots.Values.Single();
+        var stored = new Plot(held.Metadata) { Number = held.Number, MapId = held.MapId, OwnerId = 8 };
 
-        Assert.That(session.Field.UpdatePlotInfo(replacement), Is.True);
-        Assert.That(session.Field.Plots[old.Number], Is.SameAs(replacement));
+        Assert.That(session.Field.UpdatePlotInfo(stored), Is.True);
+        Assert.That(session.Field.Plots[held.Number], Is.SameAs(held));
+        Assert.That(held.OwnerId, Is.EqualTo(8));
     }
 }
