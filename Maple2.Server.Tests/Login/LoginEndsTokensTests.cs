@@ -69,4 +69,20 @@ public class LoginEndsTokensTests {
             Assert.That(test.World.Disconnects.Select(request => request.CharacterId), Is.EqualTo(new[] { test.CharacterId }));
         });
     }
+
+    // The kicked session was only held for a client that is gone: nobody was playing, so the login goes on at once.
+    // One that was played is answered that the account is in game, and so is one the World could not end.
+    [TestCase(true, true, true)]
+    [TestCase(true, false, false)]
+    [TestCase(false, true, false)]
+    public void ALoginThatEndsAHeldSession_GoesOn(bool succeeds, bool held, bool goesOn) {
+        test.World.Account = new() { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 1 };
+        test.World.DisconnectSucceeds = succeeds;
+        test.World.DisconnectedHeld = held;
+
+        Login(2);
+
+        Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
+        Assert.That(test.TakeSentOps().Contains(SendOp.CharacterList), Is.EqualTo(goesOn));
+    }
 }

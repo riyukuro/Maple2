@@ -52,6 +52,8 @@ public partial class ChannelService {
             });
         }
 
+        // Its client is gone already: a login that asks for this end replaces nobody and may go on (LoginHandler).
+        bool held = session.Held;
         // Asked for by the World server (the account logs in elsewhere, or a GM ends the session): the client was
         // told nothing, so it gets the reset and shows its notice.
         session.Cut();
@@ -59,11 +61,13 @@ public partial class ChannelService {
         // account in again, and a load before that save let it write nothing. Cut runs that Dispose here, unless
         // the session was already closing on another thread (the client closed it, the heartbeat ended it), whose
         // Cut returns at once.
-        if (!session.WaitDisposed(CloseWait)) {
+        bool ended = session.WaitDisposed(CloseWait);
+        if (!ended) {
             logger.Warning("Disconnect: the session of character {CharacterId} did not end in {Wait}", request.CharacterId, CloseWait);
         }
         return Task.FromResult(new DisconnectResponse {
             Success = true,
+            Held = held && ended,
         });
     }
 

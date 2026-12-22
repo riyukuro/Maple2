@@ -194,6 +194,8 @@ public sealed class TestLoginSession {
         public readonly List<DisconnectRequest> Disconnects = [];
         // The Success of a Disconnect's answer: false when the channel did not find the session to end.
         public bool DisconnectSucceeds = true;
+        // The Held of its answer: the ended session had no client any more.
+        public bool DisconnectedHeld;
         // Thrown by Disconnect after the request is recorded.
         public RpcException? DisconnectError;
 
@@ -213,7 +215,7 @@ public sealed class TestLoginSession {
             }
             OnDisconnect?.Invoke(request);
             Account = new PlayerInfoResponse { Channel = -1 };
-            return new DisconnectResponse { Success = DisconnectSucceeds };
+            return new DisconnectResponse { Success = DisconnectSucceeds, Held = DisconnectedHeld };
         }
 
         // The lock answers: an error text refuses the request; an exception is thrown instead of an answer.

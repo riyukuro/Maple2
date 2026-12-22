@@ -129,8 +129,13 @@ public class LoginHandler : PacketHandler<LoginSession> {
                 Logger.Debug("Disconnected character: {CharacterId}", playerInfo.CharacterId);
             }
 
-            session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
-            return true;
+            // A held session had no client any more (it crashed, or lost its connection for good): this login is the
+            // same player coming back, and the session is saved and gone. It goes on as it did before sessions
+            // were held; only a client that was really playing makes it be told that the account is in game.
+            if (disconnectResponse is not { Success: true, Held: true }) {
+                session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
+                return true;
+            }
         }
 
         switch (command) {

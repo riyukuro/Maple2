@@ -247,8 +247,22 @@ public class SessionHoldTests {
 
         Assert.That(kick.Wait(5000), Is.True);
         Assert.That(kick.Result.Success, Is.True);
+        Assert.That(kick.Result.Held, Is.True, "the login is told that nobody was playing");
         Assert.That(test.StoredMeso(), Is.EqualTo(777));
         Assert.That(server.GetSessionOrClosing(test.CharacterId, out _), Is.False);
+    }
+
+    [Test]
+    public void ALoginOverAClientThatPlays_IsNotToldOfAHold() {
+        (TestGameSession test, GameServer server) = Online();
+        test.Session.Field = null; // the test's field is not made to be left
+
+        var channel = new ChannelService(server, null!, test.Storage, null!, null!, null!);
+        Task<DisconnectResponse> kick = channel.Disconnect(new DisconnectRequest { CharacterId = test.CharacterId }, null!);
+
+        Assert.That(kick.Wait(5000), Is.True);
+        Assert.That(kick.Result.Success, Is.True);
+        Assert.That(kick.Result.Held, Is.False);
     }
 
     // A resume that comes after such a login finds nothing.

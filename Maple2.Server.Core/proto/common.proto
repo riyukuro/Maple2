@@ -540,6 +540,8 @@ message DisconnectRequest {
 
 message DisconnectResponse {
   bool success = 1;
+  // The session that was ended had lost its client and was only held for it to come back: nobody was playing.
+  bool held = 2;
 }
 
 message PlayerAddressRequest {
