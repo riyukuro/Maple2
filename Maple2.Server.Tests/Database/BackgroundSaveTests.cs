@@ -723,10 +723,49 @@ public class BackgroundSaveTests {
         Assert.That(close.Wait(Long), Is.True);
     }
 
+    // One session whose close waits (here for its last save) does not keep the stop from closing the ones after it.
+    [Test]
+    public void ServerStop_AStuckClose_HoldsUpNoOther() {
+        using var stuck = new TestGameSessionScope();
+        using var free = new ManualResetEventSlim();
+        stuck.Test.FailSave = _ => {
+            free.Wait(Long);
+            return false;
+        };
+        var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(session)!;
+        // The stuck one comes first in the dictionary's order.
+        var playing = new ConcurrentDictionary<long, GameSession> { [session.CharacterId] = session };
+        playing[0] = stuck.Session;
+        typeof(GameServer).GetField("sessions", Any)!.SetValue(server, playing);
+        Assert.That(playing.Values.First(), Is.SameAs(stuck.Session));
+        session.Currency.Meso = 500;
+        mayWrite.Set();
+        FieldManager stuckField = stuck.Session.Field!;
+        Task stop = Task.Run(server.CloseSessions);
+        try {
+            Assert.That(SpinWait.SpinUntil(() => {
+                field.RunFieldActions();
+                stuckField.RunFieldActions();
+                return session.WaitDisposed(TimeSpan.Zero);
+            }, Long / 2), Is.True, "the stuck close held it up");
+            Assert.That(stop.IsCompleted, Is.False, "stopped beside the stuck close");
+            Assert.That(test.StoredMeso(), Is.EqualTo(500));
+        } finally {
+            free.Set();
+            SpinWait.SpinUntil(() => {
+                field.RunFieldActions();
+                stuckField.RunFieldActions();
+                return stop.IsCompleted;
+            }, Long);
+        }
+        Assert.That(stop.IsCompletedSuccessfully, Is.True);
+    }
+
     private sealed class TestGameSessionScope : IDisposable {
+        public readonly TestGameSession Test = new();
         public readonly GameSession Session;
         public TestGameSessionScope() {
-            Session = Playing(new TestGameSession());
+            Session = Playing(Test);
         }
         public void Dispose() => Session.Dispose();
     }

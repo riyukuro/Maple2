@@ -246,7 +246,7 @@ public class SessionCloseSaveTests {
         });
         loading.Wait();
 
-        Task stop = Task.Run(server.CloseConnecting);
+        Task stop = Task.Run(server.CloseSessions);
 
         Assert.That(stop.Wait(5000), Is.True, "the stop waited on the load");
         Assert.That(load.Wait(5000), Is.True);

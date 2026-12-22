@@ -441,40 +441,52 @@ public class GameServer : Server<GameSession> {
         keepAliveTimer?.Dispose();
 
         StopListening();
-        CloseConnecting();
         CloseSessions();
         fieldFactory.Dispose();
 
         return base.StopAsync(cancellationToken);
     }
 
-    // Every session's close has ended when this returns, also one that runs on a thread of its own (a move's, a quit's, a
-    // dropped connection's): its last save would else be cut off with the process.
-    internal void CloseSessions() {
-        GameSession[] playing = [.. sessions.Values, .. Closing.Values];
-        foreach (GameSession session in sessions.Values) {
-            session.Send(NoticePacket.Disconnect(new InterfaceText("GameServer Maintenance")));
-            session.Dispose();
-        }
-        long end = Environment.TickCount64 + (long) GameSession.CloseWait.TotalMilliseconds;
-        foreach (GameSession session in playing.Concat(Closing.Values).Distinct()) {
-            if (!session.WaitDisposed(TimeSpan.FromMilliseconds(Math.Max(0, end - Environment.TickCount64)))) {
-                Logger.Warning("Server stop: the close of {Session} still runs after {Wait}, stopping beside it", session, GameSession.CloseWait);
-            }
-        }
-    }
+    // The sessions the stop closes at one time: a close mostly waits (for a handler, the account's lock, the database),
+    // and each of its saves takes a connection of the database's pool.
+    internal const int StopCloses = 32;
 
+    // Every session's close has ended when this returns, also one that runs on a thread of its own (a move's, a quit's, a
+    // dropped connection's): its last save would else be cut off with the process. The sessions are closed side by side
+    // and CloseWait bounds them all together: closed one after the other, one that waited (a stuck handler, a lock a
+    // server that went away left) held up the ones after it, and the stop took longer than what stops the process waits
+    // for it (compose.yml, stop_grace_period).
     // The sessions not yet loading a character are closed outside the lock: the close of one whose character's load
     // has begun waits for that load (GameSession.Dispose), and the load takes this lock (OnConnected). Closed under
     // it, the close waited its whole CloseWait for a load that could not go on, then went on beside it.
-    internal void CloseConnecting() {
+    internal void CloseSessions() {
+        long end = Environment.TickCount64 + (long) GameSession.CloseWait.TotalMilliseconds;
         GameSession[] connecting;
         lock (mutex) {
             connecting = connectingSessions.ToArray();
         }
-        foreach (GameSession session in connecting) {
+        GameSession[] open = connecting.Concat(sessions.Values).Distinct().ToArray();
+        GameSession[] all = open.Concat(Closing.Values).Distinct().ToArray();
+
+        foreach (GameSession session in open) {
             session.Send(NoticePacket.Disconnect(new InterfaceText("GameServer Maintenance")));
-            session.Dispose();
+        }
+        var left = new ConcurrentQueue<GameSession>(open);
+        for (int i = Math.Min(StopCloses, open.Length); i > 0; i--) {
+            new Thread(() => {
+                while (left.TryDequeue(out GameSession? session)) {
+                    try {
+                        session.Dispose();
+                    } catch (Exception ex) {
+                        Logger.Error(ex, "Server stop: the close of {Session} failed", session);
+                    }
+                }
+            }) { IsBackground = true, Name = "ServerStop" }.Start();
+        }
+        foreach (GameSession session in all) {
+            if (!session.WaitDisposed(TimeSpan.FromMilliseconds(Math.Max(0, end - Environment.TickCount64)))) {
+                Logger.Warning("Server stop: the close of {Session} still runs after {Wait}, stopping beside it", session, GameSession.CloseWait);
+            }
         }
     }
 
