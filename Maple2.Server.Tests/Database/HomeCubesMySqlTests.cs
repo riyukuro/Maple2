@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
@@ -167,6 +168,39 @@ public class HomeCubesMySqlTests {
             Assert.That(paid, Is.EqualTo((count - stocked) * 10));
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, count)));
+        });
+    }
+
+    // Two instances of the home build on one cell at once: the second place waits for the first one's transaction and
+    // then finds the cell taken. Another cell of the home stays free.
+    [Test]
+    public void TwoPlacesOnOneCell_TheSecondFindsItTaken() {
+        var cell = new Vector3B(-1, -1, 1);
+        PlotCube Cube() => new(furniture[0], 0) { Position = cell, Type = PlotCube.CubeType.Construction };
+        using GameStorage.Request first = test.Storage.Context();
+        first.BeginTransaction();
+        bool? firstFree = first.CellsFree(plot, [cell]);
+
+        Task<bool?> second = Task.Run(() => {
+            using GameStorage.Request db = test.Storage.Context();
+            db.BeginTransaction();
+            return db.CellsFree(plot, [cell]);
+        });
+        bool waited = !second.Wait(TimeSpan.FromSeconds(1));
+        PlotCube? placed = first.CreateCube(plot, Cube());
+        bool stored = first.Commit();
+        bool? secondFree = second.Wait(TimeSpan.FromSeconds(20)) ? second.Result : null;
+
+        using GameStorage.Request other = test.Storage.Context();
+        other.BeginTransaction();
+        Assert.Multiple(() => {
+            Assert.That(firstFree, Is.True);
+            Assert.That(waited, Is.True);
+            Assert.That(placed, Is.Not.Null);
+            Assert.That(stored, Is.True);
+            Assert.That(secondFree, Is.False);
+            Assert.That(other.CellsFree(plot, [new Vector3B(-2, -1, 1), new Vector3B(-3, -1, 1)]), Is.True);
+            Assert.That(other.CellsFree(plot, [new Vector3B(-2, -1, 1), cell]), Is.False);
         });
     }
 }

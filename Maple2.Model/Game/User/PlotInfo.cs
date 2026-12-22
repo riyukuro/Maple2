@@ -62,6 +62,9 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
     // Rows of cubes this instance took off the plot but could not delete (a place refused after its row was written,
     // a remove): the instance's next save deletes them. Read and changed under EditLock.
     public readonly HashSet<long> StrayRows = [];
+    // Cubes the load left off the plot, as an older one stands on the same cell (GameStorage.ToPlot). Their rows stay
+    // until the owner gets the cubes back (HousingManager.ReturnLeftOut). Read and changed under EditLock.
+    public readonly List<PlotCube> LeftOut = [];
 
     private int cubeVersion;
     private volatile WalkSpaceSnapshot walkSpace = WalkSpaceSnapshot.Empty;

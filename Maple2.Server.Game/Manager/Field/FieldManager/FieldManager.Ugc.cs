@@ -127,6 +127,8 @@ public partial class FieldManager {
                 } else {
                     rows = db.GetCubeIds(plot.Id);
                 }
+                // The rows of the cubes the load left off stay until the owner has the cubes back.
+                rows.ExceptWith(plot.LeftOut.Select(cube => cube.Id));
                 held = new Dictionary<Vector3B, PlotCube>(plot.Cubes);
                 copy = held.Values.Select(Snapshot).ToList();
             }
@@ -343,6 +345,7 @@ public partial class FieldManager {
                 }
                 plot.Cubes.Clear();
                 plot.StrayRows.Clear();
+                plot.LeftOut.Clear();
                 plot.MarkCubesChanged();
             }
         }

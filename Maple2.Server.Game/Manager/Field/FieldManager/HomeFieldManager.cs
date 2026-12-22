@@ -91,6 +91,7 @@ public class HomeFieldManager : FieldManager {
             // If roomId is -1, it's a planner plot and should start empty.
             if (roomId == -1) {
                 plot.Cubes.Clear();
+                plot.LeftOut.Clear();
             }
             plot.MarkCubesChanged();
             Plots[plot.Number] = plot;
@@ -145,13 +146,13 @@ public class HomeFieldManager : FieldManager {
     }
 
     // The same for one plot, called under its edit lock; rows gets the plot's cube row ids as read. The plot's stray
-    // rows (a delete that failed) count as saved: the next save deletes them.
+    // rows (a delete that failed) count as saved: the next save deletes them. So do the cubes the load left off.
     internal bool Outdated(GameStorage.Request db, Plot plot, out HashSet<long> rows) {
         List<PlotCube> cubes = plot.Cubes.Values.Where(cube => cube.Id < Constant.FurnishingBaseId).ToList();
         HashSet<long> held = cubes.Select(cube => cube.Id).ToHashSet();
         Dictionary<long, float> rotations = db.GetCubeRotations(plot.Id);
         rows = rotations.Keys.ToHashSet();
-        HashSet<long> saved = [.. savedCubes?.GetValueOrDefault(plot.Number) ?? [], .. plot.StrayRows];
+        HashSet<long> saved = [.. savedCubes?.GetValueOrDefault(plot.Number) ?? [], .. plot.StrayRows, .. plot.LeftOut.Select(cube => cube.Id)];
         if (Outdated(saved, held, rows)) {
             return true;
         }

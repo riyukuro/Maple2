@@ -472,7 +472,12 @@ public class HousingManager {
         session.Send(CubePacket.BulkBuild(true));
         try {
             List<PlotCube> plotCubes = [];
+            var cells = new HashSet<Vector3B>();
             foreach (ExportedUgcMapMetadata.Cube cube in template.Cubes) {
+                if (cells.Contains(template.BaseCubePosition + cube.OffsetPosition)) {
+                    logger.Warning("Model house {Template}: second cube {ItemId} at position {Position} left out.", template.Id, cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
+                    continue;
+                }
                 if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
                     logger.Error("Failed to get item metadata for cube {cubeId}.", cube.ItemId);
                     continue;
@@ -491,6 +496,7 @@ public class HousingManager {
                     logger.Error("Failed to create cube {cubeId} at position {position}.", cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
                     continue;
                 }
+                cells.Add(plotCube.Position);
 
                 session.Item.Furnishing.TryAddCube(itemUid, plotCube);
 
@@ -1131,6 +1137,11 @@ public class HousingManager {
                 return false;
             }
 
+            // Another instance of the plot may have built here since this one loaded it.
+            bool? free = db.CellsFree(plot, [position]);
+            if (free != true) {
+                return Fail(free == null ? UgcMapError.s_ugcmap_db : UgcMapError.s_ugcmap_create_on_non_empty_area);
+            }
             result = CreateCube(plot, itemMetadata, functionCubeMetadata, cube.Template, position, rotation, expiryTime, db);
             if (result is null) {
                 return Fail(UgcMapError.s_ugcmap_db);
@@ -1351,6 +1362,10 @@ public class HousingManager {
             try {
                 using GameStorage.Request db = session.GameStorage.Context();
                 db.BeginTransaction();
+                // With a cell taken by another instance of the plot the cubes go one by one, and only that one is refused.
+                if (db.CellsFree(plot, plan.Entries.Select(entry => entry.Cube.Position).ToList()) != true) {
+                    return null;
+                }
                 List<PlotCube>? placed = db.CreateCubes(plot, plan.Entries.Select(entry => new PlotCube(entry.Metadata, 0, entry.Cube.Template) {
                     Type = PlotCube.CubeType.Construction,
                     Position = entry.Cube.Position,
@@ -1598,6 +1613,40 @@ public class HousingManager {
             FieldPortal? portal = session.Field?.GetPortals().FirstOrDefault(x => x.HomeId == plot.OwnerId);
             if (portal is not null) {
                 session.Field?.RemovePortal(portal.ObjectId);
+            }
+        }
+    }
+
+    // After the owner entered the field of their plot: the cubes its load left off (a second row on one cell,
+    // GameStorage.ToPlot) go back to storage. One that storage does not take now stays for the next entry.
+    public void ReturnLeftOut() {
+        if (GetOwnFieldPlot() is not { IsPlanner: false } plot) {
+            return;
+        }
+        lock (plot.EditLock) {
+            if (plot.LeftOut.Count == 0) {
+                return;
+            }
+            foreach (PlotCube cube in plot.LeftOut.ToList()) {
+                bool exists;
+                using (GameStorage.Request db = session.GameStorage.Context()) {
+                    exists = db.CubeExists(cube.Id);
+                }
+                if (!exists) {
+                    plot.LeftOut.Remove(cube); // another instance of the plot gave it back, or a model house did
+                    continue;
+                }
+                if (!session.Item.Furnishing.CanRetrieve(cube)) {
+                    logger.Warning("Plot {PlotId}: storage does not take the left off cube {CubeId} (item {ItemId}) now", plot.Id, cube.Id, cube.ItemId);
+                    continue;
+                }
+                if (cube.Interact?.Metadata.FittingDoll != null) {
+                    FittingDollHandler.ReturnItems(session, cube.Id);
+                }
+                if (ReturnToStorage(cube)) {
+                    plot.LeftOut.Remove(cube);
+                    logger.Information("Plot {PlotId}: left off cube {CubeId} (item {ItemId}) is back in storage", plot.Id, cube.Id, cube.ItemId);
+                }
             }
         }
     }

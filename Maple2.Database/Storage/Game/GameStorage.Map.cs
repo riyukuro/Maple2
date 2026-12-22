@@ -741,6 +741,30 @@ public partial class GameStorage {
             return true;
         }
 
+        // Whether no cube row stands on these cells, asked before a place writes its own: another instance of the plot
+        // may have built there since this one loaded it. The rows this instance is about to delete (StrayRows) do not
+        // count. Null when the database did not answer. Call it first in the place's transaction: it locks the plot's
+        // row until the end of it, so two places on one cell come one after the other, and the read sees the first.
+        public bool? CellsFree(Plot plot, IReadOnlyCollection<Vector3B> cells) {
+            try {
+                if (Context.Database.IsRelational()) {
+                    Context.Database.ExecuteSqlRaw("SELECT `Id` FROM `ugcmap` WHERE `Id` = {0} FOR UPDATE", plot.Id);
+                }
+                IQueryable<UgcMapCube> rows = Context.UgcMapCube.AsNoTracking().Where(cube => cube.UgcMapId == plot.Id);
+                if (cells.Count == 1) {
+                    Vector3B cell = cells.First();
+                    rows = rows.Where(cube => cube.X == cell.X && cube.Y == cell.Y && cube.Z == cell.Z);
+                }
+                HashSet<Vector3B> wanted = cells.ToHashSet();
+                return !rows.Select(cube => new { cube.Id, cube.X, cube.Y, cube.Z })
+                    .AsEnumerable()
+                    .Any(cube => wanted.Contains(new Vector3B(cube.X, cube.Y, cube.Z)) && !plot.StrayRows.Contains(cube.Id));
+            } catch (Exception e) {
+                Logger.LogError(e, "Failed to read the cubes of plot {PlotId}", plot.Id);
+                return null;
+            }
+        }
+
         public PlotCube? CreateCube(PlotInfo plotInfo, PlotCube cube) {
             try {
                 Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
@@ -1068,7 +1092,9 @@ public partial class GameStorage {
 
             if (ugcMap.Cubes == null) return plot;
 
-            foreach (UgcMapCube cube in ugcMap.Cubes) {
+            // Two rows on one cell (two instances of the plot built on it): the oldest cube, the one with the lowest
+            // id, stands there. The others are left off, and the owner gets them back on the next entry.
+            foreach (UgcMapCube cube in ugcMap.Cubes.OrderBy(cube => cube.Id)) {
                 PlotCube? plotCube = ToPlotCube(cube);
                 if (plotCube == null) {
                     continue;
@@ -1078,7 +1104,11 @@ public partial class GameStorage {
                     plotCube.Interact.Nurturing = GetNurturing(ugcMap.OwnerId, cube.Interact!.ObjectCode, plotCube.Interact.Metadata.Nurturing);
                 }
 
-                plot.Cubes.Add(plotCube.Position, plotCube);
+                if (!plot.Cubes.TryAdd(plotCube.Position, plotCube)) {
+                    Logger.LogWarning("Plot {PlotId}: cube {CubeId} (item {ItemId}) left off, cube {KeptId} (item {KeptItemId}) is at {Position} too",
+                        plot.Id, plotCube.Id, plotCube.ItemId, plot.Cubes[plotCube.Position].Id, plot.Cubes[plotCube.Position].ItemId, plotCube.Position);
+                    plot.LeftOut.Add(plotCube);
+                }
             }
 
             plot.MarkCubesChanged();
