@@ -55,12 +55,16 @@ public class HousingManager {
             return;
         }
 
+        string indoorBefore = Home.Indoor.Name;
         Home.Indoor.Name = name;
         PlotInfo? plot = Home.Outdoor;
         using GameStorage.Request db = session.GameStorage.Context();
         if (plot != null) {
+            string plotBefore = plot.Name;
             plot.Name = name;
             if (!db.SavePlotInfoName(plot.Id, name)) {
+                plot.Name = plotBefore;
+                Home.Indoor.Name = indoorBefore;
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
@@ -68,6 +72,7 @@ public class HousingManager {
             UpdatePlotOnOtherChannels(plot);
         } else {
             if (!db.SavePlotInfo(Home.Indoor)) {
+                Home.Indoor.Name = indoorBefore;
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
@@ -83,8 +88,9 @@ public class HousingManager {
             return;
         }
 
+        string before = Home.Message;
         Home.Message = message;
-        if (!SaveHome()) {
+        if (!SaveHome(() => Home.Message = before)) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
             return;
         }
@@ -98,9 +104,9 @@ public class HousingManager {
             return;
         }
 
+        string? before = Home.Passcode;
         Home.Passcode = passcode;
-        using GameStorage.Request db = session.GameStorage.Context();
-        if (!SaveHome()) {
+        if (!SaveHome(() => Home.Passcode = before)) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
             return;
         }
@@ -129,6 +135,16 @@ public class HousingManager {
     public bool SaveHome() {
         using GameStorage.Request db = session.GameStorage.Context();
         return db.SaveHome(Home);
+    }
+
+    // Stores a setting just changed in Home. When it cannot be stored, undo puts the old value back: the player was
+    // told it failed, and the next save of the session would store the new one after all.
+    public bool SaveHome(Action undo) {
+        if (SaveHome()) {
+            return true;
+        }
+        undo();
+        return false;
     }
 
     public bool SavePlots() {
@@ -1931,8 +1947,14 @@ public class HousingManager {
             Home.Builders.Add(targetId);
         }
 
-        if (!SaveHome()) {
+        if (!SaveHome(() => {
+            lock (Home.Builders) {
+                Home.Builders.Remove(targetId);
+            }
+        })) {
             logger.Error("Failed to save the build helpers of home {AccountId}.", session.AccountId);
+            session.Send(CubePacket.AddBuildPermission((byte) UgcMapError.s_ugcmap_db));
+            return;
         }
         session.Send(CubePacket.AddBuildPermission(0, targetId));
         if (session.Field is HomeFieldManager homeField && homeField.OwnerId == session.AccountId && HomeBuildRules.MayGrant(Home.IsPlanner, true)) {
@@ -1943,17 +1965,25 @@ public class HousingManager {
     // RequestCube 58.
     public void RemoveBuilder(string name) {
         long targetId = FindAccountId(name);
+        int index;
         lock (Home.Builders) {
             UgcMapError error = HomeBuildRules.CheckRemove(targetId, Home.Builders);
             if (error != UgcMapError.s_ugcmap_ok) {
                 session.Send(CubePacket.RemoveBuildPermission((byte) error));
                 return;
             }
-            Home.Builders.Remove(targetId);
+            index = Home.Builders.IndexOf(targetId);
+            Home.Builders.RemoveAt(index);
         }
 
-        if (!SaveHome()) {
+        if (!SaveHome(() => {
+            lock (Home.Builders) {
+                Home.Builders.Insert(Math.Min(index, Home.Builders.Count), targetId);
+            }
+        })) {
             logger.Error("Failed to save the build helpers of home {AccountId}.", session.AccountId);
+            session.Send(CubePacket.RemoveBuildPermission((byte) UgcMapError.s_ugcmap_db));
+            return;
         }
         session.Send(CubePacket.RemoveBuildPermission(0, targetId));
         GameSession? target = FindInField(targetId);

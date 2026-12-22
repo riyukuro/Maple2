@@ -665,15 +665,9 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         int area = session.Player.Value.Home.Area + 1;
-        if (!session.Player.Value.Home.SetArea(area)) {
-            return;
+        if (session.Player.Value.Home.SetArea(area) && session.Housing.SaveHome(() => session.Player.Value.Home.SetArea(area - 1))) {
+            session.Field.Broadcast(CubePacket.IncreaseArea((byte) area));
         }
-        if (!session.Housing.SaveHome()) {
-            // Kept at the size every client shows; the next save would store the new one unseen.
-            session.Player.Value.Home.SetArea(area - 1);
-            return;
-        }
-        session.Field.Broadcast(CubePacket.IncreaseArea((byte) area));
     }
 
     private void HandleDecreaseArea(GameSession session) {
@@ -727,15 +721,9 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         int height = session.Player.Value.Home.Height + 1;
-        if (!session.Player.Value.Home.SetHeight(height)) {
-            return;
+        if (session.Player.Value.Home.SetHeight(height) && session.Housing.SaveHome(() => session.Player.Value.Home.SetHeight(height - 1))) {
+            session.Field.Broadcast(CubePacket.IncreaseHeight((byte) height));
         }
-        if (!session.Housing.SaveHome()) {
-            // Kept at the size every client shows; the next save would store the new one unseen.
-            session.Player.Value.Home.SetHeight(height - 1);
-            return;
-        }
-        session.Field.Broadcast(CubePacket.IncreaseHeight((byte) height));
     }
 
     private void HandleDecreaseHeight(GameSession session) {
@@ -808,7 +796,8 @@ public class RequestCubeHandler : FieldPacketHandler {
         bool enabled = packet.ReadBool();
         if (session.Field is null || !InOwnHome(session)) return;
 
-        if (HomePermissionRules.Enable(session.Player.Value.Home.Permissions, permission, enabled) && session.Housing.SaveHome()) {
+        Action undo = KeepPermission(session.Player.Value.Home, permission);
+        if (HomePermissionRules.Enable(session.Player.Value.Home.Permissions, permission, enabled) && session.Housing.SaveHome(undo)) {
             // The field keeps the home it loaded; its rows are the ones the server checks (InstrumentHandler).
             if (session.Field is HomeFieldManager home && home.Home != session.Player.Value.Home) {
                 HomePermissionRules.Enable(home.Home.Permissions, permission, enabled);
@@ -828,7 +817,8 @@ public class RequestCubeHandler : FieldPacketHandler {
         var setting = packet.Read<HomePermissionSetting>();
         if (session.Field is null || !InOwnHome(session)) return;
 
-        if (HomePermissionRules.Set(session.Player.Value.Home.Permissions, permission, setting) is { } applied && session.Housing.SaveHome()) {
+        Action undo = KeepPermission(session.Player.Value.Home, permission);
+        if (HomePermissionRules.Set(session.Player.Value.Home.Permissions, permission, setting) is { } applied && session.Housing.SaveHome(undo)) {
             if (session.Field is HomeFieldManager home && home.Home != session.Player.Value.Home) {
                 HomePermissionRules.Set(home.Home.Permissions, permission, setting);
             }
@@ -839,6 +829,18 @@ public class RequestCubeHandler : FieldPacketHandler {
                 HomeRowCheck.DismissBlockedPets(field);
             }
         }
+    }
+
+    // Puts the permission's row back as it is now, for a change that cannot be stored.
+    private static Action KeepPermission(Home home, HomePermission permission) {
+        bool had = home.Permissions.TryGetValue(permission, out HomePermissionSetting before);
+        return () => {
+            if (had) {
+                home.Permissions[permission] = before;
+            } else {
+                home.Permissions.Remove(permission);
+            }
+        };
     }
 
     private static bool MatchHolds(GameSession session, HomePermission permission) {
@@ -1018,7 +1020,8 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleSetBackground(GameSession session, IByteReader packet) {
         if (session.Field is null || !InOwnHome(session)) return;
         var background = packet.Read<HomeBackground>();
-        if (session.Player.Value.Home.SetBackground(background) && session.Housing.SaveHome()) {
+        HomeBackground before = session.Player.Value.Home.Background;
+        if (session.Player.Value.Home.SetBackground(background) && session.Housing.SaveHome(() => session.Player.Value.Home.SetBackground(before))) {
             session.Field.Broadcast(CubePacket.SetBackground(background));
         }
     }
@@ -1026,7 +1029,8 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleSetLighting(GameSession session, IByteReader packet) {
         if (session.Field is null || !InOwnHome(session)) return;
         var lighting = packet.Read<HomeLighting>();
-        if (session.Player.Value.Home.SetLighting(lighting) && session.Housing.SaveHome()) {
+        HomeLighting before = session.Player.Value.Home.Lighting;
+        if (session.Player.Value.Home.SetLighting(lighting) && session.Housing.SaveHome(() => session.Player.Value.Home.SetLighting(before))) {
             session.Field.Broadcast(CubePacket.SetLighting(lighting));
         }
     }
@@ -1034,7 +1038,8 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleSetCamera(GameSession session, IByteReader packet) {
         if (session.Field is null || !InOwnHome(session)) return;
         var camera = packet.Read<HomeCamera>();
-        if (session.Player.Value.Home.SetCamera(camera) && session.Housing.SaveHome()) {
+        HomeCamera before = session.Player.Value.Home.Camera;
+        if (session.Player.Value.Home.SetCamera(camera) && session.Housing.SaveHome(() => session.Player.Value.Home.SetCamera(before))) {
             session.Field.Broadcast(CubePacket.SetCamera(camera));
         }
     }

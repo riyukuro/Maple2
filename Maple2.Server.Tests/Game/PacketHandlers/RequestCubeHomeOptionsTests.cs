@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -147,6 +148,34 @@ public class RequestCubeHomeOptionsTests {
         Send(54, writer => writer.WriteByte(200));
 
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // The owner sees no change, so none may be stored with the next save of the session.
+    [Test]
+    public void AnOptionThatCannotBeStored_IsSilentAndKeepsItsValue() {
+        Home home = session.Player.Value.Home;
+        Send(42, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteBool(true); });
+        Send(43, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteByte((byte) HomePermissionSetting.Party); });
+        var before = (home.Background, home.Lighting, home.Camera);
+        test.TakeSent();
+        test.FailSave = _ => true;
+
+        Send(42, writer => { writer.WriteByte((byte) HomePermission.Jump); writer.WriteBool(true); });
+        Send(43, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteByte((byte) HomePermissionSetting.Self); });
+        HomePermissionSetting afterSet = home.Permissions[HomePermission.Skill];
+        Send(42, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteBool(false); });
+        Send(51, writer => writer.WriteByte((byte) HomeBackground.BlueSea));
+        Send(52, writer => writer.WriteByte((byte) HomeLighting.Dusk));
+        Send(54, writer => writer.WriteByte((byte) HomeCamera.TopView));
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(home.Permissions.ContainsKey(HomePermission.Jump), Is.False);
+            Assert.That(afterSet, Is.EqualTo(HomePermissionSetting.Party));
+            Assert.That(home.Permissions.TryGetValue(HomePermission.Skill, out HomePermissionSetting skill) ? skill : (HomePermissionSetting?) null,
+                Is.EqualTo(HomePermissionSetting.Party));
+            Assert.That((home.Background, home.Lighting, home.Camera), Is.EqualTo(before));
+        });
     }
 
     [Test]

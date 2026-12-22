@@ -73,6 +73,19 @@ public class HomeGrowTests {
     }
 
     [Test]
+    public void ASizeThatCannotBeStored_StaysAsItWas() {
+        Home home = session.Player.Value.Home;
+        home.SetArea(10);
+        home.SetHeight(5);
+        test.FailSave = _ => true;
+
+        Send(37);
+        Send(44);
+
+        Assert.That((home.Area, home.Height), Is.EqualTo(((byte) 10, (byte) 5)));
+    }
+
+    [Test]
     public void InAPlannerMode_OnlyThePlannersSizeGrows() {
         Home home = session.Player.Value.Home;
         home.SetPlannerArea(8);

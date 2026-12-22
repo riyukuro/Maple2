@@ -94,6 +94,29 @@ public class RequestCubeBuildHelperTests {
     }
 
     [Test]
+    public void Add_ThatCannotBeStored_IsRefusedAndAddsNobody() {
+        test.FailSave = _ => true;
+
+        Send(57, "Helper");
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CubePacket.AddBuildPermission((byte) UgcMapError.s_ugcmap_db)) }));
+        Assert.That(session.Housing.IsBuilder(HelperAccount), Is.False);
+    }
+
+    [Test]
+    public void Remove_ThatCannotBeStored_IsRefusedAndKeepsTheHelpersInOrder() {
+        Send(57, "Helper");
+        session.Player.Value.Home.Builders.Add(HelperAccount + 1);
+        test.TakeSent();
+        test.FailSave = _ => true;
+
+        Send(58, "Helper");
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(CubePacket.RemoveBuildPermission((byte) UgcMapError.s_ugcmap_db)) }));
+        Assert.That(session.Player.Value.Home.Builders, Is.EqualTo(new[] { HelperAccount, HelperAccount + 1 }));
+    }
+
+    [Test]
     public void Remove_OfACharacterThatIsNotAHelper_IsRefused() {
         Send(58, "Helper");
 
