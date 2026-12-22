@@ -10,6 +10,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Sync;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -42,6 +43,8 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
     // How long a channel whose Game server has not answered yet keeps its id (ChannelRegisterRules.StartGraceMs);
     // tests set a short one.
     public long StartGraceMs { get; init; } = ChannelRegisterRules.StartGraceMs;
+    // Sent with every call to a Game server (GRPC_SECRET; empty = none).
+    public string GrpcSecret { get; init; } = Target.GrpcSecret;
 
     private readonly ILogger logger = Log.ForContext<ChannelClientLookup>();
 
@@ -205,8 +208,9 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         }
 
         GrpcChannel grpcChannel = GrpcChannel.ForAddress(grpcUri);
-        var client = new ChannelClient(grpcChannel);
-        var healthClient = new Health.HealthClient(grpcChannel);
+        CallInvoker calls = grpcChannel.WithGrpcSecret(GrpcSecret);
+        var client = new ChannelClient(calls);
+        var healthClient = new Health.HealthClient(calls);
         var activeChannel = new Channel(ChannelStatus.Pending, channelId, instancedContent, gameEndpoint, client, healthClient, (ushort) newGamePort, newGrpcChannelPort) {
             Instance = instance,
         };

@@ -80,7 +80,7 @@ builder.Logging.AddSerilog(dispose: true);
 
 IGraphicsContext debugGraphicsContext = new DebugGraphicsContext();
 
-builder.Services.AddGrpc();
+builder.Services.AddGrpc(GrpcSecret.Check);
 builder.Services.RegisterModule<GameWorldClientModule>();
 builder.Services.AddSingleton<GameServer>(provider => new GameServer(
     provider.GetRequiredService<FieldManager.Factory>(),

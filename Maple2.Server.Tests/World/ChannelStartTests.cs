@@ -10,6 +10,7 @@ using Grpc.Health.V1;
 using Maple2.Model.Game;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Network;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
 using Microsoft.AspNetCore.Builder;
@@ -176,6 +177,20 @@ public class ChannelStartTests {
         answer.Stop();
     }
 
+    // A Game server with a GRPC_SECRET answers the World server's health checks only with the same one.
+    [TestCase("one secret", true)]
+    [TestCase("", false)]
+    public async Task TheHealthChecksCarryTheSecret(string secret, bool answered) {
+        const int id = 49;
+        var answer = new FakeHealth { Mode = Answer.NotServing };
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer, "one secret");
+        var lookup = new ChannelClientLookup { GrpcSecret = secret };
+
+        lookup.Register("127.0.0.1", grpcIp, false, id, "game");
+        Assert.That(Within(answered ? 10_000 : 3000, () => answer.Checks > 0), Is.EqualTo(answered));
+    }
+
 #if !DEBUG
     // A channel whose Game server stopped while it started ends at its grace, and its monitor ends with it. A monitor
     // left running would check the dead address for good, and set its dropped entry active once the next Game server
@@ -242,11 +257,11 @@ public class ChannelStartTests {
         }
     }
 
-    private static async Task<WebApplication> StartHealth(IPAddress address, int port, FakeHealth service) {
+    private static async Task<WebApplication> StartHealth(IPAddress address, int port, FakeHealth service, string secret = "") {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.Listen(address, port, listen => listen.Protocols = HttpProtocols.Http2));
-        builder.Services.AddGrpc();
+        builder.Services.AddGrpc(options => GrpcSecret.Check(options, secret));
         builder.Services.AddSingleton(service);
         WebApplication app = builder.Build();
         app.MapGrpcService<FakeHealth>();
