@@ -114,6 +114,30 @@ public class WebRequestBoundsTests {
         Assert.That(result, Is.InstanceOf<FileContentHttpResult>());
     }
 
+    // The same for the uploads: over the limit a post is refused with its body unread; another address still posts.
+    [Test]
+    public async Task Upload_OverTheLimit_RefusedWithoutReadingTheBody() {
+        var controller = new WebController(null!, null!, null!, null!, null!);
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+        controller.ControllerContext = new ControllerContext { HttpContext = context };
+        for (int i = 0; i < WebController.UploadLimit; i++) {
+            context.Request.Body = new MemoryStream();
+            Assert.That((await controller.Upload() as BadRequest<string>)?.Value, Is.EqualTo("Request was empty"), $"post {i + 1}");
+        }
+
+        context.Request.Body = new UnreadStream();
+        IResult refused = await controller.Upload();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.11");
+        context.Request.Body = new MemoryStream();
+        IResult other = await controller.Upload();
+
+        Assert.Multiple(() => {
+            Assert.That((refused as BadRequest<string>)?.Value, Is.EqualTo("Too many uploads."));
+            Assert.That((other as BadRequest<string>)?.Value, Is.EqualTo("Request was empty"));
+        });
+    }
+
     [Test]
     public void RankPage_InASizeLimitedCache_Kept() {
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = WebController.WebCacheEntries });

@@ -204,9 +204,22 @@ public class WebController : ControllerBase {
         return new UploadRequest(type, accountId, characterId, ugcUid, packet.ReadBytes(packet.Available));
     }
 
+    // The upload names its account and character and carries no token either, and each one is a body of up to 1 MiB plus
+    // database reads (a lobby picture also asks the login server), so each address (an IPv6 /56) is held to UploadLimit a
+    // minute. A design is 2 posts (the image and its icon) of at most 3 tries each (UploadPendingUgc). A refused post is
+    // tried again twice, 500 ms apart; then the client reports the upload failed (Ugc 0) and a paid one gets its fee
+    // back. Players behind one address (a shared NAT, a reverse proxy) share the count. Chosen here: 60 a minute.
+    public const int UploadLimit = 60;
+    public static readonly TimeSpan UploadLimitWindow = TimeSpan.FromMinutes(1);
+    private static readonly AddressRateLimiter UploadLimiter = new(UploadLimit, UploadLimitWindow);
+
     [HttpPost("urq.aspx")]
     [RequestSizeLimit(UploadHeaderSize + MaxUploadFileSize)]
     public async Task<IResult> Upload() {
+        // Before the body is read: a refused request costs no copy of it.
+        if (!UploadLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
+            return Results.BadRequest("Too many uploads.");
+        }
         Stream bodyStream = Request.Body;
         var memoryStream = new MemoryStream();
         await bodyStream.CopyToAsync(memoryStream);
