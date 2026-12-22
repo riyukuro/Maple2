@@ -23,19 +23,20 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // The market's searches: a page read from the database holds what sorting every listing and cutting the page gives,
 // and a character's searches have a rate limit. The items and listings are made up.
 public class MeretMarketSearchTests {
-    private const int FirstItem = 11390100, Kinds = 12;
+    protected const int FirstItem = 11390100, Kinds = 12;
     private const int Tab = 50, SubTab = 51;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
 
+    protected virtual DbContextOptions Options() => new DbContextOptionsBuilder()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString())
+        .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+        .Options;
+
     [SetUp]
     public void SetUp() {
-        DbContextOptions options = new DbContextOptionsBuilder()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-        test = new TestGameSession(options);
+        test = new TestGameSession(Options());
         test.Register(Enumerable.Range(0, Kinds).Select(Item).ToArray());
         test.Start();
         test.EnterMap(TestGameSession.Map(90000100));
@@ -188,14 +189,18 @@ public class MeretMarketSearchTests {
         Assert.That(BitConverter.ToInt32(answer, 3), Is.EqualTo(3));
     }
 
+    protected virtual void RemoveLook(Ms2Context context, long id) {
+        context.UgcMarketItem.Single(entry => entry.Id == id).Look = null!;
+        context.SaveChanges();
+    }
+
     // One row the client could not be shown (no look, an item that is gone) is left out of every list.
     [Test]
     public void ARowWithoutALook_IsLeftOut([Values((byte) 27, (byte) 28, (byte) 102, (byte) 104, (byte) 105)] byte mode) {
         List(0, 1);
         long noLook = List(0, 1).Id, noItem = List(0, 1).Id;
         using (var context = new Ms2Context(test.Options)) {
-            var row = context.UgcMarketItem.Single(entry => entry.Id == noLook);
-            row.Look = null!;
+            RemoveLook(context, noLook);
             context.UgcMarketItem.Single(entry => entry.Id == noItem).ItemId = 1;
             context.SaveChanges();
         }
