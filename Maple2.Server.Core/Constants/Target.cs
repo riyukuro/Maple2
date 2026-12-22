@@ -60,6 +60,10 @@ public static class Target {
     public static int MaxConnectionsPerIp = 200;
     public static int MaxWaitingPerIp = 20;
 
+    // SESSION_HOLD_SECONDS: how long a Game server holds the character of a client whose connection was lost and that
+    // agreed on the SessionResume extension; 0 = never, and the extension is not offered.
+    public static TimeSpan SessionHold = TimeSpan.FromSeconds(60);
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -216,6 +220,7 @@ public static class Target {
             ChannelCapacity = channelCapacity;
         }
 
+        SessionHold = ParseSessionHold(Environment.GetEnvironmentVariable("SESSION_HOLD_SECONDS"));
         LoginWait = ParseLoginWait(Environment.GetEnvironmentVariable("LOGIN_WAIT_SECONDS"));
         MaxConnections = Limit("MAX_CONNECTIONS", MaxConnections);
         MaxConnectionsPerIp = Limit("MAX_CONNECTIONS_PER_IP", MaxConnectionsPerIp);
@@ -228,6 +233,9 @@ public static class Target {
 
     // A day at most: a timer takes no wait of more than 49 days.
     public static TimeSpan ParseLoginWait(string? value) => TimeSpan.FromSeconds(Math.Min(ParseLimit(value, 30), 24 * 60 * 60));
+
+    // Ten minutes at most: a held character keeps its place on the map and in its party.
+    public static TimeSpan ParseSessionHold(string? value) => TimeSpan.FromSeconds(Math.Min(ParseLimit(value, 60), 10 * 60));
 
     private static int Limit(string name, int standard) => ParseLimit(Environment.GetEnvironmentVariable(name), standard);
 

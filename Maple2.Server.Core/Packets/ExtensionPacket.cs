@@ -20,6 +20,10 @@ public enum ExtensionCommand : byte {
     // Client: bool ride, u8 sync number, one movement record, i32 client tick. Server, to the other players that agreed
     // on RemoteMotion: bool ride, i32 object id, the record.
     RemoteMotion = 4,
+    // Server, on a game connection with SessionResume: 32 bytes, the token the next lost connection is resumed with
+    // (Network/ResumeToken.cs); a newer one replaces it. Client: no body, it is about to close the connection on
+    // purpose, so the session is not held.
+    SessionResume = 5,
 }
 
 public static class ExtensionPacket {
@@ -27,6 +31,13 @@ public static class ExtensionPacket {
         var pWriter = Packet.Of(SendOp.Extension, 5 + url.Length * 2);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.WebLogin);
         pWriter.WriteUnicodeString(url);
+        return pWriter;
+    }
+
+    public static ByteWriter ResumeToken(ReadOnlySpan<byte> token) {
+        var pWriter = Packet.Of(SendOp.Extension, 3 + token.Length);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.SessionResume);
+        pWriter.WriteBytes(token.ToArray());
         return pWriter;
     }
 

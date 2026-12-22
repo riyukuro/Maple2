@@ -16,12 +16,13 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
         Metric = 1,
     }
 
-    // The packet for the log. The server moves and the news answer carry the token that lets a client in: their size only.
+    // The packet for the log. The server moves, the news answer and an extension's command carry the token that lets a client in: their size only.
     private static string Dump(SendOp op, byte[]? packet) {
         if (packet == null) {
             return "No packet found";
         }
         return op is SendOp.LoginToGame or SendOp.GameToLogin or SendOp.GameToGame or SendOp.NewsNotification
+                or SendOp.Extension
             ? $"{packet.Length} bytes, not shown: a token"
             : packet.ToHexString(packet.Length, ' ');
     }

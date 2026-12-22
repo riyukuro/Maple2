@@ -11,6 +11,10 @@ public enum ServerExtension {
     // starts (extension command RemoteMotion) beside the UserSync or RideSync that carries it when it ends, and the
     // copy goes on to the players whose connection agreed on it as well.
     RemoteMotion = 2,
+    // A session that outlives its connection (game connections only, offered with Target.SessionHold): after a lost
+    // connection the character stays in its field for that time, and the client comes back into it with the
+    // original's reconnect packets and the token of the extension command SessionResume (Network/Session.Resume.cs).
+    SessionResume = 5,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).

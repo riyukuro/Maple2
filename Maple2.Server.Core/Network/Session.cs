@@ -10,6 +10,7 @@ using Maple2.Model.Enum;
 using Maple2.PacketLib.Crypto;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -21,7 +22,7 @@ public enum PatchType : byte {
     Ignore = 2,
 }
 
-public abstract class Session : IDisposable {
+public abstract partial class Session : IDisposable {
     public const uint VERSION = 2525; // KMS2 2022-04-13
     private const uint BLOCK_IV = 23; // TODO: should this be variable
 
@@ -80,7 +81,7 @@ public abstract class Session : IDisposable {
     public long CharacterId { get; protected set; }
     // True once the client logged in on this connection: it may send long packets from then on.
     protected virtual bool LoggedIn => AccountId != 0;
-    internal bool WaitsForLogin => !LoggedIn;
+    internal bool WaitsForLogin => !LoggedIn && !Carries;
 
     // Closes a connection that does not log in (Target.LoginWait).
     private Timer? loginTimer;
@@ -158,6 +159,8 @@ public abstract class Session : IDisposable {
         disposed = true;
         State = SessionState.Disconnected;
         loginTimer?.Dispose();
+        holdTimer?.Dispose();
+        carrier?.Cut();
         try {
             Complete();
         } catch (Exception ex) {
@@ -176,7 +179,8 @@ public abstract class Session : IDisposable {
         } catch (Exception ex) {
             Logger.Debug(ex, "CloseClient failed");
         }
-        Ended?.Invoke(this);
+        End();
+        served?.LinkLost(this); // closed by itself, not with the session it carried
     }
 
     protected void Complete() {
@@ -199,6 +203,9 @@ public abstract class Session : IDisposable {
 
         if (Interlocked.Exchange(ref disconnecting, 1) == 1) return;
         Logger.Information("Disconnected {Session} at {Caller} in {FilePath} on line {LineNumber}", this, caller, filePath, line);
+
+        // A resumed session's packets are in the queue of the connection that carries it.
+        carrier?.Close(reset, caller, line, filePath, settleMs);
 
         // Drain the send queue before disposing — ensures queued packets (e.g. migration)
         // are delivered to the client before the connection is closed.
@@ -332,14 +339,14 @@ public abstract class Session : IDisposable {
     // is closed; not while a handler runs, which may be the login: ending the account's other session takes long.
     private void LoginWaitOver() {
         try {
-            if (disposed || LoggedIn) return;
+            if (disposed || !WaitsForLogin) return;
 
             if (!Monitor.TryEnter(InlineGate)) {
                 loginTimer?.Change(LoginRecheck, Timeout.InfiniteTimeSpan);
                 return;
             }
             try {
-                if (LoggedIn) return;
+                if (!WaitsForLogin) return;
             } finally {
                 Monitor.Exit(InlineGate);
             }
@@ -376,12 +383,13 @@ public abstract class Session : IDisposable {
 
             while (!disposed && pipeScheduler.OutputAvailableAsync().Result) {
                 pipeScheduler.ProcessQueue();
-                OnLoop?.Invoke();
+                RunLoop();
             }
         } catch (Exception ex) {
             if (!disposed) {
                 Logger.Error(ex, "Exception on session thread");
             }
+            served?.Cut();
         } finally { Cut(); }
     }
 
@@ -461,7 +469,16 @@ public abstract class Session : IDisposable {
             Logger.Debug(ex, "WriteRecvPipe exception during disposal account={AccountId} char={CharacterId}", AccountId, CharacterId);
         } catch (Exception ex) {
             Logger.Debug(ex, "WriteRecvPipe exception account={AccountId} char={CharacterId}", AccountId, CharacterId);
-            Cut();
+            if ((served ?? this).window == null) {
+                Cut();
+                return;
+            }
+            // What arrived before is still handled, then ReadRecvPipe sees the loss.
+            try {
+                await writer.CompleteAsync();
+            } catch (Exception complete) {
+                Logger.Debug(complete, "The end of the receive pipe failed");
+            }
         }
     }
 
@@ -475,7 +492,7 @@ public abstract class Session : IDisposable {
         Span<byte> field = stackalloc byte[sizeof(int)];
         buffer.Slice(FRAME_LENGTH_OFFSET, sizeof(int)).CopyTo(field);
         int length = BinaryPrimitives.ReadInt32LittleEndian(field);
-        int max = LoggedIn ? MAX_FRAME : MAX_FRAME_BEFORE_LOGIN;
+        int max = WaitsForLogin ? MAX_FRAME_BEFORE_LOGIN : MAX_FRAME;
         if (length >= 0 && length <= max) {
             return false;
         }
@@ -486,6 +503,7 @@ public abstract class Session : IDisposable {
     }
 
     private async Task ReadRecvPipe(PipeReader reader) {
+        bool lost = false;
         try {
             ReadResult result;
             do {
@@ -504,12 +522,7 @@ public abstract class Session : IDisposable {
                     }
 
                     try {
-                        MarkReceived(Environment.TickCount64);
-#if DEBUG
-                        LogRecv(packet.Buffer);
-#endif
-                        OnReceived(packet.Buffer, packet.Available);
-                        OnPacket?.Invoke(this, packet); // handle packet
+                        Receive(packet);
                     } finally {
                         packet.Dispose();
                     }
@@ -518,6 +531,7 @@ public abstract class Session : IDisposable {
 
                 reader.AdvanceTo(buffer.Start, buffer.End);
             } while (!disposed && !result.IsCompleted);
+            lost = true;
         } catch (Exception ex) {
             // Stop web crawlers
             if (ex.Message.StartsWith("Packet has invalid sequence header")) {
@@ -532,7 +546,7 @@ public abstract class Session : IDisposable {
             if (!disposed) {
                 Logger.Error(ex, "Exception reading recv packet || AccountId: {AccountId}, CharacterId: {CharacterId}", AccountId, CharacterId);
             }
-        } finally { Cut(); }
+        } finally { LinkEnded(lost); }
     }
 
 
@@ -551,7 +565,7 @@ public abstract class Session : IDisposable {
     protected virtual void OnReceived(byte[] packet, int length) { }
 
     private void SendInternal(byte[] packet, int length) {
-        if (disposed || disconnecting == 1) return;
+        if (disposed || disconnecting == 1 || served != null) return;
         OnSending(packet, length);
 #if DEBUG
         LogSend(packet, length);
@@ -566,14 +580,7 @@ public abstract class Session : IDisposable {
         // Queue the raw packet for background processing
         // Make a copy since the caller may reuse the buffer
         byte[] packetCopy = packet.Take(length).ToArray();
-        StartSendWorker();
-        try {
-            sendQueue.Add((packetCopy, length));
-        } catch (InvalidOperationException) {
-            // Queue was completed/disposed
-            Logger.Debug("SendQueue add failed - queue completed");
-            return;
-        }
+        if (!(window is { } sent ? SendNumbered(sent, packetCopy) : Enqueue(packetCopy))) return;
         OnSent(packet, length);
     }
 
@@ -597,7 +604,7 @@ public abstract class Session : IDisposable {
                     }
                 }, TaskContinuationOptions.OnlyOnFaulted);
 
-                Cut();
+                LinkEnded(true);
                 return;
             }
 
@@ -609,11 +616,11 @@ public abstract class Session : IDisposable {
             // Connection was closed by the client or is no longer valid
             sendFailed = true;
             Logger.Debug("SendRaw connection closed account={AccountId} char={CharacterId}", AccountId, CharacterId);
-            Cut();
+            LinkEnded(true);
         } catch (Exception ex) {
             sendFailed = true;
             Logger.Warning(ex, "[LIFECYCLE] SendRaw write failed account={AccountId} char={CharacterId}", AccountId, CharacterId);
-            Cut();
+            LinkEnded(true);
         }
     }
 
@@ -668,7 +675,7 @@ public abstract class Session : IDisposable {
             case SendOp.Insignia:
                 break;
             default:
-                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", packet.ToHexString(length, ' '));
+                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", SendText(packet, length));
                 break;
         }
     }
@@ -691,10 +698,21 @@ public abstract class Session : IDisposable {
         }
     }
 
-    // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password or the ticket).
+    // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password
+    // or the ticket) and of a reconnect request (it holds the resume token).
     public static string RecvText(byte[] packet) {
-        var opcode = (RecvOp) (short) (packet[1] << 8 | packet[0]);
-        return opcode == RecvOp.ResponseLogin ? $"{packet.Length} bytes (a login: not shown)" : packet.ToHexString(packet.Length, ' ');
+        return (RecvOp) (short) (packet[1] << 8 | packet[0]) switch {
+            RecvOp.ResponseLogin => $"{packet.Length} bytes (a login: not shown)",
+            RecvOp.Reconnect => $"{packet.Length} bytes (a reconnect: not shown)",
+            _ => packet.ToHexString(packet.Length, ' '),
+        };
+    }
+
+    // The same for a sent packet: only the length of a resume token.
+    public static string SendText(byte[] packet, int length) {
+        return length > 2 && (SendOp) (short) (packet[1] << 8 | packet[0]) == SendOp.Extension && packet[2] == (byte) ExtensionCommand.SessionResume
+            ? $"{length} bytes (a resume token: not shown)"
+            : packet.ToHexString(length, ' ');
     }
 
     // LOCAL TEST HOOK: TST_PKT_DIR set -> append each client-sent packet to <dir>/pkt.<CharacterId>.log as "op<TAB>len<TAB>hex"
@@ -707,13 +725,17 @@ public abstract class Session : IDisposable {
         TstAppend(CharacterId, TstText(op, packet));
     }
 
-    // The TST_PKT_DIR line of a received packet: a login shows its length only, as in the packet log (RecvText).
+    // The TST_PKT_DIR line of a received packet: a login or a reconnect shows its length only, as in the packet log
+    // (RecvText).
     public static string TstText(short op, ReadOnlySpan<byte> packet) =>
-        (RecvOp) op == RecvOp.ResponseLogin
-            ? $"0x{op:X4}\t{packet.Length}\t(a login: not shown)"
-            : $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}";
+        (RecvOp) op switch {
+            RecvOp.ResponseLogin => $"0x{op:X4}\t{packet.Length}\t(a login: not shown)",
+            RecvOp.Reconnect => $"0x{op:X4}\t{packet.Length}\t(a reconnect: not shown)",
+            _ => $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}",
+        };
 
     public string ExtractIp() {
+        string name = Link.name; // a resumed session's client may have come back from another address
         int lastColon = name.LastIndexOf(':');
         if (name.StartsWith('[') && name.Contains(']')) {
             int endBracket = name.IndexOf(']');

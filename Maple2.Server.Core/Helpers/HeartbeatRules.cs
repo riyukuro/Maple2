@@ -42,6 +42,10 @@ public static class HeartbeatRules {
     // One heartbeat round for a session, on the login server and on a channel alike: a silent session is cut
     // (false), any other is asked.
     public static bool Ask(Session session, long nowMs) {
+        // A held session has no client to ask; the hold ends by its own time.
+        if (session.Held) {
+            return true;
+        }
         if (IsSilent(session.LastReceivedMs, session.UnansweredAsks, nowMs)) {
             session.Cut();
             return false;

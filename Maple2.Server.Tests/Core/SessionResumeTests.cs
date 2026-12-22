@@ -1,0 +1,573 @@
+using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using Maple2.PacketLib.Crypto;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using CoreSession = Maple2.Server.Core.Network.Session;
+
+namespace Maple2.Server.Tests.Core;
+
+// A session that agreed on SessionResume, over real connections: it is held when its connection is lost, and goes on
+// with the client's next one with nothing lost and nothing twice.
+public class SessionResumeTests {
+    private const int HeaderSize = 6;
+    private const uint BlockIv = 23;
+    private const SendOp State = SendOp.Notice; // any packet of the game
+    private const RecvOp Request = RecvOp.UserChat; // any request of the client
+    private const int Wait = 5000;
+
+    private sealed class HeldSession(TcpClient client, TimeSpan hold) : CoreSession(client) {
+        public readonly List<int> Requests = [];
+        public volatile bool MayHold = true;
+        public int HeldCount;
+        public int ResumedCount;
+        public int ConfirmedCount;
+        public int Disposes;
+        public int Loops;
+        public Action? WhenHeld;
+
+        protected override PatchType Type => PatchType.Ignore;
+        protected override TimeSpan HoldTime => hold;
+        protected override bool CanHold => MayHold;
+
+        public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
+
+        public void Record() {
+            OnPacket += (_, packet) => {
+                if (packet.Read<RecvOp>() == Request) {
+                    lock (Requests) Requests.Add(packet.ReadInt());
+                }
+            };
+            OnLoop += () => Interlocked.Increment(ref Loops);
+        }
+
+        public int[] Got() {
+            lock (Requests) return Requests.ToArray();
+        }
+
+        public bool ResumeOn(CoreSession by, int sequence) => Resume(by, sequence, Bytes(SendOp.Extension, -1), Bytes(SendOp.Reconnect, 1));
+
+        protected override void OnHeld() {
+            HeldCount++;
+            WhenHeld?.Invoke();
+        }
+
+        protected override void OnResumed() => ResumedCount++;
+        protected override void OnResumeConfirmed() => ConfirmedCount++;
+
+        protected override void Dispose(bool disposing) {
+            Interlocked.Increment(ref Disposes);
+            base.Dispose(disposing);
+        }
+    }
+
+    private static byte[] Bytes(SendOp op, int value) {
+        byte[] packet = new byte[6];
+        BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort) op);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(2), value);
+        return packet;
+    }
+
+    private static byte[] Bytes(RecvOp op, int value) => Bytes((SendOp) (ushort) op, value);
+
+    // The client's side of a connection, with the numbers and the kept packets it takes from one to the next.
+    private sealed class Client : IDisposable {
+        private readonly object gate = new();
+        private readonly List<(int Number, byte[] Packet)> kept = [];
+        private TcpClient tcp = null!;
+        private MapleCipher.Encryptor cipher = null!;
+        private int sent;
+        public int Received;
+        // The count at the loss: what comes on the next connection is not counted until the server's RetransmitRequest.
+        public int LastReceived;
+        private bool resuming;
+        public bool AnswersPing = true;
+        public int CountError;
+        public readonly List<int> States = [];
+        public readonly List<SendOp> Ops = [];
+
+        public CoreSession Connect(Func<TcpClient, CoreSession> make) {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var next = new TcpClient();
+            next.Connect(IPAddress.Loopback, ((IPEndPoint) listener.LocalEndpoint).Port);
+            CoreSession session = make(listener.AcceptTcpClient());
+            listener.Stop();
+            session.Start();
+            var hello = new byte[HeaderSize + 19];
+            next.GetStream().ReadExactly(hello);
+            lock (gate) {
+                if (!resuming) {
+                    LastReceived = Received;
+                }
+                resuming = true;
+                tcp = next;
+                cipher = new MapleCipher.Encryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 6), BlockIv);
+            }
+            var decryptor = new MapleCipher.Decryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 10), BlockIv);
+            new Thread(() => Read(next, decryptor, hello)) { IsBackground = true }.Start();
+            return session;
+        }
+
+        // The counts start behind ResponseKey.
+        public void Login() {
+            lock (gate) {
+                Write(Bytes(RecvOp.ResponseKey, 0));
+                sent = 0;
+                Received = 0;
+                resuming = false;
+            }
+        }
+
+        public void Send(int request, bool lost = false) {
+            lock (gate) {
+                byte[] packet = Bytes(Request, request);
+                kept.Add((++sent, packet));
+                if (!lost) {
+                    Write(packet);
+                }
+            }
+        }
+
+        public int[] Got() {
+            lock (gate) return States.ToArray();
+        }
+
+        public void Drop() {
+            tcp.LingerState = new LingerOption(true, 0);
+            tcp.Close();
+        }
+
+        public void Dispose() => tcp.Dispose();
+
+        private void Write(byte[] packet) {
+            ByteWriter frame = cipher.Encrypt(packet, 0, packet.Length);
+            try {
+                tcp.GetStream().Write(frame.Buffer, 0, frame.Length);
+            } catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException) { /* lost */ }
+        }
+
+        private void Read(TcpClient from, MapleCipher.Decryptor decryptor, byte[] hello) {
+            // The hello is not encrypted, but the cipher's state goes on with its header.
+            byte[] data = new byte[1 << 20];
+            hello.CopyTo(data, 0);
+            int length = hello.Length;
+            bool greeted = false;
+            try {
+                while (true) {
+                    int n = from.GetStream().Read(data, length, data.Length - length);
+                    if (n == 0) return;
+                    length += n;
+                    while (true) {
+                        int used = decryptor.TryDecrypt(new ReadOnlySequence<byte>(data, 0, length), out PoolByteReader packet);
+                        if (used <= 0) break;
+                        using (packet) {
+                            lock (gate) {
+                                if (greeted && tcp == from) Take(packet);
+                                greeted = true;
+                            }
+                        }
+                        Buffer.BlockCopy(data, used, data, 0, length -= used);
+                    }
+                }
+            } catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException) { /* closed */ }
+        }
+
+        private void Take(PoolByteReader packet) {
+            Received++;
+            var op = packet.Read<SendOp>();
+            if (packet.Available < 4) return;
+            int value = packet.ReadInt();
+            Ops.Add(op);
+            switch (op) {
+                case State:
+                    States.Add(value);
+                    return;
+                case SendOp.Ping:
+                    kept.RemoveAll(entry => entry.Number <= value);
+                    sent++;
+                    if (AnswersPing) {
+                        Write(Bytes(RecvOp.Pong, Received + CountError));
+                    }
+                    return;
+                case SendOp.FinalizeReconnect:
+                    Received = value;
+                    resuming = false;
+                    int seen = packet.ReadInt();
+                    Write(Bytes(RecvOp.ReconnectUnk, seen));
+                    kept.RemoveAll(entry => entry.Number <= seen);
+                    sent = seen;
+                    for (int i = 0; i < kept.Count; i++) {
+                        kept[i] = (++sent, kept[i].Packet);
+                        Write(kept[i].Packet);
+                    }
+                    Write(Bytes(RecvOp.FinalizeReconnect, sent));
+                    return;
+            }
+        }
+    }
+
+    private static HeldSession Login(Client client, double holdSeconds = 60, bool agreed = true) {
+        var session = (HeldSession) client.Connect(tcp => {
+            var made = new HeldSession(tcp, TimeSpan.FromSeconds(holdSeconds));
+            made.Agree(agreed ? [ServerExtension.SessionResume] : []);
+            made.Record();
+            return made;
+        });
+        client.Login();
+        client.Send(0);
+        Until(() => session.Got().Length == 1, "the first request came in");
+        return session;
+    }
+
+    private static CoreSession Reconnect(Client client, HeldSession session, bool expected = true) {
+        CoreSession by = client.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        // The request itself is unnumbered here: the client's own sending does the numbering.
+        Assert.That(session.ResumeOn(by, client.LastReceived), Is.EqualTo(expected));
+        return by;
+    }
+
+    private static void Send(CoreSession session, params int[] values) {
+        foreach (int value in values) {
+            byte[] packet = Bytes(State, value);
+            session.Send(packet);
+        }
+    }
+
+    private static void Until(Func<bool> condition, Func<string> what) {
+        if (!SpinWait.SpinUntil(condition, Wait)) {
+            Assert.Fail(what());
+        }
+    }
+
+    private static string Inside(CoreSession session) => string.Join(", ", new[] { "held", "holdOver", "windowOff", "waitsForAck", "waitsForEnd",
+        "received", "disconnecting", "disposed", "sendFailed" }.Select(name => $"{name} {typeof(CoreSession).GetField(name,
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(session)}"));
+
+    private static void Until(Func<bool> condition, string what) => Assert.That(SpinWait.SpinUntil(condition, Wait), Is.True, what);
+
+    private static void Hold(Client client, HeldSession session) {
+        client.Drop();
+        Until(() => session.Held && session.HeldCount == 1, "held");
+    }
+
+    private static int[] Range(int first, int last) => Enumerable.Range(first, last - first + 1).ToArray();
+
+    [Test]
+    public void ALostConnection_HoldsTheSession_AndAResumeSendsWhatWasMissed() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Send(session, 1, 2, 3);
+        Until(() => client.Got().Length == 3, "the first states came");
+
+        Hold(client, session);
+        client.Send(1, lost: true); // written into the dead connection
+        Send(session, 4, 5);
+        Assert.That(session.Closed, Is.False);
+
+        using CoreSession by = Reconnect(client, session);
+        Send(session, 6);
+        Until(() => client.Got().Length == 6 && session.Got().Length == 2 && session.ConfirmedCount == 1, "all came");
+        client.Send(2);
+        Until(() => session.Got().Length == 3, "new requests come in");
+
+        Assert.Multiple(() => {
+            Assert.That(client.Got(), Is.EqualTo(Range(1, 6)));
+            Assert.That(session.Got(), Is.EqualTo(new[] { 0, 1, 2 }));
+            Assert.That(session.Held, Is.False);
+            Assert.That(session.ResumedCount, Is.EqualTo(1));
+            Assert.That(session.Disposes, Is.Zero);
+        });
+    }
+
+    // The common case of a changed network: the server has not seen the end of the old connection.
+    [Test]
+    public void AConnectionTheServerStillThinksOpen_IsClosedByTheResume() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Send(session, 1, 2);
+        Until(() => client.Got().Length == 2, "the first states came");
+        client.Send(1, lost: true);
+
+        // The old connection is never closed here.
+        using CoreSession by = Reconnect(client, session);
+        Send(session, 3);
+        Until(() => client.Got().Length == 3 && session.Got().Length == 2, "all came");
+
+        Assert.Multiple(() => {
+            Assert.That(client.Got(), Is.EqualTo(Range(1, 3)));
+            Assert.That(session.Got(), Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(session.HeldCount, Is.EqualTo(1), "it was held in between, with all a hold does");
+            Assert.That(session.Closed, Is.False);
+        });
+    }
+
+    [Test]
+    public void ASecondLossBeforeTheClientAnswered_LosesNothing() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Send(session, 1, 2);
+        Until(() => client.Got().Length == 2, "the first states came");
+        Hold(client, session);
+        client.Send(1, lost: true);
+        Send(session, 3);
+
+        // A connection that dies before anything reaches the client.
+        var dead = new Client();
+        CoreSession first = dead.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        dead.Received = 0;
+        dead.Drop();
+        session.ResumeOn(first, client.Received);
+        Until(() => session.Held && session.HeldCount == 2, "held again");
+        Send(session, 4);
+
+        using CoreSession by = Reconnect(client, session);
+        Until(() => client.Got().Length == 4 && session.Got().Length == 2, "all came");
+        Assert.That(client.Got(), Is.EqualTo(Range(1, 4)));
+        Assert.That(session.Got(), Is.EqualTo(new[] { 0, 1 }));
+    }
+
+    [Test]
+    public void ManyLossesUnderTraffic_LoseNothingAndRepeatNothing() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        int state = 0;
+        bool stop = false;
+        var sender = new Thread(() => {
+            while (!Volatile.Read(ref stop)) {
+                Send(session, ++state);
+                if (state % 50 == 0) Thread.Sleep(1);
+            }
+        });
+        sender.Start();
+        int request = 0;
+        for (int round = 0; round < 20; round++) {
+            for (int i = 0; i < 20; i++) client.Send(++request);
+            Thread.Sleep(20);
+            if (round % 2 == 0) {
+                client.Drop();
+                client.Send(++request, lost: true);
+            }
+            Reconnect(client, session);
+        }
+        client.Send(++request);
+        Volatile.Write(ref stop, true);
+        sender.Join();
+        Until(() => client.Got().Length >= state && session.Got().Length >= request + 1,
+            () => $"all came: {client.Got().Length} of {state}, {session.Got().Length} of {request + 1}; {Inside(session)}");
+
+        Assert.That(client.Got(), Is.EqualTo(Range(1, state)));
+        Assert.That(session.Got(), Is.EqualTo(Range(0, request)));
+        Assert.That(session.Disposes, Is.Zero);
+    }
+
+    [Test]
+    public void AHoldThatNobodyResumes_ClosesOnce() {
+        using var client = new Client();
+        using HeldSession session = Login(client, holdSeconds: 0.5);
+        int loops = session.Loops;
+        Hold(client, session);
+        Until(() => session.Closed && session.Disposes > 0, "closed after the hold");
+        Thread.Sleep(300);
+        Assert.Multiple(() => {
+            Assert.That(session.Disposes, Is.EqualTo(1));
+            Assert.That(session.Loops, Is.GreaterThan(loops + 1), "its scheduler ran while held");
+        });
+        using var late = new Client();
+        CoreSession by = late.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        Assert.That(session.ResumeOn(by, client.Received), Is.False);
+        Assert.That(by.Closed, Is.False, "refusing is the caller's");
+        by.Dispose();
+    }
+
+    [Test]
+    public void AHoldOverItsSize_Ends() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Hold(client, session);
+        byte[] large = new byte[64 * 1024];
+        BinaryPrimitives.WriteUInt16LittleEndian(large, (ushort) State);
+        for (int i = 0; i <= CoreSession.RESUME_WINDOW_BYTES / large.Length; i++) {
+            session.Send(large);
+        }
+        Until(() => session.Closed, "closed");
+        Assert.That(session.Disposes, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AConnectedClient_ConfirmsWhatItGot() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        byte[] large = new byte[16 * 1024];
+        BinaryPrimitives.WriteUInt16LittleEndian(large, (ushort) State);
+        for (int i = 0; i < 400; i++) {
+            session.Send(large);
+            if (i % 8 == 0) Thread.Sleep(2);
+        }
+        Until(() => session.KeptBytes < 128 * 1024, "the confirmed packets are dropped");
+    }
+
+    [Test]
+    public void AClientThatCountsWrong_GoesOn_ButIsNotHeld() {
+        using var client = new Client { CountError = 1 };
+        using HeldSession session = Login(client);
+        byte[] large = new byte[70 * 1024];
+        BinaryPrimitives.WriteUInt16LittleEndian(large, (ushort) State);
+        session.Send(large);
+        Until(() => client.Ops.Contains(SendOp.Ping), "asked");
+        client.Send(1);
+        Until(() => session.Got().Length == 2, "goes on");
+        client.Drop();
+        Until(() => session.Closed, "closed at the loss");
+        Assert.That(session.HeldCount, Is.Zero);
+    }
+
+    [Test]
+    public void WithoutTheExtension_ALossClosesAtOnce_AndNothingIsAdded() {
+        using var client = new Client();
+        using HeldSession session = Login(client, agreed: false);
+        for (int i = 1; i <= 2000; i++) {
+            Send(session, i);
+        }
+        Until(() => client.Got().Length == 2000, "all came");
+        Assert.That(client.Ops.Distinct(), Is.EqualTo(new[] { State }), "no packet of the connection's own");
+        client.Drop();
+        Until(() => session.Closed, "closed");
+        Assert.That(session.HeldCount, Is.Zero);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ASessionThatMayNotBeHeld_ClosesAtTheLoss(bool leaves) {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        if (leaves) session.Leaves = true;
+        else session.MayHold = false;
+        client.Drop();
+        Until(() => session.Closed, "closed");
+        Assert.That(session.HeldCount, Is.Zero);
+        Assert.That(session.Disposes, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ADisconnectWhileHeld_EndsTheHold() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Hold(client, session);
+        session.Disconnect();
+        Until(() => session.Closed, "closed");
+        Assert.That(session.Disposes, Is.EqualTo(1));
+        using CoreSession by = Reconnect(client, session, expected: false);
+    }
+
+    [Test]
+    public void ADisconnectAfterAResume_ClosesTheNewConnection() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Hold(client, session);
+        using CoreSession by = Reconnect(client, session);
+        Until(() => session.ConfirmedCount == 1, "resumed");
+        session.Disconnect();
+        Until(() => session.Closed && by.Closed, "both closed");
+        Assert.That(session.Disposes, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ASequenceThatWasNeverSent_IsRefused_AndTheHoldGoesOn() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Send(session, 1);
+        Until(() => client.Got().Length == 1, "came");
+        Hold(client, session);
+        using var other = new Client();
+        CoreSession wrong = other.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        Assert.That(session.ResumeOn(wrong, 1000), Is.False);
+        Assert.That(session.Held, Is.True);
+        wrong.Dispose();
+        using CoreSession by = Reconnect(client, session);
+        Send(session, 2);
+        Until(() => client.Got().Length == 2, "goes on");
+    }
+
+    // A held position does not pile up, and what only the lost connection could use is not sent to the next.
+    [Test]
+    public void WhileHeld_OnlyTheNewestMovementWaits() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Hold(client, session);
+        int before = session.KeptBytes;
+        for (int i = 0; i < 1000; i++) {
+            byte[] sync = Bytes(SendOp.UserSync, 77);
+            session.Send(sync);
+        }
+        byte[] beat = Bytes(SendOp.RequestHeartbeat, 1);
+        session.Send(beat);
+        Assert.That(session.KeptBytes - before, Is.EqualTo(6));
+    }
+
+    [Test]
+    public void AToken_IsGoodUntilTheClientHasTheNext() {
+        var tokens = new ResumeToken();
+        Assert.That(tokens.Matches(new byte[ResumeToken.SIZE]), Is.False, "none yet");
+        byte[] first = tokens.Next();
+        Assert.That(tokens.Matches(first), Is.True);
+        Assert.That(tokens.Matches(first.AsSpan(1)), Is.False);
+        byte[] second = tokens.Next(first);
+        Assert.That(tokens.Matches(first) && tokens.Matches(second), Is.True, "the client has one of the two");
+        byte[] third = tokens.Next(first);
+        Assert.Multiple(() => {
+            Assert.That(tokens.Matches(first), Is.True);
+            Assert.That(tokens.Matches(second), Is.False);
+            Assert.That(tokens.Matches(third), Is.True);
+        });
+        tokens.Confirm();
+        Assert.That(tokens.Matches(first), Is.False, "used");
+        Assert.That(tokens.Matches(third), Is.True);
+        Assert.That(first, Is.Not.EqualTo(second));
+    }
+
+    [Test]
+    public void RefusedResumes_AreLimitedPerAddress() {
+        long now = 0;
+        var limiter = new ResumeTryLimiter(3, () => now);
+        for (int i = 0; i < 3; i++) {
+            Assert.That(limiter.Allows("a"), Is.True);
+            limiter.Refused("a");
+        }
+        Assert.That(limiter.Allows("a"), Is.False);
+        Assert.That(limiter.Allows("b"), Is.True);
+        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
+        Assert.That(limiter.Allows("a"), Is.True);
+
+        var none = new ResumeTryLimiter(0, () => now);
+        for (int i = 0; i < 1000; i++) none.Refused("a");
+        Assert.That(none.Allows("a"), Is.True);
+    }
+
+    [Test]
+    public void TheToken_IsInNoLog() {
+        byte[] token = Enumerable.Repeat((byte) 0xAB, ResumeToken.SIZE).ToArray();
+        ByteWriter sent = Maple2.Server.Core.Packets.ExtensionPacket.ResumeToken(token);
+        Assert.That(CoreSession.SendText(sent.Buffer, sent.Length), Does.Not.Contain("AB AB"));
+        byte[] request = [(byte) RecvOp.Reconnect, 0, .. token];
+        Assert.That(CoreSession.RecvText(request), Does.Not.Contain("AB AB"));
+        Assert.That(CoreSession.TstText((short) RecvOp.Reconnect, request), Does.Not.Contain("ABAB"));
+    }
+
+    [TestCase(null, 60)]
+    [TestCase("0", 0)]
+    [TestCase("30", 30)]
+    [TestCase("-1", 60)]
+    [TestCase("x", 60)]
+    [TestCase("999999", 600)]
+    public void TheHoldTime_IsASetting(string? value, int seconds) {
+        Assert.That(Target.ParseSessionHold(value), Is.EqualTo(TimeSpan.FromSeconds(seconds)));
+    }
+}

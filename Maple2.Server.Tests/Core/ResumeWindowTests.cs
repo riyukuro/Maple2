@@ -1,0 +1,111 @@
+using System.Collections.Generic;
+using System.Linq;
+using Maple2.Server.Core.Network;
+
+namespace Maple2.Server.Tests.Core;
+
+public class ResumeWindowTests {
+    private static byte[] Packet(byte id, int length = 10) {
+        var packet = new byte[length];
+        packet[0] = id;
+        return packet;
+    }
+
+    private static byte[] Ids(IEnumerable<byte[]>? packets) => packets!.Select(packet => packet[0]).ToArray();
+
+    private static bool None(byte[] _) => false;
+
+    [Test]
+    public void ReplaySendsOnlyWhatTheClientMissesAfterTheResult() {
+        var window = new ResumeWindow(1000);
+        for (byte i = 1; i <= 5; i++) window.Add(Packet(i));
+        window.BeginHold();
+        window.Add(Packet(6));
+
+        Assert.That(Ids(window.Replay(3, Packet(100), None)), Is.EqualTo(new byte[] { 100, 4, 5, 6 }));
+        Assert.That((window.First, window.Last, window.Held), Is.EqualTo((4, 7, false)));
+    }
+
+    [Test]
+    public void SecondLossDuringTheReplayStaysExact() {
+        var window = new ResumeWindow(1000);
+        for (byte i = 1; i <= 5; i++) window.Add(Packet(i));
+        window.BeginHold();
+        window.Replay(3, Packet(100), None);
+        // The client got the result (4) and packet 4 (5), then lost the connection again.
+        window.BeginHold();
+        window.Add(Packet(6));
+
+        Assert.That(Ids(window.Replay(5, Packet(101), None)), Is.EqualTo(new byte[] { 101, 5, 6 }));
+    }
+
+    [Test]
+    public void AckFreesAndRefusesNumbersNeverSent() {
+        var window = new ResumeWindow(1000);
+        for (byte i = 1; i <= 4; i++) window.Add(Packet(i));
+
+        Assert.That(window.Ack(3), Is.True);
+        Assert.That((window.First, window.Bytes), Is.EqualTo((4, 10)));
+        Assert.That(window.Ack(2), Is.True, "an older confirmation frees nothing");
+        Assert.That(window.Ack(5), Is.False);
+        Assert.That(window.Ack(-1), Is.False);
+        Assert.That((window.First, window.Bytes), Is.EqualTo((4, 10)));
+    }
+
+    [Test]
+    public void ConnectedWindowStaysUnderItsCapAndRefusesAClientTooFarBehind() {
+        var window = new ResumeWindow(100);
+        for (int i = 1; i <= 1000; i++) {
+            Assert.That(window.Add(Packet((byte) i)), Is.True);
+            Assert.That(window.Bytes, Is.LessThanOrEqualTo(100));
+        }
+        window.BeginHold();
+
+        Assert.That(window.Replay(989, Packet(100), None), Is.Null);
+        Assert.That(window.Replay(1001, Packet(100), None), Is.Null);
+        Assert.That(window.Held, Is.True, "a refused resume leaves the hold");
+        Assert.That(window.Replay(990, Packet(100), None), Has.Count.EqualTo(11));
+    }
+
+    [Test]
+    public void PacketLargerThanTheCapIsNotKept() {
+        var window = new ResumeWindow(100);
+        window.Add(Packet(1, 200));
+
+        Assert.That((window.First, window.Last, window.Bytes), Is.EqualTo((2, 1, 0)));
+    }
+
+    [Test]
+    public void HoldOverItsCapSaysSo() {
+        var window = new ResumeWindow(100);
+        window.BeginHold();
+        for (byte i = 0; i < 10; i++) Assert.That(window.Add(Packet(i)), Is.True);
+
+        Assert.That(window.Add(Packet(10)), Is.False);
+    }
+
+    [Test]
+    public void HeldStateKeepsOnlyItsNewestAtItsNewestPlace() {
+        var window = new ResumeWindow(100);
+        window.BeginHold();
+        for (byte i = 0; i < 200; i++) {
+            Assert.That(window.Add(Packet(i), 7), Is.True);
+        }
+        window.Add(Packet(201));
+        window.Add(Packet(202), 7);
+        window.Add(Packet(203), 8);
+
+        Assert.That(window.Bytes, Is.EqualTo(30));
+        Assert.That(Ids(window.Replay(0, Packet(100), None)), Is.EqualTo(new byte[] { 100, 201, 202, 203 }));
+    }
+
+    [Test]
+    public void SkippedPacketsTakeNoNumber() {
+        var window = new ResumeWindow(1000);
+        for (byte i = 1; i <= 4; i++) window.Add(Packet(i));
+        window.BeginHold();
+
+        Assert.That(Ids(window.Replay(1, Packet(100), packet => packet[0] == 3)), Is.EqualTo(new byte[] { 100, 2, 4 }));
+        Assert.That(window.Last, Is.EqualTo(4));
+    }
+}

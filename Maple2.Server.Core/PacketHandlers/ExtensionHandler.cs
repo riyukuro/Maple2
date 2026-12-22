@@ -25,6 +25,11 @@ public abstract class ExtensionHandler<T> : PacketHandler<T> where T : Session {
                     SendChannelLoad(session, Channels(session));
                 }
                 return;
+            case ExtensionCommand.SessionResume:
+                if (session.Extensions.Has(ServerExtension.SessionResume)) {
+                    session.Leaves = true;
+                }
+                return;
         }
     }
 
