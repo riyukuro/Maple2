@@ -1236,30 +1236,23 @@ public class HousingManager {
         plot.Cubes.Remove(position);
         plot.MarkCubesChanged();
 
-        if (cube.Interact?.PortalSettings is not null) {
-            session.Field?.RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
-        }
-
-        if (cube.Interact is not null) {
-            session.Field?.RemoveFieldFunctionInteract(cube.Interact.Id);
+        // A mannequin and a maid leave the field first: their items and row go to the storage item below. What else
+        // the cube has on the field goes after the store, so a cube that stays keeps its portal and its function.
+        bool mannequin = cube.Interact?.Metadata.FittingDoll != null;
+        if (mannequin) {
+            session.Field?.RemoveFieldFunctionInteract(cube.Interact!.Id);
         }
         session.Field?.RemoveMaid(cube.Id);
 
-        if (plot.MapId is not Constant.DefaultHomeMapId && cube.Metadata.Install is { IndoorPortal: true }) {
-            FieldPortal? portal = session.Field?.GetPortals().FirstOrDefault(x => x.HomeId == plot.OwnerId);
-            if (portal is not null) {
-                session.Field?.RemovePortal(portal.ObjectId);
-            }
-        }
-
         if (plot.IsPlanner) {
+            RemoveFromField(plot, cube);
             return true;
         }
 
         // A mannequin's items go back to the plot owner. Removal always runs on the owner's housing manager (a build
         // helper's removal goes through owner.Housing), so the owner check only guards that; the doll has already
         // left the field above, so no put on can add an item after the rows are read.
-        if (cube.Interact?.Metadata.FittingDoll != null && plot.OwnerId == session.AccountId) {
+        if (mannequin && plot.OwnerId == session.AccountId) {
             FittingDollHandler.ReturnItems(session, cube.Id);
         }
 
@@ -1267,11 +1260,33 @@ public class HousingManager {
             // The cube stays where it is: on the plot and in its row (and in storage nothing changed).
             plot.Cubes[position] = cube;
             plot.MarkCubesChanged();
+            if (mannequin) {
+                session.Field?.AddFieldFunctionInteract(cube, plot);
+            }
+            session.Field?.AddMaid(cube, plot, announce: true);
             notify.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, notify.Player.ObjectId));
             cube = null;
             return false;
         }
+        RemoveFromField(plot, cube);
         return true;
+    }
+
+    // The portals and the function of a cube that left its plot.
+    private void RemoveFromField(Plot plot, PlotCube cube) {
+        if (cube.Interact?.PortalSettings is not null) {
+            session.Field?.RemovePortal(cube.Interact.PortalSettings.PortalObjectId);
+        }
+        if (cube.Interact is not null) {
+            session.Field?.RemoveFieldFunctionInteract(cube.Interact.Id);
+        }
+
+        if (plot.MapId is not Constant.DefaultHomeMapId && cube.Metadata.Install is { IndoorPortal: true }) {
+            FieldPortal? portal = session.Field?.GetPortals().FirstOrDefault(x => x.HomeId == plot.OwnerId);
+            if (portal is not null) {
+                session.Field?.RemovePortal(portal.ObjectId);
+            }
+        }
     }
 
     // A placed cube goes back to the owner's storage: the storage stack it joins (or its new row), the maid it takes

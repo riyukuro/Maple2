@@ -1,3 +1,6 @@
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Manager.Field;
+using System.Numerics;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -161,5 +164,30 @@ public class RemoveCubeStorageTests {
         Assert.That(plot.Cubes, Does.Not.ContainKey(position));
         using GameStorage.Request db = test.Storage.Context();
         Assert.That(db.GetCube(cube.Id), Is.Null);
+    }
+
+    // What a cube has on the field (a portal, a function) goes with the cube: it stays while the cube stays.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Remove_ACubeWithAPortal_ItGoesOnlyWithTheCube(bool stored) {
+        var position = new Vector3B(-1, -1, 1);
+        PlotCube cube = Place(position, out _);
+        FieldManager field = session.Field!;
+        FieldInfo dolls = typeof(FieldManager).GetField("fittingDolls", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        dolls.SetValue(field, Activator.CreateInstance(dolls.FieldType)); // the test's field is made without it
+        FieldPortal portal = field.SpawnPortal(new Portal(500, field.MapId, -1, default, PortalActionType.Interact, new Vector3(-150, -150, 150),
+            Vector3.Zero, new Vector3(75, 75, 75), 0, 0, true, false, true));
+        var interact = new InteractCube("func_cube_portal", new FunctionCubeMetadata(1001, 0, default, default, InteractCubeControlType.None, [], 0, null),
+            new CubePortalSettings { PortalObjectId = portal.ObjectId }, null);
+        cube.Interact = interact;
+        field.AddFieldFunctionInteract(cube, plot, announce: false);
+        test.FailSave = stored ? null : _ => true;
+
+        bool removed = session.Housing.TryRemoveCube(plot, position, out _);
+        test.FailSave = null;
+
+        Assert.That(removed, Is.EqualTo(stored));
+        Assert.That(field.GetPortals().Any(entry => entry.ObjectId == portal.ObjectId), Is.EqualTo(!stored));
+        Assert.That(field.TryGetFieldFunctionInteract(interact.Id) != null, Is.EqualTo(!stored));
     }
 }
