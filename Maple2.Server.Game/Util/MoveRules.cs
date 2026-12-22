@@ -157,6 +157,21 @@ public sealed class MoveWindow {
         }
     }
 
+    // Whether Add would take the position as near enough, without taking it: for the early copy of a record
+    // (ExtensionCommand.RemoteMotion), which is measured itself when it comes in its sync.
+    public bool Near(Vector3 position, long now, float maxDistance = MoveRules.MaxDistance) {
+        lock (mutex) {
+            if (now < graceUntil) {
+                return true;
+            }
+            if (samples.Count > 0) {
+                return !MoveRules.TooFar(samples.Peek().Position, position, maxDistance);
+            }
+            return quiet is not { } last
+                || !MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(maxDistance, now - last.Now, 0, true));
+        }
+    }
+
     // Whether the oldest position, out of the window by its tick, is out of it by its arrival too, or the budget
     // gives the time missing. The time drawn runs off with the server's clock: positions of one burst draw once.
     private bool Leaves(long arrived, long now, LagBudget? lag, bool clockFast) {

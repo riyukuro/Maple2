@@ -7,6 +7,10 @@ namespace Maple2.Server.Core.Network;
 public enum ServerExtension {
     // Per-channel load in the channel lists (extension command ChannelLoad).
     ChannelLoad = 0,
+    // Smoother other players (game connections only): the client sends a copy of a movement record when the record
+    // starts (extension command RemoteMotion) beside the UserSync or RideSync that carries it when it ends, and the
+    // copy goes on to the players whose connection agreed on it as well.
+    RemoteMotion = 2,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).
@@ -20,7 +24,7 @@ public enum ServerExtension {
 public readonly record struct ExtensionSet(ulong Bits) {
     public static readonly ExtensionSet Empty = new(0);
 
-    // The extensions every server of this build has; a login or game session adds its own (Session.Offer).
+    // The extensions every connection offers; a login or game session adds its own (Session.Offer).
     public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad);
 
     public bool IsEmpty => Bits == 0;

@@ -81,18 +81,8 @@ public class GuideObjectSyncHandler : FieldPacketHandler {
         var stateSyncs = new StateSync[segments];
         int[] recordTicks = new int[segments];
         for (int i = 0; i < segments; i++) {
-            var playerState = packet.Peek<ActorState>();
-            StateSync stateSync = playerState switch {
-                ActorState.CoupleEmotion => new StateSyncCoupleEmotion(),
-                ActorState.MicroGameRps => new StateSyncRps(),
-                ActorState.MicroGameCoupleDance => new StateSyncCoupleDance(),
-                ActorState.WeddingEmotion => new StateSyncWeddingEmotion(),
-                _ => new StateSync(),
-            };
-
-            stateSync.ReadFrom(packet);
-            // Same record as UserSync: a record the other clients' reader would fail on is not sent on.
-            if (!StateSyncRules.IsRelayable((byte) stateSync.SubState, stateSync.Unknown1)) {
+            StateSync? stateSync = ReadRecord(packet);
+            if (stateSync == null) {
                 return null;
             }
             stateSyncs[i] = stateSync;
@@ -102,5 +92,21 @@ public class GuideObjectSyncHandler : FieldPacketHandler {
 
         ticks = recordTicks;
         return stateSyncs;
+    }
+
+    // One record, without its tick. Null for a record the other clients' reader would fail on: as UserSync, it is not
+    // sent on.
+    public static StateSync? ReadRecord(IByteReader packet) {
+        var playerState = packet.Peek<ActorState>();
+        StateSync stateSync = playerState switch {
+            ActorState.CoupleEmotion => new StateSyncCoupleEmotion(),
+            ActorState.MicroGameRps => new StateSyncRps(),
+            ActorState.MicroGameCoupleDance => new StateSyncCoupleDance(),
+            ActorState.WeddingEmotion => new StateSyncWeddingEmotion(),
+            _ => new StateSync(),
+        };
+
+        stateSync.ReadFrom(packet);
+        return StateSyncRules.IsRelayable((byte) stateSync.SubState, stateSync.Unknown1) ? stateSync : null;
     }
 }

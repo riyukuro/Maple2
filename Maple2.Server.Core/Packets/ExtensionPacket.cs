@@ -17,6 +17,9 @@ public enum ExtensionCommand : byte {
     // Server only, on a game connection with DesignLabScript, right before the Ugd answer it belongs to: i64 project id,
     // i32 version, u16 byte count, the script's UTF-8 bytes.
     DesignLabScript = 3,
+    // Client: bool ride, u8 sync number, one movement record, i32 client tick. Server, to the other players that agreed
+    // on RemoteMotion: bool ride, i32 object id, the record.
+    RemoteMotion = 4,
 }
 
 public static class ExtensionPacket {

@@ -74,10 +74,15 @@ public class RideSyncHandler : FieldPacketHandler {
             return null;
         }
         foreach (StateSync stateSync in stateSyncs) {
-            if (stateSync.State is ActorState.Walk) {
-                stateSync.State = ActorState.Ride;
-            }
+            AsRide(stateSync);
         }
         return stateSyncs;
+    }
+
+    // A walk record of a rider goes on as the ride state.
+    public static void AsRide(StateSync stateSync) {
+        if (stateSync.State is ActorState.Walk) {
+            stateSync.State = ActorState.Ride;
+        }
     }
 }

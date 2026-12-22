@@ -40,12 +40,13 @@ public class PacketHandlerScanTests {
     private static IEnumerable<Type> Concrete<T>(Assembly assembly) where T : Session =>
         assembly.GetTypes().Where(type => typeof(PacketHandler<T>).IsAssignableFrom(type) && type is { IsClass: true, IsAbstract: false });
 
-    // Only the wrapper the field handlers queue is left out: every other concrete handler is public and served.
+    // Only the two handlers that others queue themselves are left out (the wrapper of a waited-for packet, the extension
+    // opcode's movement copy): every other concrete handler is public and served.
     [Test]
-    public void OnlyTheQueuedWrapperIsLeftOut() {
+    public void OnlyTheHandlersOthersQueueAreLeftOut() {
         Assert.Multiple(() => {
             Assert.That(Concrete<GameSession>(GameAssembly).Where(type => !PacketHandlerScan.Serves<GameSession>(type)).Select(type => type.Name),
-                Is.EqualTo(new[] { "AwaitedPacket" }));
+                Is.EquivalentTo(new[] { "AwaitedPacket", "RemoteMotionHandler" }));
             Assert.That(Concrete<LoginSession>(LoginAssembly).Where(type => !PacketHandlerScan.Serves<LoginSession>(type)), Is.Empty);
         });
     }

@@ -25,6 +25,16 @@ public static class StateSyncPacket {
         }
     }
 
+    // The early copy of one record of Player or Ride (ExtensionCommand.RemoteMotion): only for a connection that
+    // agreed on ServerExtension.RemoteMotion.
+    public static void Early(this PoolByteWriter buffer, int playerObjectId, StateSync syncState, bool ride) {
+        buffer.Write<SendOp>(SendOp.Extension);
+        buffer.Write<ExtensionCommand>(ExtensionCommand.RemoteMotion);
+        buffer.WriteBool(ride);
+        buffer.WriteInt(playerObjectId);
+        buffer.WriteClass<StateSync>(syncState);
+    }
+
     public static ByteWriter SyncNumber(byte number) {
         var pWriter = Packet.Of(SendOp.SyncNumber);
         pWriter.WriteByte(number);

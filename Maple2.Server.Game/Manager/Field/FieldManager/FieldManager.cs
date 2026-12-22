@@ -1600,6 +1600,18 @@ public partial class FieldManager : IField {
         }
     }
 
+    // As Broadcast, to the players whose connection agreed on the extension only.
+    public void Broadcast(ByteWriter packet, ServerExtension extension, GameSession? sender = null) {
+        if (!initialized) {
+            return;
+        }
+
+        foreach (FieldPlayer fieldPlayer in Players.Values) {
+            if (fieldPlayer.Session == sender || !fieldPlayer.Session.Extensions.Has(extension)) continue;
+            fieldPlayer.Session.Send(packet);
+        }
+    }
+
     public void BroadcastNpcControl(FieldNpc npc) {
         if (!initialized) {
             return;

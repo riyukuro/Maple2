@@ -224,6 +224,22 @@ public class ServerExtensionTests {
         });
     }
 
+    // The movement copies are of game connections only: a login connection does not offer them.
+    [Test]
+    public void OnlyAGameConnectionOffersRemoteMotion() {
+        GameSession game = new TestGameSession().Start();
+        game.WriteHello();
+        var loginTest = new TestLoginSession();
+        LoginSession login = loginTest.Start();
+        login.WriteHello();
+
+        Assert.Multiple(() => {
+            Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(ServerExtension.ChannelLoad, ServerExtension.RemoteMotion)));
+            Assert.That(login.ExtensionsOffered.Has(ServerExtension.RemoteMotion), Is.False);
+        });
+        login.Dispose();
+    }
+
     // A World without the per-channel counts (older than them): no answer, so the lists stay as they are.
     [Test]
     public void AWorldWithoutCountsSendsNoLoad() {
