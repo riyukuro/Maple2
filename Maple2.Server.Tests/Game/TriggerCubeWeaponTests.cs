@@ -9,6 +9,7 @@ using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Error;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
@@ -103,5 +104,59 @@ public class TriggerCubeWeaponTests {
             Assert.That(session.HeldLiftup?.ItemId, Is.EqualTo(itemId), "shown");
             Assert.That(test.TakeSent().Select(packet => (packet[2], packet[3])), Does.Contain(((byte) 17, (byte) UgcMapError.s_ugcmap_ok)));
         });
+    }
+
+    // A weapon cube with several items (ObjectWeaponItemCode) gives one of them at random at each lift. The pick was the
+    // machine's tick count modulo the list: the same item for each lift within one tick and, after 24.9 days of uptime,
+    // a negative index that threw. A cube with no item is refused as a cube that is not there.
+    [Test]
+    public void LiftupCube_PicksAnyOfTheCubesItems() {
+        int[] itemIds = [18100052, 18100053, 18100054, 18100055];
+        FieldManager field = FieldWithWeapon(itemIds, out Vector3B cell);
+        var lifted = new List<int>();
+        for (int i = 0; i < 400; i++) {
+            Lifted(field).Clear();
+            Assert.That(field.LiftupCube(cell, out LiftupWeapon? weapon, out _), Is.True);
+            lifted.Add(weapon!.ItemId);
+        }
+        int changes = lifted.Zip(lifted.Skip(1)).Count(pair => pair.First != pair.Second);
+        Assert.Multiple(() => {
+            Assert.That(lifted.Distinct(), Is.EquivalentTo(itemIds));
+            // Three of four lifts give another item than the lift before (299 of 399; under 200 is 11 deviations off).
+            Assert.That(changes, Is.GreaterThan(200));
+        });
+    }
+
+    [Test]
+    public void LiftupCube_OfACubeWithNoItem_IsRefused() {
+        FieldManager field = FieldWithWeapon([], out Vector3B cell);
+        Assert.Multiple(() => {
+            Assert.That(field.LiftupCube(cell, out LiftupWeapon? weapon, out int respawnTick), Is.False);
+            Assert.That((weapon, respawnTick), Is.EqualTo(((LiftupWeapon?) null, 0)));
+            Assert.That(Lifted(field), Is.Empty);
+        });
+    }
+
+    private static ConcurrentDictionary<Vector3B, long> Lifted(FieldManager field) =>
+        (ConcurrentDictionary<Vector3B, long>) typeof(FieldManager).GetField("liftedCubes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(field)!;
+
+    // A field whose map holds one weapon cube with these items.
+    private static FieldManager FieldWithWeapon(int[] itemIds, out Vector3B cell) {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var test = new TestGameSession();
+        test.Start();
+        foreach (int itemId in itemIds) {
+            test.Register(TestGameSession.Metadata(itemId) with { Skill = new ItemMetadataSkill(0, 1, 99900937, 1) });
+        }
+        test.EnterMap(TestGameSession.Map(52000120));
+        FieldManager field = test.Session.Field!;
+        var weapon = new ObjectWeapon(itemIds, 4000, 150, new Vector3(2400, 150, 1950), new Vector3(0, 0, 90));
+        cell = weapon.Position;
+        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<ObjectWeapons>k__BackingField", any)!
+            .SetValue(entities, new Dictionary<Vector3B, ObjectWeapon> { [cell] = weapon });
+        typeof(FieldManager).GetField("<Entities>k__BackingField", any)!.SetValue(field, entities);
+        typeof(FieldManager).GetField("liftedCubes", any)!.SetValue(field, new ConcurrentDictionary<Vector3B, long>());
+        return field;
     }
 }

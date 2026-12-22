@@ -1337,13 +1337,14 @@ public partial class FieldManager : IField {
         respawnTick = 0;
         long now = Environment.TickCount64;
         if (!Entities.ObjectWeapons.TryGetValue(coordinates, out ObjectWeapon? objectWeapon)
+            || objectWeapon.ItemIds.Length == 0
             || TriggerObjects?.HidesWeapon(coordinates) == true
             || (liftedCubes.TryGetValue(coordinates, out long until) && LiftupRules.IsAway(until, now))) {
             liftupWeapon = null;
             return false;
         }
 
-        int itemId = objectWeapon.ItemIds[Environment.TickCount % objectWeapon.ItemIds.Length];
+        int itemId = objectWeapon.ItemIds[Random.Shared.Next(objectWeapon.ItemIds.Length)];
         if (!ItemMetadata.TryGet(itemId, out ItemMetadata? item) || !(item.Skill?.WeaponId > 0)) {
             liftupWeapon = null;
             return false;
