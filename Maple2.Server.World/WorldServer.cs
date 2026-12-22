@@ -637,14 +637,12 @@ public class WorldServer : ILoginGate {
         using GameStorage.Request db = gameStorage.Context();
         // Get all plots that have expired but are not yet pending
         List<PlotInfo> expiredPlots = db.GetPlotsToExpire();
-        bool retry = false;
         if (expiredPlots.Count > 0) {
             foreach (PlotInfo plot in expiredPlots) {
                 bool forfeit = false;
                 try {
                     if (plot.OwnerId > 0 && plot.ExpiryTime < DateTimeOffset.UtcNow.ToUnixTimeSeconds()) {
                         if (!SetPlotAsPending(db, plot)) {
-                            retry = true;
                             continue; // Nothing was written: the channels keep the plot as it is
                         }
                         forfeit = true;
@@ -679,17 +677,16 @@ public class WorldServer : ILoginGate {
         if (nextPlot is not null) {
             DateTimeOffset nextExpiry = DateTimeOffset.FromUnixTimeSeconds(nextPlot.ExpiryTime);
             delay = nextExpiry - DateTimeOffset.UtcNow;
-            if (delay < TimeSpan.Zero) {
-                delay = TimeSpan.Zero;
+            if (delay <= TimeSpan.Zero) {
+                // A plot this check left as it is (it was not taken back, its write failed) is still the soonest one:
+                // do not check again at once.
+                delay = PlotRetryDelay;
             }
         } else {
             delay = PlotCheckInterval; // No plot is due
         }
         if (delay > PlotCheckInterval) {
             delay = PlotCheckInterval;
-        }
-        if (retry && delay < PlotRetryDelay) {
-            delay = PlotRetryDelay; // A plot not taken back is still the soonest: do not check again at once
         }
         return delay;
     }

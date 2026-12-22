@@ -99,6 +99,14 @@ public class PlotCheckScheduleTests {
         Assert.That(TimeSpan.FromMilliseconds(due - start), Is.EqualTo(TimeSpan.FromHours(nextHours)).Within(TimeSpan.FromMinutes(1)));
     }
 
+    // A plot that is overdue and that no check takes (here a row of an owner id below zero; one whose write fails is the
+    // same) stays the soonest one: the next check waits a minute, it does not run again at once without end.
+    [Test]
+    public void AnOverduePlotLeftAsItIs_DoesNotRunTheCheckAgainAtOnce() {
+        AddPlot(-1, 1, DateTimeOffset.UtcNow.AddHours(-1));
+        Assert.That(world.CheckPlots(), Is.EqualTo(TimeSpan.FromMinutes(1)));
+    }
+
     // The debug command's check, asked for twice: the plot is taken back, and no second chain of checks starts.
     [Test]
     public void ACheckAskedFor_QueuesNone() {
