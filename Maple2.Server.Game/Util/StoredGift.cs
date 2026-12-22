@@ -87,8 +87,8 @@ public sealed class StoredGift {
 
     // Store and Hand at once, for a caller with nothing to answer in between.
     public static bool Give(GameSession session, IReadOnlyList<Item> items, IReadOnlyList<(long Uid, int Amount)>? take = null,
-            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null) {
-        StoredGift? gift = Store(session, items, take, alsoSave, afterCommit, undo);
+            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null) {
+        StoredGift? gift = Store(session, items, take, alsoSave, afterCommit, undo, refused);
         gift?.Hand();
         return gift != null;
     }
@@ -114,10 +114,16 @@ public sealed class StoredGift {
             }
         }
         foreach (Mail mail in mails) {
-            foreach (Item item in mail.Items) {
-                onAdded?.Invoke(item);
+            // The mail is stored: a World that is down, or a caller's notice that throws, skips neither the other mails
+            // nor the wallet's save below.
+            try {
+                foreach (Item item in mail.Items) {
+                    onAdded?.Invoke(item);
+                }
+                session.World.NotifyMail(session.CharacterId, mail.Id);
+            } catch (Exception ex) {
+                Logger.Warning(ex, "Stored mail {MailId} of {CharacterId} not noticed; the mailbox shows it", mail.Id, session.CharacterId);
             }
-            session.World.NotifyMail(session.CharacterId, mail.Id);
         }
         bag.Clear();
         mails.Clear();

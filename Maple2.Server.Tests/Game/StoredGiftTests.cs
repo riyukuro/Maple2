@@ -117,6 +117,25 @@ public class StoredGiftTests {
         });
     }
 
+    // A caller's notice that throws for one mailed item skips no other mail.
+    [Test]
+    public void ANoticeThatThrowsStillNoticesTheOtherMails() {
+        Login(slots: 2, filler: true);
+        int before = test.World.MailNotifications.Count;
+
+        StoredGift gift = StoredGift.Store(session, [Made(), Made()], [(ticket.Uid, 1)])!;
+        int calls = 0;
+        Assert.DoesNotThrow(() => gift.Hand(_ => {
+            if (calls++ == 0) {
+                throw new InvalidOperationException("the notice failed");
+            }
+        }));
+
+        Assert.That(calls, Is.EqualTo(2));
+        Assert.That(test.Mailed(Prize), Is.EqualTo(2));
+        Assert.That(test.World.MailNotifications, Has.Count.GreaterThan(before));
+    }
+
     [Test]
     public void BetweenFieldsTheItemGoesByMail() {
         Login();
