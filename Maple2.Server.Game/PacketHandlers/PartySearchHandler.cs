@@ -84,17 +84,23 @@ public class PartySearchHandler : FieldPacketHandler {
             madePartyId = partyResponse.Party.Id;
         }
 
-        if (session.Party.Party.Search != null) {
+        // Held for the rest: the World can end the party on another thread between two of these checks.
+        if (session.Party.Party is not { } party) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            return;
+        }
+
+        if (party.Search != null) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_already_register));
             return;
         }
 
-        if (session.Party.Party.LeaderCharacterId != session.CharacterId) {
+        if (party.LeaderCharacterId != session.CharacterId) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_chief));
             return;
         }
 
-        if (session.Party.Party.Members.Count >= size) {
+        if (party.Members.Count >= size) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_max_member));
             return;
         }
@@ -106,7 +112,7 @@ public class PartySearchHandler : FieldPacketHandler {
                 Size = size,
                 RequestorId = session.CharacterId,
             },
-            PartyId = session.Party.Party.Id,
+            PartyId = party.Id,
         });
         if (response == null) {
             UndoMadeParty(session, madePartyId);
@@ -122,7 +128,7 @@ public class PartySearchHandler : FieldPacketHandler {
     // A party made for a listing that was not made goes again: the lone leader leaves it on the World (which ends a
     // party of one), and the session drops it with a Disband so the client's party goes too.
     private void UndoMadeParty(GameSession session, int partyId) {
-        if (partyId == 0 || session.Party.Party?.Id != partyId || session.Party.Party.Members.Count > 1) {
+        if (partyId == 0 || session.Party.Party is not { } party || party.Id != partyId || party.Members.Count > 1) {
             return;
         }
         try {
@@ -141,26 +147,26 @@ public class PartySearchHandler : FieldPacketHandler {
     }
 
     private void HandleRemove(GameSession session) {
-        if (session.Party.Party == null) {
+        if (session.Party.Party is not { } party) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
             return;
         }
 
-        if (session.Party.Party.LeaderCharacterId != session.CharacterId) {
+        if (party.LeaderCharacterId != session.CharacterId) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_chief));
             return;
         }
 
-        if (session.Party.Party.Search == null) {
+        if (party.Search is not { } search) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_find_recruit, 1));
             return;
         }
 
-        long partySearchId = session.Party.Party.Search.Id;
+        long partySearchId = search.Id;
         PartySearchResponse? response = TryPartySearch(session, new PartySearchRequest {
             Remove = new PartySearchRequest.Types.Remove(),
-            PartyId = session.Party.Party.Id,
-            Id = session.Party.Party.Search.Id,
+            PartyId = party.Id,
+            Id = search.Id,
         });
         if (response == null) {
             return;
@@ -173,13 +179,13 @@ public class PartySearchHandler : FieldPacketHandler {
 
         session.Send(PartySearchPacket.Remove(partySearchId));
 
-        if (session.Party.Party.Members.Count <= 1) {
+        if (party.Members.Count <= 1) {
             // The listing is gone already; a party left behind by an unreachable world is only logged.
             try {
                 World.Party(new PartyRequest {
                     RequestorId = session.CharacterId,
                     Leave = new PartyRequest.Types.Leave {
-                        PartyId = session.Party.Id,
+                        PartyId = party.Id,
                     },
                 });
             } catch (RpcException ex) {

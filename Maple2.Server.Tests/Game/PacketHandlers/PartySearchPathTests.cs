@@ -119,6 +119,20 @@ public class PartySearchPathTests {
     };
 
     // The finder window's list: the World's page goes out as the Load, row by row in the World's order.
+    // The World ends the party on its own thread while it answers the removal of the listing.
+    [Test]
+    public void Remove_PartyEndedWhileTheWorldAnswers_DoesNotThrow() {
+        Join(PartyOf(listed: true));
+        test.World.PartySearchWorld = _ => {
+            session.Party.RemoveParty();
+            return new PartySearchResponse();
+        };
+
+        Assert.DoesNotThrow(Remove);
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Remove(ListingId)) }));
+    }
+
     [Test]
     public void Load_ListsTheWorldsPage() {
         PartySearchInfo[] rows = [Listing(11, "boss run", 3), Listing(12, "chat", 1)];
