@@ -59,10 +59,14 @@ public static class FittingDollRules {
 
     // Which items a swap moves. Each item that would move, moves, unless it would overlap an item that stays on the
     // other side (an item on the character that is not swapped keeps its slots); an item held back then stays too,
-    // which can hold back others, until nothing changes. Partial when an item that would move is held back.
+    // which can hold back others, until nothing changes. Of two moving items of one side that overlap each other (an
+    // overall and a top on one doll), only the first moves: both would be worn in one slot of the other side. Partial
+    // when an item that would move is held back.
     public static (List<T> ToCharacter, List<T> ToDoll, bool Partial) Swap<T>(IReadOnlyList<SwapEntry<T>> doll, IReadOnlyList<SwapEntry<T>> character) {
         bool[] dollMoves = doll.Select(entry => entry.Moves).ToArray();
         bool[] characterMoves = character.Select(entry => entry.Moves).ToArray();
+        HoldBackOverlapping(doll, dollMoves);
+        HoldBackOverlapping(character, characterMoves);
         bool changed = true;
         while (changed) {
             changed = HoldBack(doll, dollMoves, character, characterMoves) | HoldBack(character, characterMoves, doll, dollMoves);
@@ -71,6 +75,22 @@ public static class FittingDollRules {
                        || character.Where((entry, i) => entry.Moves && !characterMoves[i]).Any();
         return (doll.Where((_, i) => dollMoves[i]).Select(entry => entry.Item).ToList(),
             character.Where((_, i) => characterMoves[i]).Select(entry => entry.Item).ToList(), partial);
+    }
+
+    // Holds back each moving item that overlaps a moving item before it on its own side.
+    private static void HoldBackOverlapping<T>(IReadOnlyList<SwapEntry<T>> side, bool[] moves) {
+        var taken = new HashSet<EquipSlot>();
+        for (int i = 0; i < side.Count; i++) {
+            if (!moves[i]) {
+                continue;
+            }
+            EquipSlot[] slots = Occupies(side[i].Slot, side[i].ItemSlots).ToArray();
+            if (slots.Any(taken.Contains)) {
+                moves[i] = false;
+            } else {
+                taken.UnionWith(slots);
+            }
+        }
     }
 
     // Holds back each moving item of |from| that overlaps an item staying on |to|; true when one was held back.

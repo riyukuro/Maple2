@@ -81,6 +81,37 @@ public class FittingDollRulesTests {
         Assert.That(FittingDollRules.Displaced(EquipSlot.CL, [EquipSlot.CL, EquipSlot.PA], worn), Is.EquivalentTo(new[] { 1, 2 }));
     }
 
+    // An overall in the pants slot and a top on one doll (stored before the doll took off what overlaps): one moves, the
+    // other stays on the doll. Before, both went to the character's top slot and one was lost.
+    [Test]
+    public void Swap_TwoDollItemsOfOneSlot_OnlyTheFirstMoves() {
+        var doll = new List<FittingDollRules.SwapEntry<int>> {
+            new(1, EquipSlot.PA, [EquipSlot.CL, EquipSlot.PA], true),
+            new(2, EquipSlot.CL, [EquipSlot.CL], true),
+            new(3, EquipSlot.CP, [EquipSlot.CP], true),
+        };
+        (List<int> toCharacter, List<int> toDoll, bool partial) = FittingDollRules.Swap(doll, new List<FittingDollRules.SwapEntry<int>>());
+
+        Assert.Multiple(() => {
+            Assert.That(toCharacter, Is.EqualTo(new[] { 1, 3 }));
+            Assert.That(toDoll, Is.Empty);
+            Assert.That(partial, Is.True);
+        });
+    }
+
+    // Two one-handed weapons take a hand each: both move.
+    [Test]
+    public void Swap_AWeaponInEachHand_BothMove() {
+        var doll = new List<FittingDollRules.SwapEntry<int>> {
+            new(1, EquipSlot.LH, [EquipSlot.OH], true),
+            new(2, EquipSlot.RH, [EquipSlot.OH], true),
+        };
+        (List<int> toCharacter, _, bool partial) = FittingDollRules.Swap(doll, new List<FittingDollRules.SwapEntry<int>>());
+
+        Assert.That(toCharacter, Is.EqualTo(new[] { 1, 2 }));
+        Assert.That(partial, Is.False);
+    }
+
     [Test]
     public void Displaced_PantsTakeOffOverallOnly() {
         var worn = new List<(EquipSlot, IReadOnlyCollection<EquipSlot>, int)> {
