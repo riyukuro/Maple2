@@ -29,6 +29,9 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
     private readonly ServerTableMetadataStorage serverTableMetadataStorage;
     protected readonly Dictionary<int, GameEvent> eventCache;
 
+    private static readonly TimeSpan AcceptRetry = TimeSpan.FromMilliseconds(100);
+    private readonly DropLogLimiter failedLog = new();
+
     protected Server(ushort port, PacketRouter<T> router, IComponentContext context, ServerTableMetadataStorage serverTableMetadataStorage) {
         Port = port;
         this.router = router;
@@ -50,12 +53,41 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
         Logger.Information("{Type} started on Port:{Port}", GetType().Name, Port);
         await using CancellationTokenRegistration registry = cancellationToken.Register(() => listener.Stop());
         while (!cancellationToken.IsCancellationRequested) {
-            TcpClient client = await listener.AcceptTcpClientAsync(cancellationToken);
+            TcpClient client;
+            try {
+                client = await listener.AcceptTcpClientAsync(cancellationToken);
+            } catch (SocketException ex) when (!cancellationToken.IsCancellationRequested) {
+                // This connection ended before it was taken, or the process is out of sockets for now.
+                LogFailedAccept(ex);
+                await Task.Delay(AcceptRetry, cancellationToken);
+                continue;
+            }
 
-            var session = context.Resolve<T>(new NamedParameter("tcpClient", client));
-            session.OnPacket += router.OnPacket;
+            try {
+                Accept(client);
+            } catch (Exception ex) {
+                // One connection that cannot be served (it is gone already) ends alone: the server takes the next one.
+                LogFailedAccept(ex);
+                client.Dispose();
+            }
+        }
+    }
 
+    private void LogFailedAccept(Exception ex) {
+        if (failedLog.ShouldLog(DateTime.UtcNow, out int failed)) {
+            Logger.Warning(ex, "A connection could not be served ({Failed} since the last line)", failed);
+        }
+    }
+
+    private void Accept(TcpClient client) {
+        var session = context.Resolve<T>(new NamedParameter("tcpClient", client));
+        session.OnPacket += router.OnPacket;
+
+        try {
             AddSession(session);
+        } catch {
+            session.Dispose();
+            throw;
         }
     }
 
