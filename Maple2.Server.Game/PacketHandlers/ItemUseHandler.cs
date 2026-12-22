@@ -548,46 +548,32 @@ public class ItemUseHandler : FieldPacketHandler {
         receiverMail.SetContent(StringCode.s_couple_effect_mail_content_receiver);
         receiverMail.SetSenderName(StringCode.s_couple_effect_mail_sender);
 
-        // The partner's mail and badge and the taken box are stored in one transaction, together or not at all; the
-        // box leaves the bag in memory after the commit. The mail used to be committed first and the box taken in
-        // memory only, so a crash before the next session save kept the box with the partner's badge already sent,
-        // and the box could be opened again.
+        // Both badges, the partner's mail and the taken box are stored in one transaction, together or not at all; the
+        // box leaves the bag in memory after the commit. Before, the opener's badge was written after the commit, so a
+        // failed write or a crash in between lost it with the box used.
         Mail? sentMail = null;
-        bool taken = true;
-        var held = new List<int>();
-        if (!session.TrySavePurchase(purchase => {
-                sentMail = purchase.CreateMail(receiverMail);
-                if (sentMail == null || purchase.CreateItem(sentMail.Id, receiverItem) == null
-                    || !session.Item.Inventory.SaveConsumed(purchase, item.Uid, 1)) {
-                    return false;
-                }
-                purchase.AfterCommit(() => taken = session.Item.Inventory.ConsumeStored(item.Uid, 1, held));
-                return true;
-            }) || sentMail == null) {
-            // The rollback drops the mail and the badge; a store without transactions (the in-memory test store)
-            // keeps what it wrote, so the mail is deleted as well (on a rolled-back store this finds nothing).
-            if (sentMail != null) {
+        StoredGift? gift = StoredGift.Store(session, [selfBadge], [(item.Uid, 1)], alsoSave: purchase => {
+            sentMail = purchase.CreateMail(receiverMail);
+            return sentMail != null && purchase.CreateItem(sentMail.Id, receiverItem) != null;
+        });
+        if (gift == null || sentMail == null) {
+            // A box that left the bag between its save and the commit is kept where it went: the partner's mail is
+            // committed then, and is deleted as the opener's badge is taken back. After a rollback this finds nothing.
+            // A store whose end is unknown may have kept everything, so its mail stays.
+            if (sentMail != null && !session.StoreEndUnknown) {
                 db.DeleteMail(sentMail.Id, receiverInfo.CharacterId);
             }
             session.Send(NoticePacket.MessageBox(StringCode.s_couple_effect_error_openbox_unknown));
             Logger.Error("Failed to send buddy badge {ItemId} to character id: {CharacterId}", buddyBadgeBoxParams[0], receiverInfo.CharacterId);
             return;
         }
-        session.Item.Inventory.UpdateHeld(held);
 
         try {
             session.World.NotifyMail(receiverInfo.CharacterId, sentMail.Id);
         } catch { /* ignored */
         }
 
-        // Not taken: the box left the bag between its save and the commit; the place it went keeps it in memory and
-        // writes it back. The partner's mail is committed, so chosen here: the opener's badge is not given, so the
-        // kept box does not give it a second time.
-        if (!taken) {
-            Logger.Error("Buddy badge box {ItemUid} was stored as used but not taken from the bag of {CharacterId}; own badge not given", item.Uid, session.CharacterId);
-            return;
-        }
-        session.Item.Inventory.Add(selfBadge, true);
+        gift.Hand();
         session.Send(NoticePacket.MessageBox(new InterfaceText(StringCode.s_couple_effect_mail_send_partner, receiverInfo.Name)));
     }
 

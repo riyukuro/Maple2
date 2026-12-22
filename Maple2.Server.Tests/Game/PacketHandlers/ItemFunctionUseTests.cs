@@ -202,6 +202,8 @@ public class ItemFunctionUseTests {
         public bool FailItemsOnly;
         public bool Once;
         public Action? BeforeItem;
+        // Only a save that adds a row of this owner fails.
+        public long FailOwner;
 
         public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
             bool addsItem = eventData.Context!.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State == EntityState.Added);
@@ -209,6 +211,10 @@ public class ItemFunctionUseTests {
                 Action action = BeforeItem;
                 BeforeItem = null;
                 action();
+            }
+            if (FailOwner != 0 && eventData.Context!.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+                    .Any(entry => entry.State == EntityState.Added && entry.Entity.OwnerId == FailOwner && entry.Entity.ItemId == 70800001)) {
+                throw new DbUpdateException("The test made this save fail");
             }
             if (!Fail || FailItemsOnly && !addsItem) {
                 return result;
@@ -224,6 +230,8 @@ public class ItemFunctionUseTests {
 
     // A box of badge 70800001 x4 in the bag, and a partner online on the same database.
     private DbContextOptions coupleOptions = null!;
+
+    private int badgeRowsBefore;
 
     private (Item Box, TestGameSession Partner) LoginCouple(FailingSaves saves) {
         DbContextOptions options;
@@ -249,6 +257,8 @@ public class ItemFunctionUseTests {
         test.EnterMap(TestGameSession.Map(2000062));
         test.World.AddPlayer(partner.AccountId, partner.CharacterId, partner.Session.PlayerName);
         test.TakeSent();
+        badgeRowsBefore = 0;
+        badgeRowsBefore = OwnedBadgeRows();
         return (box, partner);
     }
 
@@ -258,10 +268,10 @@ public class ItemFunctionUseTests {
         return db.GetAllMail(partner.CharacterId).Sum(mail => mail.Items.Count(item => item.Id == 70800001));
     }
 
-    // Stored badge rows that some owner holds (a row the purge does not take).
+    // Stored badge rows that some owner holds (a row the purge does not take), without those of tests before this one.
     private int OwnedBadgeRows() {
         using var context = new Maple2.Database.Context.Ms2Context(coupleOptions);
-        return context.Item.Count(row => row.ItemId == 70800001 && row.OwnerId != 0);
+        return context.Item.Count(row => row.ItemId == 70800001 && row.OwnerId != 0) - badgeRowsBefore;
     }
 
     private void AssertNothingSent(Item box, TestGameSession partner) {
@@ -308,6 +318,43 @@ public class ItemFunctionUseTests {
             using GameStorage.Request db = test.Storage.Context();
             Assert.That(db.GetAllMail(partner.CharacterId), Is.Empty);
         }
+    }
+
+    // The opener's own badge cannot be written: the box stays and the partner gets nothing. Before, it was written
+    // after the box and the partner's badge were stored, and was lost.
+    [Test]
+    public void OpenCoupleEffectBox_FailedOwnBadgeKeepsTheBox() {
+        var saves = new FailingSaves();
+        (Item box, TestGameSession partner) = LoginCouple(saves);
+
+        saves.FailOwner = test.CharacterId;
+        Use(box, partner.Session.PlayerName);
+        saves.FailOwner = 0;
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(NoticePacket.MessageBox(StringCode.s_couple_effect_error_openbox_unknown)) }));
+        AssertNothingSent(box, partner);
+    }
+
+    // A commit whose answer is lost may have stored everything: the partner's mail is not deleted then, or the box
+    // would be used with no badge for the partner.
+    [Test]
+    public void OpenCoupleEffectBox_CommitUnknown_KeepsTheMail() {
+        (Item box, TestGameSession partner) = LoginCouple(new FailingSaves());
+        session.MarkReadFault = () => throw new InvalidOperationException("the mark cannot be read");
+        DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = after => {
+            if (after) {
+                DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = null;
+                throw new InvalidOperationException("commit answer lost");
+            }
+        };
+        try {
+            Use(box, partner.Session.PlayerName);
+        } finally {
+            DatabaseRequest<Maple2.Database.Context.Ms2Context>.CommitFault = null;
+        }
+
+        Assert.That(session.StoreEndUnknown, Is.True);
+        Assert.That(PartnerBadgeRows(partner), Is.EqualTo(1));
     }
 
     // A box taken by another use between the badge's write and its own use: the mail is deleted, so the partner gets
