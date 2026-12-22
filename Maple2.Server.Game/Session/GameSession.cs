@@ -1850,17 +1850,20 @@ public sealed partial class GameSession : Core.Network.Session {
     // reset the session does not hold yet is taken outside the transaction: the reset in memory writes rows of its
     // own (the dungeon records) and sends mails and a World message, which would lengthen the share lock the World's
     // next reset waits for. The transaction is begun again after it; a reset stored meanwhile is taken the same way.
-    private void BeginWithResets(GameStorage.Request db, TimeSpan resetWait) {
+    // partner: the other session a store of two writes (TryStoreExchange); its resets are taken the same way.
+    private void BeginWithResets(GameStorage.Request db, TimeSpan resetWait, GameSession? partner = null) {
         db.BeginTransaction();
         GameStorage.ResetStamps stamps = db.GetResetStamps(resetWait);
-        while (ResetsDue(stamps)) {
+        while (ResetsDue(stamps) || partner?.ResetsDue(stamps) == true) {
             db.Rollback();
             TakeResets(stamps);
+            partner?.TakeResets(stamps);
             db.BeginTransaction();
             stamps = db.GetResetStamps(resetWait);
         }
         // Nothing to take: this only records the first times a session without EnterServer sees.
         TakeResets(stamps);
+        partner?.TakeResets(stamps);
     }
 
     // A reset's steps each run on their own: one that throws (a send, a World call, a manager not set yet) is
@@ -2687,6 +2690,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // (storeUnknown).
     private enum SaveResult { Stored, Failed, ResetRunning, Unknown }
 
+    // TryStoreExchange's answer. Refused: nothing is stored and both sessions go on.
+    public enum ExchangeResult { Stored, Refused, Unknown }
+
     // Set by a store whose commit threw and whose mark could not be read: its rows may be in the database or not,
     // while the session's memory is that of a failed store (a purchase's caller put back what it took). A later store
     // would write that memory over a purchase that was kept (a refund of a price the database took), so every store
@@ -3018,8 +3024,88 @@ public sealed partial class GameSession : Core.Network.Session {
         }
     }
 
+    /// <summary>
+    /// Stores what two sessions exchange (a finished trade) in one transaction: both wallets, each with the mesos it
+    /// gains, and the given rows. The gains are added to the memory wallets once stored and before the account locks
+    /// are given back, so no session save can write a wallet without them; nothing is sent (gained: what each wallet
+    /// took, for CurrencyManager.NotifyAdded). Unknown when the commit's end cannot be read: neither session stores
+    /// anything more and both are ended, so each next login loads the whole exchange or nothing of it.
+    /// </summary>
+    // Both account locks are held, the lower account id's first whoever calls: two exchanges of the same players
+    // cannot hold one lock each and wait for the other's.
+    public static ExchangeResult TryStoreExchange((GameSession Session, long Mesos) first, (GameSession Session, long Mesos) second,
+            Func<GameStorage.Request, bool> alsoSave, out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained) {
+        Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> added = gained = [];
+        if (first.Session.AccountId == second.Session.AccountId) {
+            first.Session.Logger.Error("StoreExchange: both sessions are of one account, nothing stored AccountId={AccountId}", first.Session.AccountId);
+            return ExchangeResult.Refused;
+        }
+        if (first.Session.AccountId > second.Session.AccountId) {
+            (first, second) = (second, first);
+        }
+        SaveResult result = first.Session.HoldForPartner(() => second.Session.PurchaseSave(db => {
+            db.AfterCommit(() => {
+                added[first.Session] = first.Session.Currency.AddUnsent(first.Mesos, 0, 0);
+                added[second.Session] = second.Session.Currency.AddUnsent(second.Mesos, 0, 0);
+            });
+            return alsoSave(db);
+        }, partner: first, gain: second.Mesos));
+        return result switch {
+            SaveResult.Stored => ExchangeResult.Stored,
+            SaveResult.Unknown => ExchangeResult.Unknown,
+            _ => ExchangeResult.Refused,
+        };
+    }
+
+    // Holds this session's account lock (as its own store does: nothing of it is stored meanwhile) around a store
+    // of another session that writes this one's wallet too. A store that ended unknown is this session's as well.
+    private SaveResult HoldForPartner(Func<SaveResult> store) {
+        bool outer = BeginStoreScope();
+        SaveResult result = SaveResult.Failed;
+        bool locked = false;
+        long lockToken = 0;
+        bool entered = false;
+        try {
+            if (StoreRefused("StoreExchange") || NestedStore("StoreExchange")) {
+                return result;
+            }
+            EnterStore();
+            entered = true;
+            LockTake take;
+            try {
+                take = AcquireLock(AccountId, out lockToken);
+            } catch (Exception ex) {
+                Logger.Error(ex, "StoreExchange: account lock failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+                return result;
+            }
+            locked = take == LockTake.Taken;
+            if (take == LockTake.Held) {
+                Logger.Error("StoreExchange: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+                return result;
+            }
+            result = store();
+            if (result == SaveResult.Unknown) {
+                storeUnknown = true;
+            }
+            return result;
+        } finally {
+            if (locked) {
+                ReleaseLock(AccountId, lockToken);
+            }
+            if (entered) {
+                LeaveStore();
+            }
+            EndStoreScope(outer);
+            if (result == SaveResult.Unknown) {
+                Cut();
+            }
+        }
+    }
+
+    // partner: a session whose lock the caller holds (HoldForPartner), its wallet written in the same transaction with
+    // the mesos it gains; gain: the mesos this session's wallet gains. The caller adds both to memory after the commit.
     private SaveResult PurchaseSave(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused = null, Action? undo = null,
-            TimeSpan resetWait = default) {
+            TimeSpan resetWait = default, (GameSession Session, long Mesos)? partner = null, long gain = 0) {
         bool outer = BeginStoreScope();
         SaveResult result = SaveResult.Failed;
         bool locked = false;
@@ -3046,7 +3132,12 @@ public sealed partial class GameSession : Core.Network.Session {
                 Logger.Error("SavePurchase: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return result;
             }
-            return result = PurchaseRows(alsoSave, refused, resetWait);
+            using RowTokens? partnerTokens = partner == null ? null : new RowTokens(partner.Value.Session.Player);
+            result = PurchaseRows(alsoSave, refused, resetWait, partner, gain);
+            if (partnerTokens != null) {
+                partnerTokens.Kept = result == SaveResult.Stored;
+            }
+            return result;
         } finally {
             if (result != SaveResult.Stored && undo != null) {
                 try {
@@ -3070,18 +3161,20 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // PurchaseSave's rows, under the account lock.
-    private SaveResult PurchaseRows(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused, TimeSpan resetWait) {
+    private SaveResult PurchaseRows(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused, TimeSpan resetWait,
+            (GameSession Session, long Mesos)? partner, long gain) {
         try {
             using GameStorage.Request db = GameStorage.Context();
             using var tokens = new RowTokens(Player);
             // A reset stored since the session's state was read is taken first, so the rows written hold it.
-            BeginWithResets(db, resetWait);
-            if (!HoldsSession(db)) {
+            BeginWithResets(db, resetWait, partner?.Session);
+            // The partner's account row first: its id is the lower one, as its lock was taken first.
+            if (partner?.Session.HoldsSession(db) == false || !HoldsSession(db)) {
                 return SaveResult.Failed;
             }
             // The currency and the purchase's rows are stored together or not at all (the request rolls back what it
             // did not commit); the session keeps both, and its next save stores them.
-            if (!db.SaveCurrency(Player)) {
+            if (partner is { } other && !db.SaveCurrency(other.Session.Player, other.Mesos) || !db.SaveCurrency(Player, gain)) {
                 Logger.Error("SavePurchase: currency not saved AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return SaveResult.Failed;
             }

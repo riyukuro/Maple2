@@ -605,8 +605,9 @@ public partial class GameStorage {
         /// <summary>
         /// Writes only the account and character currency of the player, for example right after a purchase,
         /// so a paid price is stored without a full player save. Callers hold the account lock.
+        /// mesoGain: mesos written on top of the player's (the caller adds them to the player once they are stored).
         /// </summary>
-        public bool SaveCurrency(Player player) {
+        public bool SaveCurrency(Player player, long mesoGain = 0) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             Model.Account? account = Context.Account.Find(player.Account.Id);
@@ -616,6 +617,8 @@ public partial class GameStorage {
             }
 
             Currency wallets = player.Currency.Snapshot();
+            // Held at MaxMeso as every gain is; the room is counted first, since the sum itself could overflow.
+            wallets.Meso += Math.Min(mesoGain, Constant.MaxMeso - wallets.Meso);
             account.Currency = ToAccountCurrency(wallets);
             character.Currency = ToCharacterCurrency(wallets);
             if (!Context.TrySaveChanges()) {

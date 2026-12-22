@@ -195,6 +195,30 @@ public class TradeHandlerTests {
         });
     }
 
+    // Both wallets hold what they receive in the transaction that moves the items: no wallet store made after it is
+    // needed (each fails here, a stop right after it). Before, the giver's 1000 mesos were stored only by such a one.
+    [Test]
+    public void Complete_TheReceivedMesosAreStoredWithTheItems() {
+        Offer();
+        long takerId = taker.CharacterId;
+        bool Moved() {
+            using var context = new Ms2Context(giverTest.Options);
+            return context.Item.AsNoTracking().Any(row => row.Id == item.Uid && row.OwnerId == takerId);
+        }
+        takerTest.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>()
+            .Any(entry => entry.State == EntityState.Modified) && Moved();
+        giverTest.FailSave = takerTest.FailSave;
+        CompleteTrade();
+        takerTest.FailSave = null;
+        giverTest.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(OwnerOf(item.Uid), Is.EqualTo(takerId));
+            Assert.That((StoredMeso(giver), StoredMeso(taker)), Is.EqualTo((1000L, 4000L)));
+            Assert.That((giver.Currency.Meso, taker.Currency.Meso), Is.EqualTo((1000L, 4000L)));
+        });
+    }
+
     // The payer's wallet is stored with its offer taken before the item rows move: every wallet store made once the
     // item is the taker's fails here (a stop right after the hand-over), and the stored rows still hold the taker's
     // 1000 mesos paid next to the item. Before, the wallets were stored only after the move, so the taker kept both.

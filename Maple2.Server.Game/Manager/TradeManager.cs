@@ -457,20 +457,23 @@ public class TradeManager : IDisposable {
                     return;
                 }
 
-                // Before anything is handed over, both wallets are stored with their own offers taken and nothing paid
-                // yet, and every item row moves to its new owner (StoreOffers): a stop before the stores after it kept
-                // the bought item with the payer while the payer's offer, taken in memory only, came back. A store
-                // that fails ends the trade as cancelled before anything moves (each offer back to its owner, the
-                // refund stored): going on, a stop before the next save kept both the item and the mesos.
-                if (!StoreOffers()) {
-                    EndTrade(false);
-                    ClearTraders();
-                    return;
+                // Before anything is handed over, the whole trade is stored in one transaction (StoreTrade): both
+                // wallets as they are after it and every item row with its new owner. A store that fails ends the trade
+                // as cancelled before anything moves (each offer back to its owner, the refund stored).
+                switch (StoreTrade(out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained)) {
+                    case GameSession.ExchangeResult.Refused:
+                        EndTrade(false);
+                        ClearTraders();
+                        return;
+                    case GameSession.ExchangeResult.Unknown:
+                        EndUnknown();
+                        ClearTraders();
+                        return;
                 }
 
                 // Swap sessions so items are returned to opposite players.
                 (self.Session, other.Session) = (other.Session, self.Session);
-                EndTrade(true);
+                EndTrade(true, gained);
 
                 // Since this trade has ended, we can clear it from traders.
                 ClearTraders();
@@ -478,27 +481,24 @@ public class TradeManager : IDisposable {
         }
     }
 
-    // Stores each wallet holding an offer of mesos (taken from it in memory), before the sessions are swapped, and in
-    // the last wallet's transaction the rows of all offered items with their new owners; false at the first store that
-    // fails, with no row moved. Before, each row moved with its own add at the hand-over: one that neither the bag nor
-    // the mail could store stayed with the player who gave it, who kept what was paid for it too.
+    // Stores the finished trade before the sessions are swapped: each wallet (its own offer is taken from it in
+    // memory since SetMesos) with the mesos it receives, and the rows of all offered items with their new owners, all
+    // in one transaction (TryStoreExchange), so a stop at any moment leaves the whole trade or nothing of it. Before,
+    // the wallets were stored one after the other and the received mesos in stores of their own after the hand-over: a
+    // stop between them lost the mesos paid.
+    // gained: what each wallet took in memory with the store; the hand-over sends it.
     // |mutex| Locking is done externally.
-    private bool StoreOffers() {
-        bool mesos = sender.Mesos != 0 || receiver.Mesos != 0;
-        if (mesos && !sender.Session.SavePurchase()) {
-            logger.Error("Trade offer mesos of {CharacterId} not stored before the hand-over, the trade is cancelled",
-                sender.Session.CharacterId);
-            return false;
-        }
+    private GameSession.ExchangeResult StoreTrade(out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained) {
         Item[] sent = sender.Items.ToArray();
         Item[] received = receiver.Items.ToArray();
-        if (!mesos && sent.Length == 0 && received.Length == 0) {
-            return true;
+        if (sender.Mesos == 0 && receiver.Mesos == 0 && sent.Length == 0 && received.Length == 0) {
+            gained = [];
+            return GameSession.ExchangeResult.Stored;
         }
         // The rows are written as items in no slot (their slot is the one in the window, which the hand-over's packets
         // still name), so a login that loads them before the hand-over places them, and with this trade counted.
         (Item Item, short Slot)[] slots = sent.Concat(received).Select(item => (item, item.Slot)).ToArray();
-        bool stored = false;
+        var result = GameSession.ExchangeResult.Refused;
         try {
             foreach ((Item item, _) in slots) {
                 item.Slot = -1;
@@ -506,53 +506,53 @@ public class TradeManager : IDisposable {
                     item.Transfer.RemainTrades--;
                 }
             }
-            stored = receiver.Session.TrySavePurchase(db => db.SaveItems(receiver.Session.CharacterId, sent)
-                                                            && db.SaveItems(sender.Session.CharacterId, received));
+            result = GameSession.TryStoreExchange((sender.Session, Received(receiver.Mesos, sender.Session)),
+                (receiver.Session, Received(sender.Mesos, receiver.Session)),
+                db => db.SaveItems(receiver.Session.CharacterId, sent) && db.SaveItems(sender.Session.CharacterId, received), out gained);
         } finally {
             foreach ((Item item, short slot) in slots) {
                 item.Slot = slot;
-                if (!stored && item.Transfer?.Flag.HasFlag(TransferFlag.LimitTrade) == true) {
+                if (result != GameSession.ExchangeResult.Stored && item.Transfer?.Flag.HasFlag(TransferFlag.LimitTrade) == true) {
                     item.Transfer.RemainTrades++;
                 }
             }
         }
-        if (!stored) {
-            logger.Error("Trade items of {SenderId} and {ReceiverId} not stored before the hand-over, the trade is cancelled",
-                sender.Session.CharacterId, receiver.Session.CharacterId);
+        if (result != GameSession.ExchangeResult.Stored) {
+            logger.Error("Trade of {SenderId} and {ReceiverId} not stored before the hand-over ({Result}), nothing is handed over",
+                sender.Session.CharacterId, receiver.Session.CharacterId, result);
         }
-        return stored;
+        return result;
     }
 
+    // The receiver of an offer of mesos pays the fee, lowered by their own reduce_meso_trade_fee: the amount the client
+    // showed under the other player's offer.
+    private long Received(long offered, GameSession to) => offered - TradeRules.Fee(offered, Constants.TradeFeePercent, FeeRate(to));
+
+    // The end of a trade whose store may be in the database or not: nothing is given back or handed over, since a row
+    // written to its giver now would undo the half of a trade that was kept (the giver then had the item and the mesos
+    // paid for it). Both sessions are ended by the store, and each next login loads the trade or the offers.
     // |mutex| Locking is done externally.
-    private void EndTrade(bool success) {
+    private void EndUnknown() {
+        foreach (Trader trader in new[] { sender, receiver }) {
+            trader.Clear();
+            trader.Session.Send(TradePacket.EndTrade(false));
+        }
+        state = TradeState.Completed;
+    }
+
+    // gained: on success, what each session's wallet took with the store (StoreTrade), still to be sent.
+    // |mutex| Locking is done externally.
+    private void EndTrade(bool success, Dictionary<GameSession, (long Meso, long Meret, long GameMeret)>? gained = null) {
         if (state == TradeState.Completed) {
             return;
         }
 
-        // On success the sessions were swapped: each offer's giver is the other trader's session.
-        bool mesosMoved = success && (sender.Mesos != 0 || receiver.Mesos != 0);
-        // The wallet that pays more is stored first (each session receives its own trader's offer after the swap and
-        // gave the other's), and the other only once that store is kept: a stop or a failed store between the two
-        // can then lose mesos, never make them. Before, the payee could be stored and the payer not.
-        GameSession[] wallets = sender.Mesos <= receiver.Mesos ? [sender.Session, receiver.Session] : [receiver.Session, sender.Session];
         // On a cancel, the sessions whose offered mesos come back (HandOver clears the offers).
         GameSession[] refunded = success ? [] : new[] { sender, receiver }.Where(trader => trader.Mesos != 0)
             .Select(trader => trader.Session).ToArray();
-        HandOver(sender, success ? receiver.Session : sender.Session, success);
-        HandOver(receiver, success ? sender.Session : receiver.Session, success);
-        // The items' rows move at once (HandOver), but the mesos were in memory only: an offer is taken from the
-        // giver's wallet in memory (SetMesos) and paid to the receiver in memory, both stored only by each session's
-        // next save. A crash before those saves kept the bought item with its buyer and gave the buyer the mesos back,
-        // while the seller had neither. Both wallets are stored now (SavePurchase: the currency alone, tried again on
-        // the field queue while a reset is being stored), so only the moment between the two stores is left.
-        if (mesosMoved) {
-            foreach (GameSession wallet in wallets) {
-                if (!wallet.SavePurchase()) {
-                    logger.Error("Trade mesos of {CharacterId} not stored now, left to the next save", wallet.CharacterId);
-                    break;
-                }
-            }
-        }
+        // On success the sessions were swapped: each offer's giver is the other trader's session.
+        HandOver(sender, success ? receiver.Session : sender.Session, success, gained);
+        HandOver(receiver, success ? sender.Session : receiver.Session, success, gained);
         // A cancel gives the offered mesos back in memory. A save made while they were offered (a timed save) stored
         // the wallet without them, so the refund is stored too (SaveRefund, tried again on a failure); without it a
         // crash before the next save lost the offer.
@@ -571,7 +571,8 @@ public class TradeManager : IDisposable {
     // a player who receives an item gets it as an own offer (AddItem) and its removal; an item leaves the window
     // before it enters the bag, and the mesos come after the items; on a cancel the mesos come back first. No Meso is
     // sent when no mesos move.
-    private void HandOver(Trader trader, GameSession giver, bool success) {
+    private void HandOver(Trader trader, GameSession giver, bool success,
+            Dictionary<GameSession, (long Meso, long Meret, long GameMeret)>? gained) {
         lock (trader.Session.Item) {
             if (!success && trader.Mesos != 0) {
                 trader.Session.Currency.ChangeMeso(trader.Mesos);
@@ -597,11 +598,9 @@ public class TradeManager : IDisposable {
                 }
             }
 
-            // The receiver (trader.Session after the swap) pays the fee, lowered by their own reduce_meso_trade_fee:
-            // the amount the client showed under the other player's offer.
-            long fee = success ? TradeRules.Fee(trader.Mesos, Constants.TradeFeePercent, FeeRate(trader.Session)) : 0;
-            if (trader.Mesos - fee != 0) {
-                trader.Session.Currency.ChangeMeso(trader.Mesos - fee);
+            // The mesos are in the receiver's wallet since the store; the balance is sent here, after the items.
+            if (gained?.TryGetValue(trader.Session, out (long Meso, long Meret, long GameMeret) added) == true) {
+                trader.Session.Currency.NotifyAdded(added);
             }
 
             // Clear just to be safe in case of multiple calls
