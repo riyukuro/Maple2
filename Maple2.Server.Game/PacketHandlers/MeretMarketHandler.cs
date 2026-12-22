@@ -1107,6 +1107,17 @@ public class MeretMarketHandler : FieldPacketHandler {
         }
     }
 
+    // Job by job; an item for every job (no limit) comes first.
+    private static readonly Comparer<JobCode[]> JobOrder = Comparer<JobCode[]>.Create((left, right) => {
+        for (int i = 0; i < Math.Min(left.Length, right.Length); i++) {
+            int order = left[i].CompareTo(right[i]);
+            if (order != 0) {
+                return order;
+            }
+        }
+        return left.Length.CompareTo(right.Length);
+    });
+
     private bool GetTab(MeretMarketSection section, int tabId, [NotNullWhen(true)] out MeretMarketCategoryTable.Tab? tab) {
         if (section == MeretMarketSection.All) {
             foreach ((int sectionId, IReadOnlyDictionary<int, MeretMarketCategoryTable.Tab> dictionary) in TableMetadata.MeretMarketCategoryTable.Entries) {
@@ -1225,7 +1236,7 @@ public class MeretMarketHandler : FieldPacketHandler {
             entries = entries.OrderBy(item => item.ItemMetadata.Limit.Gender);
         }
         if (sortJob) {
-            entries = entries.OrderBy(item => item.ItemMetadata.Limit.JobLimits);
+            entries = entries.OrderBy(item => item.ItemMetadata.Limit.JobLimits, JobOrder);
         }
 
         switch (sort) {
