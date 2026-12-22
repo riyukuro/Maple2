@@ -2183,4 +2183,105 @@ public class QuestHandlerTests {
             Assert.That(test.Errors, Is.Empty);
         });
     }
+    // The quest's item cannot be written: the quest is not started, and the next accept gives the item once. Before,
+    // the quest was stored first and its item was lost.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Accept_TheItemIsNotStored_TheQuestIsNotStarted(bool again) {
+        GameSession session = Login();
+        QuestMetadata data = Data(acceptItem: true);
+        test.Register(data);
+        if (again) {
+            // A quest completed before and accepted again: its stored row is changed, not made.
+            data = Data(acceptItem: true, repeat: 2);
+            test.Register(data);
+            test.StartQuest(data).State = QuestState.Completed;
+        }
+        test.FailSave = TestGameSession.NewItem(RewardId);
+
+        Accept(session);
+        test.FailSave = null;
+
+        bool held = session.Quest.TryGetQuest(QuestId, out Quest? quest);
+        Assert.Multiple(() => {
+            Assert.That(held && quest!.State == QuestState.Started, Is.False);
+            Assert.That(Held(session), Is.EqualTo(0));
+        });
+        test.Errors.Clear();
+
+        Accept(session);
+        Accept(session);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? started) && started.State == QuestState.Started, Is.True);
+            Assert.That(Held(session), Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(RewardId).Sum(item => test.Row(item.Uid)?.Amount ?? 0), Is.EqualTo(1));
+        });
+    }
+
+    // The reward item cannot be written: the quest stays open with nothing paid, and the next request pays once.
+    // Before, the completion and the mesos were stored first and the item was lost.
+    [Test]
+    public void Complete_TheItemIsNotStored_TheQuestStaysOpen() {
+        GameSession session = Login();
+        Quest quest = Started();
+        long meso = session.Currency.Meso;
+        test.FailSave = TestGameSession.NewItem(RewardId);
+
+        Complete(session);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+            Assert.That(session.Currency.Meso, Is.EqualTo(meso));
+            Assert.That(Held(session), Is.EqualTo(0));
+        });
+        test.Errors.Clear();
+
+        Complete(session);
+        Complete(session);
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Completed));
+            Assert.That(session.Currency.Meso, Is.EqualTo(meso + 100));
+            Assert.That(Held(session), Is.EqualTo(2));
+            Assert.That(session.Item.Inventory.Find(RewardId).Sum(item => test.Row(item.Uid)?.Amount ?? 0), Is.EqualTo(2));
+        });
+    }
+
+    // The round's item cannot be written: the round and its points are not given either, and the next claim gives all
+    // once. Before, the round was stored first and its item was lost.
+    [Test]
+    public void FieldMission_TheItemIsNotStored_TheRoundStaysOpen() {
+        GameSession session = ConfigLogin();
+        test.SetTable(new FieldMissionTable(new Dictionary<int, FieldMissionTable.Entry> {
+            [5] = new(5, new ItemComponent(RewardId, 1, 10, ItemTag.None), 2),
+        }));
+        for (int i = 0; i < 5; i++) {
+            test.StartQuest(TestGameSession.QuestData(QuestId + 1 + i, QuestType.FieldMission)).State = QuestState.Completed;
+        }
+        int points = ExplorationPoints(session.Config);
+        void Claim() => handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(26);
+            writer.WriteInt(5);
+        }));
+        test.FailSave = TestGameSession.NewItem(RewardId);
+
+        Claim();
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That((Held(session), session.Config.ExplorationProgress, StoredExploration(session)), Is.EqualTo((0, 0, 0)));
+            Assert.That(ExplorationPoints(session.Config), Is.EqualTo(points));
+        });
+        test.Errors.Clear();
+
+        Claim();
+        Claim();
+
+        Assert.Multiple(() => {
+            Assert.That((Held(session), session.Config.ExplorationProgress, StoredExploration(session)), Is.EqualTo((10, 5, 5)));
+            Assert.That(ExplorationPoints(session.Config), Is.EqualTo(points + 2));
+        });
+    }
 }

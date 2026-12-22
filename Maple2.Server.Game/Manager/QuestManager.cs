@@ -388,6 +388,7 @@ public sealed class QuestManager {
 
         Quest? quest;
         bool mapCounted;
+        StoredGift? acceptGift = null;
         if (held != null) {
             // The stored row is reused: started again with fresh conditions, its completion count kept. The client
             // takes the Start packet as a new quest in place of the completed one. The times of the last completion
@@ -408,18 +409,17 @@ public sealed class QuestManager {
             }
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
             mapCounted = CountMapAtStart(quest);
-            // The started row is stored before the accept items, which get their rows at once (AddOrKeep): left to
-            // the next session save, a crash or a failed save kept the stored row completed, so the quest could be
-            // started again and its accept items given again. Not stored: the quest stays completed, nothing given.
-            // The grant of the accept items is stored with it.
+            // The started row, the grant of the accept items and their rows are stored together: none is there without
+            // the others after a crash, so the items are given once. Not stored: the quest stays completed, nothing given.
             Quest started = quest;
             bool grant = acceptItems.Count > 0;
-            if (!session.TrySavePurchase(db => {
-                    if (grant) {
-                        db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
-                    }
-                    return db.SaveQuests(ownerId, [started]);
-                })) {
+            acceptGift = StoredGift.Store(session, acceptItems, alsoSave: db => {
+                if (grant) {
+                    db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+                }
+                return db.SaveQuests(ownerId, [started]);
+            });
+            if (acceptGift == null) {
                 (quest.LastStartTime, quest.LastEndTime, quest.Track, quest.State, quest.StartTime, quest.EndTime, quest.Conditions) =
                     (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
                 logger.Error("Failed to store the started quest {questId}", metadata.Id);
@@ -438,24 +438,28 @@ public sealed class QuestManager {
             QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
             mapCounted = CountMapAtStart(quest);
 
-            using GameStorage.Request db = session.GameStorage.Context();
-            // The grant of the accept items is stored with the new row (one save).
-            if (acceptItems.Count > 0) {
-                db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+            Quest made = quest;
+            quest = null;
+            if (acceptItems.Count == 0) {
+                // Without the account lock: a login may start many of these.
+                using GameStorage.Request db = session.GameStorage.Context();
+                quest = db.CreateQuest(ownerId, made);
+            } else {
+                // The quest's row with the grant and the rows of its accept items, as above.
+                Quest? created = null;
+                acceptGift = StoredGift.Store(session, acceptItems, alsoSave: db => {
+                    db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+                    return (created = db.CreateQuest(ownerId, made)) != null;
+                });
+                quest = acceptGift == null ? null : created;
             }
-            quest = db.CreateQuest(ownerId, quest);
             if (quest == null) {
                 logger.Error("Failed to create quest entry {questId}", metadata.Id);
                 return QuestError.s_quest_error_accept_fail;
             }
             Add(quest);
         }
-
-        foreach (Item reward in acceptItems) {
-            if (!session.Item.AddOrKeep(reward, true)) {
-                logger.Error("Failed to give quest reward {RewardId}", reward.Id);
-            }
-        }
+        acceptGift?.Hand();
 
         session.ConditionUpdate(ConditionType.quest_accept, codeLong: quest.Id);
         // Items, meso and worn items held before the quest count from its start, as the client shows them.
@@ -1166,9 +1170,10 @@ public sealed class QuestManager {
         quest.LastEndTime = 0;
         quest.State = QuestState.Completed;
         quest.CompletionCount++;
-        // The completed row is stored before any reward is paid: the reward items get their rows at once (Inventory.Add,
-        // MailItem), so a completion left to the next session save paid the rewards again after a crash or a failed
-        // save (the stored quest was still open). Not stored: nothing is paid and the quest stays open.
+        // The completed row and the rows of the reward items are stored together, before anything is paid (StoredGift):
+        // a completion left to the next session save paid the rewards again after a crash or a failed save (the stored
+        // quest was still open), and items written after it were lost by a crash or a failed write in between. Not
+        // stored: nothing is paid and the quest stays open.
         // The reward's mesos, treva and rue are stored with the row (the wallet is part of the same store): left to the
         // next session save, a crash in between kept the quest completed without them. They are added unsent there and
         // sent, with the meso quests and the token conditions, once the row is stored; not stored, they are taken back
@@ -1184,13 +1189,23 @@ public sealed class QuestManager {
         long menteeMentorId = 0;
         bool consumeTaken = true;
         var consumeHeld = new List<int>();
-        if (!session.TrySavePurchase(db => {
+        // The items and points of a chapter this quest ends are part of the same store.
+        List<ChapterBookTable.Entry> chapters = ChaptersEnded(quest.Id);
+        rewards.AddRange(ChapterItems(chapters));
+        bool chapterPoints = chapters.Any(entry => entry.SkillPoints.Any() || entry.StatPoints > 0);
+        bool pointsAdded = false;
+        StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, alsoSave: db => {
                 addedMeso = session.Currency.AddUnsent(meso + extraMeso, 0, 0);
                 addedTreva = session.Currency.AddUnsent(CurrencyType.Treva, treva);
                 addedRue = session.Currency.AddUnsent(CurrencyType.Rue, rue + extraRue);
                 if (!(session.Mentoring.WriteMenteeCoin(db, menteeGrant, true, out addedMentee, out menteeMentorId)
                       && db.SaveQuests(ownerId, [quest]) && db.SaveCurrency(session.Player))) {
                     return false;
+                }
+                if (chapterPoints) {
+                    AddChapterPoints(chapters, 1);
+                    pointsAdded = true;
+                    session.Config.Save(db);
                 }
                 if (consume != null) {
                     foreach ((long uid, int amount) in consume) {
@@ -1210,7 +1225,12 @@ public sealed class QuestManager {
                 session.Currency.TakeBackAdded(addedTreva);
                 session.Currency.TakeBackAdded(addedRue);
                 session.Currency.TakeBackAdded(addedMentee);
-            }, out completeResetRefused)) {
+                if (pointsAdded) {
+                    AddChapterPoints(chapters, -1);
+                    pointsAdded = false;
+                }
+            });
+        if (gift == null) {
             (quest.EndTime, quest.LastStartTime, quest.LastEndTime, quest.State, quest.CompletionCount) =
                 (endTime, lastStartTime, lastEndTime, state, completionCount);
             return false;
@@ -1243,11 +1263,7 @@ public sealed class QuestManager {
             AddFamePoints(quest.Metadata.Basic.Alliance, fame);
         }
 
-        foreach (Item item in rewards) {
-            if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailOrKeep(item);
-            }
-        }
+        gift.Hand();
 
         long guildExp = guildFactor != null ? GuildRules.QuestRewardBonus(reward.GuildExp, guildFactor.GuildExp) : reward.GuildExp;
         long guildFund = guildFactor != null ? GuildRules.QuestRewardBonus(reward.GuildFund, guildFactor.GuildFund) : reward.GuildFund;
@@ -1296,7 +1312,7 @@ public sealed class QuestManager {
         }
 
         TryJobAdvance(quest.Id);
-        CompleteChapter(quest.Id);
+        SendChapterPoints(chapters);
         // The quest that opens the alliance missions (the methods' reloadOnComplete) makes the lists again.
         if (session.TableMetadata.FameTable.PickMethods.Any(method => method.ReloadOnComplete == quest.Id)) {
             LoadAllianceMissions();
@@ -1996,38 +2012,52 @@ public sealed class QuestManager {
         return true;
     }
 
-    private void CompleteChapter(int questId, bool ignoreItemRewards = false) {
-        IEnumerable<ChapterBookTable.Entry> entries = session.TableMetadata.ChapterBookTable.Entries.Values.Where(entry => entry.EndQuestId == questId).ToList();
-        if (!entries.Any()) {
-            return;
-        }
+    // The chapters quest questId ends: their first quest is completed too.
+    private List<ChapterBookTable.Entry> ChaptersEnded(int questId) {
+        return session.TableMetadata.ChapterBookTable.Entries.Values
+            .Where(entry => entry.EndQuestId == questId && TryGetQuest(entry.BeginQuestId, out Quest? quest) && quest.State == QuestState.Completed)
+            .ToList();
+    }
 
-        foreach (ChapterBookTable.Entry entry in entries) {
-            if (!TryGetQuest(entry.BeginQuestId, out Quest? quest) || quest.State != QuestState.Completed) {
+    private List<Item> ChapterItems(List<ChapterBookTable.Entry> chapters) {
+        var items = new List<Item>();
+        foreach (ItemComponent component in chapters.SelectMany(entry => entry.Items)) {
+            Item? item = session.Item.CreateItem(component.ItemId, component.Rarity, component.Amount);
+            if (item == null) {
+                logger.Error("Chapter reward {ItemId} could not be created", component.ItemId);
                 continue;
             }
+            items.Add(item);
+        }
+        return items;
+    }
 
-            if (!ignoreItemRewards) {
-                foreach (ItemComponent itemComponent in entry.Items) {
-                    Item? item = session.Field?.ItemDrop.CreateItem(itemComponent.ItemId, itemComponent.Rarity, itemComponent.Amount);
-                    if (item == null) {
-                        continue;
-                    }
-
-                    if (!session.Item.Inventory.Add(item, true)) {
-                        session.Item.MailOrKeep(item);
-                    }
-                }
-            }
-
+    // sign -1: takes the points of a store that failed back.
+    private void AddChapterPoints(List<ChapterBookTable.Entry> chapters, int sign) {
+        foreach (ChapterBookTable.Entry entry in chapters) {
             foreach (ChapterBookTable.Entry.SkillPoint point in entry.SkillPoints) {
-                session.Config.AddSkillPoint(SkillPointSource.Chapter, point.Amount, point.Rank);
+                session.Config.AddSkillPoint(SkillPointSource.Chapter, sign * point.Amount, point.Rank, send: false);
             }
-
             if (entry.StatPoints > 0) {
-                session.Config.AddStatPoint(AttributePointSource.Quest, entry.StatPoints);
+                session.Config.AddStatPoint(AttributePointSource.Quest, sign * entry.StatPoints, send: false);
             }
         }
+    }
+
+    private void SendChapterPoints(List<ChapterBookTable.Entry> chapters) {
+        if (chapters.Any(entry => entry.SkillPoints.Any())) {
+            session.Config.LoadSkillPoints();
+        }
+        if (chapters.Any(entry => entry.StatPoints > 0)) {
+            session.Config.AddStatPoint(AttributePointSource.Quest, 0);
+        }
+    }
+
+    // The points only, for quests completed without their rewards (a level potion).
+    private void CompleteChapter(int questId) {
+        List<ChapterBookTable.Entry> chapters = ChaptersEnded(questId);
+        AddChapterPoints(chapters, 1);
+        SendChapterPoints(chapters);
     }
 
     public void CompleteFieldMission(int mission) {
@@ -2044,12 +2074,16 @@ public sealed class QuestManager {
             return;
         }
 
-        // The round and its stat and skill points are in the database before its item is given, so a crash between them
-        // cannot give the round twice (the progress stayed in memory until the next save). A failed save takes both
-        // back and gives nothing; the client may send the round again.
+        // The round, its stat and skill points and its item's row are stored together, so a crash neither gives the
+        // round twice nor loses its item. A failed save takes all back and gives nothing; the client may send the
+        // round again.
+        Item? item = metadata.Item == null ? null : session.Item.CreateItem(metadata.Item.ItemId, metadata.Item.Rarity, metadata.Item.Amount);
+        if (metadata.Item != null && item == null) {
+            logger.Error("Exploration round {Mission} item {ItemId} could not be created", mission, metadata.Item.ItemId);
+        }
         int previous = session.Config.ExplorationProgress;
         bool applied = false;
-        if (!session.TrySavePurchase(db => {
+        StoredGift? gift = StoredGift.Store(session, item == null ? [] : [item], alsoSave: db => {
             applied = true;
             session.Config.ExplorationProgress = metadata.MissionCount;
             if (metadata.StatPoints > 0) {
@@ -2060,7 +2094,7 @@ public sealed class QuestManager {
             }
             session.Config.Save(db);
             return true;
-        })) {
+        }, undo: () => {
             if (applied) {
                 session.Config.ExplorationProgress = previous;
                 if (metadata.StatPoints > 0) {
@@ -2070,17 +2104,14 @@ public sealed class QuestManager {
                     session.Config.AddSkillPoint(SkillPointSource.Exploration, -metadata.SkillPoints, metadata.SkillRank, send: false);
                 }
             }
+        });
+        if (gift == null) {
             logger.Warning("Exploration round {Mission} not stored, nothing given", mission);
             return;
         }
         session.Send(QuestPacket.UpdateExploration(session.Config.ExplorationProgress));
 
-        if (metadata.Item != null) {
-            Item? item = session.Field?.ItemDrop.CreateItem(metadata.Item.ItemId, metadata.Item.Rarity, metadata.Item.Amount);
-            if (item != null && !session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
-                logger.Error("Exploration round {Mission} item {ItemId} x{Amount} neither added nor mailed", mission, item.Id, item.Amount);
-            }
-        }
+        gift.Hand();
 
         if (metadata.StatPoints > 0) {
             session.Config.AddStatPoint(AttributePointSource.Exploration, 0);
@@ -2124,7 +2155,7 @@ public sealed class QuestManager {
                         db.SaveQuests(existingOwnerId, [quest]);
                         completed.Add(quest.Id);
                         TryJobAdvance(quest.Id);
-                        CompleteChapter(quest.Id, true);
+                        CompleteChapter(quest.Id);
                     }
                     if (quest.Id == lastQuest) {
                         lastQuestFound = true;
@@ -2159,7 +2190,7 @@ public sealed class QuestManager {
                 Add(epicQuest);
                 completed.Add(epicQuest.Id);
                 TryJobAdvance(epicQuest.Id);
-                CompleteChapter(epicQuest.Id, true);
+                CompleteChapter(epicQuest.Id);
 
                 if (epicQuest.Id == lastQuest) {
                     lastQuestFound = true;
