@@ -104,15 +104,26 @@ public class BeautyGearDyeTests {
     [Test]
     public void ARefusedDyeStoreKeepsTheFeeAndTheColor() {
         session.Currency.Meso = 5000;
-        ItemAppearance? before = worn.Appearance;
-        test.FailSave = _ => true;
+        // The item the session holds: worn is the one the test stored, which no dye changes.
+        Item held = session.Item.Equips.Get(worn.Uid)!;
+        ItemAppearance? before = held.Appearance;
+        ItemAppearance? asked = null;
+        // Only the save made with the new color is refused: the fee's own comes before it.
+        test.FailSave = _ => {
+            if (ReferenceEquals(held.Appearance, before)) {
+                return false;
+            }
+            asked = held.Appearance;
+            return true;
+        };
 
         Dye(worn.Uid, Top, 0x11);
 
         test.FailSave = null;
         byte[] error = BeautyPacket.Error(BeautyError.s_beauty_msg_error_color).ToArray();
         Assert.That(test.TakeSent().Any(packet => packet.SequenceEqual(error)), Is.True);
-        Assert.That(worn.Appearance, Is.SameAs(before));
+        Assert.That(asked, Is.Not.Null.And.Not.SameAs(before), "the store was tried with the new color");
+        Assert.That(held.Appearance, Is.SameAs(before));
         Assert.That((session.Currency.Meso, test.TrophyCounter(Trophy) ?? 0), Is.EqualTo((5000, 0L)));
     }
 }
