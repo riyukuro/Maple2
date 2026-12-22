@@ -315,6 +315,7 @@ public class NpcTalkHandler : FieldPacketHandler {
                 if (pick < addedOptions) {
                     FieldNpc? npc = script.Npc;
                     if (npc == null) {
+                        session.NpcScript = null;
                         session.Send(NpcTalkPacket.Close());
                         return;
                     }

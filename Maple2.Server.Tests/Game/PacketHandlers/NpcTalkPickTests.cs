@@ -91,4 +91,27 @@ public class NpcTalkPickTests {
                 Has.Count.EqualTo(1).And.None.EqualTo((byte) 0));
         });
     }
+
+    // The npc of the talk is gone when the pick arrives: the talk ends, so the next talk does not go on with its script.
+    [Test]
+    public void APickWithNoNpc_EndsTheTalk() {
+        var test = new TestGameSession();
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        GameSession session = test.Start();
+        test.TakeSent();
+        var script = new NpcScriptManager(session, null, null, null, NpcTalkType.Select | NpcTalkType.Quest);
+        QuestMetadata quest = TestGameSession.QuestData(10000001);
+        script.Quests = new SortedDictionary<int, QuestMetadata> { [quest.Id] = quest };
+        session.NpcScript = script;
+
+        var handler = new NpcTalkHandler { NpcMetadata = null!, ScriptMetadata = null!, ServerTableMetadata = test.ServerTableMetadata };
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteInt(0);
+        }));
+
+        Assert.That(session.NpcScript, Is.Null);
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk).Select(packet => packet[2]),
+            Is.EqualTo(new byte[] { 0 }));
+    }
 }
