@@ -414,7 +414,13 @@ public class AnimationManager {
             DebugPrint($"Sequence '{PlayingSequence.Name}' keyframe event '{key.Name}'");
         }
 
-        Actor.KeyframeEvent(key.Name);
+        try {
+            Actor.KeyframeEvent(key.Name);
+        } catch {
+            // The update ends here: with the flag left set, every later sequence was only queued.
+            isHandlingKeyframe = false;
+            throw;
+        }
 
         if (Current == null) return;
 

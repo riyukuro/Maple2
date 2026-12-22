@@ -1,3 +1,7 @@
+using Maple2.Server.Game.Model.Enum;
+using Maple2.Server.Game.Model;
+using System;
+using System.Reflection;
 using System.Collections.Generic;
 using System.Numerics;
 using Maple2.Server.Core.Constants;
@@ -108,5 +112,26 @@ public class AnimationKeyTests : NpcCastFixture {
             Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Attack_02_F"));
             Assert.That(npc.Animation.Current?.Skill?.Id, Is.EqualTo(50100034));
         });
+    }
+
+    // A key event that fails ends its own update only: the next sequence plays at once. Before, it was queued behind an
+    // update that never ended.
+    [Test]
+    public void AFailedKeyEvent_TheNextSequenceStillPlays() {
+        StartCaster(Rig, ZeroKeys, Skill(50100035, ("Attack_01_F", "p0")));
+        Cast(50100035);
+        FieldInfo movement = typeof(FieldNpc).GetField(nameof(FieldNpc.MovementState), Any)!;
+        object state = movement.GetValue(npc)!;
+        movement.SetValue(npc, null);
+        Assert.Throws<NullReferenceException>(() => {
+            for (int i = 0; i <= 3; i++) {
+                npc.Animation.Update(Field.FieldTick + i * 100);
+            }
+        });
+        movement.SetValue(npc, state);
+
+        npc.Animation.TryPlaySequence("Attack_02_F", 1f, AnimationType.Misc);
+
+        Assert.That(npc.Animation.PlayingSequence?.Name, Is.EqualTo("Attack_02_F"));
     }
 }
