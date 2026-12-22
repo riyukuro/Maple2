@@ -305,6 +305,21 @@ public class ClubDeleteCharacterTests {
         Assert.That(channel.Requests, Is.Empty);
     }
 
+    // A club row with state 0 is a founded club: its members keep it at login and World start leaves it. Before, the
+    // login's list held only state 2, and such a club was gone from its members' list.
+    [Test]
+    public void AClubStoredWithoutAState_IsStillItsMembers() {
+        long old = StoreClub("Old", true, ids[0], ids[1]);
+        using (var context = new Ms2Context(test.Options)) {
+            context.Club.Find(old)!.State = 0;
+            context.SaveChanges();
+        }
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetPlayerInfo(ids[0])!.ClubIds, Is.EqualTo(new[] { old }));
+        Assert.That(db.DeleteStagedClubs(), Is.EqualTo(0));
+    }
+
     // World start removes every staged club with its members' rows; an established one stays. Until then a staged club
     // is not one of the clubs that count against the limit.
     [Test]

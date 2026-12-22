@@ -47,10 +47,11 @@ public partial class GameStorage {
                 .ToList();
         }
 
-        // The clubs that count against the limit: one still waiting for its members' answers is none yet.
+        // The clubs that count against the limit: one still waiting for its members' answers is none yet. A club stored
+        // with another state than the two the server writes (0, from before the state was kept) is one that was founded.
         public IList<long> ListEstablishedClubs(long characterId) {
             return Context.ClubMember.Where(member => member.CharacterId == characterId)
-                .Join(Context.Club.Where(club => club.State == ClubState.Established), member => member.ClubId, club => club.Id,
+                .Join(Context.Club.Where(club => club.State != ClubState.Staged), member => member.ClubId, club => club.Id,
                     (member, club) => club.Id)
                 .ToList();
         }
