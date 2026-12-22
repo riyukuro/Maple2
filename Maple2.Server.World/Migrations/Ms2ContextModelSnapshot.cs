@@ -1206,6 +1206,9 @@ namespace Maple2.Server.World.Migrations
                     b.Property<DateTime>("DonationTime")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("JoinCounted")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("Message")
                         .IsRequired()
                         .HasColumnType("longtext");

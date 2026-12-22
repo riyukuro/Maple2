@@ -706,6 +706,8 @@ public sealed partial class GameSession : Core.Network.Session {
         Achievement.Load();
         // A club founded while the player was between two servers comes with the club list above and with no message.
         CountClubJoins(Clubs.Values.ToArray());
+        // The same for a guild application accepted meanwhile: the guild came with the login's guild load.
+        CountGuildJoin();
         // MaidCraftItem
         // UserMaid
         // UserEnv
@@ -1593,6 +1595,25 @@ public sealed partial class GameSession : Core.Network.Session {
             ConditionUpdate(ConditionType.club_join);
             club.JoinToStore = true;
         }
+    }
+
+    // guild_join, once for each guild the player joins, whichever way: founded, an invite or an application accepted, or
+    // one accepted while the player was between two servers, which comes with the login. Stored as for the clubs above.
+    internal void CountGuildJoin() {
+        // Nothing counts in a room without rewards (ConditionUpdate): the next login counts it.
+        if (Field?.NoRewards == true || Guild.Join is not { } join) {
+            return;
+        }
+        using (GameStorage.Request db = GameStorage.Context()) {
+            if (db.GuildJoinCounted(join.GuildId, CharacterId)) {
+                return;
+            }
+        }
+        if (!join.Take()) {
+            return;
+        }
+        ConditionUpdate(ConditionType.guild_join);
+        join.ToStore = true;
     }
 
     // The trophy and quest counters of a condition type as they are now, for PutBackCondition when what a count of
@@ -3389,6 +3410,7 @@ public sealed partial class GameSession : Core.Network.Session {
         long[] ugcRemovals = [];
         // Taken before the trophies and quests are read, so no join is stored as counted without its count.
         ClubManager[] countedJoins = Clubs?.Values.Where(club => club.JoinToStore).ToArray() ?? [];
+        GuildManager.GuildJoin? guildJoin = Guild?.Join is { ToStore: true } join ? join : null;
         TrySaveComponent(UgcMarket, (manager, request) => ugcRemovals = manager.Save(request));
         TrySaveComponent(Shop, (manager, request) => manager.Save(request));
         TrySaveComponent(Item, (manager, request) => manager.Save(request));
@@ -3408,6 +3430,7 @@ public sealed partial class GameSession : Core.Network.Session {
         if (countedJoins.Length > 0) {
             TrySaveComponent(countedJoins, (clubs, request) => request.StoreClubJoinCounted(CharacterId, clubs.Select(club => club.Id).ToArray()));
         }
+        TrySaveComponent(guildJoin, (joined, request) => request.StoreGuildJoinCounted(joined.GuildId, CharacterId));
         if (threw || !db.SaveChanges() || db.FailedSaves != failedSaves) {
             Logger.Error("Save: a component was not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return false;
@@ -3428,6 +3451,9 @@ public sealed partial class GameSession : Core.Network.Session {
         UgcMarket?.RemovalsStored(ugcRemovals);
         foreach (ClubManager club in countedJoins) {
             club.JoinToStore = false;
+        }
+        if (guildJoin != null) {
+            guildJoin.ToStore = false;
         }
         return true;
 

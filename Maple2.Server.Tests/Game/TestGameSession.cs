@@ -1120,6 +1120,13 @@ public sealed class TestGameSession {
             return GuildWorld?.Invoke(request) ?? new GuildResponse();
         }
 
+        // The world's answer to a guild lookup (a login, an accepted application); no guild without it.
+        public Func<GuildInfoRequest, GuildInfoResponse>? GuildInfoWorld;
+
+        public override GuildInfoResponse GuildInfo(GuildInfoRequest request, CallOptions options) {
+            return GuildInfoWorld?.Invoke(request) ?? new GuildInfoResponse();
+        }
+
         public readonly List<MailNotificationRequest> MailNotifications = [];
 
         public override MailNotificationResponse MailNotification(MailNotificationRequest request, CallOptions options) {

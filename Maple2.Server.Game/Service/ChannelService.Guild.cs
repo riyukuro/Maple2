@@ -476,9 +476,9 @@ public partial class ChannelService {
                 Maple2.Server.World.Service.GuildInfoResponse response = session.World.GuildInfo(new Maple2.Server.World.Service.GuildInfoRequest { GuildId = guildId });
                 if (response.Guild != null && session.Guild.SetGuild(response.Guild)) {
                     session.Guild.Load();
-                    session.RunAsPlayer(() => session.ConditionUpdate(ConditionType.guild_join));
+                    session.RunAsPlayer(session.CountGuildJoin);
                 }
-            } catch (RpcException) { /* the guild is loaded at the next login */ }
+            } catch (RpcException) { /* the guild is loaded, and the join counted, at the next login */ }
         }
 
         return new GuildResponse();

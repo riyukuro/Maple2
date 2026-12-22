@@ -30,6 +30,19 @@ public class GuildManager : IDisposable {
     private readonly CancellationTokenSource tokenSource;
     private List<(int Id, short Level)>? leftEffects;
 
+    // The member's join of the guild set now; a guild left and joined again has a new one.
+    public GuildJoin? Join { get; private set; }
+
+    // A join (guild_join), counted by the first that takes it: the login and the World's message that an application is
+    // accepted can come at the same moment.
+    public sealed class GuildJoin(long guildId) {
+        public long GuildId => guildId;
+        private int taken;
+        public bool Take() => Interlocked.Exchange(ref taken, 1) == 0;
+        // Counted in this session, and not stored so yet (GameSession.SaveRows).
+        public volatile bool ToStore;
+    }
+
     private readonly ILogger logger = Log.Logger.ForContext<GuildManager>();
 
     public GuildManager(GameSession session) {
@@ -165,6 +178,7 @@ public class GuildManager : IDisposable {
             }
         }
 
+        Join = new GuildJoin(guild.Id);
         Guild = guild;
         UpdateProperties();
 
@@ -214,6 +228,8 @@ public class GuildManager : IDisposable {
         foreach (GuildMember member in Guild.Members.Values) {
             EndListen(member);
         }
+        // Before the guild: a guild set right after brings its own.
+        Join = null;
         Guild = null;
         session.Player.Value.Character.GuildId = 0;
         // A guild recall can no longer be answered out of the guild.

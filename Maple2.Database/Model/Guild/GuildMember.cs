@@ -27,6 +27,9 @@ internal class GuildMember {
     public DateTime CheckinTime { get; set; }
     public DateTime DonationTime { get; set; }
     public DateTime CreationTime { get; set; }
+    // The join counted for the member's trophies and quests (guild_join). Written with the player's save, in the same
+    // transaction as the count (StoreGuildJoinCounted), never by the guild's.
+    public bool JoinCounted { get; set; }
 
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator GuildMember?(Maple2.Model.Game.GuildMember? other) {

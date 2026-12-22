@@ -3,6 +3,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.Tools.Extensions;
+using Microsoft.EntityFrameworkCore;
 using Z.EntityFramework.Plus;
 
 namespace Maple2.Database.Storage;
@@ -295,6 +296,24 @@ public partial class GameStorage {
                 .FirstOrDefault();
         }
 
+        // The member's join of this guild is counted for guild_join, and the count is stored.
+        public bool GuildJoinCounted(long guildId, long characterId) {
+            return Context.GuildMember.Any(member => member.GuildId == guildId && member.CharacterId == characterId && member.JoinCounted);
+        }
+
+        // Part of the player's save, in its transaction. A guild left since has no row and is passed over.
+        public void StoreGuildJoinCounted(long guildId, long characterId) {
+            IQueryable<Model.GuildMember> rows = Context.GuildMember
+                .Where(member => member.GuildId == guildId && member.CharacterId == characterId);
+            if (Context.Database.IsRelational()) {
+                rows.ExecuteUpdate(update => update.SetProperty(member => member.JoinCounted, true));
+                return;
+            }
+            foreach (Model.GuildMember member in rows.AsTracking()) {
+                member.JoinCounted = true;
+            }
+        }
+
         public int GetGuildMemberCount(long guildId) {
             return Context.GuildMember.Count(member => member.GuildId == guildId);
         }
@@ -364,7 +383,7 @@ public partial class GameStorage {
 
             foreach (Model.GuildMember member in existingMembers) {
                 if (saveMembers.Remove(member.CharacterId, out GuildMember? gameMember)) {
-                    Context.GuildMember.Update(gameMember);
+                    UpdateGuildMember(gameMember);
                 }
             }
             // A member with no row yet gets its join time here too, in local time (not the column default's zone).
@@ -383,8 +402,13 @@ public partial class GameStorage {
                 return false;
             }
 
-            Context.GuildMember.Update(member);
+            UpdateGuildMember(member);
             return SaveChanges();
+        }
+
+        // The World knows nothing of the join's mark: its writes leave the one the player's save stored.
+        private void UpdateGuildMember(Model.GuildMember member) {
+            Context.GuildMember.Update(member).Property(row => row.JoinCounted).IsModified = false;
         }
 
         // Note: GuildMembers must be loaded separately.

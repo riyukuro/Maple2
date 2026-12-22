@@ -280,9 +280,9 @@ public class GuildHandler : FieldPacketHandler {
                 session.Send(GuildPacket.UpdateMember(founder.Info));
             }
             // The founder is the guild's first member: "Join a guild" (70300010) counts for it too.
-            session.ConditionUpdate(ConditionType.guild_join);
+            session.CountGuildJoin();
         } catch (RpcException ex) {
-            // After the guild is founded the price stays paid: a failure past that point (only ConditionUpdate can
+            // After the guild is founded the price stays paid: a failure past that point (only the count can
             // throw there; Load makes no call) is only logged.
             if (paid) {
                 Logger.Error(ex, "Failed after creating guild: {Name}", guildName);
@@ -403,7 +403,7 @@ public class GuildHandler : FieldPacketHandler {
                 case GuildResponse.InfoOneofCase.Guild: // Accept
                     session.Guild.SetGuild(response.Guild);
                     session.Guild.Load();
-                    session.ConditionUpdate(ConditionType.guild_join);
+                    session.CountGuildJoin();
                     break;
             }
         } catch (RpcException ex) {
