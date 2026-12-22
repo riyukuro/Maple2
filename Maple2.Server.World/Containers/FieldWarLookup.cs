@@ -36,6 +36,8 @@ public class FieldWarLookup {
         // Every room of this war, for the arrivals.
         public readonly HashSet<int> Rooms = [];
         public readonly HashSet<long> JoinedCharacters = [];
+        // The room a join is having made now; its result tells the joins that wait for it whether there is one.
+        public TaskCompletionSource<bool>? Making;
     }
 
     public FieldWarLookup(ChannelClientLookup channelClients, ServerTableMetadataStorage serverTableMetadata) {
@@ -121,8 +123,8 @@ public class FieldWarLookup {
     }
 
     // A character that arrives at a game server for this field: one of the open war's rooms makes it joined.
-    // Every field entry of every player comes here, and Join holds the lock while the channel makes a room, so an
-    // arrival on any other map does not wait for it.
+    // Every field entry of every player comes here: one on another map takes no lock, and one on the war's map does not
+    // wait for a room being made (Join).
     public void Arrive(long characterId, int mapId, int roomId) {
         if (Volatile.Read(ref open) is not { } war || war.Metadata.MapId != mapId) {
             return;
@@ -135,48 +137,92 @@ public class FieldWarLookup {
     }
 
     // The room a SidePopup enter goes to; null when the war is not open (or not this one), the character joined it
-    // already, or no room was made.
+    // already, or no room was made. The channel is asked for a room outside the lock, so arrivals and announces do not
+    // wait for its answer. One join at a time asks: the others that need a room wait for that one.
     public FieldWarInfo? Join(long uid, long characterId) {
-        lock (mutex) {
-            if (open == null || open.Uid != uid || open.JoinedCharacters.Contains(characterId)
-                || !channelClients.TryGetClient(open.Channel, out ChannelClient? client)) {
-                return null;
-            }
-
-            int mapId = open.Metadata.MapId;
-            int maxCount = serverTableMetadata.InstanceFieldTable.Entries.TryGetValue(mapId, out InstanceFieldMetadata? instance) ? instance.MaxCount : 0;
+        while (true) {
+            OpenWar war;
+            ChannelClient? client;
+            TaskCompletionSource<bool>? making;
+            TaskCompletionSource<bool>? mine = null;
             long now = Environment.TickCount64;
-            if (FieldWarRules.NeedsNewRoom(open.RoomId, open.OpenedTick, now, serverTableMetadata.ConstantsTable.FieldWarInstanceEnterableDurationSeconds,
-                    open.Places.Contains(characterId) ? 0 : open.Places.Count, maxCount)) {
-                try {
-                    // Room 0 of an instance map is a new room (FieldEntryRules.NewFieldPerEntry).
-                    TimeEventResponse response = client.TimeEvent(new TimeEventRequest {
-                        GetField = new TimeEventRequest.Types.GetField {
-                            MapId = mapId,
-                            RoomId = 0,
-                        },
-                    });
-                    if (response.Field == null) {
-                        return null;
-                    }
-                    open.RoomId = response.Field.RoomId;
-                } catch (RpcException ex) {
-                    logger.Error("Channel {Channel} did not make the field war room of map {MapId}: {Message}", open.Channel, mapId, ex.Message);
+            lock (mutex) {
+                if (open == null || open.Uid != uid || open.JoinedCharacters.Contains(characterId)
+                    || !channelClients.TryGetClient(open.Channel, out client)) {
                     return null;
                 }
-                open.OpenedTick = now;
-                open.Places.Clear();
-                open.Rooms.Add(open.RoomId);
+
+                war = open;
+                int maxCount = serverTableMetadata.InstanceFieldTable.Entries.TryGetValue(war.Metadata.MapId, out InstanceFieldMetadata? instance) ? instance.MaxCount : 0;
+                if (!FieldWarRules.NeedsNewRoom(war.RoomId, war.OpenedTick, now, serverTableMetadata.ConstantsTable.FieldWarInstanceEnterableDurationSeconds,
+                        war.Places.Contains(characterId) ? 0 : war.Places.Count, maxCount)) {
+                    return Place(war, characterId);
+                }
+                making = war.Making;
+                if (making == null) {
+                    // The joins that wait go on by themselves, not on this thread.
+                    mine = war.Making = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
             }
 
-            open.Places.Add(characterId);
-            return new FieldWarInfo {
-                EventId = open.Uid,
-                FieldWarId = open.Metadata.Id,
-                Channel = open.Channel,
-                RoomId = open.RoomId,
-                MapId = mapId,
-            };
+            if (mine == null) {
+                if (!making!.Task.GetAwaiter().GetResult()) {
+                    return null;
+                }
+                continue;
+            }
+
+            int roomId = 0;
+            FieldWarInfo? place = null;
+            try {
+                roomId = MakeRoom(client, war);
+            } finally {
+                lock (mutex) {
+                    war.Making = null;
+                    if (roomId != 0) {
+                        war.RoomId = roomId;
+                        war.OpenedTick = now;
+                        war.Places.Clear();
+                        war.Rooms.Add(roomId);
+                        // The war can have closed while the channel made the room. The place is taken in this step:
+                        // the joins that wait could fill the room before this one.
+                        if (open == war && !war.JoinedCharacters.Contains(characterId)) {
+                            place = Place(war, characterId);
+                        }
+                    }
+                }
+                mine.SetResult(roomId != 0);
+            }
+            return place;
+        }
+    }
+
+    // Under the lock: the character's place in the room now open.
+    private static FieldWarInfo Place(OpenWar war, long characterId) {
+        war.Places.Add(characterId);
+        return new FieldWarInfo {
+            EventId = war.Uid,
+            FieldWarId = war.Metadata.Id,
+            Channel = war.Channel,
+            RoomId = war.RoomId,
+            MapId = war.Metadata.MapId,
+        };
+    }
+
+    // A new room of the war's map, 0 when the channel made none.
+    private int MakeRoom(ChannelClient client, OpenWar war) {
+        try {
+            // Room 0 of an instance map is a new room (FieldEntryRules.NewFieldPerEntry).
+            TimeEventResponse response = client.TimeEvent(new TimeEventRequest {
+                GetField = new TimeEventRequest.Types.GetField {
+                    MapId = war.Metadata.MapId,
+                    RoomId = 0,
+                },
+            });
+            return response.Field?.RoomId ?? 0;
+        } catch (RpcException ex) {
+            logger.Error("Channel {Channel} did not make the field war room of map {MapId}: {Message}", war.Channel, war.Metadata.MapId, ex.Message);
+            return 0;
         }
     }
 }
