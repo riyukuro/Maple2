@@ -56,8 +56,11 @@ public class QuestCommand : GameCommand {
             case QuestState.Completed:
                 if (quest == null) {
                     session.Quest.Start(id, true);
-                    session.Quest.TryGetQuest(id, out quest);
-                    break;
+                    if (!session.Quest.TryGetQuest(id, out quest)) {
+                        ctx.Console.Error.WriteLine($"Quest {id} could not be started.");
+                        ctx.ExitCode = 1;
+                        return;
+                    }
                 }
                 if (quest.State == QuestState.Completed) {
                     ctx.Console.Error.WriteLine("Quest is already completed.");
