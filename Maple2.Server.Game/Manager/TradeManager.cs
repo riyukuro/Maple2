@@ -43,10 +43,11 @@ public class TradeManager : IDisposable {
         // Send a trade request
         receiver.Send(TradePacket.Request(sender.Player));
 
-        // End the trade if not accepted before |TradeRequestDuration|.
+        // End the trade if not accepted before |TradeRequestDuration|. The wait holds no pool thread: with one sleeping
+        // per request, other pool work (a room's close, an arena's end) had to wait for the requests to run out.
         string receiverName = receiver.Player.Value.Character.Name;
-        Task.Factory.StartNew(() => {
-            Thread.Sleep(TimeSpan.FromSeconds(Constants.TradeRequestDuration));
+        Task.Run(async () => {
+            await Task.Delay(TimeSpan.FromSeconds(Constants.TradeRequestDuration)).ConfigureAwait(false);
             lock (mutex) {
                 if (state is not (TradeState.Requested or TradeState.Acknowledged)) {
                     return;

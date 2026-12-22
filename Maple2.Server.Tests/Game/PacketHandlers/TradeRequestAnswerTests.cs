@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
@@ -103,5 +105,31 @@ public class TradeRequestAnswerTests {
             Assert.That(GiverHeard(), Is.Empty);
             Assert.That((giver.Trade, taker.Trade), Is.EqualTo((trade, trade)));
         });
+    }
+
+    // A request nobody answers ends by itself after its time, and the requester hears it.
+    [Test]
+    public void NoAnswer_EndsTheRequestAfterItsTime() {
+        trade.Dispose();
+        giverTest.SetServerTable(giverTest.ServerTableMetadata.ConstantsTable with { TradeRequestDuration = 1 });
+        trade = new TradeManager(giver, taker);
+        giver.Trade = trade;
+        GiverHeard();
+        Assert.That(giver.Trade, Is.SameAs(trade), "the request still waits");
+        Assert.That(() => giver.Trade, Is.Null.After(10000, 20));
+        Assert.That(GiverHeard(), Is.EqualTo(new[] { Hex(TradePacket.Error(s_trade_error_timeout, name: taker.PlayerName)) }));
+    }
+
+    // Waiting requests leave the thread pool free: work given to it meanwhile runs at once.
+    [Test]
+    public void WaitingRequests_HoldNoPoolThread() {
+        TradeManager[] waiting = Enumerable.Range(0, ThreadPool.ThreadCount + 64).Select(_ => new TradeManager(giver, taker)).ToArray();
+        try {
+            Assert.That(Task.Run(() => { }).Wait(TimeSpan.FromSeconds(5)), Is.True);
+        } finally {
+            foreach (TradeManager request in waiting) {
+                request.Dispose();
+            }
+        }
     }
 }
