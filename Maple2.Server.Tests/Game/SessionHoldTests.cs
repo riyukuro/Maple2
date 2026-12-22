@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Model.Enum;
@@ -90,7 +91,7 @@ public class SessionHoldTests {
         SetGame(session, "gameDisposeState", 0);
         SetGame(session, "preMigrationSaved", false);
         SetGame(session, "entered", true);
-        SetGame(session, "resumeToken", new ResumeToken());
+        SetGame(session, "resumeProof", WithClient());
         typeof(GameSession).GetProperty(nameof(GameSession.MachineId))!.SetValue(session, Guid.NewGuid());
         session.State = SessionState.Connected;
         if (agreed) {
@@ -130,6 +131,8 @@ public class SessionHoldTests {
         SetGame(session, "server", server);
         SetGame(session, "gameDisposeState", 2);
         SetCore(session, "Logger", Serilog.Log.Logger);
+        SetCore(session, "riv", BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
+        SetCore(session, "siv", BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
         SetCore(session, "sendQueue", new BlockingCollection<(byte[] packet, int length)>());
         SetCore(session, "lastSentPackets", new ConcurrentDictionary<SendOp, byte[]>());
         session.State = SessionState.ChangeMap;
@@ -145,10 +148,23 @@ public class SessionHoldTests {
         return sent;
     }
 
-    private static byte[] Token(GameSession session) => ((ResumeToken) typeof(GameSession).GetField("resumeToken", Any)!.GetValue(session)!).Next();
+    private static ResumeProof WithClient() {
+        var proof = new ResumeProof();
+        proof.PublicKey();
+        using ECDiffieHellman client = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        Assert.That(proof.Take(ResumeProof.Write(client.ExportParameters(false).Q)), Is.True);
+        return proof;
+    }
 
-    // As the client writes it (CReconnectionManagerCli::SendReconnectRequest), its token behind.
-    private static ByteReader Request(GameSession of, byte[] token, long account = 0, long character = 0, Guid? machine = null) =>
+    // The code the session's client makes for its request on a new connection.
+    private static byte[] Code(GameSession of, GameSession on) {
+        object proof = typeof(GameSession).GetField("resumeProof", Any)!.GetValue(of)!;
+        var secret = (byte[]) typeof(ResumeProof).GetField("secret", Any)!.GetValue(proof)!;
+        return ResumeProof.Code(secret, Core<uint>(on, "riv"), Core<uint>(on, "siv"), of.AccountId, of.CharacterId, 0);
+    }
+
+    // As the client writes it (CReconnectionManagerCli::SendReconnectRequest), its code behind.
+    private static ByteReader Request(GameSession of, byte[] code, long account = 0, long character = 0, Guid? machine = null) =>
         TestGameSession.Packet(writer => {
             writer.WriteByte(1);
             writer.WriteLong(account == 0 ? of.AccountId : account);
@@ -159,7 +175,7 @@ public class SessionHoldTests {
             writer.WriteInt(1);
             writer.WriteString("127.0.0.1");
             writer.WriteInt(20002);
-            writer.WriteBytes(token);
+            writer.WriteBytes(code);
         });
 
     [Test]
@@ -270,13 +286,12 @@ public class SessionHoldTests {
     [Test]
     public void AResumeAfterALogin_IsRefused() {
         (TestGameSession test, GameServer server) = Online();
-        byte[] token = Token(test.Session);
         Hold(test);
         test.Session.Disconnect();
         Assert.That(Ended(test.Session), Is.True);
 
         GameSession next = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(next, Request(test.Session, token));
+        new ReconnectHandler().Handle(next, Request(test.Session, Code(test.Session, next)));
         Assert.That(Sent(next).Select(Convert.ToHexString), Is.EqualTo(new[] { Refused() }));
     }
 
@@ -285,44 +300,40 @@ public class SessionHoldTests {
     [Test]
     public void TheClientGetsItsSessionBack() {
         (TestGameSession test, GameServer server) = Online();
-        byte[] token = Token(test.Session);
         Hold(test);
         test.TakeSent();
         FieldManager? field = test.Session.Field;
 
         GameSession next = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(next, Request(test.Session, token));
+        new ReconnectHandler().Handle(next, Request(test.Session, Code(test.Session, next)));
 
         Assert.That(test.Session.Held, Is.False);
         Assert.That(test.Session.Field, Is.SameAs(field));
         List<byte[]> sent = Sent(next);
-        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.Extension, (SendOp) 0x08, SendOp.Reconnect }));
-        Assert.That(sent[0], Has.Length.EqualTo(3 + ResumeToken.SIZE));
-        Assert.That(sent[0].AsSpan(3).ToArray(), Is.Not.EqualTo(token));
+        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { (SendOp) 0x08, SendOp.Reconnect }));
 
         test.Session.Send(Maple2.Server.Game.Packets.ReconnectPacket.Success());
         Assert.That(Sent(next), Has.Count.EqualTo(1), "the session's packets do not go to its new connection");
     }
 
-    [TestCase("token")]
-    [TestCase("no token")]
+    [TestCase("code")]
+    [TestCase("no code")]
     [TestCase("account")]
     [TestCase("character")]
     [TestCase("machine")]
     [TestCase("extensions")]
     public void AnotherClientsRequest_IsRefusedWithoutAReason_AndTheHoldGoesOn(string wrong) {
         (TestGameSession test, GameServer server) = Online();
-        byte[] token = Token(test.Session);
         Hold(test);
 
         GameSession next = Connection(server, wrong == "extensions" ? [ServerExtension.SessionResume, ServerExtension.RemoteMotion] : [ServerExtension.SessionResume]);
         new ReconnectHandler().Handle(next, wrong switch {
-            "token" => Request(test.Session, new byte[ResumeToken.SIZE]),
-            "no token" => Request(test.Session, []),
-            "account" => Request(test.Session, token, account: test.AccountId + 1),
-            "character" => Request(test.Session, token, character: test.CharacterId + 1),
-            "machine" => Request(test.Session, token, machine: Guid.NewGuid()),
-            _ => Request(test.Session, token),
+            "code" => Request(test.Session, new byte[ResumeProof.SIZE]),
+            "no code" => Request(test.Session, []),
+            "account" => Request(test.Session, Code(test.Session, next), account: test.AccountId + 1),
+            "character" => Request(test.Session, Code(test.Session, next), character: test.CharacterId + 1),
+            "machine" => Request(test.Session, Code(test.Session, next), machine: Guid.NewGuid()),
+            _ => Request(test.Session, Code(test.Session, next)),
         });
 
         Assert.That(Sent(next).Select(Convert.ToHexString), Is.EqualTo(new[] { Refused() }));
@@ -330,7 +341,7 @@ public class SessionHoldTests {
 
         // Its own client still gets it.
         GameSession own = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(own, Request(test.Session, token));
+        new ReconnectHandler().Handle(own, Request(test.Session, Code(test.Session, own)));
         Assert.That(test.Session.Held, Is.False);
     }
 
@@ -338,11 +349,10 @@ public class SessionHoldTests {
     [Test]
     public void AResumeBeforeTheServerSawTheLoss_TakesTheSessionOffItsOldConnection() {
         (TestGameSession test, GameServer server) = Online();
-        byte[] token = Token(test.Session);
         test.Session.Currency.Meso = 55;
 
         GameSession next = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(next, Request(test.Session, token));
+        new ReconnectHandler().Handle(next, Request(test.Session, Code(test.Session, next)));
 
         Assert.That(test.Session.Held, Is.False);
         Assert.That(Sent(next).Select(TestGameSession.Op), Does.Contain(SendOp.Reconnect));
@@ -404,7 +414,6 @@ public class SessionHoldTests {
         TestGameSession watcher = Watcher(test.Session);
         test.Session.Player.OnStateSync(new StateSync { State = ActorState.Walk, Position = new Vector3(10, 200, 300) });
         watcher.TakeSent();
-        byte[] token = Token(test.Session);
         test.Session.State = SessionState.ChangeMap;
 
         Hold(test);
@@ -412,7 +421,7 @@ public class SessionHoldTests {
         Assert.That(test.Session.Held, Is.True);
 
         GameSession next = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(next, Request(test.Session, token));
+        new ReconnectHandler().Handle(next, Request(test.Session, Code(test.Session, next)));
         Assert.That(test.Session.Held, Is.False);
         Assert.That(test.Session.State, Is.EqualTo(SessionState.ChangeMap), "the client still has to answer the field it is loading");
     }
@@ -495,7 +504,7 @@ public class SessionHoldTests {
         Assert.That(options[4], Is.EqualTo(60), "the client gives up with the server");
         Assert.That(sent[0], Has.Length.EqualTo(2 + 13 * 4));
         Assert.That((sent[1][2], BitConverter.ToInt32(sent[1], 3)), Is.EqualTo(((byte) 0, 1)), "a context the client reconnects with");
-        Assert.That(sent[2], Has.Length.EqualTo(3 + ResumeToken.SIZE));
+        Assert.That(sent[2], Has.Length.EqualTo(3 + ResumeProof.KEY_SIZE));
     }
 
     [TestCase(ActorState.Walk, ActorState.Idle)]
@@ -555,7 +564,6 @@ public class SessionHoldTests {
     public void TheHoldEnds_WithItsTime_AndSaves() {
         (TestGameSession test, GameServer server) = Online();
         Target.SessionHold = TimeSpan.FromSeconds(1);
-        byte[] token = Token(test.Session);
         Hold(test);
         test.Session.Currency.Meso = 888;
         test.Session.Field = null; // the test's field is not made to be left
@@ -564,7 +572,7 @@ public class SessionHoldTests {
         Assert.That(test.StoredMeso(), Is.EqualTo(888));
 
         GameSession next = Connection(server, ServerExtension.SessionResume);
-        new ReconnectHandler().Handle(next, Request(test.Session, token));
+        new ReconnectHandler().Handle(next, Request(test.Session, Code(test.Session, next)));
         Assert.That(Sent(next).Select(Convert.ToHexString), Is.EqualTo(new[] { Refused() }));
     }
 
@@ -683,21 +691,77 @@ public class SessionHoldTests {
         Assert.That(typeof(GameSession).GetProperty("BeforeLogin", Any)!.GetValue(next), Is.EqualTo(waits));
     }
 
-    // Guesses from one address stop being looked at, the right one among them too.
-    [Test]
-    public void TooManyWrongTokens_AreRefusedUnchecked() {
+    // Somebody who read the whole of an earlier resume sends its request again: over the session held a second time, and
+    // while its client plays on.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ACopiedRequest_IsRefusedOnAnotherConnection(bool heldAgain) {
         (TestGameSession test, GameServer server) = Online();
-        byte[] token = Token(test.Session);
         Hold(test);
-        var handler = new ReconnectHandler();
-        typeof(ReconnectHandler).GetField("tries", Any)!.SetValue(handler, new ResumeTryLimiter(3, () => 0));
-        for (int i = 0; i < 3; i++) {
-            handler.Handle(Connection(server, ServerExtension.SessionResume), Request(test.Session, new byte[ResumeToken.SIZE]));
+        GameSession first = Connection(server, ServerExtension.SessionResume);
+        byte[] code = Code(test.Session, first);
+        new ReconnectHandler().Handle(first, Request(test.Session, code));
+        Assert.That(test.Session.Held, Is.False);
+        if (heldAgain) {
+            typeof(CoreSession).GetMethod("LinkEnded", Any)!.Invoke(first, [true]);
+            Assert.That(test.Session.Held, Is.True);
         }
 
-        GameSession next = Connection(server, ServerExtension.SessionResume);
-        handler.Handle(next, Request(test.Session, token));
-        Assert.That(Sent(next).Select(Convert.ToHexString), Is.EqualTo(new[] { Refused() }));
+        GameSession copy = Connection(server, ServerExtension.SessionResume);
+        new ReconnectHandler().Handle(copy, Request(test.Session, code));
+
+        Assert.That(Sent(copy).Select(Convert.ToHexString), Is.EqualTo(new[] { Refused() }));
+        Assert.That(test.Session.Held, Is.EqualTo(heldAgain));
+    }
+
+    // However many wrong requests come from an address, the player there is still taken back.
+    [Test]
+    public void WrongRequests_DoNotShutTheClientOut() {
+        (TestGameSession test, GameServer server) = Online();
+        Hold(test);
+        var handler = new ReconnectHandler();
+        for (int i = 0; i < Target.LoginTriesPerAddress + 1; i++) {
+            handler.Handle(Connection(server, ServerExtension.SessionResume), Request(test.Session, new byte[ResumeProof.SIZE]));
+        }
         Assert.That(test.Session.Held, Is.True);
+
+        GameSession next = Connection(server, ServerExtension.SessionResume);
+        handler.Handle(next, Request(test.Session, Code(test.Session, next)));
+        Assert.That(test.Session.Held, Is.False);
+    }
+
+    // A client that never sent its key could not come back: its loss ends the session at once.
+    [Test]
+    public void WithoutTheClientsKey_ALossIsNotHeld() {
+        (TestGameSession test, _) = Online();
+        var proof = new ResumeProof();
+        SetGame(test.Session, "resumeProof", proof);
+        proof.PublicKey();
+
+        Lose(test.Session);
+
+        Assert.That((Ended(test.Session), test.Session.Held), Is.EqualTo((true, false)));
+    }
+
+    // Command 5 of the client: its key (64 bytes), or no body for a close on purpose. Any other body is neither.
+    [TestCase(64, true, false)]
+    [TestCase(0, false, true)]
+    [TestCase(1, false, false)]
+    [TestCase(32, false, false)]
+    [TestCase(65, false, false)]
+    public void TheClientsKeyAndItsLeave_AreToldApart(int length, bool ready, bool leaves) {
+        (TestGameSession test, _) = Online();
+        var proof = new ResumeProof();
+        SetGame(test.Session, "resumeProof", proof);
+        proof.PublicKey();
+        using ECDiffieHellman client = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        byte[] key = ResumeProof.Write(client.ExportParameters(false).Q);
+
+        new ExtensionHandler().Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(5);
+            writer.WriteBytes([.. key, 0], 0, length);
+        }));
+
+        Assert.That((proof.Ready, test.Session.Leaves), Is.EqualTo((ready, leaves)));
     }
 }

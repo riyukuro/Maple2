@@ -25,7 +25,7 @@ public sealed partial class GameSession {
     // How long the hold's save waits for the field's thread.
     private static readonly TimeSpan HeldFieldWait = TimeSpan.FromSeconds(2);
 
-    private readonly ResumeToken resumeToken = new();
+    private readonly ResumeProof resumeProof = new();
 
     // Between ResponseVersion and ResponseKey the client of the extension may be about to resume, and the packets of
     // the session it goes on with are counted from there on: none of this connection's own may come between.
@@ -33,8 +33,9 @@ public sealed partial class GameSession {
 
     protected override TimeSpan HoldTime => Target.SessionHold;
 
-    // Not one that left for another server or the character select, and not one that never came in.
-    protected override bool Holdable => entered && !preMigrationSaved && !packetsClosed && Extensions.Has(ServerExtension.SessionResume);
+    // Not one that left for another server or the character select, not one that never came in, and not one whose client
+    // could not prove that it is the one.
+    protected override bool Holdable => entered && resumeProof.Ready && !preMigrationSaved && !packetsClosed && Extensions.Has(ServerExtension.SessionResume);
 
     // At the end of the entry: the client reconnects only with these three.
     private void SendResumeOptions() {
@@ -45,31 +46,33 @@ public sealed partial class GameSession {
         // The attempts end with the time, never before it.
         Send(GvgPacket.ReconnectionOptions(CLIENT_BUFFER_BYTES, seconds, attempts: seconds, RESUME_RETRY_SECONDS));
         Send(ReconnectPacket.Context(RESUME_MODE, Target.GameIp.ToString(), Target.BaseGamePort + GameServer.GetChannel()));
-        Send(ExtensionPacket.ResumeToken(resumeToken.Next()));
+        Send(ExtensionPacket.ResumeKey(resumeProof.PublicKey()));
     }
 
+    public override void OnResumeKey(ReadOnlySpan<byte> key) => resumeProof.Take(key);
+
     /// <summary>
-    /// A new connection asks to go on with a session of this channel: its own account, character, machine and token.
+    /// A new connection asks to go on with a session of this channel: its own account, character and machine, and a
+    /// code that only its client can make for this connection.
     /// This connection only carries that session from then on. False with nothing changed, whatever did not match.
     /// </summary>
-    internal bool ResumeFor(ReconnectRequest request, byte[] token) {
+    internal bool ResumeFor(ReconnectRequest request, byte[] code) {
         if (State != SessionState.ChangeMap || Player != null || AccountId != 0) {
             return false; // a connection that logged in is no new one
         }
-        if (!server.GetSession(request.CharacterId, out GameSession? target) || target == this || !target.IsClient(request, token)
+        if (!server.GetSession(request.CharacterId, out GameSession? target) || target == this || !target.IsClient(request, code, HelloNumbers)
             || target.Extensions != Extensions) {
             return false;
         }
-        byte[] next = target.resumeToken.Next(token);
-        if (!target.Resume(this, request.Sequence, ExtensionPacket.ResumeToken(next).ToArray(), ReconnectPacket.Success().ToArray())) {
+        if (!target.Resume(this, request.Sequence, ReconnectPacket.Success().ToArray())) {
             return false;
         }
         server.OnCarries(this);
         return true;
     }
 
-    private bool IsClient(ReconnectRequest request, byte[] token) {
-        return resumeToken.Matches(token) && request.AccountId == AccountId && request.CharacterId == CharacterId
+    private bool IsClient(ReconnectRequest request, byte[] code, (uint Riv, uint Siv) hello) {
+        return resumeProof.Matches(code, hello.Riv, hello.Siv, AccountId, CharacterId, request.Sequence) && request.AccountId == AccountId && request.CharacterId == CharacterId
             && request.MachineId == MachineText(MachineId);
     }
 
@@ -105,8 +108,6 @@ public sealed partial class GameSession {
             }
         }
     }
-
-    protected override void OnResumeConfirmed() => resumeToken.Confirm();
 
     // The buffs a login after a stop of the server gets back: those the end of the session would keep, which has left
     // the field by then (BuffManager.LeaveField).

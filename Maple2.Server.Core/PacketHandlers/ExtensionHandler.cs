@@ -26,8 +26,13 @@ public abstract class ExtensionHandler<T> : PacketHandler<T> where T : Session {
                 }
                 return;
             case ExtensionCommand.SessionResume:
-                if (session.Extensions.Has(ServerExtension.SessionResume)) {
+                if (!session.Extensions.Has(ServerExtension.SessionResume)) {
+                    return;
+                }
+                if (packet.Available == 0) {
                     session.Leaves = true;
+                } else if (packet.Available == ResumeProof.KEY_SIZE) {
+                    session.OnResumeKey(packet.ReadBytes(ResumeProof.KEY_SIZE));
                 }
                 return;
         }

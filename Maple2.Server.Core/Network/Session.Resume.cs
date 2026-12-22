@@ -78,8 +78,11 @@ public abstract partial class Session {
     /// <summary>The session goes on, on a new connection.</summary>
     protected virtual void OnResumed() { }
 
-    /// <summary>The client has all that Resume sent ahead of the missed packets.</summary>
-    protected virtual void OnResumeConfirmed() { }
+    /// <summary>The client's public key for a resume (ResumeProof).</summary>
+    public virtual void OnResumeKey(ReadOnlySpan<byte> key) { }
+
+    /// <summary>The numbers of this connection's hello, drawn for it alone: what the client sends with and receives with.</summary>
+    protected (uint Riv, uint Siv) HelloNumbers => (riv, siv);
 
     // The client counts from ResponseKey on, both ways.
     private void StartWindow() {
@@ -147,7 +150,6 @@ public abstract partial class Session {
             }
             waitsForAck = false;
             waitsForEnd = true;
-            OnResumeConfirmed();
             return Taken.Drop;
         }
         if (waitsForEnd && op == RecvOp.FinalizeReconnect) {
@@ -239,8 +241,8 @@ public abstract partial class Session {
             SendOp.Ping or SendOp.Reconnect or SendOp.RequestHeartbeat => true,
             // An answer (0) that comes late sets the client's clock back; the next request (2) is a second away.
             SendOp.ResponseTimeSync => packet.Length > 2 && packet[2] is (0 or 2),
-            // The early copy of a movement whose UserSync or RideSync follows; a resume token that a newer one replaced.
-            SendOp.Extension => packet.Length > 2 && packet[2] is (byte) ExtensionCommand.RemoteMotion or (byte) ExtensionCommand.SessionResume,
+            // The early copy of a movement whose UserSync or RideSync follows.
+            SendOp.Extension => packet.Length > 2 && packet[2] == (byte) ExtensionCommand.RemoteMotion,
             _ => false,
         };
     }
@@ -373,10 +375,9 @@ public abstract partial class Session {
     /// </summary>
     /// <param name="by">The new connection; runs on its receiving thread.</param>
     /// <param name="sequence">The number of the last packet the client got.</param>
-    /// <param name="first">Sent before anything else, unnumbered (the next resume token).</param>
     /// <param name="result">Tells the client that its session goes on; the packets it missed follow.</param>
     /// <returns>False when the session cannot go on there; the new connection is as it was.</returns>
-    protected bool Resume(Session by, int sequence, byte[] first, byte[] result) {
+    protected bool Resume(Session by, int sequence, byte[] result) {
         if (by == this || by.window != null || by.served != null || !Monitor.TryEnter(HoldGate, ResumeWait)) {
             return false;
         }
@@ -419,7 +420,6 @@ public abstract partial class Session {
                     // for InlineGate).
                     by.served = this;
                     carrier = by;
-                    by.Enqueue(first);
                     // Before the result: with the result the client sends new requests again, and the ones it sent
                     // before the loss have to come first. It also sets the client's count, so the result is the next.
                     by.Enqueue(LinkPacket.RetransmitRequest(sequence, received).ToArray());

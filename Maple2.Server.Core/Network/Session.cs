@@ -675,7 +675,7 @@ public abstract partial class Session : IDisposable {
             case SendOp.Insignia:
                 break;
             default:
-                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", SendText(packet, length));
+                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", packet.ToHexString(length, ' '));
                 break;
         }
     }
@@ -699,20 +699,13 @@ public abstract partial class Session : IDisposable {
     }
 
     // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password
-    // or the ticket) and of a reconnect request (it holds the resume token).
+    // or the ticket) and of a reconnect request (it names the account, the character and the machine).
     public static string RecvText(byte[] packet) {
         return (RecvOp) (short) (packet[1] << 8 | packet[0]) switch {
             RecvOp.ResponseLogin => $"{packet.Length} bytes (a login: not shown)",
             RecvOp.Reconnect => $"{packet.Length} bytes (a reconnect: not shown)",
             _ => packet.ToHexString(packet.Length, ' '),
         };
-    }
-
-    // The same for a sent packet: only the length of a resume token.
-    public static string SendText(byte[] packet, int length) {
-        return length > 2 && (SendOp) (short) (packet[1] << 8 | packet[0]) == SendOp.Extension && packet[2] == (byte) ExtensionCommand.SessionResume
-            ? $"{length} bytes (a resume token: not shown)"
-            : packet.ToHexString(length, ' ');
     }
 
     // LOCAL TEST HOOK: TST_PKT_DIR set -> append each client-sent packet to <dir>/pkt.<CharacterId>.log as "op<TAB>len<TAB>hex"

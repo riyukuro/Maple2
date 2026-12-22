@@ -13,12 +13,12 @@ namespace Maple2.Server.Game.PacketHandlers;
 // server gave it (CNetworkService::OnRequestKey, CReconnectionManagerCli::SendReconnectRequest). It does so only
 // when the server turned reconnection on (Gvg group 43, option 0 = 1) and sent a context of mode 1, which this server
 // does for a client with the extension SessionResume alone. Nothing in the retail request proves the account, so such
-// a client writes its resume token after it (ResumeToken); without the extension every request is refused.
-// Every refusal is the same: the client quits to the login scene, and only the log here says nothing was resumed.
+// a client writes a code after it that only it can make for this connection (ResumeProof); without the extension every
+// request is refused. Every refusal is the same: the client quits to the login scene, and only the log here says that
+// nothing was resumed. Refusals are not counted per address: a code cannot be guessed, and a count would only shut out
+// the player who shares an address with somebody who tries.
 public class ReconnectHandler : PacketHandler<GameSession> {
     public override RecvOp OpCode => RecvOp.Reconnect;
-
-    private readonly ResumeTryLimiter tries = new();
 
     public override void Handle(GameSession session, IByteReader packet) {
         ReconnectRequest request = ReconnectRequest.Read(packet);
@@ -28,14 +28,13 @@ public class ReconnectHandler : PacketHandler<GameSession> {
             return;
         }
 
-        string address = AddressKey.Of(session.RemoteAddress);
-        byte[] token = packet.Available == ResumeToken.SIZE ? packet.ReadBytes(ResumeToken.SIZE) : [];
-        if (tries.Allows(address) && session.ResumeFor(request, token)) {
+        byte[] code = packet.Available == ResumeProof.SIZE ? packet.ReadBytes(ResumeProof.SIZE) : [];
+        if (session.ResumeFor(request, code)) {
             return;
         }
 
-        tries.Refused(address);
-        Logger.Information("Refused resume for account {AccountId}, character {CharacterId} from {Address}", request.AccountId, request.CharacterId, address);
+        Logger.Information("Refused resume for account {AccountId}, character {CharacterId} from {Address}", request.AccountId, request.CharacterId,
+            AddressKey.Of(session.RemoteAddress));
         session.Send(ReconnectPacket.Refuse());
         session.Disconnect();
     }

@@ -20,9 +20,9 @@ public enum ExtensionCommand : byte {
     // Client: bool ride, u8 sync number, one movement record, i32 client tick. Server, to the other players that agreed
     // on RemoteMotion: bool ride, i32 object id, the record.
     RemoteMotion = 4,
-    // Server, on a game connection with SessionResume: 32 bytes, the token the next lost connection is resumed with
-    // (Network/ResumeToken.cs); a newer one replaces it. Client: no body, it is about to close the connection on
-    // purpose, so the session is not held.
+    // On a game connection with SessionResume. Server, once at the entry: 64 bytes, its public key; client: 64 bytes,
+    // its own in answer (Network/ResumeProof.cs). Client, no body: it is about to close the connection on purpose, so
+    // the session is not held.
     SessionResume = 5,
 }
 
@@ -34,10 +34,10 @@ public static class ExtensionPacket {
         return pWriter;
     }
 
-    public static ByteWriter ResumeToken(ReadOnlySpan<byte> token) {
-        var pWriter = Packet.Of(SendOp.Extension, 3 + token.Length);
+    public static ByteWriter ResumeKey(byte[] key) {
+        var pWriter = Packet.Of(SendOp.Extension, 3 + key.Length);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.SessionResume);
-        pWriter.WriteBytes(token.ToArray());
+        pWriter.WriteBytes(key);
         return pWriter;
     }
 

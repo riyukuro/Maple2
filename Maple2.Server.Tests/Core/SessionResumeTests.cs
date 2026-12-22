@@ -28,7 +28,6 @@ public class SessionResumeTests {
         public volatile bool MayHold = true;
         public int HeldCount;
         public int ResumedCount;
-        public int ConfirmedCount;
         public int Disposes;
         public int Loops;
         public Action? WhenHeld;
@@ -52,7 +51,7 @@ public class SessionResumeTests {
             lock (Requests) return Requests.ToArray();
         }
 
-        public bool ResumeOn(CoreSession by, int sequence) => Resume(by, sequence, Bytes(SendOp.Extension, -1), Bytes(SendOp.Reconnect, 1));
+        public bool ResumeOn(CoreSession by, int sequence) => Resume(by, sequence, Bytes(SendOp.Reconnect, 1));
 
         protected override void OnHeld() {
             HeldCount++;
@@ -60,7 +59,6 @@ public class SessionResumeTests {
         }
 
         protected override void OnResumed() => ResumedCount++;
-        protected override void OnResumeConfirmed() => ConfirmedCount++;
 
         protected override void Dispose(bool disposing) {
             Interlocked.Increment(ref Disposes);
@@ -274,7 +272,7 @@ public class SessionResumeTests {
 
         using CoreSession by = Reconnect(client, session);
         Send(session, 6);
-        Until(() => client.Got().Length == 6 && session.Got().Length == 2 && session.ConfirmedCount == 1, "all came");
+        Until(() => client.Got().Length == 6 && session.Got().Length == 2 && session.ResumedCount == 1, "all came");
         client.Send(2);
         Until(() => session.Got().Length == 3, "new requests come in");
 
@@ -473,7 +471,7 @@ public class SessionResumeTests {
         using HeldSession session = Login(client);
         Hold(client, session);
         using CoreSession by = Reconnect(client, session);
-        Until(() => session.ConfirmedCount == 1, "resumed");
+        Until(() => session.ResumedCount == 1, "resumed");
         session.Disconnect();
         Until(() => session.Closed && by.Closed, "both closed");
         Assert.That(session.Disposes, Is.EqualTo(1));
@@ -513,50 +511,8 @@ public class SessionResumeTests {
     }
 
     [Test]
-    public void AToken_IsGoodUntilTheClientHasTheNext() {
-        var tokens = new ResumeToken();
-        Assert.That(tokens.Matches(new byte[ResumeToken.SIZE]), Is.False, "none yet");
-        byte[] first = tokens.Next();
-        Assert.That(tokens.Matches(first), Is.True);
-        Assert.That(tokens.Matches(first.AsSpan(1)), Is.False);
-        byte[] second = tokens.Next(first);
-        Assert.That(tokens.Matches(first) && tokens.Matches(second), Is.True, "the client has one of the two");
-        byte[] third = tokens.Next(first);
-        Assert.Multiple(() => {
-            Assert.That(tokens.Matches(first), Is.True);
-            Assert.That(tokens.Matches(second), Is.False);
-            Assert.That(tokens.Matches(third), Is.True);
-        });
-        tokens.Confirm();
-        Assert.That(tokens.Matches(first), Is.False, "used");
-        Assert.That(tokens.Matches(third), Is.True);
-        Assert.That(first, Is.Not.EqualTo(second));
-    }
-
-    [Test]
-    public void RefusedResumes_AreLimitedPerAddress() {
-        long now = 0;
-        var limiter = new ResumeTryLimiter(3, () => now);
-        for (int i = 0; i < 3; i++) {
-            Assert.That(limiter.Allows("a"), Is.True);
-            limiter.Refused("a");
-        }
-        Assert.That(limiter.Allows("a"), Is.False);
-        Assert.That(limiter.Allows("b"), Is.True);
-        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
-        Assert.That(limiter.Allows("a"), Is.True);
-
-        var none = new ResumeTryLimiter(0, () => now);
-        for (int i = 0; i < 1000; i++) none.Refused("a");
-        Assert.That(none.Allows("a"), Is.True);
-    }
-
-    [Test]
-    public void TheToken_IsInNoLog() {
-        byte[] token = Enumerable.Repeat((byte) 0xAB, ResumeToken.SIZE).ToArray();
-        ByteWriter sent = Maple2.Server.Core.Packets.ExtensionPacket.ResumeToken(token);
-        Assert.That(CoreSession.SendText(sent.Buffer, sent.Length), Does.Not.Contain("AB AB"));
-        byte[] request = [(byte) RecvOp.Reconnect, 0, .. token];
+    public void TheRequest_IsNotInTheLogs() {
+        byte[] request = [(byte) RecvOp.Reconnect, 0, .. Enumerable.Repeat((byte) 0xAB, 32)];
         Assert.That(CoreSession.RecvText(request), Does.Not.Contain("AB AB"));
         Assert.That(CoreSession.TstText((short) RecvOp.Reconnect, request), Does.Not.Contain("ABAB"));
     }
