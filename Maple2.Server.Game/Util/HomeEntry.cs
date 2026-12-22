@@ -19,7 +19,15 @@ public static class HomeEntry {
             isBlocked = db.IsHomeBlocked(home.AccountId, session.AccountId);
         }
 
-        switch (HomeOpenRules.CheckEnter(isOwner, isBlocked, home.Passcode, typed)) {
+        HomeOpenRules.Enter enter = HomeOpenRules.CheckEnter(isOwner, isBlocked, home.Passcode, typed);
+        // A password that was compared counts, right or wrong; past the limit neither gets in.
+        bool compared = enter == HomeOpenRules.Enter.WrongPassword
+                        || enter == HomeOpenRules.Enter.Allow && !isOwner && !string.IsNullOrEmpty(home.Passcode);
+        if (compared && CharacterLimits.RefuseHomePassword(session, Environment.TickCount64)) {
+            enter = HomeOpenRules.Enter.WrongPassword;
+        }
+
+        switch (enter) {
             case HomeOpenRules.Enter.Allow:
                 return true;
             case HomeOpenRules.Enter.Blocked:

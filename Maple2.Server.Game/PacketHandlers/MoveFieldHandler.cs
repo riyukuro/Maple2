@@ -133,6 +133,11 @@ public class MoveFieldHandler : FieldPacketHandler {
                 return;
         }
 
+        if (CharacterLimits.RefuseHomeVisit(session, Environment.TickCount64)) {
+            session.Send(EnterUgcMapPacket.CannotVisitThatCharacterHome());
+            return;
+        }
+
         using GameStorage.Request db = session.GameStorage.Context();
         Home? home = db.GetHome(accountId);
         if (home is not { IsHomeSetup: true }) {

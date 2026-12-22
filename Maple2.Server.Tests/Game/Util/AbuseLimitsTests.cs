@@ -75,6 +75,8 @@ public class AbuseLimitsTests {
         Assert.That(AbuseLimitSetting.Chat, Is.EqualTo((AbuseLimitSetting.DefaultChatBurst, AbuseLimitSetting.DefaultChatRefillMs)));
         Assert.That(AbuseLimitSetting.Whisper, Is.EqualTo((AbuseLimitSetting.DefaultWhisperBurst, AbuseLimitSetting.DefaultWhisperRefillMs)));
         Assert.That(AbuseLimitSetting.Trade, Is.EqualTo((AbuseLimitSetting.DefaultTradeBurst, AbuseLimitSetting.DefaultTradeRefillMs)));
+        Assert.That(AbuseLimitSetting.HomeVisit, Is.EqualTo((AbuseLimitSetting.DefaultHomeVisitBurst, AbuseLimitSetting.DefaultHomeVisitRefillMs)));
+        Assert.That(AbuseLimitSetting.HomePassword, Is.EqualTo((AbuseLimitSetting.DefaultHomePasswordBurst, AbuseLimitSetting.DefaultHomePasswordRefillMs)));
     }
 
     [Test]

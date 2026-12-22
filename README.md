@@ -97,7 +97,9 @@ Servers:
 | `MS2_WHISPER_BURST`, `MS2_WHISPER_REFILL_MS` | Game | `6`, `2000` | The same for whispers. |
 | `MS2_TRADE_BURST`, `MS2_TRADE_REFILL_MS` | Game | `3`, `10000` | The same for trade requests. A refused request gets the client's "already requested" answer (Trade mode 14). A declined request still counts. |
 | `MS2_MARKET_SEARCH_BURST`, `MS2_MARKET_SEARCH_REFILL_MS` | Game | `30`, `500` | The same for searches of the Meret Market and the Black Market (a page, a tab or a text asked for). A refused Meret Market search gets an empty page, a refused Black Market search the client's "not usable" notice. |
-| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper, trade and market search limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
+| `MS2_HOME_VISIT_BURST`, `MS2_HOME_VISIT_REFILL_MS` | Game | `15`, `2000` | The same for visits to a home (a visit request, a plot's door, a friend-home portal). A refused visit gets the client's "cannot visit" notice, or its move error at a friend-home portal. |
+| `MS2_HOME_PASSWORD_BURST`, `MS2_HOME_PASSWORD_REFILL_MS` | Game | `10`, `10000` | The same for passwords typed for another player's home. A refused one is answered as a wrong password. |
+| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper, trade, market search, home visit and home password limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
 | `MS2_DEBUG_FLOOD` | Game | off | `on` turns on the GM test hook `/debug flood`, which hands the server bursts of client packets to trigger these limits. Keep it off on a public server: a GM is not limited, so the hook could flood players. |
 | `MS2_CONTENT_SHUTDOWN` | Game | none | Content ids (1 to 116, comma separated, decimal or `0x` hex) that the client turns off. It changes only the client's windows: the server does not refuse a shut content's requests. |
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |

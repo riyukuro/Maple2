@@ -1569,7 +1569,11 @@ public partial class FieldManager : IField {
         return true;
     }
 
+    // The home a door or a friend-home portal leads to. Null for none, and past the limit on home visits.
     private static Home? GetHome(GameSession session, FieldPortal fieldPortal) {
+        if (CharacterLimits.RefuseHomeVisit(session, Environment.TickCount64)) {
+            return null;
+        }
         using GameStorage.Request db = session.GameStorage.Context();
         Home? home = db.GetHome(fieldPortal.HomeId);
         return home;

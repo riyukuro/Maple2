@@ -76,6 +76,22 @@ public class HomeEntryTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(EnterUgcMapPacket.WrongPassword(OwnerAccount)) }));
     }
 
+    // Past the limit a password is answered as a wrong one, the right one too; the owner and an open home are not counted.
+    [Test]
+    public void PasswordsPastTheBurst_AreAnsweredAsWrong() {
+        Home home = HomeOf(OwnerAccount, "123456");
+        for (int i = 0; i < AbuseLimitSetting.DefaultHomePasswordBurst; i++) {
+            Assert.That(HomeEntry.TryEnter(session, home, "654321"), Is.False);
+        }
+        test.TakeSent();
+
+        Assert.That(HomeEntry.TryEnter(session, home, "123456"), Is.False);
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(EnterUgcMapPacket.WrongPassword(OwnerAccount)) }));
+        Assert.That(HomeEntry.TryEnter(session, HomeOf(OwnerAccount, ""), ""), Is.True);
+        Assert.That(HomeEntry.TryEnter(session, HomeOf(session.AccountId, "123456"), ""), Is.True);
+        Assert.That(CharacterLimits.RefuseHomePassword(session, Environment.TickCount64 + AbuseLimitSetting.DefaultHomePasswordRefillMs), Is.False, "one more after the refill");
+    }
+
     [Test]
     public void APasswordHome_TakesTheRightPassword() {
         Assert.That(HomeEntry.TryEnter(session, HomeOf(OwnerAccount, "1234"), "1234"), Is.True);
