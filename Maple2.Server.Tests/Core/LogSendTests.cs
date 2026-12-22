@@ -39,12 +39,16 @@ public class LogSendTests {
     }
 
     private void Log(string key, string value, byte first = 0) {
-        new LogSendHandler().Handle(session, TestGameSession.Packet(writer => {
+        new LogSendHandler().Handle(session, Report(key, value, first));
+    }
+
+    private static IByteReader Report(string key, string value, byte first = 0) {
+        return TestGameSession.Packet(writer => {
             writer.WriteByte(first);
             writer.WriteByte(0);
             writer.WriteUnicodeString(key);
             writer.WriteUnicodeString(value);
-        }));
+        });
     }
 
     [Test]
@@ -123,6 +127,57 @@ public class LogSendTests {
         Assert.That(errors, Is.EqualTo(new[] { text }));
     }
 
+    // A number that does not fit its field: logged and reported as any other text.
+    [TestCase("[type=65536][offset=1][hint=4]")]
+    [TestCase("[type=1][offset=4294967296][hint=4]")]
+    public void NumberTooLarge_Reported(string text) {
+        Assert.DoesNotThrow(() => Log("sock_exception", text));
+
+        Assert.That(errors, Is.EqualTo(new[] { text }));
+    }
+
+    // One client writes a few lines, then one a minute; each error is still handed to the resolver.
+    [TestCase("sock_exception", "[type=25][offset=14][hint=4]")]
+    [TestCase("sock_exception", "bad alloc")]
+    [TestCase("fps", "60")]
+    public void ManyLogs_FewLines(string key, string value) {
+        List<string> lines = [];
+        ILogger before = Serilog.Log.Logger;
+        Serilog.Log.Logger = new LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            var handler = new LogSendHandler();
+            for (int i = 0; i < 100; i++) {
+                handler.Handle(session, Report(key, value));
+            }
+        } finally {
+            Serilog.Log.Logger = before;
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(lines, Has.Count.InRange(1, 10));
+            Assert.That(errors, Has.Count.EqualTo(key == "fps" ? 0 : 100));
+        });
+    }
+
+    // Plain lines do not use up the errors' lines.
+    [Test]
+    public void ErrorAfterManyLogs_Logged() {
+        List<string> lines = [];
+        ILogger before = Serilog.Log.Logger;
+        Serilog.Log.Logger = new LoggerConfiguration().MinimumLevel.Error().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            var handler = new LogSendHandler();
+            for (int i = 0; i < 100; i++) {
+                handler.Handle(session, Report("fps", "60"));
+            }
+            handler.Handle(session, Report("sock_exception", "bad alloc"));
+        } finally {
+            Serilog.Log.Logger = before;
+        }
+
+        Assert.That(lines, Has.Count.EqualTo(1));
+    }
+
     // Metrics: byte 0, byte 1, a count, then per entry the type and five numbers.
     [Test]
     public void Metrics_Read() {
@@ -152,6 +207,8 @@ public class LogSendTests {
 
     [TestCase("no fields")]
     [TestCase("[type=1][offset=2]")]
+    [TestCase("[type=65536][offset=2][hint=4]")]
+    [TestCase("[type=1][offset=4294967296][hint=4]")]
     public void Parse_NotAReadError_ArgumentException(string text) {
         Assert.Throws<ArgumentException>(() => ErrorParserHelper.Parse(text));
     }

@@ -41,14 +41,8 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
                 if (message.Contains("exception")) {
                     // Read remaining string
                     string debug = packet.ReadUnicodeString();
-                    try {
-                        SockExceptionInfo exceptionInfo = ErrorParserHelper.Parse(debug);
-                        byte[]? lastPacket = session.GetLastSentPacket(exceptionInfo.SendOp);
-
-                        Logger.Error("[{message}] [SendOp: {sendOp}] [Offset: {offset}] [Hint: {hint}] [LastPacket:\n{packetDump}]",
-                            LogTextRules.Clean(message), exceptionInfo.SendOp, exceptionInfo.Offset, exceptionInfo.Hint, Dump(exceptionInfo.SendOp, lastPacket));
-                    } catch (ArgumentException) {
-                        Logger.Error("[{Message}] {Debug}", LogTextRules.Clean(message), LogTextRules.Clean(debug));
+                    if (session.ClientErrorLog.ShouldLog(DateTime.UtcNow, out int errors)) {
+                        LogError(session, message, debug, errors);
                     }
 
                     session.OnError?.Invoke(session, debug);
@@ -58,7 +52,9 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
                     builder.Append(LogTextRules.Clean(message));
                 }
 
-                Logger.Information("Client Log: {Builder}", builder);
+                if (session.ClientLog.ShouldLog(DateTime.UtcNow, out int lines)) {
+                    Logger.Information("Client Log: {Builder} ({Lines} since the last line)", builder, lines);
+                }
                 break;
             case Command.Metric:
                 byte count = packet.ReadByte();
@@ -71,6 +67,20 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
                     packet.Read<float>(); // Max
                 }
                 break;
+        }
+    }
+
+    // errors: the client's errors this line stands for (DropLogLimiter).
+    private void LogError(T session, string message, string debug, int errors) {
+        try {
+            SockExceptionInfo exceptionInfo = ErrorParserHelper.Parse(debug);
+            byte[]? lastPacket = session.GetLastSentPacket(exceptionInfo.SendOp);
+
+            Logger.Error("[{message}] [SendOp: {sendOp}] [Offset: {offset}] [Hint: {hint}] [Errors: {errors}] [LastPacket:\n{packetDump}]",
+                LogTextRules.Clean(message), exceptionInfo.SendOp, exceptionInfo.Offset, exceptionInfo.Hint, errors,
+                Dump(exceptionInfo.SendOp, lastPacket));
+        } catch (ArgumentException) {
+            Logger.Error("[{Message}] {Debug} [Errors: {Errors}]", LogTextRules.Clean(message), LogTextRules.Clean(debug), errors);
         }
     }
 }

@@ -94,6 +94,12 @@ public abstract class Session : IDisposable {
     protected abstract PatchType Type { get; }
     protected readonly ILogger Logger = Log.Logger.ForContext<Session>();
     public readonly DropLogLimiter DropLog = new();
+    private DropLogLimiter? clientLog;
+    private DropLogLimiter? clientErrorLog;
+    // The lines a client's own log may write to the server's log (LogSend): its errors have a limit of their own, so
+    // plain lines never hold one back.
+    public DropLogLimiter ClientLog => LazyInitializer.EnsureInitialized(ref clientLog);
+    public DropLogLimiter ClientErrorLog => LazyInitializer.EnsureInitialized(ref clientErrorLog);
     public readonly UnhandledOpLog UnhandledOps = new();
 
     protected Session(TcpClient tcpClient) {
