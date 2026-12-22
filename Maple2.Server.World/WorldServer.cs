@@ -629,8 +629,8 @@ public class WorldServer : ILoginGate {
     }
 
     // Takes back the plots that have run out and opens the ones given up long enough ago; returns the time until the
-    // next plot is due.
-    private TimeSpan CheckPlots() {
+    // next plot is due. The debug command runs this alone: the scheduled check stays queued as it is.
+    public TimeSpan CheckPlots() {
         using GameStorage.Request db = gameStorage.Context();
         // Get all plots that have expired but are not yet pending
         List<PlotInfo> expiredPlots = db.GetPlotsToExpire();

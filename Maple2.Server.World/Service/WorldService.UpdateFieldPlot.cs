@@ -5,7 +5,7 @@ namespace Maple2.Server.World.Service;
 public partial class WorldService {
     public override Task<FieldPlotResponse> UpdateFieldPlot(FieldPlotRequest request, ServerCallContext context) {
         if (request.MapId == -1) {
-            worldServer.FieldPlotExpiryCheck();
+            worldServer.CheckPlots();
             return Task.FromResult(new FieldPlotResponse());
         }
 

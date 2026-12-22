@@ -1,14 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Caching;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Metadata;
+using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Service;
 using Maple2.Tools.Scheduler;
 
 namespace Maple2.Server.Tests.World;
@@ -66,6 +69,20 @@ public class PlotCheckScheduleTests {
         Set("gameStorage", null);
         Assert.DoesNotThrow(() => world.FieldPlotExpiryCheck());
         Assert.That(scheduler.Count, Is.EqualTo(1));
+    }
+
+    // The debug command's check, asked for twice: the plot is taken back, and no second chain of checks starts.
+    [Test]
+    public void ACheckAskedFor_QueuesNone() {
+        AddPlot(Owner, 1, DateTimeOffset.UtcNow.AddHours(-1));
+        var service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
+        typeof(WorldService).GetField("worldServer", Any)!.SetValue(service, world);
+        for (int i = 0; i < 2; i++) {
+            service.UpdateFieldPlot(new FieldPlotRequest { MapId = -1 }, null!).GetAwaiter().GetResult();
+        }
+        Assert.That(scheduler.Count, Is.Zero);
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.UgcMap.Single(map => map.MapId == MapId).OwnerId, Is.Zero);
     }
 
     // A run of a scheduled event that fails does not end the event's schedule.
