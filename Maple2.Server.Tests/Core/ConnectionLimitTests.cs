@@ -186,6 +186,13 @@ public class ConnectionLimitTests {
         })));
     }
 
+    [TestCase(null, ExpectedResult = 30)]
+    [TestCase("-1", ExpectedResult = 30)]
+    [TestCase("0", ExpectedResult = 0)]
+    [TestCase("45", ExpectedResult = 45)]
+    [TestCase("2147483647", ExpectedResult = 86400)] // a timer would refuse it, and with it every connection
+    public int TheLoginWait_FitsATimer(string? setting) => (int) Target.ParseLoginWait(setting).TotalSeconds;
+
     [Test]
     public void AConnectionWithoutALogin_IsClosed() {
         With("LoginWait", TimeSpan.FromMilliseconds(500), () => {

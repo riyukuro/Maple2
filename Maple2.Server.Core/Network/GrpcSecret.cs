@@ -35,7 +35,10 @@ public sealed class GrpcSecret : Interceptor {
     // One line at start for settings that leave the internal calls open, or that no other host can reach.
     public static void WarnOfSettings() {
         bool loopback = IPAddress.IsLoopback(Target.GrpcBindAddress);
-        if (!loopback && Target.GrpcSecret.Length == 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GRPC_BIND_IP"))) {
+        string? setting = Environment.GetEnvironmentVariable("GRPC_BIND_IP");
+        if (!string.IsNullOrWhiteSpace(setting) && !IPAddress.TryParse(setting.Trim(), out _)) {
+            Log.Warning("GRPC_BIND_IP is not an IP address and is not used: the internal gRPC port listens on {Address}", Target.GrpcBindAddress);
+        } else if (!loopback && Target.GrpcSecret.Length == 0 && !string.IsNullOrWhiteSpace(setting)) {
             Log.Warning("The internal gRPC port listens on {Address} without a GRPC_SECRET: whoever reaches it controls the server", Target.GrpcBindAddress);
         }
         string[] peers = ["GRPC_WORLD_IP", "GRPC_LOGIN_IP", "GRPC_GAME_IP"];

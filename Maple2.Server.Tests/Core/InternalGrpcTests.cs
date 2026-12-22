@@ -30,6 +30,8 @@ public class InternalGrpcTests {
     [TestCase(null, true, "0.0.0.0", "world", ExpectedResult = "0.0.0.0")]
     [TestCase(null, true, "0.0.0.0", "127.0.0.1", ExpectedResult = "127.0.0.1")]
     [TestCase(null, true, "0.0.0.0", "localhost", ExpectedResult = "127.0.0.1")]
+    [TestCase(null, true, "0.0.0.0", " 127.0.0.1 ", ExpectedResult = "127.0.0.1")]
+    [TestCase(" 192.0.2.5 ", false, "0.0.0.0", null, ExpectedResult = "192.0.2.5")]
     [TestCase(null, true, "0.0.0.0", null, ExpectedResult = "127.0.0.1")]
     public string BindAddress(string? setting, bool container, string bind, string? peer) {
         return Target.ParseGrpcBindAddress(setting, container, IPAddress.Parse(bind), null, peer, "127.0.0.1").ToString();

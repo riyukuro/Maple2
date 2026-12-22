@@ -96,7 +96,7 @@ public static class Target {
     // each other over the compose network only, so it listens where MS2_BIND_IP says. With host networking the peers
     // are loopback, and so is the listener.
     public static IPAddress ParseGrpcBindAddress(string? value, bool isContainer, IPAddress bindAddress, params string?[] peers) {
-        if (IPAddress.TryParse(value, out IPAddress? address)) {
+        if (IPAddress.TryParse(value?.Trim(), out IPAddress? address)) {
             return address;
         }
         return IPAddress.IsLoopback(bindAddress) || (isContainer && peers.Any(OtherHost)) ? bindAddress : IPAddress.Loopback;
@@ -104,7 +104,8 @@ public static class Target {
 
     // True when a peer setting names another host than this one's loopback; unset is loopback.
     public static bool OtherHost(string? peer) {
-        if (string.IsNullOrWhiteSpace(peer) || peer.Trim().Equals("localhost", StringComparison.OrdinalIgnoreCase)) {
+        peer = peer?.Trim();
+        if (string.IsNullOrEmpty(peer) || peer.Equals("localhost", StringComparison.OrdinalIgnoreCase)) {
             return false;
         }
         return !IPAddress.TryParse(peer, out IPAddress? address) || !IPAddress.IsLoopback(address);
@@ -215,7 +216,7 @@ public static class Target {
             ChannelCapacity = channelCapacity;
         }
 
-        LoginWait = TimeSpan.FromSeconds(Limit("LOGIN_WAIT_SECONDS", (int) LoginWait.TotalSeconds));
+        LoginWait = ParseLoginWait(Environment.GetEnvironmentVariable("LOGIN_WAIT_SECONDS"));
         MaxConnections = Limit("MAX_CONNECTIONS", MaxConnections);
         MaxConnectionsPerIp = Limit("MAX_CONNECTIONS_PER_IP", MaxConnectionsPerIp);
         MaxWaitingPerIp = Limit("MAX_WAITING_PER_IP", MaxWaitingPerIp);
@@ -225,10 +226,13 @@ public static class Target {
         }
     }
 
+    // A day at most: a timer takes no wait of more than 49 days.
+    public static TimeSpan ParseLoginWait(string? value) => TimeSpan.FromSeconds(Math.Min(ParseLimit(value, 30), 24 * 60 * 60));
+
+    private static int Limit(string name, int standard) => ParseLimit(Environment.GetEnvironmentVariable(name), standard);
+
     // A limit's setting: a whole number from 0 (no limit) on; anything else keeps the default.
-    private static int Limit(string name, int standard) {
-        return int.TryParse(Environment.GetEnvironmentVariable(name), out int value) && value >= 0 ? value : standard;
-    }
+    private static int ParseLimit(string? value, int standard) => int.TryParse(value, out int limit) && limit >= 0 ? limit : standard;
 }
 
 public enum DesignLabAccess {
