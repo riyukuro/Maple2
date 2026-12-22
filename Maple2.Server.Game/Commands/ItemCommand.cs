@@ -59,6 +59,12 @@ public class ItemCommand : GameCommand {
     private void Handle(InvocationContext ctx, int itemId, int amount, int rarity, bool drop, bool rollMax,
                         int enchant, int limitBreak, int sockets, int[] gems, string[] stats, string[] specials, bool bonusClear) {
         if (session.Field is null) return;
+        // A currency item adds its amount to the wallet as it is: an amount below 1 would take from it.
+        if (amount < 1) {
+            ctx.Console.Error.WriteLine($"Invalid amount: {amount}");
+            ctx.ExitCode = 1;
+            return;
+        }
         try {
             // No rarity given: the item's own, as every other source makes it (ItemDropManager.CreateItem). A fixed
             // rarity 1 made stackables of another rank (Chaos Onyx, rank 4) a row of their own that never stacks with

@@ -54,6 +54,25 @@ public class ItemCommandTests {
         });
     }
 
+    // A currency item's amount goes to the wallet as it is, so one below 1 would take from it.
+    [TestCase(-500)]
+    [TestCase(0)]
+    public void AnAmountBelowOne_IsRefused(int amount) {
+        const int meso = 90000001;
+        (TestGameSession test, GameSession session) = Start();
+        test.Register(TestGameSession.Metadata(meso));
+        session.Currency.Meso = 1000;
+        var console = new TestConsole();
+
+        int code = new ItemCommand(session, session.ItemMetadata).Invoke([$"{meso}", "-a", $"{amount}"], console);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(code, Is.EqualTo(1));
+            Assert.That(console.Error.ToString(), Does.Contain("Invalid amount"));
+        });
+    }
+
     [Test]
     public void GivenRarity_IsKept() {
         (_, GameSession session) = Start();
