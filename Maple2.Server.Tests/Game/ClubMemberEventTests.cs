@@ -48,6 +48,8 @@ public class ClubMemberEventTests {
     private static (TestGameSession, GameSession, ClubHandler) Start() {
         var test = new TestGameSession();
         GameSession session = test.Start();
+        // As the session's constructor makes it: a refused reply looks the club up.
+        session.Clubs = new ConcurrentDictionary<long, ClubManager>();
         test.TakeSent();
         var handler = new ClubHandler { World = test.World, BanWordStorage = null!, ServerTableMetadata = test.ServerTableMetadata };
         return (test, session, handler);
