@@ -117,8 +117,11 @@ public partial class ChannelService {
                 }
             }
 
-            manager.Club.State = ClubState.Established;
-            manager.Load();
+            // A member who logged in between the club's write and this message has loaded it as established already.
+            if (manager.Club.State != ClubState.Established) {
+                manager.Club.State = ClubState.Established;
+                manager.Load();
+            }
             if (ClubRules.CountsAsJoin(manager.Club.State)) {
                 session.RunAsPlayer(() => session.ConditionUpdate(ConditionType.club_join));
             }

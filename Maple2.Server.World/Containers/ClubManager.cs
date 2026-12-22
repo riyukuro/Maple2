@@ -66,16 +66,29 @@ public class ClubManager : IDisposable {
             acceptedInvites.Add(characterId);
             // All members have accepted the invite
             if (acceptedInvites.Count == Club.Members.Count) {
+                // Stored before anyone is told: a club that stayed staged in the database would be deleted at the next
+                // World start. A failed write takes this answer back, and the staged club ends at its deadline.
+                bool saved = false;
                 Club.State = ClubState.Established;
+                try {
+                    using GameStorage.Request db = GameStorage.Context();
+                    saved = db.SaveClub(Club);
+                } finally {
+                    if (!saved) {
+                        Club.State = ClubState.Staged;
+                        acceptedInvites.Remove(characterId);
+                    }
+                }
+                if (!saved) {
+                    return ClubError.s_club_err_unknown;
+                }
+
                 Broadcast(new ClubRequest {
                     Establish = new ClubRequest.Types.Establish {
                         Info = Service.WorldService.ToClubInfo(Club),
                     },
                     ClubId = Club.Id,
                 });
-
-                using GameStorage.Request db = GameStorage.Context();
-                db.SaveClub(Club);
             }
             return ClubError.none;
         }

@@ -289,6 +289,37 @@ public class ClubCreateTests {
         Assert.That(ReadInviteReply(ClubPackets().Single(packet => packet[2] == 0xf)), Is.EqualTo((clubId, 0)));
     }
 
+    // The last accept is stored before the members hear of the club. A write that fails leaves the club staged, for the
+    // answer to be given again or the deadline to end it. Before, the members were told first, and the club they had
+    // was deleted at the next World start.
+    [Test]
+    public void AllAccept_AFailedWriteFoundsNoClub() {
+        WorldClubManager manager = StagedClub();
+        long clubId = manager.Club.Id;
+        Assume.That(manager.NewClubInvite(leader, Model.Enum.ClubResponse.Accept), Is.EqualTo(Model.Error.ClubError.none));
+        channel.Requests.Clear();
+
+        test.FailSave = _ => true;
+        Model.Error.ClubError failed = Model.Error.ClubError.none;
+        try {
+            failed = manager.NewClubInvite(member, Model.Enum.ClubResponse.Accept);
+        } catch (Exception) {
+            failed = Model.Error.ClubError.s_club_err_unknown;
+        }
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(failed, Is.EqualTo(Model.Error.ClubError.s_club_err_unknown));
+            Assert.That(channel.Requests, Is.Empty);
+            Assert.That(manager.Club.State, Is.EqualTo(ClubState.Staged));
+        });
+
+        Assert.That(manager.NewClubInvite(member, Model.Enum.ClubResponse.Accept), Is.EqualTo(Model.Error.ClubError.none));
+        Assert.That(channel.Requests.Count(request => request.ClubCase == ClubRequest.ClubOneofCase.Establish), Is.EqualTo(1));
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetClub(playerLookup, clubId)!.State, Is.EqualTo(ClubState.Established));
+    }
+
     // An older World sends no club with Establish: the member is passed over, as before.
     [Test]
     public void Establish_WithoutTheClub_AMemberWithoutItIsPassedOver() {
