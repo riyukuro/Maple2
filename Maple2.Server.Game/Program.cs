@@ -247,6 +247,7 @@ app.Lifetime.ApplicationStopping.Register(() => startRegister.Dispose());
 app.Services.GetRequiredService<MapDataStorage>().CheckFormat();
 // Read here, not on a field's thread at a player's first action.
 app.Services.GetRequiredService<AchievementMetadataStorage>().Load();
+SkillCastCheck.ShardSkills(app.Services.GetRequiredService<TableMetadataStorage>().LapenshardUpgradeTable, app.Services.GetRequiredService<ItemMetadataStorage>());
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<ChannelService>();

@@ -143,7 +143,7 @@ public static class SkillCastCheck {
             return false;
         }
         if (!laterMotion && !inAnyTree && SkillCastRules.ShardSourceRefuses(record.SkillId, record.Level, laterMotion, inAnyTree,
-                ShardSkills(session).Contains(record.SkillId) && !SkillCastRules.NoLearnMainTypes.Contains(record.Metadata.Property.MainType),
+                ShardSkills(session.TableMetadata.LapenshardUpgradeTable, session.ItemMetadata).Contains(record.SkillId) && !SkillCastRules.NoLearnMainTypes.Contains(record.Metadata.Property.MainType),
                 record.ItemUid > 0 && record.Level <= 1 && session.Item.Inventory.Get(record.ItemUid) is { } bagItem
                     && !bagItem.Type.IsLapenshard && bagItem.Metadata.Skill?.Id == record.SkillId,
                 session.ServerTableMetadata.FeatureTable.IsOn(SkillCastRules.LapenshardFeature),
@@ -211,12 +211,15 @@ public static class SkillCastCheck {
         return blocking == null;
     }
 
-    // The skills of the shards with an itemLapenshardUpgrade row (SkillCastRules.ShardSourceRefuses), once per table.
+    // The skills of the shards with an itemLapenshardUpgrade row (SkillCastRules.ShardSourceRefuses), once per table. The
+    // server makes the set when it starts (about 1,100 items): the first cast of a skill in no tree does not wait for it.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<LapenshardUpgradeTable, HashSet<int>> shardSkills = new();
 
-    private static HashSet<int> ShardSkills(GameSession session) => shardSkills.GetValue(session.TableMetadata.LapenshardUpgradeTable,
-        table => table.Entries.Keys.Select(itemId => session.ItemMetadata.TryGet(itemId, out ItemMetadata? item) ? item.Skill?.Id ?? 0 : 0)
-            .Where(skillId => skillId > 0).ToHashSet());
+    public static HashSet<int> ShardSkills(LapenshardUpgradeTable upgrades, ItemMetadataStorage items) => shardSkills.GetValue(upgrades, table => {
+        items.Load(table.Entries.Keys);
+        return table.Entries.Keys.Select(itemId => items.TryGet(itemId, out ItemMetadata? item) ? item.Skill?.Id ?? 0 : 0)
+            .Where(skillId => skillId > 0).ToHashSet();
+    });
 
     // The two timing checks (ConfigManager.CastTimingRefusal) refuse only when CastCheckSetting says so, else they log.
     // The cooldown is checked for every skill but an item's (its own check, BlockingCooldown) and a later motion of the

@@ -42,6 +42,15 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
         return item != null;
     }
 
+    // Reads the items of a list ahead, in one query for each thousand instead of one for each item. TryGet finds them after.
+    public void Load(IEnumerable<int> ids) {
+        foreach (int[] missing in ids.Distinct().Where(id => !Cache.TryGet(id, out _)).Chunk(1000)) {
+            foreach (ItemMetadata row in Read(context => context.ItemMetadata.Where(item => missing.Contains(item.Id)).ToList())) {
+                Cache.AddReplace(row.Id, row);
+            }
+        }
+    }
+
     public bool TryGetPet(int petId, [NotNullWhen(true)] out ItemMetadata? item) {
         return petToItem.TryGetValue(petId, out item);
     }

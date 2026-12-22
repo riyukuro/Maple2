@@ -70,6 +70,7 @@ public class GameServer : Server<GameSession> {
         using GameStorage.Request db = gameStorage.Context();
         bannerCache = db.GetBanners().ToImmutableList();
 
+        itemMetadataStorage.Load(serverTableMetadataStorage.MeretMarketTable.Entries.Values.Select(entry => entry.ItemId));
         premiumMarketCache = PremiumMarket(serverTableMetadataStorage.MeretMarketTable,
             itemId => itemMetadataStorage.TryGet(itemId, out ItemMetadata? itemMetadata) ? itemMetadata : null);
 
