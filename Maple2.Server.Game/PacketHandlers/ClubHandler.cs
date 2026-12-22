@@ -161,6 +161,12 @@ public class ClubHandler : FieldPacketHandler {
         // The replier gets Club 4 for its own reply: a refused reply carries the error code, a decline result 0 (the
         // client drops the club). An accept needs no answer: Club 1 comes once every member has accepted.
         var error = (ClubError) response.Error;
+        // The World has ended the staged club (its deadline, or a World restart) and this channel did not hear of it:
+        // kept here, it would count against the limit of clubs until the next login.
+        if (error == ClubError.s_club_err_null_club && session.Clubs.TryGetValue(clubId, out ClubManager? ended)
+                                                    && ended.Club.State == Maple2.Model.Enum.ClubState.Staged) {
+            ended.RemoveClub();
+        }
         if (error != ClubError.none || reply != Maple2.Model.Enum.ClubResponse.Accept) {
             session.Send(ClubPacket.StagedInviteResult(clubId, error));
         }

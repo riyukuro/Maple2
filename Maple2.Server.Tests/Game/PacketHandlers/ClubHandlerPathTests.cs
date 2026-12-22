@@ -385,6 +385,23 @@ public class ClubHandlerPathTests {
         Assert.That(ClubAnswers(), Is.EqualTo(new[] { Error(ClubError.s_club_err_name_value) }));
     }
 
+    // An answer to a staged club the World no longer has (a World restart) takes it off this channel too; a founded
+    // club stays. Before, the staged club was kept and counted against the player's limit until the next login.
+    [TestCase(ClubState.Staged, false)]
+    [TestCase(ClubState.Established, true)]
+    public void StagedReply_AClubTheWorldLacks_IsDropped(ClubState state, bool kept) {
+        manager.Club.State = state;
+        test.World.ClubError = (int) ClubError.s_club_err_null_club;
+
+        Send(3, writer => {
+            writer.WriteLong(ClubId);
+            writer.WriteInt(0);
+        });
+
+        Assert.That(session.Clubs.ContainsKey(ClubId), Is.EqualTo(kept));
+        Assert.That(ClubAnswers(), Has.Length.EqualTo(1));
+    }
+
     [Test]
     public void Rename_AClubNotHeld_IsDropped() {
         Rename(ClubId + 1, "renamed");
