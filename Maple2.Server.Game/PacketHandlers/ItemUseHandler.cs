@@ -1055,17 +1055,10 @@ public class ItemUseHandler : FieldPacketHandler {
         if (!FestivalUsable(fieldIds, session.Field.MapId, eventRunning, useType, festivalTypes)) {
             return;
         }
-        // The item is stored as taken before the box's items are given (their rows are made by the bag's add right
-        // after): taken in memory only, a crash before the next session save kept the item and the items it gave,
-        // so it could be used again.
-        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
-            return;
-        }
-        foreach (Item reward in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
-            if (!session.Item.AddOrKeep(reward, true)) {
-                Logger.Error("Festival item {ItemId} reward {RewardId} x{Amount} was neither added nor mailed to {CharacterId}",
-                    item.Id, reward.Id, reward.Amount, session.CharacterId);
-            }
+        // The item and the rows of the box's items are stored in one transaction (StoredGift). Before, the box's items
+        // were written after the take's own save, so a crash or a failed write in between lost them.
+        if (!StoredGift.Give(session, session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId).ToList(), [(item.Uid, 1)])) {
+            Logger.Warning("Festival item {ItemId} of {CharacterId} not stored, nothing taken or given", item.Id, session.CharacterId);
         }
     }
 
@@ -1373,16 +1366,18 @@ public class ItemUseHandler : FieldPacketHandler {
             session.Send(PetExtractionPacket.Error(PetExtractionError.s_petextraction_inventoryfull));
             return;
         }
-        // The scroll's row is stored as used before the badge is made (stored at once by its add). Before, the take
-        // waited for the session's next save, so a stop before it gave the scroll back with the badge kept.
-        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+        // The scroll's take and the badge's row are stored in one transaction (StoredGift). Before, the badge was written
+        // after the take's own save, so a crash or a failed write in between lost it with the scroll used.
+        StoredGift? gift = StoredGift.Store(session, [badge], [(item.Uid, 1)]);
+        if (gift == null) {
             session.Send(PetExtractionPacket.Error(PetExtractionError.s_petextraction_invalid));
             return;
         }
 
         Item? added = null;
-        if (!session.Item.Inventory.Add(badge, notifyNew: true, commit: true, onAdded: entry => added = entry) || added == null) {
-            Logger.Warning("Pet extraction used scroll {ItemUid}, but its badge was not added", item.Uid);
+        gift.Hand(entry => added = entry);
+        if (added == null) {
+            Logger.Warning("Pet extraction used scroll {ItemUid}, but its badge waits for the next login", item.Uid);
             session.Send(PetExtractionPacket.Error(PetExtractionError.s_petextraction_invalid));
             return;
         }
@@ -1578,11 +1573,15 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        ICollection<Item> rewards = session.Field!.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId);
-        // The room is checked for the whole roll before the map is taken, so an Add below takes all of it.
-        // The map and the cost are stored as taken before the rewards are given (a crash in between can lose the
-        // rewards, never give them twice); the map was taken in memory only, and the rewards stored at once.
-        if (rewards.Count == 0 || !session.Item.Inventory.TakesAll(rewards) || !session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+        List<Item> rewards = session.Field!.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId).ToList();
+        // The room is checked for the whole roll before the map is taken. The map, the cost and the rewards' rows are
+        // stored in one transaction (StoredGift). Before, the rewards were written after the take's own save, so a
+        // crash or a failed write in between lost them with the cost paid.
+        StoredGift? gift = null;
+        if (rewards.Count > 0 && session.Item.Inventory.TakesAll(rewards)) {
+            gift = StoredGift.Store(session, rewards, [(item.Uid, 1)]);
+        }
+        if (gift == null) {
             session.Currency.ReturnMeso(cost, notify: false);
             session.Send(ItemScriptPacket.TreasureMapFailed());
             return;
@@ -1591,14 +1590,7 @@ public class ItemUseHandler : FieldPacketHandler {
         if (cost > 0) {
             session.Currency.NotifyMeso();
         }
-        foreach (Item reward in rewards) {
-            // Only a failed item write gets here (TakesAll checked the bag and furnishing storage); the map is
-            // gone, so the reward goes by mail.
-            if (!session.Item.AddOrKeep(reward, true)) {
-                Logger.Error("Treasure map {ItemId} reward {RewardId} x{Amount} was neither added nor mailed to {CharacterId}",
-                    item.Id, reward.Id, reward.Amount, session.CharacterId);
-            }
-        }
+        gift.Hand();
         Item shown = rewards.First();
         session.Send(ItemScriptPacket.TreasureMapResult(shown.Id, shown.Rarity));
     }

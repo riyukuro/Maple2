@@ -17,79 +17,35 @@ public class TransferEnchantTests {
     private const int OutputId = 20000004;
     private TestGameSession test = null!;
 
-    // The bag's write of the output fails: the output comes by mail and the result is sent. Before, the output's
-    // row was made first, and its failed write threw after the gear and the meso were taken.
+    // The output's row cannot be written: nothing is taken and no result is sent. Before, the gear and the meso were
+    // stored as taken by then, and an output that neither the bag nor the mail took was lost. The next request gives
+    // the outputs once, and a repeat of it gives nothing more.
     [Test]
-    public void FailedBagWrite_MailsTheOutput() {
-        test = new TestGameSession();
-        test.Register(TestGameSession.Metadata(GearId, EquipSlot.CP, slotMax: 1), TestGameSession.Metadata(OutputId));
-        GameSession session = test.Start();
-        // Items are owned by a character, account or mail id; the in-memory database starts each at 1, so one mail
-        // id is used up first (see BagSplitTests.Mail).
-        using (GameStorage.Request db = test.Storage.Context()) {
-            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
-        }
-        Item gear = session.Field!.ItemDrop.CreateItem(GearId)!;
-        Assert.That(session.Item.Inventory.Add(gear, commit: true), Is.True);
-        gear = session.Item.Inventory.Find(GearId).Single();
-        test.SetTable(new ItemEnchantTransformTable([
-            new ItemEnchantTransformTable.Entry(gear.Rarity, 0, 0, [(int) gear.Type.Type], [GearId], 100,
-                [new ItemEnchantTransformTable.Output(OutputId, 1, 3)]),
-        ]));
-        session.Currency.Meso = 1000;
-        test.TakeSent();
-        // The first new item row (the bag's) fails; the mail's goes through.
-        int failed = 0;
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item")
-                                   && failed++ == 0;
-
-        new TransferEnchantHandler { TableMetadata = test.TableMetadata }
-            .Handle(session, TestGameSession.Packet(writer => writer.WriteLong(gear.Uid)));
+    public void TheOutputIsNotStored_TakesNothing() {
+        GameSession session = StartTransform(out Item gear);
+        test.FailSave = TestGameSession.NewItem(OutputId);
+        Transform(session, gear.Uid);
         test.FailSave = null;
-
-        using GameStorage.Request reload = test.Storage.Context();
-        int mailed = reload.GetAllMail(test.CharacterId).SelectMany(mail => mail.Items).Where(item => item.Id == OutputId).Sum(item => item.Amount);
-        using var context = new Ms2Context(test.Options);
         Assert.Multiple(() => {
-            Assert.That(failed, Is.GreaterThan(1));
-            Assert.That(mailed, Is.EqualTo(3));
-            Assert.That(context.Item.Count(row => row.ItemId == OutputId && row.OwnerId == 0), Is.Zero);
+            Assert.That(session.Item.Inventory.Find(GearId).Count(), Is.EqualTo(1));
+            Assert.That(test.StoredInBag(gear.Uid), Is.True, "the gear is still the character's stored row");
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(session.Item.Inventory.Find(OutputId), Is.Empty);
+            Assert.That(test.Mailed(OutputId), Is.Zero);
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.TransferEnchant));
+        });
+
+        Transform(session, gear.Uid);
+        Transform(session, gear.Uid);
+        Assert.Multiple(() => {
             Assert.That(session.Item.Inventory.Find(GearId), Is.Empty);
             Assert.That(session.Currency.Meso, Is.EqualTo(900));
-            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.TransferEnchant));
+            Assert.That(session.Item.Inventory.Find(OutputId).Sum(item => item.Amount) + test.Mailed(OutputId), Is.EqualTo(3));
         });
     }
 
-    // Neither the bag nor the mail can store the output: the session keeps it, and its next save mails it once. Before, the
-    // gear and the meso were gone and the output with them.
-    [Test]
-    public void FailedBagAndMailWrite_MailsTheOutputAtTheNextSave() {
-        GameSession session = StartTransform(out Item gear);
-        using (GameStorage.Request db = test.Storage.Context()) {
-            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
-        }
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item");
-        new TransferEnchantHandler { TableMetadata = test.TableMetadata }
-            .Handle(session, TestGameSession.Packet(writer => writer.WriteLong(gear.Uid)));
-        test.FailSave = null;
-        Assert.That(session.Item.Inventory.Find(GearId), Is.Empty);
-        Assert.That(MailedOutputs(), Is.Zero);
-
-        session.SessionSave();
-        session.SessionSave();
-
-        Assert.Multiple(() => {
-            Assert.That(MailedOutputs(), Is.EqualTo(3));
-            Assert.That(session.Item.Inventory.Find(OutputId), Is.Empty);
-        });
-    }
-
-    private int MailedOutputs() {
-        using GameStorage.Request db = test.Storage.Context();
-        return db.GetAllMail(test.CharacterId).SelectMany(mail => mail.Items).Where(item => item.Id == OutputId).Sum(item => item.Amount);
-    }
+    private void Transform(GameSession session, long uid) => new TransferEnchantHandler { TableMetadata = test.TableMetadata }
+        .Handle(session, TestGameSession.Packet(writer => writer.WriteLong(uid)));
 
     // EnchantTransform01 off: the inventory hides the transform button (uiinventorydialog.cpp:1008), so nothing is
     // transformed and nothing paid.

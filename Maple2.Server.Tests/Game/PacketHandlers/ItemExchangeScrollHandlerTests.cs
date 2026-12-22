@@ -58,6 +58,32 @@ public class ItemExchangeScrollHandlerTests {
     private static bool Held(GameSession session, BagItem item) => session.Item.Inventory.Get(item.Uid) != null;
     private static int Rewards(GameSession session) => session.Item.Inventory.Find(RewardId).Sum(item => item.Amount);
 
+    // The reward's row cannot be written: the scroll, the material and the fee stay. Before, they were stored as taken
+    // by then and the reward was lost. The next request gives it once; a repeat with the scroll gone gives nothing.
+    [Test]
+    public void TheRewardIsNotStored_TakesNothing() {
+        GameSession session = Start(out BagItem scroll, out _, out BagItem material, out BagItem otherMaterial, fee: 100, meso: 1000);
+        test.FailSave = TestGameSession.NewItem(RewardId);
+        Exchange(session, scroll.Uid, 1);
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(System.Convert.ToHexString(test.TakeSent()[^1]), Is.EqualTo(System.Convert.ToHexString(
+                ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_unknown).ToArray())));
+            Assert.That(Held(session, scroll) && Held(session, material) && Held(session, otherMaterial), Is.True);
+            Assert.That(test.StoredInBag(scroll.Uid) && test.StoredInBag(material.Uid) && test.StoredInBag(otherMaterial.Uid), Is.True);
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(Rewards(session) + test.Mailed(RewardId), Is.Zero);
+        });
+
+        Exchange(session, scroll.Uid, 1);
+        Exchange(session, scroll.Uid, 1);
+        Assert.Multiple(() => {
+            Assert.That(Held(session, scroll), Is.False);
+            Assert.That(session.Currency.Meso, Is.EqualTo(900));
+            Assert.That(Rewards(session) + test.Mailed(RewardId), Is.EqualTo(1));
+        });
+    }
+
     // An item of another function whose parameter names a scroll row is no scroll: the exchange is refused with the
     // dialog's invalid-scroll code and nothing is taken.
     [Test]

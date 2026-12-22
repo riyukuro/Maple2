@@ -247,6 +247,23 @@ public class DungeonClearMailTests {
         });
     }
 
+    // AddOrKeep: neither the bag nor the mail can store the item, so the session keeps it, and its next save mails it
+    // once.
+    [Test]
+    public void AddOrKeep_BagAndMailFail_IsMailedAtTheNextSaveOnce() {
+        GameSession session = Start(fullBag: false);
+        test.FailSave = TestGameSession.NewItem(RewardItem);
+        Assert.That(session.Item.AddOrKeep(session.Field!.ItemDrop.CreateItem(RewardItem)!, true), Is.False);
+        test.FailSave = null;
+        Assert.That(Mailed() + BagSplitTests.Held(session, RewardItem), Is.Zero);
+
+        session.SessionSave();
+        session.SessionSave();
+
+        Assert.That(Mailed(), Is.EqualTo(1));
+        Assert.That(BagSplitTests.Held(session, RewardItem), Is.Zero);
+    }
+
     // A caller's own step that throws after the kept item is mailed does not have it mailed again at each save.
     [Test]
     public void KeptItem_CallerThrowsAfterTheMail_IsMailedOnce() {

@@ -84,27 +84,16 @@ public class TransferEnchantHandler : FieldPacketHandler {
             }
         }
 
-        // The input and the meso are stored as taken in one save before the outputs are given (their rows are
-        // made right after): taken in memory only, a crash before the next session save kept the outputs and gave
-        // the input and the meso back, so the transform could be made again. Not under the bag lock (a session save
-        // takes the account lock, then the bag's); an input that leaves between the check and the save fails the
-        // save's check or its take, and nothing is given with the meso back.
-        if (!session.Item.Inventory.ConsumeNow([(item.Uid, item.Amount)])) {
-            session.Currency.ReturnMeso(entry.NeedMeso, notify: false);
+        // The input, the meso and the outputs' rows are stored in one transaction (StoredGift). Before, the outputs were
+        // written after the take's own save, so a crash or a failed write in between lost them with the input gone. Not
+        // under the bag lock (a session save takes the account lock, then the bag's); an input that leaves between the
+        // check and the save fails the save's check or its take, and nothing is given with the meso back.
+        StoredGift? gift = StoredGift.Store(session, outputs, [(item.Uid, item.Amount)], undo: () => session.Currency.ReturnMeso(entry.NeedMeso, notify: false));
+        if (gift == null) {
             return;
         }
         session.Currency.NotifyMeso();
-
-        // Each output gets its row from the bag's add (the character's), or from the mail when the bag's write
-        // fails. Before, each row was made first with no owner and a failed write threw after the input and the
-        // meso were taken: that output and the ones after it were lost, and no result was sent. An output neither
-        // the bag nor the mail takes is logged and mailed again later (chosen here: the transform stands, as for other rewards).
-        foreach (Item output in outputs) {
-            if (!session.Item.AddOrKeep(output, notifyNew: true)) {
-                Logger.Error("TransferEnchant output {ItemId} x{Amount} of {CharacterId} neither added nor mailed",
-                    output.Id, output.Amount, session.CharacterId);
-            }
-        }
+        gift.Hand();
 
         session.Send(TransferEnchantPacket.Result());
     }

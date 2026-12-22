@@ -107,6 +107,25 @@ public class FestivalEventTests {
         Assert.That(Prizes(session), Is.EqualTo(3));
     }
 
+    // A box item cannot be written: the festival item stays. Before, it was stored as taken by then and the box's item
+    // was lost. Each later use takes one and gives one box.
+    [Test]
+    public void Use_WhoseBoxItemIsNotStored_KeepsTheItem() {
+        GameSession session = Start(festivalType: 1);
+        test.FailSave = TestGameSession.NewItem(PrizeId);
+        Use(session);
+        test.FailSave = null;
+        Assert.That(session.Item.Inventory.Get(festivalItem.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(test.Row(festivalItem.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(Prizes(session) + test.Mailed(PrizeId), Is.Zero);
+
+        Use(session);
+        Use(session);
+        Use(session);
+        Assert.That(session.Item.Inventory.Get(festivalItem.Uid), Is.Null);
+        Assert.That(Prizes(session) + test.Mailed(PrizeId), Is.EqualTo(6));
+    }
+
     // A refused save takes nothing and gives nothing.
     [Test]
     public void Use_RefusedSave_GivesNothing() {

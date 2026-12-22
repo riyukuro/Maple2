@@ -132,6 +132,26 @@ public class PetExtractionTests {
         Assert.That(db.GetItem(scroll.Uid)?.Amount, Is.EqualTo(1));
     }
 
+    // The badge's row cannot be written: the scroll stays, in memory and stored. Before, it was stored as used by then
+    // and the badge was lost. Each later use takes one scroll for one badge, and a use with none left gives nothing.
+    [Test]
+    public void BadgeNotStored_KeepsTheScroll() {
+        Login();
+        test.FailSave = TestGameSession.NewItem(ItemUseHandler.PetSkinBadgeItemId);
+        Use($"{pet.Uid}");
+        test.FailSave = null;
+        Assert.That(Answers(), Is.EqualTo(new[] { Hex(PetExtractionPacket.Error(PetExtractionError.s_petextraction_invalid)) }));
+        Assert.That(Scrolls(), Is.EqualTo(2));
+        Assert.That(test.Row(scroll.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(Badges().Length + test.Mailed(ItemUseHandler.PetSkinBadgeItemId), Is.Zero);
+
+        Use($"{pet.Uid}");
+        Use($"{pet.Uid}");
+        Use($"{pet.Uid}");
+        Assert.That(Scrolls(), Is.Zero);
+        Assert.That(Badges().Length + test.Mailed(ItemUseHandler.PetSkinBadgeItemId), Is.EqualTo(2));
+    }
+
     // The answer's layout (uipetextractionscrolldialog.cpp:229): op 0x108, the result byte, the pet's and the
     // badge's uid and the pet id; an error is the result byte alone.
     [Test]

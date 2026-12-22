@@ -170,6 +170,33 @@ public class TreasureMapHandlerTests {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // A reward of the roll cannot be written: the map and the cost stay, and the dialog goes back to its list. Before,
+    // both were stored as taken by then and the reward was lost. The next appraise takes one map for one roll.
+    [Test]
+    public void Appraise_WhoseRewardIsNotStored_KeepsTheMapAndTheCost() {
+        GameSession session = Login(amount: 1);
+        session.Currency.Meso = TreasureMapRules.AppraiseCost * 2;
+        test.TakeSent();
+        test.FailSave = TestGameSession.NewItem(PaidReward);
+        Use(session, "");
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That(Convert.ToHexString(test.TakeSent()[^1]), Is.EqualTo(Hex(ItemScriptPacket.TreasureMapFailed())));
+            Assert.That(Held(session, MapItemId), Is.EqualTo(1));
+            Assert.That(test.StoredInBag(map.Uid), Is.True);
+            Assert.That(session.Currency.Meso, Is.EqualTo(TreasureMapRules.AppraiseCost * 2));
+            Assert.That(Held(session, PaidReward) + test.Mailed(PaidReward), Is.Zero);
+        });
+
+        Use(session, "");
+        Use(session, "");
+        Assert.Multiple(() => {
+            Assert.That(Held(session, MapItemId), Is.Zero);
+            Assert.That(session.Currency.Meso, Is.EqualTo(TreasureMapRules.AppraiseCost));
+            Assert.That(Held(session, PaidReward) + test.Mailed(PaidReward), Is.EqualTo(1));
+        });
+    }
+
     // "free" from a dialog no npc opened free rolls nothing and keeps the map.
     [Test]
     public void Appraise_FreeWithoutTheNpcOpeningItFree_KeepsTheMap() {

@@ -147,10 +147,9 @@ public class ItemExchangeScroll : FieldPacketHandler {
                 return;
             }
 
-            // The fee, the materials, the scrolls and the target are stored in one save before the reward is given
-            // (the reward's row is made by the bag's add right after). Before, they were taken in memory only, left
-            // to the next session save, while the reward was a new row at once: a crash in between kept the reward
-            // and gave the price back, so the exchange could be made again.
+            // The fee, the materials, the scrolls, the target and the reward's row are stored in one transaction
+            // (StoredGift). Before, the reward was written after the take's own save, so a crash or a failed write in
+            // between lost it with the price paid.
             plan = new List<(long Uid, int Amount)>(materials);
             for (int i = 0; i < scrolls.Count; i++) {
                 if (take[i] > 0) {
@@ -164,16 +163,14 @@ public class ItemExchangeScroll : FieldPacketHandler {
 
         // Not under the bag lock: a session save takes the account lock, then the bag's. A stack that changes between
         // the plan and the save fails the save's check or its take: nothing is given and the fee comes back.
-        if (!session.Item.Inventory.ConsumeNow(plan)) {
-            session.Currency.ReturnMeso(fee, notify: false);
+        StoredGift? gift = StoredGift.Store(session, [rewardItem], plan, undo: () => session.Currency.ReturnMeso(fee, notify: false));
+        if (gift == null) {
             session.Send(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_unknown));
             return;
         }
 
         session.Currency.NotifyMeso();
-        if (!session.Item.Inventory.Add(rewardItem, true)) {
-            session.Item.MailOrKeep(rewardItem);
-        }
+        gift.Hand();
         session.Send(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_ok));
     }
 
