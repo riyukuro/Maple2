@@ -922,7 +922,8 @@ public sealed class QuestManager {
     // Model.QuestAcceptReward). The client's abandon (UIQuestDialog::GiveUpQuest, uiquestdialog.cpp:1792-1830) only
     // warns that the quest's progress resets (s_quest_giveup_warning) and sends Quest 6; no client text says the
     // accept items are taken back or given again, and taking them back cannot undo a sale or a trade. So the items go
-    // once per completion: a repeat after a completion (a higher count) gives them again, an abandon does not. An
+    // once per completion: a repeat after a completion (a higher count) gives them again, an abandon does not. A daily
+    // or weekly quest gives them again on its next day or week, also when it was not completed. An
     // event quest gives them again in another run of its term, which the client offers the quest again in
     // (HeldFromAnotherTerm); the term's row reset (GameEventUserValue) also sets the count back to 0.
     private bool AcceptRewardGiven(QuestMetadata metadata, long ownerId, int completionCount) {
@@ -935,7 +936,8 @@ public sealed class QuestManager {
         if (!string.IsNullOrEmpty(tag) && !StampQuests().Contains(metadata.Id)) {
             term = Term(tag);
         }
-        return QuestRules.AcceptRewardGiven(grant, completionCount, term);
+        return QuestRules.AcceptRewardGiven(grant, completionCount, term, metadata.Basic.Repeat,
+            metadata.Basic.ResetWeekday, DateTime.Now);
     }
 
     /// <summary>

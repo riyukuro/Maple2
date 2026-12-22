@@ -95,9 +95,14 @@ public static class QuestRules {
         };
 
     // Whether the stored accept reward grant covers a start at this completion count: a grant of the same count (an
-    // abandon keeps it) and, for an event quest (term: its running term tag), one from the same run of the term.
-    public static bool AcceptRewardGiven((int CompletionCount, long GrantTime)? grant, int completionCount, TermTagTable.Entry? term) {
+    // abandon keeps it), for a daily or weekly quest (repeat 2, 3) one of the same day or week, as CanStartAgain counts
+    // them, and for an event quest (term: its running term tag) one from the same run of the term.
+    public static bool AcceptRewardGiven((int CompletionCount, long GrantTime)? grant, int completionCount, TermTagTable.Entry? term,
+                                         int repeat, int resetWeekday, DateTime now) {
         if (grant is not { } given || given.CompletionCount != completionCount) {
+            return false;
+        }
+        if (repeat is 2 or 3 && CanStartAgain(repeat, resetWeekday, given.GrantTime, now)) {
             return false;
         }
         return term == null || TermTagState.Running(term, given.GrantTime);

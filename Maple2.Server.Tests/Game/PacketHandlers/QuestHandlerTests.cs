@@ -523,6 +523,30 @@ public class QuestHandlerTests {
         Assert.That(Held(session), Is.EqualTo(kept ? 1 : 2));
     }
 
+    // A daily or weekly quest never completed keeps its count of 0, so the count alone would give its accept items
+    // only once ever: the next day or week gives them again, once.
+    [TestCase(2, 1)]
+    [TestCase(3, 8)]
+    public void Accept_OfARepeatQuestInItsNextPeriod_GivesTheAcceptItemsAgain(int repeat, int days) {
+        GameSession session = Login();
+        test.Register(Data(acceptItem: true, repeat: repeat));
+        Accept(session);
+        Abandon(session);
+        Accept(session);
+        Abandon(session);
+        Assert.That(Held(session), Is.EqualTo(1));
+
+        using (var context = new Ms2Context(test.Options)) {
+            context.QuestAcceptReward.Single(grant => grant.OwnerId == test.CharacterId && grant.QuestId == QuestId).GrantTime -= days * 86400;
+            context.SaveChanges();
+        }
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(2));
+        Abandon(session);
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(2));
+    }
+
     private static string Error(QuestError error) => Convert.ToHexString(QuestPacket.Error(error).ToArray());
 
     private static int Held(GameSession session) => session.Item.Inventory.Find(RewardId).Sum(item => item.Amount);

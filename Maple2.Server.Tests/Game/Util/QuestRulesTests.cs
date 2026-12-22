@@ -336,14 +336,24 @@ public class QuestRulesTests {
     [Test]
     public void AcceptRewardGiven_SameCountAndSameRunOnly() {
         var term = new Maple2.Model.Metadata.TermTagTable.Entry(1, "Term", 1000, 2000);
+        var day = new DateTime(2024, 5, 15, 12, 0, 0, DateTimeKind.Local); // a Wednesday
+        long time = new DateTimeOffset(day).ToUnixTimeSeconds();
+        bool Given((int, long)? grant, int count, Maple2.Model.Metadata.TermTagTable.Entry? running, int repeat = 0, int days = 0) =>
+            QuestRules.AcceptRewardGiven(grant, count, running, repeat, 6, day.AddDays(days));
         Assert.Multiple(() => {
-            Assert.That(QuestRules.AcceptRewardGiven(null, 0, null), Is.False);
-            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 0, null), Is.True);
-            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 1, null), Is.False);
-            Assert.That(QuestRules.AcceptRewardGiven((3, 1500), 0, null), Is.False);
-            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 0, term), Is.True);
-            Assert.That(QuestRules.AcceptRewardGiven((0, 500), 0, term), Is.False);
-            Assert.That(QuestRules.AcceptRewardGiven((0, 2000), 0, term), Is.False);
+            Assert.That(Given(null, 0, null), Is.False);
+            Assert.That(Given((0, 1500), 0, null), Is.True);
+            Assert.That(Given((0, 1500), 1, null), Is.False);
+            Assert.That(Given((3, 1500), 0, null), Is.False);
+            Assert.That(Given((0, 1500), 0, term), Is.True);
+            Assert.That(Given((0, 500), 0, term), Is.False);
+            Assert.That(Given((0, 2000), 0, term), Is.False);
+            // A daily quest: the same calendar day; a weekly one: until the reset weekday; any other: no period.
+            Assert.That(Given((0, time), 0, null, repeat: 2), Is.True);
+            Assert.That(Given((0, time), 0, null, repeat: 2, days: 1), Is.False);
+            Assert.That(Given((0, time), 0, null, repeat: 3, days: 1), Is.True);
+            Assert.That(Given((0, time), 0, null, repeat: 3, days: 7), Is.False);
+            Assert.That(Given((0, time), 0, null, repeat: 1, days: 30), Is.True);
         });
     }
 }
