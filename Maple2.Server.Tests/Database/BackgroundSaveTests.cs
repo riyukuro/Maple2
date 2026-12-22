@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
@@ -147,6 +148,42 @@ public class BackgroundSaveTests {
     }
 
     // Two saves of one character: the second is copied and written after the first is stored, never beside it.
+    // The mark of a counted guild join is on the member's row: written with the copy, and not again by later saves.
+    [Test]
+    public void CountedGuildJoin_IsMarkedWithTheCopy() {
+        long guildId;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            guildId = db.CreateGuild("g" + Guid.NewGuid().ToString("N")[..8], session.CharacterId)!.Id;
+            Assert.That(db.GuildJoinCounted(guildId, session.CharacterId), Is.False);
+        }
+        var join = new GuildManager.GuildJoin(guildId) { ToStore = true };
+        session.Guild = (GuildManager) RuntimeHelpers.GetUninitializedObject(typeof(GuildManager));
+        typeof(GuildManager).GetProperty(nameof(GuildManager.Join))!.SetValue(session.Guild, join);
+        try {
+            session.TimedSaveOnField(field);
+            WriteBegins();
+            Assert.That(Counted(), Is.False, "written on the field's thread");
+            Assert.That(join.ToStore, Is.True, "taken as stored before the write");
+            mayWrite.Set();
+            SaveEnds();
+            Assert.That(Counted(), Is.True, "not stored");
+            Assert.That(join.ToStore, Is.False, "stored again by the next save");
+        } finally {
+            session.Guild = null!;
+            // The storage deletes by query, which the in-memory store does through a second context.
+            Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = _ => new Ms2Context(test.Options);
+            using (GameStorage.Request db = test.Storage.Context()) {
+                db.DeleteGuild(guildId);
+            }
+            Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = null;
+        }
+
+        bool Counted() {
+            using GameStorage.Request db = test.Storage.Context();
+            return db.GuildJoinCounted(guildId, session.CharacterId);
+        }
+    }
+
     [Test]
     public void SecondSave_WaitsForTheFirst() {
         session.Currency.Meso = 100;
