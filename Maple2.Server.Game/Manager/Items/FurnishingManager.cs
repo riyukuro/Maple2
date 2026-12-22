@@ -79,11 +79,12 @@ public class FurnishingManager {
 
     // The storage stack of an item with this design (template url), one with pieces left first: a layout's cube is
     // placed from the stack of its own design.
-    public Item? GetItem(int itemId, string? templateUrl) {
+    // taken: the pieces of each stack (by uid) a layout apply has planned to place and not taken yet.
+    public Item? GetItem(int itemId, string? templateUrl, IReadOnlyDictionary<long, int>? taken = null) {
         lock (session.Item) {
             string? design = MaidRules.DesignKey(templateUrl);
             return storage.Where(item => item.Id == itemId && MaidRules.DesignKey(item.Template?.Url) == design)
-                .OrderBy(item => item.Amount > 0 ? 0 : 1)
+                .OrderBy(item => item.Amount - (taken?.GetValueOrDefault(item.Uid) ?? 0) > 0 ? 0 : 1)
                 .FirstOrDefault();
         }
     }
@@ -272,9 +273,13 @@ public class FurnishingManager {
     }
 
     // Whether storage takes all these cubes (UgcMapPackageRules.StorageTakes).
-    public bool StorageTakes(IEnumerable<UgcMapPackageRules.Stack> incoming) {
+    // taken: as in GetItem, the pieces that will have left their stack by then.
+    public bool StorageTakes(IEnumerable<UgcMapPackageRules.Stack> incoming, IReadOnlyDictionary<long, int>? taken = null) {
         lock (session.Item) {
-            return UgcMapPackageRules.StorageTakes(storage.Select(ToStoredStack), storage.OpenSlots, incoming);
+            IEnumerable<UgcMapPackageRules.Stack> stored = taken == null
+                ? storage.Select(ToStoredStack)
+                : storage.Select(item => ToStoredStack(item) with { Amount = item.Amount - taken.GetValueOrDefault(item.Uid) });
+            return UgcMapPackageRules.StorageTakes(stored, storage.OpenSlots, incoming);
         }
     }
 
@@ -562,6 +567,20 @@ public class FurnishingManager {
         lock (session.Item) {
             Item? item = storage.Get(uid);
             return item != null && db.SaveItems(session.AccountId, item);
+        }
+    }
+
+    // SaveStack for several stacks, in one save.
+    public bool SaveStacks(GameStorage.Request db, IEnumerable<long> uids) {
+        lock (session.Item) {
+            var items = new List<Item>();
+            foreach (long uid in uids) {
+                if (storage.Get(uid) is not { } item) {
+                    return false;
+                }
+                items.Add(item);
+            }
+            return db.SaveItems(session.AccountId, items.ToArray());
         }
     }
 

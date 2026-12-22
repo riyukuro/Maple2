@@ -621,10 +621,8 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        foreach (PlotCube cube in plot.Cubes.Values) {
-            if (session.Housing.TryRemoveCube(plot, cube.Position, out _)) {
-                session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
-            }
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, plot.Cubes.Values.ToList())) {
+            session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
         session.Send(NoticePacket.Message(StringCode.s_ugcmap_package_automatic_removal_completed, NoticePacket.Flags.Message | NoticePacket.Flags.Alert));
@@ -707,10 +705,8 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         // Remove cubes that are now outside the new area
         List<PlotCube> cubesToRemove = plot.Cubes.Values.Where(cube => session.Housing.IsCoordOutsideArea(cube.Position)).ToList();
-        foreach (PlotCube cube in cubesToRemove) {
-            if (session.Housing.TryRemoveCube(plot, cube.Position, out _)) {
-                session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
-            }
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cubesToRemove)) {
+            session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
         Vector3 safeCoord = session.Player.Value.Home.CalculateSafePosition(plot.Cubes.Values.ToList());
@@ -771,10 +767,8 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         // Remove cubes that are now outside the new height
         List<PlotCube> cubesToRemove = plot.Cubes.Values.Where(cube => cube.Position.Z > newHeight).ToList();
-        foreach (PlotCube cube in cubesToRemove) {
-            if (session.Housing.TryRemoveCube(plot, cube.Position, out _)) {
-                session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
-            }
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cubesToRemove)) {
+            session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
         Vector3 safeCoord = session.Player.Value.Home.CalculateSafePosition(plot.Cubes.Values.ToList());
@@ -1255,10 +1249,8 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (BlueprintPreviewRule.ClearsFirst(plot.Cubes.Count)) {
             // The model home still shows an earlier preview: take it down and ask the client to send the request
             // again. The client holds that second request until its own cube changes are done.
-            foreach (PlotCube cube in plot.Cubes.Values.ToList()) {
-                if (session.Housing.TryRemoveCube(plot, cube.Position, out _)) {
-                    session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
-                }
+            foreach (PlotCube cube in session.Housing.RemoveCubes(plot, plot.Cubes.Values.ToList())) {
+                session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
             }
             if (!BlueprintPreviewRule.ClearsFirst(plot.Cubes.Count)) {
                 session.Send(CubePacket.PreviewBlueprintAgain(blueprintId));

@@ -766,6 +766,66 @@ public partial class GameStorage {
             }
         }
 
+        // CreateCube for many cubes in one save, in the given order; null when nothing was stored. The rows are let go
+        // from the change tracker, so the caller's next saves do not look through them again.
+        public List<PlotCube>? CreateCubes(PlotInfo plotInfo, IReadOnlyCollection<PlotCube> cubes) {
+            try {
+                Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+                var models = new List<UgcMapCube>(cubes.Count);
+                foreach (PlotCube cube in cubes) {
+                    UgcMapCube model = cube;
+                    model.UgcMapId = plotInfo.Id;
+                    models.Add(model);
+                }
+                Context.UgcMapCube.AddRange(models);
+                if (!Context.TrySaveChanges()) {
+                    return null;
+                }
+
+                var created = new List<PlotCube>(models.Count);
+                foreach (UgcMapCube model in models) {
+                    if (ToPlotCube(model) is not { } plotCube) {
+                        return null;
+                    }
+                    created.Add(plotCube);
+                }
+                foreach (EntityEntry<UgcMapCube> entry in Context.ChangeTracker.Entries<UgcMapCube>().ToList()) {
+                    entry.State = EntityState.Detached;
+                }
+                return created;
+            } catch (Exception e) {
+                Logger.LogError(e, "Failed to create {Count} cubes for plot {PlotId}", cubes.Count, plotInfo.Id);
+                return null;
+            }
+        }
+
+        // Deletes the rows of these cubes; false when not every one of them was there (the caller rolls back). Maid
+        // cubes are not for this one: DeleteCube takes their maid along.
+        public bool DeleteCubes(IReadOnlyCollection<long> cubeIds) {
+            try {
+                if (Context.Database.IsRelational()) {
+                    int deleted = 0;
+                    foreach (long[] ids in cubeIds.Chunk(500)) {
+                        deleted += Context.UgcMapCube.Where(cube => ids.Contains(cube.Id)).ExecuteDelete();
+                    }
+                    return deleted == cubeIds.Count;
+                }
+                Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+                List<UgcMapCube> rows = Context.UgcMapCube.Where(cube => cubeIds.Contains(cube.Id)).ToList();
+                if (rows.Count != cubeIds.Count) {
+                    return false;
+                }
+                Context.UgcMapCube.RemoveRange(rows);
+                return Context.TrySaveChanges();
+            } catch (Exception e) {
+                Logger.LogError(e, "Failed to delete {Count} cubes", cubeIds.Count);
+                return false;
+            }
+        }
+
+        public bool CubeExists(long cubeId) => Context.UgcMapCube.AsNoTracking().Any(cube => cube.Id == cubeId);
+
         public bool DeleteCube(PlotCube cube) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 

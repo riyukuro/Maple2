@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
+using Maple2.Model.Common;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
+using Maple2.Server.Tests.Game;
+using Microsoft.EntityFrameworkCore;
+
+namespace Maple2.Server.Tests.Database;
+
+// A full home on MySQL: a layout apply and a clear run on the field's thread, so the field stands still for as long as
+// their stores take. Each prints its time, and the rows must agree with the plot and the storage afterwards.
+// Runs only when MS2_TEST_GAME_DB holds the connection string of a scratch MySQL game database. The items are made up.
+public class HomeCubesMySqlTests {
+    private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
+    private const int FirstItem = 50410000, Kinds = 100, Area = 12, Layers = 8, Total = Area * Area * Layers;
+
+    private TestGameSession test = null!;
+    private GameSession session => test.Session;
+    private DbContextOptions options = null!;
+    private RequestCubeHandler handler = null!;
+    private IDisposable? held;
+    private Plot plot = null!;
+    private long plotRow;
+    private ItemMetadata[] furniture = null!;
+
+    [SetUp]
+    public void SetUp() {
+        if (Connection == null) {
+            Assert.Ignore("the time of a full home's stores needs a real database: set MS2_TEST_GAME_DB");
+        }
+        options = new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options;
+        test = new TestGameSession(options);
+        test.SetTable(new UgcHousingPointRewardTable(new Dictionary<int, UgcHousingPointRewardTable.Entry>()));
+        test.SetTable(new MasteryUgcHousingTable(new Dictionary<int, MasteryUgcHousingTable.Entry> { [1] = new(1, 0, 0) }));
+        furniture = Enumerable.Range(FirstItem, Kinds).Select(id => TestGameSession.Metadata(id) with {
+            Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false),
+            Install = new ItemMetadataInstall(true, 0, 0, false, MapAttribute.none),
+        }).ToArray();
+        test.SetTable(new FurnishingShopTable(furniture.ToDictionary(item => item.Id,
+            item => new FurnishingShopTable.Entry(item.Id, true, FurnishingCurrencyType.Meso, 10))));
+        test.Register(furniture);
+        held = GameStorage.HoldOwners(test.AccountId, test.CharacterId);
+        test.Start();
+        session.Housing.InitNewHome("home", null);
+        session.Player.Value.Home.SetArea(Area);
+        session.Player.Value.Home.SetHeight(Layers);
+        session.Currency.Meso = 1_000_000;
+        plot = test.EnterHome();
+        using (var context = new Ms2Context(options)) {
+            // The home's own plot row, which the cube rows refer to.
+            var row = new Maple2.Database.Model.UgcMap { OwnerId = test.AccountId, MapId = plot.MapId, Number = plot.Number, Indoor = true };
+            context.UgcMap.Add(row);
+            context.SaveChanges();
+            plot.Id = plotRow = row.Id;
+        }
+        session.Field!.Players.Clear();
+        typeof(GameSession).GetField("<SeatRelease>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session, new SeatReleaseEcho());
+        handler = new RequestCubeHandler { TableMetadata = test.TableMetadata };
+        test.TakeSent();
+    }
+
+    [TearDown]
+    public void TearDown() {
+        if (Connection != null && test != null) {
+            using var context = new Ms2Context(options);
+            context.UgcMapCube.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
+            context.UgcMap.Where(row => row.Id == plotRow).ExecuteDelete();
+            context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
+        }
+        held?.Dispose();
+        held = null;
+    }
+
+    private HomeLayout FullHome() {
+        var cubes = new List<PlotCube>();
+        for (int i = 0; i < Total; i++) {
+            cubes.Add(new PlotCube(furniture[i % Kinds], 0) {
+                Position = new Vector3B(-(i % Area), -(i / Area % Area), 1 + i / (Area * Area)),
+                Type = PlotCube.CubeType.Default,
+            });
+        }
+        return new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, cubes);
+    }
+
+    private (int Cubes, int Stored) Rows() {
+        using var context = new Ms2Context(options);
+        return (context.UgcMapCube.Count(row => row.UgcMapId == plot.Id),
+            context.Item.Where(row => row.OwnerId == test.AccountId && row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).Sum(row => row.Amount));
+    }
+
+    private static double Time(Action action) {
+        long start = Stopwatch.GetTimestamp();
+        action();
+        return Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    }
+
+    // stocked: how many of the cubes are in storage before the apply; the rest are bought in it.
+    [TestCase(Total)]
+    [TestCase(0)]
+    public void FullHome_AppliedThenCleared(int stocked) {
+        for (int i = 0; i < stocked; i++) {
+            session.Item.Furnishing.AddCube(furniture[i % Kinds].Id);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Furnishing.Save(db);
+        }
+        HomeLayout layout = FullHome();
+        test.TakeSent();
+
+        double apply = Time(() => session.Housing.ApplyLayout(plot, layout, isBlueprint: true));
+        int applied = plot.Cubes.Count;
+        (int Cubes, int Stored) afterApply = Rows();
+        test.TakeSent();
+        double clear = Time(() => handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(31))));
+        (int Cubes, int Stored) afterClear = Rows();
+
+        TestContext.Progress.WriteLine($"full home of {Total} cubes, {stocked} from storage: apply {apply:F0} ms, clear {clear:F0} ms");
+        Assert.Multiple(() => {
+            Assert.That(applied, Is.EqualTo(Total));
+            Assert.That(afterApply, Is.EqualTo((Total, 0)));
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(afterClear, Is.EqualTo((0, Total)));
+        });
+    }
+
+    // The store of all cubes is refused at its last save, with the cube rows already sent: the database gives them all
+    // back, and the cubes go one by one with nothing placed, charged or stored twice.
+    [Test]
+    public void NotStoredTogether_LeavesNothingBehind_AndGoesOneByOne() {
+        const int count = 60, stocked = 25;
+        for (int i = 0; i < stocked; i++) {
+            session.Item.Furnishing.AddCube(furniture[i].Id);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Furnishing.Save(db);
+        }
+        var layout = new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(count).ToList());
+        int refused = 0;
+        test.FailSave = context => {
+            bool refuse = context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Count(entry => entry.State is EntityState.Modified) > 1;
+            refused += refuse ? 1 : 0;
+            return refuse;
+        };
+
+        session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+        (int Cubes, int Stored) afterApply = Rows();
+        int applied = plot.Cubes.Count, refusedApply = refused;
+        long paid = 1_000_000 - session.Currency.Meso;
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(31)));
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That((refusedApply, refused), Is.EqualTo((1, 2)));
+            Assert.That(applied, Is.EqualTo(count));
+            Assert.That(afterApply, Is.EqualTo((count, 0)));
+            Assert.That(paid, Is.EqualTo((count - stocked) * 10));
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(Rows(), Is.EqualTo((0, count)));
+        });
+    }
+}

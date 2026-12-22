@@ -824,9 +824,15 @@ public class HousingManager {
         return price == shopEntry.Price ? shopEntry : shopEntry with { Price = price };
     }
 
-    private bool PlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
-                           [NotNullWhen(true)] out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer = false) {
-        result = null;
+    // What CheckPlace found of a cube that may be placed: its shop row (sale price), the expiry it will take, and
+    // whether it comes from its storage stack (else it is bought, or on a planner plot only shown).
+    private readonly record struct PlaceCheck(FurnishingShopTable.Entry? ShopEntry, long ExpiryTime, bool FromStorage, bool Outdoor);
+
+    // Every refusal of a place, asked before anything is charged or taken off the plot; the refusal is sent. plan: the
+    // cubes a layout apply will place before this one.
+    private bool CheckPlace(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
+                            bool isReplace, GameSession? helper, bool byPlayer, LayoutPlan? plan, out PlaceCheck check) {
+        check = default;
         // A build helper edits through the owner's manager; what the edit refuses goes to the helper.
         GameSession notify = helper ?? session;
         if (session.Field is null || itemMetadata.Install is null) return false;
@@ -919,7 +925,8 @@ public class HousingManager {
         }
 
         // A place on a taken cell and a replace by the cube that is there are refused as KMS2 refuses them.
-        UgcMapError taken = CubeEditRules.Taken(isReplace, plot.Cubes.TryGetValue(position, out PlotCube? there) ? there.ItemId : null, cube.ItemId);
+        UgcMapError taken = CubeEditRules.Taken(isReplace,
+            plot.Cubes.TryGetValue(position, out PlotCube? there) ? there.ItemId : plan?.ItemAt(position), cube.ItemId);
         if (taken != UgcMapError.s_ugcmap_ok) {
             Refuse(taken);
             return false;
@@ -949,6 +956,7 @@ public class HousingManager {
         // The cube's storage stack, and the expiry the cube will take: the stack's, or for a cube bought here that of
         // the new item, which the purchase then keeps (AddCube joins only a stack of that expiry).
         Item? storedItem = null;
+        bool fromStorage = false;
         long expiryTime = 0;
         if (!plot.IsPlanner) {
             // The client names both the storage uid and the item id: a stack of another item is not this cube's, so
@@ -961,14 +969,15 @@ public class HousingManager {
             // name its stack's design and takes the stack's template, and a design is never bought. Before, the
             // client's template was placed and went back to storage on pick-up, so any design (another player's, or
             // one never paid for) could be made from a plain stack or a shop buy.
-            if (!CubeEditRules.SameDesign(storedItem is { Amount: > 0 } ? storedItem : null, cube.Template)) {
+            fromStorage = storedItem != null && storedItem.Amount - (plan?.Taken.GetValueOrDefault(storedItem.Uid) ?? 0) > 0;
+            if (!CubeEditRules.SameDesign(fromStorage ? storedItem : null, cube.Template)) {
                 Refuse(UgcMapError.s_ugcmap_not_owned_item);
                 return false;
             }
             // No field of the client's template is kept: the stack's (or none on a buy).
-            cube.Template = storedItem is { Amount: > 0 } ? storedItem.Template?.Clone() : null;
-            if (storedItem is { Amount: > 0 }) {
-                expiryTime = storedItem.ExpiryTime;
+            cube.Template = fromStorage ? storedItem!.Template?.Clone() : null;
+            if (fromStorage) {
+                expiryTime = storedItem!.ExpiryTime;
             } else {
                 expiryTime = session.Field.ItemDrop.CreateItem(cube.ItemId)?.ExpiryTime ?? 0;
                 cube.ExpiryTime = expiryTime;
@@ -976,17 +985,20 @@ public class HousingManager {
 
             // Storage must take back the old cube of a replace (RemoveCube refuses it otherwise) and a cube bought here
             // (it goes to storage once paid). Asked before anything is charged or taken off the plot.
-            bool buying = helper == null && storedItem is not { Amount: > 0 } && shopEntry is { Buyable: true };
+            bool buying = helper == null && !fromStorage && shopEntry is { Buyable: true };
             PlotCube? replaced = isReplace ? there : null;
             var incoming = new List<UgcMapPackageRules.Stack>();
             if (replaced != null) {
                 incoming.Add(FurnishingManager.RetrievedStack(replaced));
             }
             if (buying) {
+                if (plan != null) {
+                    incoming.AddRange(plan.Bought);
+                }
                 incoming.Add(new UgcMapPackageRules.Stack(cube.ItemId, cube.Template?.Url, itemMetadata.Housing?.MaidId > 0, 1,
                     itemMetadata.Property.SlotMax, FurnishingManager.KeptExpiry(itemMetadata, cube.ExpiryTime)));
             }
-            if (incoming.Count > 0 && !session.Item.Furnishing.StorageTakes(incoming)) {
+            if (incoming.Count > 0 && !session.Item.Furnishing.StorageTakes(incoming, plan?.Taken)) {
                 if (replaced != null && !session.Item.Furnishing.CanRetrieve(replaced)) {
                     Refuse(UgcMapError.s_ugcmap_cant_be_removed);
                 } else {
@@ -1002,7 +1014,7 @@ public class HousingManager {
             // An owner's cube not in storage is bought below, after the old cube of a replace is taken off. Whether it
             // can be bought and paid for is asked here: a refusal after the old cube is off would leave the cell empty
             // here while the client, sent only the error, still shows the old cube.
-            if (helper == null && storedItem is not { Amount: > 0 }) {
+            if (helper == null && !fromStorage) {
                 if (shopEntry is null) {
                     Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
                     return false;
@@ -1036,11 +1048,26 @@ public class HousingManager {
             }
         }
 
+        check = new PlaceCheck(shopEntry, expiryTime, fromStorage, outdoor);
+        return true;
+    }
+
+    private bool PlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
+                           [NotNullWhen(true)] out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer = false) {
+        result = null;
+        if (!CheckPlace(cube, plot, itemMetadata, position, rotation, isReplace, helper, byPlayer, null, out PlaceCheck check)) {
+            return false;
+        }
+        (FurnishingShopTable.Entry? shopEntry, long expiryTime, bool fromStorage, bool outdoor) = check;
+        GameSession notify = helper ?? session;
+        CubePacket.Edit edit = isReplace ? CubePacket.Edit.Replace : CubePacket.Edit.Place;
+        void Refuse(UgcMapError error) => notify.Send(CubePacket.EditError(edit, error, notify.Player.ObjectId));
+
         if (isReplace && plot.Cubes.ContainsKey(position) && !RemoveCube(plot, position, out _, helper)) {
             return false;
         }
 
-        session.FunctionCubeMetadata.TryGet(itemMetadata.Install.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
 
         if (plot.IsPlanner) {
             if (shopEntry is null && cube.Id == 0) {
@@ -1071,7 +1098,6 @@ public class HousingManager {
 
         // The cube's source: a helper's buy from the budget, the owner's storage stack, or the owner's buy. The buy's
         // price is taken first, outside the transaction below (a meso take updates quests, which may store).
-        bool fromStorage = helper == null && storedItem is { Amount: > 0 };
         bool buyHere = helper == null && !fromStorage;
         if (buyHere) {
             // A cube bought here goes to storage only once it is paid: a cube not for sale, or one the player cannot
@@ -1174,11 +1200,11 @@ public class HousingManager {
         // The cube's records follow the caller's place or replace (AnnounceFunctionCube): sent now, before it, the
         // client dropped them (it has no cube of that id yet).
         if (functionCubeMetadata is not null) {
-            session.Field.AddFieldFunctionInteract(result, plot, announce: false);
+            session.Field!.AddFieldFunctionInteract(result, plot, announce: false);
         }
 
         if (outdoor && itemMetadata.Install.IndoorPortal) {
-            FieldPortal? fieldPortal = session.Field.SpawnFieldToHomePortal(result, plot.OwnerId);
+            FieldPortal? fieldPortal = session.Field!.SpawnFieldToHomePortal(result, plot.OwnerId);
             if (fieldPortal is null) {
                 // The place is stored already: the cube goes back to storage as a pickup does (its row deleted and the
                 // stack given back in one transaction). Before, its row was deleted and the stack's take kept, so the
@@ -1200,9 +1226,278 @@ public class HousingManager {
 
         plot.Cubes.Add(position, result);
         plot.MarkCubesChanged();
-        session.Field.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
+        session.Field!.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
         return true;
     }
+
+    #region Many cubes at once
+    // A layout apply and a clear run on the field's thread. Before, every cube had a transaction of its own, so a full
+    // home's field stood still for as long as a thousand or more commits take one after the other. The cubes are now
+    // stored together in one; when that store fails, nothing of it is kept and they go one by one as before, so a
+    // single bad row does not hold back the rest.
+
+    // The cubes of a layout apply that are planned but not placed yet, as CheckPlace has to count them.
+    private sealed class LayoutPlan {
+        public sealed record Entry(PlotCube Cube, ItemMetadata Metadata, PlaceCheck Check, FunctionCubeMetadata? Function);
+
+        public readonly List<Entry> Entries = [];
+        public readonly Dictionary<long, int> Taken = new(); // pieces by stack uid
+        public readonly HashSet<UgcMapPackageRules.Stack> Bought = []; // a slot each, however often the item is bought
+        private readonly Dictionary<Vector3B, int> cells = new();
+
+        public int? ItemAt(in Vector3B position) => cells.TryGetValue(position, out int itemId) ? itemId : null;
+
+        public void Add(Entry entry) {
+            Entries.Add(entry);
+            cells[entry.Cube.Position] = entry.Cube.ItemId;
+            if (entry.Check.FromStorage) {
+                Taken[entry.Cube.Id] = Taken.GetValueOrDefault(entry.Cube.Id) + 1;
+            } else {
+                // Placed at once: its stack is left with no piece.
+                Bought.Add(new UgcMapPackageRules.Stack(entry.Cube.ItemId, entry.Cube.Template?.Url, false, 0, entry.Metadata.Property.SlotMax,
+                    FurnishingManager.KeptExpiry(entry.Metadata, entry.Check.ExpiryTime)));
+            }
+        }
+    }
+
+    // A maid moves with its cube, a home portal may still fail after the store, and a nurturing cube makes a row of its
+    // own: these are placed one by one.
+    private static bool PlacesTogether(ItemMetadata metadata, FunctionCubeMetadata? function) =>
+        metadata.Housing?.MaidId is not > 0 && metadata.Install is { IndoorPortal: false } && function?.Nurturing is null;
+
+    // The stack a layout's cube comes from (cube.Id, 0 when it is to be bought) and its item; null when there is none.
+    private ItemMetadata? LayoutItem(PlotCube cube, HomeLayout layout, LayoutPlan? plan) {
+        Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url, plan?.Taken);
+        cube.Id = item?.Uid ?? 0;
+        if (item != null) {
+            return item.Metadata;
+        }
+        if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? metadata)) {
+            return metadata;
+        }
+        logger.Error("Failed to get item metadata for cube {CubeId} when applying layout {LayoutId}.", cube.ItemId, layout.Id);
+        return null;
+    }
+
+    // Places a layout's cubes and returns those placed, each with the layout's cube it was made from. rest: the cubes
+    // still to be placed one by one.
+    private List<(PlotCube Source, PlotCube Placed)> PlaceTogether(Plot plot, HomeLayout layout, out List<PlotCube> rest) {
+        rest = [];
+        var plan = new LayoutPlan();
+        lock (plot.EditLock) {
+            // Checked and paid first, with no transaction open: a meso take updates quests, which may store.
+            foreach (PlotCube cube in layout.Cubes) {
+                if (LayoutItem(cube, layout, plan) is not { } metadata) {
+                    continue;
+                }
+                FunctionCubeMetadata? function = null;
+                if (metadata.Install != null) {
+                    session.FunctionCubeMetadata.TryGet(metadata.Install.ObjectCubeId, out function);
+                }
+                if (!PlacesTogether(metadata, function)) {
+                    rest.Add(cube);
+                    continue;
+                }
+                if (!CheckPlace(cube, plot, metadata, cube.Position, cube.Rotation, false, null, false, plan, out PlaceCheck check)) {
+                    continue;
+                }
+                if (!check.FromStorage && !session.Item.Furnishing.PurchaseCube(check.ShopEntry!, out UgcMapError error)) {
+                    if (error != UgcMapError.s_ugcmap_ok) {
+                        session.Send(CubePacket.EditError(CubePacket.Edit.Place, error, session.Player.ObjectId));
+                    }
+                    continue;
+                }
+                plan.Add(new LayoutPlan.Entry(cube, metadata, check, function));
+            }
+            if (plan.Entries.Count == 0) {
+                return [];
+            }
+
+            if (StorePlaced(plot, plan, out bool unknown) is not { } placed) {
+                foreach (LayoutPlan.Entry entry in plan.Entries.Where(entry => !entry.Check.FromStorage)) {
+                    session.Item.Furnishing.RefundCube(entry.Check.ShopEntry!);
+                }
+                if (!unknown) {
+                    rest.InsertRange(0, plan.Entries.Select(entry => entry.Cube));
+                }
+                return [];
+            }
+
+            var result = new List<(PlotCube, PlotCube)>(placed.Count);
+            for (int i = 0; i < placed.Count; i++) {
+                LayoutPlan.Entry entry = plan.Entries[i];
+                if (!entry.Check.FromStorage) {
+                    pricesTaken = true;
+                    session.Item.Furnishing.ReportPurchase(entry.Check.ShopEntry!);
+                }
+                if (entry.Function is not null) {
+                    session.Field!.AddFieldFunctionInteract(placed[i], plot, announce: false);
+                }
+                plot.Cubes.Add(placed[i].Position, placed[i]);
+                result.Add((entry.Cube, placed[i]));
+            }
+            plot.MarkCubesChanged();
+            return result;
+        }
+    }
+
+    // Stores the planned cubes and the storage stacks they leave in one transaction; null when nothing was stored (the
+    // bag is then as before, and what was paid is still to be given back). unknown: the database did not say.
+    private List<PlotCube>? StorePlaced(Plot plot, LayoutPlan plan, out bool unknown) {
+        unknown = false;
+        lock (session.Item) {
+            var undo = new Stack<Action>();
+            bool stored = false;
+            try {
+                using GameStorage.Request db = session.GameStorage.Context();
+                db.BeginTransaction();
+                List<PlotCube>? placed = db.CreateCubes(plot, plan.Entries.Select(entry => new PlotCube(entry.Metadata, 0, entry.Cube.Template) {
+                    Type = PlotCube.CubeType.Construction,
+                    Position = entry.Cube.Position,
+                    Rotation = entry.Cube.Rotation,
+                    ExpiryTime = entry.Check.ExpiryTime,
+                    Interact = entry.Function is null ? null : new InteractCube(entry.Cube.Position, entry.Function),
+                }).ToList());
+                if (placed is null) {
+                    return null;
+                }
+
+                FurnishingManager furnishing = session.Item.Furnishing;
+                var stacks = new HashSet<long>();
+                for (int i = 0; i < placed.Count; i++) {
+                    PlotCube cube = placed[i];
+                    long uid = plan.Entries[i].Cube.Id;
+                    if (!plan.Entries[i].Check.FromStorage) {
+                        uid = furnishing.AddCube(plan.Entries[i].Cube, db, out bool created);
+                        if (uid == 0) {
+                            return null;
+                        }
+                        undo.Push(() => furnishing.UndoBuy(uid, created));
+                        // KMS2 sends the bought notice between the storage add and the place.
+                        session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
+                    }
+                    if (!furnishing.TryAddCube(uid, cube)) {
+                        return null;
+                    }
+                    undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
+                    stacks.Add(uid);
+                }
+                stored = furnishing.SaveStacks(db, stacks) && CommitCubes(db, placed[0].Id, true, out unknown);
+                return stored ? placed : null;
+            } catch (Exception ex) {
+                logger.Error(ex, "Storing {Count} cubes of plot {PlotId} failed", plan.Entries.Count, plot.Number);
+                return null;
+            } finally {
+                if (!stored) {
+                    logger.Error("{Count} cubes of plot {PlotId} not stored together", plan.Entries.Count, plot.Number);
+                    while (undo.TryPop(out Action? step)) {
+                        step();
+                    }
+                }
+            }
+        }
+    }
+
+    // Commits a store of many cubes. When the commit throws, one of its cube rows tells whether the store was kept:
+    // there after a place, gone after a clear. unknown: the row could not be read.
+    private bool CommitCubes(GameStorage.Request db, long cubeId, bool placed, out bool unknown) {
+        unknown = false;
+        try {
+            return db.Commit();
+        } catch (Exception ex) {
+            bool? kept = db.SettleCommit(() => {
+                try {
+                    using GameStorage.Request read = session.GameStorage.Context();
+                    return read.CubeExists(cubeId) == placed;
+                } catch (Exception readEx) {
+                    logger.Error(readEx, "Cube {CubeId} not read after a commit that threw", cubeId);
+                    return null;
+                }
+            });
+            logger.Error(ex, "The commit of many cubes threw, kept: {Kept}", kept);
+            unknown = kept == null;
+            return kept == true;
+        }
+    }
+
+    // Takes these cubes off the plot and back into storage, as TryRemoveCube does with one; the cubes that left.
+    public IReadOnlyList<PlotCube> RemoveCubes(Plot plot, IReadOnlyList<PlotCube> cubes) {
+        lock (plot.EditLock) {
+            List<PlotCube> removed = [];
+            IEnumerable<PlotCube> rest = cubes;
+            if (!plot.IsPlanner) {
+                // A maid and a mannequin's items go back with their cube, one by one.
+                List<PlotCube> together = cubes.Where(cube => cube.Metadata.Housing?.MaidId is not > 0 && cube.Interact?.Metadata.FittingDoll == null
+                    && plot.Cubes.TryGetValue(cube.Position, out PlotCube? there) && there == cube).ToList();
+                if (together.Count > 1) {
+                    if (ReturnTogether(plot, together, out List<PlotCube> refused, out bool unknown) is { } returned) {
+                        foreach (PlotCube cube in returned) {
+                            TakeOffPlot(plot, cube);
+                        }
+                        removed.AddRange(returned);
+                        foreach (PlotCube _ in refused) {
+                            session.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_cant_be_removed, session.Player.ObjectId));
+                        }
+                        rest = cubes.Except(together);
+                    } else if (unknown) {
+                        session.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
+                        rest = cubes.Except(together);
+                    }
+                }
+            }
+            foreach (PlotCube cube in rest) {
+                if (RemoveCube(plot, cube.Position, out PlotCube? off, null)) {
+                    removed.Add(off);
+                }
+            }
+            return removed;
+        }
+    }
+
+    // Stores the return of these cubes to storage in one transaction: the stacks they join and the cube rows' delete.
+    // refused: the cubes storage does not take. Null when nothing was stored (bag and rows as before).
+    private List<PlotCube>? ReturnTogether(Plot plot, List<PlotCube> cubes, out List<PlotCube> refused, out bool unknown) {
+        refused = [];
+        unknown = false;
+        lock (session.Item) {
+            FurnishingManager furnishing = session.Item.Furnishing;
+            var undo = new Stack<Action>();
+            var returned = new List<PlotCube>(cubes.Count);
+            bool stored = false;
+            try {
+                using GameStorage.Request db = session.GameStorage.Context();
+                db.BeginTransaction();
+                var stacks = new HashSet<long>();
+                foreach (PlotCube cube in cubes) {
+                    if (!furnishing.CanRetrieve(cube)) {
+                        refused.Add(cube);
+                        continue;
+                    }
+                    long uid = furnishing.RetrieveCube(cube.Id, db, out bool created);
+                    if (uid == 0) {
+                        return null;
+                    }
+                    undo.Push(() => furnishing.UndoRetrieve(uid, cube, created));
+                    stacks.Add(uid);
+                    returned.Add(cube);
+                }
+                stored = returned.Count == 0 || furnishing.SaveStacks(db, stacks) && db.DeleteCubes(returned.Select(cube => cube.Id).ToList())
+                    && CommitCubes(db, returned[0].Id, false, out unknown);
+                return stored ? returned : null;
+            } catch (Exception ex) {
+                logger.Error(ex, "Return of {Count} cubes of plot {PlotId} to storage failed", cubes.Count, plot.Number);
+                return null;
+            } finally {
+                if (!stored) {
+                    logger.Error("Return of {Count} cubes of plot {PlotId} to storage not stored together", cubes.Count, plot.Number);
+                    while (undo.TryPop(out Action? step)) {
+                        step();
+                    }
+                }
+            }
+        }
+    }
+    #endregion
 
     // A maid item placed from storage brings its maid: the maid row moves from the item uid to the cube uid, the uid
     // the client knows the placed furnishing by. True when a maid moved (the owner's list drops the item uid here
@@ -1229,6 +1524,14 @@ public class HousingManager {
         lock (plot.EditLock) {
             return RemoveCube(plot, position, out cube, helper);
         }
+    }
+
+    // A cube whose return is stored leaves the plot and the field: its portal, its function and its maid.
+    private void TakeOffPlot(Plot plot, PlotCube cube) {
+        plot.Cubes.Remove(cube.Position);
+        plot.MarkCubesChanged();
+        session.Field?.RemoveMaid(cube.Id);
+        RemoveFromField(plot, cube);
     }
 
     private bool RemoveCube(Plot plot, in Vector3B position, [NotNullWhen(true)] out PlotCube? cube, GameSession? helper) {
@@ -1723,6 +2026,19 @@ public class HousingManager {
         return true;
     }
 
+    private void AnnounceLayoutCube(Plot plot, PlotCube source, PlotCube placed) {
+        ByteWriter packet = placed.Position.Z == 0
+            ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
+            : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed);
+
+        if (placed.Interact is not null && source.Interact?.PortalSettings is not null) {
+            placed.Interact.PortalSettings = source.Interact.PortalSettings;
+        }
+
+        session.Field!.Broadcast(packet);
+        session.Field.AnnounceFunctionCube(placed);
+    }
+
     public void ApplyLayout(Plot plot, HomeLayout layout, bool isBlueprint = false) {
         if (session.Field is null) return;
         if (plot.IsPlanner) {
@@ -1765,40 +2081,17 @@ public class HousingManager {
             session.Send(CubePacket.BulkBuild(true));
         }
         try {
-            foreach (PlotCube cube in layout.Cubes) {
-                Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url);
-                cube.Id = item?.Uid ?? 0;
-                ItemMetadata? metadata = null;
-                if (item is null) {
-                    if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? newMetadata)) {
-                        metadata = newMetadata;
-                    }
-                } else {
-                    metadata = item.Metadata;
+            List<PlotCube> rest = layout.Cubes.ToList();
+            if (!plot.IsPlanner) {
+                foreach ((PlotCube source, PlotCube placed) in PlaceTogether(plot, layout, out rest)) {
+                    AnnounceLayoutCube(plot, source, placed);
                 }
-                if (metadata is null) {
-                    logger.Error("Failed to get item metadata for cube {CubeId} when applying layout {LayoutId}.", cube.ItemId, layout.Id);
-                    continue;
+            }
+            foreach (PlotCube cube in rest) {
+                if (LayoutItem(cube, layout, null) is { } metadata
+                    && TryPlaceCube(cube, plot, metadata, cube.Position, cube.Rotation, out PlotCube? plotCube)) {
+                    AnnounceLayoutCube(plot, cube, plotCube);
                 }
-                if (!TryPlaceCube(cube, plot, metadata, cube.Position, cube.Rotation, out PlotCube? plotCube)) {
-                    continue;
-                }
-
-                ByteWriter sendPacket;
-                if (plotCube.Position.Z == 0) {
-                    sendPacket = CubePacket.ReplaceCube(session.Player.ObjectId, plotCube);
-                } else {
-                    sendPacket = CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube);
-                }
-
-                if (plotCube.Interact is not null) {
-                    if (cube.Interact?.PortalSettings is not null) {
-                        plotCube.Interact.PortalSettings = cube.Interact.PortalSettings;
-                    }
-                }
-
-                session.Field.Broadcast(sendPacket);
-                session.Field.AnnounceFunctionCube(plotCube);
             }
         } finally {
             if (bracket) {
