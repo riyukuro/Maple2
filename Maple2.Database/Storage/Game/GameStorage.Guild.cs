@@ -351,6 +351,8 @@ public partial class GameStorage {
             return SaveChanges() && count > 0;
         }
 
+        // Stores the members given. A stored member that is not among them stays: a leave and an expel delete their own
+        // row (DeleteGuildMember), so a row missing here is one that could not be loaded, and the guild was not left.
         public bool SaveGuildMembers(long guildId, ICollection<GuildMember> members) {
             Dictionary<long, GuildMember> saveMembers = members
                 .ToDictionary(member => member.CharacterId, member => member);
@@ -363,8 +365,6 @@ public partial class GameStorage {
             foreach (Model.GuildMember member in existingMembers) {
                 if (saveMembers.Remove(member.CharacterId, out GuildMember? gameMember)) {
                     Context.GuildMember.Update(gameMember);
-                } else {
-                    Context.GuildMember.Remove(member);
                 }
             }
             // A member with no row yet gets its join time here too, in local time (not the column default's zone).

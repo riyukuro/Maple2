@@ -64,9 +64,9 @@ public partial class GameStorage {
             Context.ChangeTracker.Clear();
         }
 
-        private static PlayerInfo BuildPlayerInfo(Model.Character character, string permissions, UgcMap indoor, UgcMap? outdoor, AchievementInfo achievementInfo, long guildId, string guildName, long premiumTime, IList<long> clubs) {
+        private static PlayerInfo BuildPlayerInfo(Model.Character character, string permissions, UgcMap? indoor, UgcMap? outdoor, AchievementInfo achievementInfo, long guildId, string guildName, long premiumTime, IList<long> clubs) {
             if (outdoor == null) {
-                return new PlayerInfo(character, indoor.Name, achievementInfo, clubs) {
+                return new PlayerInfo(character, indoor?.Name ?? string.Empty, achievementInfo, clubs) {
                     PremiumTime = premiumTime,
                     LastOnlineTime = character.LastModified.ToEpochSeconds(),
                     GuildId = guildId,

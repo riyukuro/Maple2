@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -77,6 +78,60 @@ public class GuildJoinTimeTests {
 
         GuildMember saved = members.Single(member => member.CharacterId == joiner.CharacterId);
         AssertNow(saved.JoinTime, before, after);
+    }
+
+    // A member who could not be loaded (no player info) is not in the guild held in memory. The guild's save keeps the
+    // row: only a leave, an expel or the end of the guild takes a member out.
+    [Test]
+    public void AMemberWhoIsNotLoadedKeepsTheRow() {
+        var test = new TestGameSession();
+        PlayerInfo leader = Info(test.AccountId, test.CharacterId, "Leader");
+        PlayerInfo other = Info(test.AccountId, test.CharacterId + 1, "Member");
+        Guild guild;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            guild = db.CreateGuild("Kept", test.CharacterId) ?? throw new InvalidOperationException("guild row not created");
+            Assert.That(db.CreateGuildMember(guild.Id, other), Is.Not.Null);
+            foreach (GuildMember member in db.GetGuildMembers(new Players(new Dictionary<long, PlayerInfo> { [leader.CharacterId] = leader }), guild.Id)) {
+                guild.Members[member.CharacterId] = member;
+            }
+        }
+        Assert.That(guild.Members.Keys, Is.EquivalentTo(new[] { leader.CharacterId }));
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveGuild(guild), Is.True);
+        }
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            IList<GuildMember> members = db.GetGuildMembers(new Players(new Dictionary<long, PlayerInfo> {
+                [leader.CharacterId] = leader,
+                [other.CharacterId] = other,
+            }), guild.Id);
+            Assert.That(members.Select(member => member.CharacterId), Is.EquivalentTo(new[] { leader.CharacterId, other.CharacterId }));
+            // The delete goes by a batch delete, which needs a context it can open on the test database.
+            Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = _ => new Ms2Context(test.Options);
+            try {
+                Assert.That(db.DeleteGuildMember(guild.Id, other.CharacterId), Is.True, "an expel still takes the row");
+            } finally {
+                Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = null;
+            }
+        }
+    }
+
+    // A player whose account has no home row is found like any other: guild lists, whispers and visits ask for them.
+    [Test]
+    public void APlayerWithoutAHomeRowIsFound() {
+        var test = new TestGameSession();
+        test.Start();
+        using (var context = new Ms2Context(test.Options)) {
+            context.UgcMap.RemoveRange(context.UgcMap.Where(map => map.OwnerId == test.AccountId));
+            context.SaveChanges();
+        }
+
+        using GameStorage.Request db = test.Storage.Context();
+        PlayerInfo? info = db.GetPlayerInfo(test.CharacterId);
+
+        Assert.That(info, Is.Not.Null);
+        Assert.That((info!.CharacterId, info.PlotMapId), Is.EqualTo((test.CharacterId, 0)));
     }
 
     // A first check-in (the check-in time is still the epoch) is refused on the join day and taken from the next day

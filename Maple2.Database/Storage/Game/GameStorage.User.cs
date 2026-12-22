@@ -195,7 +195,9 @@ public partial class GameStorage {
                               } equals new {
                                   indoor.OwnerId,
                                   indoor.Indoor,
-                              }
+                              } into homes
+                          // An account without a home row is a player like any other, with a home that has no name.
+                          from indoor in homes.DefaultIfEmpty()
                           join outdoor in Context.UgcMap on
                               new {
                                   OwnerId = character.AccountId,
