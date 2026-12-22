@@ -118,6 +118,33 @@ public class GuildPvpRegisterSeasonTests {
         Assert.That(response.ErrorArg, Is.EqualTo(WorldService.GuildPvpMinOnline));
     }
 
+    // A guild that disbands with a guild vs game ticket gives it back: the next guild to register is not matched with
+    // a guild that is gone.
+    [Test]
+    public void Disband_TakesTheVsGameTicketBack() {
+        WorldService world = NewWorld();
+        List<long> matched = [];
+        using var vsGame = new GuildVsGameLookup((matchId, blue, red) => {
+            matched.AddRange([blue, red]);
+            return (MigrationError.ok, ChannelId, 66200001, 30 + matchId);
+        }, (_, _) => { }, () => true, () => 1000);
+        typeof(WorldService).GetField("guildVsGameLookup", Any)!.SetValue(world, vsGame);
+        Assert.That(vsGame.Register(guild.Id), Is.EqualTo(GuildError.none));
+
+        GuildResponse answer = world.Guild(new GuildRequest {
+            RequestorId = master,
+            Disband = new GuildRequest.Types.Disband { GuildId = guild.Id },
+        }, null!).GetAwaiter().GetResult();
+        vsGame.Register(guild.Id + 1);
+        vsGame.LastStep.Wait();
+
+        Assert.Multiple(() => {
+            Assert.That(answer.Error, Is.Zero);
+            Assert.That(matched, Is.Empty);
+            Assert.That(vsGame.IsWaiting(guild.Id + 1), Is.True);
+        });
+    }
+
     [Test]
     public void SeasonError_IsNoneInASeasonOnly() {
         DateTime now = new(2026, 12, 9, 15, 0, 0);

@@ -150,6 +150,23 @@ public sealed class GuildVsGameLookup : IDisposable {
         }
     }
 
+    // A disbanded guild: its ticket is gone, and its match ends (a match whose field is still being made is canceled
+    // by MakeMatch, which finds it removed).
+    public void Drop(long guildId) {
+        Match? match;
+        lock (mutex) {
+            waiting.Remove(guildId);
+            match = MatchOfInternal(guildId);
+            if (match != null) {
+                matches.Remove(match.Id);
+            }
+        }
+        if (match != null) {
+            logger.Information("Guild vs game match {MatchId}: guild {GuildId} disbanded", match.Id, guildId);
+            TellClosed(match);
+        }
+    }
+
     public bool IsWaiting(long guildId) {
         lock (mutex) {
             return waiting.Contains(guildId);

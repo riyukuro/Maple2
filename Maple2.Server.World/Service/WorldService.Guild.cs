@@ -150,6 +150,7 @@ public partial class WorldService {
             return new GuildResponse { Error = (int) error };
         }
         guildPvpLookup.Drop(disband.GuildId);
+        guildVsGameLookup.Drop(disband.GuildId);
 
         return new GuildResponse { GuildId = disband.GuildId };
     }

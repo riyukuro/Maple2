@@ -139,6 +139,19 @@ public class GuildVsGameLookupTests {
         Assert.That(lookup.Register(1), Is.EqualTo(GuildError.none));
     }
 
+    // A guild of a match disbands: the match is closed for the other one, which can take a ticket again.
+    [Test]
+    public void DropEndsTheGuildsMatch() {
+        lookup.Register(1);
+        lookup.Register(2);
+        lookup.LastStep.Wait();
+        lookup.Drop(1);
+        Assert.That(Notices(2).Last(), Is.EqualTo("open 0"));
+        Assert.That(lookup.MatchOf(2), Is.Null);
+        Assert.That(lookup.Register(2), Is.EqualTo(GuildError.none));
+        Assert.That(lookup.IsWaiting(2), Is.True);
+    }
+
     [Test]
     public void TickCancelsTicketsAfterTheEvent() {
         lookup.Register(1);
