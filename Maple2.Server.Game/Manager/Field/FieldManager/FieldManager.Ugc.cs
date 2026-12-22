@@ -132,6 +132,7 @@ public partial class FieldManager {
                 }
                 // The rows of the cubes the load left off stay until the owner has the cubes back.
                 rows.ExceptWith(plot.LeftOut.Select(cube => cube.Id));
+                rows.ExceptWith(plot.UnknownRows);
                 held = new Dictionary<Vector3B, PlotCube>(plot.Cubes);
                 copy = held.Values.Select(Snapshot).ToList();
             }
@@ -221,6 +222,8 @@ public partial class FieldManager {
         }
         HashSet<long> held = plot.Cubes.Values.Select(cube => cube.Id).ToHashSet();
         plot.StrayRows.IntersectWith(rows.Keys);
+        plot.UnknownRows.Clear();
+        plot.UnknownRows.UnionWith(stored.UnknownRows);
         plot.LeftOut.Clear();
         foreach (PlotCube cube in rows.Values.Where(cube => !held.Contains(cube.Id) && !plot.StrayRows.Contains(cube.Id)).OrderBy(cube => cube.Id)) {
             if (!plot.Cubes.TryAdd(cube.Position, cube)) {
@@ -402,6 +405,7 @@ public partial class FieldManager {
                 plot.Cubes.Clear();
                 plot.StrayRows.Clear();
                 plot.LeftOut.Clear();
+                plot.UnknownRows.Clear();
                 plot.MarkCubesChanged();
             }
         }

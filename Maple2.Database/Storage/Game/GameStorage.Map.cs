@@ -458,7 +458,8 @@ public partial class GameStorage {
         // database error such as a deadlock; nothing is written then.
         // With returns, the deleted cubes are given back: returns gets them (as read in the transaction, so a cube
         // another instance placed meanwhile is among them) and answers where they go (CubeReturn), which is written
-        // with the delete; a null answer writes nothing. A deleted cube whose item is unknown is not given back.
+        // with the delete; a null answer writes nothing.
+        // A cube whose item is unknown is neither in the list nor could it be given back, so its row always stays.
         // With deletable, only the rows in it are deleted: a row written after the caller took its copy of the cubes
         // (a place made meanwhile) is kept. A given cube whose row is gone (removed meanwhile) is not written again
         // and is not among the results, also when the row goes between this read and the write (see SaveUpdates).
@@ -512,7 +513,7 @@ public partial class GameStorage {
                 var droppedRows = new List<UgcMapCube>();
                 // Listed first: MySQL has one open reader per connection, and Maid.Find below may query.
                 foreach (UgcMapCube cube in Context.UgcMapCube.Where(cube => cube.UgcMapId == plotInfo.Id).ToList()) {
-                    if (!updated.Contains(cube.Id) && (deletable == null || deletable.Contains(cube.Id))) {
+                    if (!updated.Contains(cube.Id) && (deletable == null || deletable.Contains(cube.Id)) && game.itemMetadata.TryGet(cube.ItemId, out _)) {
                         Context.UgcMapCube.Remove(cube);
                         dropped.Add(cube.Id);
                         droppedRows.Add(cube);
@@ -743,7 +744,7 @@ public partial class GameStorage {
 
         // Whether no cube row stands on these cells, asked before a place writes its own: another instance of the plot
         // may have built there since this one loaded it. The rows this instance is about to delete (StrayRows) do not
-        // count. Null when the database did not answer. Call it first in the place's transaction: it locks the plot's
+        // count, nor do those of unknown items (UnknownRows), which nobody sees there. Null when the database did not answer. Call it first in the place's transaction: it locks the plot's
         // row until the end of it, so two places on one cell come one after the other, and the read sees the first.
         public bool? CellsFree(Plot plot, IReadOnlyCollection<Vector3B> cells) {
             try {
@@ -758,7 +759,7 @@ public partial class GameStorage {
                 HashSet<Vector3B> wanted = cells.ToHashSet();
                 return !rows.Select(cube => new { cube.Id, cube.X, cube.Y, cube.Z })
                     .AsEnumerable()
-                    .Any(cube => wanted.Contains(new Vector3B(cube.X, cube.Y, cube.Z)) && !plot.StrayRows.Contains(cube.Id));
+                    .Any(cube => wanted.Contains(new Vector3B(cube.X, cube.Y, cube.Z)) && !plot.StrayRows.Contains(cube.Id) && !plot.UnknownRows.Contains(cube.Id));
             } catch (Exception e) {
                 Logger.LogError(e, "Failed to read the cubes of plot {PlotId}", plot.Id);
                 return null;
@@ -1134,6 +1135,7 @@ public partial class GameStorage {
             foreach (UgcMapCube cube in ugcMap.Cubes.OrderBy(cube => cube.Id)) {
                 PlotCube? plotCube = ToPlotCube(cube);
                 if (plotCube == null) {
+                    plot.UnknownRows.Add(cube.Id);
                     continue;
                 }
 
@@ -1146,6 +1148,11 @@ public partial class GameStorage {
                         plot.Id, plotCube.Id, plotCube.ItemId, plot.Cubes[plotCube.Position].Id, plot.Cubes[plotCube.Position].ItemId, plotCube.Position);
                     plot.LeftOut.Add(plotCube);
                 }
+            }
+
+            if (plot.UnknownRows.Count > 0) {
+                Logger.LogWarning("Plot {PlotId}: {Count} cubes left off, their items are unknown: {ItemIds}", plot.Id, plot.UnknownRows.Count,
+                    string.Join(", ", ugcMap.Cubes.Where(cube => plot.UnknownRows.Contains(cube.Id)).Select(cube => cube.ItemId).Distinct().Order()));
             }
 
             plot.MarkCubesChanged();

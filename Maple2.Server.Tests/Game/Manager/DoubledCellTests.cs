@@ -25,7 +25,7 @@ namespace Maple2.Server.Tests.Game.Manager;
 // there, the other one's row stays until its owner has it back in storage, and no place makes such a pair. The map,
 // plot, template and item ids are made up.
 public class DoubledCellTests {
-    private const int Kept = 50430001, Second = 50430002, Price = 10, OutdoorMap = 2000903, OutdoorNumber = 5;
+    private const int Kept = 50430001, Second = 50430002, Unknown = 50430003, Price = 10, OutdoorMap = 2000903, OutdoorNumber = 5;
     private static readonly Vector3B Cell = new(-1, -1, 0), Beside = new(-2, -1, 0);
 
     private TestGameSession test = null!;
@@ -172,7 +172,7 @@ public class DoubledCellTests {
     }
 
     [Test]
-    public void OutdoorPlot_LoadsToo_AndItsSaveLeavesTheOtherRow() {
+    public void OutdoorPlot_LoadsToo_AndItsSaveLeavesTheOtherRows() {
         var group = new UgcMapGroup(OutdoorNumber, 0, 0, new UgcMapGroup.Cost(0, 0, 0), new UgcMapGroup.Cost(0, 0, 0), new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0));
         var maps = (LRUCache<int, UgcMapMetadata>) typeof(MapMetadataStorage)
             .GetField("UgcCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.MapMetadata)!;
@@ -189,6 +189,8 @@ public class DoubledCellTests {
             context.SaveChanges();
             context.UgcMapCube.Add(new UgcMapCube { UgcMapId = id, ItemId = Second, X = -1, Y = -1 });
             context.SaveChanges();
+            context.UgcMapCube.Add(new UgcMapCube { UgcMapId = id, ItemId = Unknown, X = -2, Y = -1 });
+            context.SaveChanges();
         }
         test.EnterMap(TestGameSession.Map(OutdoorMap));
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -201,10 +203,50 @@ public class DoubledCellTests {
         Commit(session.Field, session);
 
         Assert.Multiple(() => {
-            Assert.That(before, Has.Length.EqualTo(2));
+            Assert.That(before, Has.Length.EqualTo(3));
             Assert.That(plot.Cubes[Cell].ItemId, Is.EqualTo(Kept));
             Assert.That(Rows(), Is.EqualTo(before));
         });
+    }
+
+    // A cube whose item the data does not have: no save deletes its row, the home is still saved, and the cell can be
+    // built on.
+    [Test]
+    public void Home_WithACubeOfAnUnknownItem_IsSaved_AndKeepsTheRow() {
+        PlotCube first = Place(kept, Cell);
+        long unknown = BuiltElsewhere(Unknown, Beside);
+        var home = (HomeFieldManager) session.Field!;
+        home.Plots.Clear();
+        home.LoadPlots();
+        plot = home.Plots[session.Player.Value.Home.Indoor.Number];
+        bool outdated = Outdated(home);
+        plot.Cubes[Cell].Rotation = 90;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SetCubeRotation(first.Id, 90), Is.True);
+        }
+
+        Commit(home, session);
+        PlotCube onIt = Place(second, Beside);
+
+        Assert.Multiple(() => {
+            Assert.That(outdated, Is.False);
+            Assert.That(plot.Cubes.Keys, Is.EquivalentTo(new[] { Cell, Beside }));
+            Assert.That(Rows(), Is.EqualTo(new[] { first.Id, unknown, onIt.Id }.Order()));
+            Assert.That(Outdated(home), Is.False);
+        });
+    }
+
+    // A save that replaces every cube (a model house) leaves that row too.
+    [Test]
+    public void ReplacingEveryCube_KeepsTheRowOfAnUnknownItem() {
+        Place(kept, Cell);
+        long unknown = BuiltElsewhere(Unknown, Beside);
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveCubes(plot, [], session.CharacterId), Is.Not.Null);
+        }
+
+        Assert.That(Rows(), Is.EqualTo(new[] { unknown }));
     }
 
     [Test]

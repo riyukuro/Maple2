@@ -65,6 +65,9 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
     // Cubes the load left off the plot, as an older one stands on the same cell (GameStorage.ToPlot). Their rows stay
     // until the owner gets the cubes back (HousingManager.ReturnLeftOut). Read and changed under EditLock.
     public readonly List<PlotCube> LeftOut = [];
+    // Cube rows whose item this server's data does not have (GameStorage.ToPlot): no cube stands for them here, and no
+    // save deletes them, so the cubes are there again once the data has the item. Read and changed under EditLock.
+    public readonly HashSet<long> UnknownRows = [];
     // An outdoor plot: a place or a remove ended without the database saying whether it was stored, so the cubes here
     // may not be the stored ones. Nothing of the plot is saved until its rows are read again (FieldManager.SettlePlot).
     // Read and changed under EditLock.
