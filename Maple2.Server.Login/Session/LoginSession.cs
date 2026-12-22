@@ -120,10 +120,11 @@ public class LoginSession : Core.Network.Session {
                 response = World.AcquireLock(new LockRequest {
                     AccountId = accountId,
                 });
-            } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
-                // A world that is down (stopped before this server) holds no locks and grants none. The save goes on
-                // without the lock, as after the retries below; a throw here would skip the save.
-                Logger.Warning("World unavailable; lock for account {AccountId} not taken", accountId);
+            } catch (RpcException ex) when (ChannelRegisterRules.WorldGone(ex.StatusCode)) {
+                // A world that is down (stopped before this server) holds no locks and grants none, one that does not
+                // answer in time is not asked again. The character list is read without the lock, as after the
+                // retries below; a throw here would end the login.
+                Logger.Warning("World unavailable ({Status}); lock for account {AccountId} not taken", ex.StatusCode, accountId);
                 return false;
             }
 

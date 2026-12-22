@@ -88,7 +88,7 @@ while (attempt < maxRetries) {
         if (namedChannel is int named) {
             request.Channel = named;
         }
-        response = worldClient.AddChannel(request);
+        response = worldClient.AddChannel(request, deadline: DateTime.UtcNow + DefaultDeadline.World.Wait);
         // The World server still gives the named id to another Game server (one that stopped while it started
         // keeps it until its start grace ends): asked again, for a bounded time.
         if (namedChannel != null && response.GamePort == 0 &&

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -15,6 +16,7 @@ using Maple2.Server.World;
 using Maple2.Server.World.Containers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -252,7 +254,42 @@ public class ChannelStartTests {
         Assert.That(lookup.Keys, Is.Empty);
     }
 
-    public enum Answer { NotServing, ServingThenGone, Gone, TwoOfThreeMissed }
+    // The World server's calls to a channel carry a deadline (gRPC sends it as the grpc-timeout header) also when the
+    // call sets none: before, a channel that hung held each of them for good. A room, a reset and a kick get longer.
+    [Test]
+    public async Task CallsToAChannel_HaveADeadline() {
+        const int id = 51;
+        var answer = new FakeHealth { Mode = Answer.Serving };
+        var timeouts = new ConcurrentDictionary<string, string>();
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer, onRequest: context =>
+            timeouts[context.Request.Path.Value!.Split('/')[^1]] = context.Request.Headers["grpc-timeout"].ToString());
+        ChannelClientLookup lookup = Lookup(ChannelRegisterRules.StartGraceMs);
+        lookup.Register("127.0.0.1", grpcIp, false, id, "asked");
+        Assert.That(Within(20_000, () => lookup.Keys.Any()), Is.True);
+        Assert.That(lookup.TryGetClient(id, out Maple2.Server.Channel.Service.Channel.ChannelClient? client), Is.True);
+
+        // Nothing serves these here: each is refused at once (Unimplemented).
+        Assert.Throws<RpcException>(() => client!.Chat(new ChatRequest()));
+        Assert.Throws<RpcException>(() => client!.Field(new FieldRequest()));
+        Assert.Throws<RpcException>(() => client!.Disconnect(new DisconnectRequest()));
+        Assert.ThrowsAsync<RpcException>(async () => await client!.UpdatePlayerAsync(new PlayerUpdateRequest()));
+        Assert.Throws<RpcException>(() => client!.Guild(new Maple2.Server.Channel.Service.GuildRequest(), deadline: DateTime.UtcNow.AddSeconds(100)));
+
+        Assert.Multiple(() => {
+            Assert.That(Seconds(timeouts["Chat"]), Is.InRange(1, 3));
+            Assert.That(Seconds(timeouts["UpdatePlayer"]), Is.InRange(1, 3));
+            Assert.That(Seconds(timeouts["Field"]), Is.InRange(5, 10));
+            Assert.That(Seconds(timeouts["Disconnect"]), Is.InRange(250, 300));
+            Assert.That(Seconds(timeouts["Guild"]), Is.InRange(60, 100), "a call's own deadline is kept");
+        });
+    }
+
+    // The grpc-timeout header: up to 8 digits and a unit. No header: no deadline.
+    private static double Seconds(string timeout) => timeout.Length == 0 ? double.PositiveInfinity
+        : long.Parse(timeout[..^1]) * timeout[^1] switch { 'H' => 3600, 'M' => 60, 'S' => 1, 'm' => 1e-3, 'u' => 1e-6, _ => 1e-9 };
+
+    public enum Answer { Serving, NotServing, ServingThenGone, Gone, TwoOfThreeMissed }
 
     // A gRPC address of this run: two test runs on one host (each binds the id's port) do not collide.
     private static string RunAddress() => $"127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(0, 256)}.{Random.Shared.Next(2, 255)}";
@@ -288,6 +325,7 @@ public class ChannelStartTests {
                 throw new RpcException(new Status(StatusCode.Unavailable, "stopped"));
             }
             return Mode switch {
+                Answer.Serving => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
                 Answer.NotServing => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.NotServing },
                 Answer.TwoOfThreeMissed when n % 3 == 1 => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
                 Answer.ServingThenGone when n == 1 => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
@@ -296,13 +334,18 @@ public class ChannelStartTests {
         }
     }
 
-    private static async Task<WebApplication> StartHealth(IPAddress address, int port, FakeHealth service, string secret = "") {
+    private static async Task<WebApplication> StartHealth(IPAddress address, int port, FakeHealth service, string secret = "",
+        Action<HttpContext>? onRequest = null) {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.Listen(address, port, listen => listen.Protocols = HttpProtocols.Http2));
         builder.Services.AddGrpc(options => GrpcSecret.Check(options, secret));
         builder.Services.AddSingleton(service);
         WebApplication app = builder.Build();
+        app.Use((context, next) => {
+            onRequest?.Invoke(context);
+            return next(context);
+        });
         app.MapGrpcService<FakeHealth>();
         await app.StartAsync();
         return app;

@@ -33,9 +33,10 @@ public class LoginSessionWorldFailureTests {
         return test.TakeSentOps();
     }
 
-    [Test]
-    public void WorldDownAtTheLock_ListStillSent() {
-        test.World.AcquireLockError = new RpcException(new Status(StatusCode.Unavailable, "down"));
+    [TestCase(StatusCode.Unavailable)]
+    [TestCase(StatusCode.DeadlineExceeded)] // a World that hangs: the call's default deadline
+    public void WorldDownAtTheLock_ListStillSent(StatusCode status) {
+        test.World.AcquireLockError = new RpcException(new Status(status, "down"));
 
         Assert.Multiple(() => {
             Assert.That(List(), Does.Contain(SendOp.CharacterList));

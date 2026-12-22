@@ -51,7 +51,7 @@ try {
     response = worldClient.AddChannel(new AddChannelRequest {
         GameIp = Target.GameIp.ToString(),
         GrpcGameIp = Target.GrpcGameIp,
-    });
+    }, deadline: DateTime.UtcNow + DefaultDeadline.World.Wait);
 
 } catch (RpcException e) {
     Log.Error(e, "Failed to get port information from World Server. Is World Server running?");

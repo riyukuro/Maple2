@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Grpc.Core;
+using Grpc.Core.Interceptors;
 using Grpc.Health.V1;
 using Grpc.Net.Client;
 using Maple2.Database.Extensions;
@@ -10,6 +11,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Sync;
 using Serilog;
@@ -209,7 +211,7 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
 
         GrpcChannel grpcChannel = GrpcChannel.ForAddress(grpcUri);
         CallInvoker calls = grpcChannel.WithGrpcSecret(GrpcSecret);
-        var client = new ChannelClient(calls);
+        var client = new ChannelClient(calls.Intercept(DefaultDeadline.Channel));
         var healthClient = new Health.HealthClient(calls);
         var activeChannel = new Channel(ChannelStatus.Pending, channelId, instancedContent, gameEndpoint, client, healthClient, (ushort) newGamePort, newGrpcChannelPort) {
             Instance = instance,

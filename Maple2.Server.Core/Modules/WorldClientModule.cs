@@ -9,11 +9,13 @@ namespace Maple2.Server.Core.Modules;
 public class WorldClientModule : GrpcClientModule {
     public override void Configure(IServiceCollection services) {
         ConfigureWorld(services.AddGrpcClient<World.Service.World.WorldClient>(Options).AddGrpcSecret());
-        services.AddGrpcClient<Global.Service.Global.GlobalClient>(Options).AddGrpcSecret();
+        services.AddGrpcClient<Global.Service.Global.GlobalClient>(Options).AddGrpcSecret().AddInterceptor(() => DefaultDeadline.World);
     }
 
-    // A server's own settings of its World client (the Game server's default call deadlines).
-    protected virtual void ConfigureWorld(IHttpClientBuilder world) { }
+    // A server's own settings of its World client: the default call deadlines (the Game server has its own).
+    protected virtual void ConfigureWorld(IHttpClientBuilder world) {
+        world.AddInterceptor(() => DefaultDeadline.World);
+    }
 
     protected override void Options(GrpcClientFactoryOptions options) {
         string worldService = Environment.GetEnvironmentVariable("GRPC_WORLD_IP") ?? IPAddress.Loopback.ToString();
