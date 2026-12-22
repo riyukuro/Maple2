@@ -333,7 +333,7 @@ public class UserChatHandler : FieldPacketHandler {
             if (!SendToWorld(session, request)) {
                 return;
             }
-            if (!session.Item.Inventory.Consume(voucher.Uid, 1)) {
+            if (!session.Item.Inventory.ConsumeAtOnce(voucher.Uid, 1)) {
                 Logger.Error("World chat coupon {Uid} of {CharacterId} was not taken", voucher.Uid, session.CharacterId);
                 return;
             }
@@ -354,6 +354,7 @@ public class UserChatHandler : FieldPacketHandler {
             return;
         }
         session.Currency.NotifyMeretTaken(meretCost);
+        session.SavePurchase(); // the line is out: a crash before the next session save would give it for nothing
     }
 
     // How long a paid line waits for the World. The inventory is not locked meanwhile (the field thread needs it).
@@ -379,7 +380,7 @@ public class UserChatHandler : FieldPacketHandler {
         // so a held expired coupon (KR 20300080 and 20302776 expire) refused every channel line, merets or not.
         Item? voucher = ChannelChatCoupon(session);
         if (voucher != null) {
-            if (!session.Item.Inventory.Consume(voucher.Uid, 1)) {
+            if (!session.Item.Inventory.ConsumeAtOnce(voucher.Uid, 1)) {
                 session.Send(NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_invalid_item));
                 return;
             }
@@ -392,6 +393,7 @@ public class UserChatHandler : FieldPacketHandler {
                 session.Send(ChatPacket.Alert(StringCode.s_err_lack_merat));
                 return;
             }
+            session.SavePurchase();
         }
 
         // The linked items go first, as in the other lines; channel chat sent none, so its item links showed nothing.
@@ -460,7 +462,7 @@ public class UserChatHandler : FieldPacketHandler {
         if (held == null || held.IsExpired() || !SendToWorld(session, request)) {
             return;
         }
-        if (!session.Item.Inventory.Consume(megaphone.Uid, 1)) {
+        if (!session.Item.Inventory.ConsumeAtOnce(megaphone.Uid, 1)) {
             Logger.Error("Megaphone {Uid} of {CharacterId} was not taken", megaphone.Uid, session.CharacterId);
         }
         Deselect(session);

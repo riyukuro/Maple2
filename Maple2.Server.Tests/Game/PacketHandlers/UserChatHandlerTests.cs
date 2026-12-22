@@ -846,4 +846,47 @@ public class UserChatHandlerTests {
             }
         }
     }
+    // The price of a line that went out is in the database at once. Before, it waited for the next session save, so a
+    // crash in between gave the merets back.
+    [TestCase(ChatType.World)]
+    [TestCase(ChatType.Channel)]
+    public void PaidLine_StoresTheMerets(ChatType type) {
+        GameSession session = Login(meret: 100000);
+        session.SavePurchase();
+
+        Say(session, type, "hello");
+
+        Assert.That(session.Currency.Meret, Is.LessThan(100000));
+        Assert.That(test.StoredMeret(), Is.EqualTo(session.Currency.Meret));
+    }
+
+    // The coupon of a line is taken in the database at once too; when that store fails the line still costs it, in
+    // memory, for the next session save.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CouponLine_StoresTheCouponTaken(bool fails) {
+        (GameSession session, Item coupon) = LoginWithCoupon();
+        test.FailSave = _ => fails;
+
+        Say(session, ChatType.World, "hello");
+        test.FailSave = null;
+
+        Assert.That(test.World.Chats, Has.Count.EqualTo(1));
+        Assert.That(session.Item.Inventory.Find(20300001), Is.Empty);
+        Assert.That(test.StoredInBag(coupon.Uid), Is.EqualTo(fails));
+    }
+
+    [TestCase(ItemFunction.SuperWorldChat, ChatType.Super)]
+    [TestCase(ItemFunction.WeddingChat, ChatType.Wedding)]
+    public void MegaphoneLine_StoresTheItemTaken(ItemFunction function, ChatType type) {
+        GameSession session = LoginWithMegaphone(function);
+        Reserve(session, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600);
+        long uid = session.Item.Inventory.Find(MegaphoneId).Single().Uid;
+        Assume.That(test.StoredInBag(uid), Is.True);
+
+        Say(session, type, "come");
+
+        Assert.That(session.Item.Inventory.Find(MegaphoneId), Is.Empty);
+        Assert.That(test.StoredInBag(uid), Is.False);
+    }
 }

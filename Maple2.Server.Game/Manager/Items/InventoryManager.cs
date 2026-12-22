@@ -775,6 +775,13 @@ public class InventoryManager {
         return taken;
     }
 
+    // Takes amount of a stack for a use that already went out (a chat line), stored at once. A refused save does not give
+    // the use for nothing: the amount is taken in memory then, and the next session save stores it. False when the stack
+    // is not there or too small.
+    public bool ConsumeAtOnce(long uid, int amount) {
+        return ConsumeNow([(uid, amount)]) || Consume(uid, amount);
+    }
+
     // A uid named more than once (a craft's materials and its scroll from one stack) is taken once, the amounts
     // summed, so the stored check sees the whole take against the stack.
     public static List<(long Uid, int Amount)> MergeTake(IReadOnlyList<(long Uid, int Amount)> parts) {

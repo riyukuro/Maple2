@@ -515,6 +515,8 @@ public class GuildManager : IDisposable {
         session.Player.Buffs.AddBuff(session.Player, session.Player, row!.Id, row.Level, field.FieldTick,
             durationMs: (int) Math.Min(row.Duration * 60000L, int.MaxValue));
         session.Send(GuildPacket.UsePersonalBuff(buffId));
+        // The price is stored at once, not at the next session save: a crash in between gave it back.
+        session.SavePurchase();
         return GuildError.none;
     }
 

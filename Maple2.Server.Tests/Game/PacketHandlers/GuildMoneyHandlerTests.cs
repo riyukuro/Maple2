@@ -402,6 +402,8 @@ public class GuildMoneyHandlerTests {
         Create("Guild");
 
         Assert.That(session.Currency.Meso, Is.EqualTo(5000 - CreatePrice));
+        // Stored with the guild there, not at the next session save: a crash in between gave the price back.
+        Assert.That(test.StoredMeso(), Is.EqualTo(5000 - CreatePrice));
         Guild guild = session.Guild.Guild!;
         self = guild.Members[session.CharacterId];
         Assert.That(GuildAnswers(), Is.EqualTo(new[] {

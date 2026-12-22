@@ -413,6 +413,8 @@ public sealed class MarriageManager {
         }
         WeddingHall.GuestList = list;
         session.Currency.NotifyMeso();
+        // The guests are stored: a crash before the next session save would give the invitations for nothing.
+        session.SavePurchase();
 
         MailGuests(db, WeddingHall, guests, WeddingGuestMail.Invite);
 

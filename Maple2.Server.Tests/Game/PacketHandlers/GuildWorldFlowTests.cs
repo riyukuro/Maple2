@@ -577,4 +577,35 @@ public class GuildWorldFlowTests {
 
         Assert.That(Answers(), Is.Empty);
     }
+    // A personal skill's price is in the database when the effect is given. Before, it waited for the next session
+    // save, so a crash in between gave it back.
+    [Test]
+    public void UsePersonalBuff_ThePriceIsStoredAtOnce() {
+        const int effect = 100000006;
+        test.SetTable(new GuildTable(
+            new System.Collections.Generic.Dictionary<int, System.Collections.Generic.IReadOnlyDictionary<short, GuildTable.Buff>> {
+                [20001] = new System.Collections.Generic.Dictionary<short, GuildTable.Buff> { [1] = new GuildTable.Buff(effect, 1, 1, 700, 0, 10) },
+            },
+            new System.Collections.Generic.Dictionary<int, System.Collections.Generic.IReadOnlyDictionary<int, GuildTable.House>>(),
+            new System.Collections.Generic.Dictionary<GuildNpcType, System.Collections.Generic.IReadOnlyDictionary<short, GuildTable.Npc>>(),
+            new System.Collections.Generic.Dictionary<short, GuildTable.Property> {
+                [1] = new GuildTable.Property(1, 1000, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0f, 0f, 0, 0, 0, 0),
+            }));
+        Join();
+        session.Guild.Guild!.Buffs.Add(new GuildBuff(20001, 1, 0));
+        test.EnterMap(TestGameSession.Map(2000001));
+        PcBangTests.EffectField(test, effect);
+        session.Currency.Meso = 5000;
+        test.TakeSent();
+
+        Send(91, writer => writer.WriteInt(20001));
+
+        Assert.Multiple(() => {
+            Assert.That(Answers(), Is.EqualTo(new[] { Hex(GuildPacket.UsePersonalBuff(20001)) }));
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((4300L, 4300L)));
+        });
+        // Its effect still runs: refused, not paid again.
+        Send(91, writer => writer.WriteInt(20001));
+        Assert.That(test.StoredMeso(), Is.EqualTo(4300));
+    }
 }

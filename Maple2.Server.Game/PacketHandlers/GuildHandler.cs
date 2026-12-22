@@ -269,6 +269,9 @@ public class GuildHandler : FieldPacketHandler {
             session.Send(GuildPacket.Created(guildName));
             session.Currency.NotifyMeso();
             paid = true;
+            // The World stored the guild: the price is stored now too. Before, it waited for the next session save, and
+            // a crash in between gave it back with the guild kept.
+            session.SavePurchase();
 
             session.Guild.Load();
             GuildMember? founder = session.Guild.GetMember(session.CharacterId);
