@@ -151,14 +151,15 @@ public class LabBudgetTests {
 
     [Test]
     public void HostFilledTickThenOwnWorkIsNoHit() {
-        // An earlier handler's host call used 80 ms of a 120 ms tick; the next handler's work runs past the 40 ms left
-        // and is stopped, but the script's own time in the tick is a third of it: no hit, no pause. The 50 ms the
-        // script worked in the tick before is not this tick's.
-        var budget = LabBudget.Default with { TickWallMs = 120, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
+        // An earlier handler's host call used 400 ms of a 600 ms tick; the next handler's work runs past the 200 ms
+        // left and is stopped, but the script's own time in the tick is a third of it: no hit, no pause. The 250 ms the
+        // script worked in the tick before is not this tick's. Own time is wall time, so the sizes leave 100 ms for a
+        // busy machine that takes the thread off the core.
+        var budget = LabBudget.Default with { TickWallMs = 600, HookPeriod = 100, CallbackInstructions = long.MaxValue, CooldownHits = 1 };
         var api = new LabApi();
         api.Register("refuse", _ => {
             var watch = Stopwatch.StartNew();
-            while (watch.ElapsedMilliseconds < 80) {
+            while (watch.ElapsedMilliseconds < 400) {
                 Thread.SpinWait(100);
             }
             throw new LabScriptException("refused");
@@ -169,7 +170,7 @@ public class LabBudgetTests {
         lab.PlayOk("function spin(ms) local t0 = now() while now() - t0 < ms do for i = 1, 1000 do end end end\n"
             + "function a() assert(not pcall(refuse)) end function b() while true do end end");
         lab.Script.BeginTick();
-        Assert.That(lab.Script.CallHandler("spin", 50).Status, Is.EqualTo(LabStatus.Ok));
+        Assert.That(lab.Script.CallHandler("spin", 250).Status, Is.EqualTo(LabStatus.Ok));
         lab.Script.BeginTick();
         Assert.That(lab.Script.CallHandler("a").Status, Is.EqualTo(LabStatus.Ok));
         LabResult result = lab.Script.CallHandler("b");
