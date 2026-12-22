@@ -637,31 +637,42 @@ public abstract partial class Session : IDisposable {
         }
     }
 
+    // Compressed from the client's login on: what comes before it is small, and a connection that never logs in should
+    // not cost the memory. A connection that carries a resumed session is as good as logged in.
+    private bool Compresses => Extensions.Has(ServerExtension.PacketCompression) && !WaitsForLogin;
+
     // Nothing is waited for, so no packet goes out later. The socket sends each write at once (Server.Accept): with a write
-    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them.
+    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them. A
+    // client that takes compressed packets gets those that wait together in one frame.
     private void SendWorker() {
+        PacketCompressor? compressor = null;
+        bool compressorFailed = false;
+        var batch = new List<byte[]>();
         byte[] write = [];
+        int written = 0;
         try {
             foreach ((byte[] packet, int length) in sendQueue.GetConsumingEnumerable()) {
                 if (disposed || sendFailed) break;
 
-                int written = 0;
+                int bytes = 0;
                 (byte[] packet, int length) next = (packet, length);
                 do {
-                    PoolByteWriter encryptedPacket;
-                    lock (sendCipher) {
-                        if (disposed) return;
-                        encryptedPacket = sendCipher.Encrypt(next.packet, 0, next.length);
+                    bool takes = !compressorFailed && Compresses && PacketCompressor.Takes(next.packet);
+                    if (!takes || bytes + next.length > PacketCompressor.BATCH_BYTES) {
+                        AddBatch();
+                        bytes = 0;
                     }
-                    using (encryptedPacket) {
-                        if (write.Length < written + encryptedPacket.Length) {
-                            Array.Resize(ref write, Math.Max(written + encryptedPacket.Length, Math.Min(write.Length * 2 + 1024, 2 * WRITE_BYTES)));
-                        }
-                        Buffer.BlockCopy(encryptedPacket.Buffer, 0, write, written, encryptedPacket.Length);
-                        written += encryptedPacket.Length;
+                    if (takes) {
+                        batch.Add(next.packet);
+                        bytes += next.length;
+                    } else {
+                        AddFrame(next.packet, next.length);
                     }
-                } while (written < WRITE_BYTES && sendQueue.TryTake(out next));
+                } while (written < WRITE_BYTES && !disposed && sendQueue.TryTake(out next));
+                AddBatch();
+
                 SendRaw(write, written);
+                written = 0;
                 if (write.Length > 2 * WRITE_BYTES) {
                     write = [];
                 }
@@ -669,6 +680,47 @@ public abstract partial class Session : IDisposable {
         } catch (Exception ex) {
             if (!disposed) {
                 Logger.Error(ex, "SendWorker exception account={AccountId} char={CharacterId}", AccountId, CharacterId);
+            }
+        } finally {
+            compressor?.Dispose();
+        }
+        return;
+
+        void AddBatch() {
+            if (batch.Count == 0) return;
+
+            (byte[] Buffer, int Length)? frame = null;
+            if (!compressorFailed && (batch.Count > 1 || batch[0].Length >= PacketCompressor.MIN_BYTES)) {
+                try {
+                    frame = (compressor ??= new PacketCompressor()).Pack(batch);
+                } catch (Exception ex) {
+                    // The client reads plain packets at any time; only the stream cannot go on.
+                    compressorFailed = true;
+                    Logger.Warning(ex, "Packets to {Session} go on uncompressed", this);
+                }
+            }
+            if (frame is { } packed) {
+                AddFrame(packed.Buffer, packed.Length);
+            } else {
+                foreach (byte[] plain in batch) {
+                    AddFrame(plain, plain.Length);
+                }
+            }
+            batch.Clear();
+        }
+
+        void AddFrame(byte[] frame, int length) {
+            // Encrypted in the order it is sent
+            PoolByteWriter encrypted;
+            lock (sendCipher) {
+                encrypted = sendCipher.Encrypt(frame, 0, length);
+            }
+            using (encrypted) {
+                if (write.Length < written + encrypted.Length) {
+                    Array.Resize(ref write, Math.Max(written + encrypted.Length, Math.Min(write.Length * 2 + 1024, 2 * WRITE_BYTES)));
+                }
+                Buffer.BlockCopy(encrypted.Buffer, 0, write, written, encrypted.Length);
+                written += encrypted.Length;
             }
         }
     }

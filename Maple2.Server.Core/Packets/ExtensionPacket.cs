@@ -24,6 +24,9 @@ public enum ExtensionCommand : byte {
     // its own in answer (Network/ResumeProof.cs). Client, no body: it is about to close the connection on purpose, so
     // the session is not held.
     SessionResume = 5,
+    // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
+    // (Network/PacketCompressor.cs).
+    Compressed = 9,
 }
 
 public static class ExtensionPacket {

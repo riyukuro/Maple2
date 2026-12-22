@@ -144,4 +144,26 @@ public class SendWriteTests {
         }
         Assert.That(link.Sizes(), Has.Length.EqualTo(20));
     }
+
+    // The last packet tells the player why the session ends: it still arrives behind what waited before it.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheLastPacketBeforeTheEnd_Arrives(bool reset) {
+        using var link = new Link();
+        byte[][] packets = Enumerable.Range(0, 60).Select(i => Packet(i, 1000)).Append(Packet(60, 40)).ToArray();
+        link.Stream.Open.Reset();
+        foreach (byte[] packet in packets) link.Session.Send(packet);
+        Assert.That(link.Stream.Held.Wait(10000), Is.True);
+        var closing = new Thread(() => {
+            if (reset) link.Session.CutAfterSend();
+            else link.Session.Disconnect();
+        });
+        closing.Start();
+        Assert.That(closing.Join(100), Is.False, "the close waits for the write");
+        link.Stream.Open.Set();
+        foreach (byte[] packet in packets) {
+            Assert.That(link.Next(), Is.EqualTo(packet));
+        }
+        Assert.That(closing.Join(10000), Is.True);
+    }
 }

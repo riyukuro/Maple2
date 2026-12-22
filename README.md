@@ -116,6 +116,7 @@ Servers:
 | `LOGIN_TICKET_URL` | Login | unset | The `https` address of that ticket endpoint. When set, login connections offer the ticket login to clients that take extensions. An address that is not `https` is ignored. |
 | `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. |
 | `SESSION_HOLD_SECONDS` | Game | `60` | How long a character stays in the field after its connection was lost, so that its client can take the session back. Only for clients that take that extension (MS2Godot); `0` turns it off, at most `600`. |
+| `PACKET_COMPRESSION` | Game | on | `false` stops the offer of compressed packets to clients that take that extension (MS2Godot). On, such a player's packets take a quarter to a third of the traffic, for about 300 KB of memory and a little processor time each. |
 | `LOGIN_TRIES_PER_ADDRESS` | World | `60` | Wrong password tries taken from one address in 5 minutes, over both logins (dialog and ticket). `0` turns this limit off; the limits per account (10 from one address, 60 from all) stay. |
 | `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours by a first login with a new id. `0` turns the limit off. |
 | `TEST_ACCOUNTS` | World, Login | off | **For test servers only.** `true` makes every new account a GM with 9,999,999 merets, gives new characters 999,999,999 mesos, and takes logins with an empty id or password. The servers warn at start while it is on. |

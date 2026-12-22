@@ -15,6 +15,10 @@ public enum ServerExtension {
     // connection the character stays in its field for that time, and the client comes back into it with the
     // original's reconnect packets and the token of the extension command SessionResume (Network/Session.Resume.cs).
     SessionResume = 5,
+    // Smaller packets (game connections only, offered with Target.PacketCompression): once the client logged in, the
+    // server's packets go out as one compressed stream (extension command Compressed, Network/PacketCompressor.cs).
+    // The client's own packets stay as they are.
+    PacketCompression = 6,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).

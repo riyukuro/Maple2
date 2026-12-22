@@ -41,7 +41,9 @@ namespace Maple2.Server.Game.Session;
 
 public sealed partial class GameSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Ignore;
-    protected override ExtensionSet Offer => Target.SessionHold > TimeSpan.Zero ? GameOffer.Union(ExtensionSet.Of(ServerExtension.SessionResume)) : GameOffer;
+    protected override ExtensionSet Offer => GameOffer
+        .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
+        .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
