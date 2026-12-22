@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Text.Json;
 using M2dXmlGenerator;
+using Maple2.Database.Extensions;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
@@ -12,6 +14,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Tests.Ingest;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
@@ -156,6 +159,73 @@ public class NpcLoopCountTests : NpcCastFixture {
             Assert.That(cast.Moved.Zip(cast.Moved.Skip(1), (a, b) => b - a).Min(), Is.GreaterThanOrEqualTo(-0.01f));
         });
     }
+
+    // A cast that ends in its third pass (a stun, a hit, a death, a phase change's cancel) leaves no pass and no hit behind,
+    // and the next cast starts with all of its own.
+    [TestCase("stun")]
+    [TestCase("cancel")]
+    [TestCase("death")]
+    public void LoopCount_ACastCutShort_LeavesNoPassBehind(string how) {
+        StartCaster(Rig, Keys, Looped(Skill(40057011, ("Magic_Wide_01_A", "p0")), 5));
+        test.Session.Player.Position = new Vector3(950, 0, 0);
+        NpcTask task = Cast(40057011);
+        int before = Hits(1000);
+        switch (how) {
+            case "stun":
+                npc.MovementState.SetStunned(true);
+                break;
+            case "cancel":
+                task.Cancel();
+                break;
+            default:
+                typeof(Actor<Maple2.Model.Game.Npc>).GetProperty("IsDead", Any)!.SetValue(npc, true);
+                break;
+        }
+        int after = Hits(3000);
+        Assert.That((before, after), Is.EqualTo((2, 0)));
+        if (how == "death") {
+            return;
+        }
+        npc.MovementState.SetStunned(false);
+        Assert.That(task.IsDone, Is.True);
+
+        NpcTask next = Cast(40057011);
+        Assert.That(Hits(4000), Is.EqualTo(6));
+        Assert.That(next.IsDone, Is.True);
+    }
+
+    private int Hits(int milliseconds) {
+        test.TakeSent();
+        long from = Field.FieldTick;
+        int hits = 0;
+        for (int elapsed = Step; elapsed <= milliseconds; elapsed += Step) {
+            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, from + elapsed);
+            if (!npc.IsDead) {
+                npc.Animation.Update(from + elapsed);
+                npc.MovementState.Update(from + elapsed);
+            }
+            hits += Sent(SendOp.SkillDamage, out _);
+        }
+        return hits;
+    }
+
+    // A server that has not ingested again has rows without the value: they play once, as before. A server from before the
+    // value reads the new rows and passes over it.
+    [Test]
+    public void LoopCount_IsReadableBothWays() {
+        var motion = new SkillMetadataMotionProperty("Attack_01_A", 1f, 0, true, LoopCount: 5);
+        string now = JsonSerializer.Serialize(motion, PropertyBuilderExtensions.Options);
+        string old = JsonSerializer.Serialize(new OldMotion("Attack_01_A", 1f, 0, true), PropertyBuilderExtensions.Options);
+
+        Assert.Multiple(() => {
+            Assert.That(now, Does.Contain("LoopCount"));
+            Assert.That(JsonSerializer.Deserialize<SkillMetadataMotionProperty>(now, PropertyBuilderExtensions.Options), Is.EqualTo(motion));
+            Assert.That(JsonSerializer.Deserialize<SkillMetadataMotionProperty>(old, PropertyBuilderExtensions.Options), Is.EqualTo(motion with { LoopCount = 0 }));
+            Assert.That(JsonSerializer.Deserialize<OldMotion>(now, PropertyBuilderExtensions.Options), Is.EqualTo(new OldMotion("Attack_01_A", 1f, 0, true)));
+        });
+    }
+
+    private record OldMotion(string SequenceName, float SequenceSpeed, float MoveDistance, bool FaceTarget);
 
     // The ingest stores the data pack's loopCount (SkillMapper, with the played client when MS2_PLAYED_CLIENT_XML is set).
     // Needs MS2_DATA_FOLDER, LOCALE and MS2_FEATURE_ENV as the ingest takes them: Assert.Ignore without the data pack.
