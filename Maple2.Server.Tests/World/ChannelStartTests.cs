@@ -25,12 +25,14 @@ namespace Maple2.Server.Tests.World;
 // Two Game servers started together: the first one's channel is pending until its Game server listens, which
 // takes some seconds (it loads its data first). The World server's health check of it gets no answer meanwhile.
 public class ChannelStartTests {
-    [TestCase(true, 0L, true)]
-    [TestCase(false, 0L, false)]
-    [TestCase(false, ChannelRegisterRules.StartGraceMs - 1, false)]
-    [TestCase(false, ChannelRegisterRules.StartGraceMs, true)]
-    public void AnUnansweredCheckEndsOnlyAServedOrLateChannel(bool served, long pendingMs, bool expected) {
-        Assert.That(ChannelRegisterRules.UnansweredCheckEndsChannel(served, pendingMs), Is.EqualTo(expected));
+    [TestCase(true, 1, 0L, false)]
+    [TestCase(true, ChannelRegisterRules.FailedChecksToEnd - 1, ChannelRegisterRules.StartGraceMs, false)]
+    [TestCase(true, ChannelRegisterRules.FailedChecksToEnd, 0L, true)]
+    [TestCase(false, 0, 0L, false)]
+    [TestCase(false, 0, ChannelRegisterRules.StartGraceMs - 1, false)]
+    [TestCase(false, 0, ChannelRegisterRules.StartGraceMs, true)]
+    public void UnansweredChecksEndAServedOrLateChannel(bool served, int failedChecks, long pendingMs, bool expected) {
+        Assert.That(ChannelRegisterRules.UnansweredCheckEndsChannel(served, failedChecks, pendingMs), Is.EqualTo(expected));
     }
 
     // The second Game server gets an id of its own, and the first one keeps its id when it checks its link.
@@ -214,7 +216,43 @@ public class ChannelStartTests {
     }
 #endif
 
-    public enum Answer { NotServing, ServingThenGone, Gone }
+    // A channel that misses one or two checks and answers the next stays active: its players are not set offline and
+    // its rooms are kept. The count starts again at each answer. Before, one missed check took the channel out.
+    [Test]
+    public async Task AChannelThatMissesTwoChecks_StaysActive() {
+        const int id = 49;
+        var answer = new FakeHealth { Mode = Answer.TwoOfThreeMissed };
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer);
+        ChannelClientLookup lookup = Lookup(ChannelRegisterRules.StartGraceMs);
+        int ended = 0;
+        lookup.ChannelInactive += _ => Interlocked.Increment(ref ended);
+
+        lookup.Register("127.0.0.1", grpcIp, false, id, "busy");
+        // Served, missed twice, served, missed twice, served: four misses in all.
+        Assert.That(Within(60_000, () => answer.Checks >= 7 || Volatile.Read(ref ended) > 0), Is.True);
+        Assert.That(Volatile.Read(ref ended), Is.EqualTo(0));
+        Assert.That(lookup.Keys, Is.EqualTo(new[] { id }));
+    }
+
+    // A Game server that is really gone is out at the third missed check, which come sooner than the usual ones.
+    [Test]
+    public async Task AChannelThatIsGone_EndsAtTheThirdMissedCheck() {
+        const int id = 50;
+        var answer = new FakeHealth { Mode = Answer.ServingThenGone };
+        string grpcIp = RunAddress();
+        await using WebApplication health = await StartHealth(IPAddress.Parse(grpcIp), Target.BaseGrpcChannelPort + id, answer);
+        ChannelClientLookup lookup = Lookup(ChannelRegisterRules.StartGraceMs);
+        int checksAtEnd = 0;
+        lookup.ChannelInactive += _ => Interlocked.CompareExchange(ref checksAtEnd, answer.Checks, 0);
+
+        lookup.Register("127.0.0.1", grpcIp, false, id, "gone");
+        Assert.That(Within(20_000, () => Volatile.Read(ref checksAtEnd) > 0), Is.True);
+        Assert.That(checksAtEnd, Is.EqualTo(1 + ChannelRegisterRules.FailedChecksToEnd));
+        Assert.That(lookup.Keys, Is.Empty);
+    }
+
+    public enum Answer { NotServing, ServingThenGone, Gone, TwoOfThreeMissed }
 
     // A gRPC address of this run: two test runs on one host (each binds the id's port) do not collide.
     private static string RunAddress() => $"127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(0, 256)}.{Random.Shared.Next(2, 255)}";
@@ -251,6 +289,7 @@ public class ChannelStartTests {
             }
             return Mode switch {
                 Answer.NotServing => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.NotServing },
+                Answer.TwoOfThreeMissed when n % 3 == 1 => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
                 Answer.ServingThenGone when n == 1 => new HealthCheckResponse { Status = HealthCheckResponse.Types.ServingStatus.Serving },
                 _ => throw new RpcException(new Status(StatusCode.Unavailable, "gone")),
             };

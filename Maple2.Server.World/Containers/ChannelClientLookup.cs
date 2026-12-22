@@ -230,11 +230,15 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         logger.Information("Begin monitoring game channel: {Channel} for {EndPoint}", channel.Id, channel.Endpoint);
 
         do {
+            TimeSpan nextCheck = MonitorInterval;
             try {
                 HealthCheckResponse response = await channel.Health.CheckAsync(new HealthCheckRequest(), deadline: DateTime.UtcNow.AddSeconds(5),
                     cancellationToken: cancellationToken);
                 switch (response.Status) {
                     case HealthCheckResponse.Types.ServingStatus.Serving:
+                        lock (registerLock) {
+                            channel.FailedChecks = 0;
+                        }
                         if (SetStatusIf(channel, ch => ch.Status is ChannelStatus.Inactive or ChannelStatus.Pending, ChannelStatus.Active)) {
                             logger.Information("Channel {Channel} has become active", channel.Id);
                             Active(channel);
@@ -256,12 +260,18 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                 }
                 // A Game server that is still starting does not answer yet: its channel stays pending (its id is
                 // not given to another Game server) until the start grace is over.
+                // One that served goes out at the last of FailedChecksToEnd failures in a row; until then it stays
+                // active and is asked again soon.
                 bool wasActive = false;
                 bool startOver = false;
+                int failedChecks = 0;
                 lock (registerLock) {
                     if (channel.Status is ChannelStatus.Active) {
-                        wasActive = true;
-                        channel.Status = ChannelStatus.Inactive;
+                        failedChecks = ++channel.FailedChecks;
+                        if (ChannelRegisterRules.UnansweredCheckEndsChannel(true, failedChecks, 0)) {
+                            wasActive = true;
+                            channel.Status = ChannelStatus.Inactive;
+                        }
                     } else if (channel.Status is ChannelStatus.Pending && channel.StartOver(StartGraceMs)) {
                         startOver = true;
                         channel.Status = ChannelStatus.Inactive;
@@ -274,9 +284,15 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                     }
 #endif
                 }
+                if (failedChecks > 0) {
+                    logger.Warning("Channel {Channel} did not answer a health check ({Failed} of {Limit}: {Status})", channel.Id, failedChecks,
+                        ChannelRegisterRules.FailedChecksToEnd, ex.StatusCode);
+                }
                 if (wasActive) {
                     logger.Information("Channel {Channel} has become inactive", channel.Id);
                     Inactive(channel);
+                } else if (failedChecks > 0) {
+                    nextCheck = TimeSpan.FromMilliseconds(Math.Min(ChannelRegisterRules.RecheckMs, MonitorInterval.TotalMilliseconds));
                 } else if (startOver) {
                     // A Game server that never answered (it stopped while it started) frees its id, as one that
                     // served and stopped does: else its entry stays until the World server restarts.
@@ -291,7 +307,7 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
             }
 
             try {
-                await Task.Delay(MonitorInterval, cancellationToken);
+                await Task.Delay(nextCheck, cancellationToken);
             } catch (OperationCanceledException) {
                 // Handle cancellation gracefully
                 break;
@@ -461,11 +477,14 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         // When the channel became pending (Environment.TickCount64).
         private long pendingSince = Environment.TickCount64;
         // Whether a pending channel's start grace is over (ChannelRegisterRules.StartGraceMs).
-        public bool StartOver(long graceMs) => ChannelRegisterRules.UnansweredCheckEndsChannel(false, Environment.TickCount64 - pendingSince, graceMs);
+        public bool StartOver(long graceMs) => ChannelRegisterRules.UnansweredCheckEndsChannel(false, 0, Environment.TickCount64 - pendingSince, graceMs);
+        // The health checks in a row the channel did not answer while active (changed under the registration lock).
+        public int FailedChecks { get; set; }
 
         public void Pending() {
             Status = ChannelStatus.Pending;
             pendingSince = Environment.TickCount64;
+            FailedChecks = 0;
         }
         // Names the Game server process that holds this channel.
         public string Instance { get; set; } = string.Empty;

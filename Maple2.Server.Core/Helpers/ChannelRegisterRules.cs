@@ -32,12 +32,21 @@ public static class ChannelRegisterRules {
     // before it listens): it keeps its id this long. Chosen here: two minutes.
     public const long StartGraceMs = 120_000;
 
+    // A channel that served is out after this many health checks in a row without an answer. One late answer (a
+    // long garbage collection, a busy host, a lost connection) is no dead Game server, and taking its channel out
+    // sets every player on it offline. Chosen here.
+    public const int FailedChecksToEnd = 3;
+
+    // The wait before a channel that served and did not answer is checked again, so that a Game server that is
+    // really gone is still out in under ten seconds. Chosen here.
+    public const long RecheckMs = 2_000;
+
     // Whether a health check that got no answer takes the channel out (marks it inactive, which frees its id for
-    // the next Game server on the same address). A channel that served is out at once; a starting one only after
-    // the start grace, else a second Game server started at the same time would be given the first one's id and
-    // ports.
-    public static bool UnansweredCheckEndsChannel(bool served, long pendingMs, long graceMs = StartGraceMs) {
-        return served || pendingMs >= graceMs;
+    // the next Game server on the same address). A channel that served is out at the last of FailedChecksToEnd in a
+    // row; a starting one only after the start grace, else a second Game server started at the same time would be
+    // given the first one's id and ports.
+    public static bool UnansweredCheckEndsChannel(bool served, int failedChecks, long pendingMs, long graceMs = StartGraceMs) {
+        return served ? failedChecks >= FailedChecksToEnd : pendingMs >= graceMs;
     }
 
     // The channel id a Game server is started for (GAME_CHANNEL), null when none is named: it then takes the id
