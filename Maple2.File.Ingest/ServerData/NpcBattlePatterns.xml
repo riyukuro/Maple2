@@ -1,0 +1,1342 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- How the npcs that name an AI file of their own fight, written by the fork (RebuiltNpcAi reads it when the ingest is
+     told to take the rebuilt npcAiNamed). Counted from the skill packets the KMS and GMS2 servers sent in retail
+     runs; nothing here is taken from the server pack's AI files. An npc is listed when 15 or more casts of two or
+     more of its own skills were recorded. Where both servers were recorded, KMS2 is taken.
+
+     npc     source: whose retail runs; fights and casts: how many there are. stays: in 30 or more casts it never walked
+             or ran, so it does not follow its target.
+     move    one cast, or several that always follow each other (skills, id:level, in order). casts: how often recorded.
+             weight: its share in percent of the casts made in its health window (capture).
+             hp: the health window in percent, highest to lowest. Written only where the move was not seen outside it and
+             chance would hide that less than once in a hundred times; rounded outward to 5 (derived). A move seen once
+             or twice in one long fight has 10 percent either side of where it was seen (choice).
+             link: the milliseconds the npc stands between the casts of a chain, rest: after the move. Both are the
+             shortest quarter of the recorded ones less the length of the motion, since a longer stand is often a walk
+             or a turn (derived). No rest: fewer than four recorded, the general one is used.
+     Not here, because the packets do not show why they happen: summons, buffs, speech, trigger values, teleports. -->
+<npcBattlePatterns>
+  <npc id="21000015" source="KMS2" fights="11" casts="17">
+    <move skills="40015001:1" weight="82" rest="1150" casts="14"/>
+    <move skills="40015002:1" weight="100" hp="45-0" casts="3"/>
+  </npc>
+  <npc id="21000024" source="KMS2" fights="29" casts="54">
+    <move skills="40024001:1" weight="70" rest="1200" casts="38"/>
+    <move skills="40024011:1" weight="76" hp="45-0" casts="16"/>
+  </npc>
+  <npc id="21000060" source="GMS2" fights="17" casts="37">
+    <move skills="40052001:1" weight="84" rest="1200" casts="31"/>
+    <move skills="40050011:1" weight="55" hp="50-0" rest="650" casts="6"/>
+  </npc>
+  <npc id="21000088" source="KMS2" fights="16" casts="29">
+    <move skills="40080001:3" weight="100" hp="100-90" rest="1200" casts="21"/>
+    <move skills="40080011:2" weight="100" hp="35-0" casts="8"/>
+  </npc>
+  <npc id="21000109" source="GMS2" fights="10" casts="35">
+    <move skills="40094001:1" weight="31" rest="650" casts="11"/>
+    <move skills="40094011:1" weight="69" rest="500" casts="24"/>
+  </npc>
+  <npc id="21000175" source="KMS2" fights="22" casts="35">
+    <move skills="40140001:1" weight="6" casts="2"/>
+    <move skills="40140011:1" weight="94" rest="1100" casts="33"/>
+  </npc>
+  <npc id="21000996" source="GMS2" fights="2" casts="20">
+    <move skills="50000232:2" weight="25" rest="0" casts="5"/>
+    <move skills="50000268:1" weight="30" rest="50" casts="6"/>
+    <move skills="50000268:2" weight="20" casts="4"/>
+    <move skills="50000268:3" weight="25" rest="50" casts="5"/>
+  </npc>
+  <npc id="21090172" source="GMS2" fights="11" casts="27">
+    <move skills="40267001:1" weight="70" rest="1200" casts="19"/>
+    <move skills="40267011:1" weight="53" hp="50-0" rest="1300" casts="8"/>
+  </npc>
+  <npc id="21090173" source="GMS2" fights="12" casts="34">
+    <move skills="40268011:1" weight="85" rest="1150" casts="29"/>
+    <move skills="40268001:1" weight="45" hp="45-0" casts="5"/>
+  </npc>
+  <npc id="21090178" source="GMS2" fights="17" casts="48">
+    <move skills="40273001:1" weight="69" rest="1150" casts="33"/>
+    <move skills="40273011:1" weight="60" hp="50-0" rest="650" casts="15"/>
+  </npc>
+  <npc id="21090186" source="KMS2" fights="8" casts="16">
+    <move skills="40281001:1" weight="44" casts="7"/>
+    <move skills="40281011:1" weight="56" rest="1150" casts="9"/>
+  </npc>
+  <npc id="21400069" source="KMS2" fights="11" casts="24">
+    <move skills="50100090:1" weight="17" casts="4"/>
+    <move skills="50100091:1" weight="83" rest="2550" casts="20"/>
+  </npc>
+  <npc id="21400367" source="GMS2" fights="7" casts="103">
+    <move skills="50100075:1" weight="4" casts="4"/>
+    <move skills="50100077:1" weight="96" rest="3450" casts="99"/>
+  </npc>
+  <npc id="21401410" source="GMS2" fights="4" casts="18">
+    <move skills="50100513:1" weight="17" casts="3"/>
+    <move skills="50100513:2" weight="17" casts="3"/>
+    <move skills="50100514:1" weight="67" rest="1050" casts="12"/>
+  </npc>
+  <npc id="21402037" source="KMS2" fights="5" casts="55" stays="1">
+    <move skills="50100510:1" weight="4" casts="2"/>
+    <move skills="50100956:1" weight="95" rest="3450" casts="52"/>
+    <move skills="50100958:1" weight="2" casts="1"/>
+  </npc>
+  <npc id="21403410" source="KMS2" fights="4" casts="61" stays="1">
+    <move skills="50100510:1" weight="2" casts="1"/>
+    <move skills="50100513:2" weight="3" casts="2"/>
+    <move skills="50100513:3" weight="3" casts="2"/>
+    <move skills="50100514:1" weight="92" rest="1050" casts="56"/>
+  </npc>
+  <npc id="21404410" source="KMS2" fights="3" casts="51" stays="1">
+    <move skills="50100513:2" weight="2" casts="1"/>
+    <move skills="50100513:3" weight="2" casts="1"/>
+    <move skills="50100514:1" weight="96" rest="1050" casts="49"/>
+  </npc>
+  <npc id="21406410" source="KMS2" fights="4" casts="24">
+    <move skills="50100513:3 50100513:2" weight="20" link="50" casts="4"/>
+    <move skills="50100514:1" weight="80" rest="1050" casts="16"/>
+  </npc>
+  <npc id="21420302" source="GMS2" fights="22" casts="30">
+    <move skills="40500024:1" weight="60" rest="2600" casts="18"/>
+    <move skills="40500025:1" weight="40" casts="12"/>
+  </npc>
+  <npc id="21420304" source="GMS2" fights="13" casts="26">
+    <move skills="40500026:1" weight="65" rest="1550" casts="17"/>
+    <move skills="40500027:1" weight="31" casts="8"/>
+    <move skills="40500028:1" weight="4" casts="1"/>
+  </npc>
+  <npc id="21420305" source="GMS2" fights="14" casts="23">
+    <move skills="40500026:1" weight="83" rest="4900" casts="19"/>
+    <move skills="40500027:1" weight="9" casts="2"/>
+    <move skills="40500028:1" weight="9" casts="2"/>
+  </npc>
+  <npc id="21420310" source="GMS2" fights="11" casts="19">
+    <move skills="40500041:1" weight="58" rest="2700" casts="11"/>
+    <move skills="40500042:1" weight="42" rest="2650" casts="8"/>
+  </npc>
+  <npc id="21420312" source="GMS2" fights="17" casts="54">
+    <move skills="40500043:1" weight="52" rest="100" casts="28"/>
+    <move skills="40500043:2" weight="19" casts="10"/>
+    <move skills="40500044:1" weight="30" rest="50" casts="16"/>
+  </npc>
+  <npc id="21420318" source="GMS2" fights="10" casts="59">
+    <move skills="40500047:1" weight="22" rest="4150" casts="13"/>
+    <move skills="40500048:1" weight="20" rest="50" casts="12"/>
+    <move skills="40500048:4" weight="19" rest="1950" casts="11"/>
+    <move skills="40500048:22" weight="39" rest="450" casts="23"/>
+  </npc>
+  <npc id="21420319" source="GMS2" fights="6" casts="25">
+    <move skills="40500048:1" weight="25" rest="50" casts="5"/>
+    <move skills="40500048:4 40500047:1" weight="25" link="1900" casts="5"/>
+    <move skills="40500048:22" weight="50" rest="450" casts="10"/>
+  </npc>
+  <npc id="21420327" source="GMS2" fights="1" casts="35">
+    <move skills="40500021:1" weight="6" casts="2"/>
+    <move skills="40500030:1" weight="60" rest="2400" casts="21"/>
+    <move skills="40500031:1" weight="17" rest="0" casts="6"/>
+    <move skills="40500033:1" weight="17" rest="5000" casts="6"/>
+  </npc>
+  <npc id="21420328" source="GMS2" fights="2" casts="65">
+    <move skills="40500021:1" weight="3" casts="2"/>
+    <move skills="40500030:1" weight="51" rest="2400" casts="33"/>
+    <move skills="40500031:1" weight="29" rest="100" casts="19"/>
+    <move skills="40500033:1" weight="17" rest="5000" casts="11"/>
+  </npc>
+  <npc id="21421104" source="GMS2" fights="10" casts="29">
+    <move skills="40600098:1" weight="93" rest="1200" casts="27"/>
+    <move skills="40600099:1" weight="7" casts="2"/>
+  </npc>
+  <npc id="21421119" source="GMS2" fights="3" casts="26">
+    <move skills="40600072:1" weight="27" rest="1300" casts="7"/>
+    <move skills="40600073:1" weight="15" casts="4"/>
+    <move skills="40600074:1" weight="8" casts="2"/>
+    <move skills="40600075:1" weight="8" casts="2"/>
+    <move skills="40600076:1" weight="8" casts="2"/>
+    <move skills="40600077:1" weight="35" rest="2700" casts="9"/>
+  </npc>
+  <npc id="21421120" source="GMS2" fights="3" casts="68">
+    <move skills="40600085:1" weight="22" hp="100-50" rest="1100" casts="9"/>
+    <move skills="40600086:1" weight="4" casts="3"/>
+    <move skills="40600087:1" weight="1" casts="1"/>
+    <move skills="40600088:1" weight="31" rest="0" casts="21"/>
+    <move skills="40600088:2" weight="4" casts="3"/>
+    <move skills="40600088:3" weight="6" casts="4"/>
+    <move skills="40600088:4" weight="10" rest="2050" casts="7"/>
+    <move skills="40600088:5" weight="6" rest="2400" casts="4"/>
+    <move skills="40600089:1" weight="24" rest="1600" casts="16"/>
+  </npc>
+  <npc id="21421221" source="GMS2" fights="1" casts="29">
+    <move skills="40600121:1" weight="7" casts="2"/>
+    <move skills="40600123:1" weight="7" casts="2"/>
+    <move skills="40600124:1" weight="7" casts="2"/>
+    <move skills="40600125:1" weight="7" casts="2"/>
+    <move skills="40600126:1" weight="7" casts="2"/>
+    <move skills="40600128:1" weight="3" casts="1"/>
+    <move skills="40600130:1" weight="3" casts="1"/>
+    <move skills="40600132:1" weight="3" casts="1"/>
+    <move skills="40600133:1" weight="3" casts="1"/>
+    <move skills="40600134:1" weight="14" rest="1650" casts="4"/>
+    <move skills="40600135:1" weight="10" casts="3"/>
+    <move skills="40600136:1" weight="17" rest="1600" casts="5"/>
+    <move skills="60164041:1" weight="3" casts="1"/>
+    <move skills="40600122:1" weight="7" casts="2"/>
+  </npc>
+  <npc id="21421302" source="GMS2" fights="10" casts="16">
+    <move skills="40600026:1" weight="44" casts="7"/>
+    <move skills="40600027:1" weight="56" casts="9"/>
+  </npc>
+  <npc id="21421311" source="GMS2" fights="8" casts="15">
+    <move skills="40600043:1" weight="60" rest="2650" casts="9"/>
+    <move skills="40600044:1" weight="40" casts="6"/>
+  </npc>
+  <npc id="21421313" source="GMS2" fights="13" casts="42">
+    <move skills="40600046:1" weight="19" rest="100" casts="8"/>
+    <move skills="50000619:1" weight="45" rest="100" casts="19"/>
+    <move skills="50000619:2" weight="36" rest="5000" casts="15"/>
+  </npc>
+  <npc id="21421317" source="GMS2" fights="9" casts="21">
+    <move skills="40600047:1" weight="86" rest="2700" casts="18"/>
+    <move skills="40600048:1" weight="14" casts="3"/>
+  </npc>
+  <npc id="21421327" source="GMS2" fights="1" casts="30">
+    <move skills="40600023:1" weight="7" casts="2"/>
+    <move skills="40600032:1" weight="57" rest="1400" casts="17"/>
+    <move skills="40600033:1" weight="17" rest="200" casts="5"/>
+    <move skills="40600035:1" weight="20" rest="5000" casts="6"/>
+  </npc>
+  <npc id="21421345" source="GMS2" fights="1" casts="29">
+    <move skills="50001100:1 50001100:2 50001100:3" weight="35" link="0" rest="0" casts="6"/>
+    <move skills="50001100:4" weight="18" casts="3"/>
+    <move skills="50001100:5" weight="12" casts="2"/>
+    <move skills="50001102:1" weight="24" rest="1500" casts="4"/>
+    <move skills="50001103:1" weight="12" casts="2"/>
+  </npc>
+  <npc id="21421347" source="GMS2" fights="1" casts="24">
+    <move skills="50001051:1" weight="8" casts="2"/>
+    <move skills="50001052:1" weight="17" rest="2500" casts="4"/>
+    <move skills="50001053:1" weight="12" casts="3"/>
+    <move skills="50001054:1" weight="12" casts="3"/>
+    <move skills="50001054:22" weight="8" casts="2"/>
+    <move skills="50001055:1" weight="12" casts="3"/>
+    <move skills="50001056:1" weight="21" hp="100-95" casts="3"/>
+    <move skills="50001056:2" weight="4" casts="1"/>
+    <move skills="50001060:1" weight="4" casts="1"/>
+    <move skills="50001060:2" weight="4" casts="1"/>
+    <move skills="50001061:1" weight="4" casts="1"/>
+  </npc>
+  <npc id="21421401" source="GMS2" fights="1" casts="20">
+    <move skills="50101270:1" weight="15" casts="3"/>
+    <move skills="50101271:1" weight="5" casts="1"/>
+    <move skills="50101272:1" weight="15" casts="3"/>
+    <move skills="50101272:2" weight="10" casts="2"/>
+    <move skills="50101272:3" weight="10" casts="2"/>
+    <move skills="50101272:4" weight="25" rest="600" casts="5"/>
+    <move skills="50101272:5" weight="15" casts="3"/>
+    <move skills="50101274:1" weight="5" casts="1"/>
+  </npc>
+  <npc id="21421408" source="GMS2" fights="1" casts="131">
+    <move skills="40419011:1" weight="44" rest="1100" casts="58"/>
+    <move skills="40419021:1" weight="56" rest="600" casts="73"/>
+  </npc>
+  <npc id="21421410" source="GMS2" fights="1" casts="92">
+    <move skills="50000204:1" weight="75" rest="150" casts="69"/>
+    <move skills="50000206:1" weight="25" rest="200" casts="23"/>
+  </npc>
+  <npc id="21421411" source="GMS2" fights="1" casts="75">
+    <move skills="50000222:1" weight="76" rest="200" casts="57"/>
+    <move skills="50000223:1" weight="24" rest="250" casts="18"/>
+  </npc>
+  <npc id="21421412" source="GMS2" fights="3" casts="58">
+    <move skills="50000220:1" weight="78" rest="0" casts="45"/>
+    <move skills="50000221:1" weight="22" rest="150" casts="13"/>
+  </npc>
+  <npc id="21421502" source="GMS2" fights="14" casts="29">
+    <move skills="40600290:1" weight="90" rest="1100" casts="26"/>
+    <move skills="40600291:1" weight="10" casts="3"/>
+  </npc>
+  <npc id="21421511" source="GMS2" fights="15" casts="21">
+    <move skills="40600309:1" weight="76" casts="16"/>
+    <move skills="40600310:1" weight="24" casts="5"/>
+  </npc>
+  <npc id="21421512" source="GMS2" fights="16" casts="22">
+    <move skills="40600309:1" weight="77" rest="1050" casts="17"/>
+    <move skills="40600310:1" weight="23" casts="5"/>
+  </npc>
+  <npc id="21421514" source="GMS2" fights="1" casts="49">
+    <move skills="40600303:1" weight="20" hp="100-45" casts="2"/>
+    <move skills="40600304:1" weight="14" hp="90-65" casts="1"/>
+    <move skills="40600304:2" weight="17" hp="85-60" casts="1"/>
+    <move skills="40600305:1" weight="14" casts="3"/>
+    <move skills="40600306:1" weight="18" hp="55-0" casts="2"/>
+    <move skills="40600307:1" weight="18" hp="50-0" casts="2"/>
+    <move skills="40600308:1 40600308:2 40600308:3 40600308:4" weight="48" link="0" rest="1100" casts="10"/>
+  </npc>
+  <npc id="21421629" source="GMS2" fights="1" casts="16">
+    <move skills="40500262:1" weight="25" casts="3"/>
+    <move skills="40500263:1 40500263:2" weight="33" link="0" casts="4"/>
+    <move skills="40500267:1" weight="8" casts="1"/>
+    <move skills="40500268:1" weight="17" casts="2"/>
+    <move skills="40500268:2" weight="17" casts="2"/>
+  </npc>
+  <npc id="21421700" source="GMS2" fights="1" casts="48" stays="1">
+    <move skills="50001150:1" weight="8" rest="50" casts="4"/>
+    <move skills="50001150:2" weight="21" rest="1100" casts="10"/>
+    <move skills="50001150:3" weight="15" rest="450" casts="7"/>
+    <move skills="50001150:5" weight="6" casts="3"/>
+    <move skills="50001150:6" weight="27" rest="0" casts="13"/>
+    <move skills="50001151:1" weight="8" casts="4"/>
+    <move skills="50001152:1" weight="12" hp="80-40" casts="2"/>
+    <move skills="50001153:1" weight="14" hp="70-45" casts="1"/>
+    <move skills="50001158:1" weight="12" hp="15-0" casts="1"/>
+    <move skills="50001158:2" weight="6" hp="80-0" casts="2"/>
+    <move skills="50001158:11" weight="7" hp="80-55" casts="1"/>
+  </npc>
+  <npc id="21421702" source="GMS2" fights="1" casts="78">
+    <move skills="10900061:1" weight="2" hp="100-90" casts="1"/>
+    <move skills="10900062:1" weight="99" rest="250" casts="77"/>
+  </npc>
+  <npc id="21421704" source="GMS2" fights="2" casts="46">
+    <move skills="50000675:1" weight="33" rest="1400" casts="15"/>
+    <move skills="50000676:1" weight="52" rest="1650" casts="24"/>
+    <move skills="50000678:1" weight="15" rest="2900" casts="7"/>
+  </npc>
+  <npc id="21421705" source="GMS2" fights="2" casts="41">
+    <move skills="50000675:1" weight="44" rest="1350" casts="18"/>
+    <move skills="50000676:1" weight="51" rest="1750" casts="21"/>
+    <move skills="50000678:1" weight="5" casts="2"/>
+  </npc>
+  <npc id="21421706" source="GMS2" fights="1" casts="40">
+    <move skills="50000675:1" weight="35" rest="1400" casts="14"/>
+    <move skills="50000676:1" weight="42" rest="1750" casts="17"/>
+    <move skills="50000677:1" weight="8" casts="3"/>
+    <move skills="50000678:1" weight="15" rest="1200" casts="6"/>
+  </npc>
+  <npc id="21421716" source="GMS2" fights="2" casts="108" stays="1">
+    <move skills="50000671:1" weight="81" rest="2500" casts="88"/>
+    <move skills="50000672:1" weight="19" rest="450" casts="20"/>
+  </npc>
+  <npc id="21500070" source="KMS2" fights="3" casts="25">
+    <move skills="50100090:1" weight="24" rest="5000" casts="6"/>
+    <move skills="50100091:1" weight="76" rest="5000" casts="19"/>
+  </npc>
+  <npc id="21500071" source="KMS2" fights="2" casts="33" stays="1">
+    <move skills="50100090:1" weight="52" rest="2900" casts="17"/>
+    <move skills="50100091:1" weight="48" rest="2600" casts="16"/>
+  </npc>
+  <npc id="21500080" source="KMS2" fights="1" casts="31" stays="1">
+    <move skills="50101205:1 50101203:2" weight="41" link="0" rest="600" casts="9"/>
+    <move skills="50101207:1" weight="59" rest="2650" casts="13"/>
+  </npc>
+  <npc id="21500095" source="KMS2" fights="2" casts="21">
+    <move skills="40198001:1" weight="57" rest="700" casts="12"/>
+    <move skills="50101207:1" weight="43" rest="500" casts="9"/>
+  </npc>
+  <npc id="21500100" source="KMS2" fights="1" casts="83" stays="1">
+    <move skills="50100037:1" weight="8" rest="2200" casts="7"/>
+    <move skills="50100038:1" weight="5" rest="100" casts="4"/>
+    <move skills="50100038:2" weight="82" rest="1400" casts="68"/>
+    <move skills="50100038:3" weight="5" rest="50" casts="4"/>
+  </npc>
+  <npc id="21500101" source="KMS2" fights="1" casts="37" stays="1">
+    <move skills="50100038:1" weight="5" casts="2"/>
+    <move skills="50100038:2" weight="32" rest="1350" casts="12"/>
+    <move skills="50100038:3" weight="3" casts="1"/>
+    <move skills="50100039:1" weight="59" rest="2150" casts="22"/>
+  </npc>
+  <npc id="21500150" source="GMS2" fights="3" casts="18">
+    <move skills="50100510:1" weight="11" casts="2"/>
+    <move skills="50100950:1" weight="11" casts="2"/>
+    <move skills="50100951:1" weight="33" rest="1150" casts="6"/>
+    <move skills="50101130:1" weight="44" rest="0" casts="8"/>
+  </npc>
+  <npc id="21500160" source="KMS2" fights="7" casts="42" stays="1">
+    <move skills="50100510:1" weight="14" casts="6"/>
+    <move skills="50100959:1" weight="64" rest="1350" casts="27"/>
+    <move skills="50100959:2" weight="21" rest="1000" casts="9"/>
+  </npc>
+  <npc id="21500361" source="GMS2" fights="9" casts="20">
+    <move skills="40274001:1" weight="50" rest="1100" casts="10"/>
+    <move skills="40274011:1" weight="50" rest="550" casts="10"/>
+  </npc>
+  <npc id="21500362" source="KMS2" fights="15" casts="32">
+    <move skills="40275001:1" weight="81" rest="1100" casts="26"/>
+    <move skills="40275011:1" weight="19" casts="6"/>
+  </npc>
+  <npc id="21500420" source="KMS2" fights="3" casts="23">
+    <move skills="50000232:2" weight="35" rest="0" casts="8"/>
+    <move skills="50000268:1" weight="39" rest="100" casts="9"/>
+    <move skills="50000268:2" weight="9" casts="2"/>
+    <move skills="50000268:3" weight="17" rest="50" casts="4"/>
+  </npc>
+  <npc id="21501070" source="GMS2" fights="2" casts="15">
+    <move skills="50000610:1" weight="7" casts="1"/>
+    <move skills="50000611:1" weight="7" casts="1"/>
+    <move skills="50000613:31" weight="13" casts="2"/>
+    <move skills="50000613:32" weight="60" rest="600" casts="9"/>
+    <move skills="50000613:33" weight="13" casts="2"/>
+  </npc>
+  <npc id="21501071" source="GMS2" fights="2" casts="17">
+    <move skills="50000613:31" weight="12" casts="2"/>
+    <move skills="50000613:32" weight="88" rest="600" casts="15"/>
+  </npc>
+  <npc id="21501072" source="GMS2" fights="2" casts="27">
+    <move skills="50000611:1" weight="7" casts="2"/>
+    <move skills="50000613:31" weight="11" casts="3"/>
+    <move skills="50000613:32" weight="74" rest="600" casts="20"/>
+    <move skills="50000613:33" weight="7" casts="2"/>
+  </npc>
+  <npc id="21501073" source="GMS2" fights="2" casts="25">
+    <move skills="50000610:1" weight="8" casts="2"/>
+    <move skills="50000611:1" weight="8" casts="2"/>
+    <move skills="50000613:31" weight="16" rest="0" casts="4"/>
+    <move skills="50000613:32" weight="52" rest="600" casts="13"/>
+    <move skills="50000613:33" weight="16" rest="0" casts="4"/>
+  </npc>
+  <npc id="21501074" source="GMS2" fights="3" casts="18">
+    <move skills="50000610:1" weight="6" casts="1"/>
+    <move skills="50000611:1" weight="6" casts="1"/>
+    <move skills="50000613:31" weight="17" casts="3"/>
+    <move skills="50000613:32" weight="56" rest="600" casts="10"/>
+    <move skills="50000613:33" weight="17" casts="3"/>
+  </npc>
+  <npc id="21501075" source="GMS2" fights="3" casts="24">
+    <move skills="50000610:1" weight="4" casts="1"/>
+    <move skills="50000613:31" weight="12" casts="3"/>
+    <move skills="50000613:32" weight="79" rest="600" casts="19"/>
+    <move skills="50000613:33" weight="4" casts="1"/>
+  </npc>
+  <npc id="21501120" source="GMS2" fights="12" casts="15">
+    <move skills="50000317:1" weight="33" casts="5"/>
+    <move skills="50000318:1" weight="40" casts="6"/>
+    <move skills="50000319:1" weight="27" casts="4"/>
+  </npc>
+  <npc id="21501130" source="GMS2" fights="1" casts="17">
+    <move skills="60013011:1" weight="18" casts="3"/>
+    <move skills="60013021:1" weight="12" casts="2"/>
+    <move skills="60013022:1" weight="24" rest="50" casts="4"/>
+    <move skills="60013023:1" weight="12" casts="2"/>
+    <move skills="60013032:1" weight="35" rest="150" casts="6"/>
+  </npc>
+  <npc id="21501131" source="GMS2" fights="1" casts="25">
+    <move skills="60013001:1" weight="4" casts="1"/>
+    <move skills="60013002:1" weight="8" casts="2"/>
+    <move skills="60013003:1" weight="4" casts="1"/>
+    <move skills="60013005:1" weight="4" casts="1"/>
+    <move skills="60013006:1" weight="4" casts="1"/>
+    <move skills="60013011:1" weight="4" casts="1"/>
+    <move skills="60013021:1" weight="16" rest="0" casts="4"/>
+    <move skills="60013022:1" weight="28" rest="0" casts="7"/>
+    <move skills="60013023:1" weight="12" casts="3"/>
+    <move skills="60013032:1" weight="12" casts="3"/>
+    <move skills="60013061:2" weight="4" casts="1"/>
+  </npc>
+  <npc id="21501140" source="GMS2" fights="17" casts="41" stays="1">
+    <move skills="50100956:1" weight="24" rest="3600" casts="10"/>
+    <move skills="50100956:2" weight="76" rest="2100" casts="31"/>
+  </npc>
+  <npc id="21501200" source="GMS2" fights="8" casts="15">
+    <move skills="50100959:3" weight="60" casts="9"/>
+    <move skills="50100959:4" weight="40" rest="2200" casts="6"/>
+  </npc>
+  <npc id="21501240" source="GMS2" fights="1" casts="24">
+    <move skills="50001349:1" weight="4" casts="1"/>
+    <move skills="50001349:2" weight="96" rest="0" casts="23"/>
+  </npc>
+  <npc id="21502201" source="GMS2" fights="2" casts="51" stays="1">
+    <move skills="50002450:1" weight="29" rest="5000" casts="15"/>
+    <move skills="50002450:2" weight="4" casts="2"/>
+    <move skills="50002451:1" weight="20" rest="3450" casts="10"/>
+    <move skills="50002452:1" weight="47" rest="4050" casts="24"/>
+  </npc>
+  <npc id="21800014" source="KMS2" fights="3" casts="94">
+    <move skills="50000218:1" weight="81" rest="400" casts="76"/>
+    <move skills="50000219:1" weight="19" rest="0" casts="18"/>
+  </npc>
+  <npc id="21800015" source="KMS2" fights="4" casts="127">
+    <move skills="50000222:1" weight="87" rest="250" casts="110"/>
+    <move skills="50000223:1" weight="13" rest="350" casts="17"/>
+  </npc>
+  <npc id="21810022" source="GMS2" fights="13" casts="658">
+    <move skills="50000218:1" weight="81" rest="100" casts="531"/>
+    <move skills="50000219:1" weight="19" rest="50" casts="127"/>
+  </npc>
+  <npc id="21810023" source="GMS2" fights="21" casts="995">
+    <move skills="50000220:1" weight="81" rest="0" casts="802"/>
+    <move skills="50000221:1" weight="19" rest="0" casts="193"/>
+  </npc>
+  <npc id="21810024" source="GMS2" fights="13" casts="577">
+    <move skills="50000222:1" weight="79" rest="150" casts="454"/>
+    <move skills="50000223:1" weight="21" rest="200" casts="123"/>
+  </npc>
+  <npc id="21810026" source="GMS2" fights="1" casts="44">
+    <move skills="50000204:1" weight="77" rest="150" casts="34"/>
+    <move skills="50000206:1" weight="23" rest="50" casts="10"/>
+  </npc>
+  <npc id="21810029" source="GMS2" fights="2" casts="88">
+    <move skills="49061001:1" weight="9" rest="50" casts="8"/>
+    <move skills="49061011:1" weight="42" rest="150" casts="37"/>
+    <move skills="49061021:1" weight="24" rest="0" casts="21"/>
+    <move skills="49061031:1" weight="25" rest="100" casts="22"/>
+  </npc>
+  <npc id="21900080" source="GMS2" fights="1" casts="24">
+    <move skills="49051001:1" weight="79" rest="50" casts="19"/>
+    <move skills="49051011:1" weight="21" rest="100" casts="5"/>
+  </npc>
+  <npc id="21900081" source="GMS2" fights="3" casts="158">
+    <move skills="49052001:1" weight="83" rest="0" casts="131"/>
+    <move skills="49052011:1" weight="17" rest="150" casts="27"/>
+  </npc>
+  <npc id="21900082" source="GMS2" fights="2" casts="52">
+    <move skills="49053001:1" weight="85" rest="50" casts="44"/>
+    <move skills="49053011:1" weight="15" rest="100" casts="8"/>
+  </npc>
+  <npc id="21900083" source="GMS2" fights="5" casts="246">
+    <move skills="49054001:1" weight="85" rest="100" casts="208"/>
+    <move skills="49054011:1" weight="15" rest="0" casts="38"/>
+  </npc>
+  <npc id="21900093" source="GMS2" fights="5" casts="89">
+    <move skills="49061001:1" weight="4" rest="0" casts="4"/>
+    <move skills="49061011:1" weight="48" rest="200" casts="43"/>
+    <move skills="49061021:1" weight="25" rest="0" casts="22"/>
+    <move skills="49061031:1" weight="22" rest="100" casts="20"/>
+  </npc>
+  <npc id="21900128" source="KMS2" fights="1" casts="165">
+    <move skills="49272011:1" weight="53" rest="950" casts="87"/>
+    <move skills="49272021:1" weight="47" rest="400" casts="78"/>
+  </npc>
+  <npc id="21900129" source="KMS2" fights="1" casts="177">
+    <move skills="40419011:1" weight="47" rest="1000" casts="83"/>
+    <move skills="40419021:1" weight="53" rest="500" casts="94"/>
+  </npc>
+  <npc id="21900130" source="KMS2" fights="1" casts="104">
+    <move skills="40417021:1" weight="55" rest="1150" casts="57"/>
+    <move skills="40417031:1" weight="45" rest="600" casts="47"/>
+  </npc>
+  <npc id="21900131" source="GMS2" fights="2" casts="83">
+    <move skills="49052001:1" weight="84" rest="0" casts="70"/>
+    <move skills="49052011:1" weight="16" rest="150" casts="13"/>
+  </npc>
+  <npc id="21900132" source="GMS2" fights="3" casts="40">
+    <move skills="49052001:1" weight="80" rest="0" casts="32"/>
+    <move skills="49052011:1" weight="20" rest="150" casts="8"/>
+  </npc>
+  <npc id="21900133" source="GMS2" fights="3" casts="40">
+    <move skills="49054001:1" weight="80" rest="100" casts="32"/>
+    <move skills="49054011:1" weight="20" rest="0" casts="8"/>
+  </npc>
+  <npc id="22000007" source="KMS2" fights="1" casts="18">
+    <move skills="60016001:1" weight="14" casts="2"/>
+    <move skills="60016031:1" weight="7" casts="1"/>
+    <move skills="60016041:1" weight="7" casts="1"/>
+    <move skills="60016042:1" weight="7" casts="1"/>
+    <move skills="60016051:1" weight="14" casts="2"/>
+    <move skills="60016051:2 60016051:3" weight="36" link="0" rest="0" casts="5"/>
+    <move skills="60016051:4" weight="7" casts="1"/>
+    <move skills="60016061:1" weight="7" casts="1"/>
+  </npc>
+  <npc id="22000015" source="KMS2" fights="1" casts="20">
+    <move skills="60033001:1" weight="20" rest="2200" casts="4"/>
+    <move skills="60033011:1" weight="25" rest="1350" casts="5"/>
+    <move skills="60033021:1" weight="15" casts="3"/>
+    <move skills="60033031:1" weight="15" casts="3"/>
+    <move skills="60033041:1" weight="10" casts="2"/>
+    <move skills="60033051:1" weight="15" casts="3"/>
+  </npc>
+  <npc id="22000022" source="KMS2" fights="5" casts="21">
+    <move skills="60001001:1" weight="100" hp="100-85" rest="2050" casts="12"/>
+    <move skills="60001021:1" weight="88" hp="40-0" rest="0" casts="7"/>
+    <move skills="60001031:1" weight="10" casts="2"/>
+  </npc>
+  <npc id="22000038" source="KMS2" fights="4" casts="38">
+    <move skills="60013001:1" weight="3" casts="1"/>
+    <move skills="60013002:1" weight="5" casts="2"/>
+    <move skills="60013003:1" weight="3" casts="1"/>
+    <move skills="60013005:1" weight="3" casts="1"/>
+    <move skills="60013011:1" weight="18" rest="1850" casts="7"/>
+    <move skills="60013021:1" weight="11" rest="0" casts="4"/>
+    <move skills="60013022:1" weight="21" rest="0" casts="8"/>
+    <move skills="60013023:1" weight="11" casts="4"/>
+    <move skills="60013032:1" weight="24" rest="100" casts="9"/>
+    <move skills="60013061:1" weight="3" casts="1"/>
+  </npc>
+  <npc id="22000042" source="GMS2" fights="1" casts="34">
+    <move skills="60028011:1" weight="15" rest="50" casts="4"/>
+    <move skills="60028021:1" weight="11" casts="3"/>
+    <move skills="60028031:1" weight="7" casts="2"/>
+    <move skills="60028051:1" weight="11" casts="3"/>
+    <move skills="60028061:1" weight="30" rest="0" casts="8"/>
+    <move skills="60028071:1 60028072:1" weight="26" link="100" rest="0" casts="7"/>
+  </npc>
+  <npc id="22090011" source="GMS2" fights="2" casts="63" stays="1">
+    <move skills="50100504:1" weight="8" hp="100-95" rest="1000" casts="5"/>
+    <move skills="50100505:1" weight="92" rest="1050" casts="58"/>
+  </npc>
+  <npc id="22090107" source="KMS2" fights="3" casts="25">
+    <move skills="50000264:1" weight="52" rest="0" casts="13"/>
+    <move skills="50000418:1" weight="8" casts="2"/>
+    <move skills="50000419:1" weight="4" casts="1"/>
+    <move skills="50000436:1" weight="4" casts="1"/>
+    <move skills="50000452:1" weight="20" rest="200" casts="5"/>
+    <move skills="50000456:1" weight="4" casts="1"/>
+    <move skills="50000457:1" weight="8" casts="2"/>
+  </npc>
+  <npc id="22300105" source="KMS2" fights="4" casts="28">
+    <move skills="60002001:1" weight="58" hp="100-80" rest="1500" casts="7"/>
+    <move skills="60002011:1" weight="25" rest="1600" casts="7"/>
+    <move skills="60002021:1" weight="7" casts="2"/>
+    <move skills="60002031:1" weight="4" casts="1"/>
+    <move skills="60002041:1" weight="7" casts="2"/>
+    <move skills="60002051:1" weight="11" casts="3"/>
+    <move skills="60002051:2" weight="50" hp="20-0" rest="0" casts="4"/>
+    <move skills="60002051:3" weight="7" casts="2"/>
+  </npc>
+  <npc id="22500020" source="KMS2" fights="1" casts="90" stays="1">
+    <move skills="50100092:2" weight="75" rest="50" casts="54"/>
+    <move skills="50100092:3 50100092:1" weight="25" link="5000" rest="250" casts="18"/>
+  </npc>
+  <npc id="23000113" source="GMS2" fights="2" casts="211">
+    <move skills="50001330:1" weight="1" casts="2"/>
+    <move skills="50001331:1 50001331:2" weight="2" link="50" rest="2950" casts="4"/>
+    <move skills="50001332:1" weight="2" rest="1350" casts="4"/>
+    <move skills="50001333:1" weight="1" casts="2"/>
+    <move skills="50001333:2" weight="15" hp="60-0" rest="50" casts="15"/>
+    <move skills="50001333:3" weight="2" rest="0" casts="5"/>
+    <move skills="50001333:4" weight="1" casts="2"/>
+    <move skills="50001333:22" weight="2" rest="50" casts="4"/>
+    <move skills="50001334:1" weight="4" rest="0" casts="9"/>
+    <move skills="50001334:2" weight="2" rest="1500" casts="5"/>
+    <move skills="50001335:1" weight="4" rest="1650" casts="8"/>
+    <move skills="50001336:1" weight="7" hp="100-80" rest="1900" casts="5"/>
+    <move skills="50001337:1" weight="5" rest="1200" casts="10"/>
+    <move skills="50001338:1" weight="8" hp="55-0" rest="0" casts="7"/>
+    <move skills="50001338:2" weight="12" hp="55-0" rest="50" casts="11"/>
+    <move skills="50001338:3" weight="1" casts="1"/>
+    <move skills="50001338:4" weight="15" hp="15-0" rest="0" casts="5"/>
+    <move skills="50001338:5" weight="8" hp="50-0" rest="2300" casts="6"/>
+    <move skills="50001339:1" weight="1" casts="2"/>
+    <move skills="50001340:1" weight="1" casts="2"/>
+    <move skills="50001341:1" weight="13" hp="100-50" rest="300" casts="17"/>
+    <move skills="50001342:1 50001342:2" weight="3" link="600" rest="100" casts="6"/>
+    <move skills="50001343:1" weight="6" rest="1200" casts="12"/>
+    <move skills="50001345:1" weight="1" casts="3"/>
+    <move skills="50001345:2" weight="19" hp="75-0" rest="0" casts="24"/>
+    <move skills="50001345:3" weight="1" casts="1"/>
+    <move skills="50001345:4" weight="1" casts="2"/>
+    <move skills="50001345:22" weight="2" rest="0" casts="4"/>
+    <move skills="50001346:1" weight="3" rest="400" casts="7"/>
+    <move skills="50001346:2" weight="3" rest="0" casts="7"/>
+    <move skills="50009999:1" weight="17" hp="100-95" rest="1350" casts="9"/>
+  </npc>
+  <npc id="23000144" source="GMS2" fights="1" casts="38" stays="1">
+    <move skills="50001282:1" weight="3" casts="1"/>
+    <move skills="50001282:2" weight="11" rest="4850" casts="4"/>
+    <move skills="50001282:4" weight="3" casts="1"/>
+    <move skills="50001282:32" weight="8" casts="3"/>
+    <move skills="50001283:1" weight="3" casts="1"/>
+    <move skills="50001283:2" weight="3" casts="1"/>
+    <move skills="50001283:24" weight="5" casts="2"/>
+    <move skills="50001283:25" weight="5" casts="2"/>
+    <move skills="50001283:26" weight="3" casts="1"/>
+    <move skills="50001283:27" weight="3" casts="1"/>
+    <move skills="50001283:29" weight="60" hp="30-0" rest="4600" casts="6"/>
+    <move skills="50001283:221" weight="3" casts="1"/>
+    <move skills="50001284:2" weight="75" hp="100-60" rest="2500" casts="9"/>
+    <move skills="50001285:1" weight="3" casts="1"/>
+    <move skills="50001285:3" weight="3" casts="1"/>
+    <move skills="50001286:1" weight="5" casts="2"/>
+    <move skills="50001286:2" weight="3" casts="1"/>
+  </npc>
+  <npc id="23100007" source="KMS2" fights="1" casts="26">
+    <move skills="50100396:1" weight="23" rest="2000" casts="6"/>
+    <move skills="50100396:2" weight="27" rest="900" casts="7"/>
+    <move skills="50100400:1" weight="12" casts="3"/>
+    <move skills="50100401:2" weight="4" casts="1"/>
+    <move skills="50100402:1" weight="60" hp="25-0" casts="3"/>
+    <move skills="50100402:2" weight="8" casts="2"/>
+    <move skills="50100403:1" weight="4" casts="1"/>
+    <move skills="50100403:2" weight="4" casts="1"/>
+    <move skills="50100405:5" weight="4" casts="1"/>
+    <move skills="50100405:6" weight="4" casts="1"/>
+  </npc>
+  <npc id="23100021" source="GMS2" fights="1" casts="28">
+    <move skills="50000375:1" weight="4" casts="1"/>
+    <move skills="50000377:4" weight="4" casts="1"/>
+    <move skills="50000377:6" weight="4" casts="1"/>
+    <move skills="50000377:7" weight="4" casts="1"/>
+    <move skills="50000377:8" weight="8" casts="2"/>
+    <move skills="50000378:1" weight="4" casts="1"/>
+    <move skills="50000380:1 50000380:2" weight="17" link="950" rest="1300" casts="4"/>
+    <move skills="50000380:3" weight="8" casts="2"/>
+    <move skills="50000381:1" weight="17" rest="50" casts="4"/>
+    <move skills="50000381:2" weight="12" casts="3"/>
+    <move skills="50000383:1" weight="8" casts="2"/>
+    <move skills="50000384:1" weight="4" casts="1"/>
+    <move skills="50000388:3" weight="4" casts="1"/>
+  </npc>
+  <npc id="23100025" source="GMS2" fights="1" casts="33">
+    <move skills="50100350:1" weight="6" casts="2"/>
+    <move skills="50100350:3" weight="3" casts="1"/>
+    <move skills="50100351:1" weight="6" casts="2"/>
+    <move skills="50100352:1" weight="3" casts="1"/>
+    <move skills="50100353:1" weight="3" casts="1"/>
+    <move skills="50100354:1" weight="3" casts="1"/>
+    <move skills="50100355:11" weight="9" casts="3"/>
+    <move skills="50100355:12" weight="9" casts="3"/>
+    <move skills="50100355:13" weight="9" casts="3"/>
+    <move skills="50100355:14" weight="9" casts="3"/>
+    <move skills="50100355:15" weight="9" casts="3"/>
+    <move skills="50100355:16" weight="3" casts="1"/>
+    <move skills="50100355:17" weight="3" casts="1"/>
+    <move skills="50100356:1" weight="67" hp="25-0" casts="4"/>
+    <move skills="50100357:2" weight="3" casts="1"/>
+    <move skills="50100359:2" weight="3" casts="1"/>
+    <move skills="50100360:1" weight="3" casts="1"/>
+    <move skills="50100362:1" weight="3" casts="1"/>
+  </npc>
+  <npc id="23100039" source="KMS2" fights="1" casts="27">
+    <move skills="50100850:1" weight="9" casts="2"/>
+    <move skills="50100850:2 50100850:3" weight="17" link="0" rest="0" casts="4"/>
+    <move skills="50100850:4" weight="9" casts="2"/>
+    <move skills="50100850:5" weight="9" casts="2"/>
+    <move skills="50100851:1" weight="4" casts="1"/>
+    <move skills="50100851:4" weight="4" casts="1"/>
+    <move skills="50100851:5" weight="4" casts="1"/>
+    <move skills="50100851:6" weight="4" casts="1"/>
+    <move skills="50100852:2" weight="4" casts="1"/>
+    <move skills="50100852:11" weight="4" casts="1"/>
+    <move skills="50100853:1" weight="4" casts="1"/>
+    <move skills="50100853:2" weight="4" casts="1"/>
+    <move skills="50100853:4" weight="4" casts="1"/>
+    <move skills="50100853:11" weight="4" casts="1"/>
+    <move skills="50100857:1" weight="4" casts="1"/>
+    <move skills="50100858:1" weight="9" casts="2"/>
+  </npc>
+  <npc id="23100041" source="KMS2" fights="1" casts="51">
+    <move skills="50100855:1" weight="4" hp="30-5" casts="1"/>
+    <move skills="50100856:1" weight="8" hp="30-0" casts="2"/>
+    <move skills="50100857:1" weight="75" hp="100-90" casts="3"/>
+    <move skills="50100858:1" weight="25" hp="100-90" casts="1"/>
+    <move skills="50100862:1" weight="9" hp="30-5" casts="2"/>
+    <move skills="50100862:5" weight="8" hp="30-0" casts="2"/>
+    <move skills="50100863:1" weight="4" hp="30-5" casts="1"/>
+    <move skills="50100866:1" weight="8" hp="35-0" casts="2"/>
+    <move skills="50100867:1" weight="10" hp="95-45" casts="2"/>
+    <move skills="50100867:2" weight="10" hp="95-45" casts="2"/>
+    <move skills="50100867:3" weight="9" hp="95-40" casts="2"/>
+    <move skills="50100867:4" weight="10" rest="500" casts="5"/>
+    <move skills="50100867:6" weight="12" hp="50-25" casts="1"/>
+    <move skills="50100867:41" weight="8" rest="750" casts="4"/>
+    <move skills="50100867:44" weight="12" rest="0" casts="6"/>
+    <move skills="50100868:1" weight="9" hp="85-60" casts="1"/>
+    <move skills="50100869:1" weight="4" hp="30-5" casts="1"/>
+    <move skills="50100869:2" weight="4" hp="30-5" casts="1"/>
+    <move skills="50100871:1" weight="9" hp="30-5" casts="2"/>
+    <move skills="50100871:2" weight="9" hp="30-5" casts="2"/>
+    <move skills="50100871:3" weight="9" hp="30-5" casts="2"/>
+    <move skills="50100872:1" weight="4" hp="25-0" casts="1"/>
+    <move skills="50100872:2" weight="44" hp="15-0" casts="4"/>
+    <move skills="50100872:3" weight="4" hp="25-0" casts="1"/>
+  </npc>
+  <npc id="23100077" source="GMS2" fights="1" casts="31">
+    <move skills="50100750:1" weight="42" hp="100-50" rest="3100" casts="5"/>
+    <move skills="50100751:1" weight="6" casts="2"/>
+    <move skills="50100754:1" weight="3" casts="1"/>
+    <move skills="50100756:1" weight="10" casts="3"/>
+    <move skills="50100757:1" weight="3" casts="1"/>
+    <move skills="50100757:2" weight="77" hp="15-0" rest="1000" casts="10"/>
+    <move skills="50100757:3" weight="6" casts="2"/>
+    <move skills="50100757:4" weight="3" casts="1"/>
+    <move skills="50100762:1" weight="3" casts="1"/>
+    <move skills="50100763:1" weight="10" casts="3"/>
+    <move skills="50100764:1" weight="3" casts="1"/>
+    <move skills="50100765:1" weight="3" casts="1"/>
+  </npc>
+  <npc id="23100100" source="KMS2" fights="1" casts="24">
+    <move skills="50000232:2" weight="10" casts="2"/>
+    <move skills="50000268:1 50000268:2" weight="30" link="100" rest="650" casts="6"/>
+    <move skills="50000268:3" weight="10" casts="2"/>
+    <move skills="50001000:1" weight="5" casts="1"/>
+    <move skills="50001001:2" weight="5" casts="1"/>
+    <move skills="50001010:1" weight="10" casts="2"/>
+    <move skills="50001010:2" weight="20" rest="1750" casts="4"/>
+    <move skills="50001010:3" weight="10" casts="2"/>
+  </npc>
+  <npc id="23190066" source="KMS2" fights="1" casts="177">
+    <move skills="50101200:1" weight="22" rest="1250" casts="34"/>
+    <move skills="50101201:1 50101201:2" weight="12" link="0" rest="2500" casts="19"/>
+    <move skills="50101202:1" weight="14" rest="0" casts="21"/>
+    <move skills="50101202:2" weight="10" rest="1200" casts="15"/>
+    <move skills="50101202:3 50101202:4" weight="4" link="0" rest="1550" casts="6"/>
+    <move skills="50101203:1" weight="14" rest="3050" casts="21"/>
+    <move skills="50101204:1" weight="2" casts="3"/>
+    <move skills="50101204:2" weight="52" hp="35-0" rest="0" casts="30"/>
+    <move skills="50101205:2" weight="2" casts="3"/>
+  </npc>
+  <npc id="23200016" source="GMS2" fights="1" casts="77" stays="1">
+    <move skills="50100389:1" weight="12" hp="90-60" casts="2"/>
+    <move skills="50100390:1" weight="10" rest="2150" casts="8"/>
+    <move skills="50100390:2" weight="25" rest="600" casts="19"/>
+    <move skills="50100391:1" weight="7" hp="100-55" casts="2"/>
+    <move skills="50100391:2" weight="6" hp="55-20" casts="2"/>
+    <move skills="50100392:1" weight="4" hp="50-0" casts="2"/>
+    <move skills="50100393:1" weight="10" rest="2100" casts="8"/>
+    <move skills="50100394:1" weight="4" hp="55-0" casts="2"/>
+    <move skills="50100394:2" weight="7" hp="15-0" casts="1"/>
+    <move skills="50100395:1" weight="12" hp="100-90" casts="1"/>
+    <move skills="50100395:2" weight="4" casts="3"/>
+    <move skills="50100395:3" weight="4" hp="50-0" casts="2"/>
+    <move skills="50100398:2" weight="3" hp="45-20" casts="1"/>
+    <move skills="50100402:1" weight="14" rest="0" casts="11"/>
+    <move skills="50100402:2" weight="9" rest="200" casts="7"/>
+    <move skills="50100405:3" weight="6" hp="85-60" casts="1"/>
+    <move skills="50100405:5" weight="3" hp="75-0" casts="2"/>
+    <move skills="50100405:6" weight="7" hp="15-0" casts="1"/>
+    <move skills="50100406:1" weight="3" hp="55-30" casts="1"/>
+    <move skills="50100406:2" weight="3" hp="55-30" casts="1"/>
+  </npc>
+  <npc id="23200077" source="KMS2" fights="1" casts="67">
+    <move skills="50100734:1 50100734:2" weight="26" hp="100-65" link="0" rest="2800" casts="7"/>
+    <move skills="50100734:11 50100734:12" weight="7" link="0" rest="3900" casts="4"/>
+    <move skills="50100735:1" weight="5" hp="100-80" casts="1"/>
+    <move skills="50100736:1" weight="7" hp="80-55" casts="1"/>
+    <move skills="50100737:1" weight="11" hp="60-35" casts="1"/>
+    <move skills="50100740:1" weight="6" hp="100-55" casts="2"/>
+    <move skills="50100741:1" weight="4" casts="2"/>
+    <move skills="50100741:2" weight="23" rest="950" casts="13"/>
+    <move skills="50100741:3" weight="7" rest="50" casts="4"/>
+    <move skills="50100741:4" weight="7" hp="15-0" casts="1"/>
+    <move skills="50100741:5" weight="5" hp="100-80" casts="1"/>
+    <move skills="50100741:44" weight="14" hp="20-0" casts="2"/>
+    <move skills="50100742:1" weight="8" hp="75-50" casts="1"/>
+    <move skills="50100743:1" weight="14" hp="60-10" casts="2"/>
+    <move skills="50100744:2" weight="8" hp="75-50" casts="1"/>
+    <move skills="50100745:1" weight="20" hp="35-10" casts="1"/>
+    <move skills="50100747:1" weight="9" rest="1150" casts="5"/>
+    <move skills="50100747:2" weight="19" hp="60-0" rest="1600" casts="5"/>
+    <move skills="50100748:3" weight="5" hp="100-80" casts="1"/>
+    <move skills="50100749:3" weight="7" hp="80-55" casts="1"/>
+  </npc>
+  <npc id="23200085" source="GMS2" fights="2" casts="134">
+    <move skills="49500001:1" weight="25" rest="0" casts="29"/>
+    <move skills="49500002:1" weight="13" rest="550" casts="15"/>
+    <move skills="49500003:1" weight="11" rest="1100" casts="13"/>
+    <move skills="49500003:2" weight="4" rest="2250" casts="4"/>
+    <move skills="49500004:1" weight="2" casts="2"/>
+    <move skills="49500005:1" weight="14" rest="1050" casts="16"/>
+    <move skills="49500006:1" weight="13" rest="1850" casts="15"/>
+    <move skills="49500007:1 49500007:2" weight="7" link="50" rest="3750" casts="8"/>
+    <move skills="49500008:1 49500008:2" weight="11" link="100" rest="4450" casts="12"/>
+  </npc>
+  <npc id="23501101" source="GMS2" fights="1" casts="50">
+    <move skills="60300001:1" weight="15" hp="100-80" casts="2"/>
+    <move skills="60300002:1" weight="8" casts="3"/>
+    <move skills="60300002:2" weight="8" casts="3"/>
+    <move skills="60300003:1" weight="19" rest="0" casts="7"/>
+    <move skills="60300004:1" weight="11" rest="0" casts="4"/>
+    <move skills="60300004:2" weight="12" hp="85-35" casts="2"/>
+    <move skills="60300004:3" weight="12" hp="85-35" casts="2"/>
+    <move skills="60300004:4" weight="12" hp="85-35" casts="2"/>
+    <move skills="60300005:1" weight="11" rest="1350" casts="4"/>
+    <move skills="60300007:1 60300007:2 60300006:1" weight="55" hp="40-0" link="0" rest="1500" casts="6"/>
+    <move skills="60300008:1" weight="20" hp="20-0" casts="1"/>
+    <move skills="60300009:1" weight="20" hp="20-0" casts="1"/>
+  </npc>
+  <npc id="23501111" source="GMS2" fights="1" casts="40">
+    <move skills="60300101:1" weight="12" rest="600" casts="4"/>
+    <move skills="60300102:1" weight="17" hp="100-90" casts="1"/>
+    <move skills="60300103:1" weight="9" casts="3"/>
+    <move skills="60300104:1" weight="9" casts="3"/>
+    <move skills="60300104:2" weight="9" casts="3"/>
+    <move skills="60300104:3" weight="14" hp="95-55" casts="2"/>
+    <move skills="60300105:2" weight="14" hp="50-25" casts="1"/>
+    <move skills="60300105:3" weight="14" hp="50-25" casts="1"/>
+    <move skills="60300106:1" weight="10" hp="85-35" casts="2"/>
+    <move skills="60300106:2" weight="11" hp="60-35" casts="1"/>
+    <move skills="60300106:3" weight="11" hp="55-30" casts="1"/>
+    <move skills="60300106:4" weight="8" hp="85-60" casts="1"/>
+    <move skills="60300108:1" weight="50" hp="15-0" casts="1"/>
+    <move skills="60300111:1" weight="9" hp="100-50" casts="2"/>
+    <move skills="60300112:1 60300112:2 60300112:3" weight="12" link="0" rest="150" casts="4"/>
+    <move skills="60300113:1" weight="9" hp="85-5" casts="2"/>
+  </npc>
+  <npc id="23501121" source="GMS2" fights="1" casts="59">
+    <move skills="50001331:1" weight="7" hp="90-65" casts="1"/>
+    <move skills="50001331:2" weight="7" hp="90-65" casts="1"/>
+    <move skills="50001333:1" weight="4" hp="85-0" casts="2"/>
+    <move skills="50001333:2" weight="25" rest="0" casts="15"/>
+    <move skills="50001333:3" weight="7" rest="0" casts="4"/>
+    <move skills="50001333:4" weight="6" hp="75-50" casts="1"/>
+    <move skills="50001333:22" weight="7" rest="50" casts="4"/>
+    <move skills="50001334:1" weight="5" casts="3"/>
+    <move skills="50001334:2" weight="5" casts="3"/>
+    <move skills="50001335:1" weight="25" hp="55-30" casts="1"/>
+    <move skills="50001338:1" weight="5" casts="3"/>
+    <move skills="50001338:2" weight="12" rest="50" casts="7"/>
+    <move skills="50001338:3" weight="4" hp="25-0" casts="1"/>
+    <move skills="50001338:4" weight="5" casts="3"/>
+    <move skills="50001338:5" weight="5" casts="3"/>
+    <move skills="50001339:1" weight="10" hp="45-20" casts="1"/>
+    <move skills="50001340:1" weight="25" hp="55-30" casts="1"/>
+    <move skills="50001341:1" weight="20" hp="60-35" casts="1"/>
+    <move skills="50001342:1" weight="6" hp="40-0" casts="2"/>
+    <move skills="50001342:2" weight="6" hp="40-0" casts="2"/>
+  </npc>
+  <npc id="23501201" source="GMS2" fights="1" casts="18">
+    <move skills="50001355:33" weight="8" casts="1"/>
+    <move skills="60300001:2" weight="8" casts="1"/>
+    <move skills="60300002:1" weight="8" casts="1"/>
+    <move skills="60300002:2" weight="8" casts="1"/>
+    <move skills="60300003:1" weight="8" casts="1"/>
+    <move skills="60300006:12" weight="8" casts="1"/>
+    <move skills="60300006:13" weight="8" casts="1"/>
+    <move skills="60300017:1 60300017:5" weight="38" link="0" rest="2550" casts="5"/>
+    <move skills="60300017:14" weight="8" casts="1"/>
+  </npc>
+  <npc id="23501211" source="GMS2" fights="1" casts="25">
+    <move skills="60300101:2" weight="16" rest="3200" casts="4"/>
+    <move skills="60300102:1" weight="12" casts="3"/>
+    <move skills="60300103:1" weight="24" rest="0" casts="6"/>
+    <move skills="60300104:1" weight="12" casts="3"/>
+    <move skills="60300104:2" weight="12" casts="3"/>
+    <move skills="60300104:3" weight="12" casts="3"/>
+    <move skills="60300116:11" weight="8" casts="2"/>
+    <move skills="60300116:12" weight="4" casts="1"/>
+  </npc>
+  <npc id="23502021" source="GMS2" fights="1" casts="248" stays="1">
+    <move skills="50002200:1" weight="3" rest="0" casts="7"/>
+    <move skills="50002200:2" weight="18" hp="100-15" rest="200" casts="32"/>
+    <move skills="50002200:3" weight="9" rest="0" casts="20"/>
+    <move skills="50002200:4" weight="8" rest="0" casts="17"/>
+    <move skills="50002200:5" weight="2" rest="250" casts="5"/>
+    <move skills="50002200:6" weight="3" rest="2000" casts="7"/>
+    <move skills="50002201:1" weight="1" casts="3"/>
+    <move skills="50002201:2" weight="1" casts="3"/>
+    <move skills="50002201:3" weight="1" casts="3"/>
+    <move skills="50002201:22" weight="11" hp="90-65" casts="1"/>
+    <move skills="50002201:33" weight="3" rest="3800" casts="6"/>
+    <move skills="50002202:1" weight="1" casts="3"/>
+    <move skills="50002202:2" weight="1" casts="3"/>
+    <move skills="50002204:1" weight="7" hp="65-0" rest="2050" casts="10"/>
+    <move skills="50002205:1" weight="2" rest="1600" casts="4"/>
+    <move skills="50002205:2" weight="1" hp="30-5" casts="1"/>
+    <move skills="50002205:3" weight="9" hp="15-0" rest="0" casts="4"/>
+    <move skills="50002206:1" weight="3" hp="100-90" casts="2"/>
+    <move skills="50002206:2" weight="1" hp="30-5" casts="1"/>
+    <move skills="50002207:1" weight="3" hp="95-70" casts="1"/>
+    <move skills="50002207:11" weight="4" hp="50-25" casts="1"/>
+    <move skills="50002208:1" weight="1" casts="3"/>
+    <move skills="50002208:2" weight="1" casts="3"/>
+    <move skills="50002208:3" weight="1" hp="100-90" casts="1"/>
+    <move skills="50002209:1" weight="2" hp="25-0" casts="2"/>
+    <move skills="50002210:1" weight="1" hp="25-0" casts="1"/>
+    <move skills="50002210:2" weight="1" hp="25-0" casts="1"/>
+    <move skills="50002211:1 50002211:2" weight="10" link="450" rest="800" casts="22"/>
+    <move skills="50002211:11" weight="4" hp="75-50" casts="1"/>
+    <move skills="50002211:12" weight="4" hp="65-30" casts="2"/>
+    <move skills="50002211:13" weight="1" hp="25-0" casts="1"/>
+    <move skills="50002213:2" weight="1" hp="25-0" casts="1"/>
+    <move skills="50002214:1" weight="1" hp="100-90" casts="1"/>
+    <move skills="50002215:1" weight="1" hp="100-90" casts="1"/>
+    <move skills="50002215:2" weight="2" hp="25-0" casts="2"/>
+    <move skills="50002216:1" weight="2" rest="850" casts="4"/>
+    <move skills="50002216:3" weight="8" hp="20-0" rest="500" casts="7"/>
+    <move skills="50002216:4" weight="1" casts="3"/>
+    <move skills="50002216:33" weight="1" casts="3"/>
+    <move skills="50002217:1" weight="1" hp="30-5" casts="1"/>
+    <move skills="50002218:1" weight="23" hp="15-0" rest="0" casts="10"/>
+    <move skills="50002218:2" weight="9" hp="15-0" rest="0" casts="4"/>
+    <move skills="50002218:3" weight="7" hp="15-0" casts="3"/>
+    <move skills="50002218:4" weight="1" hp="20-0" casts="1"/>
+    <move skills="50002218:5" weight="1" hp="25-0" casts="1"/>
+    <move skills="50002218:6" weight="20" hp="15-0" rest="1200" casts="9"/>
+  </npc>
+  <npc id="24000002" source="KMS2" fights="39" casts="56">
+    <move skills="40087001:1" weight="97" hp="100-20" rest="1150" casts="37"/>
+    <move skills="40087011:1" weight="95" hp="50-0" casts="19"/>
+  </npc>
+  <npc id="24000203" source="KMS2" fights="11" casts="122">
+    <move skills="50000220:1" weight="75" rest="0" casts="91"/>
+    <move skills="50000221:1" weight="25" rest="50" casts="31"/>
+  </npc>
+  <npc id="24000204" source="KMS2" fights="108" casts="374">
+    <move skills="40108001:1" weight="51" rest="1100" casts="189"/>
+    <move skills="40108011:1" weight="49" rest="550" casts="185"/>
+  </npc>
+  <npc id="24000206" source="KMS2" fights="38" casts="155">
+    <move skills="40144001:1" weight="32" rest="1000" casts="50"/>
+    <move skills="40144011:1" weight="68" rest="650" casts="105"/>
+  </npc>
+  <npc id="24000216" source="KMS2" fights="191" casts="511">
+    <move skills="40262001:1" weight="44" rest="1050" casts="226"/>
+    <move skills="40262011:1" weight="56" rest="550" casts="285"/>
+  </npc>
+  <npc id="24000405" source="GMS2" fights="1" casts="25">
+    <move skills="60037001:1" weight="68" rest="0" casts="17"/>
+    <move skills="60037011:1" weight="4" casts="1"/>
+    <move skills="60037021:1" weight="4" casts="1"/>
+    <move skills="60037041:1" weight="24" rest="950" casts="6"/>
+  </npc>
+  <npc id="24000407" source="GMS2" fights="10" casts="16">
+    <move skills="60037001:1 60037031:1" weight="100" link="50" casts="10"/>
+  </npc>
+  <npc id="24000409" source="GMS2" fights="1" casts="44" stays="1">
+    <move skills="60036001:1" weight="40" hp="100-55" rest="0" casts="6"/>
+    <move skills="60036011:1" weight="35" hp="45-0" rest="0" casts="9"/>
+    <move skills="60036021:1" weight="7" casts="3"/>
+    <move skills="60036031:1" weight="14" rest="0" casts="6"/>
+    <move skills="60036061:1" weight="11" rest="3900" casts="5"/>
+    <move skills="60036081:1" weight="5" hp="50-25" casts="1"/>
+    <move skills="60036091:1" weight="9" rest="0" casts="4"/>
+    <move skills="60036101:1" weight="23" rest="0" casts="10"/>
+  </npc>
+  <npc id="24000513" source="GMS2" fights="1" casts="25">
+    <move skills="60044001:1" weight="8" casts="2"/>
+    <move skills="60044001:2" weight="20" rest="0" casts="5"/>
+    <move skills="60044011:1" weight="4" casts="1"/>
+    <move skills="60044011:2" weight="4" casts="1"/>
+    <move skills="60044021:2" weight="12" casts="3"/>
+    <move skills="60044031:1" weight="12" casts="3"/>
+    <move skills="60044031:2" weight="8" casts="2"/>
+    <move skills="60044041:1" weight="8" casts="2"/>
+    <move skills="60044051:1" weight="8" casts="2"/>
+    <move skills="60044051:2" weight="8" casts="2"/>
+    <move skills="60044071:1" weight="4" casts="1"/>
+    <move skills="60044071:2" weight="4" casts="1"/>
+  </npc>
+  <npc id="24000514" source="GMS2" fights="1" casts="15">
+    <move skills="60045001:1" weight="40" rest="0" casts="6"/>
+    <move skills="60045011:1" weight="7" casts="1"/>
+    <move skills="60045021:1" weight="20" casts="3"/>
+    <move skills="60045031:1" weight="13" casts="2"/>
+    <move skills="60045061:1" weight="7" casts="1"/>
+    <move skills="60045071:1" weight="7" casts="1"/>
+    <move skills="60045081:1" weight="7" casts="1"/>
+  </npc>
+  <npc id="24000516" source="GMS2" fights="1" casts="45">
+    <move skills="60046001:1" weight="27" rest="1500" casts="12"/>
+    <move skills="60046011:1" weight="24" rest="1500" casts="11"/>
+    <move skills="60046021:1" weight="9" rest="0" casts="4"/>
+    <move skills="60046031:1" weight="11" rest="1450" casts="5"/>
+    <move skills="60046041:1" weight="9" rest="1700" casts="4"/>
+    <move skills="60046051:1" weight="11" rest="200" casts="5"/>
+    <move skills="60046061:1" weight="9" rest="0" casts="4"/>
+  </npc>
+  <npc id="24000610" source="GMS2" fights="10" casts="16">
+    <move skills="40142001:1" weight="12" casts="2"/>
+    <move skills="40142011:1" weight="88" rest="1100" casts="14"/>
+  </npc>
+  <npc id="24000613" source="GMS2" fights="1" casts="33">
+    <move skills="60047014:1" weight="48" rest="0" casts="16"/>
+    <move skills="60047019:1" weight="36" rest="50" casts="12"/>
+    <move skills="60047019:2" weight="15" rest="100" casts="5"/>
+  </npc>
+  <npc id="24000615" source="GMS2" fights="4" casts="71">
+    <move skills="60048001:1" weight="6" casts="4"/>
+    <move skills="60048011:1" weight="11" rest="0" casts="8"/>
+    <move skills="60048011:2" weight="31" rest="0" casts="22"/>
+    <move skills="60048011:3" weight="4" casts="3"/>
+    <move skills="60048011:12" weight="15" rest="0" casts="11"/>
+    <move skills="60048011:42" weight="30" rest="0" casts="21"/>
+    <move skills="60048021:1" weight="3" casts="2"/>
+  </npc>
+  <npc id="24000802" source="GMS2" fights="1" casts="18">
+    <move skills="49062001:1" weight="17" casts="3"/>
+    <move skills="49062011:1" weight="83" rest="500" casts="15"/>
+  </npc>
+  <npc id="24001507" source="KMS2" fights="1" casts="23">
+    <move skills="60077001:1" weight="26" rest="100" casts="6"/>
+    <move skills="60077011:1" weight="13" casts="3"/>
+    <move skills="60077021:1" weight="9" casts="2"/>
+    <move skills="60077031:1" weight="9" casts="2"/>
+    <move skills="60077041:1" weight="22" rest="50" casts="5"/>
+    <move skills="60077051:1" weight="4" casts="1"/>
+    <move skills="60077071:1" weight="17" rest="0" casts="4"/>
+  </npc>
+  <npc id="24001807" source="KMS2" fights="1" casts="35">
+    <move skills="49161001:1" weight="51" rest="0" casts="18"/>
+    <move skills="49161011:1" weight="11" rest="50" casts="4"/>
+    <move skills="49161021:1" weight="14" rest="1650" casts="5"/>
+    <move skills="49161031:1" weight="11" rest="0" casts="4"/>
+    <move skills="49161041:1" weight="11" rest="50" casts="4"/>
+  </npc>
+  <npc id="24001904" source="KMS2" fights="1" casts="49">
+    <move skills="60091001:1" weight="24" rest="0" casts="12"/>
+    <move skills="60091011:1" weight="53" rest="0" casts="26"/>
+    <move skills="60091031:1" weight="10" rest="3200" casts="5"/>
+    <move skills="60091041:1" weight="6" hp="90-25" casts="2"/>
+    <move skills="60091051:1" weight="6" hp="90-25" casts="2"/>
+    <move skills="60091061:1" weight="8" hp="80-25" casts="2"/>
+  </npc>
+  <npc id="24002106" source="KMS2" fights="15" casts="202">
+    <move skills="60097001:1 60097051:1 60097061:1" weight="32" link="0" rest="50" casts="36"/>
+    <move skills="60097011:1 60097021:1" weight="25" link="0" rest="1600" casts="28"/>
+    <move skills="60097031:1" weight="43" rest="1600" casts="49"/>
+  </npc>
+  <npc id="24002107" source="KMS2" fights="1" casts="28">
+    <move skills="60095001:1" weight="18" rest="0" casts="5"/>
+    <move skills="60095011:1" weight="54" rest="2450" casts="15"/>
+    <move skills="60095021:1" weight="14" rest="100" casts="4"/>
+    <move skills="60095031:1" weight="4" casts="1"/>
+    <move skills="60095041:1" weight="4" casts="1"/>
+    <move skills="60095051:1" weight="7" casts="2"/>
+  </npc>
+  <npc id="24002109" source="KMS2" fights="1" casts="117">
+    <move skills="60097001:1" weight="25" rest="950" casts="15"/>
+    <move skills="60097011:1" weight="10" rest="0" casts="6"/>
+    <move skills="60097021:1" weight="11" hp="100-60" casts="2"/>
+    <move skills="60097041:1 60097051:1 60097061:1 60097031:1" weight="33" link="0" rest="1050" casts="20"/>
+    <move skills="60097071:1" weight="12" rest="100" casts="7"/>
+    <move skills="60097081:1" weight="10" rest="0" casts="6"/>
+    <move skills="60097091:1" weight="7" rest="150" casts="4"/>
+  </npc>
+  <npc id="24002991" source="GMS2" fights="1" casts="50">
+    <move skills="60088001:1" weight="43" hp="100-75" rest="0" casts="6"/>
+    <move skills="60088001:2" weight="10" hp="65-40" casts="1"/>
+    <move skills="60088011:1" weight="13" rest="0" casts="5"/>
+    <move skills="60088031:1" weight="10" hp="90-35" casts="2"/>
+    <move skills="60088041:1" weight="6" hp="95-20" casts="2"/>
+    <move skills="60088041:2" weight="9" hp="75-20" casts="2"/>
+    <move skills="60088051:1" weight="11" rest="50" casts="4"/>
+    <move skills="60088061:1" weight="6" hp="55-30" casts="1"/>
+    <move skills="60088071:1" weight="21" rest="0" casts="8"/>
+    <move skills="60088081:1" weight="13" hp="45-20" casts="2"/>
+    <move skills="60088081:2 60088081:3 60088081:4 60088081:5" weight="11" link="0" casts="4"/>
+    <move skills="60088081:6" weight="7" hp="45-20" casts="1"/>
+  </npc>
+  <npc id="24002994" source="GMS2" fights="12" casts="44">
+    <move skills="40203021:1" weight="73" rest="1050" casts="32"/>
+    <move skills="40203031:1" weight="35" hp="100-95" rest="250" casts="12"/>
+  </npc>
+  <npc id="24100002" source="GMS2" fights="3" casts="26">
+    <move skills="42000101:1" weight="35" rest="1150" casts="9"/>
+    <move skills="42000201:1" weight="50" rest="850" casts="13"/>
+    <move skills="42000301:1" weight="15" casts="4"/>
+  </npc>
+  <npc id="24100003" source="GMS2" fights="3" casts="26">
+    <move skills="42010101:1" weight="23" rest="850" casts="6"/>
+    <move skills="42010201:1" weight="27" rest="1100" casts="7"/>
+    <move skills="42010301:1" weight="23" rest="1200" casts="6"/>
+    <move skills="42010401:1" weight="27" rest="1150" casts="7"/>
+  </npc>
+  <npc id="24120001" source="GMS2" fights="6" casts="91">
+    <move skills="60200001:1" weight="15" rest="1500" casts="13"/>
+    <move skills="60200002:1" weight="2" casts="2"/>
+    <move skills="60200003:1" weight="2" casts="2"/>
+    <move skills="60200004:1" weight="1" casts="1"/>
+    <move skills="60200004:2" weight="1" casts="1"/>
+    <move skills="60200005:1" weight="6" rest="1150" casts="5"/>
+    <move skills="60200006:1" weight="5" rest="1050" casts="4"/>
+    <move skills="60200006:2" weight="5" rest="1650" casts="4"/>
+    <move skills="60200007:1" weight="26" rest="100" casts="22"/>
+    <move skills="60200007:2" weight="13" rest="0" casts="11"/>
+    <move skills="60200007:3" weight="11" rest="150" casts="9"/>
+    <move skills="60200008:1" weight="2" casts="2"/>
+    <move skills="60200009:1 60200009:2" weight="8" link="0" rest="5000" casts="7"/>
+    <move skills="60200013:1" weight="1" casts="1"/>
+  </npc>
+  <npc id="24120005" source="GMS2" fights="1" casts="22">
+    <move skills="60200001:1" weight="23" rest="1500" casts="5"/>
+    <move skills="60200002:1" weight="23" rest="800" casts="5"/>
+    <move skills="60200003:1" weight="9" casts="2"/>
+    <move skills="60200004:1" weight="9" casts="2"/>
+    <move skills="60200004:2" weight="9" casts="2"/>
+    <move skills="60200005:1" weight="9" casts="2"/>
+    <move skills="60200007:1" weight="9" casts="2"/>
+    <move skills="60200007:2" weight="9" casts="2"/>
+  </npc>
+  <npc id="29000027" source="KMS2" fights="23" casts="219">
+    <move skills="50000218:1" weight="79" rest="100" casts="174"/>
+    <move skills="50000219:1" weight="21" rest="100" casts="45"/>
+  </npc>
+  <npc id="29000046" source="GMS2" fights="8" casts="29">
+    <move skills="60002001:1" weight="50" hp="100-95" casts="4"/>
+    <move skills="60002011:1" weight="50" hp="100-60" rest="1500" casts="5"/>
+    <move skills="60002021:1" weight="3" casts="1"/>
+    <move skills="60002031:1" weight="3" casts="1"/>
+    <move skills="60002041:1" weight="10" casts="3"/>
+    <move skills="60002051:1" weight="17" casts="5"/>
+    <move skills="60002051:2" weight="54" hp="15-0" rest="0" casts="7"/>
+    <move skills="60002051:3" weight="10" casts="3"/>
+  </npc>
+  <npc id="29000105" source="GMS2" fights="1" casts="16">
+    <move skills="60154001:1" weight="62" rest="1150" casts="10"/>
+    <move skills="60154011:1" weight="38" rest="500" casts="6"/>
+  </npc>
+  <npc id="29000106" source="GMS2" fights="2" casts="21">
+    <move skills="60155001:1" weight="48" rest="1100" casts="10"/>
+    <move skills="60155011:1" weight="52" rest="550" casts="11"/>
+  </npc>
+  <npc id="29000108" source="GMS2" fights="1" casts="17">
+    <move skills="60155001:1" weight="59" rest="1100" casts="10"/>
+    <move skills="60155011:1" weight="41" rest="550" casts="7"/>
+  </npc>
+  <npc id="29000166" source="GMS2" fights="2" casts="74">
+    <move skills="49301301:1" weight="4" casts="3"/>
+    <move skills="49301311:1" weight="16" rest="100" casts="12"/>
+    <move skills="49301321:1" weight="31" rest="0" casts="23"/>
+    <move skills="49301331:1" weight="16" rest="200" casts="12"/>
+    <move skills="49301332:1" weight="7" rest="100" casts="5"/>
+    <move skills="49301333:1" weight="8" rest="200" casts="6"/>
+    <move skills="49301334:1" weight="3" casts="2"/>
+    <move skills="49301341:1" weight="15" rest="50" casts="11"/>
+  </npc>
+  <npc id="29000203" source="KMS2" fights="1" casts="60">
+    <move skills="50101111:1" weight="7" hp="100-55" casts="2"/>
+    <move skills="50101111:2" weight="25" hp="55-30" casts="1"/>
+    <move skills="50101112:1" weight="25" hp="65-40" casts="1"/>
+    <move skills="50101113:1" weight="11" hp="15-0" casts="1"/>
+    <move skills="50101114:1" weight="5" casts="3"/>
+    <move skills="50101114:2" weight="5" casts="3"/>
+    <move skills="50101114:3" weight="5" casts="3"/>
+    <move skills="50101115:1" weight="7" hp="100-55" casts="2"/>
+    <move skills="50101115:4" weight="22" hp="20-0" rest="550" casts="4"/>
+    <move skills="50101115:5" weight="11" hp="15-0" casts="1"/>
+    <move skills="50101115:6" weight="6" hp="80-55" casts="1"/>
+    <move skills="50101119:1" weight="12" rest="700" casts="7"/>
+    <move skills="50101120:1" weight="6" hp="80-55" casts="1"/>
+    <move skills="50101121:1" weight="10" hp="100-75" casts="1"/>
+    <move skills="50101121:2" weight="6" hp="80-55" casts="1"/>
+    <move skills="50101122:2" weight="7" rest="350" casts="4"/>
+    <move skills="50101123:1" weight="5" hp="40-15" casts="1"/>
+    <move skills="50101124:1" weight="8" rest="0" casts="5"/>
+    <move skills="50101125:1" weight="8" rest="550" casts="5"/>
+    <move skills="50101125:2" weight="5" hp="80-15" casts="2"/>
+    <move skills="50101125:3" weight="10" hp="100-75" casts="1"/>
+    <move skills="50101125:4" weight="10" rest="2050" casts="6"/>
+    <move skills="50101130:1" weight="6" hp="80-55" casts="1"/>
+    <move skills="50101132:1" weight="20" hp="100-90" casts="1"/>
+    <move skills="50101132:2" weight="6" hp="80-55" casts="1"/>
+    <move skills="50101132:3" weight="5" hp="40-15" casts="1"/>
+  </npc>
+  <npc id="29000218" source="GMS2" fights="1" casts="23">
+    <move skills="49301511:1" weight="30" rest="150" casts="7"/>
+    <move skills="49301521:1" weight="22" rest="100" casts="5"/>
+    <move skills="49301531:1" weight="13" casts="3"/>
+    <move skills="49301532:1" weight="9" casts="2"/>
+    <move skills="49301533:1" weight="9" casts="2"/>
+    <move skills="49301551:1" weight="17" casts="4"/>
+  </npc>
+  <npc id="29000245" source="GMS2" fights="4" casts="55">
+    <move skills="60033001:1" weight="24" rest="200" casts="13"/>
+    <move skills="60033011:1" weight="16" rest="1600" casts="9"/>
+    <move skills="60033021:1" weight="32" hp="90-0" rest="0" casts="11"/>
+    <move skills="60033031:1" weight="7" rest="1750" casts="4"/>
+    <move skills="60033051:1" weight="33" rest="50" casts="18"/>
+  </npc>
+  <npc id="29000246" source="GMS2" fights="4" casts="83">
+    <move skills="60033001:1" weight="25" rest="250" casts="21"/>
+    <move skills="60033011:1" weight="23" rest="1550" casts="19"/>
+    <move skills="60033021:1" weight="20" hp="100-75" rest="0" casts="12"/>
+    <move skills="60033031:1" weight="10" rest="1500" casts="8"/>
+    <move skills="60033051:1" weight="28" rest="100" casts="23"/>
+  </npc>
+  <npc id="29000251" source="GMS2" fights="1" casts="40">
+    <move skills="40419011:1" weight="62" rest="1100" casts="25"/>
+    <move skills="40419021:1" weight="38" rest="550" casts="15"/>
+  </npc>
+  <npc id="29000259" source="GMS2" fights="1" casts="18">
+    <move skills="60171001:1" weight="28" rest="1500" casts="5"/>
+    <move skills="60171011:1" weight="22" rest="1150" casts="4"/>
+    <move skills="60171011:2" weight="11" casts="2"/>
+    <move skills="60171011:3" weight="6" casts="1"/>
+    <move skills="60171031:1" weight="17" casts="3"/>
+    <move skills="60171061:2" weight="11" casts="2"/>
+    <move skills="60171061:3" weight="6" casts="1"/>
+  </npc>
+  <npc id="29000280" source="KMS2" fights="1" casts="15">
+    <move skills="40419011:1" weight="33" rest="1050" casts="5"/>
+    <move skills="40419021:1" weight="67" rest="550" casts="10"/>
+  </npc>
+  <npc id="29000285" source="GMS2" fights="1" casts="17">
+    <move skills="49302001:1 49302011:1 49302021:1" weight="100" link="0" rest="2000" casts="6"/>
+  </npc>
+  <npc id="29000288" source="KMS2" fights="1" casts="29">
+    <move skills="40419011:1" weight="55" rest="300" casts="16"/>
+    <move skills="40419021:1" weight="45" rest="650" casts="13"/>
+  </npc>
+  <npc id="29000290" source="KMS2" fights="2" casts="18">
+    <move skills="49302201:1" weight="67" rest="0" casts="12"/>
+    <move skills="49302211:1" weight="28" rest="1150" casts="5"/>
+    <move skills="49302221:1" weight="6" casts="1"/>
+  </npc>
+  <npc id="29000306" source="KMS2" fights="1" casts="23">
+    <move skills="49301511:1" weight="30" rest="0" casts="7"/>
+    <move skills="49301521:1" weight="26" rest="0" casts="6"/>
+    <move skills="49301531:1" weight="22" rest="650" casts="5"/>
+    <move skills="49301532:1" weight="13" casts="3"/>
+    <move skills="49301533:1" weight="4" casts="1"/>
+    <move skills="49301551:1" weight="4" casts="1"/>
+  </npc>
+  <npc id="29000310" source="GMS2" fights="2" casts="85">
+    <move skills="49302201:1" weight="62" rest="0" casts="53"/>
+    <move skills="49302211:1" weight="22" rest="0" casts="19"/>
+    <move skills="49302221:1" weight="15" rest="150" casts="13"/>
+  </npc>
+  <npc id="29000312" source="GMS2" fights="3" casts="264">
+    <move skills="40419011:1" weight="43" rest="1050" casts="114"/>
+    <move skills="40419021:1" weight="57" rest="550" casts="150"/>
+  </npc>
+  <npc id="29000314" source="GMS2" fights="3" casts="216">
+    <move skills="50000204:1" weight="77" rest="150" casts="167"/>
+    <move skills="50000206:1" weight="23" rest="100" casts="49"/>
+  </npc>
+  <npc id="29000315" source="GMS2" fights="10" casts="445">
+    <move skills="50000220:1" weight="80" rest="0" casts="355"/>
+    <move skills="50000221:1" weight="20" rest="0" casts="90"/>
+  </npc>
+  <npc id="29000323" source="GMS2" fights="44" casts="374">
+    <move skills="49302401:1" weight="83" rest="700" casts="312"/>
+    <move skills="49302411:1" weight="17" rest="500" casts="62"/>
+  </npc>
+  <npc id="29000324" source="GMS2" fights="33" casts="650">
+    <move skills="49302401:1" weight="79" rest="700" casts="515"/>
+    <move skills="49302411:1" weight="21" rest="600" casts="135"/>
+  </npc>
+  <npc id="29000325" source="GMS2" fights="67" casts="1652">
+    <move skills="49302401:1" weight="81" rest="700" casts="1337"/>
+    <move skills="49302411:1" weight="19" rest="600" casts="315"/>
+  </npc>
+  <npc id="29000326" source="GMS2" fights="46" casts="1055">
+    <move skills="49302401:1" weight="79" rest="700" casts="835"/>
+    <move skills="49302411:1" weight="21" rest="600" casts="220"/>
+  </npc>
+  <npc id="29000327" source="GMS2" fights="33" casts="2392">
+    <move skills="49302401:1" weight="80" rest="700" casts="1904"/>
+    <move skills="49302411:1" weight="20" rest="600" casts="488"/>
+  </npc>
+  <npc id="29000328" source="GMS2" fights="9" casts="18">
+    <move skills="40444161:1" weight="17" casts="3"/>
+    <move skills="50100513:2" weight="17" casts="3"/>
+    <move skills="50100514:1" weight="67" casts="12"/>
+  </npc>
+  <npc id="29000330" source="GMS2" fights="131" casts="3441">
+    <move skills="49302401:1" weight="79" rest="700" casts="2734"/>
+    <move skills="49302411:1" weight="21" rest="600" casts="707"/>
+  </npc>
+  <npc id="29000387" source="GMS2" fights="2" casts="19">
+    <move skills="42010101:1" weight="21" rest="2200" casts="4"/>
+    <move skills="42010201:1" weight="37" rest="450" casts="7"/>
+    <move skills="42010301:1" weight="11" casts="2"/>
+    <move skills="42010401:1" weight="32" rest="1350" casts="6"/>
+  </npc>
+  <npc id="29000396" source="GMS2" fights="5" casts="30">
+    <move skills="42010101:1" weight="23" rest="2050" casts="7"/>
+    <move skills="42010201:1" weight="33" rest="1200" casts="10"/>
+    <move skills="42010301:1" weight="13" rest="1400" casts="4"/>
+    <move skills="42010401:1" weight="30" rest="1350" casts="9"/>
+  </npc>
+  <npc id="32001101" source="KMS2" fights="1" casts="15">
+    <move skills="49101001:1" weight="60" rest="150" casts="9"/>
+    <move skills="49101011:1" weight="40" rest="200" casts="6"/>
+  </npc>
+  <npc id="32002701" source="KMS2" fights="1" casts="21">
+    <move skills="49133001:1" weight="14" casts="3"/>
+    <move skills="49133011:1" weight="5" casts="1"/>
+    <move skills="49133031:1" weight="5" casts="1"/>
+    <move skills="49133041:1" weight="10" casts="2"/>
+    <move skills="49133051:1" weight="19" rest="50" casts="4"/>
+    <move skills="49133061:1" weight="10" casts="2"/>
+    <move skills="49133071:1" weight="10" casts="2"/>
+    <move skills="49133111:1" weight="14" casts="3"/>
+    <move skills="49133121:1" weight="14" casts="3"/>
+  </npc>
+</npcBattlePatterns>

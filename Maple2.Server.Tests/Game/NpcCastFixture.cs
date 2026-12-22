@@ -31,11 +31,16 @@ public abstract class NpcCastFixture : TriggerTestBase {
     protected FieldNpc npc = null!;
     // The caster's data when a test needs another (set before StartCaster).
     protected NpcMetadata? CasterMetadata;
+    // The AI trees of the field when the caster's data names another than the empty one (set before StartCaster).
+    protected AiMetadata[]? CasterTrees;
     // Where the caster spawns (a test on another mesh puts it on that mesh).
     protected Vector3 SpawnAt = new(1000, 0, 0);
 
     [SetUp]
-    public void ResetCasterMetadata() => CasterMetadata = null;
+    public void ResetCasterMetadata() {
+        CasterMetadata = null;
+        CasterTrees = null;
+    }
 
     // The field's navigation: one flat mesh by default.
     protected virtual Navigation BuildNavigation() => TriggerHallGameTests.FlatNavigation();
@@ -79,7 +84,7 @@ public abstract class NpcCastFixture : TriggerTestBase {
                 keys.TryGetValue(name, out (string Name, float Time)[]? named) ? named.Select(key => new AnimationKey(key.Name, key.Time)).ToList() : [])).ToDictionary(sequence => sequence.Name)));
             typeof(NpcMetadataStorage).GetField("AniCache", Any)!.SetValue(Field.NpcMetadata, animations);
         }
-        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.AiTable(new AiMetadata("AI_StateTest.xml", [], [], [], [])));
+        typeof(FieldManager).GetField("<AiMetadata>k__BackingField", Any)!.SetValue(Field, AiStateTests.AiTable(CasterTrees ?? [new AiMetadata("AI_StateTest.xml", [], [], [], [])]));
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, 1_000_000L);
 
         Assert.That(Field.NpcMetadata.TryGet(CasterId, out NpcMetadata? metadata), Is.True);

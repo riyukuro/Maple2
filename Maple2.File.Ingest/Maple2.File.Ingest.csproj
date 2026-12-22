@@ -41,6 +41,8 @@
       <EmbeddedResource Include="ServerData/OxQuiz_EN.xml" LogicalName="ServerData/OxQuiz_EN.xml" />
       <!-- The fork's own base stats of the player jobs (PlayerBaseStats). -->
       <EmbeddedResource Include="ServerData/PlayerBaseStats.xml" LogicalName="ServerData/PlayerBaseStats.xml" />
+      <!-- How the npcs of recorded fights cast (NpcBattlePatterns). -->
+      <EmbeddedResource Include="ServerData/NpcBattlePatterns.xml" LogicalName="ServerData/NpcBattlePatterns.xml" />
     </ItemGroup>
 
     <ItemGroup>

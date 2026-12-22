@@ -117,12 +117,13 @@ public class PlayerBaseStatsTests {
     [TestCase("0", "")]
     [TestCase("userStat", "userStat")]
     [TestCase(" USERSTAT ,", "userStat")]
-    [TestCase("all", "userStat")]
+    [TestCase("npcAiNamed, npcai", "npcAi, npcAiNamed")]
+    [TestCase("all", "userStat, npcAi, npcAiNamed")]
     public void OptionPicksTheTables(string? value, string expected) {
         RebuiltTables tables = RebuiltTables.Parse(value);
         Assert.That(tables.ToString(), Is.EqualTo(expected));
         Assert.That(tables.Any, Is.EqualTo(expected != ""));
-        Assert.That(tables.Has(RebuiltTables.UserStat), Is.EqualTo(expected != ""));
+        Assert.That(tables.Has(RebuiltTables.UserStat), Is.EqualTo(expected.Contains("userStat")));
     }
 
     [TestCase("userStats")]

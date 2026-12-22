@@ -14,14 +14,18 @@ namespace Maple2.File.Ingest.Mapper;
 public class AiMapper : TypeMapper<AiMetadata> {
     private readonly AiParser parser;
     private readonly M2dReader xmlReader;
+    // The fork's own npc AI (MS2_REBUILT_TABLES npcAi, npcAiNamed), collected while the npcs were mapped; null reads
+    // the pack's alone.
+    private readonly RebuiltNpcAi? rebuiltAi;
 
     // The skill nodes of the file being mapped that write no faceTarget (AiSkillFace); null when they could not be
     // told apart, and then the parser's 0 stays.
     private HashSet<SkillNode>? unwrittenFace;
 
-    public AiMapper(M2dReader xmlReader) {
+    public AiMapper(M2dReader xmlReader, RebuiltNpcAi? rebuiltAi = null) {
         parser = new AiParser(xmlReader);
         this.xmlReader = xmlReader;
+        this.rebuiltAi = rebuiltAi;
     }
 
     // The parser reads no attribute of <battleEnd>; 452 of the 545 shipped battleEnd trees carry onlyDead="true".
@@ -70,6 +74,15 @@ public class AiMapper : TypeMapper<AiMetadata> {
     }
 
     protected override IEnumerable<AiMetadata> Map() {
+        if (rebuiltAi == null) {
+            return MapPack();
+        }
+        IReadOnlyDictionary<string, AiMetadata> trees = rebuiltAi.Trees;
+        IEnumerable<AiMetadata> pack = rebuiltAi.Complete ? [] : MapPack().Where(ai => !trees.ContainsKey(ai.Name));
+        return pack.Concat(trees.Values);
+    }
+
+    private IEnumerable<AiMetadata> MapPack() {
         int faceFiles = 0, faceNodes = 0, faceUnknown = 0;
         foreach ((string name, NpcAi data) in parser.Parse()) {
             PackFileEntry? file = xmlReader.GetEntry($"AI/{name}");

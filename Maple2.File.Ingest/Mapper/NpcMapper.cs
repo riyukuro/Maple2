@@ -27,17 +27,20 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     // The locale's shops (shop_game_info and the beauty shops); null without the server tables, and then the pack's
     // shopId stays (PlayedNpcShops.Select).
     private readonly IReadOnlySet<int>? shopIds;
+    // The fork's own npc AI instead of the server pack's (MS2_REBUILT_TABLES npcAi, npcAiNamed); null reads the pack's.
+    private readonly RebuiltNpcAi? rebuiltAi;
 
     public static Dictionary<int, NpcMetadata> NpcMetadataById { get; } = new();
 
     public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, IReadOnlySet<int>? shopIds = null,
-                     M2dReader? serverReader = null) {
+                     M2dReader? serverReader = null, RebuiltNpcAi? rebuiltAi = null) {
         parser = new NpcParser(xmlReader, language);
         this.xmlReader = xmlReader;
         this.playedReader = playedReader;
         this.serverReader = serverReader;
         this.language = language;
         this.shopIds = shopIds;
+        this.rebuiltAi = rebuiltAi;
     }
 
     // The shops an NPC's shopId can name for the locale (the parser drops the rows of other locales): the normal shops
@@ -128,6 +131,19 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     }
 
     protected override IEnumerable<NpcMetadata> Map() {
+        return rebuiltAi == null ? MapNpcs() : WithRebuiltAi(rebuiltAi);
+    }
+
+    private IEnumerable<NpcMetadata> WithRebuiltAi(RebuiltNpcAi ai) {
+        foreach (NpcMetadata npc in ai.Apply(MapNpcs().ToList())) {
+            NpcMetadataById[npc.Id] = npc;
+            yield return npc;
+        }
+        Console.WriteLine($"npcs: AI built by the fork: {ai.Count.General} by the general rules ({ai.Count.NoSkill} with nothing to cast), "
+            + $"{ai.Count.Recorded} from their recorded fights, {ai.Count.Twins} from those of an npc with the same AI file and skills");
+    }
+
+    private IEnumerable<NpcMetadata> MapNpcs() {
         Dictionary<int, RawFields> rawFields = ReadRawFields();
         // The NPCs the played client has NPC data for (PlayedClientNpcs); null without a played client or when its
         // pack has no NPC data, and then no NPC is marked.
@@ -154,7 +170,10 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         // pack has it (PlayedNpcFields); empty without a played client.
         Dictionary<int, XmlElement> playedEnvironments = playedReader != null && known != null ? PlayedEnvironments() : new();
         Dictionary<int, short[]>? skillLevels = playedEnvironments.Count > 0 ? ServerSkillLevels.Read(xmlReader, language, playedReader) : null;
-        Func<string, bool>? aiExists = serverReader != null ? path => serverReader.GetEntry($"AI/{path}") != null : null;
+        // With the named AI rebuilt a file name only says which npcs fight alike, so the pack need not have the file.
+        Func<string, bool>? aiExists = serverReader == null ? null
+            : rebuiltAi is { Named: true } ? _ => true
+            : path => serverReader.GetEntry($"AI/{path}") != null;
         var playedFields = new PlayedNpcFields.Counts();
         int playedShopTaken = 0;
         int notInPlayed = 0, inPlayed = 0;

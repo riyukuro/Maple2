@@ -333,11 +333,12 @@ HashSet<int> globalDropBoxes = new Maple2.File.Parser.ServerTableParser(serverRe
 UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playedReader, globalDropBoxes, serverReader));
 // The locale's shops, for the NPCs whose pack shop is in no shop table (PlayedNpcShops.Select).
 HashSet<int> shopIds = NpcMapper.ShopIds(serverReader);
-UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader));
+Maple2.File.Ingest.Helpers.RebuiltNpcAi? rebuiltNpcAi = Maple2.File.Ingest.Helpers.RebuiltNpcAi.Create(rebuiltTables, xmlReader, language, playedReader);
+UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader, rebuiltNpcAi));
 
 var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language, rebuiltTables);
 UpdateDatabase(metadataContext, serverTableMapper);
-UpdateDatabase(metadataContext, new AiMapper(serverReader));
+UpdateDatabase(metadataContext, new AiMapper(serverReader, rebuiltNpcAi));
 
 UpdateDatabase(metadataContext, new AdditionalEffectMapper(xmlReader, playedReader));
 using (var npcModelReader = new M2dReader(Path.Combine(ms2Root, "Resource/Model/Npc.m2d"))) {

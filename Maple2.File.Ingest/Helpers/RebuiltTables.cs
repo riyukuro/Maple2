@@ -1,14 +1,19 @@
 namespace Maple2.File.Ingest.Helpers;
 
 // The server tables the fork can build itself instead of reading the server pack's file. MS2_REBUILT_TABLES names the
-// ones to build, comma separated ("userStat", or "all"). Unset, empty or 0: every table comes from the pack, as before.
+// ones to build, comma separated ("userStat,npcAi", or "all"). Unset, empty or 0: every table comes from the pack, as before.
 // An unknown name stops the ingest, so a typo does not silently ingest the other source.
 public sealed class RebuiltTables {
     public const string Option = "MS2_REBUILT_TABLES";
     // The 13 userStat files (base stats per job and level): PlayerBaseStats.
     public const string UserStat = "userStat";
 
-    public static readonly IReadOnlyList<string> Names = [UserStat];
+    // The battle AI of the npcs that name no AI file of their own (they run the pack's default): RebuiltNpcAi.
+    public const string NpcAi = "npcAi";
+    // The battle AI of the npcs that name one, bosses among them: RebuiltNpcAi with the recorded fights (NpcBattlePatterns).
+    public const string NpcAiNamed = "npcAiNamed";
+
+    public static readonly IReadOnlyList<string> Names = [UserStat, NpcAi, NpcAiNamed];
     public static readonly RebuiltTables None = new([]);
 
     private readonly HashSet<string> tables;
