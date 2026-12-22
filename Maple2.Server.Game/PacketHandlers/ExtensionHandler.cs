@@ -64,11 +64,9 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
             if (record == null) {
                 return;
             }
-            if (ride) {
-                RideSyncHandler.AsRide(record);
-            } else if (MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)
-                       && !session.Player.Moves.Near(record.Position, Environment.TickCount64,
-                           MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total))) {
+            if (!ride && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)
+                && !session.Player.Moves.Near(record.Position, Environment.TickCount64,
+                    MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total))) {
                 // The record itself is refused when it comes (UserSyncHandler), and the player is put back then.
                 return;
             }

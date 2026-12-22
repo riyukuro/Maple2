@@ -204,7 +204,7 @@ public class RemoteMotionTests {
         Assert.That(capable.TakeSent(), Has.Count.EqualTo(1));
     }
 
-    // A rider's walk goes on as the ride state, as in RideSync, so that the copy equals the record that follows.
+    // A rider's walk goes on as written, as in RideSync, so that the copy equals the record that follows.
     [Test]
     public void ARideCopyNeedsARide() {
         (TestGameSession sender, TestGameSession capable, _) = Field();
@@ -214,7 +214,32 @@ public class RemoteMotionTests {
 
         sender.Session.Ride = new RideManager(sender.Session) { Ride = NewRide(sender.Session.Player.ObjectId) };
         Handle(sender, Copy(100, ride: true, state: ActorState.Walk));
-        Assert.That(capable.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(Relayed(sender, true, ActorState.Ride, 100)) }));
+        Assert.That(capable.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(Relayed(sender, true, ActorState.Walk, 100)) }));
+    }
+
+    // The record of the mount reaches the others in the walk state it was written in (a retail server's 3119 records of
+    // moving mounts are all state 2, none 33): they give it to the mount, which has no ride state (ridee.cpp:365-374).
+    // The server's own state of the rider is Ride.
+    [TestCase((byte) 23)]
+    [TestCase((byte) 24)]
+    public void AWalkingMountsRecordGoesOnAsWritten(byte subState) {
+        (TestGameSession sender, _, TestGameSession original) = Field();
+        sender.Session.Ride = new RideManager(sender.Session) { Ride = NewRide(sender.Session.Player.ObjectId) };
+
+        new RideSyncHandler().Handle(sender.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(0);
+            writer.WriteInt(1000);
+            writer.WriteInt(2000);
+            writer.WriteByte(1);
+            Record(writer, ActorState.Walk, 100, subState);
+            writer.WriteInt(111);
+        }));
+
+        byte[] sent = original.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.RideSync);
+        var record = new ByteWriter();
+        Record(record, ActorState.Walk, 100, subState);
+        Assert.That(Convert.ToHexString(sent), Does.EndWith(Convert.ToHexString(record.ToArray())));
+        Assert.That(sender.Session.Player.State, Is.EqualTo(ActorState.Ride));
     }
 
     // MS2_MOVE_CHECKS=enforce: a copy too far from the last position is not passed on, changes nothing in the move

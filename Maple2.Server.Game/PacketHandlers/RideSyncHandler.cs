@@ -55,7 +55,14 @@ public class RideSyncHandler : FieldPacketHandler {
             session.Field?.Broadcast(buffer, sender: session);
         }
 
-        session.Player.OnStateSync(stateSyncs[^1], maxDistance);
+        // The server's own state of a walking rider is Ride (the riding distance conditions). The other clients got the
+        // record as written: the mount has the walk state (Ridee, ridee.cpp:365-374) and drops a record of the ride state,
+        // which only the player on it has (pc.cpp:697).
+        StateSync last = stateSyncs[^1];
+        if (last.State is ActorState.Walk) {
+            last.State = ActorState.Ride;
+        }
+        session.Player.OnStateSync(last, maxDistance);
     }
 
     // The client writes RideSync like UserSync (StateRideeController::vfunc_0): u8, i32 server tick, i32 elapsed,
@@ -69,20 +76,6 @@ public class RideSyncHandler : FieldPacketHandler {
         packet.ReadInt(); // ServerTicks
         packet.ReadInt(); // ClientTicks
 
-        StateSync[]? stateSyncs = GuideObjectSyncHandler.ReadRecords(packet, out ticks);
-        if (stateSyncs == null) {
-            return null;
-        }
-        foreach (StateSync stateSync in stateSyncs) {
-            AsRide(stateSync);
-        }
-        return stateSyncs;
-    }
-
-    // A walk record of a rider goes on as the ride state.
-    public static void AsRide(StateSync stateSync) {
-        if (stateSync.State is ActorState.Walk) {
-            stateSync.State = ActorState.Ride;
-        }
+        return GuideObjectSyncHandler.ReadRecords(packet, out ticks);
     }
 }

@@ -60,7 +60,7 @@ public class RideSyncTests {
         Assert.That(emotion.UnknownCoupleEmotionInt1, Is.EqualTo(7));
         Assert.That(emotion.UnknownCoupleEmotionVector2.Z, Is.EqualTo(6f));
         Assert.That(records[1].SyncNumber, Is.EqualTo(32));
-        // A walking record of the ridee is relayed as riding.
-        Assert.That(records[1].State, Is.EqualTo(ActorState.Ride));
+        // A walking record of the mount stays one: the other clients give it to the mount (ridee.cpp:365-374).
+        Assert.That(records[1].State, Is.EqualTo(ActorState.Walk));
     }
 }
