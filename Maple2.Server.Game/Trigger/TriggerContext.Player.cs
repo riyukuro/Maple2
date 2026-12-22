@@ -75,6 +75,9 @@ public partial class TriggerContext {
         if (count > players.Length) {
             count = players.Length;
         }
+        if (count > 0 && SkipsMoveToNoMap("move_random_user", mapId, players[0])) {
+            return;
+        }
 
         // KR scripts name their own map in 50 of 53 moves (14 of 16 scripts: the warp rooms of 02000471, the error
         // boxes of 02000389/02000390). Chosen here: those go to the portal in this field, as move_user does; before, they
@@ -133,9 +136,26 @@ public partial class TriggerContext {
             return;
         }
 
-        foreach (FieldPlayer player in PlayersInBox(boxId)) {
+        FieldPlayer[] players = PlayersInBox(boxId).ToArray();
+        if (players.Length == 0 || SkipsMoveToNoMap("move_user", mapId, players[0])) {
+            return;
+        }
+        foreach (FieldPlayer player in players) {
             player.Session.SendFieldEnter(player.Session.PrepareField(mapId, portalId));
         }
+    }
+
+    // A move to a map with no metadata: nobody moves and no packet goes out, with one log line for the action. Such an id
+    // is a slip in the script, not a refused move: 52000181's names 520001781 a second after the player arrived at portal
+    // 1, and the original server sends nothing there; the error answer put "An unknown error has
+    // occurred while moving the server. Code=255" over the scene. Every other refusal is still answered by the session.
+    private bool SkipsMoveToNoMap(string action, int mapId, FieldPlayer player) {
+        if (mapId == 0 || mapId == Field.MapId || player.Session.MapMetadata.TryGet(mapId, out _)) {
+            return false;
+        }
+        logger.Warning("Trigger {Trigger} of map {FieldMapId}, state {State}: {Action} to map {MapId} skipped, the map has no metadata",
+            owner.Value.Name, Field.MapId, owner.StateName, action, mapId);
+        return true;
     }
 
     public void MoveUserPath(string path) {

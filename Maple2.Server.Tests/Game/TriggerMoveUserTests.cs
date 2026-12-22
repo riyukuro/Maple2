@@ -115,4 +115,75 @@ public class TriggerMoveUserTests : TriggerTestBase {
         Assert.That(test.Session.MiniGameRecord, Is.Not.Null);
         Assert.That(test.Session.MiniGameRecord!.TotalRounds, Is.EqualTo(3));
     }
+
+    // The one other map the test data has; every other id is a map with no metadata.
+    private const int OtherMap = 90000771, MissingMap = 900007711;
+
+    private sealed class Sink : Serilog.Core.ILogEventSink {
+        public readonly System.Collections.Generic.List<Serilog.Events.LogEvent> Events = [];
+        public void Emit(Serilog.Events.LogEvent logEvent) => Events.Add(logEvent);
+    }
+
+    // The script's log, with the script in its state "end".
+    private Sink LogOfTheScript() {
+        var sink = new Sink();
+        object owner = typeof(Maple2.Server.Game.Trigger.TriggerContext).GetField("owner", Any)!.GetValue(context)!;
+        var script = (Maple2.Server.Game.Trigger.Helpers.Trigger) typeof(FieldTrigger).GetField("trigger", Any)!.GetValue(owner)!;
+        typeof(FieldTrigger).GetField("state", Any)!.SetValue(owner, new Maple2.Server.Game.Trigger.Helpers.TriggerState(script, script.States[0], context));
+        typeof(Maple2.Server.Game.Trigger.TriggerContext).GetField("logger", Any)!.SetValue(context,
+            new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger());
+        return sink;
+    }
+
+    // A script that names a map no data has (52000181 names 520001781 a second after the arrival, KR and NA alike): the
+    // move is skipped, as on the original server, which sends no packet for it. The player stays,
+    // sees no error box, and the server's log names the map and the script.
+    [TestCase("""<action name="move_user" map_id="900007711" portal_id="1" />""")]
+    [TestCase("""<action name="move_user" map_id="900007711" portal_id="1" box_id="1" />""")]
+    [TestCase("""<action name="move_random_user" map_id="900007711" portal_id="1" box_id="1" count="1" />""")]
+    public void AMoveToAMapWithNoData_IsSkippedWithoutAnErrorBox(string action) {
+        StartField();
+        test.AddEnterableMap(TestGameSession.Map(OtherMap));
+        FieldManager field = Field;
+        Sink log = LogOfTheScript();
+
+        Action(action);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.Empty, "no packet, so no error box");
+            Assert.That(Field, Is.SameAs(field));
+            Assert.That(test.Session.Player.Position, Is.EqualTo(Vector3.Zero));
+            Assert.That(log.Events.Where(line => line.Level == Serilog.Events.LogEventLevel.Warning).Select(line => line.RenderMessage()),
+                Is.EqualTo(new[] { $"Trigger \"main\" of map {Field.MapId}, state \"end\": \"{action.Split('"')[1]}\" to map {MissingMap} skipped, the map has no metadata" }));
+        });
+    }
+
+    // Nobody in the box: nothing to skip, so no line.
+    [Test]
+    public void AMoveToAMapWithNoData_WithNobodyInTheBox_LogsNothing() {
+        StartField();
+        Sink log = LogOfTheScript();
+
+        Action($"""<action name="move_user" map_id="{MissingMap}" portal_id="1" box_id="2" />""");
+
+        Assert.That(log.Events.Where(line => line.Level >= Serilog.Events.LogEventLevel.Warning), Is.Empty);
+    }
+
+    // A map the data has is still asked for: one that takes GM accounts only answers with its notice and the error, and
+    // the script logs nothing.
+    [Test]
+    public void AMoveToAGmMap_IsStillAnswered() {
+        StartField();
+        test.AddEnterableMap(TestGameSession.Map(OtherMap) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true, EnterAdminLevel: 1) });
+
+        Sink log = LogOfTheScript();
+
+        Action($"""<action name="move_user" map_id="{OtherMap}" portal_id="1" box_id="1" />""");
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Convert.ToHexString(Maple2.Server.Core.Packets.NoticePacket.MessageBox(StringCode.s_field_limit_admin).ToArray()),
+            Convert.ToHexString(Maple2.Server.Game.Packets.FieldEnterPacket.Error(Maple2.Model.Error.MigrationError.s_move_err_default).ToArray()),
+        }));
+        Assert.That(log.Events.Where(line => line.Level >= Serilog.Events.LogEventLevel.Warning), Is.Empty);
+    }
 }

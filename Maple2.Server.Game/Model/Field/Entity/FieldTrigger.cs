@@ -17,6 +17,9 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
     private int forceNext;
     private bool deadEndReleased;
 
+    // The state whose actions run now (its onExit included), for the log; empty before the first one.
+    public string StateName => state?.Name ?? string.Empty;
+
     public FieldTrigger(FieldManager field, int objectId, TriggerModel value) : base(field, objectId, value) {
         Context = new TriggerContext(this);
         if (field.TriggerCache.TryGet(field.Metadata.XBlock, Value.Name.ToLower(), out Trigger.Helpers.Trigger? cachedTrigger)) {
