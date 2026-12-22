@@ -145,6 +145,10 @@ Servers:
   `MAX_CONNECTIONS_PER_IP` and `MAX_WAITING_PER_IP`.
 - Login and Game close a connection that does not log in, and limit the open ones (`LOGIN_WAIT_SECONDS`, `MAX_CONNECTIONS`).
   The defaults fit most servers; raise `MAX_CONNECTIONS` for more than 3000 players on one server process.
+- Give the servers time to stop: a Game server stores every player's last save first, normally in seconds, for up to 130 s when
+  the database is slow. `compose.yml` sets this (`stop_grace_period`: Game 150 s, World 60 s, Login 45 s); containers made before
+  that get it when `docker compose up -d` makes them anew. Set the same in an own compose file, `docker run --stop-timeout` or
+  service unit, as Docker otherwise kills after 10 s. Stop the Game servers before the World server; compose does.
 - The log names staff who change permissions or bans (`perm`, `ban`, `unban`), by account id.
 
 ## Client data

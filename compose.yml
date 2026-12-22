@@ -40,6 +40,7 @@ services:
     container_name: maple2-login
     image: maple2/login
     restart: unless-stopped
+    stop_grace_period: 45s # the host gives its open calls 30 s
     depends_on:
       mysql:
         condition: service_healthy
@@ -67,6 +68,8 @@ services:
     container_name: maple2-world
     image: maple2/world
     restart: unless-stopped
+    # Its open calls (30 s), then the player settings still to be written (10 s). Compose stops it after the Game servers.
+    stop_grace_period: 60s
     depends_on:
       mysql:
         condition: service_healthy
@@ -89,6 +92,8 @@ services:
       dockerfile: ./Maple2.Server.Game/Dockerfile
     image: maple2/game
     restart: unless-stopped
+    # A stop waits for the last save of every player, up to 130 s. Docker kills after 10 s when this is not set.
+    stop_grace_period: 150s
     depends_on:
       mysql:
         condition: service_healthy
@@ -111,6 +116,7 @@ services:
       dockerfile: ./Maple2.Server.Game/Dockerfile
     image: maple2/game
     restart: unless-stopped
+    stop_grace_period: 150s # as game-ch1
     depends_on:
       mysql:
         condition: service_healthy
@@ -134,6 +140,7 @@ services:
       dockerfile: ./Maple2.Server.Game/Dockerfile
     image: maple2/game
     restart: unless-stopped
+    stop_grace_period: 150s # as game-ch1
     depends_on:
       mysql:
         condition: service_healthy
