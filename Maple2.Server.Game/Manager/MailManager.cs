@@ -14,6 +14,9 @@ namespace Maple2.Server.Game.Manager;
 public sealed class MailManager {
     private const int BATCH_SIZE = 5;
     private const int FETCH_DELAY = 10;
+    // Mail ids before the newest one that a fetch reads again: a mail takes its id when it is written, but shows once
+    // its transaction is stored, which can be after a mail with a later id was fetched.
+    private const int FETCH_LOOK_BACK = 1000;
 
     private readonly GameSession session;
     private DateTime lastFetch;
@@ -236,7 +239,10 @@ public sealed class MailManager {
             bool newMail = false;
             using GameStorage.Request db = session.GameStorage.Context();
             db.BindAccountMailsToCharacter(accountId, characterId);
-            foreach (Mail mail in db.GetAllMail(characterId, lastReceivedMail)) {
+            foreach (Mail mail in db.GetAllMail(characterId, Math.Max(0, lastReceivedMail - FETCH_LOOK_BACK))) {
+                if (inbox.ContainsKey(mail.Id)) {
+                    continue;
+                }
                 newMail = true;
                 inbox.Add(mail.Id, mail);
                 if (loaded && MailRules.HasTemporaryItem(mail, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {

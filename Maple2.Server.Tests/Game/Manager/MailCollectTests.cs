@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Maple2.Database.Context;
+using System;
 using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -429,5 +430,34 @@ public class MailCollectTests {
         }
         session.Mail.Notify(force: true);
         return mailId;
+    }
+
+    // A mail whose transaction was stored after a later mail's is still found by the next fetch, once.
+    [Test]
+    public void Notify_AMailStoredAfterALaterOne_IsFetchedOnce() {
+        GameSession session = Start();
+        long earlier;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            earlier = db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" })!.Id;
+        }
+        long later = MesoMail(session, 1);
+        Assert.That(later, Is.GreaterThan(earlier));
+        int unread = session.Mail.UnreadCount;
+
+        using (var context = new Ms2Context(test.Options)) {
+            // The receiver is part of the row's key: the row is written again under the same id.
+            var row = context.Mail.AsNoTracking().Single(mail => mail.Id == earlier);
+            context.Mail.Remove(row);
+            context.SaveChanges();
+            context.ChangeTracker.Clear();
+            row.ReceiverId = test.CharacterId;
+            context.Mail.Add(row);
+            context.SaveChanges();
+        }
+        session.Mail.Notify(force: true);
+        Assert.That(session.Mail.UnreadCount, Is.EqualTo(unread + 1));
+
+        session.Mail.Notify(force: true);
+        Assert.That(session.Mail.UnreadCount, Is.EqualTo(unread + 1));
     }
 }
