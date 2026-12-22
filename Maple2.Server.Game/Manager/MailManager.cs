@@ -239,7 +239,7 @@ public sealed class MailManager {
             bool newMail = false;
             using GameStorage.Request db = session.GameStorage.Context();
             db.BindAccountMailsToCharacter(accountId, characterId);
-            foreach (Mail mail in db.GetAllMail(characterId, Math.Max(0, lastReceivedMail - FETCH_LOOK_BACK))) {
+            foreach (Mail mail in db.GetAllMail(characterId, Math.Max(0, lastReceivedMail - FETCH_LOOK_BACK), inbox.Keys)) {
                 if (inbox.ContainsKey(mail.Id)) {
                     continue;
                 }

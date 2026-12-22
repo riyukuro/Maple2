@@ -67,10 +67,12 @@ public partial class GameStorage {
             }
         }
 
-        public ICollection<Mail> GetAllMail(long characterId, long minId = 0) {
+        // The mails with an id above minId, without those in known: their items are not read again.
+        public ICollection<Mail> GetAllMail(long characterId, long minId = 0, ICollection<long>? known = null) {
             Mail[] mails = Context.Mail.Where(mail => mail.ReceiverId == characterId)
                 .Where(mail => mail.Id > minId)
                 .AsEnumerable()
+                .Where(mail => known == null || !known.Contains(mail.Id))
                 .Select<Model.Mail, Mail>(mail => mail)
                 .ToArray();
 

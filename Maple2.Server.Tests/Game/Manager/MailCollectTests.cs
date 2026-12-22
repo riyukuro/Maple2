@@ -432,6 +432,19 @@ public class MailCollectTests {
         return mailId;
     }
 
+    // A fetch looks back over the mails before the last one it got; the ones the inbox has are left out, so their items
+    // are not read again. Before, each notice read the items of every mail looked back over, one query a mail.
+    [Test]
+    public void GetAllMail_LeavesOutTheKnownMails() {
+        GameSession session = Start();
+        long first = MesoMail(session, 1);
+        long second = MesoMail(session, 1);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetAllMail(test.CharacterId, 0, [first]).Select(mail => mail.Id), Is.EqualTo(new[] { second }));
+        Assert.That(db.GetAllMail(test.CharacterId).Select(mail => mail.Id), Is.EquivalentTo(new[] { first, second }));
+    }
+
     // A mail whose transaction was stored after a later mail's is still found by the next fetch, once.
     [Test]
     public void Notify_AMailStoredAfterALaterOne_IsFetchedOnce() {
