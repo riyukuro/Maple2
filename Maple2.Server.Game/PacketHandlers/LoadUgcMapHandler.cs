@@ -54,6 +54,10 @@ public class LoadUgcMapHandler : FieldPacketHandler {
             return;
         }
 
+        if (CharacterLimits.RefuseHomeLoad(session, Environment.TickCount64)) {
+            return;
+        }
+
         using GameStorage.Request db = GameStorage.Context();
         // get home from db because session.Player.Value will not always be the owner of the home
         Home? home = db.GetHome(homeFieldManager.OwnerId);

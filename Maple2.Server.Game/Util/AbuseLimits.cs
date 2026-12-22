@@ -14,7 +14,8 @@ namespace Maple2.Server.Game.Util;
 // - trade requests: 3 at once, then one each 10 s;
 // - searches of the Meret market and the Black Market (a page, a tab or a text asked for): 30 at once, then two a second;
 // - visits to a home (the visit request, a plot's door, a friend-home portal): 15 at once, then one each 2 s;
-// - passwords typed for another player's home: 10 at once, then one each 10 s (the client waits 10 s after 5 wrong ones).
+// - passwords typed for another player's home: 10 at once, then one each 10 s (the client waits 10 s after 5 wrong ones);
+// - loads of the home the player stands in, which the client asks for once per map load: 30 at once, then one a second.
 // A GM (AdminLevel 50 and up) is not limited by these (MS2_ABUSE_GM_EXEMPT=off limits one); the spam restriction holds for everyone.
 public static class AbuseLimitSetting {
     public const string ChatBurst = "MS2_CHAT_BURST";
@@ -29,6 +30,8 @@ public static class AbuseLimitSetting {
     public const string HomeVisitRefillMs = "MS2_HOME_VISIT_REFILL_MS";
     public const string HomePasswordBurst = "MS2_HOME_PASSWORD_BURST";
     public const string HomePasswordRefillMs = "MS2_HOME_PASSWORD_REFILL_MS";
+    public const string HomeLoadBurst = "MS2_HOME_LOAD_BURST";
+    public const string HomeLoadRefillMs = "MS2_HOME_LOAD_REFILL_MS";
 
     public const int DefaultChatBurst = 10;
     public const long DefaultChatRefillMs = 1000;
@@ -42,6 +45,8 @@ public static class AbuseLimitSetting {
     public const long DefaultHomeVisitRefillMs = 2000;
     public const int DefaultHomePasswordBurst = 10;
     public const long DefaultHomePasswordRefillMs = 10000;
+    public const int DefaultHomeLoadBurst = 30;
+    public const long DefaultHomeLoadRefillMs = 1000;
 
     // "off" checks a GM as a player is checked, by these limits and the move check (a test with GM accounts);
     // anything else, or nothing, keeps a GM exempt.
@@ -63,6 +68,7 @@ public static class AbuseLimitSetting {
     public static readonly (int Burst, long RefillMs) MarketSearch = Read(MarketSearchBurst, MarketSearchRefillMs, DefaultMarketSearchBurst, DefaultMarketSearchRefillMs);
     public static readonly (int Burst, long RefillMs) HomeVisit = Read(HomeVisitBurst, HomeVisitRefillMs, DefaultHomeVisitBurst, DefaultHomeVisitRefillMs);
     public static readonly (int Burst, long RefillMs) HomePassword = Read(HomePasswordBurst, HomePasswordRefillMs, DefaultHomePasswordBurst, DefaultHomePasswordRefillMs);
+    public static readonly (int Burst, long RefillMs) HomeLoad = Read(HomeLoadBurst, HomeLoadRefillMs, DefaultHomeLoadBurst, DefaultHomeLoadRefillMs);
 
     private static (int, long) Read(string burstName, string refillName, int burst, long refillMs) =>
         (Parse(Environment.GetEnvironmentVariable(burstName), burst), Parse(Environment.GetEnvironmentVariable(refillName), refillMs));
@@ -86,28 +92,32 @@ public sealed class CharacterLimits {
     public readonly TokenBucket MarketSearches;
     public readonly TokenBucket HomeVisits;
     public readonly TokenBucket HomePasswords;
+    public readonly TokenBucket HomeLoads;
     // The lines on what the limits dropped, at most one in LogGate.EveryMs with the count since the last one.
     public readonly LogGate FloodLog = new();
     public readonly LogGate TradeLog = new();
     public readonly LogGate MarketSearchLog = new();
     public readonly LogGate HomeVisitLog = new();
     public readonly LogGate HomePasswordLog = new();
+    public readonly LogGate HomeLoadLog = new();
     internal long LastUsed;
 
-    // A limit was asked (a line, a whisper, a trade request, a market search, a home visit or password): the entry is kept ForgetAfterMs from now.
+    // A limit was asked (a line, a whisper, a trade request, a market search, a home visit, password or load): the entry is kept ForgetAfterMs from now.
     public void Used(long now) => Interlocked.Exchange(ref LastUsed, now);
 
     public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade, AbuseLimitSetting.MarketSearch,
-        AbuseLimitSetting.HomeVisit, AbuseLimitSetting.HomePassword) { }
+        AbuseLimitSetting.HomeVisit, AbuseLimitSetting.HomePassword, AbuseLimitSetting.HomeLoad) { }
 
     public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade,
-                           (int Burst, long RefillMs) marketSearch, (int Burst, long RefillMs) homeVisit, (int Burst, long RefillMs) homePassword) {
+                           (int Burst, long RefillMs) marketSearch, (int Burst, long RefillMs) homeVisit, (int Burst, long RefillMs) homePassword,
+                           (int Burst, long RefillMs) homeLoad) {
         ChatLines = new TokenBucket(chat.Burst, chat.RefillMs);
         Whispers = new TokenBucket(whisper.Burst, whisper.RefillMs);
         TradeRequests = new TokenBucket(trade.Burst, trade.RefillMs);
         MarketSearches = new TokenBucket(marketSearch.Burst, marketSearch.RefillMs);
         HomeVisits = new TokenBucket(homeVisit.Burst, homeVisit.RefillMs);
         HomePasswords = new TokenBucket(homePassword.Burst, homePassword.RefillMs);
+        HomeLoads = new TokenBucket(homeLoad.Burst, homeLoad.RefillMs);
     }
 
     // The rate limit on market searches (MarketSearches), which read the whole list of listings each: true when this
@@ -124,6 +134,12 @@ public sealed class CharacterLimits {
     // is answered as a wrong one, right or not. A GM is not limited.
     public static bool RefuseHomePassword(GameSession session, long now) =>
         Refuse(session, now, session.Limits.HomePasswords, session.Limits.HomePasswordLog, "Home password");
+
+    // The rate limit on loads of the home the player stands in (HomeLoads), which read the home from the database each:
+    // true when this one is past it, and it goes without an answer; the client has the home of its first load. A GM is
+    // not limited.
+    public static bool RefuseHomeLoad(GameSession session, long now) =>
+        Refuse(session, now, session.Limits.HomeLoads, session.Limits.HomeLoadLog, "Home load");
 
     private static bool Refuse(GameSession session, long now, TokenBucket bucket, LogGate log, string what) {
         if (Exempt(session.Player.AdminPermissions)) {
