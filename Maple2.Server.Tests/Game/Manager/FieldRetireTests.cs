@@ -338,7 +338,7 @@ public class FieldRetireTests {
                 Kind.Lobby or Kind.Stage => typeof(FieldManager.Factory).GetMethod("DisposeDungeon", Any)!,
                 _ => typeof(FieldManager.Factory).GetMethod("CloseField", Any)!,
             };
-            object[] args = kind is Kind.Lobby or Kind.Stage ? [clock] : [field.MapId, 0, field];
+            object[] args = (kind is Kind.Lobby or Kind.Stage) ? [clock] : [field.MapId, 0, field];
             threads.Add(new Thread(() => {
                 start.SignalAndWait();
                 Thread.SpinWait(late); // each round closes a little later against the arrivals
