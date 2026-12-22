@@ -894,18 +894,37 @@ public class HousingManager {
     }
 
     // Writes the portal or notice settings of a cube to its row at once, as a rotation is; called under the plot's edit
-    // lock. When the row cannot be written the cube keeps the settings and the next save of the plot writes them.
-    public void StoreCubeSettings(Plot plot, PlotCube cube) {
+    // lock. When the row cannot be written the cube keeps the settings and the next save of the plot writes them. True when
+    // the row has them now.
+    public bool StoreCubeSettings(Plot plot, PlotCube cube) {
         if (plot.IsPlanner || plot.Id == 0 || cube.Id >= Constant.FurnishingBaseId) {
-            return;
+            return false;
         }
         using GameStorage.Request db = session.GameStorage.Context();
         if (db.SetCubeSettings(cube)) {
             plot.UnstoredSettings.Remove(cube.Id);
-        } else {
-            plot.UnstoredSettings.Add(cube.Id);
-            logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
+            return true;
         }
+        plot.UnstoredSettings.Add(cube.Id);
+        logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
+        return false;
+    }
+
+    // Tells the map's other channels that a cube of an outdoor plot has other settings in its row: a replace of the cube
+    // by itself (ChannelService.UpdateFieldPlot). Not under the plot's edit lock, as it waits for the World.
+    public void TellCubeSettings(Plot plot, PlotCube cube) {
+        if (plot.MapId is Constant.DefaultHomeMapId) {
+            return;
+        }
+        session.World.TellPlotChange(new FieldPlotRequest {
+            IgnoreChannel = GameServer.GetChannel(),
+            MapId = plot.MapId,
+            PlotNumber = plot.Number,
+            UpdateBlock = new FieldPlotRequest.Types.UpdateBlock {
+                BlockUid = cube.Id,
+                Replace = new FieldPlotRequest.Types.UpdateBlock.Types.Replace(),
+            },
+        });
     }
 
     public bool TryPlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,

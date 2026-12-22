@@ -216,9 +216,11 @@ public partial class HomeActionHandler : FieldPacketHandler {
             return;
         }
 
+        PlotCube? cube;
+        bool stored;
         // Under the edit lock: the end of a plot save puts the saved cubes in the place of the held ones.
         lock (plot.EditLock) {
-            if (!plot.Cubes.TryGetValue(coord, out PlotCube? cube)) {
+            if (!plot.Cubes.TryGetValue(coord, out cube)) {
                 Logger.Warning("Cube not found at {0}", coord);
                 return;
             }
@@ -240,7 +242,10 @@ public partial class HomeActionHandler : FieldPacketHandler {
             cube.Interact.PortalSettings.Destination = (CubePortalDestination) destination;
             cube.Interact.PortalSettings.DestinationTarget = target;
             session.Field.RespawnCubePortals(plot);
-            session.Housing.StoreCubeSettings(plot, cube);
+            stored = session.Housing.StoreCubeSettings(plot, cube);
+        }
+        if (stored) {
+            session.Housing.TellCubeSettings(plot, cube);
         }
     }
 
@@ -253,6 +258,7 @@ public partial class HomeActionHandler : FieldPacketHandler {
         }
 
         PlotCube? cube;
+        bool stored;
         // Under the edit lock, as a portal's settings are.
         lock (plot.EditLock) {
             if (!plot.Cubes.TryGetValue(coord, out cube)) {
@@ -267,10 +273,13 @@ public partial class HomeActionHandler : FieldPacketHandler {
 
             cube.Interact.NoticeSettings.Notice = notice;
             cube.Interact.NoticeSettings.Distance = distance;
-            session.Housing.StoreCubeSettings(plot, cube);
+            stored = session.Housing.StoreCubeSettings(plot, cube);
         }
 
         session.Field?.Broadcast(HomeActionPacket.SendCubeNoticeSettings(cube, editing: false));
+        if (stored) {
+            session.Housing.TellCubeSettings(plot, cube);
+        }
     }
 
     private void HandleConfigurableSettings(GameSession session, IByteReader packet) {

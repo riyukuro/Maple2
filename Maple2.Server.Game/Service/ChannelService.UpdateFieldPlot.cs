@@ -91,6 +91,22 @@ public partial class ChannelService {
         fieldManager.RunOnField(() => UpdateBlockOnField(fieldManager, mapId, plotNumber, request));
     }
 
+    // Called under the plot's edit lock.
+    private static void TakeSettingsOnField(FieldManager fieldManager, Plot plot, PlotCube cube, InteractCube stored) {
+        if (cube.Interact!.PortalSettings is { } portal && stored.PortalSettings is { } storedPortal) {
+            portal.PortalName = storedPortal.PortalName;
+            portal.Method = storedPortal.Method;
+            portal.Destination = storedPortal.Destination;
+            portal.DestinationTarget = storedPortal.DestinationTarget;
+            fieldManager.RespawnCubePortals(plot);
+        }
+        if (cube.Interact.NoticeSettings is { } notice && stored.NoticeSettings is { } storedNotice) {
+            notice.Notice = storedNotice.Notice;
+            notice.Distance = storedNotice.Distance;
+            fieldManager.Broadcast(HomeActionPacket.SendCubeNoticeSettings(cube, editing: false));
+        }
+    }
+
     private void UpdateBlockOnField(FieldManager fieldManager, int mapId, int plotNumber, FieldPlotRequest.Types.UpdateBlock request) {
         if (!fieldManager.Plots.TryGetValue(plotNumber, out Plot? plot)) {
             logger.Error("Plot {PlotNumber} not found in map {MapId}", plotNumber, mapId);
@@ -117,6 +133,14 @@ public partial class ChannelService {
                 plotCube.PlotId = plot.Number;
                 PlotCube? replaced;
                 lock (plot.EditLock) {
+                    // A replace of a cube by itself: its settings were changed (HousingManager.TellCubeSettings). The
+                    // cube stays, and a save here writes the new settings, not the old ones.
+                    if (isReplace && plot.Cubes.TryGetValue(plotCube.Position, out PlotCube? same) && same.Id == plotCube.Id
+                        && same.Interact is not null && plotCube.Interact is not null
+                        && (same.Interact.PortalSettings is not null || same.Interact.NoticeSettings is not null)) {
+                        TakeSettingsOnField(fieldManager, plot, same, plotCube.Interact);
+                        return;
+                    }
                     if (plot.Cubes.TryGetValue(plotCube.Position, out replaced) && !isReplace) {
                         logger.Error("Cube already exists at position {Position} in plot {PlotNumber}", plotCube.Position, plotNumber);
                         return;

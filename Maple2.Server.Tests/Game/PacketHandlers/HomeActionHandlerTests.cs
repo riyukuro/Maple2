@@ -204,6 +204,49 @@ public class HomeActionHandlerTests {
         Assert.That(Row(plot.Cubes[NoticeCell]).Interact?.NoticeSettings?.Notice, Is.Empty);
     }
 
+    // An outdoor plot stands on every channel of its map: a stored change is told to the others, as a replace of the cube
+    // by itself. A change that is not in the row yet would tell them the old settings, and a home has no other channels.
+    [Test]
+    public void Settings_OfAnOutdoorPlot_AreToldToTheOtherChannels([Values] bool portal, [Values] bool stored) {
+        plot.Id = 77;
+        plot.MapId = 2000001;
+        PlotCube cube = plot.Cubes[portal ? PortalCell : NoticeCell];
+        AddRow(cube);
+        test.FailSave = _ => !stored;
+
+        Change(portal);
+        test.FailSave = null;
+
+        Assert.That(test.World.PlotUpdates, Has.Count.EqualTo(stored ? 1 : 0));
+        if (stored) {
+            FieldPlotRequest told = test.World.PlotUpdates.Single();
+            Assert.Multiple(() => {
+                Assert.That((told.MapId, told.PlotNumber), Is.EqualTo((2000001, plot.Number)));
+                Assert.That(told.UpdateBlock.BlockUid, Is.EqualTo(cube.Id));
+                Assert.That(told.UpdateBlock.Replace, Is.Not.Null);
+            });
+        }
+    }
+
+    [Test]
+    public void Settings_OfAHome_AreNotTold([Values] bool portal) {
+        plot.Id = 77;
+        plot.MapId = Constant.DefaultHomeMapId;
+        AddRow(plot.Cubes[portal ? PortalCell : NoticeCell]);
+
+        Change(portal);
+
+        Assert.That(test.World.PlotUpdates, Is.Empty);
+    }
+
+    private void Change(bool portal) {
+        if (portal) {
+            Portal(PortalCell, "gate");
+        } else {
+            Notice(NoticeCell, "gate", 3);
+        }
+    }
+
     // Runs action with a database that does not answer: nothing listens there, so already the read of a row throws.
     private void WithoutDatabase(Action action) {
         FieldInfo options = typeof(GameStorage).GetField("options", BindingFlags.Instance | BindingFlags.NonPublic)!;

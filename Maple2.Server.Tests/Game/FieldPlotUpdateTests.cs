@@ -75,11 +75,13 @@ public class FieldPlotUpdateTests {
     private void Block(FieldPlotRequest.Types.UpdateBlock block) => Update(new FieldPlotRequest { UpdateBlock = block });
 
     // The cube row the other channel saved, as GameStorage keeps it.
-    private PlotCube Saved(Vector3B position, ItemMetadata? item = null) {
+    private PlotCube Saved(Vector3B position, ItemMetadata? item = null, InteractCube? interact = null) {
         using GameStorage.Request db = test.Storage.Context();
         var info = new PlotInfo(new UgcMapGroup(PlotNumber, 0, 0, new UgcMapGroup.Cost(0, 0, 0), new UgcMapGroup.Cost(0, 0, 0),
             new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0))) { Id = 77, MapId = field.MapId, Number = PlotNumber };
-        var cube = new PlotCube(item ?? TestGameSession.Metadata(CubeItemId)) { Position = position, Type = PlotCube.CubeType.Construction };
+        var cube = new PlotCube(item ?? TestGameSession.Metadata(CubeItemId)) {
+            Position = position, Type = PlotCube.CubeType.Construction, Interact = interact,
+        };
         return db.CreateCube(info, cube) ?? throw new InvalidOperationException("cube row not created");
     }
 
@@ -314,6 +316,82 @@ public class FieldPlotUpdateTests {
             : new FieldPlotRequest.Types.UpdateBlock { X = position.X, Y = position.Y, Z = position.Z, Remove = new() });
 
         Assert.That(field.GetPortals(), Is.Empty);
+    }
+
+    private const int NoticeItemId = 50100002;
+
+    // A portal or a notice cube on the plot and in its row, and what the function data says of it.
+    private PlotCube PlacedFunction(Vector3B position, bool portal) {
+        int itemId = portal ? Constant.InteriorPortalCubeId : NoticeItemId;
+        var function = new FunctionCubeMetadata(itemId, 0, portal ? ConfigurableCubeType.UGCPortal : ConfigurableCubeType.UGCNotice,
+            InteractCubeState.Available, InteractCubeControlType.None, [], 0, null);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", Any)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[itemId] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", Any)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        ItemMetadata item = TestGameSession.Metadata(itemId) with {
+            Install = new ItemMetadataInstall(true, 0, itemId, false, MapAttribute.none),
+        };
+        test.Register(item);
+        using GameStorage.Request db = test.Storage.Context();
+        PlotCube cube = db.GetCube(Saved(position, item, new InteractCube(position, function)).Id)!;
+        Assert.That(cube.Interact, Is.Not.Null);
+        plot.Cubes[position] = cube;
+        return cube;
+    }
+
+    private void StoreElsewhere(PlotCube cube, Action<InteractCube> change) {
+        using GameStorage.Request db = test.Storage.Context();
+        PlotCube other = db.GetCube(cube.Id)!;
+        change(other.Interact!);
+        Assert.That(db.SetCubeSettings(other), Is.True);
+    }
+
+    // A notice changed on another channel comes as a replace of the cube by itself: the cube here stays and takes the
+    // text, and the players get the notice, not a new cube.
+    [Test]
+    public void Replace_OfANoticeByItself_TakesItsSettings() {
+        var position = new Vector3B(1, 2, 3);
+        PlotCube cube = PlacedFunction(position, portal: false);
+        StoreElsewhere(cube, interact => (interact.NoticeSettings!.Notice, interact.NoticeSettings.Distance) = ("hello", 3));
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { BlockUid = cube.Id, Replace = new() });
+
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes[position], Is.SameAs(cube));
+            Assert.That(cube.Interact!.NoticeSettings!.Notice, Is.EqualTo("hello"));
+            Assert.That(cube.Interact.NoticeSettings.Distance, Is.EqualTo(3));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(HomeActionPacket.SendCubeNoticeSettings(cube, editing: false)) }));
+        });
+    }
+
+    // A portal's settings do too: its portal here is made again with them, once, also when the change comes twice.
+    [Test]
+    public void Replace_OfAPortalCubeByItself_MakesItsPortalAgain() {
+        var position = new Vector3B(1, 2, 3);
+        PlotCube cube = PlacedFunction(position, portal: true);
+        FieldPortal old = field.SpawnCubePortal(cube)!;
+        StoreElsewhere(cube, interact => {
+            interact.PortalSettings!.PortalName = "gate";
+            interact.PortalSettings.Method = PortalActionType.Touch;
+            interact.PortalSettings.Destination = CubePortalDestination.SelectedMap;
+            interact.PortalSettings.DestinationTarget = "2000001";
+        });
+        test.TakeSent();
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { BlockUid = cube.Id, Replace = new() });
+
+        FieldPortal portal = field.GetPortals().Single();
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes[position], Is.SameAs(cube));
+            Assert.That(cube.Interact!.PortalSettings!.PortalName, Is.EqualTo("gate"));
+            Assert.That(cube.Interact.PortalSettings.PortalObjectId, Is.EqualTo(portal.ObjectId));
+            Assert.That((portal.Value.TargetMapId, portal.Value.ActionType), Is.EqualTo((2000001, PortalActionType.Touch)));
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(PortalPacket.Remove(old.Value.Id)), Hex(PortalPacket.Add(portal)) }));
+        });
+
+        Block(new FieldPlotRequest.Types.UpdateBlock { BlockUid = cube.Id, Replace = new() });
+        Assert.That(field.GetPortals(), Has.Count.EqualTo(1));
     }
 
     // A change for a plot this field does not have, or a block change of no kind, is dropped.
