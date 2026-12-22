@@ -796,9 +796,10 @@ public class HousingManager {
     // a placed cube keeps its end time even if the plot is never saved after it.
     // inTransaction: the request the row is written in (a player's place writes it with the storage row); null for
     // a row written at once.
-    private PlotCube? CreateCube(PlotInfo plot, ItemMetadata itemMetadata, FunctionCubeMetadata? functionCubeMetadata, UgcItemLook? template, Vector3 position, float rotation, long expiryTime,
+    // source: the cube held, or a layout's cube, whose portal or notice settings are written with the row.
+    private PlotCube? CreateCube(PlotInfo plot, ItemMetadata itemMetadata, FunctionCubeMetadata? functionCubeMetadata, HeldCube source, Vector3 position, float rotation, long expiryTime,
                                  GameStorage.Request? inTransaction = null) {
-        var result = new PlotCube(itemMetadata, 0, template) {
+        var result = new PlotCube(itemMetadata, 0, source.Template) {
             Type = PlotCube.CubeType.Construction,
             Position = position,
             Rotation = rotation,
@@ -810,6 +811,9 @@ public class HousingManager {
 
         if (!TryCreateInteract(db, position, functionCubeMetadata, result.ItemId, out InteractCube? interact)) {
             return null;
+        }
+        if (interact is not null) {
+            CopySettings(source, interact);
         }
         result.Interact = interact;
 
@@ -1184,6 +1188,7 @@ public class HousingManager {
 
             if (functionCubeMetadata is not null) {
                 result.Interact = new InteractCube(position, functionCubeMetadata);
+                CopySettings(cube, result.Interact);
             }
 
             plot.Cubes.Add(position, result);
@@ -1231,7 +1236,7 @@ public class HousingManager {
             if (free != true) {
                 return Fail(free == null ? UgcMapError.s_ugcmap_db : UgcMapError.s_ugcmap_create_on_non_empty_area);
             }
-            result = CreateCube(plot, itemMetadata, functionCubeMetadata, cube.Template, position, rotation, expiryTime, db);
+            result = CreateCube(plot, itemMetadata, functionCubeMetadata, cube, position, rotation, expiryTime, db);
             if (result is null) {
                 return Fail(UgcMapError.s_ugcmap_db);
             }
@@ -2232,22 +2237,18 @@ public class HousingManager {
     }
 
     // Copies: with the layout's own, a portal or a notice changed in the home later changed the saved layout too.
-    private static void CopySettings(PlotCube source, InteractCube interact) {
-        if (source.Interact?.PortalSettings is { } portal) {
+    // A cube the player holds has no settings: its place keeps the new cube's own.
+    private static void CopySettings(HeldCube source, InteractCube interact) {
+        InteractCube? from = (source as PlotCube)?.Interact;
+        if (from?.PortalSettings is { } portal) {
             interact.PortalSettings = portal.Copy();
         }
-        if (source.Interact?.NoticeSettings is { } notice) {
+        if (from?.NoticeSettings is { } notice) {
             interact.NoticeSettings = notice.Copy();
         }
     }
 
-    private void AnnounceLayoutCube(Plot plot, PlotCube source, PlotCube placed) {
-        // A cube placed alone (TryPlaceCube) does not know its layout; the next save of the plot stores the settings.
-        // Before the packet: the place has the notice in it.
-        if (placed.Interact is not null) {
-            CopySettings(source, placed.Interact);
-        }
-
+    private void AnnounceLayoutCube(Plot plot, PlotCube placed) {
         bool floor = placed.Position.Z == 0;
         session.Field!.Broadcast(floor
             ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
@@ -2303,14 +2304,14 @@ public class HousingManager {
         try {
             List<PlotCube> rest = layout.Cubes.ToList();
             if (!plot.IsPlanner) {
-                foreach ((PlotCube source, PlotCube placed) in PlaceTogether(plot, layout, out rest)) {
-                    AnnounceLayoutCube(plot, source, placed);
+                foreach ((_, PlotCube placed) in PlaceTogether(plot, layout, out rest)) {
+                    AnnounceLayoutCube(plot, placed);
                 }
             }
             foreach (PlotCube cube in rest) {
                 if (LayoutItem(cube, layout, null) is { } metadata
                     && TryPlaceCube(cube, plot, metadata, cube.Position, cube.Rotation, out PlotCube? plotCube)) {
-                    AnnounceLayoutCube(plot, cube, plotCube);
+                    AnnounceLayoutCube(plot, plotCube);
                 }
             }
         } finally {

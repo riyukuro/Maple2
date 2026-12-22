@@ -708,11 +708,7 @@ public class CubesTogetherTests {
             Assert.That(sent.IndexOf(notice), z == 0 ? Is.GreaterThan(sent.IndexOf(place)) : Is.EqualTo(-1));
             Assert.That(z == 0 || place.EndsWith("01" + "0300" + "680065007900" + "03"), Is.True, "the place has the notice");
         });
-        if (oneByOne) {
-            // A cube placed alone is stored before it has the settings; the save of the plot stores them.
-            using GameStorage.Request db = session.GameStorage.Context();
-            Assert.That(db.SaveCubes(plot, plot.Cubes.Values.ToList(), session.CharacterId), Is.Not.Null);
-        }
+        // Stored with the place in both cases: no save of the plot has run.
         using var context = new Ms2Context(test.Options);
         var stored = context.UgcMapCube.Single(row => row.ItemId == noticeId).Interact?.NoticeSettings;
         Assert.That((stored?.Notice, stored?.Distance), Is.EqualTo(("hey", (byte?) 3)));
