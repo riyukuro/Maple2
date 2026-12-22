@@ -462,42 +462,65 @@ public class PartyTwoSessionTests {
         }));
     }
 
-    // World down: each party command answers s_party_err_not_found and the session stays (the exception would have
-    // ended it). The party the session holds is left as it was.
+    // What the player reads of a World that does not answer: the server-not-found notice, and no party error (it said
+    // that the party was not found, of a party that was fine).
+    private static void AssertServerNotFound(TestGameSession test) {
+        byte[][] sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) is SendOp.Party or SendOp.Notice).ToArray();
+        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(PartyManager.WorldDown().ToArray()) }));
+    }
+
+    // World down: each party command answers that the server was not found and the session stays (the exception would
+    // have ended it). The party the session holds is left as it was.
     [Test]
-    public void WorldDown_InviteThatCreates_AnswersNotFound() {
+    public void WorldDown_InviteThatCreates_AnswersServerNotFound() {
         worldDown = true;
 
         Assert.DoesNotThrow(() => Invite(guest.PlayerName));
 
         Assert.That(inviter.Party.Party, Is.Null);
-        Assert.That(Party(inviterTest).Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(PartyPacket.Error(PartyError.s_party_err_not_found)),
-        }));
+        AssertServerNotFound(inviterTest);
+    }
+
+    // The party was made, but the World gave no information on its leader (the inviter): the inviter has no party to
+    // invite to, and the guest is not asked into one the inviter does not see.
+    [Test]
+    public void Invite_ThatCannotSetTheParty_AsksNobody() {
+        var asked = new System.Collections.Generic.List<PartyRequest.PartyOneofCase>();
+        inviterTest.World.PartyWorld = request => {
+            asked.Add(request.PartyCase);
+            PartyResponse response = World(request);
+            inviterTest.World.PlayerInfoWorld = _ => throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+            return response;
+        };
+
+        Invite(guest.PlayerName);
+
+        Assert.That(asked, Is.EqualTo(new[] { PartyRequest.PartyOneofCase.Create }));
+        Assert.That(inviter.Party.Party, Is.Null);
+        AssertServerNotFound(inviterTest);
+        Assert.That(Party(guestTest), Is.Empty);
     }
 
     [Test]
-    public void WorldDown_InviteAnswer_AnswersNotFound() {
+    public void WorldDown_InviteAnswer_AnswersServerNotFound() {
         Invite(guest.PlayerName);
-        Party(guestTest);
+        guestTest.TakeSent();
         worldDown = true;
 
         Assert.DoesNotThrow(() => Reply(PartyInviteResponse.Accept));
 
         Assert.That(guest.Party.Party, Is.Null);
-        Assert.That(Party(guestTest).Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(PartyPacket.Error(PartyError.s_party_err_not_found)),
-        }));
+        AssertServerNotFound(guestTest);
     }
 
     [TestCase("leave")]
     [TestCase("kick")]
     [TestCase("leader")]
     [TestCase("ready")]
-    public void WorldDown_PartyCommand_AnswersNotFound(string command) {
+    public void WorldDown_PartyCommand_AnswersServerNotFound(string command) {
         Invite(guest.PlayerName);
         Reply(PartyInviteResponse.Accept);
-        Party(inviterTest);
+        inviterTest.TakeSent();
         worldDown = true;
 
         Assert.DoesNotThrow(() => inviterHandler.Handle(inviter, TestGameSession.Packet(writer => {
@@ -522,8 +545,6 @@ public class PartyTwoSessionTests {
         Assert.That(inviter.Party.Party, Is.Not.Null);
         Assert.That(inviter.Party.Party!.LeaderCharacterId, Is.EqualTo(inviter.CharacterId));
         Assert.That(inviter.Party.Party.Members.Keys, Is.EquivalentTo(new[] { inviter.CharacterId, guest.CharacterId }));
-        Assert.That(Party(inviterTest).Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(PartyPacket.Error(PartyError.s_party_err_not_found)),
-        }));
+        AssertServerNotFound(inviterTest);
     }
 }

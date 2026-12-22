@@ -78,13 +78,10 @@ public class PartySearchHandler : FieldPacketHandler {
                 return;
             }
 
-            session.Party.SetParty(partyResponse.Party, joinNotify: true);
+            if (!session.Party.SetParty(partyResponse.Party, joinNotify: true) || session.Party.Party == null) {
+                return; // SetParty told the player why
+            }
             madePartyId = partyResponse.Party.Id;
-        }
-
-        if (session.Party.Party == null) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
-            return;
         }
 
         if (session.Party.Party.Search != null) {

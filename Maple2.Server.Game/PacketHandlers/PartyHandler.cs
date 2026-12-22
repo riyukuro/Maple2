@@ -9,6 +9,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -122,7 +123,9 @@ public class PartyHandler : FieldPacketHandler {
                 return;
             }
 
-            session.Party.SetParty(response.Party, joinNotify: true);
+            if (!session.Party.SetParty(response.Party, joinNotify: true)) {
+                return; // SetParty told the player why; there is no party to invite to
+            }
         } else if (session.Party.Party.LeaderCharacterId != session.CharacterId) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
             return;
@@ -149,8 +152,8 @@ public class PartyHandler : FieldPacketHandler {
                 session.Send(PartyPacket.Error(error, playerName));
             }
         } catch (RpcException ex) {
-            Logger.Error(ex, "Failed to invite {Name} to party", playerName);
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            Logger.Error(ex, "Party invite to {Name} from {CharacterId}: the World server did not answer", playerName, session.CharacterId);
+            session.Send(PartyManager.WorldDown());
         }
     }
 
@@ -271,13 +274,13 @@ public class PartyHandler : FieldPacketHandler {
     }
 
     // A World server that cannot be reached: the exception would end the session (Session.StartInternal), so it is
-    // logged and the player gets the party-not-found notice, as the invite already did.
+    // logged and the player is told that the server was not found (the party itself may be there).
     private PartyResponse? TryParty(GameSession session, PartyRequest request) {
         try {
             return World.Party(request);
         } catch (RpcException ex) {
-            Logger.Error(ex, "Party {Case} failed for {CharacterId}", request.PartyCase, session.CharacterId);
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            Logger.Error(ex, "Party {Case} for {CharacterId}: the World server did not answer", request.PartyCase, session.CharacterId);
+            session.Send(PartyManager.WorldDown());
             return null;
         }
     }

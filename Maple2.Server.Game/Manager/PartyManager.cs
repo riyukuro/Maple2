@@ -5,6 +5,8 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Core.Sync;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -133,6 +135,11 @@ public class PartyManager : IDisposable {
         }
     }
 
+    // What a player sees when a party request does not reach the World server: the client's "Server not found." (in each
+    // of its languages). "Party not found." is World's answer about a party, and told a player whose party was fine
+    // that it was gone; no party error of the client (0-49) speaks of the server.
+    public static ByteWriter WorldDown() => NoticePacket.Message(new InterfaceText(StringCode.s_move_err_no_server));
+
     // One Load per party: KMS2 sends a single Load, with the join byte set, to a player who makes or joins a party.
     public bool SetParty(PartyInfo info, bool joinNotify = false) {
         if (Party != null) {
@@ -154,6 +161,13 @@ public class PartyManager : IDisposable {
 
         PartyMember? leader = members.SingleOrDefault(member => member.CharacterId == info.LeaderCharacterId);
         if (leader == null) {
+            if (info.Members.Any(member => member.CharacterId == info.LeaderCharacterId)) {
+                // The leader is in the party, but World gave no information on it.
+                logger.Error("Party {PartyId} not set for {CharacterId}: no answer from the World server on its leader {LeaderId}",
+                    info.Id, session.CharacterId, info.LeaderCharacterId);
+                session.Send(WorldDown());
+                return false;
+            }
             logger.Error("Party {PartyId} does not have a valid leader", info.Id);
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
             return false;

@@ -7,6 +7,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
@@ -133,9 +134,9 @@ public class DungeonRoomHandler : FieldPacketHandler {
                 },
             });
         } catch (RpcException ex) {
-            // An unreachable World: the party's not-found answer, as for the other party requests.
-            Logger.Error(ex, "Dungeon recruit {Kind} for room {RoomId} failed for {CharacterId}", kind, room.Id, session.CharacterId);
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            // An unreachable World: the server-not-found notice, as for the other party requests.
+            Logger.Error(ex, "Dungeon recruit {Kind} for room {RoomId} and {CharacterId}: the World server did not answer", kind, room.Id, session.CharacterId);
+            session.Send(PartyManager.WorldDown());
             return;
         }
         if (response.Error != (int) PartyError.none) {

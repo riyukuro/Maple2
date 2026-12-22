@@ -78,10 +78,10 @@ public class WorldDownGuardTests {
         Assert.DoesNotThrow(() => manager.CheckDisband());
     }
 
-    // RoomDungeon 15 (find helpers) for a room with a helperRequireClearCount: the party's not-found answer.
+    // RoomDungeon 15 (find helpers) for a room with a helperRequireClearCount: the server-not-found notice.
     [TestCase((byte) 15)]
     [TestCase((byte) 16)]
-    public void DungeonRecruit_WorldDown_AnswersNotFound(byte mode) {
+    public void DungeonRecruit_WorldDown_AnswersServerNotFound(byte mode) {
         test.World.PartyWorld = _ => throw Down();
         var handler = new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World };
 
@@ -90,10 +90,8 @@ public class WorldDownGuardTests {
             writer.WriteInt(Room);
         })));
 
-        byte[][] sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Party).ToArray();
-        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Convert.ToHexString(PartyPacket.Error(PartyError.s_party_err_not_found).ToArray()),
-        }));
+        byte[][] sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) is SendOp.Party or SendOp.Notice).ToArray();
+        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(PartyManager.WorldDown().ToArray()) }));
     }
 
     // With FindDungeonHelp off the room info's find-helper button stays disabled (uidungeonroomdialog.cpp:822): mode 15
