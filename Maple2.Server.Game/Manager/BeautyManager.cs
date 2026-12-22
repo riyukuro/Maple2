@@ -106,6 +106,8 @@ public sealed class BeautyManager : IDisposable {
     public void AddHair(long uid, bool extended = false) {
         Item? hair = session.Item.GetOutfit(uid);
         if (hair == null || !hair.Type.IsHair) {
+            // The style window stays locked until a beauty packet comes (BeautyHandler.RefuseStyle).
+            session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code));
             return;
         }
 
@@ -119,6 +121,8 @@ public sealed class BeautyManager : IDisposable {
         using GameStorage.Request db = session.GameStorage.Context();
         hairCopy = db.CreateItem(session.CharacterId, hairCopy);
         if (hairCopy == null) {
+            Log.Error("Saved style {ItemId} of {CharacterId} not stored", hair.Id, session.CharacterId);
+            session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code));
             return;
         }
         // The style window appends the copy at the end of its list and gives the new row the index of that place

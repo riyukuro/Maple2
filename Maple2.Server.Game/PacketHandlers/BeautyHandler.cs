@@ -543,7 +543,11 @@ public class BeautyHandler : FieldPacketHandler {
 
     private static void HandleSaveHair(GameSession session, IByteReader packet) {
         long uid = packet.ReadLong();
-        if (!InStyleSave(session) || RefusedDiscountedSave(session, uid)) {
+        if (!InStyleSave(session)) {
+            RefuseStyle(session);
+            return;
+        }
+        if (RefusedDiscountedSave(session, uid)) {
             return;
         }
 
@@ -567,7 +571,11 @@ public class BeautyHandler : FieldPacketHandler {
     // extension's price (uibeautyshopstyledialog.cpp:986, 1196; uibeautyshopdialog.cpp:1754).
     private static void HandleAddSlots(GameSession session, IByteReader packet) {
         long uid = packet.ReadLong();
-        if (!InStyleSave(session) || !session.Beauty.CanAddHair(uid) || RefusedDiscountedSave(session, uid)) {
+        if (!InStyleSave(session) || !session.Beauty.CanAddHair(uid)) {
+            RefuseStyle(session);
+            return;
+        }
+        if (RefusedDiscountedSave(session, uid)) {
             return;
         }
 
@@ -583,16 +591,16 @@ public class BeautyHandler : FieldPacketHandler {
     private void HandleDeleteHair(GameSession session, IByteReader packet) {
         (long uid, _) = BeautyRules.ReadDelete(packet);
 
-        if (!InStyleSave(session)) {
-            return;
+        // Not answered with the delete: the window would take the row at the end of its list for the deleted one.
+        if (!InStyleSave(session) || !session.Beauty.RemoveHair(uid)) {
+            RefuseStyle(session);
         }
-
-        session.Beauty.RemoveHair(uid);
     }
 
     // The extend button of the saved style list, after the price box (uibeautyshopstyledialog.cpp:1007, 1136).
     private static void HandleAskAddSlots(GameSession session, IByteReader packet) {
         if (!InStyleSave(session)) {
+            RefuseStyle(session);
             return;
         }
         session.Beauty.ExtendSlots();
@@ -603,12 +611,14 @@ public class BeautyHandler : FieldPacketHandler {
         byte index = packet.ReadByte();
 
         if (!InStyleSave(session)) {
+            RefuseStyle(session);
             return;
         }
 
         // Nothing is charged for a uid that is not a saved style. The fee is stored with the style's copy (WearPaid).
         Item? copy = session.Beauty.SavedCopy(uid);
         if (copy == null) {
+            RefuseStyle(session);
             return;
         }
         // The dialog's apply checks the style's gender first (OnClickSave, uibeautyshopstyledialog.cpp:926) and has an
@@ -623,6 +633,7 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
         if (!CanWear(session, copy)) {
+            RefuseStyle(session);
             return;
         }
         if (HoldFee(session, false, session.BeautyShop, session.BeautyShop.Metadata.StyleCostMetadata) is not { } fee) {
@@ -630,6 +641,7 @@ public class BeautyHandler : FieldPacketHandler {
         }
         Item? worn = WearPaid(session, copy, fee);
         if (worn == null) {
+            RefuseStyle(session);
             return;
         }
         session.Send(BeautyPacket.ApplySavedHair());
@@ -651,6 +663,12 @@ public class BeautyHandler : FieldPacketHandler {
     // The saved style list (sub-types 16-19, 21) is the style save dialog's (0x4f03, type 4,
     // uibeautyshopstyledialog.cpp:444-1742), opened only for a style save npc; its saved styles are loaded only there.
     private static bool InStyleSave(GameSession session) => session.BeautyShop?.Type == BeautyShopType.Save;
+
+    // The answer to a saved style request that cannot be done and has no text of its own. The dialog locks its input
+    // with each request (uibeautyshopstyledialog.cpp:1139, 1159, 1197, 1421, 1746) and only a beauty packet unlocks it
+    // (:1272), so a request left without one kept the whole window locked. The default code shows the
+    // system error box and closes the window (:1360).
+    private static void RefuseStyle(GameSession session) => session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code));
 
     private void HandleGearDye(GameSession session, IByteReader packet) {
         byte count = packet.ReadByte();

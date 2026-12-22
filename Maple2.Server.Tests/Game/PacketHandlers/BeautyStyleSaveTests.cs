@@ -474,6 +474,96 @@ public class BeautyStyleSaveTests {
         Assert.That(session.Currency.Meso, Is.EqualTo(5000L));
     }
 
+    // The dialog locks its input with each request and only a beauty packet unlocks it (uibeautyshopstyledialog.cpp:1159,
+    // 1272): every request that is refused gets one beauty packet, the default error where no other text fits.
+    private void AssertOneAnswer(string request) {
+        List<byte[]> beauty = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Beauty).ToList();
+        Assert.That(beauty, Has.Count.EqualTo(1), request);
+        Assert.That(beauty[0], Is.EqualTo(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code).ToArray()), request);
+    }
+
+    [TestCase("save")]
+    [TestCase("save extending")]
+    [TestCase("delete")]
+    [TestCase("apply")]
+    public void ARequestForAnUnknownUid_IsAnswered(string request) {
+        Start(BeautyShopType.Save);
+        Save(hair.Uid);
+        test.TakeSent();
+
+        Request(request, hair.Uid + 1000);
+
+        AssertOneAnswer(request);
+        Assert.That((session.Beauty.SavedCount, session.Currency.Meso, session.Currency.Meret), Is.EqualTo((1, 5000L, 5000L)));
+    }
+
+    [TestCase("save")]
+    [TestCase("save extending")]
+    [TestCase("delete")]
+    [TestCase("extend")]
+    [TestCase("apply")]
+    public void ARequestOutsideAStyleSaveShop_IsAnswered(string request) {
+        Start(BeautyShopType.Save);
+        Save(hair.Uid);
+        long saved = SavedUid();
+        session.BeautyShop = null;
+        test.TakeSent();
+
+        Request(request, request is "delete" or "apply" ? saved : hair.Uid);
+
+        AssertOneAnswer(request);
+        Assert.That((session.Beauty.SavedCount, session.Currency.Meso, session.Currency.Meret), Is.EqualTo((1, 5000L, 5000L)));
+    }
+
+    // A style whose copy is not stored is answered too, and the fee is given back.
+    [Test]
+    public void Apply_WhoseSaveFails_IsAnswered() {
+        Start(BeautyShopType.Save);
+        Save(hair.Uid);
+        long saved = SavedUid();
+        Wear();
+        test.TakeSent();
+        test.FailSave = _ => true;
+
+        Apply(saved);
+
+        test.FailSave = null;
+        AssertOneAnswer("apply");
+        Assert.That(session.Currency.Meso, Is.EqualTo(5000L));
+    }
+
+    [Test]
+    public void Save_WhoseCopyIsNotStored_IsAnswered() {
+        Start(BeautyShopType.Save);
+        test.FailSave = _ => true;
+
+        Save(hair.Uid);
+
+        test.FailSave = null;
+        AssertOneAnswer("save");
+        Assert.That(session.Beauty.SavedCount, Is.Zero);
+    }
+
+    private void Request(string request, long uid) {
+        switch (request) {
+            case "save":
+                Save(uid);
+                break;
+            case "save extending":
+                SaveExtending(uid);
+                break;
+            case "delete":
+                Delete(uid);
+                break;
+            case "extend":
+                Extend();
+                break;
+            case "apply":
+                Apply(uid);
+                break;
+        }
+    }
+
     // A second hair, worn in place of the first.
     private Item Wear() {
         Assert.That(session.ItemMetadata.TryGet(OtherHairId, out ItemMetadata? metadata), Is.True);
