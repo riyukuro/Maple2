@@ -7,6 +7,7 @@ using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
+using Maple2.Tools.Extensions;
 using Serilog;
 
 namespace Maple2.Server.Game.Model;
@@ -100,8 +101,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     }
 
     // The damage record of one of the region's attacks.
-    internal DamageRecord Damage(SkillRecord record, SkillMetadataAttack attack) {
+    internal DamageRecord Damage(SkillRecord record, SkillMetadataAttack attack, long targetUid = 0) {
         return new DamageRecord(record.Metadata, attack) {
+            TargetUid = targetUid,
             CasterId = Caster.ObjectId, // the attacking actor; OwnerId stays the region id the client finds the region by
             OwnerId = ObjectId,
             SkillId = Value.Id,
@@ -348,51 +350,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 record.TargetUid++;
                 DamageRecord damage = Damage(record, attack);
                 var targetRecords = new List<TargetRecord>();
-                if (attack.Arrow.BounceType > 0) {
-                    IActor[] targets = [];
-                    var bounceTargets = new List<IActor>();
-                    Vector3 position = Position;
-                    long prevTargetUid = 0;
-                    for (int bounce = 0; bounce <= attack.Arrow.BounceCount; bounce++) {
-                        Vector3 box = attack.Arrow.Collision + attack.Arrow.CollisionAdd;
-                        var circle = new Circle(new Vector2(position.X, position.Y), attack.Arrow.BounceRadius);
-                        // var rectangle = new Rectangle(new Vector2(Position.X, Position.Y), box.X, box.Y, UseDirection ? Rotation.Z : 0);
-                        var prism = new Prism(circle, position.Z, box.Z);
-
-                        targets = attack.Arrow.BounceOverlap
-                            ? Field.GetTargets(Caster, [prism], record.Attack.Range, 1, targets).ToArray()
-                            : Field.GetTargets(Caster, [prism], record.Attack.Range, 1, bounceTargets).ToArray();
-                        if (targets.Length <= 0) {
-                            break;
-                        }
-
-                        IActor target = targets[0];
-                        record.TargetUid++;
-                        targetRecords.Add(new TargetRecord {
-                            PrevUid = prevTargetUid,
-                            Uid = record.TargetUid,
-                            TargetId = target.ObjectId,
-                            Index = (byte) targetRecords.Count,
-                        });
-                        bounceTargets.Add(target);
-                        position = target.Position;
-                        prevTargetUid = record.TargetUid;
-                    }
-
-                    AddTags(i, j, FireTags(bounce: true, targetRecords.Count));
-                    Field.Broadcast(SkillDamagePacket.Target(record, targetRecords));
-                    BroadcastDamage(damage);
-                    for (int t = 0; t < bounceTargets.Count; t++) {
-                        IActor target = bounceTargets[t];
-                        record.TargetUid = targetRecords[t].Uid;
-                        record.Position = target.Position;
-                        record.Targets.TryAdd(target.ObjectId, target);
-
-                        // TODO: There should be some delay between bounces.
-                        target.TargetAttack(record);
-                        Caster.ApplyEffects(attack.SkillsOnDamage, Caster, damage, targets: record.Targets.Values.ToArray());
-                        Caster.ApplyEffects(attack.Skills, Caster, Caster, skillId: Value.Id, targets: targets);
-                    }
+                if (BounceChain.PicksAround(attack.Arrow.BounceType)) {
+                    FireChain(record, attack, damage);
+                } else if (NpcProjectileRules.Pierces(attack.Arrow)
+                           && Field.TableMetadata.MagicPathTable.Entries.TryGetValue(attack.MagicPathId, out IReadOnlyList<MagicPath>? paths)
+                           && NpcProjectileRules.Swept(attack.Arrow, paths)) {
+                    FirePiercing(record, attack, damage, paths);
                 } else {
                     float skillAngle = UseDirection ? Rotation.Z : 0;
                     Prism[] prisms = Points
@@ -443,6 +406,178 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 if (attack.Skills.Any(effect => effect.Splash != null)) {
                     Field.AddSkill(record);
                 }
+            }
+        }
+    }
+
+    // One hit of a bouncing shot: the target, the record of the target packet it answers, when the shot arrives, the
+    // point it comes from, and whether the target was dead (a corpse) when it was chosen.
+    private readonly record struct ChainHit(IActor Target, long Uid, TimeSpan Arrival, Vector3 From, bool Dead);
+
+    // A bouncing attack (Range and Chain), as the official server sends it (Storm Whip 10900226): the target packet
+    // with the first hit and its bounces, linked, an object coming back when the chain starts again, or one record
+    // without a target when no one is in reach; the region packet without a target; then, as the shot arrives, one
+    // damage packet for each object, from the region's caster, naming the first record of the object. The chain is the
+    // client's (BounceChain). The effects are given once, for all the objects hit, after the last hit.
+    private void FireChain(SkillRecord record, SkillMetadataAttack attack, DamageRecord damage) {
+        float skillAngle = UseDirection ? Rotation.Z : 0;
+        Prism[] prisms = Points.Select(point => attack.GetRegionPrism(point, skillAngle)).ToArray();
+        IActor[] firsts = Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount, sort: attack.GetTargetSort(Position, skillAngle)).ToArray();
+        BounceChain.PerCast<IActor>? chains = BounceChain.For<IActor>(attack.Arrow, target => target.ObjectId, last => Field.GetBounceTargets(record, last));
+        MagicPath? path = Field.TableMetadata.MagicPathTable.Entries.TryGetValue(attack.MagicPathId, out IReadOnlyList<MagicPath>? paths)
+            ? paths.FirstOrDefault() : null;
+
+        var targetRecords = new List<TargetRecord>();
+        var hits = new List<ChainHit>();
+        var seen = new HashSet<int>();
+        foreach (IActor first in firsts) {
+            TimeSpan arrival = path != null ? NpcProjectileRules.Delay(path) : TimeSpan.Zero;
+            Vector3 from = Position;
+            long prevUid = 0;
+            byte bounce = 0;
+            foreach (IActor target in chains?.Of(first) ?? [first]) {
+                if (path != null) {
+                    arrival += NpcSplashRules.Flight(from, target.Position, path);
+                }
+                long uid = ++record.TargetUid;
+                targetRecords.Add(new TargetRecord {
+                    PrevUid = prevUid,
+                    Uid = uid,
+                    TargetId = target.ObjectId,
+                    Index = bounce++,
+                });
+                if (seen.Add(target.ObjectId)) {
+                    hits.Add(new ChainHit(target, uid, arrival, from, target.IsDead));
+                }
+                from = target.Position;
+                prevUid = uid;
+            }
+        }
+        if (targetRecords.Count == 0) {
+            targetRecords.Add(new TargetRecord { Uid = ++record.TargetUid });
+        }
+
+        AddTags(record.MotionPoint, record.AttackPoint, FireTags(bounce: true, targetRecords.Count));
+        Field.Broadcast(SkillDamagePacket.Target(record, targetRecords));
+        BroadcastDamage(damage);
+
+        // Each hit's record is made now: the cast's record moves on to the skill's next attack.
+        var pending = new Queue<(ChainHit Hit, DamageRecord Damage)>(hits
+            .OrderBy(hit => hit.Arrival)
+            .Select(hit => (hit, Damage(record, attack, hit.Uid))));
+        var struck = new List<IActor>();
+        Run(TimeSpan.Zero);
+        return;
+
+        void Run(TimeSpan now) {
+            while (pending.TryPeek(out (ChainHit Hit, DamageRecord Damage) next)) {
+                if (next.Hit.Arrival > now) {
+                    Field.Scheduler.Schedule(() => Run(next.Hit.Arrival), next.Hit.Arrival - now);
+                    return;
+                }
+                pending.Dequeue();
+                Strike(next.Hit, next.Damage);
+            }
+
+            IActor[] targets = struck.ToArray();
+            Caster.ApplyEffects(attack.SkillsOnDamage, Caster, damage, targets: targets);
+            Caster.ApplyEffects(attack.Skills, Caster, Caster, skillId: Value.Id, targets: targets);
+        }
+
+        void Strike(ChainHit hit, DamageRecord record) {
+            IActor target = hit.Target;
+            // One that died or left since the shot was drawn takes no hit.
+            if (target.IsDead && !hit.Dead || target.Field != Field) {
+                return;
+            }
+            record.Position = target.Position;
+            record.Direction = default;
+            // The push comes from where the shot came from: the region, or the object it bounced off.
+            record.RegionFire = position => (hit.From, SplashTiming.FireDirection(hit.From, position));
+            target.ApplyDamage(Caster, record, attack);
+            struck.Add(target);
+            // The effects look up what each target took in the fire's own record.
+            if (record.Targets.TryGetValue(target.ObjectId, out DamageRecordTarget? taken)) {
+                damage.Targets.TryAdd(target.ObjectId, taken);
+                Field.Broadcast(SkillDamagePacket.Damage(record));
+            }
+        }
+    }
+
+    // A piercing attack (Pierce and Boomerang) flies along its magic paths from the region, the way the region faces,
+    // and hits what its box passes, as a caster's own piercing shot does (NpcProjectileRules, SkillState): an object
+    // once, or again after each piercingAttackInterval of the path. The target packet names the paths and no target,
+    // as the official server sends it (60128001: three records, target 0); the region packet names none either.
+    private void FirePiercing(SkillRecord record, SkillMetadataAttack attack, DamageRecord damage, IReadOnlyList<MagicPath> paths) {
+        var targetRecords = new List<TargetRecord>();
+        for (int i = 0; i < paths.Count; i++) {
+            targetRecords.Add(new TargetRecord { Uid = ++record.TargetUid, Unknown = (byte) i });
+        }
+        AddTags(record.MotionPoint, record.AttackPoint, FireTags(bounce: true, targetRecords.Count));
+        Field.Broadcast(SkillDamagePacket.Target(record, targetRecords));
+        BroadcastDamage(damage);
+
+        Vector3 direction = UseDirection ? Vector3.UnitY.Rotate(new Vector3(0, 0, Rotation.Z)) : Vector3.UnitY;
+        for (int i = 0; i < paths.Count; i++) {
+            Fly(record, attack, paths[i], targetRecords[i].Uid, direction);
+        }
+    }
+
+    private void Fly(SkillRecord record, SkillMetadataAttack attack, MagicPath path, long uid, Vector3 direction) {
+        var shot = new SkillRecord(Value, 0, Caster) {
+            TargetUid = uid,
+            Position = Position,
+            Rotation = Rotation,
+        };
+        if (!shot.TrySetMotionPoint(record.MotionPoint) || !shot.TrySetAttackPoint(record.AttackPoint)) {
+            return;
+        }
+
+        SkillMetadataArrow arrow = attack.Arrow;
+        Vector3 forward = NpcProjectileRules.Forward(direction, path);
+        Vector3 start = NpcProjectileRules.Start(Position, forward, path);
+        var flight = new NpcProjectileRules.Flight(start, NpcProjectileRules.End(start, forward, path), path, homes: false);
+        var hits = new NpcProjectileRules.Hits(arrow, path);
+        HashSet<int>? vibrated = null;
+        // The shot spawns at the delay and first moves one step later.
+        Field.Scheduler.Schedule(Tick, NpcProjectileRules.Delay(path) + NpcProjectileRules.Step);
+        return;
+
+        void Tick() {
+            if (flight.Next(null) is not { } step) {
+                return;
+            }
+            (Vector3 from, Vector3 next, bool arrived) = step;
+
+            IReadOnlySet<int> excluded = hits.Excluded(flight.ElapsedMs);
+            Prism box = NpcProjectileRules.SweepBox(from, next, forward, arrow);
+            // A player's region the client tags itself (VibrateHandler).
+            if (Caster is not FieldPlayer) {
+                Field.VibrateSweep(shot, box, ref vibrated);
+            }
+            Vector3 travel = next - from;
+            Vector3 facing = travel.LengthSquared() > 1e-6f ? Vector3.Normalize(travel) : forward;
+            List<IActor> found = Field.GetStepTargets(Caster, NpcProjectileRules.QueryBox(box), attack.Range,
+                target => !excluded.Contains(target.ObjectId) && NpcProjectileRules.StepTouches(box, target),
+                NpcProjectileRules.StepSort(attack, from, facing));
+            HashSet<int> taken = hits.Take(found.Select(target => target.ObjectId).ToList(), arrived).ToHashSet();
+            if (taken.Count > 0) {
+                IActor[] targets = found.Where(target => taken.Contains(target.ObjectId)).ToArray();
+                DamageRecord damage = Damage(shot, attack, uid);
+                damage.Position = next;
+                damage.Direction = default;
+                foreach (IActor target in targets) {
+                    target.ApplyDamage(Caster, damage, attack);
+                }
+                if (!damage.Targets.IsEmpty) {
+                    Field.Broadcast(SkillDamagePacket.Damage(damage));
+                }
+                Caster.ApplyEffects(attack.SkillsOnDamage, Caster, damage, targets: targets);
+                Caster.ApplyEffects(attack.Skills, Caster, Caster, skillId: Value.Id, targets: targets);
+            }
+
+            if (!flight.Ended && !hits.Done) {
+                Field.Scheduler.Schedule(Tick, NpcProjectileRules.Step);
             }
         }
     }
