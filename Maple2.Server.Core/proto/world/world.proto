@@ -111,6 +111,10 @@ message MigrateOutRequest {
   bool ends_earlier = 17;
   // The pet attack flag (RequestPet 15) the target's login sends back to the client.
   bool pet_attack_off = 18;
+  // A channel change whose client keeps its field loaded: map_id and the position are where the character stands, and
+  // kept_rotation is the way it faces.
+  bool kept_field = 19;
+  float kept_rotation = 20;
 }
 
 enum MigrationType {
@@ -157,6 +161,8 @@ message MigrateInResponse {
   MigrationType type = 10;
   int64 pet_uid = 11;
   bool pet_attack_off = 12;
+  bool kept_field = 13;
+  float kept_rotation = 14;
 }
 
 message ChannelsRequest {}

@@ -19,6 +19,11 @@ public enum ServerExtension {
     // server's packets go out as one compressed stream (extension command Compressed, Network/PacketCompressor.cs).
     // The client's own packets stay as they are.
     PacketCompression = 6,
+    // A channel change on the same map without a loading screen (game connections only): the client asks for it with
+    // extension command SeamlessChannel right before its Channel request, and keeps its field loaded only when the
+    // server it leaves and the one it comes to both say so with the same command. Every other answer, or none, is the
+    // original's channel change.
+    SeamlessChannel = 7,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).

@@ -28,6 +28,10 @@ public enum ExtensionCommand : byte {
     // Client: no body, it has no copy of that set. Server, once per connection: byte 1, i32 size of the set, i32 size
     // deflated, the deflated bytes.
     BalanceTables = 6,
+    // On a game connection with SeamlessChannel. Client, right before its Channel request: i16 the channel, i32 the map
+    // it has loaded. Server: i32 map id, "this map stays": from the server the player leaves right before GameToGame,
+    // from the one it comes to right before RequestFieldEnter.
+    SeamlessChannel = 7,
     // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
     // (Network/PacketCompressor.cs).
     Compressed = 9,
@@ -63,6 +67,13 @@ public static class ExtensionPacket {
         pWriter.WriteInt(rawSize);
         pWriter.WriteInt(deflated.Length);
         pWriter.WriteBytes(deflated);
+        return pWriter;
+    }
+
+    public static ByteWriter SeamlessChannel(int mapId) {
+        var pWriter = Packet.Of(SendOp.Extension, 7);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.SeamlessChannel);
+        pWriter.WriteInt(mapId);
         return pWriter;
     }
 

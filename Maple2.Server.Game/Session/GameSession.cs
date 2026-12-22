@@ -45,7 +45,7 @@ public sealed partial class GameSession : Core.Network.Session {
         .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
         .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
-        ServerExtension.BalanceTables));
+        ServerExtension.SeamlessChannel, ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
     internal (long Id, int Version) DesignLabScriptKnown;
@@ -477,6 +477,9 @@ public sealed partial class GameSession : Core.Network.Session {
         int fieldId = mapId == 0 ? player.Character.MapId : mapId;
         // A login on the return field arrives at its spot: the player logged out in a field it left to from there.
         position = FieldEntryRules.LoginPosition(position, mapId, migrationType, ownerId, roomId, fieldId, player.Character);
+        // A channel change whose client keeps its field loaded: the character stays where it stands. Any change of the
+        // map or the spot below ends that, and the client loads its field as ever (SeamlessChannelRules.Arrives).
+        (int MapId, Vector3 Position)? kept = migrateResponse.KeptField ? (mapId, position) : null;
         // A dungeon arrival whose room was closed in the meantime: enter the return field as a plain arrival.
         // The same for a rank duel arrival whose match field is gone, and for a login on a rank duel map (the
         // character left the match by logging out): a rank duel field is entered only through its match.
@@ -559,7 +562,8 @@ public sealed partial class GameSession : Core.Network.Session {
             fieldId = arrivalId;
             portalId = -1;
         }
-        if (!PrepareField(fieldId, out FieldManager? fieldManager, portalId: portalId, ownerId: ownerId, roomId: roomId, position: position)) {
+        if (!PrepareField(fieldId, out FieldManager? fieldManager, portalId: portalId, ownerId: ownerId, roomId: roomId, position: position,
+                rotation: kept == null ? default : new Vector3(0, 0, migrateResponse.KeptRotation))) {
             // The saved field cannot be made (for one, its map has no navmesh file). A plain entry goes to the
             // return field, then to the default one, so the character is not locked out of the game. So does a
             // rank duel arrival whose match field went between the check above and here: it arrives as a plain entry.
@@ -760,7 +764,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The pet auto flag: on as the client starts with it, and after a move between game servers the flag the player
         // left it at, which the client keeps across the move (one CPetManager for the process). It is not stored.
         Send(petAuto);
-        Send(FieldEnterPacket.Request(Player));
+        SendFieldEnter(kept);
         Dungeon.SendStageEnter();
         // The design market's charge table, where KMS2 sends it.
         Send(UgcPacket.CostTable(UgcMarketRules.CostRows));
@@ -1105,6 +1109,7 @@ public sealed partial class GameSession : Core.Network.Session {
         LeaveField();
 
         Field = newField;
+        fieldEnteredAt = 0;
         Player.Dispose();
         Player = Field.SpawnPlayer(this, Player, portalId, position, rotation);
         Stat health = Stats.Values[BasicAttribute.Health];
@@ -1300,6 +1305,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // A new field: no dungeon result was shown on it yet (QuestManager.DungeonResultMarked).
         Quest.ClearDungeonResultMark();
         Field.OnAddPlayer(Player);
+        fieldEnteredAt = Environment.TickCount64;
         Scheduler.Start();
         State = SessionState.Connected;
         RunPlayerActionsAtEntry();
