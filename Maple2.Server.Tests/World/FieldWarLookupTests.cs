@@ -66,6 +66,7 @@ public class FieldWarLookupTests {
 
         Assert.That(lookup.Get(10)?.EventId, Is.EqualTo(uid));
         Assert.That(lookup.Join(uid, 10)?.RoomId, Is.EqualTo(100));
+        lookup.Arrive(10, MapId, 100);
         // The same character again (a new session after the room sent it out): no room, no new room made.
         Assert.That(lookup.Join(uid, 10), Is.Null);
         Assert.That(channel.Rooms, Is.EqualTo(new[] { 100 }));
@@ -78,6 +79,7 @@ public class FieldWarLookupTests {
         (FieldWarLookup lookup, _) = Lookup();
         long uid = lookup.Open(new FieldWarMetadata(1, 1, 100, MapId, 0, 0), CloseTime);
         lookup.Join(uid, 10);
+        lookup.Arrive(10, MapId, 100);
 
         Assert.That(lookup.Get(10), Is.Null);
         Assert.That(lookup.Get(11)?.EventId, Is.EqualTo(uid));
@@ -120,5 +122,30 @@ public class FieldWarLookupTests {
 
         Assert.That(first, Is.EqualTo(CloseTime.ToUnixTimeSeconds()));
         Assert.That(second, Is.EqualTo(first + 1));
+    }
+
+    // A character whose move to the war was refused or lost never arrived: the war is announced to it again and it
+    // joins the same room. Before, the join alone counted, and the war was closed to that character.
+    [Test]
+    public void Join_WithoutArriving_CanJoinAgain() {
+        (FieldWarLookup lookup, FakeChannel channel) = Lookup();
+        long uid = lookup.Open(new FieldWarMetadata(1, 1, 100, MapId, 0, 0), CloseTime);
+        lookup.Join(uid, 10);
+
+        Assert.That(lookup.Get(10)?.EventId, Is.EqualTo(uid));
+        Assert.That(lookup.Join(uid, 10)?.RoomId, Is.EqualTo(100));
+        Assert.That(channel.Rooms, Is.EqualTo(new[] { 100 }));
+    }
+
+    // Only an arrival in a room of the war counts.
+    [TestCase(MapId, 555)]
+    [TestCase(2000001, 100)]
+    public void ArrivingElsewhere_IsNotJoining(int mapId, int roomId) {
+        (FieldWarLookup lookup, _) = Lookup();
+        long uid = lookup.Open(new FieldWarMetadata(1, 1, 100, MapId, 0, 0), CloseTime);
+        lookup.Join(uid, 10);
+        lookup.Arrive(10, mapId, roomId);
+
+        Assert.That(lookup.Join(uid, 10)?.RoomId, Is.EqualTo(100));
     }
 }

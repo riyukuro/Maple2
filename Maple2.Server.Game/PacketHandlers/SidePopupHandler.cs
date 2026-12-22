@@ -66,7 +66,7 @@ public class SidePopupHandler : FieldPacketHandler {
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
         if (!session.MigrationSave()) {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            Refuse(session, MigrationError.s_move_err_default);
             return;
         }
         try {
@@ -83,16 +83,25 @@ public class SidePopupHandler : FieldPacketHandler {
             }, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Field war", response.IpAddress, response.Port, session.CharacterId);
-                session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+                session.MigrationRefused();
+                Refuse(session, MigrationError.s_move_err_default);
                 return;
             }
             session.Send(MigrationPacket.GameToGame(endpoint, response.Token, war.MapId));
             session.State = SessionState.ChangeMap;
-        } catch (RpcException ex) {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
-            Logger.Error(ex, "Field war move of character {CharacterId}", session.CharacterId);
-        } finally {
             session.Disconnect();
+        } catch (RpcException ex) {
+            Logger.Error(ex, "Field war move of character {CharacterId}", session.CharacterId);
+            session.MigrationRefused();
+            Refuse(session, GameSession.MoveRefusedError(ex.StatusCode));
         }
+    }
+
+    // A refused move: the client shows its move error box (CNetworkService::OnGameToGame) and the player plays on
+    // here. The button is spent, so each press does not save the session again; the next field entry announces the war
+    // once more (GameSession.AnnounceOpenFieldWar), as World counts a join only at the arrival (FieldWarLookup.Arrive).
+    private static void Refuse(GameSession session, MigrationError error) {
+        session.FieldWarUid = 0;
+        session.Send(MigrationPacket.GameToGameError(error));
     }
 }

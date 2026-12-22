@@ -160,6 +160,7 @@ public partial class WorldService {
             }
             tokenCache.Remove(key);
         }
+        fieldWarLookup.Arrive(data.CharacterId, data.MapId, data.RoomId);
         return Task.FromResult(new MigrateInResponse {
             CharacterId = data.CharacterId,
             Channel = data.Channel,

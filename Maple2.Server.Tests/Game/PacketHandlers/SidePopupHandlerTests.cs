@@ -187,4 +187,25 @@ public class SidePopupHandlerTests {
             Assert.That(test.World.MoveDeadlines.Single(), Is.InRange(before, DateTime.UtcNow + ChannelHandler.MoveCallDeadline));
         });
     }
+
+    // A refused move keeps the player in the game where it is, and the button of that announce is used up (the war
+    // is announced again at the next field). Before, the refusal closed the connection.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void MoveRefused_ThePlayerStays(bool noAddress) {
+        Setup();
+        session.State = SessionState.Connected;
+        if (noAddress) {
+            test.World.MoveAddress = "";
+        } else {
+            test.World.MoveError = new RpcException(new Status(StatusCode.NotFound, "channel gone"));
+        }
+        Press();
+
+        Assert.Multiple(() => {
+            Assert.That(session.State, Is.EqualTo(SessionState.Connected));
+            Assert.That(session.FieldWarUid, Is.EqualTo(0));
+            Assert.That(session.Field, Is.Not.Null);
+        });
+    }
 }

@@ -63,6 +63,7 @@ public class MigrationPetCarryTests {
 
         var service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
         Set(service, "channelClients", channels);
+        Set(service, "fieldWarLookup", new FieldWarLookup(channels, null!));
         Set(service, "playerLookup", lookup);
         Set(service, "tokenCache", new MemoryCache(new MemoryCacheOptions()));
         Set(service, "logger", new LoggerConfiguration().CreateLogger());

@@ -1,5 +1,6 @@
 using System;
 using Grpc.Core;
+using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -15,7 +16,7 @@ public class MigrationTokenTests {
 
     private static WorldService World() {
         return new WorldService(new MemoryCache(new MemoryCacheOptions()), null!, null!, null!, null!, null!, null!, null!,
-            null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+            null!, null!, null!, null!, null!, null!, new FieldWarLookup(new ChannelClientLookup(), null!), null!, null!, null!);
     }
 
     private static ulong Out(WorldService world, long accountId, long characterId, bool select = true) {

@@ -13,7 +13,8 @@ namespace Maple2.Server.World.Containers;
 // first channel; a room takes players for the constant FieldWarInstanceEnterableDurationSeconds from its first
 // join, and up to the map's instancefield maxCount (FieldWarRules.NeedsNewRoom). A character joins a war once: the
 // ids are kept here, not on the channel's session, so a player moved out of a room (a new session) is not announced
-// the war again and opens no new room with it.
+// the war again and opens no new room with it. The join counts when the character arrives in the room (Arrive): one
+// whose move was refused or lost on the way can still join.
 public class FieldWarLookup {
     private readonly ChannelClientLookup channelClients;
     private readonly ServerTableMetadataStorage serverTableMetadata;
@@ -30,7 +31,10 @@ public class FieldWarLookup {
         public readonly int Channel = channel;
         public int RoomId;
         public long OpenedTick;
-        public int Joined;
+        // The characters given a place in the room now open; one that asks again keeps the place it has.
+        public readonly HashSet<long> Places = [];
+        // Every room of this war, for the arrivals.
+        public readonly HashSet<int> Rooms = [];
         public readonly HashSet<long> JoinedCharacters = [];
     }
 
@@ -116,6 +120,15 @@ public class FieldWarLookup {
         }
     }
 
+    // A character that arrives at a game server for this field: one of the open war's rooms makes it joined.
+    public void Arrive(long characterId, int mapId, int roomId) {
+        lock (mutex) {
+            if (open != null && open.Metadata.MapId == mapId && open.Rooms.Contains(roomId)) {
+                open.JoinedCharacters.Add(characterId);
+            }
+        }
+    }
+
     // The room a SidePopup enter goes to; null when the war is not open (or not this one), the character joined it
     // already, or no room was made.
     public FieldWarInfo? Join(long uid, long characterId) {
@@ -128,7 +141,8 @@ public class FieldWarLookup {
             int mapId = open.Metadata.MapId;
             int maxCount = serverTableMetadata.InstanceFieldTable.Entries.TryGetValue(mapId, out InstanceFieldMetadata? instance) ? instance.MaxCount : 0;
             long now = Environment.TickCount64;
-            if (FieldWarRules.NeedsNewRoom(open.RoomId, open.OpenedTick, now, serverTableMetadata.ConstantsTable.FieldWarInstanceEnterableDurationSeconds, open.Joined, maxCount)) {
+            if (FieldWarRules.NeedsNewRoom(open.RoomId, open.OpenedTick, now, serverTableMetadata.ConstantsTable.FieldWarInstanceEnterableDurationSeconds,
+                    open.Places.Contains(characterId) ? 0 : open.Places.Count, maxCount)) {
                 try {
                     // Room 0 of an instance map is a new room (FieldEntryRules.NewFieldPerEntry).
                     TimeEventResponse response = client.TimeEvent(new TimeEventRequest {
@@ -146,11 +160,11 @@ public class FieldWarLookup {
                     return null;
                 }
                 open.OpenedTick = now;
-                open.Joined = 0;
+                open.Places.Clear();
+                open.Rooms.Add(open.RoomId);
             }
 
-            open.Joined++;
-            open.JoinedCharacters.Add(characterId);
+            open.Places.Add(characterId);
             return new FieldWarInfo {
                 EventId = open.Uid,
                 FieldWarId = open.Metadata.Id,
