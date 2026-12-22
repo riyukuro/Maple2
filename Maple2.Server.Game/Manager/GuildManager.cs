@@ -251,7 +251,9 @@ public class GuildManager : IDisposable {
         });
     }
 
-    public bool AddMember(string requestorName, GuildMember member) {
+    // invited: the client prints "{requestorName} invited {member} to the guild, and they accepted."; a member whose own
+    // request was accepted has its own line (Guild 84, NotifyApplication), so the join comes without one.
+    public bool AddMember(string requestorName, GuildMember member, bool invited = true) {
         if (Guild == null) {
             return false;
         }
@@ -261,7 +263,7 @@ public class GuildManager : IDisposable {
 
         BeginListen(member);
         Guild.AchievementInfo += member.Info.AchievementInfo;
-        session.Send(GuildPacket.Joined(requestorName, member));
+        session.Send(GuildPacket.Joined(requestorName, member, notify: invited));
         // KMS2 follows the join notice with the new member's data (Guild 32).
         session.Send(GuildPacket.UpdateMember(member.Info));
         return true;

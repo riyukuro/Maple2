@@ -156,6 +156,25 @@ public class ChannelGuildNoticeTests {
         added!.Dispose();
     }
 
+    // A member whose own request was accepted joins without the "invited, and they accepted" line (notify 0).
+    [Test]
+    public void AddMember_ByApplication_JoinsWithoutTheInviteLine() {
+        Join();
+        long newId = session.CharacterId + 5;
+        test.World.AddPlayer(session.AccountId + 5, newId, "Newcomer");
+
+        Notify(request => request.AddMember = new GuildRequest.Types.AddMember {
+            CharacterId = newId, RequestorName = "Self", Rank = 1, JoinTime = 2000, ByApplication = true,
+        });
+
+        Assert.That(guild.Members.TryGetValue(newId, out GuildMember? added), Is.True);
+        Assert.That(Sent(), Is.EqualTo(new[] {
+            Hex(GuildPacket.Joined("Self", added!, notify: false)), Hex(GuildPacket.UpdateMember(added!.Info)),
+        }));
+        guild.Members.TryRemove(newId, out _);
+        added.Dispose();
+    }
+
     [Test]
     public void AddMember_OfAnUnknownCharacter_FailsTheAdd() {
         Join();

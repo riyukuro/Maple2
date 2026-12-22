@@ -157,13 +157,14 @@ public class GuildManager : IDisposable {
     }
 
     // beforeNotice goes to the members before the join notice: KMS2 sends the invite answer (Guild 6) first.
-    public GuildError Join(string requestorName, PlayerInfo info, GuildRequest? beforeNotice = null) {
+    // byApplication: requestorName accepted the member's own request instead of inviting them.
+    public GuildError Join(string requestorName, PlayerInfo info, GuildRequest? beforeNotice = null, bool byApplication = false) {
         using (guildSteps.Enter()) {
-            return JoinLocked(requestorName, info, beforeNotice);
+            return JoinLocked(requestorName, info, beforeNotice, byApplication);
         }
     }
 
-    private GuildError JoinLocked(string requestorName, PlayerInfo info, GuildRequest? beforeNotice) {
+    private GuildError JoinLocked(string requestorName, PlayerInfo info, GuildRequest? beforeNotice, bool byApplication) {
         if (closed) {
             return GuildError.s_guild_err_null_guild;
         }
@@ -190,6 +191,7 @@ public class GuildManager : IDisposable {
                 RequestorName = requestorName,
                 Rank = member.Rank,
                 JoinTime = member.JoinTime,
+                ByApplication = byApplication,
             },
         });
         Guild.Members.TryAdd(member.CharacterId, member);

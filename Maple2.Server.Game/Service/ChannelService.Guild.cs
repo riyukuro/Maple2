@@ -185,7 +185,7 @@ public partial class ChannelService {
                 Info = info.Clone(),
                 Rank = (byte) add.Rank,
                 JoinTime = add.JoinTime,
-            });
+            }, invited: !add.ByApplication);
         }
 
         return new GuildResponse();

@@ -443,7 +443,7 @@ public partial class WorldService {
         if (respond.Accepted) {
             // The member insert removes all requests of the new member in the same save.
             IList<GuildApplicationRow> open = db.GetGuildApplicationsOf(applicantId);
-            error = manager.Join(requestor.Name, applicant);
+            error = manager.Join(requestor.Name, applicant, byApplication: true);
             if (error != GuildError.none) {
                 return new GuildResponse { Error = (int) error };
             }

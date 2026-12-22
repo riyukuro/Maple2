@@ -247,6 +247,7 @@ public class GuildApplicationServiceTests {
             Assert.That(StoredGuildOf(applicant), Is.EqualTo(guild.Id));
             Assert.That(guild.Members.ContainsKey(applicant), Is.True);
             Assert.That(Open(), Is.Empty);
+            Assert.That(channel.Guilds.Single(sent => sent.AddMember != null).AddMember.ByApplication, Is.True);
             Assert.That(channel.Guilds.Where(sent => sent.ApplicationRemoved != null).Select(sent => sent.ApplicationRemoved.ApplicationId),
                 Is.EqualTo(new[] { away.Id }));
             ChannelGuildRequest answered = channel.Guilds.Single(sent => sent.ApplicationAnswered != null);
@@ -341,6 +342,7 @@ public class GuildApplicationServiceTests {
         Assert.That(Open(), Is.Empty);
         Assert.That(channel.Guilds.Count(sent => sent.ApplicationRemoved != null), Is.EqualTo(1));
         Assert.That(channel.Guilds.First(sent => sent.InviteReply != null).InviteReply.Reply, Is.EqualTo((int) GuildInvite.Response.Accept));
+        Assert.That(channel.Guilds.Single(sent => sent.AddMember != null).AddMember.ByApplication, Is.False);
     }
 
     [Test]

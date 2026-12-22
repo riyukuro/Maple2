@@ -240,6 +240,8 @@ public static class GuildPacket {
 
     // s_guild_notify_accept_invite
     // - {0} invited {1} to the guild, and they accepted.
+    // notify gates only this chat line; the client adds the member either way (CGuildManager::OnPacketMemberJoined,
+    // KMS2 0x1413bfaf0 and GMS2 0x140a9cf60, guildmanager.cpp:1926).
     public static ByteWriter Joined(string requestorName, GuildMember member, bool notify = true) {
         var pWriter = Packet.Of(SendOp.Guild);
         pWriter.Write<Command>(Command.Joined);

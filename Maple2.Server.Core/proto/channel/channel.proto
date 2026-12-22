@@ -83,6 +83,8 @@ message GuildRequest {
     string requestor_name = 2;
     int32 rank = 3;
     int64 join_time = 4;
+    // The member asked to join and requestor_name accepted it: no "invited" line.
+    bool by_application = 5;
   }
   message RemoveMember {
     int64 character_id = 1;
