@@ -120,10 +120,11 @@ public class HomeFieldManager : FieldManager {
     }
 
     // The cubes of this field are not the home's any more: the database has a cube row this field neither holds nor
-    // loaded or saved, or has lost one it holds, or a held cube's row has another rotation. Something other than this
+    // loaded or saved, or has lost one it holds, or a held cube's row has another rotation or other settings. Something other than this
     // field wrote the home's cubes since: a model house (InitNewHome) or an interior package applied elsewhere, or a
-    // save or a rotation from another instance. A field's own place, remove and rotation write their rows at once
-    // (HousingManager.CreateCube, DeleteCube, TryRotateCube), so its own edits leave it current. Entering such a
+    // save, a rotation or a changed setting from another instance. A field's own place, remove, rotation and settings write
+    // their rows at once (HousingManager.CreateCube, DeleteCube, TryRotateCube, StoreCubeSettings; a setting that could
+    // not be written is in Plot.UnstoredSettings), so its own edits leave it current. Entering such a
     // field showed the old cubes, and the owner's leave saved them over the home's (SaveCubes deletes every row the
     // list does not hold).
     public bool Outdated(GameStorage.Request db) {
@@ -159,7 +160,19 @@ public class HomeFieldManager : FieldManager {
             return true;
         }
         // Another instance turned a cube: same rows, another rotation.
-        return cubes.Any(cube => rotations.TryGetValue(cube.Id, out float rotation) && Math.Abs(rotation - cube.Rotation) > 0.01f);
+        if (cubes.Any(cube => rotations.TryGetValue(cube.Id, out float rotation) && Math.Abs(rotation - cube.Rotation) > 0.01f)) {
+            return true;
+        }
+        // Or it changed the settings of a portal or a notice. A row without the setting (an older one) says nothing.
+        List<PlotCube> withSettings = cubes.Where(cube => !plot.UnstoredSettings.Contains(cube.Id)
+            && (cube.Interact?.PortalSettings is not null || cube.Interact?.NoticeSettings is not null)).ToList();
+        if (withSettings.Count == 0) {
+            return false;
+        }
+        Dictionary<long, (CubePortalSettings? Portal, CubeNoticeSettings? Notice)> settings = db.GetCubeSettings(withSettings.Select(cube => cube.Id).ToList());
+        return withSettings.Any(cube => settings.TryGetValue(cube.Id, out (CubePortalSettings? Portal, CubeNoticeSettings? Notice) row)
+            && ((cube.Interact!.PortalSettings is { } portal && row.Portal is not null && !SameSettings(portal, row.Portal))
+                || (cube.Interact.NoticeSettings is { } notice && row.Notice is not null && !SameSettings(notice, row.Notice))));
     }
 
     public static bool Outdated(IReadOnlySet<long> saved, IReadOnlySet<long> held, IReadOnlySet<long> rows) {

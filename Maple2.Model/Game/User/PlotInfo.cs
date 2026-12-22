@@ -86,6 +86,9 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
     // Cube rows whose item this server's data does not have (GameStorage.ToPlot): no cube stands for them here, and no
     // save deletes them, so the cubes are there again once the data has the item. Read and changed under EditLock.
     public readonly HashSet<long> UnknownRows = [];
+    // Cubes whose portal or notice settings were changed here and could not be written: their rows have older settings
+    // until the next save (HousingManager.StoreCubeSettings). Read and changed under EditLock.
+    public readonly HashSet<long> UnstoredSettings = [];
     // An outdoor plot: a place or a remove ended without the database saying whether it was stored, so the cubes here
     // may not be the stored ones. Nothing of the plot is saved until its rows are read again (FieldManager.SettlePlot).
     // Read and changed under EditLock.

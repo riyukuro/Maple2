@@ -361,6 +361,117 @@ public class ModelHouseStaleFieldTests {
         Assert.That(Outdated(home), Is.True);
     }
 
+    private const int FunctionCube = 50420005;
+    private static readonly Vector3B FunctionCell = new(-4, -1, 0);
+
+    // A home with a notice or a portal cube, stored with its default settings.
+    private (GameSession Session, HomeFieldManager Home, Plot Plot) StartWithSettings(bool portal) {
+        (GameSession session, Plot plot) = Start();
+        var function = new FunctionCubeMetadata(FunctionCube, 0, portal ? ConfigurableCubeType.UGCPortal : ConfigurableCubeType.UGCNotice,
+            InteractCubeState.Available, InteractCubeControlType.None, [], 0, null);
+        ItemMetadata item = TestGameSession.Metadata(FunctionCube, slotMax: 100) with {
+            Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false),
+            Install = new ItemMetadataInstall(true, 0, FunctionCube, false, MapAttribute.none),
+        };
+        test.Register(item);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[FunctionCube] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        long uid = session.Item.Furnishing.AddCube(FunctionCube);
+        Assert.That(session.Housing.TryPlaceCube(new PlotCube(item, uid) { Type = PlotCube.CubeType.Default }, plot, item, FunctionCell, 0, out _), Is.True);
+        var home = (HomeFieldManager) session.Field!;
+        Commit(home, session);
+        Assert.That(Outdated(home), Is.False);
+        return (session, home, plot);
+    }
+
+    private static void Name(PlotCube cube, string text) {
+        if (cube.Interact!.PortalSettings is { } portal) {
+            portal.PortalName = text;
+        } else {
+            cube.Interact.NoticeSettings!.Notice = text;
+        }
+    }
+
+    private string? StoredName(PlotCube cube) {
+        using GameStorage.Request db = test.Storage.Context();
+        InteractCube? stored = db.GetCube(cube.Id)?.Interact;
+        return stored?.PortalSettings?.PortalName ?? stored?.NoticeSettings?.Notice;
+    }
+
+    // The settings of a portal or a notice changed in another instance of the home: the same rows and rotations, but this
+    // field is outdated, and its leave does not write its old settings over the new ones.
+    [Test]
+    public void SettingsElsewhere_MakeTheFieldOutdated([Values] bool portal) {
+        (GameSession session, HomeFieldManager home, Plot plot) = StartWithSettings(portal);
+        PlotCube held = plot.Cubes[FunctionCell];
+        using (GameStorage.Request db = test.Storage.Context()) {
+            PlotCube other = db.GetCube(held.Id)!;
+            Name(other, "new");
+            Assert.That(db.SetCubeSettings(other), Is.True);
+        }
+
+        Assert.That(Outdated(home), Is.True);
+        Commit(home, session);
+
+        Assert.That(StoredName(held), Is.EqualTo("new"));
+    }
+
+    // The field's own change is in its row at once and leaves it current.
+    [Test]
+    public void SettingsHere_LeaveTheFieldCurrent([Values] bool portal) {
+        (GameSession session, HomeFieldManager home, Plot plot) = StartWithSettings(portal);
+        PlotCube held = plot.Cubes[FunctionCell];
+        lock (plot.EditLock) {
+            Name(held, "here");
+            session.Housing.StoreCubeSettings(plot, held);
+        }
+
+        Assert.That(StoredName(held), Is.EqualTo("here"));
+        Assert.That(Outdated(home), Is.False);
+    }
+
+    // A change here that could not be written is not another instance's: the field stays current and its next save
+    // writes the settings. After that a change elsewhere counts again.
+    [Test]
+    public void SettingsHere_NotStored_AreWrittenByTheNextSave([Values] bool portal) {
+        (GameSession session, HomeFieldManager home, Plot plot) = StartWithSettings(portal);
+        PlotCube held = plot.Cubes[FunctionCell];
+        test.FailSave = _ => true;
+        lock (plot.EditLock) {
+            Name(held, "here");
+            session.Housing.StoreCubeSettings(plot, held);
+        }
+        test.FailSave = null;
+        Assert.That(StoredName(held), Is.Not.EqualTo("here"));
+
+        Assert.That(Outdated(home), Is.False);
+        Commit(home, session);
+        Assert.That(StoredName(held), Is.EqualTo("here"));
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            PlotCube other = db.GetCube(held.Id)!;
+            Name(other, "new");
+            Assert.That(db.SetCubeSettings(other), Is.True);
+        }
+        Assert.That(Outdated(home), Is.True);
+    }
+
+    // A row stored without settings (an older one) is not a change made elsewhere.
+    [Test]
+    public void ARowWithoutSettings_LeavesTheFieldCurrent([Values] bool portal) {
+        (_, HomeFieldManager home, Plot plot) = StartWithSettings(portal);
+        long id = plot.Cubes[FunctionCell].Id;
+        using (var context = new Ms2Context(test.Options)) {
+            UgcMapCube row = context.UgcMapCube.AsTracking().Single(row => row.Id == id);
+            row.Interact = null;
+            context.SaveChanges();
+        }
+
+        Assert.That(Outdated(home), Is.False);
+    }
+
     // The owner's leave saves while a build helper's edits run on another thread (a place, a rotation and a remove,
     // each writing its row at once). Every save takes one copy of the cubes under the plot's edit lock: no save
     // fails, and at the end the rows are the cubes the plot holds, with their rotations. Before, the save enumerated

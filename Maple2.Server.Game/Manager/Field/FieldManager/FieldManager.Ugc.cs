@@ -193,9 +193,11 @@ public partial class FieldManager {
                         logger.Error("Failed to save the rotation of cube {CubeId} at position {Position}.", cube.Id, cube.Position);
                     }
                 }
+                plot.UnstoredSettings.ExceptWith(rewritten);
                 foreach (PlotCube cube in changed) {
                     using GameStorage.Request settingsDb = GameStorage.Context();
                     if (!settingsDb.SetCubeSettings(cube)) {
+                        plot.UnstoredSettings.Add(cube.Id);
                         logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
                     }
                 }
@@ -207,9 +209,15 @@ public partial class FieldManager {
 
     // Whether two cubes have the same stored portal and notice settings.
     private static bool SameSettings(InteractCube a, InteractCube b) {
-        return (a.PortalSettings?.PortalName, a.PortalSettings?.Method, a.PortalSettings?.Destination, a.PortalSettings?.DestinationTarget)
-               == (b.PortalSettings?.PortalName, b.PortalSettings?.Method, b.PortalSettings?.Destination, b.PortalSettings?.DestinationTarget)
-               && (a.NoticeSettings?.Notice, a.NoticeSettings?.Distance) == (b.NoticeSettings?.Notice, b.NoticeSettings?.Distance);
+        return SameSettings(a.PortalSettings, b.PortalSettings) && SameSettings(a.NoticeSettings, b.NoticeSettings);
+    }
+
+    protected static bool SameSettings(CubePortalSettings? a, CubePortalSettings? b) {
+        return (a?.PortalName ?? "", a?.Method, a?.Destination, a?.DestinationTarget ?? "") == (b?.PortalName ?? "", b?.Method, b?.Destination, b?.DestinationTarget ?? "");
+    }
+
+    protected static bool SameSettings(CubeNoticeSettings? a, CubeNoticeSettings? b) {
+        return (a?.Notice ?? "", a?.Distance) == (b?.Notice ?? "", b?.Distance);
     }
 
     // Brings the cubes of an outdoor plot left unsettled (Plot.Unsettled) to what the database holds; called under its

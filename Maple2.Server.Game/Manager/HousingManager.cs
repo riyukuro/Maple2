@@ -900,7 +900,10 @@ public class HousingManager {
             return;
         }
         using GameStorage.Request db = session.GameStorage.Context();
-        if (!db.SetCubeSettings(cube)) {
+        if (db.SetCubeSettings(cube)) {
+            plot.UnstoredSettings.Remove(cube.Id);
+        } else {
+            plot.UnstoredSettings.Add(cube.Id);
             logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
         }
     }

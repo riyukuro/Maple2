@@ -14,6 +14,8 @@ using Z.EntityFramework.Plus;
 using Home = Maple2.Model.Game.Home;
 using InteractCube = Maple2.Model.Game.InteractCube;
 using HomeLayout = Maple2.Model.Game.HomeLayout;
+using CubeNoticeSettings = Maple2.Model.Game.CubeNoticeSettings;
+using CubePortalSettings = Maple2.Model.Game.CubePortalSettings;
 using Maid = Maple2.Model.Game.Maid;
 
 namespace Maple2.Database.Storage;
@@ -1110,6 +1112,13 @@ public partial class GameStorage {
         // The rotation of each cube row of the plot, by cube id.
         public Dictionary<long, float> GetCubeRotations(long plotInfoId) {
             return Context.UgcMapCube.Where(cube => cube.UgcMapId == plotInfoId).ToDictionary(cube => cube.Id, cube => cube.Rotation);
+        }
+
+        // The portal and notice settings in the rows of these cubes, by cube id; null for a setting the row does not have.
+        public Dictionary<long, (CubePortalSettings? Portal, CubeNoticeSettings? Notice)> GetCubeSettings(ICollection<long> cubeIds) {
+            return Context.UgcMapCube.Where(cube => cubeIds.Contains(cube.Id))
+                .Select(cube => new { cube.Id, cube.Interact })
+                .ToDictionary(cube => cube.Id, cube => ((CubePortalSettings?) cube.Interact?.PortalSettings, (CubeNoticeSettings?) cube.Interact?.NoticeSettings));
         }
 
         // Writes a cube's rotation to its row. False when the row is gone or cannot be read or written.
