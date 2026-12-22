@@ -24,7 +24,9 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
         if (reader.Available < 1 || reader.Peek<ExtensionCommand>() != ExtensionCommand.RemoteMotion) {
             return false;
         }
-        return !session.Extensions.Has(ServerExtension.RemoteMotion) || motion.TryHandleDeferred(session, reader);
+        // Taken here, before the packet is copied into the field's queue; a copy over the limit is dropped (TakesEarlyCopy).
+        return !session.Extensions.Has(ServerExtension.RemoteMotion) || !session.TakesEarlyCopy(Environment.TickCount64)
+               || motion.TryHandleDeferred(session, reader);
     }
 
     // The channel list of a game connection (the minimap's and system menu's): a World that does not answer within

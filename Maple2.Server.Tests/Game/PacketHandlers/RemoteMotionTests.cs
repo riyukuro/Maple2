@@ -150,6 +150,37 @@ public class RemoteMotionTests {
         Assert.That(capable.TakeSent(), Has.Count.EqualTo(agreed ? 1 : 0));
     }
 
+    // One client cannot flood the players of its field: the copies over the burst are not queued, another player's are.
+    [Test]
+    public void AFloodOfCopiesIsNotQueued() {
+        (TestGameSession sender, TestGameSession capable, _) = Field();
+        FieldInfo field = typeof(FieldManager).GetField("queuedPackets", Any)!;
+        var queue = new List<(FieldPacketHandler handler, Maple2.Server.Game.Session.GameSession session, ByteReader reader)>();
+        field.SetValue(sender.Session.Field, queue);
+        field.SetValue(capable.Session.Field, queue);
+        var handler = new ExtensionHandler();
+
+        long start = Environment.TickCount64;
+        for (int i = 0; i < 1000; i++) {
+            Assert.That(handler.TryHandleDeferred(sender.Session, Copy((short) i)), Is.True, "handled, not passed to the receive thread's handler");
+        }
+        // one more for each refill time the loop itself took
+        long most = Maple2.Server.Game.Session.GameSession.EarlyCopyBurst
+                    + (Environment.TickCount64 - start) / Maple2.Server.Game.Session.GameSession.EarlyCopyRefillMs + 1;
+        Assert.That(queue.Count, Is.InRange(Maple2.Server.Game.Session.GameSession.EarlyCopyBurst, most));
+
+        int before = queue.Count;
+        handler.TryHandleDeferred(capable.Session, Copy(1));
+        Assert.That(queue, Has.Count.EqualTo(before + 1), "each sender has its own limit");
+    }
+
+    // The limit is far above play (0.5 to 2 copies a second): ten a second for a minute all go on.
+    [Test]
+    public void ALivelyPlayerIsNotLimited() {
+        TestGameSession test = SyncNumberTests.Start();
+        Assert.That(Enumerable.Range(0, 600).All(i => test.Session.TakesEarlyCopy(1000 + i * 100L)), Is.True);
+    }
+
     [Test]
     public void TheOtherCommandsAreNotQueued() {
         TestGameSession test = SyncNumberTests.Start();
