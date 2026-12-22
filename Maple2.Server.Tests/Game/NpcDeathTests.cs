@@ -1,8 +1,13 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Numerics;
+using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 
@@ -110,5 +115,59 @@ public class NpcDeathTests : NpcCastFixture {
         Kill();
 
         Assert.That(npc.IsCorpse, Is.False);
+    }
+
+    // A step of the death that throws (forced here): the dead npc still leaves the field, as in a death without a throw.
+    [TestCase("nothing")]
+    [TestCase("the rewards")]
+    [TestCase("the death callback")]
+    public void DeathWithAThrow_StillRemovesTheNpc(string throws) {
+        StartCaster(Rig);
+        int queued = Field.Scheduler.Count;
+        if (throws == "the rewards") {
+            test.Session.Achievement = null!;
+        } else if (throws == "the death callback") {
+            npc.WorldBossDeathCallback = _ => throw new InvalidOperationException("forced");
+        }
+
+        try {
+            Kill();
+        } catch (Exception) {
+            // What the field's update does with it is not the matter here.
+        }
+
+        Assert.That(npc.IsDead, Is.True);
+        Assert.That(Field.Scheduler.Count, Is.EqualTo(queued + 1));
+    }
+
+    // Two dealers whose rewards both throw: whichever comes first, the other one's are still worked out.
+    [Test]
+    public void DealerWithAThrow_LeavesTheOtherDealersTheirRewards() {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        StartCaster(Rig);
+        var other = new TestGameSession(test.Options);
+        other.Start();
+        FieldPlayer second = other.Session.Player;
+        typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", any)!.SetValue(second, 2);
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", any)!.SetValue(second, Field);
+        other.Session.Field = Field;
+        Field.Players[2] = second;
+        var dealers = (ConcurrentDictionary<int, DamageRecordTarget>) typeof(Actor<Npc>).GetField("DamageDealers", any)!.GetValue(npc)!;
+        dealers.TryAdd(2, new DamageRecordTarget(npc));
+        test.Session.Achievement = null!;
+        other.Session.Achievement = null!;
+
+        try {
+            Kill();
+        } catch (Exception) {
+            // As above.
+        }
+
+        Assert.That(npc.CreditedPlayers().Count(), Is.EqualTo(2));
+        Assert.That(Streak(test), Is.EqualTo(1));
+        Assert.That(Streak(other), Is.EqualTo(1));
+
+        int Streak(TestGameSession session) =>
+            (int) typeof(ExperienceManager).GetProperty("ChainKillCount", any)!.GetValue(session.Session.Exp)!;
     }
 }

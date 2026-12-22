@@ -1219,7 +1219,18 @@ public class FieldNpc : Actor<Npc> {
         }
     }
 
+    // The corpse always goes: OnDeath runs once, so a step of the death that throws would leave the npc in the field.
     protected override void OnDeath() {
+        try {
+            HandleDeath();
+        } catch (Exception ex) {
+            Logger.Error(ex, "Error in the death of npc {NpcId}", Value.Metadata.Id);
+        }
+
+        RemoveCorpse(TimeSpan.FromSeconds(Value.Metadata.Dead.Time));
+    }
+
+    private void HandleDeath() {
         WorldBossDeathCallback?.Invoke(this);
         // A design lab script's npc: its npc_dead handler (the room rewards nothing, NoRewards).
         Field.DesignLab?.NpcDied(this);
@@ -1270,8 +1281,6 @@ public class FieldNpc : Actor<Npc> {
                 }
             }
         }
-
-        RemoveCorpse(TimeSpan.FromSeconds(Value.Metadata.Dead.Time));
     }
 
     // The corpse stays Dead.Time. An npc with Dead.Revival leaves its revival npcs as it goes, unless a trigger
@@ -1579,6 +1588,15 @@ public class FieldNpc : Actor<Npc> {
         int[] eventDropIds = NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
             basic.Level, basic.Class, Field.MapId, DateTime.Now);
         foreach (FieldPlayer player in CreditedPlayers()) {
+            // One dealer's rewards that throw do not take the other dealers' away.
+            try {
+                RewardDealer(player);
+            } catch (Exception ex) {
+                Logger.Error(ex, "Error in the rewards of character {CharacterId} for npc {NpcId}", player.Value.Character.Id, Value.Metadata.Id);
+            }
+        }
+
+        void RewardDealer(FieldPlayer player) {
             DropGlobalLoot(player);
             DropIndividualLoot(player);
             DropIndividualLoot(player, eventDropIds);
