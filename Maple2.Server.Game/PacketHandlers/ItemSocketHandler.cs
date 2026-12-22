@@ -192,10 +192,10 @@ public class ItemSocketHandler : FieldPacketHandler {
         return session.Field?.ItemDrop.CreateItem(itemId, rarity)?.Stats;
     }
 
-    // The gems of worn gear count in the player's stats (StatsManager), so a gem put in, taken out or upgraded there
-    // changes them at once, as the client's own sum over its worn items does (CEquipment, equipment.cpp:2920).
+    // The gems of worn gear and outfits count in the player's stats (StatsManager), so a gem put in, taken out or
+    // upgraded there changes them at once, as the client's own sum over its worn items' gems does (mypc.cpp:1546).
     private static void RefreshWorn(GameSession session, long itemUid) {
-        if (session.Item.Equips.Gear.Values.Any(gear => gear.Uid == itemUid)) {
+        if (session.Item.Equips.Gear.Values.Concat(session.Item.Equips.Outfit.Values).Any(item => item.Uid == itemUid)) {
             session.Stats.Refresh();
         }
     }

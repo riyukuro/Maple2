@@ -323,6 +323,21 @@ public class StatsManager {
         player.Buffs.SyncItemEffects(gear[true], gear[false]);
     }
 
+    // The gems of a worn item, as the client sums them for an item of either layer (MyPC::FUN_141531470, mypc.cpp:1546,
+    // CItemSocket::GetGemStats and GetGemSpecialStats): gear and outfits have gems of their own (gemstoneupgrade equipPart).
+    private void AddGems(FieldPlayer player, Item item, ClientItemOptionTable clientTable) {
+        if (item.Socket == null) {
+            return;
+        }
+        for (int index = 0; index < item.Socket.UnlockSlots; index++) {
+            ItemGemstone? gem = item.Socket.Sockets[index];
+            if (gem != null && gem.Stats != null) {
+                AddItemStats(gem.Stats, player.Session.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? gemMetadata)
+                    && ClientItemStats.Applies(clientTable, gemMetadata));
+            }
+        }
+    }
+
     private void AddEquips(FieldPlayer player) {
         // The gear score keeps its last value through the rebuild: the field's update reads it from its own thread.
         int previousGearScore = Values.GearScore;
@@ -335,9 +350,13 @@ public class StatsManager {
         // every layer but the second outfit layer).
         ClientItemOptionTable clientTable = player.Session.TableMetadata.ClientItemOptionTable;
         foreach (Item item in player.Session.Item.Equips.Outfit.Values) {
-            if (item.Stats != null && gives(item, 1)) {
+            if (!gives(item, 1)) {
+                continue;
+            }
+            if (item.Stats != null) {
                 AddItemStats(item.Stats, ClientItemStats.Applies(clientTable, item));
             }
+            AddGems(player, item, clientTable);
         }
 
         var worn = new List<GearScoreRules.Worn>();
@@ -371,15 +390,7 @@ public class StatsManager {
                 }
             }
 
-            if (item.Socket != null) {
-                for (int index = 0; index < item.Socket.UnlockSlots; index++) {
-                    ItemGemstone? gem = item.Socket.Sockets[index];
-                    if (gem != null && gem.Stats != null) {
-                        AddItemStats(gem.Stats, player.Session.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? gemMetadata)
-                            && ClientItemStats.Applies(clientTable, gemMetadata));
-                    }
-                }
-            }
+            AddGems(player, item, clientTable);
 
             // The gear score, as the client computes it (GearScoreRules).
             int dataRank = item.Metadata.Property.Rank ?? 0;

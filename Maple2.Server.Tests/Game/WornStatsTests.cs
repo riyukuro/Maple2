@@ -265,6 +265,21 @@ public class WornStatsTests {
         Assert.That(next.Stats![ItemStats.Type.Constant].Basic[BasicAttribute.Defense].Value, Is.EqualTo(NextGemDefense));
     }
 
+    // An outfit's gem counts while the outfit is worn, as a gem of worn gear does.
+    [Test]
+    public void AGemOfAWornOutfit_CountsWhileItIsIn() {
+        PutOn(hat, EquipSlot.CP);
+        Assert.That(Defense, Is.EqualTo(5));
+        GemIn(hat, hatGem.Uid);
+        Assert.That(Defense, Is.EqualTo(5 + GemDefense));
+        UpgradeGem(hat.Uid, 0, 0);
+        Assert.That(hat.Socket!.Sockets[0]!.ItemId, Is.EqualTo(NextHatGem));
+        Assert.That(Defense, Is.EqualTo(5 + NextGemDefense));
+        GemOut(hat);
+        Assert.That(hat.Socket!.Sockets[0], Is.Null);
+        Assert.That(Defense, Is.EqualTo(5));
+    }
+
     private int StacksOf(int effect) => Player.Buffs.EnumerateBuffs(effect).Sum(buff => buff.Stacks);
 
     // A gem's effect goes with the gem, not only with the gear it was in, and an upgraded gem gives the next gem's.
@@ -344,7 +359,7 @@ public class WornStatsTests {
     [Test]
     public void AnyOrderOfChanges_GivesWhatALoginGives([Range(1, 24)] int seed) {
         var random = new Random(seed);
-        (Item Item, EquipSlot Slot)[] gear = [(coat, EquipSlot.CL), (coat2, EquipSlot.CL), (pants, EquipSlot.PA), (sword, EquipSlot.RH)];
+        (Item Item, EquipSlot Slot)[] gear = [(coat, EquipSlot.CL), (coat2, EquipSlot.CL), (pants, EquipSlot.PA), (sword, EquipSlot.RH), (hat, EquipSlot.CP)];
         var steps = new List<string>();
         int gems = 0, upgrades = 0;
         for (int i = 0; i < 50; i++) {
