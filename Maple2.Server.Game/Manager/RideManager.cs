@@ -111,6 +111,7 @@ public sealed class RideManager {
         // A passenger only gets off: the ride is its owner's and goes on.
         if (Ride.OwnerId != session.Player.ObjectId) {
             LeaveSeat(session.Field, Ride);
+            RefreshIfDeferred();
             return;
         }
 
@@ -168,6 +169,16 @@ public sealed class RideManager {
         LeaveSeat(field, Ride);
     }
 
+    /// <summary>
+    /// A passenger is off the ride: a stats rebuild that was left for the ride's end (StatsManager.Refresh skips it on
+    /// a battle or object ride) is run now. A passenger that leaves the field gets it at its next field entry.
+    /// </summary>
+    public void RefreshIfDeferred() {
+        if (session.Stats.RefreshDeferred) {
+            session.Stats.Refresh();
+        }
+    }
+
     // The player is a passenger of the ride: its seat is free again, the others see it get off.
     private void LeaveSeat(FieldManager? field, Ride ride) {
         int seat = Array.IndexOf(ride.Passengers, session.Player.ObjectId);
@@ -211,6 +222,7 @@ public sealed class RideManager {
         foreach (int objectId in RideShare.ClearSeats(ride.Passengers)) {
             if (field.TryGetPlayer(objectId, out FieldPlayer? passenger) && passenger.Session.Ride.Ride == ride) {
                 passenger.Session.Ride.Ride = null;
+                passenger.Session.Ride.RefreshIfDeferred();
             }
         }
     }

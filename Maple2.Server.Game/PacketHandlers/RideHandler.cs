@@ -246,5 +246,6 @@ public class RideHandler : FieldPacketHandler {
         session.Ride.Ride = null;
 
         session.Field.Broadcast(RidePacket.Leave(ownerId, session.Player.ObjectId));
+        session.Ride.RefreshIfDeferred();
     }
 }

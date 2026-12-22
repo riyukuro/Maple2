@@ -8,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -95,6 +96,34 @@ public class RideManagerTests {
         Assert.That(ride.Passengers[0], Is.Zero);
         Assert.That(test.TakeSent().Select(packet => Convert.ToHexString(packet)),
             Is.EqualTo(new[] { Convert.ToHexString(RidePacket.Leave(owner, session.Player.ObjectId).ToArray()) }));
+    }
+
+    // A stats rebuild asked for on a battle ride is left for the ride's end: for a passenger that is when it gets off.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void APassengersDeferredStats_AreRebuiltWhenItGetsOff(bool ownRequest) {
+        typeof(StatsManager).GetProperty(nameof(StatsManager.Actor))!.SetValue(session.Stats, session.Player);
+        var metadata = new RideMetadata(99910380, "", new RideMetadataBasic(RideOnType.Battle, 0, 0, 0, false, 0, 2),
+            new RideMetadataSpeed(1, 1, 1, 1), new Dictionary<BasicAttribute, long>());
+        var ride = new Ride(session.Player.ObjectId + 1, metadata, new RideOnActionBattle(metadata.Id, 1, 0, 1));
+        ride.Passengers[0] = session.Player.ObjectId;
+        session.Ride.Ride = ride;
+        session.Stats.Refresh();
+        Assert.That(session.Stats.RefreshDeferred, Is.True);
+        // The rebuild itself needs the game's tables; as one asked for inside another it is only noted.
+        FieldInfo Field(string name) => typeof(StatsManager).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Field("rebuilding").SetValue(session.Stats, true);
+
+        if (ownRequest) {
+            typeof(RideHandler).GetMethod("HandleLeave", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(new RideHandler { RideMetadata = null! }, [session]);
+        } else {
+            session.Ride.Dismount(RideOffType.HideAndSeek);
+        }
+
+        Assert.That(session.Ride.Ride, Is.Null);
+        Assert.That(session.Stats.RefreshDeferred, Is.False);
+        Assert.That(Field("rebuildAgain").GetValue(session.Stats), Is.True);
     }
 
     [Test]
