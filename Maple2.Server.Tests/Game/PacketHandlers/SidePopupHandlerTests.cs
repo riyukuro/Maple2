@@ -188,6 +188,23 @@ public class SidePopupHandlerTests {
         });
     }
 
+    // A move that fails another way than the World's refusal leaves the player in the field too, so the save made for it
+    // is taken back. Before, only a refusal did that: every later packet was dropped and nothing done after it stored.
+    [Test]
+    public void MoveFailsOtherwise_TheSaveIsTakenBack() {
+        Setup();
+        session.State = SessionState.Connected;
+        test.World.MoveError = new InvalidOperationException("broken");
+        try {
+            Press();
+        } catch (InvalidOperationException) {
+            // The packet loop logs it.
+        }
+
+        Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+        Assert.That(session.MigrationSaved, Is.False);
+    }
+
     // A refused move keeps the player in the game where it is, and the button of that announce is used up (the war
     // is announced again at the next field). Before, the refusal closed the connection.
     [TestCase(true)]

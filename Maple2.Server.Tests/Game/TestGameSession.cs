@@ -890,7 +890,7 @@ public sealed class TestGameSession {
         }
 
         // Thrown by MigrateOut after the move is recorded, as the World server refuses a move (a channel that is gone).
-        public RpcException? MoveError;
+        public Exception? MoveError;
 
         // The deadline of each move call.
         public readonly List<DateTime?> MoveDeadlines = [];

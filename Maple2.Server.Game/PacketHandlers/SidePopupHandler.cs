@@ -69,6 +69,7 @@ public class SidePopupHandler : FieldPacketHandler {
             Refuse(session, MigrationError.s_move_err_default);
             return;
         }
+        bool moved = false;
         try {
             MigrateOutResponse response = World.MigrateOut(new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -83,17 +84,22 @@ public class SidePopupHandler : FieldPacketHandler {
             }, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Field war", response.IpAddress, response.Port, session.CharacterId);
-                session.MigrationRefused();
                 Refuse(session, MigrationError.s_move_err_default);
                 return;
             }
             session.Send(MigrationPacket.GameToGame(endpoint, response.Token, war.MapId));
+            moved = true;
             session.State = SessionState.ChangeMap;
             session.Disconnect();
         } catch (RpcException ex) {
             Logger.Error(ex, "Field war move of character {CharacterId}", session.CharacterId);
-            session.MigrationRefused();
             Refuse(session, GameSession.MoveRefusedError(ex.StatusCode));
+        } finally {
+            // Not moved, for any reason: the player plays on here, so its packets are taken again and the session's
+            // last save stores it once more.
+            if (!moved) {
+                session.MigrationRefused();
+            }
         }
     }
 
