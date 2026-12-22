@@ -23,6 +23,8 @@ namespace Maple2.Server.Tests.Game;
 public class NpcWalkChainTests : NpcCastFixture {
     // The field updates every 15 ms (FieldManager's loop).
     private const int Step = 15;
+    // One loop of the 5 s idle and the 200 ms roll after it, 5.2 s, ends at the first update past it.
+    private const int IdleLoop = (5200 + Step - 1) / Step * Step;
     private static readonly string[] Walker = ["Idle_A", "Attack_Idle_A", "Walk_A", "Run_A"];
     // Each sequence ends at 1 s, as a model's loop does: a walk plays its sequence over from the end key.
     private static readonly Dictionary<string, (string Name, float Time)[]> EndKeys =
@@ -120,7 +122,7 @@ public class NpcWalkChainTests : NpcCastFixture {
         List<long> stands = Stands(Run(120_000));
 
         Assert.That(stands, Is.Not.Empty, "the friendly npc stood between walks");
-        Assert.That(stands.Select(stand => (stand + 2 * Step) % 5200), Has.All.LessThanOrEqualTo(10 * Step), "each friendly stand is whole loops of 5.2 s");
+        Assert.That(stands.Select(stand => (stand + 2 * Step) % IdleLoop), Has.All.LessThanOrEqualTo(10 * Step), "each friendly stand is whole loops of 5.2 s");
     }
 
     // A patrolling friendly npc still walks around corners without an arrive animation (NextWaypoint runs before the wander stand).
@@ -166,7 +168,7 @@ public class NpcWalkChainTests : NpcCastFixture {
 
         Assert.That(stands, Is.Not.Empty, "the npc walked more than once");
         // Within a few field updates: the walk's end, the roll and the next walk's start each take an update.
-        Assert.That(stands.Select(stand => (stand + 2 * Step) % 5200), Has.All.LessThanOrEqualTo(10 * Step), "each stand is whole loops of 5.2 s");
+        Assert.That(stands.Select(stand => (stand + 2 * Step) % IdleLoop), Has.All.LessThanOrEqualTo(10 * Step), "each stand is whole loops of 5.2 s");
     }
 
     // KMS2 02000117 models: the minipig's Idle_A (1.0 s) stands 1.2 s a loop, the wolf's (1.466667 s) 1.666 s; a model
