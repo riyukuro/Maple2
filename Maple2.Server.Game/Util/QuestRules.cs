@@ -108,6 +108,14 @@ public static class QuestRules {
         return term == null || TermTagState.Running(term, given.GrantTime);
     }
 
+    // How many of an accept item a start that gives no accept items again (AcceptRewardGiven) still gives: what the
+    // player lacks of the item, up to the accept reward's own amount, when a condition of the quest asks for it
+    // (HeldItem). The player may have thrown it away, and the quest could not be completed without it.
+    public static int MissingAcceptItem(IEnumerable<ConditionMetadata> conditions, int itemId, int amount, long held) {
+        long needed = conditions.Where(condition => HeldItem(condition) == itemId).Select(condition => condition.Value).DefaultIfEmpty(0).Max();
+        return (int) Math.Clamp(needed - held, 0, amount);
+    }
+
     // A completed quest that may be started again, the client's own rule (CQuestManagerCommon::vfunc_o10_21,
     // commonfiles/questdata.cpp:376): repeat 0 never; 2 (daily) not on the calendar day the quest was last
     // started; 3 (weekly) not before the start of the reset weekday after the last start (NextWeekdayStart,

@@ -370,11 +370,16 @@ public sealed class QuestManager {
         // either reward and shows each row to the jobs its item recommends.
         acceptItems.AddRange(JobRewardItems(metadata.AcceptReward));
         // The accept items are given once per completion: an abandon keeps the count (or deletes a row never
-        // completed, which this start creates again at 0), so the start after it gives none. See AcceptRewardGiven.
+        // completed, which this start creates again at 0), so the start after it gives none but
+        // what the player lacks of an item the quest asks for. See AcceptRewardGiven.
         long ownerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
         int completionCount = held?.CompletionCount ?? 0;
         if (acceptItems.Count > 0 && AcceptRewardGiven(metadata, ownerId, completionCount)) {
-            acceptItems.Clear();
+            foreach (Item item in acceptItems) {
+                item.Amount = QuestRules.MissingAcceptItem(metadata.Conditions, item.Id, item.Amount,
+                    session.Item.Inventory.Find(item.Id).Sum(have => (long) have.Amount));
+            }
+            acceptItems.RemoveAll(item => item.Amount <= 0);
         }
         long acceptTime = DateTime.Now.ToEpochSeconds();
         if (!bypassRequirements && acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {

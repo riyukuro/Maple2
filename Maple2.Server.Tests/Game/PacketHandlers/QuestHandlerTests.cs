@@ -547,6 +547,33 @@ public class QuestHandlerTests {
         Assert.That(Held(session), Is.EqualTo(2));
     }
 
+    // A quest that asks for its own accept item could not be completed once the player had thrown the item away: the
+    // start after an abandon gives what is missing of it, and nothing to a player who still holds it.
+    [Test]
+    public void Accept_AfterAnAbandon_GivesTheNeededItemThePlayerLacks() {
+        GameSession session = Login();
+        QuestMetadata data = Data();
+        test.Register(data with {
+            AcceptReward = data.AcceptReward with { EssentialItem = [new QuestMetadataReward.Item(RewardId, 1, 3)] },
+            Conditions = [new ConditionMetadata(ConditionType.item_exist, 3, new ConditionMetadata.Parameters(Integers: [RewardId]), null)],
+        });
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(3));
+        Abandon(session);
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(3));
+        Abandon(session);
+
+        Assert.That(session.Item.Inventory.Consume(session.Item.Inventory.Find(RewardId).Single().Uid, 2), Is.True);
+        Assert.That(Held(session), Is.EqualTo(1));
+        Accept(session);
+        Assert.Multiple(() => {
+            Assert.That(Held(session), Is.EqualTo(3));
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest), Is.True);
+            Assert.That(quest!.Conditions[0].Counter, Is.EqualTo(3));
+        });
+    }
+
     private static string Error(QuestError error) => Convert.ToHexString(QuestPacket.Error(error).ToArray());
 
     private static int Held(GameSession session) => session.Item.Inventory.Find(RewardId).Sum(item => item.Amount);
