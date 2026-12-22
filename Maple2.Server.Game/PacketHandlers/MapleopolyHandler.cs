@@ -74,8 +74,8 @@ public class MapleopolyHandler : FieldPacketHandler {
             return;
         }
 
-        int freeRollValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyFreeRollAmount, gameEvent.Id, gameEvent.EndTime).Int();
-        int totalSlotValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyTotalSlotCount, gameEvent.Id, gameEvent.EndTime).Int();
+        SettleOpenResult(session, gameEvent, blueMarble);
+        (int totalSlotValue, int freeRollValue) = Position(session, gameEvent);
 
         // The client shows the fourth value as the ticket count one roll costs; it counts the owned tickets itself.
         session.Send(MapleopolyPacket.Load(blueMarble.Slots, blueMarble.RequiredItem.ItemId, totalSlotValue, freeRollValue, blueMarble.RequiredItem.Amount));
@@ -86,15 +86,20 @@ public class MapleopolyHandler : FieldPacketHandler {
             return;
         }
 
-        int freeRollValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyFreeRollAmount, gameEvent.Id, gameEvent.EndTime).Int();
-        int totalSlotValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyTotalSlotCount, gameEvent.Id, gameEvent.EndTime).Int();
+        // The last roll's result was never asked for (a logout, a crash or a closed page in between): it is paid before
+        // it is replaced. A refused store rolls nothing.
+        if (!SettleOpenResult(session, gameEvent, blueMarble)) {
+            session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_dice_not_complete));
+            return;
+        }
+        (int totalSlotValue, int freeRollValue) = Position(session, gameEvent);
 
+        IReadOnlyList<(long Uid, int Amount)>? tickets = [];
         if (freeRollValue > 0) {
             freeRollValue--;
         } else {
-            // The ticket is stored taken at once (ConsumeNow): the roll's tile item is a row at once, so a ticket taken
-            // in memory only came back on a crash before the session save, with the item kept.
-            if (!session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanItemComponents([blueMarble.RequiredItem]))) {
+            tickets = session.Item.Inventory.PlanItemComponents([blueMarble.RequiredItem]);
+            if (tickets == null) {
                 session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_consume_fail));
                 return;
             }
@@ -108,8 +113,16 @@ public class MapleopolyHandler : FieldPacketHandler {
 
         (totalSlotValue, freeRollValue) = DebugButtonRules.AfterRoll(totalSlotValue, freeRollValue, dice1, dice2);
 
-        session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.MapleopolyFreeRollAmount, freeRollValue);
-        session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue);
+        // The ticket (or the free roll), the new position and the open result are stored in one transaction. Before, only
+        // the ticket was stored, and the roll was kept in memory: a crash or a logout before its result lost it.
+        if (EventClaim.Marks(session, [
+                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyFreeRollAmount, freeRollValue),
+                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue),
+                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyResultPending, 1),
+            ]) is not var (save, set) || !StoredGift.Give(session, [], tickets, save, set)) {
+            session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_consume_fail));
+            return;
+        }
         session.GameEvent.Mapleopoly.Rolled();
         session.Send(MapleopolyPacket.Roll(totalSlotValue, dice1, dice2, freeRollValue));
     }
@@ -119,37 +132,62 @@ public class MapleopolyHandler : FieldPacketHandler {
             return;
         }
 
-        int freeRollValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyFreeRollAmount, gameEvent.Id, gameEvent.EndTime).Int();
-        int totalSlotValue = session.GameEvent.Get(GameEventUserValueType.MapleopolyTotalSlotCount, gameEvent.Id, gameEvent.EndTime).Int();
-
-        int currentSlotPosition = totalSlotValue % blueMarble.Slots.Length;
-
-        BlueMarble.Slot slot = blueMarble.Slots[currentSlotPosition];
-        // An item tile whose item cannot be made does not spend the roll's result: the request is dropped
-        // with the result still open.
-        Item? tileItem = null;
-        if (slot.Type is BlueMarbleSlotType.Item or BlueMarbleSlotType.Paradise) {
-            if (!session.GameEvent.Mapleopoly.ResultPending) {
-                return;
+        if (PayResult(session, gameEvent, blueMarble, out bool refused) is not { } slot) {
+            // Not stored: the result stays open, and the client may roll or open the board again to get it.
+            if (refused) {
+                session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_dice_not_complete));
             }
-            tileItem = session.Field?.ItemDrop.CreateItem(slot.Item.ItemId, slot.Item.Rarity, slot.Item.Amount);
-            if (tileItem == null) {
-                Logger.Error("Mapleopoly tile item {ItemId} could not be created", slot.Item.ItemId);
-                return;
-            }
-        }
-
-        // One result per roll: without this a repeated result request pays the tile again.
-        if (!session.GameEvent.Mapleopoly.TakeResult(slot.Type)) {
             return;
         }
+        (int totalSlotValue, int freeRollValue) = Position(session, gameEvent);
+        session.Send(MapleopolyPacket.Result(slot, totalSlotValue, freeRollValue));
+    }
 
+    // The board position (never wrapped) and the free rolls. Holds the open result's value too, and takes a stored open
+    // result into the session's turn.
+    private static (int TotalSlot, int FreeRolls) Position(GameSession session, GameEvent gameEvent) {
+        int freeRolls = session.GameEvent.Get(GameEventUserValueType.MapleopolyFreeRollAmount, gameEvent.Id, gameEvent.EndTime).Int();
+        int totalSlot = session.GameEvent.Get(GameEventUserValueType.MapleopolyTotalSlotCount, gameEvent.Id, gameEvent.EndTime).Int();
+        if (session.GameEvent.Get(GameEventUserValueType.MapleopolyResultPending, gameEvent.Id, gameEvent.EndTime).Int() == 1) {
+            session.GameEvent.Mapleopoly.Rolled();
+        }
+        return (totalSlot, freeRolls);
+    }
+
+    // Pays a result still open, and the results of the tiles its move tiles lead to (at most one round of the board).
+    // False when a store refused it; a tile whose item cannot be made does not hold the board.
+    private bool SettleOpenResult(GameSession session, GameEvent gameEvent, BlueMarble blueMarble) {
+        for (int i = 0; i < blueMarble.Slots.Length; i++) {
+            if (PayResult(session, gameEvent, blueMarble, out bool refused) == null) {
+                return !refused;
+            }
+        }
+        return true;
+    }
+
+    // Pays the open result: the tile's item (or its move) and the result's state are stored in one transaction. Null
+    // when none is open, when the tile's item cannot be made, or when the store refused it (refused); the result stays
+    // open then.
+    private BlueMarble.Slot? PayResult(GameSession session, GameEvent gameEvent, BlueMarble blueMarble, out bool refused) {
+        refused = false;
+        (int totalSlotValue, _) = Position(session, gameEvent);
+        // One result per roll: without this a repeated result request pays the tile again.
+        if (!session.GameEvent.Mapleopoly.ResultPending) {
+            return null;
+        }
+
+        int currentSlotPosition = totalSlotValue % blueMarble.Slots.Length;
+        BlueMarble.Slot slot = blueMarble.Slots[currentSlotPosition];
+        List<Item> items = [];
         switch (slot.Type) {
             case BlueMarbleSlotType.Item:
             case BlueMarbleSlotType.Paradise:
-                if (tileItem != null && !session.Item.Inventory.Add(tileItem, true)) {
-                    session.Item.MailOrKeep(tileItem);
+                Item? tileItem = session.Field?.ItemDrop.CreateItem(slot.Item.ItemId, slot.Item.Rarity, slot.Item.Amount);
+                if (tileItem == null) {
+                    Logger.Error("Mapleopoly tile item {ItemId} could not be created", slot.Item.ItemId);
+                    return null;
                 }
+                items.Add(tileItem);
                 break;
             case BlueMarbleSlotType.Backward:
                 totalSlotValue = MapleopolyTurn.MoveBackward(totalSlotValue, slot.MoveAmount);
@@ -174,13 +212,25 @@ public class MapleopolyHandler : FieldPacketHandler {
                 break;
         }
 
-        int totalNewTrips = totalSlotValue / blueMarble.Slots.Length;
-        RewardNewTrips(session, gameEvent, totalNewTrips);
-
         // The position a move tile leads to is kept: after a backward or forward result the client asks for the
-        // result of the tile it walked to. RewardNewTrips stores the trip count itself.
-        session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue);
-        session.Send(MapleopolyPacket.Result(slot, totalSlotValue, freeRollValue));
+        // result of the tile it walked to. Before, the result was closed first and its item written after it, so a
+        // failed write lost the item.
+        StoredGift? gift = null;
+        if (EventClaim.Marks(session, [
+                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue),
+                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyResultPending, MapleopolyTurn.KeepsOpen(slot.Type) ? 1 : 0),
+            ]) is var (save, set)) {
+            gift = StoredGift.Store(session, items, alsoSave: save, afterCommit: set);
+        }
+        if (gift == null) {
+            refused = true;
+            return null;
+        }
+        session.GameEvent.Mapleopoly.TakeResult(slot.Type);
+        gift.Hand();
+        // Stores the trip count itself.
+        RewardNewTrips(session, gameEvent, totalSlotValue / blueMarble.Slots.Length);
+        return slot;
     }
 
     private void RewardNewTrips(GameSession session, GameEvent gameEvent, int totalNewTrips) {

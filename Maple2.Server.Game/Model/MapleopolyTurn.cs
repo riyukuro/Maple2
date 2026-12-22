@@ -2,8 +2,9 @@ using Maple2.Model.Enum;
 
 namespace Maple2.Server.Game.Model;
 
-// The state of a player's Mapleopoly turn between a roll and its result. Kept in the session only: a result that
-// is still open when the player logs out is not paid.
+// The state of a player's Mapleopoly turn between a roll and its result. The open result is also
+// stored with the roll (GameEventUserValueType.MapleopolyResultPending), so one left open by a logout or a crash is paid
+// when the board is opened again or the dice are rolled again.
 public sealed class MapleopolyTurn {
     private bool resultPending;
 
@@ -22,9 +23,11 @@ public sealed class MapleopolyTurn {
             return false;
         }
 
-        resultPending = tile is BlueMarbleSlotType.Backward or BlueMarbleSlotType.Forward;
+        resultPending = KeepsOpen(tile);
         return true;
     }
+
+    public static bool KeepsOpen(BlueMarbleSlotType tile) => tile is BlueMarbleSlotType.Backward or BlueMarbleSlotType.Forward;
 
     // The client keeps one running position and never wraps it below the start (it divides it by the board
     // size for the lap count, uibluemarblegamedialog.cpp:491), so a backward move stops at 0.

@@ -178,4 +178,91 @@ public class MapleopolyLapRewardTests {
         Assert.That(reply.Skip(2).ToArray(), Is.EqualTo(new byte[] { 6, 5 }));
         Assert.That(test.Errors, Is.Empty);
     }
+
+    // Tickets, a start and two item tiles.
+    private static (TestGameSession Test, Item Tickets, GameEvent Event) ItemBoard() {
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(EveryLap));
+        Item tickets = test.Store(TestGameSession.Metadata(Ticket, type: 2), amount: 3);
+        var tile = new BlueMarble.Slot(BlueMarbleSlotType.Item, 0, new ItemComponent(EveryLap, -1, 2, ItemTag.None));
+        GameEvent gameEvent = test.AddEvent(EventId, GameEventType.BlueMarble, new BlueMarble(new ItemComponent(Ticket, -1, 1, ItemTag.None), [], [tile, tile]));
+        test.Start();
+        test.TakeSent();
+        return (test, tickets, gameEvent);
+    }
+
+    private static List<byte[]> Send(TestGameSession test, byte mode) {
+        new MapleopolyHandler { ItemMetadata = null! }.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(mode)));
+        return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Mapleopoly).ToList();
+    }
+
+    private static string? StoredValue(TestGameSession test, GameEventUserValueType type) {
+        using var context = new Ms2Context(test.Options);
+        return context.GameEventUserValue.Where(value => value.CharacterId == test.CharacterId && value.EventId == EventId && value.Type == type)
+            .Select(value => value.Value).FirstOrDefault();
+    }
+
+    // The new position is stored with its ticket. Before, the position was in memory only until the next session save:
+    // a crash lost the roll with the ticket paid.
+    [Test]
+    public void Mapleopoly_ARollIsStoredWithItsTicket() {
+        (TestGameSession test, Item tickets, _) = ItemBoard();
+
+        Send(test, 1);
+
+        Assert.Multiple(() => {
+            Assert.That(test.Row(tickets.Uid)?.Amount, Is.EqualTo(2));
+            Assert.That(StoredValue(test, GameEventUserValueType.MapleopolyTotalSlotCount),
+                Is.EqualTo(test.Session.GameEvent.Peek(GameEventUserValueType.MapleopolyTotalSlotCount, EventId)).And.Not.Null);
+        });
+    }
+
+    // The position cannot be written: no roll and no ticket taken.
+    [Test]
+    public void Mapleopoly_ARollThatIsNotStoredKeepsTheTicket() {
+        (TestGameSession test, Item tickets, _) = ItemBoard();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.GameEventUserValue>().Any();
+
+        List<byte[]> sent = Send(test, 1);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(sent.Single()[2], Is.EqualTo(6), "the client's error answer");
+            Assert.That(test.Session.Item.Inventory.Get(tickets.Uid)?.Amount, Is.EqualTo(3));
+            Assert.That(Send(test, 3), Is.Empty, "no result to pay");
+        });
+    }
+
+    // The tile's item cannot be written: the result stays open and the next request pays it once. Before, the result
+    // was closed first and the item was lost.
+    [Test]
+    public void Mapleopoly_ATileItemThatIsNotStoredKeepsTheResult() {
+        (TestGameSession test, _, _) = ItemBoard();
+        Send(test, 1);
+        test.FailSave = TestGameSession.NewItem(EveryLap);
+        Send(test, 3);
+        test.FailSave = null;
+        Assert.That(Held(test.Session, EveryLap), Is.EqualTo(0));
+
+        Send(test, 3);
+        Send(test, 3);
+
+        Assert.That(Held(test.Session, EveryLap), Is.EqualTo(2));
+    }
+
+    // A session that ends between the roll and its result: the next login pays the tile when the board is opened, once.
+    // Before, the open result was kept in the session only and the tile was lost.
+    [Test]
+    public void Mapleopoly_AResultLeftOpenIsPaidByTheNextLogin() {
+        (TestGameSession test, _, _) = ItemBoard();
+        Send(test, 1);
+        // The state a login reads: the stored values, no turn.
+        typeof(GameSession).GetProperty(nameof(GameSession.GameEvent))!.SetValue(test.Session, new Maple2.Server.Game.Manager.GameEventManager(test.Session));
+
+        Send(test, 0);
+        Send(test, 0);
+        Send(test, 3);
+
+        Assert.That(Held(test.Session, EveryLap), Is.EqualTo(2));
+    }
 }
