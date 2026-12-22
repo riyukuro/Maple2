@@ -1,4 +1,5 @@
-﻿using Maple2.Database.Extensions;
+﻿using System.Data;
+using Maple2.Database.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
@@ -39,8 +40,11 @@ public abstract class DatabaseRequest<TContext> : IDisposable
         Context.SaveChangesFailed += (_, _) => FailedSaves++;
     }
 
-    public void BeginTransaction() {
-        transaction = Context.Database.BeginTransaction();
+    // level: null for the database's own. A store without isolation levels (the tests' in-memory one) ignores it.
+    public void BeginTransaction(IsolationLevel? level = null) {
+        transaction = level is { } isolation && Context.Database.IsRelational()
+            ? Context.Database.BeginTransaction(isolation)
+            : Context.Database.BeginTransaction();
     }
 
     // Tests only: runs before (false) and right after (true) the transaction's commit, on this thread; a throw there

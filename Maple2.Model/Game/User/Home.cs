@@ -75,6 +75,23 @@ public class Home : IByteSerializable {
         Passcode = string.Empty;
     }
 
+    // Takes back a new home that was not stored (NewHomeDefaults and its size): the home as it is now.
+    public Action NewHomeUndo() {
+        (string name, long expiryTime) = (Indoor.Name, Indoor.ExpiryTime);
+        (string text, long level, string? passcode, byte area, byte height, long lastModified) = (message, DecorationLevel, Passcode, Area, Height, LastModified);
+        return () => {
+            Indoor.ClearName();
+            Indoor.Name = name; // left out when blank
+            Indoor.ExpiryTime = expiryTime;
+            message = text;
+            DecorationLevel = level;
+            Passcode = passcode;
+            Area = area;
+            Height = height;
+            LastModified = lastModified;
+        };
+    }
+
     public bool SetArea(int area) {
         if (Area == area) return false;
         Area = (byte) Math.Clamp(area, Constant.MinHomeArea, Constant.MaxHomeArea);

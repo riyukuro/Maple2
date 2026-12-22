@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Data;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using Maple2.Database.Extensions;
@@ -456,12 +457,22 @@ public class HousingManager {
         if (name != null) {
             session.MapMetadata.TryGetExportedUgc(name, out template);
         }
-        InitNewHome(session.Player.Value.Character.Name, template);
-        return true;
+        return InitNewHome(session.Player.Value.Character.Name, template);
     }
 
-    public void InitNewHome(string characterName, ExportedUgcMapMetadata? template) {
-        Home.NewHomeDefaults(characterName);
+    // The home, its name, the template's cubes, the storage stacks they pass through and the return of the cubes the
+    // home held are stored in one transaction. False when nothing was stored: the home is as it was and still has no
+    // name, so the client's model house dialog opens again, and the player is told.
+    public bool InitNewHome(string characterName, ExportedUgcMapMetadata? template) {
+        var mailed = new List<(long CharacterId, long MailId)>();
+        bool stored = template is null ? StoreNewHome(characterName, null, mailed, out bool unknown) : BuildModelHouse(characterName, template, mailed, out unknown);
+        if (!stored) {
+            if (!unknown) { // told before the session's end (CommitNewHome)
+                session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            }
+            return false;
+        }
+        FieldManager.NotifyMailed(session, mailed);
         // A new home is at decoration level 1: the first report of interior_level (see InteriorCheckIn). The trophy
         // keeps the highest level, so a home that is created again reports nothing new.
         session.ConditionUpdate(ConditionType.interior_level, counter: TrophyReportRules.InteriorLevelCount(Home.DecorationLevel));
@@ -470,85 +481,140 @@ public class HousingManager {
         // level (0 for a home never made) until the next login: its home info shows level 0 and, while feature
         // HousingLevelhurdle is on, its cube lock (MyPC::FUN_1415302e0, mypc.cpp:4445) refuses the items above that level.
         session.Send(CubePacket.DesignRankReward(Home));
+        return true;
+    }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        if (template is null) {
-            Home.SetArea(10);
-            Home.SetHeight(4);
-
-            db.SaveHome(Home);
-            db.SavePlotInfo(Home.Indoor);
-            return;
-        }
-
-        Home.SetArea(template.IndoorSize[0]);
-        Home.SetHeight(template.IndoorSize[2]);
-
+    private bool BuildModelHouse(string characterName, ExportedUgcMapMetadata template, List<(long CharacterId, long MailId)> mailed, out bool unknown) {
         // The cubes go into furnishing storage one by one, each with its storage update: the bulk build bracket keeps
         // the client from printing a line per cube (see CubePacket.BulkBuild). The end goes out on every exit.
         session.Send(CubePacket.BulkBuild(true));
         try {
-            List<PlotCube> plotCubes = [];
-            var cells = new HashSet<Vector3B>();
-            foreach (ExportedUgcMapMetadata.Cube cube in template.Cubes) {
-                if (cells.Contains(template.BaseCubePosition + cube.OffsetPosition)) {
-                    logger.Warning("Model house {Template}: second cube {ItemId} at position {Position} left out.", template.Id, cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
-                    continue;
-                }
-                if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
-                    logger.Error("Failed to get item metadata for cube {cubeId}.", cube.ItemId);
-                    continue;
-                }
-
-                long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
-                if (itemUid == 0) {
-                    logger.Error("Failed to add cube {cubeId} to storage.", cube.ItemId);
-                    continue;
-                }
-
-                session.FunctionCubeMetadata.TryGet(itemMetadata.Install.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
-                long expiryTime = session.Item.Furnishing.GetCube(itemUid)?.ExpiryTime ?? 0;
-                PlotCube? plotCube = CreateCube(Home.Indoor, itemMetadata, functionCubeMetadata, null, template.BaseCubePosition + cube.OffsetPosition, cube.Rotation, expiryTime);
-                if (plotCube is null) {
-                    logger.Error("Failed to create cube {cubeId} at position {position}.", cube.ItemId, template.BaseCubePosition + cube.OffsetPosition);
-                    continue;
-                }
-                cells.Add(plotCube.Position);
-
-                session.Item.Furnishing.TryAddCube(itemUid, plotCube);
-
-                plotCubes.Add(plotCube);
-            }
-
-            db.SaveHome(Home);
-            db.SavePlotInfo(Home.Indoor);
-            // The cubes already in the home (an unnamed home built through the plot's door) are deleted by the save and
-            // go back to furnishing storage in the same transaction, the ones storage does not take by mail
-            // (FurnishingManager.PlanReturn). The client's model house dialog does not say they are lost
-            // (UIUGCModelHouseDialog), and a home taken away returns its furnishings (system mail 50000001).
-            var mailed = new List<(long CharacterId, long MailId)>();
-            lock (session.Item) {
-                CubeReturn? plan = null;
-                List<long> deleted = [];
-                ICollection<PlotCube>? saved = db.SaveCubes(Home.Indoor, plotCubes, session.CharacterId, mailed, cubes => {
-                    deleted = cubes.Select(cube => cube.Id).ToList();
-                    return plan = session.Item.Furnishing.PlanReturn(cubes, session.CharacterId);
-                });
-                if (saved == null) {
-                    // Nothing was written: the cubes in the home stay there and storage is as it was. The model house's
-                    // cubes, placed in memory only, leave the furnishing inventory.
-                    logger.Error("Failed to save the model house cubes of home {PlotId}", Home.Indoor.Id);
-                    session.Item.Furnishing.ForgetCubes(plotCubes.Select(cube => cube.Id));
-                    return;
-                }
-                if (plan != null) {
-                    session.Item.Furnishing.ApplyReturn(plan, deleted);
-                }
-            }
-            FieldManager.NotifyMailed(session, mailed);
+            return StoreNewHome(characterName, template, mailed, out unknown);
         } finally {
             session.Send(CubePacket.BulkBuild(false));
         }
+    }
+
+    private bool StoreNewHome(string characterName, ExportedUgcMapMetadata? template, List<(long CharacterId, long MailId)> mailed, out bool unknown) {
+        unknown = false;
+        lock (session.Item) {
+            var undo = new Stack<Action>();
+            undo.Push(Home.NewHomeUndo());
+            bool stored = false;
+            try {
+                using GameStorage.Request db = session.GameStorage.Context();
+                // Read committed, as SaveCubes needs it.
+                db.BeginTransaction(IsolationLevel.ReadCommitted);
+                Home.NewHomeDefaults(characterName);
+                Home.SetArea(template?.IndoorSize[0] ?? 10);
+                Home.SetHeight(template?.IndoorSize[2] ?? 4);
+
+                CubeReturn? back = null;
+                List<long> returned = [];
+                stored = (template is null || StoreModelHouse(db, template, undo, mailed, out back, out returned)) &&
+                         db.SaveHome(Home) && db.SavePlotInfo(Home.Indoor) && CommitNewHome(db, out unknown);
+                if (stored && back != null) {
+                    session.Item.Furnishing.ApplyReturn(back, returned);
+                }
+                return stored;
+            } catch (Exception ex) {
+                logger.Error(ex, "Storing the new home {PlotId} failed", Home.Indoor.Id);
+                return false;
+            } finally {
+                if (!stored) {
+                    logger.Error("New home {PlotId} with model house {Template} not stored", Home.Indoor.Id, template?.Id);
+                    while (undo.TryPop(out Action? step)) {
+                        step();
+                    }
+                }
+            }
+        }
+    }
+
+    // The template's cubes placed from storage in db's transaction, and the cubes the home held (an unnamed home built
+    // through the plot's door) deleted from it: they go back to furnishing storage, the ones storage does not take by
+    // mail (FurnishingManager.PlanReturn; back and returned for ApplyReturn once the store is kept). The client's model
+    // house dialog does not say they are lost (UIUGCModelHouseDialog), and a home taken away returns its furnishings
+    // (system mail 50000001). undo gets the steps that take the memory changes back.
+    private bool StoreModelHouse(GameStorage.Request db, ExportedUgcMapMetadata template, Stack<Action> undo,
+                                 List<(long CharacterId, long MailId)> mailed, out CubeReturn? back, out List<long> returned) {
+        back = null;
+        returned = [];
+        FurnishingManager furnishing = session.Item.Furnishing;
+        var cells = new HashSet<Vector3B>();
+        List<PlotCube> planned = [];
+        foreach (ExportedUgcMapMetadata.Cube cube in template.Cubes) {
+            Vector3B position = template.BaseCubePosition + cube.OffsetPosition;
+            if (cells.Contains(position)) {
+                logger.Warning("Model house {Template}: second cube {ItemId} at position {Position} left out.", template.Id, cube.ItemId, position);
+                continue;
+            }
+            if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
+                logger.Error("Failed to get item metadata for cube {cubeId}.", cube.ItemId);
+                continue;
+            }
+            session.FunctionCubeMetadata.TryGet(itemMetadata.Install.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+            if (!TryCreateInteract(db, position, functionCubeMetadata, cube.ItemId, out InteractCube? interact)) {
+                return false;
+            }
+            cells.Add(position);
+            planned.Add(new PlotCube(itemMetadata, 0) {
+                Type = PlotCube.CubeType.Construction,
+                Position = position,
+                Rotation = cube.Rotation,
+                Interact = interact,
+            });
+        }
+
+        List<PlotCube> placed = [];
+        if (planned.Count > 0) {
+            if (db.CreateCubes(Home.Indoor, planned) is not { } created) {
+                return false;
+            }
+            List<long> refused = [];
+            var stacks = new HashSet<long>();
+            foreach (PlotCube cube in created) {
+                long uid = furnishing.AddCube(cube.ItemId, db, out bool newStack);
+                if (uid == 0) {
+                    logger.Error("Failed to add cube {cubeId} to storage.", cube.ItemId);
+                    refused.Add(cube.Id);
+                    continue;
+                }
+                undo.Push(() => furnishing.UndoBuy(uid, newStack));
+                if (!furnishing.TryAddCube(uid, cube)) {
+                    return false;
+                }
+                undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
+                stacks.Add(uid);
+                placed.Add(cube);
+            }
+            // Before the return below, which writes the amounts with the returned pieces.
+            if (refused.Count > 0 && !db.DeleteCubes(refused) || stacks.Count > 0 && !furnishing.SaveStacks(db, stacks)) {
+                return false;
+            }
+        }
+
+        CubeReturn? plan = null;
+        List<long> deleted = [];
+        if (db.SaveCubes(Home.Indoor, placed, session.CharacterId, mailed, cubes => {
+                deleted = cubes.Select(cube => cube.Id).ToList();
+                return plan = furnishing.PlanReturn(cubes, session.CharacterId);
+            }) is not { } saved || saved.Count != placed.Count) {
+            return false;
+        }
+        (back, returned) = (plan, deleted);
+        return true;
+    }
+
+    // Commits a new home. When the commit throws, the name of the home's row tells whether it was kept.
+    private bool CommitNewHome(GameStorage.Request db, out bool unknown) {
+        bool? kept = CommitOrSettle(db, $"new home {Home.Indoor.Id}", read => read.PlotNamed(Home.Indoor.Id, GameSession.MarkLockWaitSeconds));
+        unknown = kept == null;
+        if (unknown) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            session.EndUnknownStore("NewHome");
+        }
+        return kept == true;
     }
 
     // An interior package (item function UGCMapPackage, UIInteriorBuildDialog::OnUseItem) builds its exported map in
@@ -742,19 +808,10 @@ public class HousingManager {
         using GameStorage.Request? own = inTransaction == null ? session.GameStorage.Context() : null;
         GameStorage.Request db = inTransaction ?? own!;
 
-        if (functionCubeMetadata is not null) {
-            result.Interact = new InteractCube(position, functionCubeMetadata);
-            if (result.Interact.Nurturing is not null && result.Interact.Metadata.Nurturing is not null) {
-                Nurturing? nurturing = db.GetNurturing(session.AccountId, result.Interact.Metadata.Id, result.Interact.Metadata.Nurturing);
-                if (nurturing is null) {
-                    nurturing = db.CreateNurturing(session.AccountId, result.Interact.Metadata.Nurturing, result.Interact.Metadata.Id);
-                    if (nurturing is null) {
-                        logger.Error("Failed to create Nurturing for {AccountId}, ItemId {ItemId}", session.AccountId, result.ItemId);
-                        return null;
-                    }
-                }
-            }
+        if (!TryCreateInteract(db, position, functionCubeMetadata, result.ItemId, out InteractCube? interact)) {
+            return null;
         }
+        result.Interact = interact;
 
         result = db.CreateCube(plot, result);
         if (result is null) {
@@ -763,6 +820,21 @@ public class HousingManager {
         }
 
         return result;
+    }
+
+    // The interact part of a new cube (null for a cube without one), with the account's nurturing row made when it has
+    // none yet; false when that row could not be made.
+    private bool TryCreateInteract(GameStorage.Request db, Vector3 position, FunctionCubeMetadata? metadata, int itemId, out InteractCube? interact) {
+        interact = metadata is null ? null : new InteractCube(position, metadata);
+        if (interact?.Nurturing is null || interact.Metadata.Nurturing is null) {
+            return true;
+        }
+        if (db.GetNurturing(session.AccountId, interact.Metadata.Id, interact.Metadata.Nurturing) is null &&
+            db.CreateNurturing(session.AccountId, interact.Metadata.Nurturing, interact.Metadata.Id) is null) {
+            logger.Error("Failed to create Nurturing for {AccountId}, ItemId {ItemId}", session.AccountId, itemId);
+            return false;
+        }
+        return true;
     }
 
     // Called under the plot's edit lock. A row that cannot be deleted is kept as a stray row of the plot: the
@@ -1440,7 +1512,20 @@ public class HousingManager {
     // is ended, and an outdoor plot, which its map keeps, is read again before it is saved (a home's field finds its
     // rows changed: HomeFieldManager.Outdated).
     private bool CommitCubes(GameStorage.Request db, Plot plot, long cubeId, bool placed, out bool unknown) {
-        unknown = false;
+        bool? kept = CommitOrSettle(db, $"cubes of plot {plot.Number}", read => read.CubeStored(cubeId, GameSession.MarkLockWaitSeconds) == placed);
+        unknown = kept == null;
+        if (unknown) {
+            plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId;
+            // Before the end, which closes the connection on another thread.
+            session.Send(CubePacket.EditError(placed ? CubePacket.Edit.Place : CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
+            session.EndUnknownStore(placed ? "PlaceCubes" : "ReturnCubes");
+        }
+        return kept == true;
+    }
+
+    // Whether db's transaction was kept: its commit, or, when that throws, what stored reads. Null when it could not
+    // be read.
+    private bool? CommitOrSettle(GameStorage.Request db, string what, Func<GameStorage.Request, bool> stored) {
         try {
             return db.Commit();
         } catch (Exception ex) {
@@ -1448,21 +1533,14 @@ public class HousingManager {
                 try {
                     session.MarkReadFault?.Invoke();
                     using GameStorage.Request read = session.GameStorage.Context();
-                    return read.CubeStored(cubeId, GameSession.MarkLockWaitSeconds) == placed;
+                    return stored(read);
                 } catch (Exception readEx) {
-                    logger.Error(readEx, "Cube {CubeId} not read after a commit that threw", cubeId);
+                    logger.Error(readEx, "Not read after a commit that threw: {What}", what);
                     return null;
                 }
             });
-            logger.Error(ex, "The commit of cubes of plot {PlotId} threw, kept: {Kept}", plot.Number, kept);
-            unknown = kept == null;
-            if (unknown) {
-                plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId;
-                // Before the end, which closes the connection on another thread.
-                session.Send(CubePacket.EditError(placed ? CubePacket.Edit.Place : CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
-                session.EndUnknownStore(placed ? "PlaceCubes" : "ReturnCubes");
-            }
-            return kept == true;
+            logger.Error(ex, "The commit of {What} threw, kept: {Kept}", what, kept);
+            return kept;
         }
     }
 

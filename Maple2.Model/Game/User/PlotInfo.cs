@@ -34,6 +34,9 @@ public class PlotInfo {
         Metadata = metadata;
     }
 
+    // For a home whose making was not stored: the setter of Name keeps the name it has.
+    public void ClearName() => name = null;
+
     // Takes what the plot's row holds, a name that is gone too (the setter of Name keeps the old one then).
     public void TakeStored(PlotInfo stored) {
         if (OwnerId != stored.OwnerId) {

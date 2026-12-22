@@ -238,11 +238,15 @@ public class FurnishingManager {
     }
 
     // TODO: NOTE - This should also be called for opening a furnishing box
-    public long AddCube(int id) {
+    public long AddCube(int id) => AddCube(id, null, out _);
+
+    // As AddCube(HeldCube, db, created).
+    public long AddCube(int id, GameStorage.Request? db, out bool created) {
         const int amount = 1;
+        created = false;
         lock (session.Item) {
             int count = storage.Count;
-            long itemUid = AddStorage(id);
+            long itemUid = AddStorage(id, db, out created);
             if (itemUid == 0) {
                 return 0;
             }
@@ -430,15 +434,6 @@ public class FurnishingManager {
             foreach (CubeReturn.Add add in plan.Mailed.Where(add => add.MaidCubeId != 0)) {
                 session.Send(UserMaidPacket.Remove(add.MaidCubeId));
                 session.Send(MaidCraftItemPacket.Remove(add.MaidCubeId));
-            }
-        }
-    }
-
-    // Drops cubes from the furnishing inventory that have no row (placed in memory by a save that failed).
-    public void ForgetCubes(IEnumerable<long> cubeIds) {
-        lock (session.Item) {
-            foreach (long cubeId in cubeIds) {
-                RemoveInventory(cubeId, out _);
             }
         }
     }
@@ -670,13 +665,14 @@ public class FurnishingManager {
         return AddStorage(item, cube.Template, keepExpiry: false, db, out created);
     }
 
-    private long AddStorage(int itemId) {
+    private long AddStorage(int itemId, GameStorage.Request? db, out bool created) {
+        created = false;
         Item? item = session.Field?.ItemDrop.CreateItem(itemId);
         if (item == null) {
             return 0;
         }
 
-        return AddStorage(item);
+        return AddStorage(item, template: null, keepExpiry: false, db, out created);
     }
 
     public long AddStorage(Item item, UgcItemLook? template = null, bool keepExpiry = false) =>

@@ -176,7 +176,9 @@ public class HomeHandler : FieldPacketHandler {
 
             MapMetadataStorage.TryGetExportedUgc(templateId.ToString(), out ExportedUgcMapMetadata? exportedUgcMap);
 
-            session.Housing.InitNewHome(session.Player.Value.Character.Name, exportedUgcMap);
+            if (!session.Housing.InitNewHome(session.Player.Value.Character.Name, exportedUgcMap)) {
+                return; // told by InitNewHome
+            }
         }
 
         // home_goto (trophy 23500019): KMS2 sends its update, up by 1, just before the migrate packet to the own home.

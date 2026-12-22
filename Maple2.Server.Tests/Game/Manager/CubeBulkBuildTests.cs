@@ -46,10 +46,10 @@ public class CubeBulkBuildTests {
         .Select(packet => TestGameSession.Op(packet) == SendOp.ResponseCube ? $"cube {packet[2]}" : packet[2] is 3 or 5 ? "storage" : "count")
         .ToList();
 
-    private static void AssertBracketed(List<string> sent) {
+    private static void AssertBracketed(List<string> sent, params string[] after) {
         Assert.Multiple(() => {
             Assert.That(sent.Count(entry => entry == "storage"), Is.GreaterThan(0));
-            Assert.That(sent.Where(entry => entry.StartsWith("cube")), Is.EqualTo(new[] { "cube 32", "cube 33" }));
+            Assert.That(sent.Where(entry => entry.StartsWith("cube")), Is.EqualTo(new[] { "cube 32", "cube 33" }.Concat(after)));
             int start = sent.IndexOf("cube 32"), end = sent.IndexOf("cube 33");
             Assert.That(end, Is.GreaterThan(start));
             Assert.That(sent.Take(start).Concat(sent.Skip(end + 1)), Does.Not.Contain("storage"));
@@ -65,16 +65,16 @@ public class CubeBulkBuildTests {
         AssertBracketed(Sent());
     }
 
-    // The save fails: the build stops early, and the end of the bracket still goes out.
+    // The save fails after the cubes went through storage: the end of the bracket still goes out, then the error.
     [Test]
     public void ModelHouse_FailedSave_StillEndsTheBracket() {
         GameSession session = Start();
-        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>().Any();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any();
 
         session.Housing.InitNewHome("home", template);
         test.FailSave = null;
 
-        AssertBracketed(Sent());
+        AssertBracketed(Sent(), "cube 2");
     }
 
     // No template: nothing goes to storage and no bracket is sent.

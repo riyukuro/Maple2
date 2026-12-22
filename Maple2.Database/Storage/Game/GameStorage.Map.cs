@@ -480,6 +480,8 @@ public partial class GameStorage {
         // With deletable, only the rows in it are deleted: a row written after the caller took its copy of the cubes
         // (a place made meanwhile) is kept. A given cube whose row is gone (removed meanwhile) is not written again
         // and is not among the results, also when the row goes between this read and the write (see SaveUpdates).
+        // Inside a transaction of the caller (read committed, for the reads below) it is written there: the caller
+        // commits it, or rolls back when the answer is null.
         public ICollection<PlotCube>? SaveCubes(PlotInfo plotInfo, IEnumerable<PlotCube> cubes, long characterId,
                                                 List<(long CharacterId, long MailId)>? mailed = null,
                                                 Func<IReadOnlyList<PlotCube>, CubeReturn?>? returns = null,
@@ -499,7 +501,7 @@ public partial class GameStorage {
                 // Read committed: the doll rows are read after the cube deletes are written (the cube rows locked),
                 // and see the put-ons and swaps other channels committed up to then, not a snapshot taken earlier.
                 // The in-memory store has no transactions (the tests).
-                using IDbContextTransaction? transaction = Context.Database.IsRelational()
+                using IDbContextTransaction? transaction = Context.Database.IsRelational() && !IsTransaction
                     ? Context.Database.BeginTransaction(IsolationLevel.ReadCommitted)
                     : null;
                 var added = new List<UgcMapCube>();
@@ -676,6 +678,9 @@ public partial class GameStorage {
                 return null;
             } finally {
                 ForgetRows(written);
+                if (IsTransaction && written.Count > 0) {
+                    AfterEnd(() => ForgetRows(written), () => ForgetRows(written));
+                }
             }
             mailed?.AddRange(mails.Select(entry => (entry.Mail.ReceiverId, entry.Mail.Id)));
             if (back != null) {
@@ -878,6 +883,17 @@ public partial class GameStorage {
             return LockedRead(lockWaitSeconds, () => Context.Database
                 .SqlQueryRaw<long>("SELECT `Id` AS `Value` FROM `ugcmap-cube` WHERE `Id` = {0} FOR UPDATE", cubeId)
                 .ToList().Count > 0);
+        }
+
+        // Whether the plot's row has a name after a commit that threw (as CubeStored): a home is named by the store
+        // that makes it.
+        public bool PlotNamed(long plotId, int lockWaitSeconds) {
+            if (!Context.Database.IsRelational()) {
+                return Context.UgcMap.AsNoTracking().Any(map => map.Id == plotId && map.Name != "");
+            }
+            return LockedRead(lockWaitSeconds, () => Context.Database
+                .SqlQueryRaw<string>("SELECT `Name` AS `Value` FROM `ugcmap` WHERE `Id` = {0} FOR UPDATE", plotId)
+                .ToList().Any(name => name.Length > 0));
         }
 
         // Whether a saved layout's row is there after a commit that threw (as CubeStored).

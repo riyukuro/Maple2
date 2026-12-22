@@ -292,6 +292,74 @@ public class HomeCubesMySqlTests {
         });
     }
 
+    // A model house applied to an unnamed home that holds cubes: its cubes, the old ones' return, the storage stacks,
+    // the home's size and its name are stored together, or the home is as it was and still unnamed.
+    [TestCase("stored")]
+    [TestCase("refused")]
+    [TestCase("not landed")]
+    [TestCase("landed, answer lost")]
+    [TestCase("away")]
+    [TestCase("unknown")]
+    public void AModelHouse_IsStoredWhole_OrNotAtAll(string commit) {
+        const int count = 600, old = 3;
+        Home home = session.Player.Value.Home;
+        long homeRow = home.Indoor.Id;
+        using (var context = new Ms2Context(options)) {
+            Assume.That(context.UgcMap.Where(row => row.Id == homeRow).ExecuteUpdate(set => set.SetProperty(row => row.Name, "")), Is.EqualTo(1));
+        }
+        home.Indoor.ClearName();
+        home.SetArea(10);
+        home.SetHeight(4);
+        long before = session.Item.Furnishing.AddCube(furniture[0].Id);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Furnishing.Save(db);
+            for (int i = 0; i < old; i++) {
+                Assume.That(db.CreateCube(home.Indoor, new PlotCube(furniture[i]) { Position = new Vector3B(-i, -9, 1), Type = PlotCube.CubeType.Construction }), Is.Not.Null);
+            }
+        }
+        var template = new ExportedUgcMapMetadata("1", new Vector3B(0, 0, 0), [11, 11, 6], Enumerable.Range(0, count)
+            .Select(i => new ExportedUgcMapMetadata.Cube(furniture[i % Kinds].Id, new Vector3B(-(i % 11), -(i / 11 % 11), 1 + i / 121), 0, 0)).ToList());
+        test.TakeSent();
+
+        if (commit == "refused") {
+            test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>().Any(entry => entry.State == EntityState.Deleted);
+        } else if (commit is "away" or "unknown") {
+            DatabaseRequest<Ms2Context>.CommitFault = after => {
+                if (after == (commit == "unknown")) {
+                    throw new InvalidOperationException("the database is away");
+                }
+            };
+        } else if (commit != "stored") {
+            ThrowOnCommit(commit != "not landed");
+        }
+        if (commit == "unknown") {
+            session.MarkReadFault = () => throw new InvalidOperationException("the database is away");
+        }
+        double time = Time(() => session.Housing.InitNewHome("home", template));
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+        session.MarkReadFault = null;
+        test.FailSave = null;
+        TestContext.Out.WriteLine($"{count} cubes, {commit}: {time:0} ms");
+
+        using var read = new Ms2Context(options);
+        var rows = read.UgcMapCube.AsNoTracking().Where(row => row.UgcMapId == homeRow).ToList();
+        int stored = read.Item.AsNoTracking().Where(row => row.OwnerId == test.AccountId && row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).Sum(row => row.Amount);
+        string name = read.UgcMap.AsNoTracking().Single(row => row.Id == homeRow).Name;
+        byte area = read.Home.AsNoTracking().Single(row => row.AccountId == test.AccountId).Area;
+        bool whole = commit is "stored" or "landed, answer lost" or "unknown", known = commit != "unknown";
+        bool made = whole && known;
+        Assert.Multiple(() => {
+            Assert.That(rows, Has.Count.EqualTo(whole ? count : old), "cubes in the home");
+            Assert.That(stored, Is.EqualTo(whole ? 1 + old : 1), "pieces in storage's rows");
+            Assert.That(name, Is.EqualTo(whole ? "home" : ""));
+            Assert.That(area == 11, Is.EqualTo(whole));
+            Assert.That((home.Indoor.Name, home.Area, home.Height), Is.EqualTo(made ? ("home", (byte) 11, (byte) 6) : ("", (byte) 10, (byte) 4)));
+            Assert.That(session.Item.Furnishing.GetCube(before)?.Amount, Is.EqualTo(made ? 2 : 1));
+            Assert.That(Enumerable.Range(1, Kinds - 1).Sum(i => session.Item.Furnishing.GetItem(furniture[i].Id)?.Amount ?? 0), Is.EqualTo(made ? old - 1 : 0));
+            Assert.That(session.StoreUnknown, Is.EqualTo(!known));
+        });
+    }
+
     // No commit reaches the database, together or one by one: nothing is bought, so no notice says it was.
     [Test]
     public void ACubeNotStored_IsNotToldAsBought() {

@@ -120,6 +120,8 @@ public class ModelHouseReturnTests {
             Assert.That(session.Item.Furnishing.GetItem(CubeItem)?.Amount, Is.EqualTo(1));
             Assert.That(StoredRows(session).Where(row => row.Id == CubeItem).Select(row => row.Amount), Is.EqualTo(new[] { 1 }));
             Assert.That(Mails(session), Is.Empty);
+            // The home is still unnamed, so the client's model house dialog opens again.
+            Assert.That(session.Player.Value.Home.Indoor.Name, Is.Empty);
         });
     }
 
