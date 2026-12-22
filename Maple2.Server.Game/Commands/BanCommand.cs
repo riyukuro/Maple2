@@ -108,24 +108,48 @@ public class BanCommand : GameCommand {
         if (!session.FindSession(characterId, out GameSession? targetSession)) {
             targetSession = session.FindSessionByAccountId(targetAccount.Id);
         }
-        if (targetSession == null) {
-            ctx.Console.Out.WriteLine($"Player '{targetAccount.Username}' must be online for IP ban (no stored IP).");
-            ctx.ExitCode = 1;
+        if (targetSession != null) {
+            BanAddress(ctx.Console, db, targetAccount, characterId, reason, targetSession.ExtractIp());
             return;
         }
-        string ip = targetSession.ExtractIp();
+
+        // Not on this channel: every channel is asked through the World, off the field's thread, and the ban is made
+        // and the GM told once they answered.
+        ctx.Console.Out.WriteLine($"Player '{targetAccount.Username}' is not on this channel, asking the others.");
+        session.FindAddress(targetAccount.Id).ContinueWith(find => {
+            var console = new GameConsole(session);
+            try {
+                PlayerAddressResponse? found = find.Result;
+                if (found == null) {
+                    console.Out.WriteLine($"'{targetAccount.Username}' not banned: the World server did not answer.");
+                } else if (found.Address.Length == 0) {
+                    console.Out.WriteLine(found.Unanswered.Count == 0
+                        ? $"Player '{targetAccount.Username}' must be online for IP ban (no stored IP)."
+                        : $"'{targetAccount.Username}' not banned: not found, but channel {string.Join(", ", found.Unanswered.Order())} did not answer.");
+                } else {
+                    using GameStorage.Request banDb = session.GameStorage.Context();
+                    BanAddress(console, banDb, targetAccount, characterId, reason, found.Address);
+                }
+            } catch (Exception ex) {
+                Logger.Error(ex, "Address ban of account {AccountId} failed", targetAccount.Id);
+                console.Out.WriteLine($"IP ban of '{targetAccount.Username}' failed.");
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private void BanAddress(IConsole console, GameStorage.Request db, Account targetAccount, long characterId, string reason, string ip) {
         if (!IPAddress.TryParse(ip, out _)) {
-            ctx.Console.Out.WriteLine($"Failed to parse IP from '{ip}'.");
+            console.Out.WriteLine($"Failed to parse IP from '{ip}'.");
             return;
         }
         if (db.GetBanStatus(null, ip, null).IsBanned) {
-            ctx.Console.Out.WriteLine($"IP {ip} already banned.");
+            console.Out.WriteLine($"IP {ip} already banned.");
             return;
         }
         string details = $"banned_by_id={session.AccountId};banned_by_name={session.PlayerName};ip={ip};issued_at={DateTime.UtcNow:O};expires_at=permanent";
         long banId = db.CreateBan(targetAccount.Id, reason, null, details, ipAddress: ip);
         LogBan("address", targetAccount.Id, banId);
-        ctx.Console.Out.WriteLine($"IP banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. IP={ip} BanId={banId} Reason='{reason}'.");
+        console.Out.WriteLine($"IP banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. IP={ip} BanId={banId} Reason='{reason}'.");
 
         Kick(targetAccount.Id, characterId, targetAccount.Username);
     }

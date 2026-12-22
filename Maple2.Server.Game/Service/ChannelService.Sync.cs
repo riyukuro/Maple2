@@ -66,4 +66,10 @@ public partial class ChannelService {
             Success = true,
         });
     }
+
+    public override Task<PlayerAddressResponse> PlayerAddress(PlayerAddressRequest request, ServerCallContext context) {
+        return Task.FromResult(new PlayerAddressResponse {
+            Address = server.GetSessionByAccountId(request.AccountId)?.ExtractIp() ?? string.Empty,
+        });
+    }
 }

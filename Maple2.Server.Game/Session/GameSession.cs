@@ -2543,6 +2543,20 @@ public sealed partial class GameSession : Core.Network.Session {
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
+    // The address of an account's player on any channel (address ban), asked off the caller's thread: the World asks
+    // every channel, and one that does not answer takes the call's whole deadline. The answer is null when the World
+    // could not be asked.
+    public Task<PlayerAddressResponse?> FindAddress(long accountId) {
+        return Task.Factory.StartNew(() => {
+            try {
+                return World.PlayerAddress(new PlayerAddressRequest { AccountId = accountId });
+            } catch (Exception ex) {
+                Logger.Warning(ex, "FindAddress: the World did not answer AccountId={Target}", accountId);
+                return (PlayerAddressResponse?) null;
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
     // Dispose's last save: as a move's, with no session left to end.
     private void LastSave() {
         if (SaveBeforeLeaving(last: true) != SaveResult.Stored) {

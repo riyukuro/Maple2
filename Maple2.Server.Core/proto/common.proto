@@ -542,6 +542,18 @@ message DisconnectResponse {
   bool success = 1;
 }
 
+message PlayerAddressRequest {
+  // The account's online character is asked for, whichever it is.
+  int64 account_id = 1;
+}
+
+message PlayerAddressResponse {
+  // The network address of the player's connection to its channel; empty when no channel that answered has the player.
+  string address = 1;
+  // The channels that did not answer (from the World, when the player was not found on the others).
+  repeated int32 unanswered = 2;
+}
+
 message HeartbeatRequest {
   int64 character_id = 1;
 }

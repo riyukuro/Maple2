@@ -1287,6 +1287,13 @@ public sealed class TestGameSession {
         // The World's side of a kick (it answers once the kicked session closed); none: answered at once.
         public Func<DisconnectRequest, DisconnectResponse>? OnDisconnect;
 
+        // The World's answer to an address ban's search (every channel asked); none set: the player is on none.
+        public Func<PlayerAddressRequest, PlayerAddressResponse>? OnPlayerAddress;
+
+        public override PlayerAddressResponse PlayerAddress(PlayerAddressRequest request, CallOptions options) {
+            return OnPlayerAddress?.Invoke(request) ?? new PlayerAddressResponse();
+        }
+
         public override DisconnectResponse Disconnect(DisconnectRequest request, CallOptions options) {
             Disconnects.Add(request);
             return OnDisconnect?.Invoke(request) ?? new DisconnectResponse { Success = true };

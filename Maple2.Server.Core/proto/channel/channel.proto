@@ -50,6 +50,8 @@ service Channel {
   rpc Admin(maple2.AdminRequest) returns (maple2.AdminResponse);
   // Disconnect
   rpc Disconnect(maple2.DisconnectRequest) returns (maple2.DisconnectResponse);
+  // PlayerAddress: the network address of an online player (address ban)
+  rpc PlayerAddress(maple2.PlayerAddressRequest) returns (maple2.PlayerAddressResponse);
   // Heartbeat
   rpc Heartbeat(maple2.HeartbeatRequest) returns (maple2.HeartbeatResponse);
   // Update Field Plots

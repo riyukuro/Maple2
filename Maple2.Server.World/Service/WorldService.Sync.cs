@@ -203,6 +203,39 @@ public partial class WorldService {
         return Task.FromResult(disconnectResponse);
     }
 
+    // An address ban: the address is known only to the channel the player is connected to. Every channel is asked, not
+    // only the record's (during a channel change the record names the one the player left), and all at once: one that
+    // does not answer delays the others' answers by nothing and is named in the response when nobody has the player.
+    public override async Task<PlayerAddressResponse> PlayerAddress(PlayerAddressRequest request, ServerCallContext context) {
+        if (request.AccountId <= 0) {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "AccountId not specified"));
+        }
+
+        var response = new PlayerAddressResponse();
+        List<Task<(int Channel, string? Address)>> asked = [];
+        foreach ((int id, ChannelClient client) in channelClients) {
+            asked.Add(Task.Run(() => {
+                try {
+                    return (id, (string?) client.PlayerAddress(request).Address);
+                } catch (RpcException ex) {
+                    logger.Warning("PlayerAddress: channel {Channel} did not answer for account {AccountId}: {Status}", id, request.AccountId, ex.StatusCode);
+                    return (id, null);
+                }
+            }));
+        }
+        while (asked.Count > 0) {
+            Task<(int Channel, string? Address)> answered = await Task.WhenAny(asked);
+            asked.Remove(answered);
+            (int channel, string? address) = await answered;
+            if (address == null) {
+                response.Unanswered.Add(channel);
+            } else if (address.Length > 0) {
+                return new PlayerAddressResponse { Address = address };
+            }
+        }
+        return response;
+    }
+
     private static PlayerInfoResponse PlayerInfoResponse(PlayerInfo info) {
         lock (info) {
             return new PlayerInfoResponse {

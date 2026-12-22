@@ -65,6 +65,8 @@ service World {
   rpc PlayerConfig(PlayerConfigRequest) returns (PlayerConfigResponse);
   // Disconnect
   rpc Disconnect(maple2.DisconnectRequest) returns (maple2.DisconnectResponse);
+  // PlayerAddress: the network address of an online player (address ban)
+  rpc PlayerAddress(maple2.PlayerAddressRequest) returns (maple2.PlayerAddressResponse);
   // Acquire and release locks for database operations.
   rpc AcquireLock (LockRequest) returns (LockResponse);
   rpc ReleaseLock (LockRequest) returns (LockResponse);
