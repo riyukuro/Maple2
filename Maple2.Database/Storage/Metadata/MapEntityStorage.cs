@@ -7,7 +7,7 @@ using Maple2.Tools.Collision;
 namespace Maple2.Database.Storage;
 
 public class MapEntityStorage(MetadataContext context) : MetadataStorage<string, MapEntityMetadata>(context, CACHE_SIZE) {
-    private const int CACHE_SIZE = 1500; // ~1.1k total Maps
+    private const int CACHE_SIZE = 2000; // ~1.3k total maps in the KMS data, ~1.6k in the GMS2 data
 
     // The weapon cube a map block holds: an object weapon prop, or a trigger cube that is one too.
     public static ObjectWeapon? ObjectWeaponOf(MapBlock block) => block switch {

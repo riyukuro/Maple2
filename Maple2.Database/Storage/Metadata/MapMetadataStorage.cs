@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Maple2.Database.Storage;
 
 public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable<MapMetadata> {
-    private const int CACHE_SIZE = 1500; // ~1.1k total Maps
+    private const int CACHE_SIZE = 2000; // ~1.3k total maps in the KMS data, ~1.6k in the GMS2 data
     private const int UGC_CACHE_SIZE = 200;
 
     protected readonly LRUCache<int, UgcMapMetadata> UgcCache;

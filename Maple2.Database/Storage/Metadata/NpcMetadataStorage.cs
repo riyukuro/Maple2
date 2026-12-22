@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Maple2.Database.Storage;
 
 public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable<NpcMetadata> {
-    private const int CACHE_SIZE = 7500; // ~7.4k total npcs
+    private const int CACHE_SIZE = 12000; // ~8.6k total npcs in the KMS data, ~10.2k in the GMS2 data
     private const int ANI_CACHE_SIZE = 2500;
     private const int MOB_BASE_ID = 20000000; // Starting id for mobs
 
