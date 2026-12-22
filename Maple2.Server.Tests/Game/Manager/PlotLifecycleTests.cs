@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Caching;
+using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Error;
@@ -82,6 +83,31 @@ public class PlotLifecycleTests {
         FieldPlotRequest update = test.World.PlotUpdates.Single();
         Assert.That((update.MapId, update.PlotNumber), Is.EqualTo((MapId, PlotNumber)));
         Assert.That(update.UpdatePlot.Forfeit, Is.False);
+    }
+
+    // The World server does not answer: the plot is stored and paid by then, so the purchase goes on to its end.
+    // A failure here must not cost the owner the confirmation and the home.
+    [Test]
+    public void Buy_WhileTheWorldIsDown_IsConfirmed() {
+        Start();
+        test.World.PlotUpdateError = new RpcException(new Status(StatusCode.Unavailable, "down"));
+
+        Assert.That(session.Housing.BuyPlot(PlotNumber), Is.True);
+
+        Assert.That(Row().OwnerId, Is.EqualTo(session.AccountId));
+        Assert.That(session.Player.Value.Home.Outdoor?.Number, Is.EqualTo(PlotNumber));
+        Assert.That(test.World.PlotUpdates, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Forfeit_WhileTheWorldIsDown_IsDone() {
+        Start(owner: 1);
+        test.World.PlotUpdateError = new RpcException(new Status(StatusCode.Unavailable, "down"));
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Not.Null);
+
+        Assert.That(Row().OwnerId, Is.EqualTo(0));
+        Assert.That(session.Player.Value.Home.Outdoor, Is.Null);
     }
 
     [Test]
