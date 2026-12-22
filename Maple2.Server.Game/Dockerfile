@@ -17,11 +17,11 @@ COPY . .
 WORKDIR "/src/Maple2.Server.Game"
 
 FROM build AS publish
-RUN dotnet publish "Maple2.Server.Game.csproj" -c Release /p:IsDockerBuild=true
+RUN dotnet publish "Maple2.Server.Game.csproj" -c Release /p:IsDockerBuild=true --use-current-runtime --self-contained false -o /app/publish
 
 FROM base AS final
 WORKDIR /app
-COPY --from=publish /src/Maple2.Server.Game/bin/Release/net8.0/publish .
+COPY --from=publish /app/publish .
 COPY --from=build /src/Maple2.Server.Game/Navmeshes /app/Navmeshes
 
 ENTRYPOINT ["dotnet", "Maple2.Server.Game.dll"]

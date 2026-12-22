@@ -10,6 +10,14 @@
         <IsDockerBuild Condition="'$(IsDockerBuild)' == ''">false</IsDockerBuild>
     </PropertyGroup>
 
+    <!-- A publish for a named runtime (-r linux-x64, -r linux-arm64, or UseCurrentRuntimeIdentifier, which names it only after this file
+         is read) holds code compiled ahead, so the first use of a handler or a map does not wait for the JIT. Builds without a
+         runtime stay as they are. -->
+    <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' Or '$(UseCurrentRuntimeIdentifier)' == 'true'">
+        <PublishReadyToRun>true</PublishReadyToRun>
+        <SelfContained>false</SelfContained>
+    </PropertyGroup>
+
     <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
         <DefineConstants>TRACE;TRIGGER_DEBUG</DefineConstants>
     </PropertyGroup>
