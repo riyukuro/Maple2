@@ -455,13 +455,30 @@ public partial class GameSession {
     }
 
     // What a move's save must hold of the character. While that save is written the player's packets wait, but the field
-    // goes on: a kill of the party gives experience, a timer or a trigger an item, a currency or a quest's count.
-    private readonly record struct CharacterMark(int Changes, long Meso, long Meret, long GameMeret, int Level, long Exp, long PrestigeExp, long SurvivalExp);
+    // goes on: a kill of the party gives experience, a timer or a trigger an item, a currency or a quest's count, and a
+    // dead player is revived. What none of them counts (StateChanged) is here by its value: nothing is stored after the
+    // move, so what is missed here is lost.
+    private readonly record struct CharacterMark(int Changes, long Meso, long Meret, long GameMeret, int Level, long Exp, long PrestigeExp, long SurvivalExp) {
+        public (long, long, long, long, long, long, long, long, long) Tokens { get; init; }
+        public (int, int, int, int, int, int, int, int, int, int, int) Mastery { get; init; }
+        public long RestExp { get; init; }
+        public (long EndTick, short Count, int InstantRevives) Death { get; init; }
+        public long PremiumTime { get; init; }
+    }
 
     private CharacterMark StateMark() {
         (Account account, Character character) = (Player.Value.Account, Player.Value.Character);
+        (Currency tokens, Mastery mastery) = (Player.Value.Currency, character.Mastery);
         return new CharacterMark(Volatile.Read(ref stateChanges), Currency.Meso, Currency.Meret, Currency.GameMeret,
-            character.Level, character.Exp, account.PrestigeExp, account.SurvivalExp);
+            character.Level, character.Exp, account.PrestigeExp, account.SurvivalExp) {
+            Tokens = (tokens.ValorToken, tokens.Treva, tokens.Rue, tokens.HaviFruit, tokens.ReverseCoin, tokens.MentorToken,
+                tokens.MenteeToken, tokens.StarPoint, tokens.MesoToken),
+            Mastery = (mastery.Fishing, mastery.Instrument, mastery.Mining, mastery.Foraging, mastery.Ranching, mastery.Farming,
+                mastery.Smithing, mastery.Handicrafts, mastery.Alchemy, mastery.Cooking, mastery.PetTaming),
+            RestExp = character.RestExp,
+            Death = (character.DeathTick, character.DeathCount, Config.InstantReviveCount),
+            PremiumTime = account.PremiumTime,
+        };
     }
 
     // The bag, a quest or a trophy changed.

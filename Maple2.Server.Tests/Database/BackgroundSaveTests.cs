@@ -488,6 +488,52 @@ public class BackgroundSaveTests {
         });
     }
 
+    // What the field gives without a count of its own (StateChanged) is stored before the move too: nothing is stored
+    // after it.
+    [TestCase("token")]
+    [TestCase("mastery")]
+    [TestCase("rest exp")]
+    [TestCase("death")]
+    [TestCase("revives")]
+    [TestCase("premium")]
+    public void Move_WhatTheFieldGaveUncountedIsStored(string what) {
+        var account = session.Player.Value.Account;
+        var character = session.Player.Value.Character;
+        session.Migrate(Elsewhere);
+        WriteBegins();
+        switch (what) {
+            case "token":
+                session.Player.Value.Currency.MesoToken += 7;
+                break;
+            case "mastery":
+                character.Mastery.Fishing += 7;
+                break;
+            case "rest exp":
+                character.RestExp += 7;
+                break;
+            case "death":
+                character.DeathCount++;
+                break;
+            case "revives":
+                session.Config.InstantReviveCount++;
+                break;
+            case "premium":
+                account.PremiumTime += 3600;
+                break;
+        }
+        mayWrite.Set();
+        SaveEnds();
+        Closed();
+        Assert.Multiple(() => {
+            Assert.That(writesBegun, Is.EqualTo(2));
+            Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+        });
+        if (what == "rest exp") {
+            using var context = new Ms2Context(test.Options);
+            Assert.That(context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).Experience.RestExp, Is.EqualTo(character.RestExp));
+        }
+    }
+
     // Refused by the World after the save: the player plays on here, and the next save stores the map they are on.
     [Test]
     public void Move_RefusedByTheWorld_PlaysOn() {
