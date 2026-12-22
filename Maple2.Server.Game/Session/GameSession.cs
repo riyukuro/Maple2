@@ -2540,6 +2540,10 @@ public sealed partial class GameSession : Core.Network.Session {
         // character list lost them. Ended here, the partner cannot finish the trade after the save either (its mesos
         // would reach this wallet unstored). The client sends these moves with a trade open (no trade check).
         Trade?.Dispose();
+        // So does the fee of a paid design upload that is not confirmed: the pending fee is in this session's memory
+        // only. Before, the save stored the wallet (or the bag) with the fee taken, and neither the design nor the fee
+        // was there at the next login or on the next server.
+        UgcFeeRefund.GiveBackAtLeave(this);
         // An open storage and the summoned pet are stored by the save below (SaveRows), with the bag. Once the move's
         // save stored, they write nothing more (MoveStored).
 

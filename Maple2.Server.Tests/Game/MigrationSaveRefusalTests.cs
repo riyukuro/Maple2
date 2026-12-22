@@ -25,7 +25,7 @@ public class MigrationSaveRefusalTests {
         (int) typeof(Maple2.Server.Core.Network.Session).GetField("disconnecting", Any)!.GetValue(session)! == 1;
 
     // A session whose saves run (TestGameSession marks the move's save as made).
-    private static GameSession Live(TestGameSession test) {
+    internal static GameSession Live(TestGameSession test) {
         GameSession session = test.Start();
         test.SavingConfig(session);
         typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(session, false);
@@ -38,6 +38,11 @@ public class MigrationSaveRefusalTests {
     // SessionCloseSaveTests sets it up.
     private static GameSession Closable(TestGameSession test) {
         GameSession session = Live(test);
+        MakeClosable(session);
+        return session;
+    }
+
+    internal static void MakeClosable(GameSession session) {
         var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(session)!;
         var sessions = new ConcurrentDictionary<long, GameSession>();
         sessions[session.CharacterId] = session;
@@ -53,7 +58,6 @@ public class MigrationSaveRefusalTests {
         typeof(GameSession).GetField("gameDisposeState", Any)!.SetValue(session, 0);
         // Off the map: the harness field is only half built, and the moves and the save need none.
         session.Field = null;
-        return session;
     }
 
     // Every save throws, or only the first `times` ones.

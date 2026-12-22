@@ -50,7 +50,7 @@ public class UgcHandler : FieldPacketHandler {
             case Command.UploadFailed:
                 // One byte. See UgcFeeBook: the fee of this character's paid, unfinished upload goes
                 // back once; with nothing pending the request does nothing.
-                GiveBack(session, session.UgcFees.TakeBack(session.CharacterId));
+                UgcFeeRefund.GiveBack(session, session.UgcFees.TakeBack(session.CharacterId));
                 return;
             case Command.Upload:
                 HandleUpload(session, packet);
@@ -82,7 +82,7 @@ public class UgcHandler : FieldPacketHandler {
 
         // The client has one upload at a time: a paid one that never finished is given back before
         // the next is charged, so a retry costs the fee once.
-        GiveBack(session, session.UgcFees.TakeBack(session.CharacterId));
+        UgcFeeRefund.GiveBack(session, session.UgcFees.TakeBack(session.CharacterId));
 
         // The client locks its upload when it sends this (CUgcManager::LockForUpload) and refuses every later upload
         // as already running until an upload reply or Ugc 0 unlocks it (FUN_14188f450 ends in UnlockUpload), so
@@ -123,66 +123,6 @@ public class UgcHandler : FieldPacketHandler {
         }
         if (fee.VoucherItemId == 0 && fee.Currency is MeretMarketCurrencyType.Meret or MeretMarketCurrencyType.RedMeret) {
             session.Currency.ReportMeretSpent(-fee.Amount);
-        }
-    }
-
-    // Gives a fee back and drops what the upload staged: the item, and the banner designs of the
-    // upload that have no picture, on the banner they were staged on, which may be on a field the
-    // character has left (their slots stay reserved for the character).
-    private void GiveBack(GameSession session, UgcPendingFee? fee) {
-        if (fee == null) {
-            return;
-        }
-
-        if (session.StagedUgcItem?.Template?.Id == fee.UgcUid) {
-            session.StagedUgcItem = null;
-        }
-        if (session.StagedBanner != null) {
-            lock (session.StagedBanner.Slots) {
-                UgcRules.ClearStagedBanner(session.StagedBanner.Slots, fee.UgcUid, session.CharacterId);
-            }
-            session.StagedBanner = null;
-        }
-
-        if (fee.VoucherItemId != 0) {
-            // The coupon taken comes back as it was: the same item, with its binding and expiry (its uid too when it
-            // was a whole stack). Before, a new coupon was made (full expiry, unbound, a second row while the taken
-            // one was not yet stored as gone). It comes back in a slot of its own, never merged into a stack (a stack
-            // at its slot max went over it). It is stored with the bag in one save: the stack it was taken from is
-            // stored lowered with it (the coupon's row alone kept the stored stack whole, one coupon more after a
-            // stop). A full bag mails it with the bag.
-            // Before, the stack it was taken from was kept and the amount added back to it: a stack the player had
-            // stored, sold or dropped in between came back whole, under the same item as the storage's.
-            Item? coupon = fee.TakenVoucher;
-            if (coupon == null) {
-                Logger.Error("Failed to give back design coupon {ItemId} to {CharacterId}", fee.VoucherItemId, session.CharacterId);
-                return;
-            }
-            if (session.Item.Inventory.PutBack([(coupon, coupon.Amount)])) {
-                if (!session.SavePurchase(save => session.Item.Inventory.Save(save))) {
-                    Logger.Warning("Design coupon {ItemId} of {CharacterId} given back, its row left to the next save", fee.VoucherItemId, session.CharacterId);
-                }
-            } else if (!session.Item.MailWithBag(coupon)) {
-                Logger.Error("Failed to give back design coupon {ItemId} to {CharacterId}", fee.VoucherItemId, session.CharacterId);
-            }
-            return;
-        }
-        switch (fee.Currency) {
-            case MeretMarketCurrencyType.Meso:
-                session.Currency.ChangeMeso(fee.Amount);
-                break;
-            case MeretMarketCurrencyType.Meret:
-                session.Currency.ChangeMeret(fee.Amount);
-                break;
-            case MeretMarketCurrencyType.RedMeret:
-                session.Currency.ChangeGameMeret(fee.Amount);
-                break;
-        }
-        // The refund is stored now, as the fee is (StoreFee): a session save between the upload and here may have
-        // stored the charge, and a crash before the next save kept it. A failed store is tried once more 2 s later
-        // (SaveRefund), then left to the next save.
-        if (!session.SaveRefund()) {
-            Logger.Warning("UGC fee refund of {UgcUid} for {CharacterId} not stored now, tried again later", fee.UgcUid, session.CharacterId);
         }
     }
 
@@ -292,7 +232,7 @@ public class UgcHandler : FieldPacketHandler {
 
         Item? item = session.Field?.ItemDrop.CreateItem(itemId, ugcMetadata.ItemRarity);
         if (item == null) {
-            GiveBack(session, paid);
+            UgcFeeRefund.GiveBack(session, paid);
             Logger.Fatal("Failed to create UGC item {ItemId}", itemId);
             throw new InvalidOperationException($"Fatal: Creating UGC item: {itemId}");
         }
@@ -300,7 +240,7 @@ public class UgcHandler : FieldPacketHandler {
         using WebStorage.Request request = WebStorage.Context();
         UgcResource? resource = request.CreateUgc(ugcType, session.CharacterId, itemId, DateTime.UtcNow + UgcRules.UploadWindow);
         if (resource == null) {
-            GiveBack(session, paid);
+            UgcFeeRefund.GiveBack(session, paid);
             Logger.Fatal("Failed to create UGC resource for item {ItemUid}", item.Uid);
             throw new InvalidOperationException($"Fatal: Creating UGC resource: {item.Uid}");
         }
@@ -651,7 +591,7 @@ public class UgcHandler : FieldPacketHandler {
             if (banner is null || staged.Count == 0) {
                 // The fee was finished above and no banner shows the picture: it goes back. Before, it was lost.
                 Logger.Warning("Failed to find banner for UGC {UgcUid}; its fee is given back", ugcUid);
-                GiveBack(session, paidFee);
+                UgcFeeRefund.GiveBack(session, paidFee);
                 return;
             }
 
@@ -688,7 +628,7 @@ public class UgcHandler : FieldPacketHandler {
             // no design entry, nothing is made and the fee goes back. Before, it was lost.
             if (item?.Template == null || item.Template.Id != ugcUid || !TableMetadata.UgcDesignTable.Entries.TryGetValue(item.Id, out UgcDesignTable.Entry? ugcMetadata)) {
                 Logger.Warning("UGC confirmation {UgcUid} of {CharacterId} has no staged design; its fee is given back", ugcUid, session.CharacterId);
-                GiveBack(session, paidFee);
+                UgcFeeRefund.GiveBack(session, paidFee);
                 return;
             }
 
@@ -701,7 +641,7 @@ public class UgcHandler : FieldPacketHandler {
                 if (uid == 0) {
                     // Furnishing storage did not take it (no free slot, or its write failed): the fee goes back.
                     Logger.Error("Failed to add UGC furnishing {ItemId} for {CharacterId}; its fee is given back", item.Id, session.CharacterId);
-                    GiveBack(session, paidFee);
+                    UgcFeeRefund.GiveBack(session, paidFee);
                     return;
                 }
             } else {
@@ -711,7 +651,7 @@ public class UgcHandler : FieldPacketHandler {
                     // The fee was taken at the upload and the upload is finished: it goes back, as for a failed upload
                     // (Ugc 0). Before, it was lost. Chosen here: no answer is sent, as before.
                     Logger.Error("Failed to create UGC item {ItemId} for {CharacterId}; its fee is given back", item.Id, session.CharacterId);
-                    GiveBack(session, paidFee);
+                    UgcFeeRefund.GiveBack(session, paidFee);
                     return;
                 }
 
