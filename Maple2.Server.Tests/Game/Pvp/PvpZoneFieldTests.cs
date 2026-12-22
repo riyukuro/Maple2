@@ -553,4 +553,20 @@ public class PvpZoneFieldTests {
         Assert.That(arena.Field.PvpZone.Ended, Is.True);
         Assert.That(arena.Tests[0].Session.Item.Inventory.Find(ArenaItem).Sum(item => item.Amount), Is.EqualTo(100));
     }
+
+    // One fighter's result fails (here the exp): both still get their prize, and the ranking still names the loser.
+    [TestCase(0)]
+    [TestCase(1)]
+    public void RedArena_AFailedResult_StillGivesThePrizes(int failing) {
+        Arena arena = Start(field => field.StartPvpZone(1, 102, 0, 120, 0, [], _ => field.Players.Values.Take(2)));
+        long now = Environment.TickCount64;
+        arena.Field.PvpZone!.Update(now + 10);
+        arena.Field.PvpZone.Update(now + 10 + Maple2.Model.Game.Pvp.RedArenaState.PrepareMs);
+        arena.Tests[failing].Session.Exp = null!;
+
+        Assert.DoesNotThrow(() => arena.Field.PvpZone.Death(arena.Player(1)));
+
+        Assert.That(arena.Tests.Take(2).Select(test => test.Session.Item.Inventory.Find(ArenaItem).Sum(item => item.Amount)),
+            Is.EqualTo(new[] { 100, 10 }));
+    }
 }

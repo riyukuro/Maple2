@@ -225,17 +225,22 @@ public sealed class RedArenaZoneField : IPvpZoneField {
                 continue;
             }
             bool won = characterId == champion;
-            player.Session.Send(PvpPacket.WinLose(won));
-            if (won) {
-                PvpConditions.Win(player, field.MapId);
-            }
-            if (field.Arena != null) {
-                ExpType expType = won ? ExpType.redDuelWin : ExpType.redDuelLose;
-                long exp = player.Session.Exp.AddExp(expType);
-                logger.Information("Red Arena zone {BoxId}: {CharacterId} got {Exp} {ExpType} exp", state.BoxId, characterId, exp, expType);
-            }
             if (!won) {
                 ranking.Add(characterId);
+            }
+            // One player's failure must not end the loop: the ranking below gives everyone their prize.
+            try {
+                player.Session.Send(PvpPacket.WinLose(won));
+                if (won) {
+                    PvpConditions.Win(player, field.MapId);
+                }
+                if (field.Arena != null) {
+                    ExpType expType = won ? ExpType.redDuelWin : ExpType.redDuelLose;
+                    long exp = player.Session.Exp.AddExp(expType);
+                    logger.Information("Red Arena zone {BoxId}: {CharacterId} got {Exp} {ExpType} exp", state.BoxId, characterId, exp, expType);
+                }
+            } catch (Exception ex) {
+                logger.Error(ex, "Red Arena zone {BoxId}: the result of {CharacterId} failed", state.BoxId, characterId);
             }
         }
         logger.Information("Red Arena zone {BoxId} on {MapId} ended, champion {Champion}", state.BoxId, field.MapId, champion);
