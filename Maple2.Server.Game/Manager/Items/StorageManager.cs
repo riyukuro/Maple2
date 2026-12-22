@@ -252,8 +252,12 @@ public sealed class StorageManager : IDisposable {
                 return;
             }
 
-            // A failed add discards the item: with no room it must not leave the storage.
-            if (!session.Item.Inventory.CanAdd(withdraw, amount, returned: true)) {
+            // A failed add discards the item: with no room it must not leave the storage. In the bag it carries no storing
+            // character, so it is matched with the bag's stacks without one.
+            withdraw.Binding = null;
+            bool fits = session.Item.Inventory.CanAdd(withdraw, amount, returned: true);
+            withdraw.Binding = storedBy;
+            if (!fits) {
                 session.Send(ItemInventoryPacket.Error(Maple2.Model.Error.ItemInventoryError.s_err_inventory));
                 return;
             }

@@ -4,6 +4,8 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Items;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using StoredItem = Maple2.Model.Game.Item;
 
@@ -101,5 +103,35 @@ public class BindRoomTests {
             Assert.That(session.Currency.Meso - meso, Is.EqualTo(collected ? 100 : 0));
             Assert.That(session.Item.Inventory.Find(Potion).Single().Amount, Is.EqualTo(collected ? 7 : 5));
         });
+    }
+
+    // A moveDisable item in the storage carries the character that stored it; the bag's stack does not. A full bag takes it
+    // out into that stack.
+    [Test]
+    public void AMoveDisableItem_LeavesTheStorageIntoTheStackOfAFullBag() {
+        test = new TestGameSession();
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { bagSlotTabActiveSkillCount = [(short) 1, 0], StoreExpandMaxSlotCount = 12 });
+        ItemMetadata metadata = TestGameSession.Metadata(Potion, type: 2);
+        test.Store(metadata with { Property = metadata.Property with { MoveDisable = true } }, amount: 5);
+        GameSession session = test.Start();
+        StoredItem stack = session.Item.Inventory.Find(Potion).Single();
+        session.BankOpened = true;
+        var handler = new StorageInventoryHandler();
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(12);
+            writer.WriteLong(0);
+        }));
+        session.Storage!.Deposit(stack.Uid, -1, 2);
+        Assert.That(session.Item.Inventory.Find(Potion).Single().Amount, Is.EqualTo(3));
+        Assert.That(session.Item.Inventory.FreeSlots(stack.Inventory), Is.Zero);
+        var stored = (ItemCollection) typeof(StorageManager).GetField("items",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(session.Storage)!;
+        StoredItem kept = stored.Single();
+        Assert.That(kept.Binding?.CharacterId, Is.EqualTo(session.CharacterId));
+
+        session.Storage.Withdraw(kept.Uid, -1, 2);
+
+        Assert.That(session.Item.Inventory.Find(Potion).Single().Amount, Is.EqualTo(5));
+        Assert.That(stored, Is.Empty);
     }
 }
