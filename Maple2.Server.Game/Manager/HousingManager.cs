@@ -1190,8 +1190,6 @@ public class HousingManager {
                     session.Item.Furnishing.UndoBuy(itemUid, created);
                     refund();
                 };
-                // KMS2 sends the bought notice between the storage add and the place.
-                session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
                 // Now that we have purchased the cube, it must be placeable.
                 if (!session.Item.Furnishing.TryAddCube(itemUid, placed)) {
                     return Fail(UgcMapError.s_ugcmap_not_owned_item);
@@ -1215,6 +1213,9 @@ public class HousingManager {
 
         if (bought) {
             pricesTaken = true;
+            // KMS2 sends the bought notice between the storage add and the place. Only for a cube that is stored: sent
+            // before the commit, a cube that was not stored was told as bought, and told again by the next try.
+            session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
             session.Item.Furnishing.ReportPurchase(shopEntry!);
         }
         if (helper != null) {
@@ -1358,6 +1359,7 @@ public class HousingManager {
                 LayoutPlan.Entry entry = plan.Entries[i];
                 if (!entry.Check.FromStorage) {
                     pricesTaken = true;
+                    session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
                     session.Item.Furnishing.ReportPurchase(entry.Check.ShopEntry!);
                 }
                 if (entry.Function is not null) {
@@ -1407,8 +1409,6 @@ public class HousingManager {
                             return null;
                         }
                         undo.Push(() => furnishing.UndoBuy(uid, created));
-                        // KMS2 sends the bought notice between the storage add and the place.
-                        session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
                     }
                     if (!furnishing.TryAddCube(uid, cube)) {
                         return null;

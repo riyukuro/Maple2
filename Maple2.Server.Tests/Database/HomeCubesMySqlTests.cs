@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
@@ -157,7 +158,9 @@ public class HomeCubesMySqlTests {
             return refuse;
         };
 
+        test.TakeSent();
         session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+        int notices = PurchaseNotices();
         (int Cubes, int Stored) afterApply = Rows();
         int applied = plot.Cubes.Count, refusedApply = refused;
         long paid = 1_000_000 - session.Currency.Meso;
@@ -169,9 +172,16 @@ public class HomeCubesMySqlTests {
             Assert.That(applied, Is.EqualTo(count));
             Assert.That(afterApply, Is.EqualTo((count, 0)));
             Assert.That(paid, Is.EqualTo((count - stocked) * 10));
+            Assert.That(notices, Is.EqualTo(count - stocked), "one notice for each cube bought");
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, count)));
         });
+    }
+
+    // The "bought" notices (mode 10) the session sent since the last look.
+    private int PurchaseNotices() {
+        byte[] notice = CubePacket.PurchaseCube(session.Player.ObjectId).ToArray();
+        return test.TakeSent().Count(packet => packet.SequenceEqual(notice));
     }
 
     // The next commit throws: before it reached the database, or after it landed.
@@ -197,8 +207,10 @@ public class HomeCubesMySqlTests {
         }
         var layout = new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(count).ToList());
 
+        test.TakeSent();
         ThrowOnCommit(afterItLanded);
         session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+        int notices = PurchaseNotices();
         bool applyThrew = DatabaseRequest<Ms2Context>.CommitFault == null;
         (int Cubes, int Stored) afterApply = Rows();
         int applied = plot.Cubes.Count;
@@ -212,9 +224,34 @@ public class HomeCubesMySqlTests {
             Assert.That(applied, Is.EqualTo(count));
             Assert.That(afterApply, Is.EqualTo((count, 0)));
             Assert.That(paid, Is.EqualTo((count - stocked) * 10));
+            Assert.That(notices, Is.EqualTo(count - stocked), "one notice for each cube bought");
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, count)));
             Assert.That(session.StoreUnknown, Is.False);
+        });
+    }
+
+    // No commit reaches the database, together or one by one: nothing is bought, so no notice says it was.
+    [Test]
+    public void ACubeNotStored_IsNotToldAsBought() {
+        var layout = new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(3).ToList());
+        int commits = 0;
+        test.TakeSent();
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (!after) {
+                commits++;
+                throw new InvalidOperationException("the database is away");
+            }
+        };
+        session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        Assert.Multiple(() => {
+            Assert.That(commits, Is.GreaterThanOrEqualTo(4), "all three together, then each");
+            Assert.That(PurchaseNotices(), Is.Zero);
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(Rows(), Is.EqualTo((0, 0)));
+            Assert.That(session.Currency.Meso, Is.EqualTo(1_000_000));
         });
     }
 
