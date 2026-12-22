@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
+using Grpc.Health.V1;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Channel.Service;
@@ -218,6 +219,37 @@ public class ChannelDownNoticeTests {
             Assert.That(done, Is.True);
             Assert.That(online, Is.EqualTo(new[] { 21L }));
             Assert.That(up.Updates, Is.EquivalentTo(new[] { "player 11 on -1", "player 12 on -1" }));
+        });
+    }
+
+    private sealed class FailingHealth : Health.HealthClient {
+        public override AsyncUnaryCall<HealthCheckResponse> CheckAsync(HealthCheckRequest request, Grpc.Core.Metadata? headers = null,
+            DateTime? deadline = null, CancellationToken cancellationToken = default) => throw new InvalidOperationException("check failed");
+    }
+
+    // A health check that fails with something else than a gRPC error counts as missed, and a handler that fails keeps
+    // neither the next handler nor the players from being told. Before, the first such error ended the monitor unseen:
+    // the channel stayed active and its players online.
+    [Test]
+    public void AHealthCheckThatThrows_EndsTheChannelAtTheThirdTime() {
+        channels.InjectDependencies(world, (PlayerInfoLookup) typeof(WorldServer).GetField("playerInfoLookup", Any)!.GetValue(world)!);
+        AddPlayer(11, 1);
+        object entry = Entry(1);
+        entry.GetType().GetField("Health", Any)!.SetValue(entry, new FailingHealth());
+        int ended = 0;
+        channels.ChannelInactive += _ => throw new InvalidOperationException("handler failed");
+        channels.ChannelInactive += id => Volatile.Write(ref ended, id);
+        using var cancel = new CancellationTokenSource();
+
+        var monitor = (Task) typeof(ChannelClientLookup).GetMethod("MonitorChannel", Any)!.Invoke(channels, [entry, cancel])!;
+        SpinWait.SpinUntil(() => monitor.IsCompleted || !players[11].Online, TimeSpan.FromSeconds(20));
+        cancel.Cancel();
+
+        Assert.Multiple(() => {
+            Assert.That(() => monitor.Wait(TimeSpan.FromSeconds(10)), Is.True);
+            Assert.That(ended, Is.EqualTo(1));
+            Assert.That(players[11].Online, Is.False);
+            Assert.That(channels.Keys, Is.EqualTo(new[] { 2 }));
         });
     }
 }

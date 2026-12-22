@@ -165,13 +165,9 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
     }
 
     public bool TryGetClient(int channel, [NotNullWhen(true)] out ChannelClient? client) {
-        if (!ValidChannel(channel)) {
-            client = null;
-            return false;
-        }
-
-        client = channels[channel].Client;
-        return true;
+        // One lookup: the channel's monitor may remove the entry at any time.
+        client = channel >= 0 && channels.TryGetValue(channel, out Channel? entry) ? entry.Client : null;
+        return client != null;
     }
 
     public bool TryGetActiveEndpoint(int channelId, [NotNullWhen(true)] out IPEndPoint? endpoint) {
@@ -256,8 +252,13 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                         }
                         break;
                 }
-            } catch (RpcException ex) {
-                if (ex.Status.StatusCode != StatusCode.Unavailable) {
+            } catch (Exception ex) {
+                // Any other error counts as a missed check too: one that ended this loop would leave the channel active
+                // and its players online for good, with nobody checking it.
+                StatusCode status = (ex as RpcException)?.StatusCode ?? StatusCode.Unknown;
+                if (ex is not RpcException) {
+                    logger.Error(ex, "Monitoring channel {Channel} failed", channel.Id);
+                } else if (status != StatusCode.Unavailable) {
                     logger.Warning("{Error} monitoring channel {Channel}", ex.Message, channel.Id);
                 }
                 // A Game server that is still starting does not answer yet: its channel stays pending (its id is
@@ -288,7 +289,7 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                 }
                 if (failedChecks > 0) {
                     logger.Warning("Channel {Channel} did not answer a health check ({Failed} of {Limit}: {Status})", channel.Id, failedChecks,
-                        ChannelRegisterRules.FailedChecksToEnd, ex.StatusCode);
+                        ChannelRegisterRules.FailedChecksToEnd, status);
                 }
                 if (wasActive) {
                     logger.Information("Channel {Channel} has become inactive", channel.Id);
@@ -381,14 +382,22 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
     }
 
     // The status is already set (SetStatusIf, EndIf); these tell the rest of the World server.
+    // Each step runs whatever the ones before did: the caller still has the monitor to end.
     private void Inactive(Channel channel) {
-        try {
-            ChannelInactive?.Invoke(channel.Id);
-        } catch (Exception ex) {
-            logger.Warning(ex, "Channel {Channel} inactive handler failed", channel.Id);
+        // One handler that fails does not keep the others (rooms, matches) from ending theirs.
+        foreach (Action<int> handler in ChannelInactive?.GetInvocationList().Cast<Action<int>>() ?? []) {
+            Step(() => handler(channel.Id));
         }
-        UpdateAllPlayersToOffline(channel.Id);
-        UpdateChannels(channel.Id);
+        Step(() => UpdateAllPlayersToOffline(channel.Id));
+        Step(() => UpdateChannels(channel.Id));
+
+        void Step(Action step) {
+            try {
+                step();
+            } catch (Exception ex) {
+                logger.Error(ex, "Channel {Channel} inactive handler failed", channel.Id);
+            }
+        }
     }
 
     private void Active(Channel channel) {
