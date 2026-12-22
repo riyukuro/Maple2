@@ -37,6 +37,7 @@ public class LoginSession : Core.Network.Session {
     public new long AccountId { get; private set; }
     public new long CharacterId { get; private set; } // Used only as a temporary variable
     public Guid MachineId { get; private set; }
+    protected override bool LoggedIn => AccountId != 0;
 
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global

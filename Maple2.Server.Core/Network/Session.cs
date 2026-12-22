@@ -1,4 +1,5 @@
 ﻿using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO.Pipelines;
 using System.Net;
@@ -29,6 +30,16 @@ public abstract class Session : IDisposable {
 
     // Send timeout to prevent indefinite blocking (in milliseconds)
     private const int SEND_TIMEOUT_MS = 5000;
+
+    // A client frame starts with a header: its sequence (2 bytes) and the length of the packet after it (4 bytes).
+    private const int FRAME_HEADER_SIZE = 6;
+    private const int FRAME_LENGTH_OFFSET = 2;
+
+    // The longest packet a client may send before its login: the version, the login, the key and log lines.
+    public const int MAX_FRAME_BEFORE_LOGIN = 16 * 1024;
+    // The longest one after it. The client cuts every string at 65535 characters, and its longest packets (a composed
+    // score, a map script) carry one text of that length beside a title, which is 64 KB or 128 KB each.
+    public const int MAX_FRAME = 256 * 1024;
 
     public SessionState State { get; set; }
 
@@ -65,6 +76,8 @@ public abstract class Session : IDisposable {
 
     public long AccountId { get; protected set; }
     public long CharacterId { get; protected set; }
+    // True once the client logged in on this connection: it may send long packets from then on.
+    protected virtual bool LoggedIn => AccountId != 0;
     private readonly ConcurrentDictionary<SendOp, byte[]> lastSentPackets = [];
 
     protected abstract PatchType Type { get; }
@@ -391,6 +404,26 @@ public abstract class Session : IDisposable {
         }
     }
 
+    // True when the header of the next frame claims more than the client may send. The connection is closed then, before
+    // the rest of the frame is taken in. A header that is not complete yet waits for its other bytes.
+    private bool IsOverlong(in ReadOnlySequence<byte> buffer) {
+        if (buffer.Length < FRAME_HEADER_SIZE) {
+            return false;
+        }
+
+        Span<byte> field = stackalloc byte[sizeof(int)];
+        buffer.Slice(FRAME_LENGTH_OFFSET, sizeof(int)).CopyTo(field);
+        int length = BinaryPrimitives.ReadInt32LittleEndian(field);
+        int max = LoggedIn ? MAX_FRAME : MAX_FRAME_BEFORE_LOGIN;
+        if (length >= 0 && length <= max) {
+            return false;
+        }
+
+        Logger.Information("Closing {Name}: a frame of {Length} bytes, at most {Max} are allowed || AccountId: {AccountId}, CharacterId: {CharacterId}",
+            name, length, max, AccountId, CharacterId);
+        return true;
+    }
+
     private async Task ReadRecvPipe(PipeReader reader) {
         try {
             ReadResult result;
@@ -399,7 +432,16 @@ public abstract class Session : IDisposable {
 
                 int bytesRead;
                 ReadOnlySequence<byte> buffer = result.Buffer;
-                while ((bytesRead = recvCipher.TryDecrypt(buffer, out PoolByteReader packet)) > 0) {
+                while (true) {
+                    if (IsOverlong(buffer)) {
+                        return;
+                    }
+
+                    bytesRead = recvCipher.TryDecrypt(buffer, out PoolByteReader packet);
+                    if (bytesRead <= 0) {
+                        break;
+                    }
+
                     try {
                         MarkReceived(Environment.TickCount64);
 #if DEBUG
