@@ -7,7 +7,7 @@ namespace Maple2.Database.Storage;
 
 public class QuestMetadataStorage(MetadataContext context) : MetadataStorage<int, QuestMetadata>(context, CACHE_SIZE), ISearchable<QuestMetadata> {
     private const int CACHE_SIZE = 8000; // 4.903 quests are in the database with NA feature, 7.2k quests in xmls
-    private bool isInitialized;
+    private volatile bool isInitialized;
     private Dictionary<int, int[]>? groups;
 
     public bool TryGet(int id, [NotNullWhen(true)] out QuestMetadata? quest) {
@@ -34,8 +34,12 @@ public class QuestMetadataStorage(MetadataContext context) : MetadataStorage<int
             return Cache.All().Values;
         }
 
-        lock (Context) {
-            List<QuestMetadata> allQuestsList = Context.QuestMetadata.ToList();
+        return ReadOnce("all", context => {
+            if (isInitialized) {
+                return Cache.All().Values;
+            }
+
+            List<QuestMetadata> allQuestsList = context.QuestMetadata.ToList();
             if (allQuestsList.Count > CACHE_SIZE) {
                 // leaving this exception in case more quests are added in the future
                 throw new Exception("Cache size exceeded the limit.");
@@ -46,8 +50,8 @@ public class QuestMetadataStorage(MetadataContext context) : MetadataStorage<int
             }
 
             isInitialized = true;
-            return allQuestsList;
-        }
+            return (ICollection<QuestMetadata>) allQuestsList;
+        })!;
     }
 
     // require groupID: the ids of a group's quests the played client has, in id order, as the client's group list

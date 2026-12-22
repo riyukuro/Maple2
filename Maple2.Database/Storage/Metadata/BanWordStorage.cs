@@ -42,6 +42,11 @@ public class BanWordStorage {
         return new BanWordStorage(context, loadDynamic);
     }
 
+    // Reads the static words now instead of at the first text a player sends.
+    public void LoadStaticWords() {
+        Matcher();
+    }
+
     // Reads the live list now (a GM changed it).
     public void ReloadDynamicWords() {
         if (loadDynamic == null) {

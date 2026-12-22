@@ -65,20 +65,11 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
 
     // The (trophy id, grade) pairs that housing items ask for (<housing trophyID trophyLevel>).
     public IReadOnlyList<(int TrophyId, int Grade)> HousingTrophies() {
-        IReadOnlyList<(int, int)>? result = housingTrophies;
-        if (result != null) {
-            return result;
-        }
-        lock (Context) {
-            result = Context.ItemMetadata
-                .FromSql($"SELECT * FROM `item` WHERE JSON_EXTRACT(Housing, '$.TrophyId') > 0")
-                .AsNoTracking()
-                .ToList()
-                .Select(item => (item.Housing!.TrophyId, item.Housing.TrophyLevel))
-                .Distinct().Order().ToList();
-        }
-        housingTrophies = result;
-        return result;
+        return housingTrophies ?? ReadOnce("housing trophies", context => housingTrophies ??= context.ItemMetadata
+            .FromSql($"SELECT * FROM `item` WHERE JSON_EXTRACT(Housing, '$.TrophyId') > 0")
+            .ToList()
+            .Select(item => (item.Housing!.TrophyId, item.Housing.TrophyLevel))
+            .Distinct().Order().ToList())!;
     }
 
     public override void InvalidateCache() {

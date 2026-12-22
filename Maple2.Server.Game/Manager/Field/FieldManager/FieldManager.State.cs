@@ -947,7 +947,7 @@ public partial class FieldManager {
             }
 
             var result = new Dictionary<int, int[]>();
-            foreach (AchievementMetadata achievement in storage.GetAll().OrderBy(achievement => achievement.Id)) {
+            foreach (AchievementMetadata achievement in storage.Load().Values.SelectMany(trophies => trophies).DistinctBy(trophy => trophy.Id).OrderBy(trophy => trophy.Id)) {
                 if (!MapChestRules.TryTrophyMap(achievement.Name, out int mapId) || result.ContainsKey(mapId) || achievement.Grades.Count == 0) {
                     continue;
                 }
