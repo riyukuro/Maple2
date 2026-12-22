@@ -35,12 +35,100 @@ public class PartyManager : IDisposable {
         this.world = world;
         tokenSource = new CancellationTokenSource();
 
-        PartyInfoResponse response = session.World.PartyInfo(new PartyInfoRequest {
-            CharacterId = session.CharacterId,
-        });
-        if (response.Party != null) {
-            SetParty(response.Party);
+        Load(new PartyInfoRequest { CharacterId = session.CharacterId }, joinNotify: false, "at login");
+    }
+
+    // A party the World holds and this session could not read, or not whole, is asked for again after these times. A
+    // World that was just restarted answers its first calls late or not at all, and nothing else asks again: the player
+    // stayed out of a party the World kept him in, or without one of its members, until the next login. (Chosen here.)
+    private static readonly TimeSpan[] ReloadDelays = [
+        TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60),
+    ];
+
+    // The reload that waits, null for none. A party that is set or left in the meantime drops it.
+    private Action? pendingReload;
+
+    internal bool ReloadPending => Volatile.Read(ref pendingReload) != null;
+
+    internal void RunPendingReload() => Interlocked.Exchange(ref pendingReload, null)?.Invoke();
+
+    private void Load(PartyInfoRequest request, bool joinNotify, string when) {
+        try {
+            PartyInfoResponse response = world.PartyInfo(request);
+            if (response.Party != null) {
+                SetParty(response.Party, joinNotify, notifyFailure: false);
+            }
+        } catch (RpcException ex) {
+            // LoadMoved runs in the World server's own call to this channel, which a throw would fail for the other
+            // members too; at login a throw refused the whole login.
+            logger.Error(ex, "Failed to load the party of {CharacterId} {When}", session.CharacterId, when);
+            ReloadLater(joinNotify, 0);
         }
+    }
+
+    private void ReloadLater(bool joinNotify, int attempt) {
+        if (attempt >= ReloadDelays.Length) {
+            logger.Error("Party of {CharacterId} not read whole from the World server after {Attempts} more tries", session.CharacterId, attempt);
+            if (Party == null) {
+                session.Send(WorldDown());
+            }
+            return;
+        }
+
+        Action reload = () => Reload(joinNotify, attempt);
+        Volatile.Write(ref pendingReload, reload);
+        session.Scheduler.Schedule(() => {
+            if (Interlocked.CompareExchange(ref pendingReload, null, reload) == reload) {
+                reload();
+            }
+        }, ReloadDelays[attempt]);
+    }
+
+    private void Reload(bool joinNotify, int attempt) {
+        PartyInfo? info;
+        try {
+            info = world.PartyInfo(new PartyInfoRequest { CharacterId = session.CharacterId }).Party;
+        } catch (RpcException ex) {
+            logger.Warning("Party of {CharacterId}: no answer from the World server to try {Attempt} ({Status})", session.CharacterId, attempt + 1, ex.StatusCode);
+            ReloadLater(joinNotify, attempt + 1);
+            return;
+        }
+        if (info == null) {
+            return; // The World has no party of this player (any more).
+        }
+
+        if (Party == null) {
+            SetParty(info, joinNotify, notifyFailure: false, attempt: attempt + 1);
+            return;
+        }
+        if (Party.Id != info.Id) {
+            return;
+        }
+        bool whole = true;
+        foreach (PartyInfo.Types.Member member in info.Members) {
+            if (Party.Members.ContainsKey(member.CharacterId)) {
+                continue;
+            }
+            if (ReadMember(info.Id, member) is { } read) {
+                AddMember(read);
+            } else {
+                whole = false;
+            }
+        }
+        if (!whole) {
+            ReloadLater(joinNotify, attempt + 1);
+        }
+    }
+
+    private PartyMember? ReadMember(int partyId, PartyInfo.Types.Member member) {
+        if (!session.PlayerInfo.GetOrFetch(member.CharacterId, out PlayerInfo? playerInfo)) {
+            return null;
+        }
+        return new PartyMember {
+            PartyId = partyId,
+            Info = playerInfo.Clone(),
+            JoinTime = member.JoinTime,
+        };
     }
 
     // Fallback when ConstantsTable.RecallPartyPortalKeepTime is missing or 0 (Server.m2d sets 180s).
@@ -105,6 +193,7 @@ public class PartyManager : IDisposable {
     }
 
     public void Dispose() {
+        Volatile.Write(ref pendingReload, null);
         session.Dispose();
         tokenSource.Dispose();
 
@@ -141,23 +230,15 @@ public class PartyManager : IDisposable {
     public static ByteWriter WorldDown() => NoticePacket.Message(new InterfaceText(StringCode.s_move_err_no_server));
 
     // One Load per party: KMS2 sends a single Load, with the join byte set, to a player who makes or joins a party.
-    public bool SetParty(PartyInfo info, bool joinNotify = false) {
+    public bool SetParty(PartyInfo info, bool joinNotify = false) => SetParty(info, joinNotify, notifyFailure: true);
+
+    // attempt: how many reloads of this party were made (ReloadLater).
+    private bool SetParty(PartyInfo info, bool joinNotify, bool notifyFailure, int attempt = 0) {
         if (Party != null) {
             return false;
         }
 
-        PartyMember[] members = info.Members.Select(member => {
-            if (!session.PlayerInfo.GetOrFetch(member.CharacterId, out PlayerInfo? playerInfo)) {
-                return null;
-            }
-
-            var result = new PartyMember {
-                PartyId = info.Id,
-                Info = playerInfo.Clone(),
-                JoinTime = member.JoinTime,
-            };
-            return result;
-        }).WhereNotNull().ToArray();
+        PartyMember[] members = info.Members.Select(member => ReadMember(info.Id, member)).WhereNotNull().ToArray();
 
         PartyMember? leader = members.SingleOrDefault(member => member.CharacterId == info.LeaderCharacterId);
         if (leader == null) {
@@ -165,7 +246,10 @@ public class PartyManager : IDisposable {
                 // The leader is in the party, but World gave no information on it.
                 logger.Error("Party {PartyId} not set for {CharacterId}: no answer from the World server on its leader {LeaderId}",
                     info.Id, session.CharacterId, info.LeaderCharacterId);
-                session.Send(WorldDown());
+                if (notifyFailure) {
+                    session.Send(WorldDown());
+                }
+                ReloadLater(joinNotify, attempt);
                 return false;
             }
             logger.Error("Party {PartyId} does not have a valid leader", info.Id);
@@ -207,6 +291,13 @@ public class PartyManager : IDisposable {
 
         session.Player.Value.Character.PartyId = Party.Id;
 
+        // A member the World gave no information on is not in the Load: it joins once the World has it.
+        if (members.Length < info.Members.Count) {
+            ReloadLater(joinNotify: false, attempt);
+        } else {
+            Volatile.Write(ref pendingReload, null);
+        }
+
         return true;
     }
 
@@ -221,6 +312,7 @@ public class PartyManager : IDisposable {
 
     // The members' info listeners end with the party (a self leave and an invite's replaced party of one too).
     public void RemoveParty() {
+        Volatile.Write(ref pendingReload, null);
         if (Party == null) {
             return;
         }
@@ -311,16 +403,7 @@ public class PartyManager : IDisposable {
     // searcher): the old party goes without a packet (the client's Load replaces it) and the new one is loaded.
     public void LoadMoved(int partyId) {
         RemoveParty();
-
-        try {
-            PartyInfoResponse response = world.PartyInfo(new PartyInfoRequest { PartyId = partyId });
-            if (response.Party != null) {
-                SetParty(response.Party, joinNotify: true);
-            }
-        } catch (RpcException ex) {
-            // Runs in the World server's own call to this channel, which a throw would fail for the other members too.
-            logger.Error(ex, "Failed to load party {PartyId} of {CharacterId}", partyId, session.CharacterId);
-        }
+        Load(new PartyInfoRequest { PartyId = partyId }, joinNotify: true, "after a move");
     }
 
     public void CheckDisband() {

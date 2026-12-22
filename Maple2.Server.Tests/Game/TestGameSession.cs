@@ -462,6 +462,8 @@ public sealed class TestGameSession {
         typeof(GameSession).GetField(nameof(GameSession.Recalls), Any)!.SetValue(session, new PendingRecall?[3]);
         // The home invites this player sent and that wait for an answer (HomeHandler).
         typeof(GameSession).GetField($"<{nameof(GameSession.HomeInvites)}>k__BackingField", Any)!.SetValue(session, new Maple2.Server.Game.Util.HomeInviteTracker());
+        // The session's own timed tasks (a party that is asked for again): kept, and run only by a test that asks.
+        typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(session, new Maple2.Tools.Scheduler.EventQueue(Log.Logger));
         Set(session, nameof(GameSession.CharacterId), CharacterId);
         Set(session, nameof(GameSession.GameStorage), Storage);
         Set(session, nameof(GameSession.ItemMetadata), itemMetadata);
