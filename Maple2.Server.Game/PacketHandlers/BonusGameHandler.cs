@@ -7,6 +7,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -114,9 +115,11 @@ public class BonusGameHandler : FieldPacketHandler {
                 break;
             }
 
-            // Each spin's ticket is stored as taken before its item is given (a crash in between can lose the item,
-            // never give it twice); the ticket was taken in memory only, and the item stored at once.
-            if (!session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanItemComponents([game.ConsumeItem]))) {
+            // Each spin's ticket and its item's row are stored in one transaction (StoredGift). Before, the item was
+            // written after the ticket's own save, so a crash or a failed write in between lost it.
+            IReadOnlyList<(long Uid, int Amount)>? ticket = session.Item.Inventory.PlanItemComponents([game.ConsumeItem]);
+            StoredGift? gift = ticket == null ? null : StoredGift.Store(session, [createdItem], ticket);
+            if (gift == null) {
                 // TODO: Close the bonus game if items count is 0
                 break;
             }
@@ -124,9 +127,7 @@ public class BonusGameHandler : FieldPacketHandler {
             // The notice links the item that is held: the bag's row (or the stack it merged into) or the mail's row.
             // The made item has no uid; the bag and the mail store a copy of it.
             Item won = createdItem;
-            if (!session.Item.Inventory.Add(createdItem, true, onAdded: added => won = added)) {
-                session.Item.MailOrKeep(createdItem, added => won = added);
-            }
+            gift.Hand(added => won = added);
             rewardedItems.Add(new KeyValuePair<Item, int>(createdItem, result.Index));
             wins.Add((result.DropItem, won));
         }

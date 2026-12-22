@@ -43,10 +43,8 @@ public class BonusGameOfferTests {
         return (session.BonusGameId, test.TakeSent().Count);
     }
 
-    // Each spin takes one ticket and stores the take before its item is given (InventoryManager.ConsumeNow); a spin
-    // count of 2 takes two of three tickets. Before, the tickets were taken in memory only, to the next session save.
-    [Test]
-    public void Spin_StoresEachTicketTakeBeforeItsItem() {
+    // A roulette of two spins offered by an npc talk, with three tickets held.
+    private static (TestGameSession Test, Item Ticket) TwoSpins() {
         const int npcId = 11000001;
         const int stateId = 1;
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -70,10 +68,23 @@ public class BonusGameOfferTests {
         session.NpcScript = new NpcScriptManager(session, npc, null, state, NpcTalkType.Talk);
         session.BonusGameId = 6;
         test.TakeSent();
+        return (test, ticket);
+    }
 
-        new BonusGameHandler { TableMetadata = null!, ServerTableMetadata = test.ServerTableMetadata }.Handle(session, TestGameSession.Packet(writer => {
+    private static void Spin(TestGameSession test) {
+        new BonusGameHandler { TableMetadata = null!, ServerTableMetadata = test.ServerTableMetadata }.Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(2);
         }));
+    }
+
+    // Each spin takes one ticket and stores the take before its item is given (InventoryManager.ConsumeNow); a spin
+    // count of 2 takes two of three tickets. Before, the tickets were taken in memory only, to the next session save.
+    [Test]
+    public void Spin_StoresEachTicketTakeBeforeItsItem() {
+        (TestGameSession test, Item ticket) = TwoSpins();
+        GameSession session = test.Session;
+
+        Spin(test);
 
         Assert.Multiple(() => {
             Assert.That(session.Item.Inventory.Get(ticket.Uid)?.Amount, Is.EqualTo(1));
@@ -129,5 +140,22 @@ public class BonusGameOfferTests {
         Assert.That(session.BonusGameId, Is.EqualTo(6));
         Assert.That(session.BonusGameOffered, Is.EqualTo(6));
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // The item's row cannot be written: the tickets stay. Before, each ticket was stored taken first and its item was
+    // lost.
+    [Test]
+    public void Spin_TheItemIsNotStored_TheTicketsStay() {
+        (TestGameSession test, Item ticket) = TwoSpins();
+        test.FailSave = TestGameSession.NewItem(20000001);
+
+        Spin(test);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(test.Session.Item.Inventory.Get(ticket.Uid)?.Amount, Is.EqualTo(3));
+            Assert.That(test.Row(ticket.Uid)?.Amount, Is.EqualTo(3));
+            Assert.That(test.Session.Item.Inventory.Find(20000001), Is.Empty);
+        });
     }
 }
