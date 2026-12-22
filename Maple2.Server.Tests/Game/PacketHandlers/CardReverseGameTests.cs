@@ -380,4 +380,50 @@ public class CardReverseGameTests {
             Assert.That(Coins(test.Session), Is.EqualTo(1));
         });
     }
+
+    // The picks left cannot be stored as the game ends: they are given at the next try. Before, the game was dropped
+    // with them.
+    [TestCase(End.OtherObject)]
+    [TestCase(End.FieldLeft)]
+    public void PicksLeft_NotStored_AreGivenLater(End end) {
+        TestGameSession test = Play(1);
+        Send(test.Session, 1);
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Added);
+
+        for (int i = 0; i < 2; i++) {
+            if (end == End.OtherObject) {
+                Use(test, i == 0 ? "cd" : "ab");
+            } else {
+                test.EnterMap(TestGameSession.Map(2000001));
+                Send(test.Session, 0);
+            }
+            Assert.That(CardRows(test), Is.EqualTo(i == 0 ? 0 : 3));
+            test.FailSave = null;
+        }
+    }
+
+    // A session move pays the picks left while a click's pick waits for the account lock: three cards, not four.
+    [Test]
+    public void Pick_WhileTheSessionMoves_GivesEachPickOnce() {
+        TestGameSession test = Play(1);
+        Send(test.Session, 1);
+        bool moved = false;
+        test.World.OnAcquire = () => {
+            if (!moved) {
+                moved = true;
+                // On a thread of its own, as another connection's move is.
+                System.Threading.Tasks.Task.Run(() => CardReverseGameHandler.PayPicksLeft(test.Session)).GetAwaiter().GetResult();
+            }
+        };
+
+        Send(test.Session, 2);
+
+        // Counted in the bag: the store in memory does not take back the refused pick's row.
+        CardReverseGame game = test.Session.CardReverseGame!;
+        int held = game.Drop.Items.Sum(card =>
+            test.Session.Item.Inventory.Find(card.ItemComponent.ItemId).Sum(item => item.Amount) / card.ItemComponent.Amount);
+        Assert.That(held, Is.EqualTo(CardReverseGame.PicksPerShuffle));
+        Assert.That(game.Picks, Is.EqualTo(0));
+    }
 }

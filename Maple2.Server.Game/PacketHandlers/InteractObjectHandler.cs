@@ -234,10 +234,11 @@ public class InteractObjectHandler : FieldPacketHandler {
                 SendAnswer(session, interact);
                 // The card game page (UICardReverseGameDialog) asks its deck once open (0x86 0); the object's ui value
                 // names the BonusGame row of the deck, e.g. 31000002 value 6. Any other Ui object closes the last game.
-                // Paid picks still open are given first.
-                CardReverseGameHandler.PayPicksLeft(session);
-                session.CardReverseGame = CardReverseGame.Of(interact.Value.Ui, session.ServerTableMetadata.BonusGameTable, session.Field,
-                    itemId => CardReverseGame.Readable(session.ItemMetadata, itemId));
+                // Paid picks still open are given first; when they cannot be stored their game stays, so they are not lost.
+                if (CardReverseGameHandler.PayPicksLeft(session)) {
+                    session.CardReverseGame = CardReverseGame.Of(interact.Value.Ui, session.ServerTableMetadata.BonusGameTable, session.Field,
+                        itemId => CardReverseGame.Readable(session.ItemMetadata, itemId));
+                }
                 if (interact.Value.Ui?.Swf == ItemDismantleHandler.DonationDialog) {
                     session.DonationBoxUsed = true;
                 }

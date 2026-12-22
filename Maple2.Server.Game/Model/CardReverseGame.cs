@@ -93,6 +93,9 @@ public sealed class CardReverseGame {
         return cards.Get();
     }
 
+    // The card is still face down and a pick is left for it.
+    public bool CanOpen(int index) => Picks > 0 && !opened.Contains(index);
+
     public void Open(int index) {
         if (Picks > 0 && opened.Add(index)) {
             Picks--;

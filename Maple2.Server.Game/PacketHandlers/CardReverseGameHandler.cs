@@ -28,8 +28,11 @@ public class CardReverseGameHandler : FieldPacketHandler {
             return;
         }
         if (game.Field != session.Field) {
-            PayPicksLeft(session);
-            session.CardReverseGame = null;
+            // Picks that could not be stored keep their game: the page's next message, another object used or the
+            // session's end tries them again.
+            if (PayPicksLeft(session)) {
+                session.CardReverseGame = null;
+            }
             return;
         }
 
@@ -85,17 +88,23 @@ public class CardReverseGameHandler : FieldPacketHandler {
         }
         // The card's item row is stored before the pick is used up: a failed write keeps the pick for another click.
         // Before, the pick was used up first and its item written after it, so a failed write lost the card.
-        StoredGift? gift = StoredGift.Store(session, [item]);
-        if (gift == null) {
+        // The pick is used up under the same lock: a session move that pays the picks left while this one waits gives
+        // the card once.
+        if (Store(session, game, index, item) is not { } gift) {
             return;
         }
-        game.Open(index);
         session.Send(CardReverseGamePacket.Pick(index));
         // The notice links the held item (the bag's or the mail's row), not the made item without a uid.
         Item won = item;
         gift.Hand(added => won = added);
         BonusGameHandler.SendDropNotices(session, [(card, won)]);
     }
+
+    // The card's item and its pick, used up as the item is stored. Null when nothing was: the pick is still open, or it
+    // was used up by another call meanwhile (game.CanOpen is false then).
+    private static StoredGift? Store(GameSession session, CardReverseGame game, int index, Item item) =>
+        StoredGift.Store(session, [item], alsoSave: _ => game.CanOpen(index), afterCommit: () => game.Open(index),
+            refused: () => !game.CanOpen(index));
 
     // The shuffle paid for three picks. Those not clicked when the game ends (the page opened anew, another object
     // used, the field left, the session's end) are drawn here and their cards given; before, they were dropped. False
@@ -110,11 +119,13 @@ public class CardReverseGameHandler : FieldPacketHandler {
             Item? item = session.Item.CreateItem(component.ItemId, component.Rarity, component.Amount);
             if (item == null) {
                 Serilog.Log.Warning("CardReverseGame: no item {ItemId} for card {Index} of game {GameId}", component.ItemId, index, game.Game.Id);
-            } else if (!StoredGift.Give(session, [item])) {
+                game.Open(index);
+            } else if (Store(session, game, index, item) is { } gift) {
+                gift.Hand();
+            } else if (game.CanOpen(index)) {
                 Serilog.Log.Error("CardReverseGame: {Picks} paid picks of {CharacterId} not stored", game.Picks, session.CharacterId);
                 return false;
             }
-            game.Open(index);
         }
         return true;
     }
