@@ -706,24 +706,45 @@ public sealed class MarriageManager {
     }
 
     private void SendDivorceMail(GameStorage.Request db, long receiverId, int mailId, long meso = 0, params string[] args) {
-        var mail = new Mail {
+        NotifyDivorceMail(CreateDivorceMail(db, receiverId, mailId, meso, args));
+    }
+
+    // Null when the mail was not stored.
+    private Mail? CreateDivorceMail(GameStorage.Request db, long receiverId, int mailId, long meso = 0, params string[] args) {
+        Mail? mail = db.CreateMail(new Mail {
             ReceiverId = receiverId,
             SenderId = receiverId,
             Type = MailType.System,
             Content = mailId.ToString(),
             ContentArgs = args.Select(arg => ("str", arg)).ToList(),
             Meso = meso,
-        };
-
-        mail = db.CreateMail(mail);
+        });
         if (mail == null) {
             logger.Error("Failed to create divorce mail {MailId} for {CharacterId}", mailId, receiverId);
-            return;
         }
+        return mail;
+    }
 
-        try {
-            session.World.NotifyMail(receiverId, mail.Id);
-        } catch { /* ignored */ }
+    private void NotifyDivorceMail(Mail? mail) {
+        if (mail != null) {
+            session.World.NotifyMail(mail.ReceiverId, mail.Id);
+        }
+    }
+
+    // The filed divorce |marriageId| ends as the partner of the filer agrees. The filer paid the fee when filing and
+    // gets it back with a mail: the end and that mail are stored in one transaction, so no divorce ends with the fee
+    // lost. The end is one update that tests the stored state, so a second agreement refunds nothing.
+    private bool CompleteAgreedDivorce(long marriageId, long filerId, long fee, long now) {
+        Mail? refund = null;
+        bool refused = false;
+        if (!session.TrySavePurchase(db => {
+                refused = !db.CompleteDivorce(marriageId, filed: true, now.FromEpochSeconds());
+                return !refused && (refund = CreateDivorceMail(db, filerId, MailAgreedFiler, fee)) != null;
+            }, () => refused, out _)) {
+            return false;
+        }
+        NotifyDivorceMail(refund);
+        return true;
     }
 
     private static string MailDate(long time) {
@@ -859,10 +880,8 @@ public sealed class MarriageManager {
                     }
                     break;
                 case DivorceRules.FunctionAgree:
-                    stored = db.CompleteDivorce(marriageId, filed: true, now.FromEpochSeconds());
+                    stored = CompleteAgreedDivorce(marriageId, partnerId, fee, now);
                     if (stored) {
-                        // The filer paid the fee when filing and gets it back with the mail.
-                        SendDivorceMail(db, partnerId, MailAgreedFiler, fee);
                         SendDivorceMail(db, session.CharacterId, MailAgreed);
                     }
                     break;
