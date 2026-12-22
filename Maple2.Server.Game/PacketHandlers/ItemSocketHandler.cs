@@ -186,6 +186,20 @@ public class ItemSocketHandler : FieldPacketHandler {
         session.Send(ItemSocketPacket.StageUnlockSocket(item, 100f));
     }
 
+    // The stats of a gem of this id, as a new one is made; null when it cannot be made. An upgraded gem is another item:
+    // with the lower gem's stats it gave no more than before until the next login read it with its own.
+    private static ItemStats? GemStats(GameSession session, int itemId, int rarity) {
+        return session.Field?.ItemDrop.CreateItem(itemId, rarity)?.Stats;
+    }
+
+    // The gems of worn gear count in the player's stats (StatsManager), so a gem put in, taken out or upgraded there
+    // changes them at once, as the client's own sum over its worn items does (CEquipment, equipment.cpp:2920).
+    private static void RefreshWorn(GameSession session, long itemUid) {
+        if (session.Item.Equips.Gear.Values.Any(gear => gear.Uid == itemUid)) {
+            session.Stats.Refresh();
+        }
+    }
+
     private void HandleUpgradeGemstone(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
         sbyte slot = packet.Read<sbyte>(); // -1 if not equipped
@@ -211,7 +225,9 @@ public class ItemSocketHandler : FieldPacketHandler {
                 }
 
                 result.Value.gem.ItemId = result.Value.entry.NextItemId;
+                result.Value.gem.Stats = GemStats(session, result.Value.gem.ItemId, Constant.GemstoneGrade) ?? result.Value.gem.Stats;
                 session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, (byte) slot, true, gemUid, result.Value.gem));
+                RefreshWorn(session, itemUid);
                 session.ConditionUpdate(ConditionType.gemstone_upgrade, targetLong: result.Value.entry.Level + 1);
                 session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
                 session.ConditionUpdate(ConditionType.gemstone_upgrade_success);
@@ -256,6 +272,7 @@ public class ItemSocketHandler : FieldPacketHandler {
                 }
 
                 Item upgradeGem = gem.Mutate(result.Value.upgrade);
+                upgradeGem.Stats = GemStats(session, upgradeGem.Id, upgradeGem.Rarity) ?? upgradeGem.Stats;
                 if (!session.Item.Inventory.Add(upgradeGem, true)) {
                     Logger.Fatal("Failed to add upgraded gem {ItemUid} to inventory", upgradeGem.Uid);
                     session.Send(ItemSocketPacket.Error(code: 6, error: s_itemsocketsystem_error_server_default));
@@ -385,6 +402,7 @@ public class ItemSocketHandler : FieldPacketHandler {
             var itemGemstone = new ItemGemstone(gem.Id, transfer?.Binding?.Clone(), (gem.Stats ?? ItemStats.Default).Clone(), gem.IsLocked, gem.UnlockTime, transfer);
             item.Socket!.Sockets[socketSlot] = itemGemstone;
             session.Send(ItemSocketPacket.EquipGemstone(item.Uid, socketSlot, itemGemstone));
+            RefreshWorn(session, item.Uid);
             session.ConditionUpdate(ConditionType.gemstone_puton);
             session.ConditionUpdate(ItemSocketRules.GemstonePutOnCondition(item.Metadata.Property.SkinType));
         }
@@ -466,17 +484,17 @@ public class ItemSocketHandler : FieldPacketHandler {
 
             item.Socket!.Sockets[socketSlot] = null;
             session.Send(ItemSocketPacket.UnequipGemstone(item.Uid, socketSlot, gem.Uid));
+            RefreshWorn(session, item.Uid);
             session.ConditionUpdate(ConditionType.gemstone_putoff);
             session.ConditionUpdate(ItemSocketRules.GemstonePutOffCondition(item.Metadata.Property.SkinType));
         }
 
         #region Local Function
         // The gem taken out is the gem that went in: its trade count, binding and lock, not a fresh item's (a fresh
-        // transfer unbound a bound gem and reset its trades). Its stats are the fresh gem's, rolled for its id: a gem
-        // upgraded in the socket changed only its id. A gem socketed before its transfer was kept gets back its lock,
-        // and is bound to the character when its rule binds (Bind in the flag): its record's binding was the bag
-        // gem's storage binding, not a trade binding, so a bound gem cannot be told from an unbound one, and binding
-        // never makes a gem looser than it went in.
+        // transfer unbound a bound gem and reset its trades). Its stats are the fresh gem's, rolled for its id. A gem
+        // socketed before its transfer was kept gets back its lock, and is bound to the character when its rule binds
+        // (Bind in the flag): its record's binding was the bag gem's storage binding, not a trade binding, so a bound
+        // gem cannot be told from an unbound one, and binding never makes a gem looser than it went in.
         static void RestoreGemstone(Item gem, ItemGemstone socketed, Character character) {
             if (socketed.Transfer != null) {
                 gem.Transfer = socketed.Transfer.Clone();
