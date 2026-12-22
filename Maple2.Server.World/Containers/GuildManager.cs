@@ -27,9 +27,10 @@ public class GuildManager : IDisposable {
     // The lock of the guild's own values. One join at a time, by invite or by request (the capacity check
     // and the insert are one step), and every change of the fund or the experience.
     // Lock order: a member's lock first, then this one (Donate takes both). No path takes a member's lock while it
-    // holds this one, or two such paths deadlock; GuildLookup.NameLock goes before this one (Rename).
+    // holds this one, or two such paths deadlock; GuildLookup.NameLock goes after this one (Rename).
     // The members are told of a step's change after it released the lock, in the order of the steps (Broadcast): a slow
-    // channel does not keep the guild's other requests waiting.
+    // channel does not keep the guild's other requests waiting. So a change is broadcast inside its own step: after it,
+    // another step could come in between and the members would keep the older of the two values.
     private readonly LockedSteps guildSteps = new();
     // Set by TryClose (a disband): no join after it.
     private bool closed;
@@ -396,23 +397,23 @@ public class GuildManager : IDisposable {
             // reached here showed the old level and member cap until the World server stopped. A failed save keeps
             // the gain here for the next save.
             TrySave();
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = requestor.CharacterId,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
-        Broadcast(new GuildRequest {
-            UpdateMember = new GuildRequest.Types.UpdateMember {
-                RequestorId = requestor.CharacterId,
-                CharacterId = requestor.CharacterId,
-                Contribution = contribution,
-                CheckInTime = requestor.CheckinTime,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = requestor.CharacterId,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+            Broadcast(new GuildRequest {
+                UpdateMember = new GuildRequest.Types.UpdateMember {
+                    RequestorId = requestor.CharacterId,
+                    CharacterId = requestor.CharacterId,
+                    Contribution = contribution,
+                    CheckInTime = requestor.CheckinTime,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -461,24 +462,24 @@ public class GuildManager : IDisposable {
             }
             guildExp = Guild.Experience;
             guildFund = Guild.Funds;
-        }
 
-        // No contributor: the members get the new fund (51) without a contribution line.
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = 0,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
-        Broadcast(new GuildRequest {
-            UpgradeBuff = new GuildRequest.Types.UpgradeBuff {
-                RequestorName = requestor.Name,
-                Id = upgraded.Id,
-                Level = upgraded.Level,
-                ExpiryTime = upgraded.ExpiryTime,
-            },
-        });
+            // No contributor: the members get the new fund (51) without a contribution line.
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = 0,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+            Broadcast(new GuildRequest {
+                UpgradeBuff = new GuildRequest.Types.UpgradeBuff {
+                    RequestorName = requestor.Name,
+                    Id = upgraded.Id,
+                    Level = upgraded.Level,
+                    ExpiryTime = upgraded.ExpiryTime,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -528,27 +529,27 @@ public class GuildManager : IDisposable {
             }
             guildExp = Guild.Experience;
             guildFund = Guild.Funds;
-        }
 
-        // No contributor: the members get the new fund (51) without a contribution line, then the skill (54).
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = 0,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
-        Broadcast(new GuildRequest {
-            UseBuff = new GuildRequest.Types.UseBuff {
-                RequestorName = requestor.Name,
-                Id = used.Id,
-                Level = used.Level,
-                UseTime = used.ExpiryTime,
-                EffectId = row.Id,
-                EffectLevel = row.Level,
-                Duration = row.Duration * 60,
-            },
-        });
+            // No contributor: the members get the new fund (51) without a contribution line, then the skill (54).
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = 0,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+            Broadcast(new GuildRequest {
+                UseBuff = new GuildRequest.Types.UseBuff {
+                    RequestorName = requestor.Name,
+                    Id = used.Id,
+                    Level = used.Level,
+                    UseTime = used.ExpiryTime,
+                    EffectId = row.Id,
+                    EffectLevel = row.Level,
+                    Duration = row.Duration * 60,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -582,15 +583,15 @@ public class GuildManager : IDisposable {
             guildFund = Guild.Funds;
             // Stored now, as the check-in.
             TrySave();
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = requestorId,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = requestorId,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+        }
         return GuildError.none;
     }
 
@@ -633,15 +634,15 @@ public class GuildManager : IDisposable {
                 // Under the lock, so the members get the amounts in the order they were stored.
                 BroadcastStorage(product.ItemId, product.Rarity, oldStored + product.Amount);
             }
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = 0,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = 0,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+        }
         return GuildError.none;
     }
 
@@ -784,15 +785,15 @@ public class GuildManager : IDisposable {
             } else {
                 Guild.Events[index] = opened;
             }
-        }
 
-        Broadcast(new GuildRequest {
-            OpenEvent = new GuildRequest.Types.OpenEvent {
-                RequestorName = requestor.Name,
-                Id = opened.Id,
-                Time = opened.Value,
-            },
-        });
+            Broadcast(new GuildRequest {
+                OpenEvent = new GuildRequest.Types.OpenEvent {
+                    RequestorName = requestor.Name,
+                    Id = opened.Id,
+                    Time = opened.Value,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -858,9 +859,9 @@ public class GuildManager : IDisposable {
             guildExp = Guild.Experience;
             guildFund = Guild.Funds;
             rank = Guild.HouseRank;
-        }
 
-        BroadcastHouse(requestor.Name, guildExp, guildFund, rank, theme);
+            BroadcastHouse(requestor.Name, guildExp, guildFund, rank, theme);
+        }
         return GuildError.none;
     }
 
@@ -896,9 +897,9 @@ public class GuildManager : IDisposable {
             guildExp = Guild.Experience;
             guildFund = Guild.Funds;
             rank = Guild.HouseRank;
-        }
 
-        BroadcastHouse(requestor.Name, guildExp, guildFund, rank, theme);
+            BroadcastHouse(requestor.Name, guildExp, guildFund, rank, theme);
+        }
         return GuildError.none;
     }
 
@@ -1019,23 +1020,23 @@ public class GuildManager : IDisposable {
             }
             guildExp = Guild.Experience;
             guildFund = Guild.Funds;
-        }
 
-        // No contributor: the members get the new fund (51) without a contribution line.
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = 0,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
-        Broadcast(new GuildRequest {
-            UpgradeNpc = new GuildRequest.Types.UpgradeNpc {
-                RequestorName = requestor.Name,
-                Type = (int) upgraded.Type,
-                Level = upgraded.Level,
-            },
-        });
+            // No contributor: the members get the new fund (51) without a contribution line.
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = 0,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+            Broadcast(new GuildRequest {
+                UpgradeNpc = new GuildRequest.Types.UpgradeNpc {
+                    RequestorName = requestor.Name,
+                    Type = (int) upgraded.Type,
+                    Level = upgraded.Level,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -1050,8 +1051,6 @@ public class GuildManager : IDisposable {
         using (guildSteps.Enter()) {
             property = GuildProperty(); // reads the experience, which changes under this lock
         }
-        int guildExp;
-        int guildFund;
         // The member's lock, then the guild's (guildSteps's order).
         lock (member) {
             long dayStart = GuildRules.DayStart();
@@ -1078,18 +1077,20 @@ public class GuildManager : IDisposable {
                     member.DonationTime = oldTime;
                     return GuildError.s_guild_err_unknown;
                 }
-                guildExp = Guild.Experience;
-                guildFund = Guild.Funds;
             }
         }
 
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = member.CharacterId,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
+        // A step of its own, as the channels are not called under the member's lock: with the values of now, so a change
+        // that came in between is not taken back on the members' side.
+        using (guildSteps.Enter()) {
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = member.CharacterId,
+                    GuildExp = Guild.Experience,
+                    GuildFund = Guild.Funds,
+                },
+            });
+        }
         // Each donation is worth the table's donation row to the member (after the locks: AddContribution takes them).
         AddContribution(member.CharacterId, GuildContributionKind.Donation, count);
 
@@ -1192,22 +1193,22 @@ public class GuildManager : IDisposable {
             guildFund = Guild.Funds;
             // Stored now, as a check-in's gain; a failed save keeps the gain here for the next save.
             TrySave();
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateContribution = new GuildRequest.Types.UpdateContribution {
-                ContributorId = requestor.CharacterId,
-                GuildExp = guildExp,
-                GuildFund = guildFund,
-            },
-        });
-        Broadcast(new GuildRequest {
-            MemberRaid = new GuildRequest.Types.MemberRaid {
-                Name = requestor.Name,
-                RaidId = raid.DungeonRoomId,
-                Value = value,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateContribution = new GuildRequest.Types.UpdateContribution {
+                    ContributorId = requestor.CharacterId,
+                    GuildExp = guildExp,
+                    GuildFund = guildFund,
+                },
+            });
+            Broadcast(new GuildRequest {
+                MemberRaid = new GuildRequest.Types.MemberRaid {
+                    Name = requestor.Name,
+                    RaidId = raid.DungeonRoomId,
+                    Value = value,
+                },
+            });
+        }
         // A clear is worth the table's raid row to the member (after the guild's lock: AddContribution takes it).
         AddContribution(requestor.CharacterId, GuildContributionKind.Raid);
 
@@ -1280,13 +1281,13 @@ public class GuildManager : IDisposable {
                 Guild.Notice = old;
                 return GuildError.s_guild_err_unknown;
             }
+            Broadcast(new GuildRequest {
+                UpdateNotice = new GuildRequest.Types.UpdateNotice {
+                    RequestorName = requestor.Name,
+                    Message = message, // the notice this request stored, not one another officer set since
+                },
+            });
         }
-        Broadcast(new GuildRequest {
-            UpdateNotice = new GuildRequest.Types.UpdateNotice {
-                RequestorName = requestor.Name,
-                Message = message, // the notice this request stored, not one another officer set since
-            },
-        });
 
         return GuildError.none;
     }
@@ -1321,16 +1322,16 @@ public class GuildManager : IDisposable {
                 rank.Permission = oldPermission;
                 return GuildError.s_guild_err_unknown;
             }
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateRank = new GuildRequest.Types.UpdateRank {
-                RequestorName = requestor.Name,
-                RankId = rankId,
-                Name = name,
-                Permission = (int) permission,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateRank = new GuildRequest.Types.UpdateRank {
+                    RequestorName = requestor.Name,
+                    RankId = rankId,
+                    Name = name,
+                    Permission = (int) permission,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -1360,15 +1361,15 @@ public class GuildManager : IDisposable {
                 Guild.Focus = oldFocus;
                 return GuildError.s_guild_err_unknown;
             }
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateFocus = new GuildRequest.Types.UpdateFocus {
-                RequestorName = requestor.Name,
-                Listed = listed,
-                Focus = focus,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateFocus = new GuildRequest.Types.UpdateFocus {
+                    RequestorName = requestor.Name,
+                    Listed = listed,
+                    Focus = focus,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -1390,14 +1391,14 @@ public class GuildManager : IDisposable {
                 Guild.Emblem = old;
                 return GuildError.s_guild_err_unknown;
             }
-        }
 
-        Broadcast(new GuildRequest {
-            UpdateEmblem = new GuildRequest.Types.UpdateEmblem {
-                RequestorName = requestor.Name,
-                Emblem = emblem,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdateEmblem = new GuildRequest.Types.UpdateEmblem {
+                    RequestorName = requestor.Name,
+                    Emblem = emblem,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -1412,12 +1413,12 @@ public class GuildManager : IDisposable {
             return GuildError.s_guild_err_no_master;
         }
 
-        lock (GuildLookup.NameLock) {
-            using GameStorage.Request db = GameStorage.Context();
-            if (db.GuildExists(guildName: name)) {
-                return GuildError.s_guild_err_name_exist;
-            }
-            using (guildSteps.Enter()) {
+        using (guildSteps.Enter()) {
+            lock (GuildLookup.NameLock) {
+                using GameStorage.Request db = GameStorage.Context();
+                if (db.GuildExists(guildName: name)) {
+                    return GuildError.s_guild_err_name_exist;
+                }
                 string old = Guild.Name;
                 Guild.Name = name;
                 if (!db.SaveGuild(Guild)) {
@@ -1425,13 +1426,14 @@ public class GuildManager : IDisposable {
                     return GuildError.s_guild_err_unknown;
                 }
             }
-        }
 
-        Broadcast(new GuildRequest {
-            Rename = new GuildRequest.Types.Rename {
-                Name = name,
-            },
-        });
+            // Sent after both locks: a rename or a new guild does not wait for this one's channels.
+            Broadcast(new GuildRequest {
+                Rename = new GuildRequest.Types.Rename {
+                    Name = name,
+                },
+            });
+        }
 
         return GuildError.none;
     }
@@ -1476,17 +1478,17 @@ public class GuildManager : IDisposable {
                 }
                 return GuildError.s_guild_err_unknown;
             }
-        }
 
-        Broadcast(new GuildRequest {
-            UpdatePoster = new GuildRequest.Types.UpdatePoster {
-                Id = id,
-                Picture = picture,
-                OwnerId = ownerId,
-                OwnerName = ownerName,
-                ResourceId = resourceId,
-            },
-        });
+            Broadcast(new GuildRequest {
+                UpdatePoster = new GuildRequest.Types.UpdatePoster {
+                    Id = id,
+                    Picture = picture,
+                    OwnerId = ownerId,
+                    OwnerName = ownerName,
+                    ResourceId = resourceId,
+                },
+            });
+        }
         return GuildError.none;
     }
 
@@ -1617,11 +1619,11 @@ public class GuildManager : IDisposable {
             TrySave();
             score = Guild.Pvp.Score;
             pvp = JsonSerializer.Serialize(Guild.Pvp);
-        }
 
-        var rating = new GuildRequest.Types.PvpRating { Pvp = pvp, Won = won, Opponent = match.NameB };
-        rating.Counts.AddRange(counts);
-        Broadcast(new GuildRequest { PvpRating = rating }, member => member.Info.Online);
+            var rating = new GuildRequest.Types.PvpRating { Pvp = pvp, Won = won, Opponent = match.NameB };
+            rating.Counts.AddRange(counts);
+            Broadcast(new GuildRequest { PvpRating = rating }, member => member.Info.Online);
+        }
         // A match that pays is worth the table's winPvp or losePvp row to each of this guild's payable fighters (the
         // fighters who get the reward), after the guild's lock: AddContribution takes it.
         if (reward) {

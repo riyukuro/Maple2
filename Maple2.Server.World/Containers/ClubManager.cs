@@ -391,38 +391,38 @@ public class ClubManager : IDisposable {
             if (!saved) {
                 return ClubError.s_club_err_unknown;
             }
+            // In the step of the change: after it, a second change could reach the members before this one.
+            Broadcast(new ClubRequest {
+                UpdateBuff = new ClubRequest.Types.UpdateBuff {
+                    BuffId = buffId,
+                    BuffLevel = buffLevel,
+                },
+                ClubId = Club.Id,
+            });
+            return ClubError.none;
         }
-        Broadcast(new ClubRequest {
-            UpdateBuff = new ClubRequest.Types.UpdateBuff {
-                BuffId = buffId,
-                BuffLevel = buffLevel,
-            },
-            ClubId = Club.Id,
-        });
-        return ClubError.none;
     }
 
     public ClubError Rename(string newName) {
-        ClubError error;
-        long changedTime;
-        lock (RenameLock) {
-            using (clubSteps.Enter()) {
+        // The club's lock, then the lock of the names.
+        using (clubSteps.Enter()) {
+            ClubError error;
+            lock (RenameLock) {
                 error = RenameLocked(newName);
-                changedTime = Club.NameChangeCooldown;
             }
+            if (error != ClubError.none) {
+                return error;
+            }
+            // Sent after both locks: a rename of another club does not wait for this one's channels.
+            Broadcast(new ClubRequest {
+                Rename = new ClubRequest.Types.Rename {
+                    Name = newName,
+                    ChangedTime = Club.NameChangeCooldown,
+                },
+                ClubId = Club.Id,
+            });
+            return ClubError.none;
         }
-        if (error != ClubError.none) {
-            return error;
-        }
-        // After both locks: a rename of another club does not wait for this one's channels.
-        Broadcast(new ClubRequest {
-            Rename = new ClubRequest.Types.Rename {
-                Name = newName,
-                ChangedTime = changedTime,
-            },
-            ClubId = Club.Id,
-        });
-        return ClubError.none;
     }
 
     // The name and its cooldown are stored before the members are told; a failed write keeps the old name.
