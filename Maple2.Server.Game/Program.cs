@@ -246,12 +246,23 @@ app.Lifetime.ApplicationStopping.Register(() => startRegister.Dispose());
 // Map data from an ingest of another layout stops here instead of being misread.
 app.Services.GetRequiredService<MapDataStorage>().CheckFormat();
 // Read here, not on a field's thread at a player's first action.
-app.Services.GetRequiredService<AchievementMetadataStorage>().Load();
-app.Services.GetRequiredService<QuestMetadataStorage>().GetQuests();
-app.Services.GetRequiredService<ItemMetadataStorage>().HousingTrophies();
-app.Services.GetRequiredService<BanWordStorage>().LoadStaticWords();
-SkillCastCheck.ShardSkills(app.Services.GetRequiredService<TableMetadataStorage>().LapenshardUpgradeTable, app.Services.GetRequiredService<ItemMetadataStorage>());
-app.Services.GetRequiredService<MetadataFirstReads>().Run();
+// The storages themselves are made outside the steps: a missing table row stops the start with its name.
+var achievements = app.Services.GetRequiredService<AchievementMetadataStorage>();
+var quests = app.Services.GetRequiredService<QuestMetadataStorage>();
+var items = app.Services.GetRequiredService<ItemMetadataStorage>();
+var banWords = app.Services.GetRequiredService<BanWordStorage>();
+var tables = app.Services.GetRequiredService<TableMetadataStorage>();
+var firstReads = app.Services.GetRequiredService<MetadataFirstReads>();
+var start = new StartReads(TimeSpan.FromMinutes(1), Log.Logger);
+start.Step("trophies", () => achievements.Load().Count);
+start.Step("quests", () => quests.GetQuests().Count());
+start.Step("housing trophies", () => items.HousingTrophies().Count);
+start.Step("banned words", () => banWords.LoadStaticWords());
+start.Step("lapenshard skills", () => SkillCastCheck.ShardSkills(tables.LapenshardUpgradeTable, items).Count);
+foreach ((string rows, Func<int> read) in firstReads.Steps()) {
+    start.Step(rows, read);
+}
+start.End();
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<ChannelService>();

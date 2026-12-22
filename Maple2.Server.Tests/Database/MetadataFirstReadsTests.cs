@@ -44,10 +44,11 @@ public class MetadataFirstReadsTests {
         context.Dispose();
     }
 
-    private void Run() {
-        new MetadataFirstReads(context, skills, new NpcMetadataStorage(context), items, new MapMetadataStorage(context), new MapEntityStorage(context),
+    // The rows found in each table.
+    private Dictionary<string, int> Run() {
+        return new MetadataFirstReads(context, skills, new NpcMetadataStorage(context), items, new MapMetadataStorage(context), new MapEntityStorage(context),
             new MapDataStorage(context), new AiMetadataStorage(context), new TriggerScriptMetadata(context), new ScriptMetadataStorage(context),
-            new RideMetadataStorage(context)).Run();
+            new RideMetadataStorage(context)).Steps().ToDictionary(step => step.Rows, step => step.Read());
     }
 
     [Test]
@@ -60,8 +61,9 @@ public class MetadataFirstReadsTests {
             }
         });
 
-        Run();
+        Dictionary<string, int> found = Run();
 
+        Assert.That(found["skills"], Is.EqualTo(8));
         Assert.That(read.Count(type => type == typeof(StoredSkillMetadata)), Is.EqualTo(8));
         Assert.That(read.Count(type => type == typeof(ItemMetadata)), Is.EqualTo(8));
         int before = read.Count;
@@ -70,8 +72,8 @@ public class MetadataFirstReadsTests {
     }
 
     [Test]
-    public void AnEmptyTableIsNoError() {
+    public void AnEmptyTableHasNoRowsAndIsNoError() {
         Store(_ => { });
-        Assert.That(Run, Throws.Nothing);
+        Assert.That(Run().Values, Is.All.Zero);
     }
 }
