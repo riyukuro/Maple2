@@ -80,6 +80,15 @@ public abstract class Session : IDisposable {
     public long CharacterId { get; protected set; }
     // True once the client logged in on this connection: it may send long packets from then on.
     protected virtual bool LoggedIn => AccountId != 0;
+    internal bool WaitsForLogin => !LoggedIn;
+
+    // Closes a connection that does not log in (Target.LoginWait).
+    private Timer? loginTimer;
+    // While a handler runs when the wait is over (a login being answered), it is looked at again after this time.
+    private static readonly TimeSpan LoginRecheck = TimeSpan.FromSeconds(1);
+
+    // Called once the socket is closed (ConnectionLimits).
+    internal Action<Session>? Ended { get; set; }
     private readonly ConcurrentDictionary<SendOp, byte[]> lastSentPackets = [];
 
     protected abstract PatchType Type { get; }
@@ -142,6 +151,7 @@ public abstract class Session : IDisposable {
 
         disposed = true;
         State = SessionState.Disconnected;
+        loginTimer?.Dispose();
         try {
             Complete();
         } catch (Exception ex) {
@@ -160,6 +170,7 @@ public abstract class Session : IDisposable {
         } catch (Exception ex) {
             Logger.Debug(ex, "CloseClient failed");
         }
+        Ended?.Invoke(this);
     }
 
     protected void Complete() {
@@ -305,7 +316,33 @@ public abstract class Session : IDisposable {
             throw new InvalidOperationException("Cannot start a session without a client.");
         }
 
+        if (Target.LoginWait > TimeSpan.Zero) {
+            loginTimer = new Timer(_ => LoginWaitOver(), null, Target.LoginWait, Timeout.InfiniteTimeSpan);
+        }
         thread.Start();
+    }
+
+    // The client logs in at once on each connection it opens (its login, or the key of a move). One that has not by now
+    // is closed; not while a handler runs, which may be the login: ending the account's other session takes long.
+    private void LoginWaitOver() {
+        try {
+            if (disposed || LoggedIn) return;
+
+            if (!Monitor.TryEnter(InlineGate)) {
+                loginTimer?.Change(LoginRecheck, Timeout.InfiniteTimeSpan);
+                return;
+            }
+            try {
+                if (LoggedIn) return;
+            } finally {
+                Monitor.Exit(InlineGate);
+            }
+
+            Logger.Information("Closing {Session}: no login within {Wait}", this, Target.LoginWait);
+            Disconnect();
+        } catch (Exception ex) {
+            Logger.Debug(ex, "The end of the login wait failed");
+        }
     }
 
     public void Send(params byte[] packet) => SendInternal(packet, packet.Length);

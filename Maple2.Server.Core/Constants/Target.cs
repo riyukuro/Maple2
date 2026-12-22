@@ -52,6 +52,14 @@ public static class Target {
     // 0 = no limit.
     public static readonly int NewAccountsPerAddress = 20;
 
+    // The connection limits of the Login server and of each Game server (Network/ConnectionLimits.cs); 0 is no limit.
+    // LOGIN_WAIT_SECONDS: the time a new connection has to log in. MAX_CONNECTIONS: the open connections in total,
+    // MAX_CONNECTIONS_PER_IP: from one address, MAX_WAITING_PER_IP: from one address without a login.
+    public static TimeSpan LoginWait = TimeSpan.FromSeconds(30);
+    public static int MaxConnections = 3000;
+    public static int MaxConnectionsPerIp = 200;
+    public static int MaxWaitingPerIp = 20;
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -177,9 +185,19 @@ public static class Target {
             ChannelCapacity = channelCapacity;
         }
 
+        LoginWait = TimeSpan.FromSeconds(Limit("LOGIN_WAIT_SECONDS", (int) LoginWait.TotalSeconds));
+        MaxConnections = Limit("MAX_CONNECTIONS", MaxConnections);
+        MaxConnectionsPerIp = Limit("MAX_CONNECTIONS_PER_IP", MaxConnectionsPerIp);
+        MaxWaitingPerIp = Limit("MAX_WAITING_PER_IP", MaxWaitingPerIp);
+
         if (int.TryParse(Environment.GetEnvironmentVariable("DESIGN_LAB_ROOMS"), out int designLabRooms) && designLabRooms >= 0) {
             DesignLabRooms = designLabRooms;
         }
+    }
+
+    // A limit's setting: a whole number from 0 (no limit) on; anything else keeps the default.
+    private static int Limit(string name, int standard) {
+        return int.TryParse(Environment.GetEnvironmentVariable(name), out int value) && value >= 0 ? value : standard;
     }
 }
 

@@ -15,11 +15,17 @@ using CoreSession = Maple2.Server.Core.Network.Session;
 
 namespace Maple2.Server.Tests.Core;
 
-// The connections a server takes.
+// The connections a server takes: their number, the time they have to log in, and one that fails.
 [NonParallelizable]
 public class ConnectionLimitTests {
+    // The defaults of MAX_WAITING_PER_IP and MAX_CONNECTIONS_PER_IP.
+    private const int Waiting = 20;
+    private const int PerAddress = 200;
+
     private sealed class PlainSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;
+        public void LogIn() => AccountId = 1;
+        public object Gate => InlineGate;
     }
 
     private sealed class PlainServer(ushort port, IComponentContext context, TestLoginSession test)
@@ -99,6 +105,133 @@ public class ConnectionLimitTests {
         } catch (IOException) {
             return false;
         }
+    }
+
+    // By name, so that the test also runs on a server without the setting.
+    private static FieldInfo? Setting(string name) => typeof(Target).GetField(name, BindingFlags.Public | BindingFlags.Static);
+
+    private static void With(string name, object value, Action run) {
+        FieldInfo? field = Setting(name);
+        object? before = field?.GetValue(null);
+        field?.SetValue(null, value);
+        try {
+            run();
+        } finally {
+            field?.SetValue(null, before);
+        }
+    }
+
+    private static bool Ends(PlainSession session, int ms) => SpinWait.SpinUntil(() => session.Closed, ms);
+
+    [Test]
+    public void OneAddress_HasALimitOfConnectionsWithoutALogin() {
+        using var host = new Host();
+        for (int i = 0; i < Waiting; i++) {
+            Assert.That(host.Served(out _), Is.True, $"connection {i + 1}");
+        }
+
+        Assert.That(host.Served(out _), Is.False, "one more");
+    }
+
+    [Test]
+    public void ALoginOrAnEnd_MakesRoom() {
+        using var host = new Host();
+        var clients = new List<TcpClient>();
+        for (int i = 0; i < Waiting; i++) {
+            Assert.That(host.Served(out TcpClient client), Is.True);
+            clients.Add(client);
+        }
+
+        host.Server.Last().LogIn();
+        Assert.That(host.Served(out _), Is.True, "after a login");
+
+        PlainSession first;
+        lock (host.Server.Sessions) first = host.Server.Sessions[0];
+        clients[0].Dispose();
+        Assert.That(Ends(first, 10000), Is.True);
+        Thread.Sleep(100); // Closed is set at the start of the end, the count goes down at its end
+        Assert.That(host.Served(out _), Is.True, "after a connection ended");
+        Assert.That(host.Served(out _), Is.False, "full again");
+    }
+
+    [Test]
+    public void OneAddress_HasALimitOfConnections() {
+        using var host = new Host();
+        for (int i = 0; i < PerAddress; i++) {
+            Assert.That(host.Served(out _), Is.True, $"connection {i + 1}");
+            host.Server.Last().LogIn();
+        }
+
+        Assert.That(host.Served(out _), Is.False, "one more");
+    }
+
+    [Test]
+    public void TheServer_HasALimitOfConnections() {
+        With("MaxConnections", 3, () => {
+            using var host = new Host();
+            for (int i = 0; i < 3; i++) {
+                Assert.That(host.Served(out _), Is.True);
+            }
+            Assert.That(host.Served(out _), Is.False);
+        });
+    }
+
+    [Test]
+    public void ZeroIsNoLimit() {
+        With("MaxConnections", 0, () => With("MaxConnectionsPerIp", 0, () => With("MaxWaitingPerIp", 0, () => {
+            using var host = new Host();
+            for (int i = 0; i < Waiting + 5; i++) {
+                Assert.That(host.Served(out _), Is.True);
+            }
+        })));
+    }
+
+    [Test]
+    public void AConnectionWithoutALogin_IsClosed() {
+        With("LoginWait", TimeSpan.FromMilliseconds(500), () => {
+            using var host = new Host();
+            Assert.That(host.Served(out _), Is.True);
+            Assert.That(Ends(host.Server.Last(), 5000), Is.True);
+        });
+    }
+
+    [Test]
+    public void ALoggedInConnection_IsNotTimed() {
+        With("LoginWait", TimeSpan.FromMilliseconds(500), () => {
+            using var host = new Host();
+            Assert.That(host.Served(out _), Is.True);
+            host.Server.Last().LogIn();
+            Assert.That(Ends(host.Server.Last(), 2500), Is.False);
+        });
+    }
+
+    // The login is a handler that may take long (it ends the account's other session first).
+    [Test]
+    public void ALoginBeingAnswered_IsWaitedFor() {
+        With("LoginWait", TimeSpan.FromMilliseconds(500), () => {
+            using var host = new Host();
+            Assert.That(host.Served(out _), Is.True);
+            PlainSession session = host.Server.Last();
+            lock (session.Gate) {
+                Assert.That(Ends(session, 2500), Is.False, "while the handler runs");
+                session.LogIn();
+            }
+            Assert.That(Ends(session, 2500), Is.False, "after it");
+        });
+    }
+
+    // A login that is refused leaves the connection without an account.
+    [Test]
+    public void ARefusedLogin_IsClosedAfterItsHandler() {
+        With("LoginWait", TimeSpan.FromMilliseconds(500), () => {
+            using var host = new Host();
+            Assert.That(host.Served(out _), Is.True);
+            PlainSession session = host.Server.Last();
+            lock (session.Gate) {
+                Assert.That(Ends(session, 1500), Is.False, "while the handler runs");
+            }
+            Assert.That(Ends(session, 5000), Is.True, "after it");
+        });
     }
 
     [Test]

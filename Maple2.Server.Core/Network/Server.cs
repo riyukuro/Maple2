@@ -29,6 +29,9 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
     private readonly ServerTableMetadataStorage serverTableMetadataStorage;
     protected readonly Dictionary<int, GameEvent> eventCache;
 
+    private readonly ConnectionLimits limits = new(Target.MaxConnections, Target.MaxConnectionsPerIp, Target.MaxWaitingPerIp);
+    private readonly DropLogLimiter refusedLog = new();
+
     private static readonly TimeSpan AcceptRetry = TimeSpan.FromMilliseconds(100);
     private readonly DropLogLimiter failedLog = new();
 
@@ -79,8 +82,20 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
         }
     }
 
+    // One accepted connection. Past a limit (ConnectionLimits) it is closed before a session is made for it.
     private void Accept(TcpClient client) {
+        IPAddress? address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+        if (limits.Refuses(address) is { } limit) {
+            client.LingerState = new LingerOption(true, 0);
+            client.Close();
+            if (refusedLog.ShouldLog(DateTime.UtcNow, out int refused)) {
+                Logger.Warning("Refused a connection from {Address}: {Limit} are open ({Refused} refused since the last line)", address, limit, refused);
+            }
+            return;
+        }
+
         var session = context.Resolve<T>(new NamedParameter("tcpClient", client));
+        limits.Add(session);
         session.OnPacket += router.OnPacket;
 
         try {

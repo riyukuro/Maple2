@@ -86,6 +86,8 @@ Servers:
 | Variable | Read by | Default | What it does |
 |---|---|---|---|
 | `MS2_BIND_IP` | all | loopback | The address every listener binds to. See [Two local changes](FORK.md#two-local-changes-a-server-operator-must-know). |
+| `LOGIN_WAIT_SECONDS` | Login, Game | `30` | The seconds a new connection has to log in before it is closed. `0` turns this off. See "Connection limits" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
+| `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP`, `MAX_WAITING_PER_IP` | Login, Game | `3000`, `200`, `20` | The connections each server process keeps open: in total, of one address, and of one address without a login. `0` turns a limit off. Raise the last two when all players come from one address (a proxy, a tunnel, Docker Desktop). |
 | `MS2_SURVIVAL_CLIENT` | Game | on | `0` for stock KR clients: the survival lobby, season, queue state and survival game events are not sent. See [Maple Survival](FORK.md#maple-survival-mushking-royale). |
 | `MS2_SURVIVAL_PLAYERS` | Game | `20` | The players a Mushking Royale match takes, 1 to 20. A lower value lets a match start with fewer players. |
 | `MS2_CAST_CHECKS` | Game | log only | `enforce` makes the timing checks on casts and hits (motion, cooldown, hits per attack, held-skill timing) refuse. `cooldown` refuses only a cast on cooldown (or a recharge skill's with no use ready) and logs the rest. Otherwise they only log what they would refuse. The other cast checks always refuse. `enforce` is not yet a hard stop: it can refuse honest casts (see the risk list under "Attack speed and movement checks" in [Fixes so far](FORK.md#fixes-so-far-by-system)); `cooldown` is the safer switch. |
@@ -129,7 +131,10 @@ Servers:
 - The login dialog of the original client sends the password unencrypted. With `WEB_HTTPS_PORT` and `LOGIN_TICKET_URL`, clients
   that know the ticket login send it over HTTPS; `PASSWORD_LOGIN=false` then refuses the dialog.
 - Wrong passwords and new accounts are limited per address. If every player reaches the server with one address (a proxy,
-  Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`.
+  Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`, and raise
+  `MAX_CONNECTIONS_PER_IP` and `MAX_WAITING_PER_IP`.
+- Login and Game close a connection that does not log in, and limit the open ones (`LOGIN_WAIT_SECONDS`, `MAX_CONNECTIONS`).
+  The defaults fit most servers; raise `MAX_CONNECTIONS` for more than 3000 players on one server process.
 - The log names staff who change permissions or bans (`perm`, `ban`, `unban`), by account id.
 
 ## Client data
