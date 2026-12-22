@@ -157,4 +157,19 @@ public class WorldChampionLookupTests {
         Assert.That(saves[1].Damages, Is.EquivalentTo(new[] { new WorldChampionDamage(107, 7, 155), new WorldChampionDamage(108, 8, 10) }));
         Assert.That(saves[1].StepDamage, Is.EqualTo(165));
     }
+
+    // A season whose stored damage could not be read is read again at the next report. Before, the failed read left an
+    // empty season, whose next save replaced the stored damage.
+    [Test]
+    public void AFailedLoad_IsTriedAgain() {
+        bool fails = true;
+        var lookup = new WorldChampionLookup(() => Table, () => now,
+            _ => fails ? throw new InvalidOperationException("no database") : (1, 400L, [new WorldChampionDamage(107, 7, 400)]),
+            (_, _, _, _) => true);
+        Assert.That(() => lookup.Report(1, 1, 1000, Hit(7, 100)), Throws.InvalidOperationException);
+        fails = false;
+
+        Assert.That(lookup.Report(1, 1, 1000, Hit(7, 100)), Is.EqualTo((1, 1, 500L)));
+        Assert.That(lookup.DamageOf(1, 7), Is.EqualTo(500));
+    }
 }

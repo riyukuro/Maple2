@@ -114,7 +114,10 @@ public sealed class WorldChampionLookup : IDisposable {
         try {
             saved = load(season);
         } catch (Exception ex) {
+            // No state is kept: an empty one would run the season from step 1 again and be saved over the stored one.
+            // The channel sends its report again, and that one loads again.
             logger.Error(ex, "World champion season {Season}: load failed", season);
+            throw;
         }
         if (saved != null) {
             state.Step = Math.Max(1, saved.Value.Step);
