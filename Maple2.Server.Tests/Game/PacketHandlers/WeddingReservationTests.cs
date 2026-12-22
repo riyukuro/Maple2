@@ -334,6 +334,43 @@ public class WeddingReservationTests {
         Assert.That(StoredHalls(), Is.EqualTo(1));
     }
 
+    // Another couple's hall at this time, stored after this couple chose it.
+    private void HoldByAnotherCouple(long ceremonyTime) {
+        using var context = new Ms2Context(options);
+        context.WeddingHall.Add(new Maple2.Database.Model.WeddingHall {
+            MarriageId = proposer.Session.Marriage.Marriage.Id + 1000,
+            CeremonyTime = DateTimeOffset.FromUnixTimeSeconds(ceremonyTime).LocalDateTime,
+            GuestList = new Dictionary<long, long>(),
+        });
+        context.SaveChanges();
+    }
+
+    // Two couples choose the same time before either pays: the one that pays second is refused, unpaid. Before, the
+    // time was looked at only when it was chosen, and both had the hall at that time.
+    [Test]
+    public void Answer_TheTimeWentToAnotherCouple_IsNotPaid() {
+        long time = Now + 86400;
+        Assume.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, time)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));
+        HoldByAnotherCouple(time);
+
+        Answer(accepter, 7);
+
+        Assert.Multiple(() => {
+            Assert.That(StoredHalls(), Is.EqualTo(0));
+            Assert.That(proposer.Session.Currency.Meret, Is.EqualTo(1000));
+        });
+    }
+
+    [TestCase(0, false)]
+    [TestCase(3600, true)]
+    public void CreateWeddingHall_AnotherCouplesTime_StoresNothing(int later, bool stored) {
+        long time = Now + 86400;
+        HoldByAnotherCouple(time);
+        using GameStorage.Request db = proposer.Storage.Context();
+        Assert.That(db.CreateWeddingHall(Reservation(proposer, time + later), proposer.Session.Marriage.Marriage), stored ? Is.Not.Null : Is.Null);
+        Assert.That(StoredHalls(), Is.EqualTo(stored ? 1 : 0));
+    }
+
     [Test]
     public void Reserve_ADayAhead_IsAsked() {
         Assert.That(proposer.Session.Marriage.ReserveHall(Reservation(proposer, Now + 86400)), Is.EqualTo(WeddingError.s_wedding_result_send_wedding_hall_reservation));

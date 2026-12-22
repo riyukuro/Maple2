@@ -72,4 +72,46 @@ public class MarriageMySqlTests {
         using GameStorage.Request after = storage.Context();
         Assert.That(after.GetMarriage(partners[0])!.ExpHistory.Select(exp => exp.Amount), Is.EqualTo(new[] { 7L, 5L }));
     }
+
+    private static WeddingHall Hall(Marriage marriage, long time) => new() {
+        Id = 0,
+        MarriageId = marriage.Id,
+        PackageId = 1,
+        PackageHallId = 1,
+        CeremonyTime = time,
+        ReserverAccountId = 1,
+        ReserverCharacterId = marriage.Partner1.CharacterId,
+        ReserverName = "",
+        PartnerName = "",
+    };
+
+    // Two couples pay for one time: the second one's payment finds the first one's hall, though its transaction had
+    // read the halls before that one was stored.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AHallStoredMeanwhile_TakesTheTime(bool change) {
+        // A time of this test's own: other rows of the database may hold a rounder one.
+        long time = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400 + Random.Shared.Next(400000);
+        using GameStorage.Request db = storage.Context();
+        WeddingHall? old = change ? db.CreateWeddingHall(Hall(marriages[1], time + 1), marriages[1]) : null;
+        db.BeginTransaction();
+        Assert.That(db.WeddingHallTimeIsAvailable(time), Is.True); // the transaction's first read
+        using (GameStorage.Request other = storage.Context()) {
+            Assert.That(other.CreateWeddingHall(Hall(marriages[0], time), marriages[0]), Is.Not.Null);
+        }
+
+        WeddingHall? stored = change
+            ? db.ChangeWeddingHall(old!.Id, Hall(marriages[1], time), marriages[1])
+            : db.CreateWeddingHall(Hall(marriages[1], time), marriages[1]);
+        Assert.That(stored, Is.Null);
+        db.Rollback();
+    }
+
+    [Test]
+    public void AHallChangedAtItsOwnTime_IsStored() {
+        long time = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400 + Random.Shared.Next(400000);
+        using GameStorage.Request db = storage.Context();
+        WeddingHall held = db.CreateWeddingHall(Hall(marriages[0], time), marriages[0])!;
+        Assert.That(db.ChangeWeddingHall(held.Id, Hall(marriages[0], time), marriages[0]), Is.Not.Null);
+    }
 }

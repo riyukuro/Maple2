@@ -381,6 +381,18 @@ public partial class GameStorage {
             };
         }
 
+        // Whether another couple holds the ceremony time (epoch seconds). Asked in the transaction that stores the hall,
+        // under a lock kept until it ends: the check made when the couple chose the time is seconds or minutes old, so
+        // two couples could both pay for one time. Of two at the same moment the second waits here, or its insert fails.
+        private bool CeremonyTimeTaken(long time, long marriageId) {
+            DateTime ceremony = time.FromEpochSeconds();
+            // The in-memory store (the tests) has no row lock to take.
+            IQueryable<Model.WeddingHall> halls = Context.Database.IsRelational()
+                ? Context.WeddingHall.FromSqlRaw("SELECT * FROM `wedding-hall` WHERE `CeremonyTime` = {0} FOR UPDATE", ceremony)
+                : Context.WeddingHall.Where(row => row.CeremonyTime == ceremony);
+            return halls.AsNoTracking().AsEnumerable().Any(row => row.MarriageId != marriageId);
+        }
+
         // Inside a transaction the request already holds (the payment's), the row is stored in it, and the caller
         // commits or rolls back both.
         public WeddingHall? CreateWeddingHall(WeddingHall hall, Marriage marriage) {
@@ -406,6 +418,13 @@ public partial class GameStorage {
                     }
                     return null;
                 }
+            }
+
+            if (CeremonyTimeTaken(hall.CeremonyTime, marriage.Id)) {
+                if (own) {
+                    Rollback();
+                }
+                return null;
             }
 
             Model.WeddingHall model = hall;
@@ -504,6 +523,10 @@ public partial class GameStorage {
                     }
                     Context.Entry(old).Reload();
                     if (Context.Entry(old).State == EntityState.Detached) {
+                        return null;
+                    }
+
+                    if (CeremonyTimeTaken(hall.CeremonyTime, marriage.Id)) {
                         return null;
                     }
 
