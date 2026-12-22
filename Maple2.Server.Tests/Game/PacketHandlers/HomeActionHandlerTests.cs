@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
+using Maple2.Database.Context;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -15,6 +16,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using UgcMapCube = Maple2.Database.Model.UgcMapCube;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -146,6 +148,58 @@ public class HomeActionHandlerTests {
         Assert.That(change.Wait(10_000), Is.True);
 
         Assert.That(portal ? PortalSettings.PortalName : NoticeSettings.Notice, Is.EqualTo("gate"));
+    }
+
+    private void AddRow(PlotCube cube) {
+        using var context = new Ms2Context(test.Options);
+        UgcMapCube row = cube!;
+        row.UgcMapId = plot.Id;
+        context.UgcMapCube.Add(row);
+        context.SaveChanges();
+    }
+
+    private UgcMapCube Row(PlotCube cube) {
+        using var context = new Ms2Context(test.Options);
+        return context.UgcMapCube.Single(row => row.Id == cube.Id);
+    }
+
+    // The settings are in the cube's row with the change, not with the owner's leave: a home that ends before it (a
+    // crash) keeps them. The row's other values stay.
+    [Test]
+    public void Settings_AreStoredWithTheChange() {
+        plot.Id = 77;
+        PlotCube portal = plot.Cubes[PortalCell], notice = plot.Cubes[NoticeCell];
+        portal.Rotation = 90;
+        AddRow(portal);
+        AddRow(notice);
+
+        Portal(PortalCell, "gate", 1, 1, "2000001");
+        Notice(NoticeCell, "hello", 3);
+
+        UgcMapCube portalRow = Row(portal), noticeRow = Row(notice);
+        Assert.Multiple(() => {
+            Assert.That(portalRow.Interact?.PortalSettings?.PortalName, Is.EqualTo("gate"));
+            Assert.That(portalRow.Interact?.PortalSettings?.Method, Is.EqualTo((PortalActionType) 1));
+            Assert.That(portalRow.Interact?.PortalSettings?.Destination, Is.EqualTo(CubePortalDestination.SelectedMap));
+            Assert.That(portalRow.Interact?.PortalSettings?.DestinationTarget, Is.EqualTo("2000001"));
+            Assert.That((portalRow.UgcMapId, portalRow.ItemId, portalRow.Rotation), Is.EqualTo((77L, portal.ItemId, 90f)));
+            Assert.That(noticeRow.Interact?.NoticeSettings?.Notice, Is.EqualTo("hello"));
+            Assert.That(noticeRow.Interact?.NoticeSettings?.Distance, Is.EqualTo(3));
+        });
+    }
+
+    // A row that cannot be written keeps the change in the home: the next save of the plot writes it.
+    [Test]
+    public void Settings_NotStored_StayOnTheCube() {
+        plot.Id = 77;
+        AddRow(plot.Cubes[NoticeCell]);
+        test.FailSave = _ => true;
+
+        Notice(NoticeCell, "hello", 3);
+        test.FailSave = null;
+
+        Assert.That(NoticeSettings.Notice, Is.EqualTo("hello"));
+        Assert.That(Row(plot.Cubes[NoticeCell]).Interact?.NoticeSettings?.Notice, Is.Empty);
     }
 
     [TestCase("taken", 0, 0, TestName = "Portal_NameOfAnotherPortal_Refused")]

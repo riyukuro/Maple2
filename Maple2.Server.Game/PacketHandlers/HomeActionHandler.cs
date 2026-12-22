@@ -240,9 +240,8 @@ public partial class HomeActionHandler : FieldPacketHandler {
             cube.Interact.PortalSettings.Destination = (CubePortalDestination) destination;
             cube.Interact.PortalSettings.DestinationTarget = target;
             session.Field.RespawnCubePortals(plot);
+            session.Housing.StoreCubeSettings(plot, cube);
         }
-
-        session.Housing.SaveHome();
     }
 
     private void HandleChangeNoticeSettings(GameSession session, IByteReader packet) {
@@ -268,10 +267,10 @@ public partial class HomeActionHandler : FieldPacketHandler {
 
             cube.Interact.NoticeSettings.Notice = notice;
             cube.Interact.NoticeSettings.Distance = distance;
+            session.Housing.StoreCubeSettings(plot, cube);
         }
 
         session.Field?.Broadcast(HomeActionPacket.SendCubeNoticeSettings(cube, editing: false));
-        session.Housing.SaveHome();
     }
 
     private void HandleConfigurableSettings(GameSession session, IByteReader packet) {

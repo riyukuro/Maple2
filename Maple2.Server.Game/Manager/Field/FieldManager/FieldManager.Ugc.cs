@@ -157,6 +157,7 @@ public partial class FieldManager {
                     }
                 }
                 var turned = new List<(PlotCube Cube, float Rotation)>();
+                var changed = new List<PlotCube>();
                 foreach ((Vector3B position, PlotCube cube) in held) {
                     // Only a cube still held as it was copied is replaced by its saved row.
                     if (!plot.Cubes.TryGetValue(position, out PlotCube? now) || !ReferenceEquals(now, cube)) {
@@ -168,9 +169,12 @@ public partial class FieldManager {
                         continue;
                     }
                     // The portal's object id and an edit made since the copy stay: the saved row has the settings of
-                    // the copy. The next save writes the edit.
+                    // the copy, so an edited cube is written again below.
                     if (result.ItemId == cube.ItemId && result.Interact is not null
                         && (cube.Interact?.PortalSettings is not null || cube.Interact?.NoticeSettings is not null)) {
+                        if (!SameSettings(result.Interact, cube.Interact)) {
+                            changed.Add(result);
+                        }
                         result.Interact = cube.Interact;
                     }
                     if (result.Rotation != cube.Rotation) {
@@ -189,10 +193,23 @@ public partial class FieldManager {
                         logger.Error("Failed to save the rotation of cube {CubeId} at position {Position}.", cube.Id, cube.Position);
                     }
                 }
+                foreach (PlotCube cube in changed) {
+                    using GameStorage.Request settingsDb = GameStorage.Context();
+                    if (!settingsDb.SetCubeSettings(cube)) {
+                        logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
+                    }
+                }
                 homeField?.Saved(plot);
             }
             return true;
         }
+    }
+
+    // Whether two cubes have the same stored portal and notice settings.
+    private static bool SameSettings(InteractCube a, InteractCube b) {
+        return (a.PortalSettings?.PortalName, a.PortalSettings?.Method, a.PortalSettings?.Destination, a.PortalSettings?.DestinationTarget)
+               == (b.PortalSettings?.PortalName, b.PortalSettings?.Method, b.PortalSettings?.Destination, b.PortalSettings?.DestinationTarget)
+               && (a.NoticeSettings?.Notice, a.NoticeSettings?.Distance) == (b.NoticeSettings?.Notice, b.NoticeSettings?.Distance);
     }
 
     // Brings the cubes of an outdoor plot left unsettled (Plot.Unsettled) to what the database holds; called under its

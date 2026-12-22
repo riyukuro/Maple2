@@ -628,12 +628,18 @@ public class CubesTogetherTests {
             Is.EqualTo(new[] { plot.Cubes[cell].Interact!.PortalSettings!.PortalObjectId }));
     }
 
-    // The text of a notice changed while the plot is being saved stays: the saved cube came back with the text of the
-    // copy, and the next save stored that.
-    [Test]
-    public void ANoticeChangedDuringTheSave_Stays() {
+    // A setting of a notice or a portal changed while the plot is being saved stays, on the cube and in its row: the
+    // save writes the settings of its copy over the row, so the changed ones are written again after it.
+    [TestCase("text")]
+    [TestCase("distance")]
+    [TestCase("name")]
+    [TestCase("method")]
+    [TestCase("destination")]
+    [TestCase("target")]
+    public void ASettingChangedDuringTheSave_Stays(string setting) {
         const int noticeId = 50420005;
-        var function = new FunctionCubeMetadata(noticeId, 0, ConfigurableCubeType.UGCNotice, InteractCubeState.Available,
+        bool notice = setting is "text" or "distance";
+        var function = new FunctionCubeMetadata(noticeId, 0, notice ? ConfigurableCubeType.UGCNotice : ConfigurableCubeType.UGCPortal, InteractCubeState.Available,
             InteractCubeControlType.None, [], 0, null);
         ItemMetadata speaker = Furniture(noticeId) with { Install = new ItemMetadataInstall(true, 0, noticeId, false, MapAttribute.none) };
         test.Register(speaker);
@@ -645,7 +651,23 @@ public class CubesTogetherTests {
         var cell = new Vector3B(-5, -5, 1);
         Assert.That(session.Housing.TryPlaceCube(new PlotCube(speaker, session.Item.Furnishing.GetItem(noticeId)!.Uid) { Type = PlotCube.CubeType.Default },
             plot, speaker, cell, 0, out PlotCube? placed), Is.True);
-        placed!.Interact!.NoticeSettings!.Notice = "old";
+        void Change() {
+            InteractCube interact = plot.Cubes[cell].Interact!;
+            switch (setting) {
+                case "text": interact.NoticeSettings!.Notice = "new"; break;
+                case "distance": interact.NoticeSettings!.Distance = 7; break;
+                case "name": interact.PortalSettings!.PortalName = "new"; break;
+                case "method": interact.PortalSettings!.Method = PortalActionType.Touch; break;
+                case "destination": interact.PortalSettings!.Destination = CubePortalDestination.FriendHome; break;
+                case "target": interact.PortalSettings!.DestinationTarget = "new"; break;
+            }
+        }
+        string Stored() {
+            using var context = new Ms2Context(test.Options);
+            var interact = context.UgcMapCube.Single(row => row.ItemId == noticeId).Interact;
+            return $"{interact?.NoticeSettings} {interact?.PortalSettings}";
+        }
+        string before = Stored();
         void Save(Action? during) {
             test.FailSave = _ => {
                 during?.Invoke();
@@ -655,14 +677,14 @@ public class CubesTogetherTests {
             test.FailSave = null;
         }
 
-        Save(() => plot.Cubes[cell].Interact!.NoticeSettings!.Notice = "new");
+        Save(Change);
 
         Assert.That(plot.Cubes[cell], Is.Not.SameAs(placed), "the saved cube is in its place");
-        Assert.That(plot.Cubes[cell].Interact!.NoticeSettings!.Notice, Is.EqualTo("new"));
+        string after = Stored();
+        Assert.That(after, Is.Not.EqualTo(before));
 
         Save(null);
-        using var context = new Ms2Context(test.Options);
-        Assert.That(context.UgcMapCube.Single(row => row.ItemId == noticeId).Interact?.NoticeSettings?.Notice, Is.EqualTo("new"));
+        Assert.That(Stored(), Is.EqualTo(after), "the cube has what its row has");
     }
 
     // The notice cubes of a layout keep their text and distance, stored with the cubes, and each its own copy. The

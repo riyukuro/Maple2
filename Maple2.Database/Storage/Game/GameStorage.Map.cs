@@ -1124,6 +1124,18 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
+        // Writes the interact part of a cube (its portal or notice settings) to its row. False when the row is gone.
+        public bool SetCubeSettings(PlotCube cube) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            UgcMapCube? model = Context.UgcMapCube.Find(cube.Id);
+            if (model == null) {
+                return false;
+            }
+            model.Interact = cube.Interact;
+            return Context.TrySaveChanges();
+        }
+
         public PlotCube? GetCube(long cubeId) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 

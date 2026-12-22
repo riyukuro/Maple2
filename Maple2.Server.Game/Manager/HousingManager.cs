@@ -893,6 +893,18 @@ public class HousingManager {
         }
     }
 
+    // Writes the portal or notice settings of a cube to its row at once, as a rotation is; called under the plot's edit
+    // lock. When the row cannot be written the cube keeps the settings and the next save of the plot writes them.
+    public void StoreCubeSettings(Plot plot, PlotCube cube) {
+        if (plot.IsPlanner || plot.Id == 0 || cube.Id >= Constant.FurnishingBaseId) {
+            return;
+        }
+        using GameStorage.Request db = session.GameStorage.Context();
+        if (!db.SetCubeSettings(cube)) {
+            logger.Error("Failed to save the settings of cube {CubeId} at position {Position}, left to the next save.", cube.Id, cube.Position);
+        }
+    }
+
     public bool TryPlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
                              [NotNullWhen(true)] out PlotCube? result, bool isReplace = false, GameSession? helper = null, bool byPlayer = false) {
         try {
