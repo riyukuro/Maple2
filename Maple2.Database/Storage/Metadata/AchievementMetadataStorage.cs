@@ -9,7 +9,8 @@ namespace Maple2.Database.Storage;
 public class AchievementMetadataStorage(MetadataContext context) : MetadataStorage<int, AchievementMetadata>(context, CACHE_SIZE), ISearchable<AchievementMetadata> {
     private const int CACHE_SIZE = 2500; // ~2.2k total trophies
 
-    private readonly HashSet<ConditionType> cachedTypes = [];
+    // The trophies of each condition type, in id order. Nearly every action of a player asks for some type.
+    private volatile Dictionary<ConditionType, AchievementMetadata[]>? byType;
 
     public bool TryGet(int id, [NotNullWhen(true)] out AchievementMetadata? achievement) {
         if (Cache.TryGet(id, out achievement)) {
@@ -31,28 +32,36 @@ public class AchievementMetadataStorage(MetadataContext context) : MetadataStora
     }
 
     public ICollection<AchievementMetadata> GetType(ConditionType type) {
-        lock (Context) {
-            // If we've already loaded this type, use cached items
-            if (cachedTypes.Contains(type)) {
-                return Cache.All().Values
-                    .Where(achievement => achievement.Grades.Values.Any(grade => grade.Condition.Type == type))
-                    .ToList();
+        return (byType ?? Load()).TryGetValue(type, out AchievementMetadata[]? achievements) ? achievements : [];
+    }
+
+    // Reads all trophies once and lists them by condition type. The server does this when it starts; else the first
+    // GetType does it, on the thread of the field or the session that asks.
+    public Dictionary<ConditionType, AchievementMetadata[]> Load() {
+        return ReadOnce("all", context => {
+            if (byType is { } loaded) {
+                return loaded;
             }
 
-            // Otherwise, query from database and cache all results
-            List<AchievementMetadata> achievements = Context.AchievementMetadata
-                .AsEnumerable()
-                .Where(achievement => achievement.Grades.Values.Any(grade => grade.Condition.Type == type))
-                .ToList();
-
+            List<AchievementMetadata> achievements = context.AchievementMetadata.OrderBy(achievement => achievement.Id).ToList();
             foreach (AchievementMetadata achievement in achievements) {
                 Cache.AddReplace(achievement.Id, achievement);
             }
+            return byType = ByType(achievements);
+        })!;
+    }
 
-            cachedTypes.Add(type);
+    // A trophy whose grades ask for several condition types is listed under each of them.
+    public static Dictionary<ConditionType, AchievementMetadata[]> ByType(IEnumerable<AchievementMetadata> achievements) {
+        return achievements
+            .SelectMany(achievement => achievement.Grades.Values.Select(grade => grade.Condition.Type).Distinct(), (achievement, type) => (type, achievement))
+            .GroupBy(entry => entry.type, entry => entry.achievement)
+            .ToDictionary(group => group.Key, group => group.ToArray());
+    }
 
-            return achievements;
-        }
+    public override void InvalidateCache() {
+        base.InvalidateCache();
+        byType = null;
     }
 
     public ICollection<AchievementMetadata> GetAll() {

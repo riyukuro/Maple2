@@ -1,5 +1,5 @@
-using System.Threading;
-﻿using System;
+﻿using System.Threading;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -142,16 +142,13 @@ public sealed class TestGameSession {
         }));
         typeof(MapMetadataStorage).GetField("UgcCache", Any)!.SetValue(MapMetadata, ugcMaps);
         typeof(MapMetadataStorage).GetField("ExportedUgcCache", Any)!.SetValue(MapMetadata, new Dictionary<string, ExportedUgcMapMetadata>());
-        // The trophies: an empty store whose cache AddAchievement fills. Every condition type counts as read, so
-        // GetType answers from the cache alone.
+        // The trophies: an empty store that AddAchievement fills.
         var metadataOptions = new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         var metadataContext = new MetadataContext(metadataOptions);
         achievementMetadata = new AchievementMetadataStorage(metadataContext);
         // A map that AddMap did not add is looked up in the empty store and not found.
         typeof(MetadataStorage<int, MapMetadata>).GetField("Context", Any)!.SetValue(MapMetadata, metadataContext);
         achievements = (LRUCache<int, AchievementMetadata>) typeof(MetadataStorage<int, AchievementMetadata>).GetField("Cache", Any)!.GetValue(achievementMetadata)!;
-        var cachedTypes = (HashSet<ConditionType>) typeof(AchievementMetadataStorage).GetField("cachedTypes", Any)!.GetValue(achievementMetadata)!;
-        cachedTypes.UnionWith(Enum.GetValues<ConditionType>());
         Storage = new GameStorage(Options, itemMetadata, MapMetadata, achievementMetadata, null!, TableMetadata, ServerTableMetadata, NullLogger<GameStorage>.Instance, null!);
         SetServerTable(new ConstantsTable(
             bagSlotTabGameCount: [48, 48], bagSlotTabSkinCount: [48, 48], bagSlotTabSummonCount: [48, 48],
@@ -308,6 +305,8 @@ public sealed class TestGameSession {
         foreach (AchievementMetadata entry in metadata) {
             achievements.AddReplace(entry.Id, entry);
         }
+        typeof(AchievementMetadataStorage).GetField("byType", Any)!.SetValue(achievementMetadata,
+            AchievementMetadataStorage.ByType(achievements.All().Values));
     }
 
     // A character trophy of one condition type: one grade per goal, in order, without rewards. codes are the

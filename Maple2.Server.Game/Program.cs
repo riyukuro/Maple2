@@ -245,6 +245,8 @@ app.Lifetime.ApplicationStarted.Register(() => startRegister.Dispose());
 app.Lifetime.ApplicationStopping.Register(() => startRegister.Dispose());
 // Map data from an ingest of another layout stops here instead of being misread.
 app.Services.GetRequiredService<MapDataStorage>().CheckFormat();
+// Read here, not on a field's thread at a player's first action.
+app.Services.GetRequiredService<AchievementMetadataStorage>().Load();
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<ChannelService>();
