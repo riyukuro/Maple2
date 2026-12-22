@@ -50,6 +50,7 @@ public partial class WorldService {
         // A written channel ends the channel change of that player: the login on the new channel or a logout.
         if (request.HasChannel) {
             worldServer.Migrations.End(request.CharacterId);
+            worldServer.Migrations.Arrived(request.CharacterId, request.Channel);
             // A logout (channel -1, written only when the session ends without a move) leaves the rank duel queue.
             if (request.Channel < 0) {
                 pvpLookup.Remove(request.CharacterId);
@@ -162,6 +163,8 @@ public partial class WorldService {
         // names this channel (its login writes the new channel only after the load). Read before the record is set
         // offline, which ends the channel change.
         int target = worldServer.Migrations.TargetOf(info.CharacterId, channel, DateTime.UtcNow);
+        // Read before the channels are asked: an arrival that ends after this is listed on its channel by then.
+        bool arriving = worldServer.Migrations.IsArriving(info.CharacterId, DateTime.UtcNow);
         if (!channelClients.TryGetClient(channel, out channelClient)) {
             logger.Error("No registry for channel: {Channel}", channel);
             return Task.FromResult(new DisconnectResponse());
@@ -190,17 +193,45 @@ public partial class WorldService {
             }
         }
 
+        // Neither has a session: the player lost the connection on the way (the token was not used), or the record is an
+        // old one. The other channels are asked too: the note of a move ends after its lifetime, and a session that
+        // took longer to load than that plays on a channel the World no longer has a name for.
         if (!disconnectResponse.Success) {
-            logger.Information("Disconnect failed for character: {CharacterId}", info.CharacterId);
-            worldServer.SetOfflineIfOn(info, channel);
-            return Task.FromResult(new DisconnectResponse {
-                Success = true,
-            });
+            disconnectResponse = DisconnectElsewhere(info.CharacterId, channel, targetKick != null ? target : -1);
+        }
+        // An entry that was let in and that its channel does not list yet: somebody is about to play.
+        if (arriving) {
+            disconnectResponse.Held = false;
         }
 
-        logger.Information("Disconnect successful for character: {CharacterId}", info.CharacterId);
+        logger.Information("Disconnect of character {CharacterId}: held {Held}", info.CharacterId, disconnectResponse.Held);
         worldServer.SetOfflineIfOn(info, channel);
         return Task.FromResult(disconnectResponse);
+    }
+
+    // Ends the character's session on every channel but the two that were asked. Nobody was playing (Held) when no
+    // channel has a session: a login then goes on, as it does over a held one. Before, it was told once that the
+    // account is in game. That answer stays where a session can still be there: a channel that did not answer.
+    private DisconnectResponse DisconnectElsewhere(long characterId, int recordChannel, int target) {
+        List<Task<(bool Answered, DisconnectResponse Response)>> asked = [];
+        foreach ((int id, ChannelClient client) in channelClients) {
+            if (id == recordChannel || id == target) {
+                continue;
+            }
+            asked.Add(Task.Run(() => {
+                try {
+                    return (true, client.Disconnect(new DisconnectRequest { CharacterId = characterId }));
+                } catch (Exception ex) {
+                    logger.Warning(ex, "Disconnect: channel {Channel} did not answer for character {CharacterId}", id, characterId);
+                    return (false, new DisconnectResponse());
+                }
+            }));
+        }
+        (bool Answered, DisconnectResponse Response)[] answers = Task.WhenAll(asked).GetAwaiter().GetResult();
+        return new DisconnectResponse {
+            Success = true,
+            Held = answers.All(answer => answer.Answered && (!answer.Response.Success || answer.Response.Held)),
+        };
     }
 
     // An address ban: the address is known only to the channel the player is connected to. Every channel is asked, not

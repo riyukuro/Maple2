@@ -65,9 +65,35 @@ public class MigrationPetCarryTests {
         Set(service, "channelClients", channels);
         Set(service, "fieldWarLookup", new FieldWarLookup(channels, null!));
         Set(service, "playerLookup", lookup);
+        var worldServer = (Maple2.Server.World.WorldServer) RuntimeHelpers.GetUninitializedObject(typeof(Maple2.Server.World.WorldServer));
+        GC.SuppressFinalize(worldServer);
+        Set(worldServer, "<Migrations>k__BackingField",
+            new Maple2.Server.Core.Helpers.MigrationTracker(Maple2.Server.World.WorldServer.MigrationLifetime));
+        Set(service, "worldServer", worldServer);
         Set(service, "tokenCache", new MemoryCache(new MemoryCacheOptions()));
         Set(service, "logger", new LoggerConfiguration().CreateLogger());
         return service;
+    }
+
+    // The entry is noted until its login is written: a login of the account in between finds no session on any channel.
+    [Test]
+    public void GameMove_IsNotedAsArriving_UntilTheLoginIsWritten() {
+        WorldService service = Service();
+        var migrations = ((Maple2.Server.World.WorldServer) typeof(WorldService).GetField("worldServer", Any)!.GetValue(service)!).Migrations;
+        ulong token = service.MigrateOut(new MigrateOutRequest {
+            AccountId = 1,
+            CharacterId = 11,
+            MachineId = Machine.ToString(),
+            Server = Maple2.Server.World.Service.Server.Game,
+            Channel = 2,
+        }, null!).Result.Token;
+        Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.False);
+
+        service.MigrateIn(new MigrateInRequest { AccountId = 1, Token = token, MachineId = Machine.ToString() }, null!);
+        Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.True);
+
+        service.UpdatePlayer(new PlayerUpdateRequest { AccountId = 1, CharacterId = 11, Channel = 2 }, null!);
+        Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.False);
     }
 
     [TestCase(true)]

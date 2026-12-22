@@ -62,6 +62,8 @@ public static class HeartbeatRules {
 public class MigrationTracker {
     private readonly TimeSpan lifetime;
     private readonly ConcurrentDictionary<long, (int Channel, int To, DateTime At)> leaving = new();
+    // Who was let in on which channel (the token was used) and is not in that channel's list of sessions for sure yet.
+    private readonly ConcurrentDictionary<long, (int Channel, DateTime At)> arriving = new();
 
     public MigrationTracker(TimeSpan lifetime) {
         this.lifetime = lifetime;
@@ -83,6 +85,31 @@ public class MigrationTracker {
     }
 
     public int Count => leaving.Count;
+
+    // The token of a move to `channel` was used. Until the channel has the answer and lists the session, no channel
+    // knows of it: a kick finds nobody, and yet somebody is about to play.
+    public void Arrive(long characterId, int channel, DateTime now) {
+        arriving[characterId] = (channel, now);
+    }
+
+    // The login on `channel` was written, so its session is listed there. Another channel's write (the session that
+    // left, a logout) says nothing about the arrival.
+    public void Arrived(long characterId, int channel) {
+        if (arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry) && entry.Channel == channel) {
+            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
+        }
+    }
+
+    public bool IsArriving(long characterId, DateTime now) {
+        if (!arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry)) {
+            return false;
+        }
+        if (now < entry.At || now - entry.At >= lifetime) {
+            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
+            return false;
+        }
+        return true;
+    }
 
     // True while the player is on the way out of `channel`. An entry of another channel says nothing: the
     // player has arrived and the record names the new channel.

@@ -26,6 +26,8 @@ public class DisconnectChannelChangeTests {
     private sealed class FakeChannel : ChannelClient {
         public readonly List<long> Disconnects = [];
         public bool HasSession;
+        public bool Held;
+        public bool Unreachable;
         public readonly System.Threading.ManualResetEventSlim Asked = new();
         // A channel whose answer waits (its session's close) until the other channel was asked, or the wait ran out.
         public FakeChannel? WaitsFor;
@@ -39,7 +41,10 @@ public class DisconnectChannelChangeTests {
             if (WaitsFor != null) {
                 SawTheOtherAsked = WaitsFor.Asked.Wait(2000);
             }
-            return new DisconnectResponse { Success = HasSession };
+            if (Unreachable) {
+                throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+            }
+            return new DisconnectResponse { Success = HasSession, Held = HasSession && Held };
         }
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) => new();
@@ -56,6 +61,7 @@ public class DisconnectChannelChangeTests {
 
     private FakeChannel left = null!;
     private FakeChannel target = null!;
+    private FakeChannel third = null!;
     private ConcurrentDictionary<long, PlayerInfo> players = null!;
     private WorldServer worldServer = null!;
     private WorldService service = null!;
@@ -84,8 +90,10 @@ public class DisconnectChannelChangeTests {
         var channels = new ChannelClientLookup();
         left = new FakeChannel();
         target = new FakeChannel();
+        third = new FakeChannel();
         AddChannel(channels, 1, left);
         AddChannel(channels, 2, target);
+        AddChannel(channels, 3, third);
 
         // The lookup's cache only: no database and no sync loop.
         var lookup = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
@@ -176,11 +184,70 @@ public class DisconnectChannelChangeTests {
 
     [Test]
     public void NoChannelChange_AsksTheRecordsChannelOnly() {
+        left.HasSession = true;
+
         Disconnect();
 
         Assert.Multiple(() => {
             Assert.That(left.Disconnects, Is.EqualTo(new[] { CharacterId }));
             Assert.That(target.Disconnects, Is.Empty);
+            Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
+        });
+    }
+
+    // The connection was lost on the way: the session that left is closed, and the client never used its token. Nobody
+    // is playing, so the login that asks goes on. Before, it was told once that the account is in game.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void NoChannelHasASession_NobodyWasPlaying(bool moving) {
+        if (moving) {
+            worldServer.Migrations.Begin(CharacterId, 1, 2, DateTime.UtcNow);
+        }
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, true)));
+            Assert.That(new[] { left, target, third }, Has.All.Matches<FakeChannel>(channel => channel.Disconnects.Count == 1));
+            Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
+        });
+    }
+
+    // The token was used, but no channel lists the session yet: somebody is about to play.
+    [Test]
+    public void AnArrivalNoChannelListsYet_IsNotNobody() {
+        worldServer.Migrations.Begin(CharacterId, 1, 2, DateTime.UtcNow);
+        worldServer.Migrations.Arrive(CharacterId, 2, DateTime.UtcNow);
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+    }
+
+    // The note of the move is over (a load longer than its lifetime), and the session is on that channel: it is ended.
+    // Before, only the record's channel was asked, and it played on next to the login.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ASessionOnAChannelNobodyNamed_IsEnded(bool held) {
+        third.HasSession = true;
+        third.Held = held;
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That(third.Disconnects, Is.EqualTo(new[] { CharacterId }));
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, held)));
+        });
+    }
+
+    [Test]
+    public void AChannelThatDoesNotAnswer_IsNotNobody() {
+        third.Unreachable = true;
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
             Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
         });
     }

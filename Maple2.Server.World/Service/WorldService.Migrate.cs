@@ -159,6 +159,10 @@ public partial class WorldService {
                 }
             }
             tokenCache.Remove(key);
+            // Noted before EndTokens can run: a login that finds the token used finds the note.
+            if (data.Server == Server.Game) {
+                worldServer.Migrations.Arrive(data.CharacterId, data.Channel, DateTime.UtcNow);
+            }
         }
         fieldWarLookup.Arrive(data.CharacterId, data.MapId, data.RoomId);
         return Task.FromResult(new MigrateInResponse {

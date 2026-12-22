@@ -540,7 +540,8 @@ message DisconnectRequest {
 
 message DisconnectResponse {
   bool success = 1;
-  // The session that was ended had lost its client and was only held for it to come back: nobody was playing.
+  // Nobody was playing: the session that was ended had lost its client and was only held for it to come back, or no
+  // channel had a session (the player lost the connection on the way between two channels).
   bool held = 2;
 }
 

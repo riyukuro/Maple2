@@ -106,6 +106,27 @@ public class HeartbeatRulesTests {
         Assert.That(tracker.IsLeaving(8, 1, Start), Is.True);
     }
 
+    // An arrival ends with the write of its own channel or with the lifetime; the write of another channel (the session
+    // that left) leaves it.
+    [Test]
+    public void Arrival_EndsWithItsChannelsWriteOrTheLifetime() {
+        var tracker = new MigrationTracker(Lifetime);
+        tracker.Arrive(7, 2, Start);
+        tracker.Arrived(7, 1);
+        tracker.Arrived(7, -1);
+        tracker.End(7);
+
+        Assert.Multiple(() => {
+            Assert.That(tracker.IsArriving(7, Start), Is.True);
+            Assert.That(tracker.IsArriving(8, Start), Is.False);
+            Assert.That(tracker.IsArriving(7, Start + Lifetime), Is.False);
+        });
+
+        tracker.Arrive(7, 2, Start);
+        tracker.Arrived(7, 2);
+        Assert.That(tracker.IsArriving(7, Start), Is.False);
+    }
+
     // The cut is decided when a heartbeat is due, so it comes 90 to 120 s after the client's last packet: a client
     // that stands still for 100 s is cut only when a round falls into seconds 90 to 100 of that time.
     [TestCase(5_000, 100_000, false)] // rounds at 25, 55, 85 and 115 s of the stall: back before the fourth
