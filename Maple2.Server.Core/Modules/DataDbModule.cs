@@ -66,5 +66,6 @@ public class DataDbModule : Module {
         builder.RegisterType<FunctionCubeMetadataStorage>().SingleInstance();
         builder.RegisterType<TriggerScriptMetadata>().SingleInstance();
         builder.RegisterType<BanWordStorage>().SingleInstance();
+        builder.RegisterType<MetadataFirstReads>();
     }
 }

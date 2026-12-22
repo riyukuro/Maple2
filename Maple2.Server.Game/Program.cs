@@ -251,6 +251,7 @@ app.Services.GetRequiredService<QuestMetadataStorage>().GetQuests();
 app.Services.GetRequiredService<ItemMetadataStorage>().HousingTrophies();
 app.Services.GetRequiredService<BanWordStorage>().LoadStaticWords();
 SkillCastCheck.ShardSkills(app.Services.GetRequiredService<TableMetadataStorage>().LapenshardUpgradeTable, app.Services.GetRequiredService<ItemMetadataStorage>());
+app.Services.GetRequiredService<MetadataFirstReads>().Run();
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<ChannelService>();
