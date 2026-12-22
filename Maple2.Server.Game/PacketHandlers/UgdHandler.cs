@@ -4,6 +4,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Manager.Field;
@@ -41,11 +42,24 @@ public class UgdHandler : FieldPacketHandler {
         HandleProject(session, sub, packet, banned);
     }
 
+    // The stored script of the project the room holds, to its owner, on a connection that agreed on DesignLabScript: sent
+    // before the answer of the List, Save or Load it belongs to. room: the sender's own (DesignLabProjects.Room passed for
+    // the request). Never a published entry's, also not the player's own: it is played, not opened. onlyNew: not when the
+    // client has that version's.
+    private static void SendScript(GameSession session, DesignLabRoom? room, bool onlyNew) {
+        if (room?.Project is not { } project || room.PublishedId != 0 || !session.Extensions.Has(ServerExtension.DesignLabScript)) return;
+        if (onlyNew && session.DesignLabScriptKnown == (project.Id, project.Version)) return;
+        if (ExtensionPacket.DesignLabScript(project.Id, project.Version, project.Script) is not { } packet) return;
+        session.DesignLabScriptKnown = (project.Id, project.Version);
+        session.Send(packet);
+    }
+
     // A project request (UgdSub); a short one is dropped.
     public static void HandleProject(GameSession session, short sub, IByteReader packet, Func<string, bool> banned) {
         switch (sub) {
             case UgdSub.List: {
                 DesignLabProjects.Code code = DesignLabProjects.List(session, banned, out IList<UgdProject> projects, out DesignLabRoom? room);
+                SendScript(session, room, onlyNew: true);
                 session.Send(UgdPacket.ProjectList(code, projects, room?.Project?.Id ?? 0, room?.IsRunning ?? false));
                 return;
             }
@@ -59,12 +73,22 @@ public class UgdHandler : FieldPacketHandler {
                     script = text;
                 }
                 DesignLabProjects.Code code = DesignLabProjects.Save(session, banned, id, name, script, out UgdProject? saved);
+                if (saved != null) {
+                    // The client has the script it sent; the room's, or one kept over an empty text, it does not.
+                    if (script != null && script == saved.Script) {
+                        session.DesignLabScriptKnown = (saved.Id, saved.Version);
+                    }
+                    SendScript(session, session.Field?.DesignLab, onlyNew: true);
+                }
                 session.Send(UgdPacket.Project(sub, code, saved));
                 return;
             }
             case UgdSub.Load: {
                 if (packet.Available < 8) return;
                 DesignLabProjects.Code code = DesignLabProjects.Load(session, banned, packet.ReadLong(), out UgdProject? project);
+                if (project != null) {
+                    SendScript(session, session.Field?.DesignLab, onlyNew: false);
+                }
                 session.Send(UgdPacket.Project(sub, code, project));
                 return;
             }

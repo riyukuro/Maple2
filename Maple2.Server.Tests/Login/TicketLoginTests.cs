@@ -69,6 +69,7 @@ public class TicketLoginTests {
             Assert.That(without.Has(ServerExtension.WebLogin), Is.False);
             Assert.That(with.Has(ServerExtension.WebLogin), Is.True);
             Assert.That(with.Has(ServerExtension.ChannelLoad), Is.True);
+            Assert.That(with.Has(ServerExtension.DesignLabScript), Is.False, "a game connection's");
             Assert.That(off, Is.EqualTo(ExtensionSet.Empty));
         });
         session.Dispose();
@@ -79,7 +80,10 @@ public class TicketLoginTests {
         Target.LoginTicketUrl = Url;
         GameSession session = new TestGameSession().Start();
 
-        Assert.That(Offer(session).Has(ServerExtension.WebLogin), Is.False);
+        ExtensionSet offer = Offer(session);
+
+        Assert.That(offer.Has(ServerExtension.WebLogin), Is.False);
+        Assert.That(offer, Is.EqualTo(ExtensionSet.Of(ServerExtension.ChannelLoad, ServerExtension.DesignLabScript)));
         session.Dispose();
     }
 

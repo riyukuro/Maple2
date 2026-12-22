@@ -9,6 +9,8 @@ using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Field.DesignLab;
@@ -413,6 +415,186 @@ public partial class DesignLabRoomTests {
             Assert.That(rename, Is.EqualTo(new[] { "1D01" + "2500" + "00" + Convert.ToHexString(BitConverter.GetBytes(saved.Id)) }));
             Assert.That(delete, Is.EqualTo(new[] { "1D01" + "2600" + "00" + Convert.ToHexString(BitConverter.GetBytes(saved.Id)) }));
             Assert.That(loadDeleted, Is.EqualTo(new[] { "1D01" + "2200" + "05" }));
+        });
+    }
+
+    private static readonly ExtensionSet ScriptBit = ExtensionSet.Of(ServerExtension.DesignLabScript);
+
+    // The set a connection agreed on; only the version handler sets it in the server.
+    private void AgreeOnScripts() => typeof(Session).GetProperty(nameof(Session.Extensions))!.SetValue(test.Session, ScriptBit);
+
+    // The sent Ugd answers and extension packets, in order.
+    private List<string> Answers() => test.TakeSent()
+        .Where(packet => TestGameSession.Op(packet) is SendOp.Ugd or SendOp.Extension).Select(Convert.ToHexString).ToList();
+
+    private static string ScriptOf(UgdProject project) => Hex(ExtensionPacket.DesignLabScript(project.Id, project.Version, project.Script)!);
+
+    private static string Answer(short sub, UgdProject project) => Hex(UgdPacket.Project(sub, DesignLabProjects.Code.Ok, project));
+
+    private void Save(long id, string? script) => Request(UgdSub.Save, writer => {
+        writer.WriteLong(id);
+        writer.WriteUnicodeString(id == 0 ? "hall" : "");
+        writer.WriteBool(script != null);
+        if (script == null) return;
+        byte[] bytes = Encoding.UTF8.GetBytes(script);
+        writer.WriteShort((short) (ushort) bytes.Length);
+        writer.WriteBytes(bytes);
+    });
+
+    private void LoadId(long id) {
+        Tick(DesignLabRoom.PlayGapMs);
+        Request(UgdSub.Load, writer => writer.WriteLong(id));
+    }
+
+    // A connection with DesignLabScript gets the stored script right before a Load's answer, each time; without it the
+    // answers are the same as before.
+    [Test]
+    public void Load_SendsTheOwnerItsScript() {
+        Lab();
+        UgdProject one = SaveNew("one", "a()\nb('\u00e9')");
+        UgdProject two = SaveNew("two", "");
+        Answers();
+
+        LoadId(one.Id);
+        List<string> without = Answers();
+        AgreeOnScripts();
+        LoadId(one.Id);
+        List<string> first = Answers();
+        LoadId(two.Id);
+        List<string> empty = Answers();
+        LoadId(one.Id);
+        List<string> again = Answers();
+        LoadId(one.Id + 1000);
+        List<string> none = Answers();
+        Request(UgdSub.Load, writer => writer.WriteLong(one.Id));
+        List<string> tooSoon = Answers();
+
+        Assert.Multiple(() => {
+            Assert.That(without, Is.EqualTo(new[] { Answer(UgdSub.Load, one) }));
+            Assert.That(first, Is.EqualTo(new[] { ScriptOf(one), Answer(UgdSub.Load, one) }));
+            Assert.That(first[0], Is.EqualTo("007E" + "03" + Convert.ToHexString(BitConverter.GetBytes(one.Id)) + "01000000"
+                + "0B00" + Convert.ToHexString(Encoding.UTF8.GetBytes("a()\nb('\u00e9')"))));
+            Assert.That(empty, Is.EqualTo(new[] { ScriptOf(two), Answer(UgdSub.Load, two) }));
+            Assert.That(again, Is.EqualTo(new[] { ScriptOf(one), Answer(UgdSub.Load, one) }));
+            Assert.That(none, Is.EqualTo(new[] { "1D01" + "2200" + "05" }));
+            Assert.That(tooSoon, Is.EqualTo(new[] { "1D01" + "2200" + "0A" }));
+        });
+    }
+
+    // A list while the room holds a project sends its script once per version (a player who came back to the lab); a save
+    // with the client's own script does not send it back; a save of the room's script does.
+    [Test]
+    public void ListAndSave_SendAScriptTheClientLacks() {
+        Lab();
+        UgdProject held = SaveNew("hall", "a()\nb()");
+        AgreeOnScripts();
+        Answers();
+
+        Request(UgdSub.List);
+        List<string> list = Answers();
+        Request(UgdSub.List);
+        List<string> listAgain = Answers();
+        Save(held.Id, "own()");
+        List<string> own = Answers();
+        UgdProject second = room.Project!;
+        Request(UgdSub.List);
+        List<string> listOwn = Answers();
+        Play("log(1)\nlog(2)");
+        Save(held.Id, null);
+        List<string> rooms = Answers();
+        UgdProject third = room.Project!;
+        test.Session.DesignLabScriptKnown = default;
+        room.Saved(null);
+        Request(UgdSub.List);
+        List<string> holdsNone = Answers();
+
+        Assert.Multiple(() => {
+            Assert.That(list, Has.Count.EqualTo(2));
+            Assert.That(list[0], Is.EqualTo(ScriptOf(held)));
+            Assert.That(list[1], Does.StartWith("1D01" + "2000" + "00"));
+            Assert.That(listAgain, Has.Count.EqualTo(1));
+            Assert.That(own, Is.EqualTo(new[] { Answer(UgdSub.Save, second) }));
+            Assert.That(listOwn, Has.Count.EqualTo(1));
+            Assert.That(third.Script, Is.EqualTo("log(1)\nlog(2)"));
+            Assert.That(rooms, Is.EqualTo(new[] { ScriptOf(third), Answer(UgdSub.Save, third) }));
+            Assert.That(holdsNone, Has.Count.EqualTo(1));
+        });
+    }
+
+    // Only the owner gets a script: not another account by id, not outside the own room, and never a published entry's.
+    [Test]
+    public void Script_IsTheOwnersOnly() {
+        Lab();
+        UgdProject own = SaveNew("hall", "a()\nb()");
+        long theirs;
+        using (GameStorage.Request db = test.Session.GameStorage.Context()) {
+            theirs = db.SaveUgdProject(test.Session.AccountId + 1, 0, "theirs", "secret()", [], out _)!.Id;
+        }
+        AgreeOnScripts();
+        Answers();
+
+        LoadId(theirs);
+        List<string> foreign = Answers();
+        test.Session.DesignLabScriptKnown = default;
+        Request(UgdSub.List);
+        List<string> owned = Answers();
+        room.HoldPublished(5, 1);
+        test.Session.DesignLabScriptKnown = default;
+        Request(UgdSub.List);
+        List<string> published = Answers();
+        long owner = test.Session.Field!.DesignLabOwner;
+        room.HoldPublished(0, 0);
+        test.Session.Field!.SetDesignLabOwner(owner + 1);
+        LoadId(own.Id);
+        Request(UgdSub.List);
+        List<string> guest = Answers();
+
+        Assert.Multiple(() => {
+            Assert.That(foreign, Is.EqualTo(new[] { "1D01" + "2200" + "05" }));
+            Assert.That(owned, Has.Count.EqualTo(2));
+            Assert.That(owned[0], Is.EqualTo(ScriptOf(own)));
+            Assert.That(published, Has.Count.EqualTo(1));
+            Assert.That(published[0], Is.EqualTo(owned[^1]), "the list alone");
+            Assert.That(guest, Is.EqualTo(new[] { "1D01" + "2200" + "07", "1D01" + "2000" + "07" }));
+        });
+    }
+
+    // An empty script over a stored one: kept for a client without DesignLabScript (its box never showed the script), with
+    // the cubes saved and a line to the player; an erase for a client with it. A comment clears it without the bit too.
+    [Test]
+    public void Save_EmptyScript_KeepsTheStoredOneWithoutTheExtension() {
+        Lab();
+        UgdProject saved = SaveNew("hall", "a()\nb()");
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
+        Notices();
+
+        Save(saved.Id, "");
+        string notices = Notices();
+        UgdProject kept = room.Project!;
+        string roomScript = room.Script;
+        Save(saved.Id, "--");
+        string comment = room.Project!.Script;
+        Save(0, "");
+        string fresh = room.Project!.Script;
+        string freshNotices = Notices();
+        Save(saved.Id, "c()");
+        AgreeOnScripts();
+        Answers();
+        Save(saved.Id, "");
+        UgdProject erased = room.Project!;
+        List<string> erase = Answers();
+
+        Assert.Multiple(() => {
+            Assert.That(kept.Script, Is.EqualTo("a()\nb()"));
+            Assert.That(kept.Version, Is.EqualTo(2));
+            Assert.That(kept.CubeCount, Is.EqualTo(1));
+            Assert.That(roomScript, Is.EqualTo("a()\nb()"));
+            Assert.That(notices, Does.Contain("keeps its script"));
+            Assert.That(comment, Is.EqualTo("--"));
+            Assert.That(fresh, Is.Empty);
+            Assert.That(freshNotices, Does.Not.Contain("keeps its script"));
+            Assert.That(erased.Script, Is.Empty);
+            Assert.That(erase, Is.EqualTo(new[] { Answer(UgdSub.Save, erased) }));
         });
     }
 

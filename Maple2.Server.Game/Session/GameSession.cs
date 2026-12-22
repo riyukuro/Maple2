@@ -40,6 +40,10 @@ namespace Maple2.Server.Game.Session;
 
 public sealed partial class GameSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Ignore;
+    protected override ExtensionSet Offer => ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.DesignLabScript));
+    // The design lab project version whose script this connection's client has: it sent it, or got it
+    // (UgdHandler.SendScript). (0, 0): none.
+    internal (long Id, int Version) DesignLabScriptKnown;
     public const int FIELD_KEY = 0x1234;
 
     // The client echoes the key of the RequestFieldEnter it loaded in ResponseFieldEnter and RequestLoadUgcMap.

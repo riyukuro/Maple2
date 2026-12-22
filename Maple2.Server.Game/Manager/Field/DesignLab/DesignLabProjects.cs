@@ -2,6 +2,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -90,6 +91,9 @@ public static class DesignLabProjects {
 
     // id 0: a new project named name. Otherwise project id takes the room's state (and name when one is given). script:
     // the text to keep, or null for the room's (the last one played, or the loaded project's).
+    // An empty text over a project's script: a client with DesignLabScript was given that script and asks before it sends
+    // one, so it is an erase. A client without it sends its empty script box for a script it never showed, so the stored
+    // script stays, the cubes are saved, and the player is told.
     public static Code Save(GameSession session, Func<string, bool> banned, long id, string? name, string? script, out UgdProject? saved) {
         saved = null;
         DesignLabRoom? room = Room(session, banned);
@@ -101,10 +105,19 @@ public static class DesignLabProjects {
         }
 
         using GameStorage.Request db = session.GameStorage.Context();
+        bool kept = false;
+        if (id != 0 && script is { Length: 0 } && !session.Extensions.Has(ServerExtension.DesignLabScript)
+            && db.GetUgdProject(session.AccountId, id) is { Script.Length: > 0 } stored) {
+            script = stored.Script;
+            kept = true;
+        }
         saved = db.SaveUgdProject(session.AccountId, id, name, script ?? room.Script, room.Cubes.HandCubes(), out UgdProjectRules.Error error);
         if (saved == null) return Refuse(session, (Code) error);
         room.Saved(saved);
         Notice(session, $"Project {saved.Id} ({saved.Name}) saved: {saved.CubeCount} cubes, script {saved.ScriptBytes} bytes, version {saved.Version}.");
+        if (kept) {
+            Notice(session, "The empty script was not saved: the project keeps its script. To clear it, save a script with only a comment.");
+        }
         return Code.Ok;
     }
 

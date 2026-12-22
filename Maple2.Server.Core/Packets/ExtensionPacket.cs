@@ -1,3 +1,4 @@
+using System.Text;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
@@ -13,6 +14,9 @@ public enum ExtensionCommand : byte {
     // Server only, on a login connection with WebLogin, right before RequestLogin: unicode string, the HTTPS address
     // of the ticket endpoint.
     WebLogin = 2,
+    // Server only, on a game connection with DesignLabScript, right before the Ugd answer it belongs to: i64 project id,
+    // i32 version, u16 byte count, the script's UTF-8 bytes.
+    DesignLabScript = 3,
 }
 
 public static class ExtensionPacket {
@@ -20,6 +24,22 @@ public static class ExtensionPacket {
         var pWriter = Packet.Of(SendOp.Extension, 5 + url.Length * 2);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.WebLogin);
         pWriter.WriteUnicodeString(url);
+        return pWriter;
+    }
+
+    // A design lab project's stored script, for its owner. Null when it is longer than its u16 length says (none is
+    // stored so: UgdProjectRules.MaxScriptBytes).
+    public static ByteWriter? DesignLabScript(long projectId, int version, string script) {
+        byte[] bytes = Encoding.UTF8.GetBytes(script);
+        if (bytes.Length > ushort.MaxValue) {
+            return null;
+        }
+        var pWriter = Packet.Of(SendOp.Extension, 17 + bytes.Length);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.DesignLabScript);
+        pWriter.WriteLong(projectId);
+        pWriter.WriteInt(version);
+        pWriter.Write<ushort>((ushort) bytes.Length);
+        pWriter.WriteBytes(bytes);
         return pWriter;
     }
 

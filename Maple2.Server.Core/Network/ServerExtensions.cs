@@ -11,13 +11,16 @@ public enum ServerExtension {
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).
     WebLogin = 8,
+    // Design lab scripts (game connections only): extension command DesignLabScript gives the owner the stored script of
+    // the project its room holds, and an empty script in a Ugd Save is a wanted erase (DesignLabProjects.Save).
+    DesignLabScript = 10,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.
 public readonly record struct ExtensionSet(ulong Bits) {
     public static readonly ExtensionSet Empty = new(0);
 
-    // The extensions this server build has.
+    // The extensions every server of this build has; a login or game session adds its own (Session.Offer).
     public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad);
 
     public bool IsEmpty => Bits == 0;
