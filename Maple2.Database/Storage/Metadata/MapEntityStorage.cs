@@ -47,10 +47,9 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
             return mapEntity;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(xblock, out mapEntity)) {
-                return mapEntity;
+        return ReadOnce(xblock, context => {
+            if (Cache.TryGet(xblock, out MapEntityMetadata? held)) {
+                return held;
             }
 
             var breakables = new Dictionary<Guid, Breakable>();
@@ -74,7 +73,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
             var triggerModels = new Dictionary<int, TriggerModel>();
             var triggers = new List<Ms2Trigger>();
             var patrols = new List<MS2PatrolData>();
-            foreach (MapEntity entity in Context.MapEntity.Where(entity => entity.XBlock == xblock)) {
+            foreach (MapEntity entity in context.MapEntity.Where(entity => entity.XBlock == xblock)) {
                 if (ObjectWeaponOf(entity.Block) is { } objectWeapon) {
                     objectWeapons[objectWeapon.Position] = objectWeapon;
                 }
@@ -148,7 +147,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                 }
             }
 
-            mapEntity = new MapEntityMetadata {
+            var row = new MapEntityMetadata {
                 Breakables = breakables,
                 Liftables = liftables,
                 LiftableTargetBoxes = liftableTargetBoxes,
@@ -170,10 +169,9 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                 Trigger = new TriggerStorage(triggers),
                 Patrols = patrols,
             };
-            Cache.AddReplace(xblock, mapEntity);
-        }
-
-        return mapEntity;
+            Cache.AddReplace(xblock, row);
+            return row;
+        });
     }
 
     public bool Contains(string xblock) {

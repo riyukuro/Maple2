@@ -12,21 +12,17 @@ public class ScriptMetadataStorage(MetadataContext context) : MetadataStorage<in
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out script)) {
-                return true;
+        script = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out ScriptMetadata? held)) {
+                return held;
             }
 
-            script = Context.ScriptMetadata.Find(id);
-
-            if (script == null) {
-                return false;
+            ScriptMetadata? row = context.ScriptMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, script);
-        }
-
-        return true;
+            return row;
+        });
+        return script != null;
     }
 }

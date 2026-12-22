@@ -12,21 +12,17 @@ public class TriggerScriptMetadata(MetadataContext context) : MetadataStorage<(s
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet((mapXBlock, triggerName), out trigger)) {
-                return true;
+        trigger = ReadOnce((mapXBlock, triggerName), context => {
+            if (Cache.TryGet((mapXBlock, triggerName), out TriggerMetadata? held)) {
+                return held;
             }
 
-            trigger = Context.TriggerMetadata.Find(mapXBlock, triggerName);
-
-            if (trigger == null) {
-                return false;
+            TriggerMetadata? row = context.TriggerMetadata.Find(mapXBlock, triggerName);
+            if (row != null) {
+                Cache.AddReplace((mapXBlock, triggerName), row);
             }
-
-            Cache.AddReplace((mapXBlock, triggerName), trigger);
-        }
-
-        return true;
+            return row;
+        });
+        return trigger != null;
     }
 }

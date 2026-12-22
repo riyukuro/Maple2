@@ -16,24 +16,21 @@ public class MapDataStorage(MetadataContext context) : MetadataStorage<string, F
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(xblock, out mapData)) {
-                return true;
+        mapData = ReadOnce(xblock, context => {
+            if (Cache.TryGet(xblock, out FieldAccelerationStructure? held)) {
+                return held;
             }
 
-            MapDataMetadata? data = Context.MapDataMetadata.Find(xblock);
-
+            MapDataMetadata? data = context.MapDataMetadata.Find(xblock);
             if (data == null) {
-                return false;
+                return null;
             }
 
-            mapData = Decode(data).ReadClassWithNew<FieldAccelerationStructure>();
-
-            Cache.AddReplace(xblock, mapData);
-        }
-
-        return true;
+            FieldAccelerationStructure row = Decode(data).ReadClassWithNew<FieldAccelerationStructure>();
+            Cache.AddReplace(xblock, row);
+            return row;
+        });
+        return mapData != null;
     }
 
     /// <summary>
@@ -41,14 +38,12 @@ public class MapDataStorage(MetadataContext context) : MetadataStorage<string, F
     /// with "Rerun Ingest!" instead of being misread when a field opens.
     /// </summary>
     public void CheckFormat() {
-        lock (Context) {
-            MapDataMetadata? data = Context.MapDataMetadata.FirstOrDefault();
-            if (data == null) {
-                throw new InvalidOperationException("No map data. Rerun Ingest!");
-            }
-
-            FieldAccelerationStructure.ReadFormat(Decode(data));
+        MapDataMetadata? data = Read(context => context.MapDataMetadata.FirstOrDefault());
+        if (data == null) {
+            throw new InvalidOperationException("No map data. Rerun Ingest!");
         }
+
+        FieldAccelerationStructure.ReadFormat(Decode(data));
     }
 
     private static ByteReader Decode(MapDataMetadata data) {

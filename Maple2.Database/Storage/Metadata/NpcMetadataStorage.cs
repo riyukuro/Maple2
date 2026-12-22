@@ -45,22 +45,18 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out npc)) {
-                return true;
+        npc = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out NpcMetadata? held)) {
+                return held;
             }
 
-            npc = Context.NpcMetadata.Find(id);
-
-            if (npc == null) {
-                return false;
+            NpcMetadata? row = context.NpcMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, npc);
-        }
-
-        return true;
+            return row;
+        });
+        return npc != null;
     }
 
     public bool TryLookupTag(string tag, [NotNullWhen(true)] out IReadOnlyCollection<int>? npcIds) {
@@ -78,11 +74,9 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
     }
 
     public List<NpcMetadata> Search(string name) {
-        lock (Context) {
-            return Context.NpcMetadata
-                .Where(npc => EF.Functions.Like(npc.Name!, $"%{name}%"))
-                .ToList();
-        }
+        return Read(context => context.NpcMetadata
+            .Where(npc => EF.Functions.Like(npc.Name!, $"%{name}%"))
+            .ToList());
     }
 
     public AnimationMetadata? GetAnimation(string model) {
@@ -90,17 +84,17 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
             return animation;
         }
 
-        lock (Context) {
-            animation = Context.AnimationMetadata.Find(model);
-        }
+        return ReadOnce(model, context => {
+            if (AniCache.TryGet(model, out AnimationMetadata? held)) {
+                return held;
+            }
 
-        if (animation == null) {
-            return null;
-        }
-
-        animation = animation with { Sequences = AnimationMetadata.IgnoreCase(animation.Sequences) };
-        AniCache.AddReplace(model, animation);
-
-        return animation;
+            AnimationMetadata? row = context.AnimationMetadata.Find(model);
+            if (row != null) {
+                row = row with { Sequences = AnimationMetadata.IgnoreCase(row.Sequences) };
+                AniCache.AddReplace(model, row);
+            }
+            return row;
+        });
     }
 }

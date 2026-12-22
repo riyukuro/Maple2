@@ -12,27 +12,21 @@ public class AiMetadataStorage(MetadataContext context) : MetadataStorage<string
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(name, out npcAi)) {
-                return true;
+        npcAi = ReadOnce(name, context => {
+            if (Cache.TryGet(name, out AiMetadata? held)) {
+                return held;
             }
 
-            npcAi = Context.AiMetadata.Find(name);
-
-            if (npcAi == null) {
-                return false;
+            AiMetadata? row = context.AiMetadata.Find(name);
+            if (row != null) {
+                Cache.AddReplace(name, row);
             }
-
-            Cache.AddReplace(name, npcAi);
-        }
-
-        return true;
+            return row;
+        });
+        return npcAi != null;
     }
 
     public IEnumerable<AiMetadata> GetAis() {
-        lock (Context) {
-            return Context.AiMetadata.ToList();
-        }
+        return Read(context => context.AiMetadata.ToList());
     }
 }

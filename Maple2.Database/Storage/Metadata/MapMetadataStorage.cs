@@ -28,22 +28,18 @@ public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out map)) {
-                return true;
+        map = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out MapMetadata? held)) {
+                return held;
             }
 
-            map = Context.MapMetadata.Find(id);
-
-            if (map == null) {
-                return false;
+            MapMetadata? row = context.MapMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, map);
-        }
-
-        return true;
+            return row;
+        });
+        return map != null;
     }
 
     public bool TryGetUgc(int id, [NotNullWhen(true)] out UgcMapMetadata? map) {
@@ -51,40 +47,36 @@ public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable
             return true;
         }
 
-        lock (Context) {
-            map = Context.UgcMapMetadata.Find(id);
-        }
+        map = ReadOnce(id, context => {
+            if (UgcCache.TryGet(id, out UgcMapMetadata? held)) {
+                return held;
+            }
 
-        if (map == null) {
-            return false;
-        }
-
-        UgcCache.AddReplace(id, map);
-        return true;
+            UgcMapMetadata? row = context.UgcMapMetadata.Find(id);
+            if (row != null) {
+                UgcCache.AddReplace(id, row);
+            }
+            return row;
+        });
+        return map != null;
     }
 
     public IList<MapMetadata> GetMapsByType(Continent continent, MapType mapType) {
-        lock (Context) {
-            return Context.MapMetadata.FromSqlRaw($"SELECT * FROM `map` WHERE JSON_EXTRACT(Property, '$.Type')={(int) mapType} AND JSON_EXTRACT(Property, '$.Continent')={(int) continent}")
-                .ToList();
-        }
+        return Read(context => context.MapMetadata.FromSqlRaw($"SELECT * FROM `map` WHERE JSON_EXTRACT(Property, '$.Type')={(int) mapType} AND JSON_EXTRACT(Property, '$.Continent')={(int) continent}")
+            .ToList());
     }
 
     public IEnumerable<UgcMapMetadata> GetAllUgc() {
-        lock (Context) {
-            foreach (UgcMapMetadata map in Context.UgcMapMetadata) {
-                UgcCache.AddReplace(map.Id, map);
-                yield return map;
-            }
+        foreach (UgcMapMetadata map in Read(context => context.UgcMapMetadata.ToList())) {
+            UgcCache.AddReplace(map.Id, map);
+            yield return map;
         }
     }
 
     public List<MapMetadata> Search(string name) {
-        lock (Context) {
-            return Context.MapMetadata
-                .Where(map => EF.Functions.Like(map.Name!, $"%{name}%"))
-                .ToList();
-        }
+        return Read(context => context.MapMetadata
+            .Where(map => EF.Functions.Like(map.Name!, $"%{name}%"))
+            .ToList());
     }
 
     public bool TryGetExportedUgc(string id, [NotNullWhen(true)] out ExportedUgcMapMetadata? map) {

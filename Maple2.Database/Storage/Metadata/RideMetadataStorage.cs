@@ -12,21 +12,17 @@ public class RideMetadataStorage(MetadataContext context) : MetadataStorage<int,
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out ride)) {
-                return true;
+        ride = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out RideMetadata? held)) {
+                return held;
             }
 
-            ride = Context.RideMetadata.Find(id);
-
-            if (ride == null) {
-                return false;
+            RideMetadata? row = context.RideMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, ride);
-        }
-
-        return true;
+            return row;
+        });
+        return ride != null;
     }
 }

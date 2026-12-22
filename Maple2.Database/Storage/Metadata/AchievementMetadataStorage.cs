@@ -16,22 +16,18 @@ public class AchievementMetadataStorage(MetadataContext context) : MetadataStora
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out achievement)) {
-                return true;
+        achievement = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out AchievementMetadata? held)) {
+                return held;
             }
 
-            achievement = Context.AchievementMetadata.Find(id);
-
-            if (achievement == null) {
-                return false;
+            AchievementMetadata? row = context.AchievementMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, achievement);
-        }
-
-        return true;
+            return row;
+        });
+        return achievement != null;
     }
 
     public ICollection<AchievementMetadata> GetType(ConditionType type) {
@@ -60,16 +56,12 @@ public class AchievementMetadataStorage(MetadataContext context) : MetadataStora
     }
 
     public ICollection<AchievementMetadata> GetAll() {
-        lock (Context) {
-            return Context.AchievementMetadata.ToList();
-        }
+        return Read(context => context.AchievementMetadata.ToList());
     }
 
     public List<AchievementMetadata> Search(string name) {
-        lock (Context) {
-            return Context.AchievementMetadata
-                .Where(achievement => EF.Functions.Like(achievement.Name!, $"%{name}%"))
-                .ToList();
-        }
+        return Read(context => context.AchievementMetadata
+            .Where(achievement => EF.Functions.Like(achievement.Name!, $"%{name}%"))
+            .ToList());
     }
 }

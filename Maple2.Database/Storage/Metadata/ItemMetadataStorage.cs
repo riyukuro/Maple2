@@ -28,22 +28,18 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out item)) {
-                return true;
+        item = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out ItemMetadata? held)) {
+                return held;
             }
 
-            item = Context.ItemMetadata.Find(id);
-
-            if (item == null) {
-                return false;
+            ItemMetadata? row = context.ItemMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, item);
-        }
-
-        return true;
+            return row;
+        });
+        return item != null;
     }
 
     public bool TryGetPet(int petId, [NotNullWhen(true)] out ItemMetadata? item) {
@@ -83,11 +79,9 @@ public class ItemMetadataStorage : MetadataStorage<int, ItemMetadata>, ISearchab
     }
 
     public List<ItemMetadata> Search(string name) {
-        lock (Context) {
-            return Context.ItemMetadata
-                .Where(item => EF.Functions.Like(item.Name!, $"%{name}%"))
-                .ToList();
-        }
+        return Read(context => context.ItemMetadata
+            .Where(item => EF.Functions.Like(item.Name!, $"%{name}%"))
+            .ToList());
     }
 
     private void IndexPets() {

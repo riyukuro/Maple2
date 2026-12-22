@@ -7,6 +7,14 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Maple2.Database.Context;
 
 public sealed class MetadataContext(DbContextOptions options) : DbContext(options) {
+    // A context of its own on the same database. A context serves one reader at a time, so a read that must not wait for
+    // the others takes its own; the connections are pooled. The rows are cached by the storages, never tracked.
+    public MetadataContext Open() {
+        var context = new MetadataContext(options);
+        context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        return context;
+    }
+
     public DbSet<SchemaVersion> SchemaVersion { get; set; } = null!;
     public DbSet<TableChecksum> TableChecksum { get; set; } = null!;
     public DbSet<AdditionalEffectMetadata> AdditionalEffectMetadata { get; set; } = null!;

@@ -19,6 +19,7 @@ public class BanWordStorage {
     private bool dynamicLoaded;
     private long dynamicLoadedAt;
 
+    private readonly object matcherLock = new();
     private volatile BanTextMatcher? matcher;
 
     // Static words only.
@@ -119,8 +120,12 @@ public class BanWordStorage {
         if (matcher != null) {
             return matcher;
         }
-        lock (context) {
-            return matcher ??= new BanTextMatcher(context.BanWordMetadata.AsNoTracking().ToList());
+        lock (matcherLock) {
+            if (matcher == null) {
+                using MetadataContext words = context.Open();
+                matcher = new BanTextMatcher(words.BanWordMetadata.ToList());
+            }
+            return matcher;
         }
     }
 }

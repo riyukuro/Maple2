@@ -21,28 +21,27 @@ public class SkillMetadataStorage : MetadataStorage<(int, short), SkillMetadata>
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet((id, level), out skill)) {
-                return true;
+        skill = ReadOnce((id, level), context => {
+            if (Cache.TryGet((id, level), out SkillMetadata? held)) {
+                return held;
             }
 
-            StoredSkillMetadata? storedSkill = Context.SkillMetadata.Find(id);
-
+            StoredSkillMetadata? storedSkill = context.SkillMetadata.Find(id);
             if (storedSkill == null) {
-                return false;
+                return null;
             }
 
+            SkillMetadata? row = null;
             foreach ((short dataLevel, SkillMetadataLevel data) in storedSkill.Levels) {
                 var metadata = new SkillMetadata(id, dataLevel, storedSkill.Name, storedSkill.Property, storedSkill.State, data);
                 Cache.AddReplace((id, dataLevel), metadata);
 
                 if (dataLevel == level) {
-                    skill = metadata;
+                    row = metadata;
                 }
             }
-        }
-
+            return row;
+        });
         return skill != null;
     }
 
@@ -51,29 +50,23 @@ public class SkillMetadataStorage : MetadataStorage<(int, short), SkillMetadata>
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (EffectCache.TryGet((id, level), out effect)) {
-                return true;
+        effect = ReadOnce((id, level), context => {
+            if (EffectCache.TryGet((id, level), out AdditionalEffectMetadata? held)) {
+                return held;
             }
 
-            effect = Context.AdditionalEffectMetadata.Find(id, level);
-
-            if (effect == null) {
-                return false;
+            AdditionalEffectMetadata? row = context.AdditionalEffectMetadata.Find(id, level);
+            if (row != null) {
+                EffectCache.AddReplace((id, level), row);
             }
-
-            EffectCache.AddReplace((id, level), effect);
-        }
-
-        return true;
+            return row;
+        });
+        return effect != null;
     }
 
     public List<StoredSkillMetadata> Search(string name) {
-        lock (Context) {
-            return Context.SkillMetadata
-                .Where(skill => EF.Functions.Like(skill.Name!, $"%{name}%"))
-                .ToList();
-        }
+        return Read(context => context.SkillMetadata
+            .Where(skill => EF.Functions.Like(skill.Name!, $"%{name}%"))
+            .ToList());
     }
 }

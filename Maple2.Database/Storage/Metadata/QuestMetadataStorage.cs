@@ -15,22 +15,18 @@ public class QuestMetadataStorage(MetadataContext context) : MetadataStorage<int
             return true;
         }
 
-        lock (Context) {
-            // Double-checked locking
-            if (Cache.TryGet(id, out quest)) {
-                return true;
+        quest = ReadOnce(id, context => {
+            if (Cache.TryGet(id, out QuestMetadata? held)) {
+                return held;
             }
 
-            quest = Context.QuestMetadata.Find(id);
-
-            if (quest is null) {
-                return false;
+            QuestMetadata? row = context.QuestMetadata.Find(id);
+            if (row != null) {
+                Cache.AddReplace(id, row);
             }
-
-            Cache.AddReplace(id, quest);
-        }
-
-        return true;
+            return row;
+        });
+        return quest != null;
     }
 
     public IEnumerable<QuestMetadata> GetQuests() {
