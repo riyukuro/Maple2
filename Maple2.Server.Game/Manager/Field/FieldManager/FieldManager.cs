@@ -1261,7 +1261,7 @@ public partial class FieldManager : IField {
             character.ReturnPosition = spotBefore;
         }
         // Used up by the move, also by one that goes to another server (no field entered here, the session is leaving).
-        if (srcPortal.Type == PortalType.Quest && (entered || session.State is SessionState.ChangeMap or SessionState.Disconnected)) {
+        if (srcPortal.Type == PortalType.Quest && (entered || (session.FieldChangeMigrated && session.State is (SessionState.ChangeMap or SessionState.Disconnected)))) {
             RemovePortal(fieldPortal.ObjectId);
         }
 

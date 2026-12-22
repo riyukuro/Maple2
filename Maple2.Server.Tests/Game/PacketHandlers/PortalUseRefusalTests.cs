@@ -130,7 +130,9 @@ public class PortalUseRefusalTests : TriggerTestBase {
     public void AQuestPortalToAnotherServer_GoesWithTheMove(bool refused) {
         Start();
         test.EnterMovingOut(TestGameSession.Map(2000001));
-        test.AddMap(TestGameSession.Map(2000901));
+        test.AddMap(TestGameSession.Map(2000901) with {
+            Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
+        });
         FieldManager field = test.Session.Field!;
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
         portals.SetValue(field, System.Activator.CreateInstance(portals.FieldType));
