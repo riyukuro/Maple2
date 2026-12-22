@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Database.Context;
@@ -52,7 +53,23 @@ public class LookupDisbandRaceTests {
         }
     }
 
+    // Throws, once, in place of the answer to whether the row exists (a database that is away for a moment).
+    private sealed class ExistsHook : IQueryExpressionInterceptor {
+        public bool Fail;
+        public int Thrown;
+
+        public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData) {
+            if (Fail && queryExpression.ToString().Contains(".Any(")) {
+                Fail = false;
+                Thrown++;
+                throw new TimeoutException("no answer");
+            }
+            return queryExpression;
+        }
+    }
+
     private ReadHook read = null!;
+    private ExistsHook exists = null!;
     private SaveHook save = null!;
     private TestGameSession test = null!;
     private ChannelClientLookup channels = null!;
@@ -71,10 +88,11 @@ public class LookupDisbandRaceTests {
     public void SetUp() {
         read = new ReadHook();
         save = new SaveHook();
+        exists = new ExistsHook();
         test = new TestGameSession(new DbContextOptionsBuilder()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .AddInterceptors(read, save)
+            .AddInterceptors(read, save, exists)
             .Options);
         // The disband goes by batch deletes, which need a context they can open on the test database.
         Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = _ => new Ms2Context(test.Options);
@@ -223,6 +241,31 @@ public class LookupDisbandRaceTests {
         Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.s_club_err_unknown));
         Assert.That(Field<ConcurrentDictionary<long, WorldClubManager>>(lookup, "clubs"), Is.Empty);
         Assert.That(lookup.Disband(clubId), Is.EqualTo(ClubError.s_club_err_null_club));
+    }
+
+    // The check that follows the read gives no answer: the copy is not kept unchecked, and the next lookup reads again.
+    [Test]
+    public void Club_WhoseRowCannotBeAskedFor_IsNotKept() {
+        (ClubLookup lookup, long clubId) = StoredClub();
+        exists.Fail = true;
+
+        Assert.That(() => lookup.TryGet(clubId, out _), Throws.InstanceOf<TimeoutException>());
+
+        Assert.That(exists.Thrown, Is.EqualTo(1));
+        Assert.That(Field<ConcurrentDictionary<long, WorldClubManager>>(lookup, "clubs"), Is.Empty);
+        Assert.That(lookup.TryGet(clubId, out _), Is.True);
+    }
+
+    [Test]
+    public void Guild_WhoseRowCannotBeAskedFor_IsNotKept() {
+        (GuildLookup lookup, long guildId) = StoredGuild();
+        exists.Fail = true;
+
+        Assert.That(() => lookup.TryGet(guildId, out _), Throws.InstanceOf<TimeoutException>());
+
+        Assert.That(exists.Thrown, Is.EqualTo(1));
+        Assert.That(Field<ConcurrentDictionary<long, WorldGuildManager>>(lookup, "guilds"), Is.Empty);
+        Assert.That(lookup.TryGet(guildId, out _), Is.True);
     }
 
     private static void LoseTheNextCommitAnswer() {

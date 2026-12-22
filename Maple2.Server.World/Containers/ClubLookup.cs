@@ -109,11 +109,16 @@ public class ClubLookup : IDisposable {
         ClubManager cached = clubs.GetOrAdd(clubId, manager);
         // A disband between the read above and here found no entry to remove: the row is asked for again now that
         // there is one. A disband after this answer deletes the row first and removes the entry itself.
-        if (!db.ClubExists(clubId)) {
-            clubs.TryRemove(clubId, out _);
-            return null;
+        bool exists = false;
+        try {
+            exists = db.ClubExists(clubId);
+        } finally {
+            // No row, or no answer: a copy that may be of a disbanded club is not kept, the next lookup reads again.
+            if (!exists) {
+                clubs.TryRemove(clubId, out _);
+            }
         }
-        return cached;
+        return exists ? cached : null;
     }
 
     public ClubError Create(string name, long leaderId, out long clubId) {

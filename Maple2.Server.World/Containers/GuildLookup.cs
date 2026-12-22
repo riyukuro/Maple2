@@ -212,8 +212,16 @@ public class GuildLookup : IDisposable {
         GuildManager cached = guilds.GetOrAdd(guild.Id, manager);
         // A disband between the read above and here found no entry to remove: the row is asked for again now that
         // there is one. A disband after this answer deletes the row first and removes the entry itself.
-        if (!db.GuildExists(guildId)) {
-            guilds.TryRemove(guildId, out _);
+        bool exists = false;
+        try {
+            exists = db.GuildExists(guildId);
+        } finally {
+            // No row, or no answer: a copy that may be of a disbanded guild is not kept, the next lookup reads again.
+            if (!exists) {
+                guilds.TryRemove(guildId, out _);
+            }
+        }
+        if (!exists) {
             return null;
         }
         if (cached == manager) {
