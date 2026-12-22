@@ -281,7 +281,7 @@ public partial class GlobalService : Global.GlobalBase {
                     existing = account;
                     return account;
                 } catch (DbUpdateException ex) {
-                    logger.Warning(ex, "Account {Username} was not created, reading it back", username);
+                    logger.Warning(ex, "An account was not created, reading it back");
                 }
             }
 

@@ -53,7 +53,7 @@ public class LoginHandler : PacketHandler<LoginSession> {
             session.Disconnect();
             return;
         } else {
-            Logger.Debug("Logging in with user:{User} language:{Language}", request.User, request.Language);
+            Logger.Debug("Logging in with a password, language:{Language}", request.Language);
             login = new LoginRequest {
                 Username = request.User,
                 Password = request.Password,

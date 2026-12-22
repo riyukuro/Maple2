@@ -16,6 +16,16 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
         Metric = 1,
     }
 
+    // The packet for the log. The server moves and the news answer carry the token that lets a client in: their size only.
+    private static string Dump(SendOp op, byte[]? packet) {
+        if (packet == null) {
+            return "No packet found";
+        }
+        return op is SendOp.LoginToGame or SendOp.GameToLogin or SendOp.GameToGame or SendOp.NewsNotification
+            ? $"{packet.Length} bytes, not shown: a token"
+            : packet.ToHexString(packet.Length, ' ');
+    }
+
     public override void Handle(T session, IByteReader packet) {
         byte unknown = packet.ReadByte();
         if (unknown != 0) {
@@ -36,7 +46,7 @@ public abstract class LogSendHandler<T> : PacketHandler<T> where T : Session {
                         byte[]? lastPacket = session.GetLastSentPacket(exceptionInfo.SendOp);
 
                         Logger.Error("[{message}] [SendOp: {sendOp}] [Offset: {offset}] [Hint: {hint}] [LastPacket:\n{packetDump}]",
-                            LogTextRules.Clean(message), exceptionInfo.SendOp, exceptionInfo.Offset, exceptionInfo.Hint, lastPacket?.ToHexString(lastPacket.Length, ' ') ?? "No packet found");
+                            LogTextRules.Clean(message), exceptionInfo.SendOp, exceptionInfo.Offset, exceptionInfo.Hint, Dump(exceptionInfo.SendOp, lastPacket));
                     } catch (ArgumentException) {
                         Logger.Error("[{Message}] {Debug}", LogTextRules.Clean(message), LogTextRules.Clean(debug));
                     }

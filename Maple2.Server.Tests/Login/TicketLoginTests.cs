@@ -11,6 +11,9 @@ using Maple2.Server.Global.Service;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Tests.Game;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 using GlobalClient = Maple2.Server.Global.Service.Global.GlobalClient;
 
 namespace Maple2.Server.Tests.Login;
@@ -161,10 +164,10 @@ public class TicketLoginTests {
             writer.WriteInt(0);
         }));
 
-        public void PasswordForm(byte command) => Handler.Handle(Session, TestGameSession.Packet(writer => {
+        public void PasswordForm(byte command, string user = "user", string password = "pass") => Handler.Handle(Session, TestGameSession.Packet(writer => {
             writer.WriteByte(command);
-            writer.WriteUnicodeString("user");
-            writer.WriteUnicodeString("pass");
+            writer.WriteUnicodeString(user);
+            writer.WriteUnicodeString(password);
             writer.WriteShort(0);
             writer.WriteBytes(new byte[16]);
             writer.WriteInt(0);
@@ -215,6 +218,38 @@ public class TicketLoginTests {
         harness.TicketForm(2, "m2t.TICKET");
 
         Assert.That(harness.Global.Requests.Single().Ticket, Is.EqualTo("m2t.TICKET"));
+    }
+
+    // The log says that a login came in, never with what: no id, password or ticket at any level.
+    [Test]
+    public void TheLog_HoldsNoLoginData() {
+        List<string> lines = [];
+        ILogger before = Log.Logger;
+        Log.Logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            using (var password = new Harness()) {
+                password.PasswordForm(2, "blue.heron", "quiet-river");
+            }
+            using (var ticket = new Harness()) {
+                ticket.TicketForm(2, "m2t.TICKET");
+            }
+        } finally {
+            Log.Logger = before;
+        }
+
+        string log = string.Join("\n", lines);
+        Assert.Multiple(() => {
+            Assert.That(lines, Is.Not.Empty);
+            Assert.That(log, Does.Not.Contain("blue.heron"));
+            Assert.That(log, Does.Not.Contain("quiet-river"));
+            Assert.That(log, Does.Not.Contain("m2t.TICKET"));
+        });
+    }
+
+    private sealed class Lines(List<string> lines) : ILogEventSink {
+        public void Emit(LogEvent logEvent) {
+            lines.Add(logEvent.RenderMessage());
+        }
     }
 
     [Test]

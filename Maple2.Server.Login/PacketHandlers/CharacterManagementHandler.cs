@@ -176,7 +176,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 }
             }
 
-            Logger.Information("Logging in to game as {Request}", request);
+            Logger.Information("Account {AccountId} enters the game with character {CharacterId}", request.AccountId, request.CharacterId);
 
             MigrateOutResponse response = World.MigrateOut(request);
             if (!EndpointHelper.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {

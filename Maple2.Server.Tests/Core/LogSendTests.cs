@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.Tests.Login;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace Maple2.Server.Tests.Core;
 
@@ -14,6 +18,7 @@ namespace Maple2.Server.Tests.Core;
 // strings. A packet exception is sent with the key sock_exception and the value
 // "CGameSocket::ProcessPacket <the exception's text>"; a socket read error's text names the op, the offset and the
 // read, other exceptions' texts do not.
+[NonParallelizable] // the logger is process wide
 public class LogSendTests {
     private TestLoginSession test = null!;
     private LoginSession session = null!;
@@ -65,6 +70,48 @@ public class LogSendTests {
         Log("sock_exception", text);
 
         Assert.That(errors, Is.EqualTo(new[] { text }));
+    }
+
+    // The log of a read error shows the packet, but never a packet with a token: whoever holds it can take the player's
+    // place in the move.
+    [TestCase(SendOp.LoginToGame)]
+    [TestCase(SendOp.GameToLogin)]
+    [TestCase(SendOp.GameToGame)]
+    [TestCase(SendOp.NewsNotification)]
+    public void SocketReadError_LogsNoToken(SendOp op) {
+        string line = LoggedReadError(op);
+
+        Assert.Multiple(() => {
+            Assert.That(line, Does.Contain(op.ToString()));
+            Assert.That(line, Does.Not.Contain("5A A5 5A A5"));
+        });
+    }
+
+    [Test]
+    public void SocketReadError_LogsAnotherPacket() {
+        Assert.That(LoggedReadError(SendOp.Notice), Does.Contain("5A A5 5A A5"));
+    }
+
+    private string LoggedReadError(SendOp op) {
+        List<string> lines = [];
+        ILogger before = Serilog.Log.Logger;
+        Serilog.Log.Logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            var writer = Packet.Of(op);
+            writer.WriteByte();
+            writer.Write<ulong>(0xA55AA55AA55AA55A);
+            session.Send(writer);
+            Log("sock_exception", $"CGameSocket::ProcessPacket [type={(int) op}][offset=14][hint=4]");
+        } finally {
+            Serilog.Log.Logger = before;
+        }
+        return string.Join("\n", lines);
+    }
+
+    private sealed class Lines(List<string> lines) : ILogEventSink {
+        public void Emit(LogEvent logEvent) {
+            lines.Add(logEvent.RenderMessage());
+        }
     }
 
     // An exception whose text is not a socket read error is still logged and reported.
