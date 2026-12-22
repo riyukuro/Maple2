@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using Caching;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
@@ -69,6 +70,33 @@ public class PlotCheckScheduleTests {
         Set("gameStorage", null);
         Assert.DoesNotThrow(() => world.FieldPlotExpiryCheck());
         Assert.That(scheduler.Count, Is.EqualTo(1));
+    }
+
+    // A plot given up an hour ago opens in three days (the waiting time), another one runs out in an hour or in five
+    // days: the first one due is the one the next check waits for.
+    [TestCase(1, 1)]
+    [TestCase(120, 71)]
+    public void TheSoonestPlot_IsTheOneDueFirst(int ownedHours, int dueHours) {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        AddPlot(0, 1, now.AddHours(-1));
+        AddPlot(Owner, 2, now.AddHours(ownedHours));
+
+        using GameStorage.Request db = test.Storage.Context();
+        PlotInfo? plot = db.GetSoonestPlotFromExpire(TimeSpan.FromDays(3));
+        Assert.That(plot?.ExpiryTime, Is.EqualTo(now.AddHours(dueHours).ToUnixTimeSeconds()).Within(5));
+    }
+
+    // The next check is at the first plot due, and a day away at most: a plot given up meanwhile has no check of its own.
+    [TestCase(1, 1)]
+    [TestCase(24 * 30, 24)]
+    public void TheNextCheck_IsADayAwayAtMost(int ownedHours, int nextHours) {
+        AddPlot(Owner, 1, DateTimeOffset.UtcNow.AddHours(ownedHours));
+        long start = Environment.TickCount64;
+        world.FieldPlotExpiryCheck();
+        var timed = (System.Collections.IList) typeof(EventQueue).GetField("timedEvents", Any)!.GetValue(scheduler)!;
+        Assert.That(timed, Has.Count.EqualTo(1));
+        long due = (long) timed[0]!.GetType().GetProperty("ExecutionTime", Any)!.GetValue(timed[0])!;
+        Assert.That(TimeSpan.FromMilliseconds(due - start), Is.EqualTo(TimeSpan.FromHours(nextHours)).Within(TimeSpan.FromMinutes(1)));
     }
 
     // The debug command's check, asked for twice: the plot is taken back, and no second chain of checks starts.

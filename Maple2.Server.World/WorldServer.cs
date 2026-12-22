@@ -614,6 +614,9 @@ public class WorldServer : ILoginGate {
     }
 
     private static readonly TimeSpan PlotRetryDelay = TimeSpan.FromMinutes(1);
+    // The longest time between two checks: a plot that is given up after a check is due earlier than the plot that
+    // check found, and nothing queues a check for it.
+    private static readonly TimeSpan PlotCheckInterval = TimeSpan.FromDays(1);
 
     // The scheduled check: it queues the next one whatever this one ran into (a task run once that throws is dropped by
     // the scheduler, and no plot would expire until the World server restarts).
@@ -680,7 +683,10 @@ public class WorldServer : ILoginGate {
                 delay = TimeSpan.Zero;
             }
         } else {
-            delay = TimeSpan.FromDays(1); // Default to 1 day if no plots are found
+            delay = PlotCheckInterval; // No plot is due
+        }
+        if (delay > PlotCheckInterval) {
+            delay = PlotCheckInterval;
         }
         if (retry && delay < PlotRetryDelay) {
             delay = PlotRetryDelay; // A plot not taken back is still the soonest: do not check again at once

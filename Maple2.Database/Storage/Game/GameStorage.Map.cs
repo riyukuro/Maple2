@@ -375,16 +375,20 @@ public partial class GameStorage {
             }
         }
 
+        // The plot that is due first, with the time it is due as its ExpiryTime: an owned plot at its expiry, one that
+        // was given up (no owner) when its waiting time after that is over. Nothing is written.
         public PlotInfo? GetSoonestPlotFromExpire(TimeSpan ugcHomeSaleWaitingTime) {
-            IQueryable<UgcMap> maps = Context.UgcMap.Where(map => map.ExpiryTime > DateTimeOffset.MinValue && !map.Indoor);
+            List<UgcMap> maps = Context.UgcMap.AsNoTracking()
+                .Where(map => map.ExpiryTime > DateTimeOffset.MinValue && !map.Indoor)
+                .ToList();
             foreach (UgcMap map in maps) {
                 if (map.OwnerId == 0) {
                     map.ExpiryTime = map.ExpiryTime.Add(ugcHomeSaleWaitingTime);
                 }
             }
-            UgcMap? model = maps.OrderBy(map => map.ExpiryTime).FirstOrDefault();
 
-            return model == null ? null : ToPlotInfo(model);
+            // A plot that is in no map any more is never due.
+            return maps.Select(map => ToPlotInfo(map, fix: false)).Where(plot => plot != null).MinBy(plot => plot!.ExpiryTime);
         }
 
         public List<PlotInfo> GetPlotsToExpire() {
