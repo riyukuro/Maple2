@@ -320,6 +320,9 @@ public class BeautyHandler : FieldPacketHandler {
         // Only for cap rotation/positioning. Used in mirror npc and also when changing hair while hat is equipped.
         if (cosmetic.Type.IsHat) {
             var appearance = packet.ReadClass<CapAppearance>();
+            if (!appearance.HasFiniteValues()) {
+                return;
+            }
             cosmetic.Appearance = appearance;
             session.Field?.Broadcast(ItemUpdatePacket.Update(session.Player, cosmetic));
             return;
@@ -703,6 +706,10 @@ public class BeautyHandler : FieldPacketHandler {
 
             // The colors are read before the fee is taken: a short packet charges nothing.
             ItemAppearance appearance = BeautyRules.ReadDyeColors(packet, item.EquipSlot() == EquipSlot.CP);
+            if (!appearance.HasFiniteValues()) {
+                session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
+                continue;
+            }
             if (!Equals(appearance.Color, item.Appearance?.Color) && RefusedColor(session, appearance.Color)) {
                 continue;
             }
@@ -1072,7 +1079,8 @@ public class BeautyHandler : FieldPacketHandler {
         return stored;
     }
 
-    // The new item with the appearance the packet carries; nothing is stored yet.
+    // The new item with the appearance the packet carries; nothing is stored yet. Null for an appearance with a value
+    // that is not a finite number.
     private static Item? ReadBeauty(GameSession session, IByteReader packet, int itemId) {
         Item? newCosmetic = session.Field?.ItemDrop.CreateItem(itemId, 1, 1);
         if (newCosmetic == null) {
@@ -1088,6 +1096,6 @@ public class BeautyHandler : FieldPacketHandler {
         } else {
             newCosmetic.Appearance = packet.ReadClass<ItemAppearance>();
         }
-        return newCosmetic;
+        return newCosmetic.Appearance.HasFiniteValues() ? newCosmetic : null;
     }
 }

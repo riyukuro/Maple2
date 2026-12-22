@@ -18,6 +18,9 @@ public class ItemAppearance : IByteSerializable, IByteDeserializable {
         return (ItemAppearance) MemberwiseClone();
     }
 
+    // Whether every length and position is a finite number. A client's own are; one that is not cannot be stored.
+    public virtual bool HasFiniteValues() => true;
+
     public virtual void WriteTo(IByteWriter writer) {
         writer.Write<EquipColor>(Color);
     }
@@ -48,6 +51,12 @@ public sealed class HairAppearance : ItemAppearance {
 
     public override HairAppearance Clone() {
         return (HairAppearance) MemberwiseClone();
+    }
+
+    public override bool HasFiniteValues() {
+        return float.IsFinite(BackLength) && float.IsFinite(FrontLength)
+            && float.IsFinite(BackPosition1.LengthSquared()) && float.IsFinite(BackPosition2.LengthSquared())
+            && float.IsFinite(FrontPosition1.LengthSquared()) && float.IsFinite(FrontPosition2.LengthSquared());
     }
 
     public override void WriteTo(IByteWriter writer) {
@@ -89,6 +98,10 @@ public sealed class DecalAppearance : ItemAppearance {
         return (DecalAppearance) MemberwiseClone();
     }
 
+    public override bool HasFiniteValues() {
+        return float.IsFinite(Position1) && float.IsFinite(Position2) && float.IsFinite(Position3) && float.IsFinite(Position4);
+    }
+
     public override void WriteTo(IByteWriter writer) {
         writer.Write<EquipColor>(Color);
         writer.WriteFloat(Position1);
@@ -124,6 +137,11 @@ public sealed class CapAppearance : ItemAppearance {
 
     public override CapAppearance Clone() {
         return (CapAppearance) MemberwiseClone();
+    }
+
+    public override bool HasFiniteValues() {
+        return float.IsFinite(Position1.LengthSquared()) && float.IsFinite(Position2.LengthSquared())
+            && float.IsFinite(Position3.LengthSquared()) && float.IsFinite(Position4.LengthSquared()) && float.IsFinite(Unknown);
     }
 
     public override void WriteTo(IByteWriter writer) {

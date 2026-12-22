@@ -53,7 +53,7 @@ public class BuddyEmoteReachTests {
         }));
     }
 
-    private static void Accept(Scene scene, Vector3 start) {
+    private static void Accept(Scene scene, Vector3 start, float rotation = 90) {
         new BuddyEmoteHandler().Handle(scene.Invited.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(3);
             writer.WriteInt(Emote);
@@ -64,7 +64,7 @@ public class BuddyEmoteReachTests {
             writer.WriteFloat(start.X);
             writer.WriteFloat(start.Y);
             writer.WriteFloat(start.Z);
-            writer.WriteFloat(90);
+            writer.WriteFloat(rotation);
         }));
     }
 
@@ -113,6 +113,19 @@ public class BuddyEmoteReachTests {
             Assert.That(scene.Inviter.TakeSent(), Is.EqualTo(new[] { TooFar }));
             Assert.That(scene.Invited.TakeSent(), Is.EqualTo(new[] { TooFar }));
             Assert.That(scene.Invited.Session.BuddyEmoteInvites.Has(scene.Inviter.Session.CharacterId), Is.False);
+        });
+    }
+
+    [TestCase(float.NaN)]
+    [TestCase(float.PositiveInfinity)]
+    public void AnAcceptWithoutAFiniteRotation_IsRefused(float rotation) {
+        Scene scene = Start(200);
+        Invite(scene);
+        scene.Invited.TakeSent();
+        Accept(scene, new Vector3(250, 0, 0), rotation);
+        Assert.Multiple(() => {
+            Assert.That(scene.Inviter.TakeSent(), Is.EqualTo(new[] { TooFar }));
+            Assert.That(scene.Invited.TakeSent(), Is.EqualTo(new[] { TooFar }));
         });
     }
 

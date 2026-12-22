@@ -374,6 +374,19 @@ public class HomeActionHandlerTests {
         Assert.That(SentHex(), Does.Contain(Convert.ToHexString(HomeActionPacket.HitBall(ball, Velocity, Angular).ToArray())));
     }
 
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    public void Ball_Move_NonFinite_Dropped(int which) {
+        FieldGuideObject ball = GiveBall();
+        Vector3 before = ball.Position;
+        var bad = new Vector3(0, float.NaN, 0);
+
+        BallPacket(2, BallId, which == 0 ? bad : Coord, which == 1 ? bad : Velocity, which == 2 ? bad : Angular);
+
+        Assert.That(ball.Position, Is.EqualTo(before));
+    }
+
     [Test]
     public void Ball_Hit_NonFiniteForce_Dropped() {
         GiveBall();

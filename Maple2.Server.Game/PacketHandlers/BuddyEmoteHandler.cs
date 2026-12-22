@@ -118,8 +118,10 @@ public class BuddyEmoteHandler : FieldPacketHandler {
             session.Send(BuddyEmotePacket.Error(s_couple_emotion_failed_accept_cannot_find_request_user));
             return;
         }
-        // The start point the accepting client chose has to lie near it, and the two players near each other.
-        if (!BuddyEmoteRules.InReach(session.Player.Position, sender.Position)
+        // The start point the accepting client chose has to lie near it, and the two players near each other; the
+        // rotation both are turned to has to be a finite number.
+        if (!float.IsFinite(rotationZ)
+            || !BuddyEmoteRules.InReach(session.Player.Position, sender.Position)
             || !BuddyEmoteRules.StartInReach(session.Player.Position, senderPosition)) {
             session.Send(BuddyEmotePacket.Error(s_couple_emotion_failed_teleport_limit_distance));
             sender.Session.Send(BuddyEmotePacket.Error(s_couple_emotion_failed_teleport_limit_distance));
