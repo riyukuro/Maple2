@@ -97,22 +97,21 @@ public static class MapleSurvivalProgress {
             session.Send(SurvivalPacket.UpdateStats(account));
             return;
         }
-        // The pass and the merets taken are stored together at once, before the bonus item is a row (Add with commit,
-        // a mail): left to the session save, a crash kept the bonus item and gave the merets back with no pass. A crash
-        // between this store and the bonus row loses the bonus, never pays twice. A refused store buys nothing.
+        // The pass, the merets taken and the bonus item's row are stored in one transaction (StoredGift). Before, the
+        // bonus was written after the pass's own save, so a crash or a failed write in between lost it. A refused store
+        // buys nothing.
         account.ActiveGoldPass = true;
-        if (!session.TrySavePurchase(db => db.SavePlayer(session.Player), undo: () => {
-                account.ActiveGoldPass = false;
-                session.Currency.ReturnMeret(purchase.Value.Cost);
-            })) {
+        StoredGift? gift = StoredGift.Store(session, bonus == null ? [] : [bonus], alsoSave: db => db.SavePlayer(session.Player), undo: () => {
+            account.ActiveGoldPass = false;
+            session.Currency.ReturnMeret(purchase.Value.Cost);
+        });
+        if (gift == null) {
             Serilog.Log.Error("Survival pass of {CharacterId} not stored, not bought", session.CharacterId);
             session.Send(SurvivalPacket.UpdateStats(account));
             return;
         }
         session.Currency.NotifyMeretTaken(purchase.Value.Cost);
-        if (bonus != null && (session.Field == null || !session.Item.Inventory.Add(bonus, true))) {
-            session.Item.MailOrKeep(bonus);
-        }
+        gift.Hand();
         // survival_buy_gold_pass (23200042 "(Account) Royalety: Activate {0} Gold Royale Pass").
         session.ConditionUpdate(ConditionType.survival_buy_gold_pass);
         session.Send(MapleSurvivalPacket.PassProgress(0, 0));

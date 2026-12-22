@@ -373,4 +373,30 @@ public class MapleSurvivalPassTests {
             Assert.That(test.Errors, Is.Empty);
         });
     }
+
+    // The bonus item's row cannot be written: no pass and no merets taken, in the database too, and the buy can be
+    // repeated. Before, the pass and the merets were stored first and the bonus item was lost.
+    [Test]
+    public void BuyPass_TheBonusItemIsNotStored_NothingIsBought() {
+        GameSession session = Start(new MapleSurvivalPassBundle(700, 1500, BonusItemId));
+        test.FailSave = TestGameSession.NewItem(BonusItemId);
+
+        MapleSurvivalProgress.BuyPass(session, true, 1500);
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Value.Account.ActiveGoldPass, Is.False);
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+            Assert.That(StoredItems(BonusItemId), Is.EqualTo(0));
+        });
+
+        MapleSurvivalProgress.BuyPass(session, true, 1500);
+        MapleSurvivalProgress.BuyPass(session, true, 1500); // the pass is held: nothing more
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Value.Account.ActiveGoldPass, Is.True);
+            Assert.That(session.Currency.Meret, Is.EqualTo(3500));
+            Assert.That(Amount(session, BonusItemId), Is.EqualTo(1));
+        });
+    }
 }
