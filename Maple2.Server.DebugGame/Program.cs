@@ -47,7 +47,7 @@ if (!Locale.TryRead(out _, out string localeError)) {
 AddChannelResponse? response = null;
 try {
     GrpcChannel channel = GrpcChannel.ForAddress(Target.GrpcWorldUri);
-    var worldClient = new WorldClient(channel);
+    var worldClient = new WorldClient(channel.WithGrpcSecret());
     response = worldClient.AddChannel(new AddChannelRequest {
         GameIp = Target.GameIp.ToString(),
         GrpcGameIp = Target.GrpcGameIp,
@@ -65,10 +65,11 @@ IConfigurationRoot configRoot = new ConfigurationBuilder()
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(configRoot)
     .CreateLogger();
+GrpcSecret.WarnOfSettings();
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseKestrel(options => {
-    options.Listen(new IPEndPoint(Target.BindAddress, response.GrpcPort), listen => {
+    options.Listen(new IPEndPoint(Target.GrpcBindAddress, response.GrpcPort), listen => {
         listen.Protocols = HttpProtocols.Http2;
     });
 });

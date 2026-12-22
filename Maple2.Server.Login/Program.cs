@@ -42,21 +42,22 @@ IConfigurationRoot configRoot = new ConfigurationBuilder()
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(configRoot)
     .CreateLogger();
+GrpcSecret.WarnOfSettings();
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseKestrel(options => {
     Action<ListenOptions> grpc = listen => listen.Protocols = HttpProtocols.Http2;
-    if (Target.BindAddress.Equals(IPAddress.Loopback)) {
+    if (Target.GrpcBindAddress.Equals(IPAddress.Loopback)) {
         options.ListenLocalhost(Target.GrpcLoginPort, grpc);
     } else {
-        options.Listen(new IPEndPoint(Target.BindAddress, Target.GrpcLoginPort), grpc);
+        options.Listen(new IPEndPoint(Target.GrpcBindAddress, Target.GrpcLoginPort), grpc);
     }
 });
 
 builder.Logging.ClearProviders();
 builder.Logging.AddSerilog(dispose: true);
 
-builder.Services.AddGrpc();
+builder.Services.AddGrpc(GrpcSecret.Check);
 builder.Services.RegisterModule<WorldClientModule>();
 builder.Services.AddMemoryCache();
 

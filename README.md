@@ -116,6 +116,8 @@ Servers:
 | `NOTICE_BANNER`, `NOTICE_LOGIN` | World | off | `1` turns on the notice banner at field entry and the login notice at start. The GM command `noticedialog` changes them while the server runs. See "Notice config" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MAIL_ORPHANED_DOLL_ITEMS` | World | off | `1` mails the items of fitting dolls whose cube is gone back to their owners at world start. Unset, they are only logged. |
 | `GAME_CHANNEL` | Game | unset | The channel id this Game server is started for (`0` with instanced content, else 1 and up). The World server gives it that id or none: while another Game server holds the id, it asks again for up to 150 s, then stops with exit code 3 (2 for a value that is not an id). Unset, the World server picks the id (the smallest free one). For several Game servers on one host started by a script. |
+| `GRPC_BIND_IP` | World, Login, Game | loopback | The address the internal gRPC ports listen on. Unset, `MS2_BIND_IP` does not open them, except in a container whose `GRPC_*_IP` peers are other hosts (`compose.yml`). Set it when World, Login and Game run on several hosts, to an address of their private network. |
+| `GRPC_SECRET` | World, Login, Game, Web | unset | The same text on every server: World and Login then refuse an internal call without it. It is not encrypted on the way, and the Game servers' own gRPC port does not check it yet, so keep these ports on a private network. |
 | `GRPC_LOGIN_PORT`, `GAME_PORT_BASE`, `GRPC_CHANNEL_PORT_BASE` | all | 21000, 20002, 21002 | Ports that upstream fixes in the code. |
 | `TST_CMD_FILE`, `TST_PKT_DIR` | Game; all | unset | **Test hooks. Never set them on a server others can reach.** `TST_CMD_FILE` runs chat commands from a file as the logged-in player. `TST_PKT_DIR` logs every packet the clients send, chat included. See [Two local changes](FORK.md#two-local-changes-a-server-operator-must-know). |
 
@@ -126,7 +128,9 @@ Servers:
 - Run Release builds (`dotnet run -c Release`; the Docker images are). A Debug build stops at a failed check and can log
   whole packets.
 - Publish only the client ports: Login 20001, the Game channels from 20002, and Web. The database and the gRPC ports
-  (21000 and up) are for the servers themselves; keep them behind the firewall.
+  (21000 and up) are for the servers themselves; keep them behind the firewall. The gRPC ports listen on loopback, also with
+  `MS2_BIND_IP` set. Only for servers on several hosts, set `GRPC_BIND_IP` to an address of their private network, and the
+  same `GRPC_SECRET` on all of them.
 - Set `DB_PASSWORD` to your own password.
 - The login dialog of the original client sends the password unencrypted. With `WEB_HTTPS_PORT` and `LOGIN_TICKET_URL`, clients
   that know the ticket login send it over HTTPS; `PASSWORD_LOGIN=false` then refuses the dialog.

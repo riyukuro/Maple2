@@ -83,6 +83,33 @@ public static class Target {
     public static readonly IPAddress BindAddress =
         IPAddress.TryParse(Environment.GetEnvironmentVariable("MS2_BIND_IP"), out IPAddress? bindAddress) ? bindAddress : IPAddress.Loopback;
 
+    // Address the internal gRPC listeners (World, Login, each Game server) bind to: GRPC_BIND_IP, see ParseGrpcBindAddress.
+    public static readonly IPAddress GrpcBindAddress;
+
+    // GRPC_SECRET: set to the same text on every server, the internal gRPC calls carry it and a server refuses a call
+    // without it (Network/GrpcSecret.cs). Empty = not checked.
+    public static readonly string GrpcSecret = Environment.GetEnvironmentVariable("GRPC_SECRET")?.Trim() ?? string.Empty;
+
+    // The internal calls have no login: whoever reaches a gRPC port can use them. So the gRPC listeners do not follow
+    // MS2_BIND_IP, which opens the client ports, past loopback without a GRPC_BIND_IP. The exception is a container
+    // whose peers (GRPC_WORLD_IP, GRPC_LOGIN_IP, GRPC_GAME_IP) are other hosts, as in compose.yml: its servers reach
+    // each other over the compose network only, so it listens where MS2_BIND_IP says. With host networking the peers
+    // are loopback, and so is the listener.
+    public static IPAddress ParseGrpcBindAddress(string? value, bool isContainer, IPAddress bindAddress, params string?[] peers) {
+        if (IPAddress.TryParse(value, out IPAddress? address)) {
+            return address;
+        }
+        return IPAddress.IsLoopback(bindAddress) || (isContainer && peers.Any(OtherHost)) ? bindAddress : IPAddress.Loopback;
+    }
+
+    // True when a peer setting names another host than this one's loopback; unset is loopback.
+    public static bool OtherHost(string? peer) {
+        if (string.IsNullOrWhiteSpace(peer) || peer.Trim().Equals("localhost", StringComparison.OrdinalIgnoreCase)) {
+            return false;
+        }
+        return !IPAddress.TryParse(peer, out IPAddress? address) || !IPAddress.IsLoopback(address);
+    }
+
     // The networks whose players are at a PC bang (grade 1): PCBANG_IP_RANGES, a comma list of CIDR networks
     // ("203.0.113.0/24,198.51.100.7/32"). Unset = none, so no player gets the PC bang bonus but by the pcbang command.
     public static readonly IReadOnlyList<IPNetwork> PcBangNetworks = ParseNetworks(Environment.GetEnvironmentVariable("PCBANG_IP_RANGES"));
@@ -144,6 +171,9 @@ public static class Target {
                 GrpcGameIp = grpcGameIpEnv;
             }
         }
+
+        GrpcBindAddress = ParseGrpcBindAddress(Environment.GetEnvironmentVariable("GRPC_BIND_IP"), isDocker, BindAddress,
+            grpcWorldIpEnv, Environment.GetEnvironmentVariable("GRPC_LOGIN_IP"), grpcGameIpEnv);
 
         string webIP = Environment.GetEnvironmentVariable("WEB_IP") ?? "localhost";
         string webPort = Environment.GetEnvironmentVariable("WEB_PORT") ?? "4000";

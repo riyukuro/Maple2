@@ -1,0 +1,108 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Grpc.AspNetCore.Server;
+using Grpc.Core;
+using Grpc.Core.Interceptors;
+using Grpc.Net.ClientFactory;
+using Maple2.Server.Core.Constants;
+using Microsoft.Extensions.DependencyInjection;
+using Serilog;
+
+namespace Maple2.Server.Core.Network;
+
+// The shared secret of the internal gRPC calls (GRPC_SECRET). A client with one sends it (hashed, so that any text fits
+// a header) with every call; a server with one refuses every call without it, whatever the service. The calls are not
+// encrypted: over a network others can listen on, they need a tunnel of their own.
+public sealed class GrpcSecret : Interceptor {
+    public const string Header = "x-server-secret";
+
+    private readonly string value;
+
+    public GrpcSecret(string secret) {
+        value = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+    }
+
+    // For AddGrpc: every service of the server checks the secret, when there is one.
+    public static void Check(GrpcServiceOptions options) => Check(options, Target.GrpcSecret);
+
+    public static void Check(GrpcServiceOptions options, string secret) {
+        if (secret.Length > 0) {
+            options.Interceptors.Add<GrpcSecret>(secret);
+        }
+    }
+
+    // One line at start for settings that leave the internal calls open, or that no other host can reach.
+    public static void WarnOfSettings() {
+        bool loopback = IPAddress.IsLoopback(Target.GrpcBindAddress);
+        if (!loopback && Target.GrpcSecret.Length == 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GRPC_BIND_IP"))) {
+            Log.Warning("The internal gRPC port listens on {Address} without a GRPC_SECRET: whoever reaches it controls the server", Target.GrpcBindAddress);
+        }
+        string[] peers = ["GRPC_WORLD_IP", "GRPC_LOGIN_IP", "GRPC_GAME_IP"];
+        if (loopback && peers.Any(peer => Target.OtherHost(Environment.GetEnvironmentVariable(peer)))) {
+            Log.Warning("The internal gRPC port listens on {Address} only; servers on other hosts need GRPC_BIND_IP here", Target.GrpcBindAddress);
+        }
+    }
+
+    private void Require(ServerCallContext context) {
+        string sent = context.RequestHeaders.GetValue(Header) ?? string.Empty;
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(sent), Encoding.UTF8.GetBytes(value))) {
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "GRPC_SECRET differs"));
+        }
+    }
+
+    public override Task<TResponse> UnaryServerHandler<TRequest, TResponse>(TRequest request, ServerCallContext context,
+        UnaryServerMethod<TRequest, TResponse> continuation) {
+        Require(context);
+        return continuation(request, context);
+    }
+
+    public override Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream,
+        ServerCallContext context, ClientStreamingServerMethod<TRequest, TResponse> continuation) {
+        Require(context);
+        return continuation(requestStream, context);
+    }
+
+    public override Task ServerStreamingServerHandler<TRequest, TResponse>(TRequest request, IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context, ServerStreamingServerMethod<TRequest, TResponse> continuation) {
+        Require(context);
+        return continuation(request, responseStream, context);
+    }
+
+    public override Task DuplexStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream,
+        IServerStreamWriter<TResponse> responseStream, ServerCallContext context, DuplexStreamingServerMethod<TRequest, TResponse> continuation) {
+        Require(context);
+        return continuation(requestStream, responseStream, context);
+    }
+
+    // A client call's headers with the secret; the caller's own headers stay as they are.
+    internal Metadata Sent(Metadata? headers) {
+        var sent = new Metadata();
+        foreach (Metadata.Entry entry in headers ?? Metadata.Empty) {
+            sent.Add(entry);
+        }
+        sent.Add(Header, value);
+        return sent;
+    }
+}
+
+public static class GrpcSecretExtensions {
+    // The calls of this client carry the secret, when there is one.
+    public static CallInvoker WithGrpcSecret(this ChannelBase channel) => channel.WithGrpcSecret(Target.GrpcSecret);
+
+    public static CallInvoker WithGrpcSecret(this ChannelBase channel, string secret) {
+        CallInvoker invoker = channel.CreateCallInvoker();
+        return secret.Length == 0 ? invoker : invoker.Intercept(new GrpcSecret(secret).Sent);
+    }
+
+    public static IHttpClientBuilder AddGrpcSecret(this IHttpClientBuilder client) => client.AddGrpcSecret(Target.GrpcSecret);
+
+    public static IHttpClientBuilder AddGrpcSecret(this IHttpClientBuilder client, string secret) {
+        if (secret.Length > 0) {
+            var sender = new GrpcSecret(secret);
+            client.Services.Configure<GrpcClientFactoryOptions>(client.Name, options => options.CallOptionsActions.Add(call =>
+                call.CallOptions = call.CallOptions.WithHeaders(sender.Sent(call.CallOptions.Headers))));
+        }
+        return client;
+    }
+}

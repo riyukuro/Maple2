@@ -52,6 +52,7 @@ IConfigurationRoot configRoot = new ConfigurationBuilder()
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(configRoot)
     .CreateLogger();
+GrpcSecret.WarnOfSettings();
 
 // Check for the --instanced parameter
 bool overrideInstanced = args.Contains("--instanced");
@@ -75,7 +76,7 @@ if (!string.IsNullOrEmpty(namedChannelEnv) && namedChannel == null) {
 long askedSince = Environment.TickCount64;
 
 GrpcChannel channel = GrpcChannel.ForAddress(Target.GrpcWorldUri);
-var worldClient = new WorldClient(channel);
+var worldClient = new WorldClient(channel.WithGrpcSecret());
 while (attempt < maxRetries) {
     try {
         var request = new AddChannelRequest {
@@ -142,7 +143,7 @@ var startRegister = new System.Threading.Timer(_ => {
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseKestrel(options => {
-    options.Listen(new IPEndPoint(Target.BindAddress, response.GrpcPort), listen => {
+    options.Listen(new IPEndPoint(Target.GrpcBindAddress, response.GrpcPort), listen => {
         listen.Protocols = HttpProtocols.Http2;
     });
 });

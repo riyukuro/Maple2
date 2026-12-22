@@ -9,6 +9,7 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Modules;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Login.Service;
 using Maple2.Tools;
 using Maple2.Server.Web;
@@ -80,12 +81,12 @@ builder.Logging.AddSerilog(dispose: true);
 builder.Services.AddGrpcClient<Login.LoginClient>(options => {
     string loginService = Environment.GetEnvironmentVariable("GRPC_LOGIN_IP") ?? IPAddress.Loopback.ToString();
     options.Address = new Uri($"http://{loginService}:{Target.GrpcLoginPort}");
-});
+}).AddGrpcSecret();
 
 // The web login asks the world for its tickets (LoginTicketController).
 builder.Services.AddGrpcClient<Maple2.Server.Global.Service.Global.GlobalClient>(options => {
     options.Address = Target.GrpcWorldUri;
-});
+}).AddGrpcSecret();
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
 builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {

@@ -5,6 +5,7 @@ using Autofac.Extensions.DependencyInjection;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Modules;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
 using Maple2.Server.Login.Service;
 using Maple2.Server.World;
@@ -39,10 +40,11 @@ IConfigurationRoot configRoot = new ConfigurationBuilder()
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(configRoot)
     .CreateLogger();
+GrpcSecret.WarnOfSettings();
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseKestrel(options => {
-    options.Listen(new IPEndPoint(Target.BindAddress, Target.GrpcWorldPort), listen => {
+    options.Listen(new IPEndPoint(Target.GrpcBindAddress, Target.GrpcWorldPort), listen => {
         listen.Protocols = HttpProtocols.Http2;
     });
 });
@@ -50,13 +52,13 @@ builder.WebHost.UseKestrel(options => {
 builder.Logging.ClearProviders();
 builder.Logging.AddSerilog(dispose: true);
 
-builder.Services.AddGrpc();
+builder.Services.AddGrpc(GrpcSecret.Check);
 builder.Services.AddMemoryCache();
 
 builder.Services.AddGrpcClient<Login.LoginClient>(options => {
     string loginService = Environment.GetEnvironmentVariable("GRPC_LOGIN_IP") ?? IPAddress.Loopback.ToString();
     options.Address = new Uri($"http://{loginService}:{Target.GrpcLoginPort}");
-});
+}).AddGrpcSecret();
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
 builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {

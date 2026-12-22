@@ -2,6 +2,8 @@
 # ports reach it (a server on the container's loopback, the default outside docker, is reachable by neither). The host
 # side of the published ports is MS2_BIND_IP from .env, loopback when unset, as outside docker. Only the client ports
 # are published: the gRPC ports are reached over the compose network, and mysql stays on the host's loopback.
+# The gRPC ports follow MS2_BIND_IP here because the GRPC_*_IP peers are other containers. An override that uses host
+# networking sets those to 127.0.0.1, and the gRPC ports then stay on the host's loopback (or where GRPC_BIND_IP says).
 services:
   # One-shot DB migration + metadata ingestion. Runs manually, not with the stack.
   #   docker compose --profile ingest run --rm file-ingest
