@@ -7,10 +7,13 @@ using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
 using Maple2.Tools;
 using System.Net;
+using Serilog;
 
 namespace Maple2.Server.Game.Commands;
 
 public class BanCommand : GameCommand {
+    private static ILogger Logger => Log.Logger.ForContext<BanCommand>();
+
     private readonly GameSession session;
 
     public BanCommand(GameSession session) : base(AdminPermissions.Ban, "ban", "Ban a player by character name.") {
@@ -93,6 +96,7 @@ public class BanCommand : GameCommand {
 
         string details = $"banned_by_id={session.AccountId};banned_by_name={session.PlayerName};issued_at={DateTime.UtcNow:O};expires_at={(expiryUtc?.ToString("O") ?? "permanent")}";
         long banIdNew = db.CreateBan(targetAccount.Id, reason, duration, details);
+        LogBan("account", targetAccount.Id, banIdNew);
         string durationLabel = expiryUtc == null ? "Permanently" : $"until {expiryUtc:yyyy-MM-dd HH:mm:ss} UTC";
         ctx.Console.Out.WriteLine($"Banned '{targetAccount.Username}' (Account {targetAccount.Id}) {durationLabel}. BanId={banIdNew} Reason='{reason}'.");
 
@@ -116,6 +120,7 @@ public class BanCommand : GameCommand {
         }
         string details = $"banned_by_id={session.AccountId};banned_by_name={session.PlayerName};ip={ip};issued_at={DateTime.UtcNow:O};expires_at=permanent";
         long banId = db.CreateBan(targetAccount.Id, reason, null, details, ipAddress: ip);
+        LogBan("address", targetAccount.Id, banId);
         ctx.Console.Out.WriteLine($"IP banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. IP={ip} BanId={banId} Reason='{reason}'.");
 
         Kick(characterId, targetAccount.Username);
@@ -134,9 +139,16 @@ public class BanCommand : GameCommand {
         }
         string details = $"banned_by_id={session.AccountId};banned_by_name={session.PlayerName};machine_id={machineId:N};issued_at={DateTime.UtcNow:O};expires_at=permanent";
         long banId = db.CreateBan(targetAccount.Id, reason, null, details, machineId: machineId);
+        LogBan("hardware", targetAccount.Id, banId);
         ctx.Console.Out.WriteLine($"Hardware banned '{targetAccount.Username}' (Account {targetAccount.Id}) permanently. MachineId={machineId} BanId={banId} Reason='{reason}'.");
 
         Kick(characterId, targetAccount.Username);
+    }
+
+    // Who banned whom, by id. The banned address and machine id stay in the ban's row.
+    private void LogBan(string type, long accountId, long banId) {
+        Logger.Information("Staff account {StaffAccountId} character {StaffCharacterId} banned account {AccountId}: {Type} ban {BanId}",
+            session.AccountId, session.CharacterId, accountId, type, banId);
     }
 
     // The kick runs off the field's thread (GameSession.Kick); the GM is told once the World answers, if it failed.
@@ -201,6 +213,8 @@ public class BanInfoCommand : GameCommand {
 }
 
 public class UnbanCommand : GameCommand {
+    private static ILogger Logger => Log.Logger.ForContext<UnbanCommand>();
+
     private readonly GameSession session;
     public UnbanCommand(GameSession session) : base(AdminPermissions.Ban, "unban", "Remove bans by ID.") {
         this.session = session;
@@ -218,6 +232,8 @@ public class UnbanCommand : GameCommand {
         ids.AddRange(more);
         using GameStorage.Request db = session.GameStorage.Context();
         int removed = db.RemoveBansByIds(ids);
+        Logger.Information("Staff account {StaffAccountId} character {StaffCharacterId} removed {Count} ban(s) of {BanIds}",
+            session.AccountId, session.CharacterId, removed, ids);
         ctx.Console.Out.WriteLine(removed == 0 ? "No bans removed (IDs not found)." : $"Removed {removed} ban record(s).");
     }
 }

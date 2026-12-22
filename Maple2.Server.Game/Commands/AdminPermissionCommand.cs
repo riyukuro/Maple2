@@ -10,10 +10,13 @@ using Maple2.Server.Core.Sync;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Serilog;
 
 namespace Maple2.Server.Game.Commands;
 
 public class AdminPermissionCommand : GameCommand {
+    private static ILogger Logger => Log.Logger.ForContext<AdminPermissionCommand>();
+
     public AdminPermissionCommand(GameSession session) : base(AdminPermissions.Admin, "perm", "Set/Remove admin permissions.") {
         AddCommand(new SetCommand(session));
         AddCommand(new RemoveCommand(session));
@@ -62,6 +65,7 @@ public class AdminPermissionCommand : GameCommand {
             playerName = player.Value.Character.Name;
 
             player.AdminPermissions |= flag;
+            LogChange(session, player, "granted", flag);
             player.Session.CommandHandler.RegisterCommands();
             player.Session.Send(AdminPacket.Level(AdminLevel.Of(player.AdminPermissions)));
             SendGrade(player);
@@ -117,6 +121,7 @@ public class AdminPermissionCommand : GameCommand {
             }
 
             player.AdminPermissions &= ~flag;
+            LogChange(session, player, "removed", flag);
             if (!AdminLevel.IsGm(player.AdminPermissions)) {
                 player.InvisibleFromNpc = false;
                 player.DeathPower = false;
@@ -126,6 +131,12 @@ public class AdminPermissionCommand : GameCommand {
             SendGrade(player);
             ctx.Console.Out.WriteLine($"Permission {flag} removed from {playerName}.");
         }
+    }
+
+    // Who changed whose permissions, by id: the only record of it outside the account row.
+    private static void LogChange(GameSession staff, FieldPlayer player, string change, AdminPermissions flag) {
+        Logger.Information("Staff account {StaffAccountId} character {StaffCharacterId} {Change} permission {Flag}: account {AccountId} character {CharacterId}",
+            staff.AccountId, staff.CharacterId, change, flag, player.Session.AccountId, player.Session.CharacterId);
     }
 
     // The GM grade in party, guild and buddy views comes from the player info World keeps: tell it.
