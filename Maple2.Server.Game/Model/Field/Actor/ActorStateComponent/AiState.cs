@@ -35,13 +35,8 @@ public class AiState {
     private Dictionary<string, long> coolTimes = new();
     // The coolTimes keys written while the battle tree ran, cleared at the walk home (ResetBattleCooltimes).
     private readonly HashSet<string> battleCoolKeys = new();
-    // The field tick of the npc's last AI skill cast in battle, for its skill coolDown (NpcSkillCooldown).
-    private long? lastSkillCastTick;
-    // The stack index the running step took its entry from, so a skill node that waits out the coolDown runs again.
-    private int steppingIndex;
-    // The skill node that last waited out the coolDown after its prob passed: the next node processed, when it is this
-    // one, does not roll its prob again (one roll per decision, so prob="50" still casts half the time).
-    private SkillNode? cooldownWaited;
+    // The field tick from which the battle tree may cast again without a pace of its own (HasNoPace).
+    private long noPaceCastTick;
     private List<Node> reservedNodes = new List<Node>();
 
     private enum DecisionTreeType {
@@ -348,7 +343,6 @@ public class AiState {
         }
 
         int nextIndex = entry.LockIndex ? entry.Node.Entries.Length : index + 1;
-        steppingIndex = index;
 
         aiStack[last] = new StackEntry() {
             Node = entry.Node,
@@ -571,19 +565,12 @@ public class AiState {
         if (entry is Node node) {
             actor.AppendDebugMessage($"> Node: {entry.Name}\n");
 
-            bool rolled = cooldownWaited != null && ReferenceEquals(entry, cooldownWaited);
-            cooldownWaited = null;
-            if (!rolled && !AiNodeProb.Runs(AiNodeProb.Of(entry), Random.Shared)) {
+            if (!AiNodeProb.Runs(AiNodeProb.Of(entry), Random.Shared)) {
                 return;
             }
 
             if (KeepsBattle(entry)) {
                 HoldBattle();
-            }
-
-            if (entry is SkillNode skillNode && WaitsOutSkillCooldown(skillNode)) {
-                cooldownWaited = skillNode;
-                return;
             }
 
             ProcessNode((dynamic) entry);
@@ -639,32 +626,11 @@ public class AiState {
         SetNodeTask(task, node.Limit);
     }
 
-    // A battle skill node reached within the npc's skill coolDown of its last cast: the npc stands facing its target
-    // for the time left, and the step that reached the node (the node, or the select that picked it) runs again
-    // after it. The node's own cooltime and children wait with it. The battleEnd tree (also run at the death) casts
-    // at once.
-    private bool WaitsOutSkillCooldown(SkillNode node) {
-        if (currentTree != DecisionTreeType.Battle || aiStack.Count == 0) {
-            return false;
-        }
-
-        long wait = NpcSkillCooldown.Remaining(actor.Value.Metadata.Skill.Cooldown, lastSkillCastTick, actor.Field.FieldTick);
-        if (wait <= 0 || TryGetSkill(node.Idx) is null) {
-            return false;
-        }
-
-        StackEntry top = aiStack[^1];
-        aiStack[^1] = new StackEntry {
-            Node = top.Node,
-            Index = steppingIndex,
-            LockIndex = top.LockIndex,
-        };
-        SetNodeTask(actor.MovementState.TryStandby(actor.BattleState.Target, false), wait);
-        return true;
-    }
-
     // The node's level, when it has one, is the level cast (KR: 485 skill nodes in 29 files name one, e.g. a boss's
-    // idx 11 at level 2 in one phase), else the npc's own level of the skill.
+    // idx 11 at level 2 in one phase), else the npc's own level of the skill. The npc's skill coolDown (npc xml <skill
+    // coolDown>, the server pack's only) does not hold the cast back: in retail runs the next cast comes when the tree
+    // reaches it, sooner than the coolDown in 92% of the casts that can tell. The tree's own stands and cooltimes are the
+    // pace; only a cast that takes no time, with no stand after it (HasNoPace), keeps the coolDown.
     private void ProcessNode(SkillNode node) {
         SkillMetadata? skill = TryGetSkill(node.Idx, node.Level);
 
@@ -672,8 +638,11 @@ public class AiState {
             return;
         }
 
-        if (currentTree == DecisionTreeType.Battle) {
-            lastSkillCastTick = actor.Field.FieldTick;
+        if (currentTree == DecisionTreeType.Battle && HasNoPace(node, skill)) {
+            if (actor.Field.FieldTick < noPaceCastTick) {
+                return;
+            }
+            noPaceCastTick = actor.Field.FieldTick + actor.Value.Metadata.Skill.Cooldown;
         }
 
         NpcTask task = actor.CastAiSkill(skill.Id, skill.Level, node.FaceTarget, node.FacePos, faceTargetTick: node.FaceTargetTick);
@@ -683,6 +652,20 @@ public class AiState {
         }
 
         SetNodeTask(task, node.Limit);
+    }
+
+    // A cast that is over in the update it starts in (its skill names no motion, or one the npc's model lacks) from a node
+    // with nothing under it: it would go out on every update (the five slimes 34000142 to 34000146 on
+    // AI_Default_SkillOnly.xml). The node's own cooltime is no pace either: a node directly under battle runs without a
+    // look at it. No recorded npc has such a cast, so the npc's coolDown stays its pace. Chosen here.
+    private bool HasNoPace(SkillNode node, SkillMetadata skill) {
+        if (actor.Value.Metadata.Skill.Cooldown <= 0 || node.Entries.Length > 0) {
+            return false;
+        }
+
+        SkillMetadataMotion[] motions = skill.Data.Motions;
+        return SkillCastRules.CastsWithoutSequence(motions)
+            || actor.Animation.RigMetadata is { } rig && !rig.Sequences.ContainsKey(motions[0].MotionProperty.SequenceName);
     }
 
     private void ProcessNode(TeleportNode node) {

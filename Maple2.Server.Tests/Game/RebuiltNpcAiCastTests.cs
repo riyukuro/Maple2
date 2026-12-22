@@ -1,13 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
-using System.Reflection;
 using Maple2.File.Ingest.Helpers;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
-using Maple2.Server.Game.Manager.Field;
-using Maple2.Server.Game.Model.ActorStateComponent;
-using Maple2.Server.Game.Model.Skill;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -35,15 +30,6 @@ public class RebuiltNpcAiCastTests : NpcCastFixture {
         Assert.That(Median(Gaps(casts, 2)), Is.InRange(secondLow, secondHigh));
     }
 
-    // From the start of each cast of the skill to the start of the next cast.
-    private static long[] Gaps(List<(long Tick, int Skill, float Distance)> casts, int skill) =>
-        casts.Zip(casts.Skip(1), (a, b) => (a.Skill, Gap: b.Tick - a.Tick)).Where(pair => pair.Skill == skill).Select(pair => pair.Gap).ToArray();
-
-    private static long Median(long[] gaps) {
-        Assert.That(gaps, Has.Length.GreaterThan(5));
-        return gaps.Order().ElementAt(gaps.Length / 2);
-    }
-
     // The casts of a mob on its rebuilt tree in a fight of so many milliseconds; it has a skill for each of the motion lengths.
     private List<(long Tick, int Skill, float Distance)> Fight(int milliseconds, int coolDown, params float[] motions) {
         int[] ids = Enumerable.Range(1, motions.Length).ToArray();
@@ -62,18 +48,7 @@ public class RebuiltNpcAiCastTests : NpcCastFixture {
         }
         StartCaster(sequences.Keys.ToArray(), sequences, ids.Select(id => Skill(id, ($"Attack_0{id}_A", ""))).ToArray());
 
-        FieldInfo castField = typeof(MovementState).GetField("castSkill", Any)!;
-        var casts = new List<(long Tick, int Skill, float Distance)>();
-        object? last = null;
-        for (long tick = 1_000_050; tick <= 1_000_000 + milliseconds; tick += 50) {
-            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
-            npc.Update(tick);
-            object? cast = castField.GetValue(npc.MovementState);
-            if (cast != null && !ReferenceEquals(cast, last)) {
-                casts.Add((tick, ((SkillRecord) cast).SkillId, Vector3.Distance(npc.Position, test.Session.Player.Position)));
-            }
-            last = cast;
-        }
+        List<(long Tick, int Skill, float Distance)> casts = CastsOf(milliseconds);
         Assert.That(test.Errors, Is.Empty);
         return casts;
     }

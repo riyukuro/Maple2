@@ -15,6 +15,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
+using Maple2.Server.Game.Model.Skill;
 using Microsoft.EntityFrameworkCore;
 using static Maple2.Server.Game.Model.ActorStateComponent.TaskState;
 
@@ -131,6 +132,32 @@ public abstract class NpcCastFixture : TriggerTestBase {
         NpcTask task = npc.MovementState.TryCastSkill(skillId, 1, 0, default, 0);
         npc.TaskState.Update(Field.FieldTick);
         return task;
+    }
+
+    // From the start of each cast of the skill to the start of the next cast.
+    protected static long[] Gaps(List<(long Tick, int Skill, float Distance)> casts, int skill) =>
+        casts.Zip(casts.Skip(1), (a, b) => (a.Skill, Gap: b.Tick - a.Tick)).Where(pair => pair.Skill == skill).Select(pair => pair.Gap).ToArray();
+
+    protected static long Median(long[] gaps) {
+        Assert.That(gaps, Has.Length.GreaterThan(5));
+        return gaps.Order().ElementAt(gaps.Length / 2);
+    }
+
+    // The caster fights for so many milliseconds, updated every 50: each cast's start, skill and distance to its target.
+    protected List<(long Tick, int Skill, float Distance)> CastsOf(int milliseconds) {
+        FieldInfo castField = typeof(MovementState).GetField("castSkill", Any)!;
+        var casts = new List<(long Tick, int Skill, float Distance)>();
+        object? last = null;
+        for (long tick = 1_000_050; tick <= 1_000_000 + milliseconds; tick += 50) {
+            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+            npc.Update(tick);
+            object? cast = castField.GetValue(npc.MovementState);
+            if (cast != null && !ReferenceEquals(cast, last)) {
+                casts.Add((tick, ((SkillRecord) cast).SkillId, Vector3.Distance(npc.Position, test.Session.Player.Position)));
+            }
+            last = cast;
+        }
+        return casts;
     }
 
     protected int Sent(SendOp op, out List<byte[]> packets) {

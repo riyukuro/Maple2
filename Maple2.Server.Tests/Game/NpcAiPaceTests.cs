@@ -1,0 +1,92 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
+using static Maple2.Model.Metadata.AiMetadata;
+
+namespace Maple2.Server.Tests.Game;
+
+// Npcs that name an AI file of the server pack, on a tree of that file's shape: a pick by the npc's own probs, the skill
+// when the target is in its reach, and the file's stand under the skill node.
+public class NpcAiPaceTests : NpcCastFixture {
+    // The npc's skill coolDown is not waited out: the next cast comes when the stand of the file is over.
+    [TestCase(0)]
+    [TestCase(3000)]
+    [TestCase(10_000)]
+    public void TheCoolDownIsNotWaitedOut(int coolDown) {
+        List<(long Tick, int Skill, float Distance)> casts = Fight(20_000, coolDown, (1f, 500));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(5).And.All.InRange(1500, 1700));
+    }
+
+    // Five npcs of retail runs with the length of their casts there and the stands of their AI files: from one cast's start
+    // to the next one's it takes the recorded median (seconds; 0 for a skill without enough casts), give or take 0.15 s.
+    // Each has a coolDown in the server pack that another pace would follow from.
+    [TestCase(3000, new[] { 1.64f, 2.29f }, new[] { 1000, 500 }, new[] { 0, 2.81 }, TestName = "ThePaceIsTheRecordedOne(24000802, a boss, 12 casts)")]
+    [TestCase(2000, new[] { 0.70f }, new[] { 1000 }, new[] { 1.80 }, TestName = "ThePaceIsTheRecordedOne(29000289, 662 casts)")]
+    [TestCase(3000, new[] { 0.70f }, new[] { 3500 }, new[] { 4.27 }, TestName = "ThePaceIsTheRecordedOne(29000233, 1888 casts)")]
+    [TestCase(4000, new[] { 1.91f }, new[] { 100 }, new[] { 2.01 }, TestName = "ThePaceIsTheRecordedOne(32001801, 106 casts)")]
+    [TestCase(5000, new[] { 1.51f, 2.91f }, new[] { 1000, 500 }, new[] { 2.61, 3.44 }, TestName = "ThePaceIsTheRecordedOne(24000216, 262 and 234 casts)")]
+    public void ThePaceIsTheRecordedOne(int coolDown, float[] motions, int[] stands, double[] recorded) {
+        List<(long Tick, int Skill, float Distance)> casts = Fight(120_000, coolDown, motions.Zip(stands).ToArray());
+        for (int i = 0; i < recorded.Length; i++) {
+            if (recorded[i] > 0) {
+                Assert.That(Median(Gaps(casts, i + 1)) / 1000.0, Is.EqualTo(recorded[i]).Within(0.15), $"skill {i + 1}");
+            }
+        }
+    }
+
+    // A skill whose motion the model lacks, on a node with no stand: the coolDown is its only pace, also when the node has
+    // a cooltime (a node directly under battle runs without a look at it). With a stand under the node, the stand is.
+    [TestCase(1000, 0, 0, 1000)]
+    [TestCase(3000, 0, 0, 3000)]
+    [TestCase(3000, 500, 0, 500)]
+    [TestCase(3000, 0, 700, 3000)]
+    public void ACastWithoutMotionOrPaceKeepsTheCoolDown(int coolDown, int stand, int cooltime, int gap) {
+        CasterMetadata = AiStateTests.Npc(CasterId, new NpcMetadataSkill([new NpcMetadataSkill.Entry(1, 1, 100)], coolDown)) with { AiPath = "AI_Named.xml" };
+        CasterTrees = [new AiMetadata("AI_Named.xml", [], [
+            new SkillNode("skill", stand > 0 ? [Standby(stand)] : [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, cooltime, 0, false),
+        ], [], [])];
+        StartCaster(["Idle_A"], Skill(1, ("Attack_01_A", "")));
+        var ticks = new List<long>();
+        for (long tick = 1_000_050; tick <= 1_020_000; tick += 50) {
+            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+            npc.Update(tick);
+            if (Sent(SendOp.SkillUse, out _) > 0) {
+                ticks.Add(tick);
+            }
+        }
+        Assert.That(ticks, Has.Count.GreaterThan(4));
+        Assert.That(ticks.Zip(ticks.Skip(1), (a, b) => b - a), Is.All.InRange(gap, gap + 200));
+    }
+
+    // The casts of an npc in a fight of so many milliseconds; it has a skill for each motion length, with the stand after it.
+    private List<(long Tick, int Skill, float Distance)> Fight(int milliseconds, int coolDown, params (float Motion, int Stand)[] skills) {
+        int[] ids = Enumerable.Range(1, skills.Length).ToArray();
+        CasterMetadata = AiStateTests.Npc(CasterId, new NpcMetadataSkill(ids.Select(id => new NpcMetadataSkill.Entry(id, 1, 100 / ids.Length)).ToArray(), coolDown)) with {
+            AiPath = "AI_Named.xml",
+            Action = new NpcMetadataAction(0, 100, 400, [], 0, ""),
+        };
+        Entry[] picks = ids.Select(id => (Entry) new ConditionsNode("conditions", [], [
+            new SkillRangeCondition("skillRange", [
+                new SkillNode("skill", [Standby(skills[id - 1].Stand)], id, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+            ], id, 0, false),
+            new TrueCondition("true", [Standby(100)]),
+        ], 0, 0, false)).ToArray();
+        CasterTrees = [new AiMetadata("AI_Named.xml", [], [new SelectNode("select", picks, ids.Select(_ => 100).ToArray(), true)], [], [])];
+        // The target is in reach from the start, as in the clean pairs the recorded times come from.
+        SpawnAt = new Vector3(150, 0, 0);
+        Dictionary<string, (string, float)[]> sequences = new[] { "Idle_A", "Attack_Idle_A", "Walk_A", "Run_A" }.ToDictionary(name => name, _ => new[] { ("end", 1f) });
+        foreach (int id in ids) {
+            sequences.Add($"Attack_0{id}_A", [("end", skills[id - 1].Motion)]);
+        }
+        StartCaster(sequences.Keys.ToArray(), sequences, ids.Select(id => Skill(id, ($"Attack_0{id}_A", "Hit"))).ToArray());
+        List<(long Tick, int Skill, float Distance)> casts = CastsOf(milliseconds);
+        Assert.That(test.Errors, Is.Empty);
+        return casts;
+    }
+
+    private static StandbyNode Standby(int limit) => new("standby", [], limit, 100, "", Vector3.Zero, 1, 0, 0, false);
+}
