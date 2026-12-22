@@ -61,7 +61,31 @@ public class LoginHandler : PacketHandler<LoginSession> {
                 MachineId = machineId.ToString(),
             };
         }
+
+        long accountId = 0;
+        try {
+            if (Login(session, login, command, machineId, ref accountId)) {
+                return;
+            }
+        } catch (Exception ex) {
+            Logger.Error(ex, "Failed to login");
+            // The account or World server, or the database, does not answer: the client is told, as for a refused login.
+            // Past the login's success (its account is set) the client takes no login result any more.
+            if (!session.HasAccount) {
+                session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorDb, "", accountId));
+                session.Disconnect();
+                return;
+            }
+        }
+
+        // Disconnect by default if anything goes wrong.
+        session.Cut();
+    }
+
+    // Whether the client got its answer; accountId is the account once the account server has named it.
+    private bool Login(LoginSession session, LoginRequest login, Command command, Guid machineId, ref long accountId) {
         LoginResponse response = Global.Login(login);
+        accountId = response.AccountId;
 
         if (response.Code != LoginResponse.Types.Code.Ok) {
             if (response.Code == LoginResponse.Types.Code.Restricted) {
@@ -70,7 +94,7 @@ public class LoginHandler : PacketHandler<LoginSession> {
                 session.Send(LoginResultPacket.Error((byte) response.Code, response.Message, response.AccountId));
             }
             session.Disconnect();
-            return;
+            return true;
         }
 
         // The tokens of a client this login replaces end first: one it holds would else get it into a game session
@@ -81,7 +105,7 @@ public class LoginHandler : PacketHandler<LoginSession> {
         if (session.Server.GetSession(response.AccountId, out LoginSession? existing) && existing != session) {
             existing.Cut();
             session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
-            return;
+            return true;
         }
 
         PlayerInfoResponse? playerInfo = World.AccountInfo(new PlayerInfoRequest {
@@ -89,10 +113,16 @@ public class LoginHandler : PacketHandler<LoginSession> {
         });
 
         if (playerInfo is not null && playerInfo.Channel != -1 && playerInfo.CharacterId > 0) {
-            DisconnectResponse? disconnectResponse = World.Disconnect(new DisconnectRequest {
-                CharacterId = playerInfo.CharacterId,
-                Force = true,
-            });
+            DisconnectResponse? disconnectResponse = null;
+            try {
+                disconnectResponse = World.Disconnect(new DisconnectRequest {
+                    CharacterId = playerInfo.CharacterId,
+                    Force = true,
+                });
+            } catch (RpcException ex) {
+                // The account is still in game as far as the World server knows: the answer below says so.
+                Logger.Error(ex, "Disconnect failed");
+            }
             if (disconnectResponse is null || !disconnectResponse.Success) {
                 Logger.Error("Failed to disconnect character: {CharacterId}", playerInfo.CharacterId);
             } else {
@@ -100,33 +130,26 @@ public class LoginHandler : PacketHandler<LoginSession> {
             }
 
             session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
-            return;
+            return true;
         }
 
-        try {
-            switch (command) {
-                case Command.ServerList:
-                    session.ListServers(response.AccountId, sendChannelLoad: true);
-                    session.Disconnect();
-                    return;
-                case Command.CharacterList:
-                    session.Init(response.AccountId, machineId);
+        switch (command) {
+            case Command.ServerList:
+                session.ListServers(response.AccountId, sendChannelLoad: true);
+                session.Disconnect();
+                return true;
+            case Command.CharacterList:
+                session.Init(response.AccountId, machineId);
 
-                    session.Send(LoginResultPacket.Success(response.AccountId));
-                    session.Send(UgcPacket.SetEndpoint(Target.WebUri));
+                session.Send(LoginResultPacket.Success(response.AccountId));
+                session.Send(UgcPacket.SetEndpoint(Target.WebUri));
 
-                    session.ListCharacters();
-                    session.SendEvents();
-                    return;
-                default:
-                    Logger.Error("Invalid type: {Type}", command);
-                    break;
-            }
-        } catch (RpcException ex) {
-            Logger.Error(ex, "Failed to login");
+                session.ListCharacters();
+                session.SendEvents();
+                return true;
+            default:
+                Logger.Error("Invalid type: {Type}", command);
+                return false;
         }
-
-        // Disconnect by default if anything goes wrong.
-        session.Cut();
     }
 }

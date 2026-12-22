@@ -164,8 +164,14 @@ public sealed class TestLoginSession {
         // The accounts whose move tokens a login ended, in order.
         public readonly List<long> EndedTokens = [];
 
+        // Thrown by EndTokens after the request is recorded.
+        public RpcException? EndTokensError;
+
         public override EndTokensResponse EndTokens(EndTokensRequest request, CallOptions options) {
             EndedTokens.Add(request.AccountId);
+            if (EndTokensError != null) {
+                throw EndTokensError;
+            }
             return new EndTokensResponse();
         }
 

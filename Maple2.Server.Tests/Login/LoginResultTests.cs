@@ -18,11 +18,12 @@ namespace Maple2.Server.Tests.Login;
 public class LoginResultTests {
     private sealed class FakeGlobal : GlobalClient {
         public LoginResponse Response = new();
+        public RpcException? Error;
         public readonly List<LoginRequest> Requests = [];
 
         public override LoginResponse Login(LoginRequest request, CallOptions options) {
             Requests.Add(request);
-            return Response;
+            return Error != null ? throw Error : Response;
         }
     }
 
@@ -114,17 +115,41 @@ public class LoginResultTests {
         });
     }
 
-    // A world that cannot list its channels: nothing is sent and the connection is cut.
-    [Test]
-    public void ServerList_WorldDown_Cut() {
-        test.World.ChannelsError = new RpcException(new Status(StatusCode.Unavailable, "down"));
+    // A server the login needs does not answer: the client is told the login failed, then the connection ends. Before,
+    // the connection ended without a word.
+    [TestCase("Global", 1)]
+    [TestCase("Global", 2)]
+    [TestCase("EndTokens", 2)]
+    [TestCase("AccountInfo", 2)]
+    [TestCase("Channels", 1)]
+    public void AServerDoesNotAnswer_LoginFailed_ThenClosed(string call, byte command) {
+        var error = new RpcException(new Status(StatusCode.DeadlineExceeded, "no answer"));
+        global.Error = call == "Global" ? error : null;
+        test.World.EndTokensError = call == "EndTokens" ? error : null;
+        test.World.AccountInfoError = call == "AccountInfo" ? error : null;
+        test.World.ChannelsError = call == "Channels" ? error : null;
 
-        Login(1);
+        Assert.DoesNotThrow(() => Login(command));
 
+        long account = call == "Global" ? 0 : test.AccountId;
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(SentHex(), Is.EqualTo(new[] { Convert.ToHexString(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorDb, "", account).ToArray()) }));
+            Assert.That(session.HasAccount, Is.False);
             Assert.That(Open(), Is.False);
         });
+    }
+
+    // The account is in game and the World server does not answer the kick: the kick text, as when it is not done.
+    [Test]
+    public void InGame_DisconnectNotAnswered_StillAlreadyLogin() {
+        test.World.Account = new() { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 1 };
+        test.World.DisconnectError = new RpcException(new Status(StatusCode.Unavailable, "down"));
+
+        Assert.DoesNotThrow(() => Login(2));
+
+        Assert.That(SentHex(), Is.EqualTo(new[] {
+            Convert.ToHexString(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", test.AccountId).ToArray()),
+        }));
     }
 
     [Test]

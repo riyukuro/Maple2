@@ -192,9 +192,16 @@ public class LoginSession : Core.Network.Session {
     }
 
     // sendChannelLoad: the list of the server list login (LoginHandler's ServerList), where a client that agreed on the
-    // channel load reads it. The list at ServerEnter (back to the character list) has no channel to pick, so none is sent.
+    // channel load reads it. The list at ServerEnter (back to the character list) has no channel to pick, so none is sent,
+    // and a World that does not answer leaves its channels out: the characters still follow.
     public void ListServers(long accountId, bool sendChannelLoad = false) {
-        ChannelsResponse response = World.Channels(new ChannelsRequest());
+        ChannelsResponse response;
+        try {
+            response = World.Channels(new ChannelsRequest());
+        } catch (RpcException ex) when (!sendChannelLoad) {
+            Logger.Warning("Server list sent without channels: {Status}", ex.StatusCode);
+            response = new ChannelsResponse();
+        }
         int characters;
         using (GameStorage.Request db = GameStorage.Context()) {
             characters = db.CountCharacters(accountId);

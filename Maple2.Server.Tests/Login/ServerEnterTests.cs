@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using Grpc.Core;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
@@ -39,6 +40,24 @@ public class ServerEnterTests {
             SendOp.GameEvent,
         }));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A World server that does not answer: the server list has no channels, the characters are still listed. Before,
+    // the player back from the game lost the connection.
+    [Test]
+    public void AWorldThatDoesNotAnswer_LeavesTheCharacterList() {
+        var test = new TestLoginSession();
+        LoginSession session = test.Start();
+        test.World.ChannelsError = new RpcException(new Status(StatusCode.DeadlineExceeded, "no answer"));
+        test.TakeSent();
+
+        Assert.DoesNotThrow(() => new ServerEnterHandler().Handle(session, TestGameSession.Packet(writer => writer.WriteInt(1))));
+
+        Assert.That(test.TakeSentOps(), Is.EqualTo(new[] {
+            SendOp.BannerList, SendOp.ServerList,
+            SendOp.CharMaxCount, SendOp.CharacterList, SendOp.CharacterList, SendOp.CharacterList,
+            SendOp.GameEvent,
+        }));
     }
 
     // The client sends ServerEnter only on the MoveResult that follows the entry (ResponseKey): one before it lists
