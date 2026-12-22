@@ -107,9 +107,7 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
     autofac.RegisterType<PacketRouter<GameSession>>()
         .As<PacketRouter<GameSession>>()
         .SingleInstance();
-    autofac.RegisterType<GameSession>()
-        .PropertiesAutowired()
-        .AsSelf();
+    autofac.RegisterSession<GameSession>();
     autofac.RegisterType<ItemStatsCalculator>()
         .PropertiesAutowired()
         .SingleInstance();

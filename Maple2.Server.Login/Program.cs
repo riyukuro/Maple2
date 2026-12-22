@@ -86,9 +86,7 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
         .As<PacketRouter<LoginSession>>()
         .SingleInstance();
 
-    autofac.RegisterType<LoginSession>()
-        .PropertiesAutowired()
-        .AsSelf();
+    autofac.RegisterSession<LoginSession>();
 
     // Make all packet handlers available to PacketRouter
     PacketHandlerScan.Register<LoginSession>(autofac, Assembly.GetExecutingAssembly());
