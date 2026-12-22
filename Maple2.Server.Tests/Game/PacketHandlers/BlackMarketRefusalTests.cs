@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -258,6 +259,27 @@ public class BlackMarketRefusalTests {
             Assert.That(session.Currency.Meso, Is.EqualTo(0));
             Assert.That(db.GetBlackMarketListings(test.CharacterId).Single().Deposit, Is.EqualTo(deposit));
         }
+    }
+
+    // The listing is stored before World is told: without World's answer it stands, and the seller is told so. There was
+    // no answer at all, with the item and the deposit gone from the bag and the wallet.
+    [TestCase(StatusCode.DeadlineExceeded)]
+    [TestCase(StatusCode.Unavailable)]
+    public void Add_WorldDoesNotAnswer_TheListingStands(StatusCode status) {
+        test = new TestGameSession();
+        Item item = test.Store(metadata, amount: 5);
+        GameSession session = Login(test, 100000);
+        test.World.BlackMarketReply = _ => throw new RpcException(new Status(status, "no answer"));
+
+        Assert.DoesNotThrow(() => Send(test, session, 2, item.Uid, 1000, 2));
+
+        using GameStorage.Request db = test.Storage.Context();
+        BlackMarketListing listing = db.GetBlackMarketListings(test.CharacterId).Single();
+        Assert.That(listing.Quantity, Is.EqualTo(2));
+        // The answer of mode 2 is the last packet (after the meso and the bag's).
+        byte[] added = BlackMarketPacket.Add(listing).ToArray();
+        Assert.That(test.TakeSent().Last()[..3], Is.EqualTo(added[..3]));
+        Assert.That(db.GetAllMail(test.CharacterId), Is.Empty);
     }
 
     // Mode 1: the character's own listings, and no other's, in the one mode 1 answer.
