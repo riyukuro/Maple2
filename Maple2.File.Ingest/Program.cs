@@ -130,6 +130,11 @@ var serverOverlay = Maple2.File.Ingest.Helpers.ServerOverlay.FromEnvironment();
 if (serverOverlay.Root != null) {
     Console.WriteLine($"{Maple2.File.Ingest.Helpers.ServerOverlay.Option}: {serverOverlay.Root}");
 }
+// Optional: the server tables built from the fork's own rules instead of read from the server pack (RebuiltTables).
+var rebuiltTables = Maple2.File.Ingest.Helpers.RebuiltTables.Parse(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.RebuiltTables.Option));
+if (rebuiltTables.Any) {
+    Console.WriteLine($"{Maple2.File.Ingest.Helpers.RebuiltTables.Option}: {rebuiltTables} built by the fork instead of read from the server pack");
+}
 
 if (!File.Exists(exportedPath)) {
     throw new FileNotFoundException($"Could not find Exported.m2d file at path: {exportedPath}\n" +
@@ -330,7 +335,7 @@ UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playe
 HashSet<int> shopIds = NpcMapper.ShopIds(serverReader);
 UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader));
 
-var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language);
+var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language, rebuiltTables);
 UpdateDatabase(metadataContext, serverTableMapper);
 UpdateDatabase(metadataContext, new AiMapper(serverReader));
 

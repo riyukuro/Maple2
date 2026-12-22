@@ -62,8 +62,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     private readonly ServerOverlay overlay;
     // LANGUAGE, lower case: picks the OX quiz set (ServerRegionTables.OxQuizPath).
     private readonly string language;
+    private readonly RebuiltTables rebuilt;
 
-    public ServerTableMapper(M2dReader xmlReader, M2dReader? clientReader = null, M2dReader? playedReader = null, bool originalDropTable = false, bool replayAttendGift = false, M2dReader? exportedReader = null, ServerOverlay? overlay = null, int[]? replayEvents = null, string language = "en") {
+    public ServerTableMapper(M2dReader xmlReader, M2dReader? clientReader = null, M2dReader? playedReader = null, bool originalDropTable = false, bool replayAttendGift = false, M2dReader? exportedReader = null, ServerOverlay? overlay = null, int[]? replayEvents = null, string language = "en", RebuiltTables? rebuilt = null) {
+        this.rebuilt = rebuilt ?? RebuiltTables.None;
         this.xmlReader = xmlReader;
         this.language = language;
         this.replayEvents = replayEvents ?? [];
@@ -107,7 +109,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         };
         yield return new ServerTableMetadata {
             Name = ServerTableNames.USER_STAT,
-            Table = ParseUserStat(),
+            Table = rebuilt.Has(RebuiltTables.UserStat) ? PlayerBaseStats.Table() : ParseUserStat(),
         };
         yield return new ServerTableMetadata {
             Name = ServerTableNames.INDIVIDUAL_DROP_ITEM,
