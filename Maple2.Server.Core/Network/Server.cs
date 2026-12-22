@@ -34,6 +34,8 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
 
     private static readonly TimeSpan AcceptRetry = TimeSpan.FromMilliseconds(100);
     private readonly DropLogLimiter failedLog = new();
+    private TcpListener? listener;
+    private volatile bool stopping;
 
     protected Server(ushort port, PacketRouter<T> router, IComponentContext context, ServerTableMetadataStorage serverTableMetadataStorage) {
         Port = port;
@@ -49,16 +51,18 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
     protected abstract void AddSession(T session);
 
     protected override async Task ExecuteAsync(CancellationToken cancellationToken) {
-        var listener = new TcpListener(Target.BindAddress, Port);
+        listener = new TcpListener(Target.BindAddress, Port);
         listener.Start();
         state = ServerState.Running;
 
         Logger.Information("{Type} started on Port:{Port}", GetType().Name, Port);
         await using CancellationTokenRegistration registry = cancellationToken.Register(() => listener.Stop());
-        while (!cancellationToken.IsCancellationRequested) {
+        while (!cancellationToken.IsCancellationRequested && !stopping) {
             TcpClient client;
             try {
                 client = await listener.AcceptTcpClientAsync(cancellationToken);
+            } catch (Exception) when (stopping) {
+                break;
             } catch (SocketException ex) when (!cancellationToken.IsCancellationRequested) {
                 // This connection ended before it was taken, or the process is out of sockets for now.
                 LogFailedAccept(ex);
@@ -73,6 +77,17 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
                 LogFailedAccept(ex);
                 client.Dispose();
             }
+        }
+    }
+
+    // The start of a stop: no connection is taken from here on. A player who came in while the others' last saves are
+    // written would get none: the process ends beside them.
+    public void StopListening() {
+        stopping = true;
+        try {
+            listener?.Stop();
+        } catch (Exception ex) {
+            Logger.Warning(ex, "The listener did not stop");
         }
     }
 
@@ -103,6 +118,9 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
         } catch {
             session.Dispose();
             throw;
+        }
+        if (stopping) { // the stop may have closed the sessions before this one was among them
+            session.Dispose();
         }
     }
 

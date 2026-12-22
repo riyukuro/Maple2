@@ -440,6 +440,7 @@ public class GameServer : Server<GameSession> {
         eventEdgeTimer?.Dispose();
         keepAliveTimer?.Dispose();
 
+        StopListening();
         CloseConnecting();
         CloseSessions();
         fieldFactory.Dispose();
