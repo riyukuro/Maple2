@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using static Maple2.Model.Metadata.AiMetadata;
 using static Maple2.Server.Tests.Game.NpcStepJumpTests;
@@ -90,6 +91,42 @@ public class NpcAiJumpTests : NpcCastFixture {
         });
         Assert.That(top, Is.GreaterThan(1000));
         Assert.That(battle, Is.All.True);
+    }
+
+    // A target that is gone in the middle of the jump ends the battle there, as on the ground: only the range does not count.
+    [TestCase("hides")]
+    [TestCase("dies")]
+    [TestCase("leaves")]
+    public void ATargetGoneDuringTheJumpEndsTheBattle(string how) {
+        Jumper(2000, 2000, [], [Attack()]);
+        int updates = 0;
+        bool before = false;
+        bool after = true;
+        Run(600, () => {
+            updates++;
+            if (updates == 4) {
+                before = npc.BattleState.InBattle;
+                switch (how) {
+                    case "hides":
+                        test.Session.Player.InvisibleFromNpc = true;
+                        break;
+                    case "dies":
+                        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+                        break;
+                    default:
+                        Field.Players.Remove(test.Session.Player.ObjectId, out _);
+                        // In the rig the npc has the player's object id, on a server no two actors share one.
+                        Field.Mobs.Remove(npc.ObjectId, out _);
+                        break;
+                }
+            }
+            if (updates == 7) {
+                after = npc.BattleState.InBattle;
+                Assert.That(npc.MovementState.IsJumping, Is.True);
+            }
+            return false;
+        });
+        Assert.That((before, after), Is.EqualTo((true, false)));
     }
 
     private static SkillNode Attack() => new("skill", [], Smash, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false);
