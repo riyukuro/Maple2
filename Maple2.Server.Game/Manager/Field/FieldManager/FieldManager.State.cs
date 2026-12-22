@@ -582,7 +582,10 @@ public partial class FieldManager {
                     break;
             }
         }
-        var portal = new Portal(NextLocalId(), targetMapId, -1, PortalType.InHome, cubePortalSettings.Method, plotCube.Position, new Vector3(0, 0, plotCube.Rotation), new Vector3(200, 200, 250), 0, 0, Visible: true, MinimapVisible: false, Enable: true);
+        // KMS2 (recorded, every cube portal): a box of one block, half a block under the cube's position. The client moves the
+        // box of a spawned portal up (SpawnedOffset), so it holds a character standing in the cube.
+        Vector3 position = plotCube.Position - new Vector3(0, 0, Constant.BlockSize / 2f);
+        var portal = new Portal(NextLocalId(), targetMapId, -1, PortalType.InHome, cubePortalSettings.Method, position, new Vector3(0, 0, plotCube.Rotation), new Vector3(Constant.BlockSize), 0, 0, Visible: true, MinimapVisible: false, Enable: true, Offset: PortalRules.SpawnedOffset);
         FieldPortal fieldPortal = SpawnPortal(portal);
         fieldPortal.HomeId = targetHomeAccountId;
         cubePortalSettings.PortalObjectId = fieldPortal.ObjectId;

@@ -18,6 +18,11 @@ public static class PortalRules {
     public static Portal InField(Portal portal, int mapId) =>
         portal.TargetMapId == OwnFieldTarget ? portal with { TargetMapId = mapId } : portal;
 
+    // The PortalOffset of the client's templates for a portal the server spawns (WorldService::RegisterPortal,
+    // worldservice_1.cpp:9035-9046): the packet does not carry it, and the client adds it to the packet's position for the
+    // box (Unk_PortalBox::FUN_14169b080, portal.cpp:117).
+    public static readonly Vector3 SpawnedOffset = new(0, 0, 100);
+
     // Whether the point is in the box grown by slack each way. A portal the server spawned has no offset; the client
     // takes its box from the packet, so a box centred on the position alone is tested too.
     public static bool InBox(Vector3 point, Vector3 position, Vector3 rotation, Vector3 dimension, Vector3 offset, float slack) {

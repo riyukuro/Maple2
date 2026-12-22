@@ -10,6 +10,7 @@ using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
@@ -146,6 +147,68 @@ public class HomeActionHandlerTests {
         byte[] moved = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.UserMoveByPortal);
         Assert.That(moved, Is.EqualTo(PortalPacket.MoveByPortal(session.Player, plot.Cubes[OtherPortalCell].Position,
             new Vector3(0, 0, rotation), flyCamera: true).ToArray()));
+    }
+
+    private FieldPortal CubePortal => session.Field!.GetPortals().Single(portal => portal.ObjectId == PortalSettings.PortalObjectId);
+
+    // The client's use of a portal (RequestMoveField 0).
+    private void UsePortal(int portalId) {
+        new MoveFieldHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(0);
+            writer.WriteInt(session.Field!.MapId);
+            writer.WriteInt(portalId);
+            writer.WriteInt(0);
+            writer.WriteInt(0);
+            writer.WriteUnicodeString("");
+            writer.WriteUnicodeString("");
+        }));
+    }
+
+    // KMS2 (recorded, every cube portal): FieldPortal carries a box of 150 each way, 75 under the cube's position.
+    [Test]
+    public void Portal_IsSentAsABoxOfOneBlockUnderTheCube() {
+        Portal(PortalCell, "gate", 1, 0, "taken");
+
+        byte[] sent = PortalPacket.Add(CubePortal).ToArray();
+        // Opcode, command, portal id, visible and enabled come before the position, the rotation and the size.
+        float[] values = Enumerable.Range(0, 9).Select(i => BitConverter.ToSingle(sent, 2 + 1 + 4 + 1 + 1 + i * 4)).ToArray();
+        Assert.That(values, Is.EqualTo(new float[] { 150, 300, 375, 0, 0, 0, 150, 150, 150 }));
+    }
+
+    // The box the client tests: the packet's, moved up by the spawned portal's offset. It holds a character that stands in
+    // the cube or arrives there (25 up), and nothing of the cells beside, above or below it.
+    [TestCase(0, 0, 0, true)]
+    [TestCase(0, 0, 25, true)]
+    [TestCase(70, -70, 0, true)]
+    [TestCase(80, 0, 0, false)]
+    [TestCase(0, -80, 0, false)]
+    [TestCase(150, 0, 0, false)]
+    [TestCase(-150, 0, 0, false)]
+    [TestCase(0, 150, 0, false)]
+    [TestCase(0, 0, 150, false)]
+    public void Portal_BoxHoldsOnlyItsOwnCell(float x, float y, float z, bool inside) {
+        Portal(PortalCell, "gate", 1, 0, "taken");
+
+        FieldPortal portal = CubePortal;
+        Vector3 player = plot.Cubes[PortalCell].Position + new Vector3(x, y, z);
+        Assert.That(PortalRules.InBox(player, portal.Position, portal.Rotation, portal.Value.Dimension, portal.Value.Offset, 0), Is.EqualTo(inside));
+    }
+
+    // The server's use check is that box grown by one block for the lag of the player's state sync.
+    [TestCase(0, 0, true)]
+    [TestCase(0, 25, true)]
+    [TestCase(220, 0, true)]
+    [TestCase(240, 0, false)]
+    [TestCase(300, 0, false)]
+    public void Portal_IsUsedFromTheCubeAndTheLagAllowance(float x, float z, bool used) {
+        Portal(PortalCell, "gate", 1, 0, "taken");
+        session.Player.Position = plot.Cubes[PortalCell].Position + new Vector3(x, 0, z);
+        session.Player.State = ActorState.Idle;
+        test.TakeSent();
+
+        UsePortal(CubePortal.Value.Id);
+
+        Assert.That(test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.UserMoveByPortal), Is.EqualTo(used));
     }
 
     // The end of a plot save, a build helper or another channel holds the plot's edit lock while it changes the cubes:
