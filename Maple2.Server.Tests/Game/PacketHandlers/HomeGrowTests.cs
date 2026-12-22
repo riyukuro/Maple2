@@ -101,4 +101,19 @@ public class HomeGrowTests {
 
         Assert.That((home.Area, home.Height), Is.EqualTo((area, height)));
     }
+
+    // A size that cannot be stored is not shown either: at the next login the home had its old size again.
+    [TestCase((byte) 37)]
+    [TestCase((byte) 44)]
+    public void AGrowthThatIsNotStored_LeavesTheSize(byte command) {
+        Home home = session.Player.Value.Home;
+        home.SetArea(10);
+        home.SetHeight(5);
+        test.FailSave = _ => true;
+
+        Send(command);
+        test.FailSave = null;
+
+        Assert.That((home.Area, home.Height), Is.EqualTo(((byte) 10, (byte) 5)));
+    }
 }

@@ -666,9 +666,15 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         int area = session.Player.Value.Home.Area + 1;
-        if (session.Player.Value.Home.SetArea(area) && session.Housing.SaveHome()) {
-            session.Field.Broadcast(CubePacket.IncreaseArea((byte) area));
+        if (!session.Player.Value.Home.SetArea(area)) {
+            return;
         }
+        if (!session.Housing.SaveHome()) {
+            // Kept at the size every client shows; the next save would store the new one unseen.
+            session.Player.Value.Home.SetArea(area - 1);
+            return;
+        }
+        session.Field.Broadcast(CubePacket.IncreaseArea((byte) area));
     }
 
     private void HandleDecreaseArea(GameSession session) {
@@ -724,9 +730,15 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         int height = session.Player.Value.Home.Height + 1;
-        if (session.Player.Value.Home.SetHeight(height) && session.Housing.SaveHome()) {
-            session.Field.Broadcast(CubePacket.IncreaseHeight((byte) height));
+        if (!session.Player.Value.Home.SetHeight(height)) {
+            return;
         }
+        if (!session.Housing.SaveHome()) {
+            // Kept at the size every client shows; the next save would store the new one unseen.
+            session.Player.Value.Home.SetHeight(height - 1);
+            return;
+        }
+        session.Field.Broadcast(CubePacket.IncreaseHeight((byte) height));
     }
 
     private void HandleDecreaseHeight(GameSession session) {
