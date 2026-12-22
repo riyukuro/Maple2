@@ -56,8 +56,8 @@ After you pull an update:
   [Database migrations](FORK.md#database-migrations).
 
 The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other machines, set `MS2_BIND_IP`
-(`0.0.0.0` for all interfaces) together with upstream's `GAME_IP` and `LOGIN_IP`. The server has no hardening for the
-open internet beyond upstream's. Login listens on port 20001, each Game channel on 20002 plus its channel id, and Web
+(`0.0.0.0` for all interfaces) together with upstream's `GAME_IP` and `LOGIN_IP`. Read
+[Running a public server](#running-a-public-server) first. Login listens on port 20001, each Game channel on 20002 plus its channel id, and Web
 on 4000 (`WEB_PORT`). With `docker compose`, the servers bind all interfaces inside their containers (so they
 reach each other), and `MS2_BIND_IP` in `.env` is the host address their ports are published on, loopback when unset.
 
@@ -102,6 +102,9 @@ Servers:
 | `WEB_HTTPS_PORT`, `WEB_HTTPS_CERT`, `WEB_HTTPS_KEY` | Web | unset | An HTTPS listener with a PEM certificate chain and key, for the ticket login (`POST /login/ticket`). The port without both files logs an error and serves no HTTPS. |
 | `LOGIN_TICKET_URL` | Login | unset | The `https` address of that ticket endpoint. When set, login connections offer the ticket login to clients that take extensions. An address that is not `https` is ignored. |
 | `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. |
+| `LOGIN_TRIES_PER_ADDRESS` | World | `60` | Wrong password tries taken from one address in 5 minutes, over both logins (dialog and ticket). `0` turns this limit off; the limits per account (10 from one address, 60 from all) stay. |
+| `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours by a first login with a new id. `0` turns the limit off. |
+| `TEST_ACCOUNTS` | World, Login | off | **For test servers only.** `true` makes every new account a GM with 9,999,999 merets, gives new characters 999,999,999 mesos, and takes logins with an empty id or password. The servers warn at start while it is on. |
 | `PLAYER_STUN_REFUSES` | Game | off | `1` refuses a skill cast, an item use or a ride request from a player the server holds a stun effect on. Off, these are only logged. |
 | `SKILL_GATE_LOG` | Game | off | `1` logs a cast the client's own checks would have stopped, by the state its client last reported. Nothing is refused. |
 | `CHANNEL_CAPACITY` | all | `200` | Players per channel. It sets the server list's traffic bar and when a login is refused as a full server (GM accounts pass). |
@@ -113,6 +116,21 @@ Servers:
 | `GAME_CHANNEL` | Game | unset | The channel id this Game server is started for (`0` with instanced content, else 1 and up). The World server gives it that id or none: while another Game server holds the id, it asks again for up to 150 s, then stops with exit code 3 (2 for a value that is not an id). Unset, the World server picks the id (the smallest free one). For several Game servers on one host started by a script. |
 | `GRPC_LOGIN_PORT`, `GAME_PORT_BASE`, `GRPC_CHANNEL_PORT_BASE` | all | 21000, 20002, 21002 | Ports that upstream fixes in the code. |
 | `TST_CMD_FILE`, `TST_PKT_DIR` | Game; all | unset | **Test hooks. Never set them on a server others can reach.** `TST_CMD_FILE` runs chat commands from a file as the logged-in player. `TST_PKT_DIR` logs every packet the clients send, chat included. See [Two local changes](FORK.md#two-local-changes-a-server-operator-must-know). |
+
+## Running a public server
+
+- Leave `TEST_ACCOUNTS`, `TST_CMD_FILE`, `TST_PKT_DIR` and `MS2_DEBUG_FLOOD` unset. A server run with `TEST_ACCOUNTS` before
+  has GM accounts: take the permission back with `perm remove`, or clear the accounts, before you open it.
+- Run Release builds (`dotnet run -c Release`; the Docker images are). A Debug build stops at a failed check and can log
+  whole packets.
+- Publish only the client ports: Login 20001, the Game channels from 20002, and Web. The database and the gRPC ports
+  (21000 and up) are for the servers themselves; keep them behind the firewall.
+- Set `DB_PASSWORD` to your own password.
+- The login dialog of the original client sends the password unencrypted. With `WEB_HTTPS_PORT` and `LOGIN_TICKET_URL`, clients
+  that know the ticket login send it over HTTPS; `PASSWORD_LOGIN=false` then refuses the dialog.
+- Wrong passwords and new accounts are limited per address. If every player reaches the server with one address (a proxy,
+  Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`.
+- The log names staff who change permissions or bans (`perm`, `ban`, `unban`), by account id.
 
 ## Client data
 
