@@ -13,6 +13,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -143,5 +144,25 @@ public class HomeLayoutSlotTests {
             Convert.ToHexString(CubePacket.SetLighting(HomeLighting.Warm).ToArray()),
             Convert.ToHexString(CubePacket.SetCamera(HomeCamera.TopView).ToArray()),
         }));
+    }
+
+    // The slot's old layout goes only with the new one stored: a save refused at the new layout, at the home row or at
+    // the old layout's removal leaves the old one in the slot and in its row, and the player is told.
+    [TestCase("HomeLayout", EntityState.Added)]
+    [TestCase("Home", EntityState.Modified)]
+    [TestCase("HomeLayout", EntityState.Deleted)]
+    public void Save_NotStored_KeepsTheSlotsOldLayout(string row, EntityState state) {
+        Save(2, "first");
+        HomeLayout first = session.Player.Value.Home.Layouts.Single();
+        test.TakeSent();
+
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == state && entry.Metadata.ClrType.Name == row);
+        Save(2, "second");
+        test.FailSave = null;
+
+        Assert.That(session.Player.Value.Home.Layouts, Is.EqualTo(new[] { first }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db).ToArray()) }));
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetHomeLayout(first.Uid)?.Name, Is.EqualTo("first"));
     }
 }

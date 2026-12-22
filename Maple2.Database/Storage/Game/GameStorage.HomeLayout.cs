@@ -18,10 +18,15 @@ public partial class GameStorage {
             return success ? ToHomeLayout(homeLayout) : null;
         }
 
-        public void RemoveHomeLayout(HomeLayout layout) {
-            Model.HomeLayout homeLayout = layout;
-            Context.HomeLayout.Remove(homeLayout);
-            Context.TrySaveChanges();
+        // The row's cubes go with it. A layout whose row is not there (any more) counts as removed.
+        public bool RemoveHomeLayout(long layoutUid) {
+            Model.HomeLayout? model = Context.HomeLayout.Find(layoutUid);
+            if (model == null) {
+                return true;
+            }
+
+            Context.HomeLayout.Remove(model);
+            return Context.TrySaveChanges();
         }
 
         public HomeLayout? GetHomeLayout(long layoutUid) {

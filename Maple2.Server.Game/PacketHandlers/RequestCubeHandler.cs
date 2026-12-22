@@ -873,21 +873,13 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-
-        HomeLayout? layout = home.Layouts.FirstOrDefault(homeLayout => homeLayout.Id == slot);
-        if (layout is not null) {
-            home.Layouts.Remove(layout);
-            db.RemoveHomeLayout(layout);
-        }
-
         byte area = home.IsPlanner ? home.PlannerArea : home.Area;
         byte height = home.IsPlanner ? home.PlannerHeight : home.Height;
         // The slot keeps the home's look (background, lighting, camera) with its size and cubes, as a blueprint does:
         // the Saved Layouts and the blueprint designer share one slot dialog and one "save the home" text in the client
         // (UIHomeSaveSlotDialog, which sends 0x2e or 0x40 and shows only a name and a time), and a load that left the
         // look as it was brought the furniture back in another interior.
-        layout = db.SaveHomeLayout(new HomeLayout(slot, name, area, height, DateTimeOffset.Now, plot.Cubes.Values.ToList()) {
+        HomeLayout? layout = StoreLayoutSlot(session, home.Layouts, new HomeLayout(slot, name, area, height, DateTimeOffset.Now, plot.Cubes.Values.ToList()) {
             Background = home.Background,
             Lighting = home.Lighting,
             Camera = home.Camera,
@@ -897,11 +889,36 @@ public class RequestCubeHandler : FieldPacketHandler {
             session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db));
             return;
         }
-        home.Layouts.Add(layout);
-
-        session.Housing.SaveHome();
 
         session.Send(CubePacket.SaveLayout(session.AccountId, layout));
+    }
+
+    // Puts a new layout in its slot of the home's saved layouts or blueprints. The new layout, the home row (which
+    // lists the slots) and the removal of the slot's old layout are one transaction, and the slots in memory are put
+    // back when it is not stored: null then, and the slot still has its old layout. Before, the old one was removed
+    // first, so a failed save lost both.
+    private static HomeLayout? StoreLayoutSlot(GameSession session, List<HomeLayout> slots, HomeLayout layout) {
+        HomeLayout[] before = slots.ToArray();
+        HomeLayout[] replaced = slots.Where(slot => slot.Id == layout.Id).ToArray();
+
+        bool stored = false;
+        using GameStorage.Request db = session.GameStorage.Context();
+        db.BeginTransaction();
+        try {
+            HomeLayout? saved = db.SaveHomeLayout(layout);
+            if (saved is null) {
+                return null;
+            }
+            slots.RemoveAll(replaced.Contains);
+            slots.Add(saved);
+            stored = db.SaveHome(session.Player.Value.Home) && replaced.All(old => db.RemoveHomeLayout(old.Uid)) && db.Commit();
+            return stored ? saved : null;
+        } finally {
+            if (!stored) {
+                slots.Clear();
+                slots.AddRange(before);
+            }
+        }
     }
 
     private void HandleLoadLayout(GameSession session, IByteReader packet) {
@@ -1144,14 +1161,6 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-
-        HomeLayout? layout = home.Blueprints.FirstOrDefault(homeLayout => homeLayout.Id == slot);
-        if (layout is not null) {
-            home.Blueprints.Remove(layout);
-            db.RemoveHomeLayout(layout);
-        }
-
         byte area = home.PlannerArea;
         byte height = home.PlannerHeight;
         var homeLayout = new HomeLayout(slot, name, area, height, DateTimeOffset.Now, plot.Cubes.Values.ToList()) {
@@ -1159,15 +1168,12 @@ public class RequestCubeHandler : FieldPacketHandler {
             Lighting = home.Lighting,
             Camera = home.Camera,
         };
-        layout = db.SaveHomeLayout(homeLayout);
+        HomeLayout? layout = StoreLayoutSlot(session, home.Blueprints, homeLayout);
         if (layout is null) {
             Logger.Error("Failed to save layout for {AccountId}", session.AccountId);
             session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db, blueprint: true));
             return;
         }
-        home.Blueprints.Add(layout);
-
-        session.Housing.SaveHome();
 
         session.Send(CubePacket.SaveBlueprint(session.AccountId, layout));
     }
