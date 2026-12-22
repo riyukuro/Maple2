@@ -467,11 +467,11 @@ public class PartyLookup : IDisposable {
     public void DungeonMatchStep(Action body) => steps.Run(body);
     public static void Defer(Action effect) => LockedSteps.Defer(effect);
 
-    // Runs expire as a step once a party vote's time is up (PartyVoteReadyDurationSeconds).
+    // Runs expire as a step once a party vote's time is up (PartyVoteReadyDurationSeconds). The wait holds no pool thread.
     protected internal virtual void AfterVoteTime(PartyManager manager, Action expire) {
         int seconds = manager.VoteSeconds;
-        Task.Factory.StartNew(() => {
-            Thread.Sleep(TimeSpan.FromSeconds(seconds));
+        Task.Run(async () => {
+            await Task.Delay(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false);
             DungeonMatchStep(expire);
         });
     }
