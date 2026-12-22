@@ -541,14 +541,13 @@ public class PartyManager : IDisposable {
         member.Info.Update(type, info);
 
         // Only the fields the party displays pick the member packet: Health/Death alone send UpdateStats (mode 0x13,
-        // CPartyManager::FUN_14162dfc0), Dungeon alone sends only UpdateDungeonInfo (mode 0x0e, OnPartyMemberCounters)
-        // below without a full member block, and any other party field (GearScore, Level, Job, Map, ...) sends Update.
-        UpdateField partyType = type & UpdateField.Party;
-        bool statsOnly = partyType != UpdateField.None && (partyType & ~(UpdateField.Health | UpdateField.Death)) == UpdateField.None;
-        if (statsOnly) {
-            session.Send(PartyPacket.UpdateStats(member));
-        } else if (partyType != UpdateField.None && partyType != UpdateField.Dungeon) {
-            session.Send(PartyPacket.Update(member));
+        // CPartyManager::FUN_14162dfc0), and any other party field (GearScore, Level, Job, Map, ...) sends Update. The
+        // dungeon limits have a packet of their own, UpdateDungeonInfo (mode 0x0e, OnPartyMemberCounters) below, so they
+        // pick no member packet, alone or in one update with the health.
+        UpdateField memberType = type & UpdateField.Party & ~UpdateField.Dungeon;
+        if (memberType != UpdateField.None) {
+            bool statsOnly = (memberType & ~(UpdateField.Health | UpdateField.Death)) == UpdateField.None;
+            session.Send(statsOnly ? PartyPacket.UpdateStats(member) : PartyPacket.Update(member));
         }
 
         if (DiedNow(previousDeathState, member.Info.DeathState)) {

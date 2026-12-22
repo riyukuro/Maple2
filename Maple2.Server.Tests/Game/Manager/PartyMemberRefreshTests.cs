@@ -616,4 +616,37 @@ public class PartyMemberRefreshTests {
         byte[] dungeonModes = leaderTest.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Party).Select(p => p[2]).ToArray();
         Assert.That(dungeonModes, Is.EqualTo(new byte[] { 0x0E }));
     }
+
+    // World may send the gear score first and the health with the new dungeon limits after it, as one update. That one
+    // was answered with the full member packet again.
+    [Test]
+    public void HealthAndDungeonLimitsInOneUpdate_SendNoFullMemberPacket() {
+        StartPair();
+        MethodInfo sync = typeof(GamePartyManager).GetMethod("SyncUpdate", Any)!;
+        PartyMember cached = leader.Party.Party!.Members[member.CharacterId];
+        leaderTest.TakeSent();
+
+        byte[] Modes(UpdateField type, Action<PlayerInfo> change) {
+            PlayerInfo info = cached.Info.Clone();
+            change(info);
+            sync.Invoke(leader.Party, [CancellationToken.None, member.CharacterId, type, info]);
+            return leaderTest.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.Party).Select(p => p[2]).ToArray();
+        }
+
+        byte[] both = Modes(UpdateField.Health | UpdateField.Dungeon, info => {
+            info.CurrentHp--;
+            info.DungeonEnterLimits[GearScoreRoom] = DungeonEnterLimit.Rookie;
+        });
+        byte[] withGear = Modes(UpdateField.GearScore | UpdateField.Health | UpdateField.Dungeon, info => {
+            info.GearScore++;
+            info.DungeonEnterLimits[GearScoreRoom] = DungeonEnterLimit.Gearscore;
+        });
+
+        Assert.Multiple(() => {
+            Assert.That(both, Is.EqualTo(new byte[] { 0x13, 0x0E }), "health and dungeon limits");
+            Assert.That(withGear, Has.Length.EqualTo(2));
+            Assert.That(withGear[0], Is.AnyOf((byte) 0x0C, (byte) 0x0D), "a gear score takes the full member packet");
+            Assert.That(withGear[1], Is.EqualTo(0x0E));
+        });
+    }
 }
