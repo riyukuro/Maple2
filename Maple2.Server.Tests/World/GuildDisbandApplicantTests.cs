@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Threading;
 using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
@@ -14,6 +15,9 @@ using Maple2.Model.Validators;
 using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World.Containers;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 using ChannelGuildRequest = Maple2.Server.Channel.Service.GuildRequest;
 using ChannelGuildResponse = Maple2.Server.Channel.Service.GuildResponse;
@@ -167,6 +171,65 @@ public class GuildDisbandApplicantTests {
             Assert.That(channel.Guilds, Has.Count.EqualTo(1));
             Assert.That(lookup.TryGet(guild.Id, out _), Is.False);
         });
+    }
+
+    // Runs an action when a guild's row is read, once: another request between the read and what follows it.
+    private sealed class OnGuildRead : IMaterializationInterceptor {
+        public Action? Act;
+
+        public object InitializedInstance(MaterializationInterceptionData data, object instance) {
+            if (instance is Maple2.Database.Model.Guild) {
+                Interlocked.Exchange(ref Act, null)?.Invoke();
+            }
+            return instance;
+        }
+    }
+
+    // A lookup while the guild is being deleted gets the closed guild, never a new copy that would outlive the rows.
+    [Test]
+    public void ALookupDuringTheDisband_KeepsNoGuild() {
+        int asked = 0;
+        test.FailSave = _ => {
+            asked++;
+            lookup.TryGet(guild.Id, out GuildManager? _);
+            return false;
+        };
+
+        Assert.That(lookup.Disband(test.CharacterId, guild.Id), Is.EqualTo(GuildError.none));
+
+        test.FailSave = null;
+        Assert.That(asked, Is.Positive);
+        Assert.That(lookup.TryGet(guild.Id, out GuildManager? _), Is.False);
+    }
+
+    // The first lookup of a guild reads it just before another request disbands it.
+    [Test]
+    public void AFirstLookupThatADisbandOvertakes_KeepsNoGuild() {
+        GuildError? disbanded = null;
+        // The master is a player the lookup knows, or the guild would have no leader's name and no members.
+        var cache = (ConcurrentDictionary<long, PlayerInfo>) typeof(PlayerInfoLookup).GetField("cache", Any)!.GetValue(playerLookup)!;
+        cache[test.CharacterId] = Info(test.CharacterId, "Master", ChannelId);
+        // A database of its own: this kind of interceptor does not see the rows made without it.
+        var onRead = new OnGuildRead();
+        DbContextOptions options = new DbContextOptionsBuilder()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .AddInterceptors(onRead)
+            .Options;
+        Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = _ => new Ms2Context(options);
+        var storage = new GameStorage(options, test.ItemMetadata, test.MapMetadata, null!, null!, test.TableMetadata, test.ServerTableMetadata, NullLogger<GameStorage>.Instance, null!);
+        using var raced = new GuildLookup(storage, test.TableMetadata, test.ItemMetadata, test.ServerTableMetadata, new ChannelClientLookup(), playerLookup);
+        long guildId;
+        using (GameStorage.Request db = storage.Context()) {
+            guildId = db.CreateGuild("Raced", test.CharacterId)!.Id;
+        }
+        onRead.Act = () => disbanded = raced.Disband(test.CharacterId, guildId);
+
+        bool found = raced.TryGet(guildId, out GuildManager? _);
+
+        Assert.That(disbanded, Is.EqualTo(GuildError.none));
+        Assert.That(found, Is.False);
+        Assert.That(raced.TryGet(guildId, out GuildManager? _), Is.False);
     }
 
     [Test]
