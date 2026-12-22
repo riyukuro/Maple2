@@ -2,6 +2,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Tools.Extensions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Z.EntityFramework.Plus;
 using Club = Maple2.Model.Game.Club.Club;
@@ -54,6 +55,26 @@ public partial class GameStorage {
                 .Join(Context.Club.Where(club => club.State != ClubState.Staged), member => member.ClubId, club => club.Id,
                     (member, club) => club.Id)
                 .ToList();
+        }
+
+        // The character's clubs whose join was counted already.
+        public IList<long> ListCountedClubJoins(long characterId) {
+            return Context.ClubMember.Where(member => member.CharacterId == characterId && member.JoinCounted)
+                .Select(member => member.ClubId)
+                .ToList();
+        }
+
+        // Part of the player's save, in its transaction. A club left since has no row and is passed over.
+        public void StoreClubJoinCounted(long characterId, IReadOnlyCollection<long> clubIds) {
+            IQueryable<Model.ClubMember> rows = Context.ClubMember
+                .Where(member => member.CharacterId == characterId && clubIds.Contains(member.ClubId));
+            if (Context.Database.IsRelational()) {
+                rows.ExecuteUpdate(update => update.SetProperty(member => member.JoinCounted, true));
+                return;
+            }
+            foreach (Model.ClubMember member in rows.AsTracking()) {
+                member.JoinCounted = true;
+            }
         }
 
         // World start: a club still staged can get no answer any more, the World that asked its members is gone.
@@ -167,6 +188,7 @@ public partial class GameStorage {
                 if (saveMembers.Remove(member.CharacterId, out ClubMember? gameMember)) {
                     Model.ClubMember model = gameMember;
                     Context.ClubMember.Update(model);
+                    Context.Entry(model).Property(row => row.JoinCounted).IsModified = false;
                 } else {
                     Context.ClubMember.Remove(member);
                 }

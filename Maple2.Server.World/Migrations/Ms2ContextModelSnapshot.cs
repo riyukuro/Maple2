@@ -869,6 +869,9 @@ namespace Maple2.Server.World.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("JoinCounted")
+                        .HasColumnType("tinyint(1)");
+
                     b.HasKey("ClubId", "CharacterId");
 
                     b.HasIndex("CharacterId");

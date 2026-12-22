@@ -22,6 +22,13 @@ public class ClubManager : IDisposable {
 
     private readonly ILogger logger = Log.Logger.ForContext<ClubManager>();
 
+    // The member's join (club_join), counted by the first that takes it: the login's club list and the message that
+    // the club is founded can come at the same moment. A club left and joined again has a manager of its own.
+    private int joinTaken;
+    public bool TakeJoin() => Interlocked.Exchange(ref joinTaken, 1) == 0;
+    // Counted in this session, and not stored so yet (GameSession.SaveRows).
+    public volatile bool JoinToStore;
+
     private ClubManager(GameSession session, Club club) {
         this.session = session;
         tokenSource = new CancellationTokenSource();

@@ -704,6 +704,8 @@ public sealed partial class GameSession : Core.Network.Session {
             Send(ShutdownNoticePacket.Time(server.ShutdownTime));
         }
         Achievement.Load();
+        // A club founded while the player was between two servers comes with the club list above and with no message.
+        CountClubJoins(Clubs.Values.ToArray());
         // MaidCraftItem
         // UserMaid
         // UserEnv
@@ -1568,6 +1570,27 @@ public sealed partial class GameSession : Core.Network.Session {
         Achievement.Update(conditionType, counter, targetString, targetLong, codeString, codeLong);
         Quest.Update(conditionType, counter, targetString, targetLong, codeString, codeLong, fieldMapId);
         EventConditionUpdate(conditionType, targetString, targetLong, codeString, codeLong);
+    }
+
+    // club_join, once for each club the player is a member of, whichever way the player got the club: the login's club
+    // list, the message that it is founded, or an accepted invite. That it was counted is stored on the member's row
+    // with the save that stores the count, so a later login does not count it again and one after a lost save does.
+    internal void CountClubJoins(params ClubManager[] clubs) {
+        // Nothing counts in a room without rewards (ConditionUpdate): the next login counts it.
+        if (Field?.NoRewards == true || !clubs.Any(club => ClubRules.CountsAsJoin(club.Club.State))) {
+            return;
+        }
+        IList<long> counted;
+        using (GameStorage.Request db = GameStorage.Context()) {
+            counted = db.ListCountedClubJoins(CharacterId);
+        }
+        foreach (ClubManager club in clubs) {
+            if (!ClubRules.CountsAsJoin(club.Club.State) || counted.Contains(club.Id) || !club.TakeJoin()) {
+                continue;
+            }
+            ConditionUpdate(ConditionType.club_join);
+            club.JoinToStore = true;
+        }
     }
 
     // The trophy and quest counters of a condition type as they are now, for PutBackCondition when what a count of
@@ -3349,6 +3372,8 @@ public sealed partial class GameSession : Core.Network.Session {
         int failedSaves = db.FailedSaves;
         bool threw = false;
         long[] ugcRemovals = [];
+        // Taken before the trophies and quests are read, so no join is stored as counted without its count.
+        ClubManager[] countedJoins = Clubs?.Values.Where(club => club.JoinToStore).ToArray() ?? [];
         TrySaveComponent(UgcMarket, (manager, request) => ugcRemovals = manager.Save(request));
         TrySaveComponent(Shop, (manager, request) => manager.Save(request));
         TrySaveComponent(Item, (manager, request) => manager.Save(request));
@@ -3365,6 +3390,9 @@ public sealed partial class GameSession : Core.Network.Session {
         // the next session's).
         TrySaveComponent(Storage, (manager, request) => threw |= !manager.Save(request));
         TrySaveComponent(Pet, (manager, request) => threw |= !manager.Save(request));
+        if (countedJoins.Length > 0) {
+            TrySaveComponent(countedJoins, (clubs, request) => request.StoreClubJoinCounted(CharacterId, clubs.Select(club => club.Id).ToArray()));
+        }
         if (threw || !db.SaveChanges() || db.FailedSaves != failedSaves) {
             Logger.Error("Save: a component was not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return false;
@@ -3383,6 +3411,9 @@ public sealed partial class GameSession : Core.Network.Session {
             return false;
         }
         UgcMarket?.RemovalsStored(ugcRemovals);
+        foreach (ClubManager club in countedJoins) {
+            club.JoinToStore = false;
+        }
         return true;
 
         // A manager that was never built (the load threw before it, and the session is torn down) has nothing of its

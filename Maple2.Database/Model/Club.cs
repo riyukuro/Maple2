@@ -64,6 +64,9 @@ internal class ClubMember {
     public long CharacterId { get; set; }
     public Character? Character { get; set; }
     public DateTime CreationTime { get; set; }
+    // Whether the member's join of the club was counted (the club_join condition). Written with the player's save
+    // (GameStorage.StoreClubJoinCounted) and never by the club's.
+    public bool JoinCounted { get; set; }
 
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator ClubMember?(Maple2.Model.Game.Club.ClubMember? other) {
