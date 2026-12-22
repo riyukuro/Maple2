@@ -58,13 +58,20 @@ public static class PlayerWarpUtil {
     public static bool GoToPlayer(GameSession session, PlayerInfo playerInfo, bool intoHome = false, int expectedMapId = 0) {
         if (session.Field is null) return false;
 
-        PlayerWarpResponse? warpResponse = session.World.PlayerWarp(new PlayerWarpRequest {
-            RequesterId = session.CharacterId,
-            GoToPlayer = new PlayerWarpRequest.Types.GoToPlayer {
-                Channel = playerInfo.Channel,
-                CharacterId = playerInfo.CharacterId,
-            },
-        });
+        PlayerWarpResponse? warpResponse;
+        try {
+            warpResponse = session.World.PlayerWarp(new PlayerWarpRequest {
+                RequesterId = session.CharacterId,
+                GoToPlayer = new PlayerWarpRequest.Types.GoToPlayer {
+                    Channel = playerInfo.Channel,
+                    CharacterId = playerInfo.CharacterId,
+                },
+            });
+        } catch (RpcException ex) {
+            // The caller answers as for a player who cannot be reached.
+            Log.Warning("GoToPlayer: no answer for {CharacterId} on channel {Channel}: {Status}", playerInfo.CharacterId, playerInfo.Channel, ex.StatusCode);
+            return false;
+        }
 
         if (warpResponse is not { Error: 0 }) {
             return false;

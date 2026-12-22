@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Enum;
+﻿using Grpc.Core;
+using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Commands;
 using Maple2.Server.Game.Session;
@@ -49,5 +50,21 @@ public class GotoPlayerHomeTests {
 
         Assert.That(test.World.Moves, Has.Count.EqualTo(1));
         Assert.That(test.World.Moves[0].HasOwnerId, Is.False);
+    }
+
+    // The other channel does not answer: the player stays, and the command (or the packet that asked) goes on.
+    [Test]
+    public void GotoPlayer_NoAnswerFromTheOtherChannel_Stays() {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.EnterMap(TestGameSession.Map(2000023));
+        test.World.PlayerWarpRelay = _ => throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+        short other = (short) (session.Player.Value.Character.Channel + 1);
+
+        bool moved = true;
+        Assert.DoesNotThrow(() => moved = GotoCommand.GoToPlayer(session, Target(other, 2000062)));
+
+        Assert.That(moved, Is.False);
+        Assert.That(test.World.Moves, Is.Empty);
     }
 }
