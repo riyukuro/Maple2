@@ -613,7 +613,8 @@ public class CubesTogetherTests {
             .SetValue(session.Field, new System.Collections.Concurrent.ConcurrentDictionary<int, FieldPortal>());
         var cell = new Vector3B(-5, -5, 1);
         plot.Cubes[cell] = new PlotCube(Furniture(Constant.InteriorPortalCubeId), 900) {
-            Position = cell, Type = PlotCube.CubeType.Default,
+            Position = cell,
+            Type = PlotCube.CubeType.Default,
             Interact = new InteractCube(cell, new FunctionCubeMetadata(Constant.InteriorPortalCubeId, 0, ConfigurableCubeType.UGCPortal,
                 InteractCubeState.Available, InteractCubeControlType.None, [], 0, null)),
         };
