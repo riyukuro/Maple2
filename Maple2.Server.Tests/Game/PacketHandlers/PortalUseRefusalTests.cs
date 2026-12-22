@@ -6,6 +6,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -120,5 +121,31 @@ public class PortalUseRefusalTests : TriggerTestBase {
 
         Assert.That(test.Session.Field, Is.SameAs(Field));
         Assert.That(Field.TryGetPortal(900, out _), Is.True);
+    }
+
+    // The move to the quest's map can be a move to another server: it uses the portal up as well, and a refused one
+    // leaves it. Before, the portal stayed in the field after the player had gone.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AQuestPortalToAnotherServer_GoesWithTheMove(bool refused) {
+        Start();
+        test.EnterMovingOut(TestGameSession.Map(2000001));
+        test.AddMap(TestGameSession.Map(2000901));
+        FieldManager field = test.Session.Field!;
+        FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        portals.SetValue(field, System.Activator.CreateInstance(portals.FieldType));
+        ((System.Collections.IDictionary) portals.GetValue(field)!)[900] = new FieldQuestPortal(test.Session.Player, field, 900,
+            new Portal(900, 2000901, 1, PortalType.Quest, PortalActionType.Interact, Vector3.Zero, Vector3.Zero,
+                new Vector3(100, 100, 100), 0, 0, true, false, true));
+        test.Session.Player.Position = Vector3.Zero;
+        test.Session.State = SessionState.Connected;
+        if (refused) {
+            test.World.MoveAddress = "";
+        }
+
+        field.UsePortal(test.Session, 900, "");
+
+        Assert.That(test.World.Moves, Has.Count.EqualTo(1));
+        Assert.That(field.TryGetPortal(900, out _), Is.EqualTo(refused));
     }
 }

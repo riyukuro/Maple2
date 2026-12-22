@@ -1259,7 +1259,9 @@ public partial class FieldManager : IField {
         bool entered = session.PrepareFieldByPortal(srcPortal.TargetMapId, portalId: srcPortal.TargetPortalId, roomId: fieldPortal.RoomId);
         if (!entered) {
             character.ReturnPosition = spotBefore;
-        } else if (srcPortal.Type == PortalType.Quest) {
+        }
+        // Used up by the move, also by one that goes to another server (no field entered here, the session is leaving).
+        if (srcPortal.Type == PortalType.Quest && (entered || session.State is SessionState.ChangeMap or SessionState.Disconnected)) {
             RemovePortal(fieldPortal.ObjectId);
         }
 
