@@ -75,20 +75,22 @@ public class HomeSettingRefusalTests {
         Assert.That(session.Player.Value.Home.Passcode, Is.EqualTo(before));
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void Name_WhenTheWriteFails_KeepsTheOldOne(bool withPlot) {
+    // An unnamed home too: it kept the refused name, so it was no longer offered a first setup.
+    [Test]
+    public void Name_WhenTheWriteFails_KeepsTheOldOne([Values] bool withPlot, [Values("before", "")] string before) {
         GameSession session = Start();
         test.EnterHome();
         Home home = session.Player.Value.Home;
-        home.Indoor.Name = "before";
-        home.Outdoor = withPlot ? new PlotInfo(home.Indoor.Metadata) { Id = 77, Name = "before" } : null;
+        home.Indoor.ClearName();
+        home.Indoor.Name = before;
+        home.Outdoor = withPlot ? new PlotInfo(home.Indoor.Metadata) { Id = 77, Name = before } : null;
         test.TakeSent();
         test.FailSave = _ => true;
 
         session.Housing.SetName("after");
 
         Assert.That(Refusal(), Is.EqualTo(UgcMapError.s_ugcmap_db));
-        Assert.That((home.Indoor.Name, home.Name), Is.EqualTo(("before", "before")));
+        Assert.That((home.Indoor.Name, home.Name), Is.EqualTo((before, before)));
+        Assert.That(home.Outdoor?.Name ?? before, Is.EqualTo(before));
     }
 }

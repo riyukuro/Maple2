@@ -64,8 +64,8 @@ public class HousingManager {
             string plotBefore = plot.Name;
             plot.Name = name;
             if (!db.SavePlotInfoName(plot.Id, name)) {
-                plot.Name = plotBefore;
-                Home.Indoor.Name = indoorBefore;
+                RestoreName(plot, plotBefore);
+                RestoreName(Home.Indoor, indoorBefore);
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
@@ -73,7 +73,7 @@ public class HousingManager {
             UpdatePlotOnOtherChannels(plot);
         } else {
             if (!db.SavePlotInfo(Home.Indoor)) {
-                Home.Indoor.Name = indoorBefore;
+                RestoreName(Home.Indoor, indoorBefore);
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
@@ -81,6 +81,12 @@ public class HousingManager {
 
         session.Field.Broadcast(CubePacket.SetHomeName(Home));
         session.Field.Broadcast(CubePacket.UpdateProfile(session.Player));
+    }
+
+    // The setter of Name ignores a blank one, so a home that had no name would keep the refused one.
+    private static void RestoreName(PlotInfo plot, string before) {
+        plot.ClearName();
+        plot.Name = before;
     }
 
     public void SetHomeMessage(string message) {
