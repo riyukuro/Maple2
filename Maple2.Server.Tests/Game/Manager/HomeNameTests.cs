@@ -75,6 +75,21 @@ public class HomeNameTests {
         Assert.That(db.GetHome(session.AccountId)!.Indoor.Name, Is.EqualTo("Outdoor"));
     }
 
+    // The World does not take the plot change: the name is stored, so the players here see it all the same. Before, the
+    // error left the request half done, with the name stored and shown to nobody.
+    [Test]
+    public void WithAnOutdoorPlot_TheWorldDoesNotAnswer_TheNameIsShownHere() {
+        session.Housing.SetPlot(session.Player.Value.Home.Indoor);
+        test.TakeSent();
+        test.World.PlotUpdateError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.DeadlineExceeded, "no answer"));
+        session.Field!.Players[session.Player.ObjectId] = session.Player;
+
+        Assert.DoesNotThrow(() => session.Housing.SetName("Outdoor"));
+
+        Assert.That(test.World.PlotUpdates, Has.Count.EqualTo(1));
+        Assert.That(Sent(), Does.Contain(Convert.ToHexString(CubePacket.SetHomeName(session.Player.Value.Home).ToArray())));
+    }
+
     [Test]
     public void WithAnOutdoorPlotWhoseRowIsGone_AnswersTheDatabaseError() {
         var gone = new PlotInfo(session.Player.Value.Home.Indoor.Metadata) { Id = 987654321, MapId = session.Field!.MapId };

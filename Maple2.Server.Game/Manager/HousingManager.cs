@@ -21,6 +21,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -63,7 +64,7 @@ public class HousingManager {
                 session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
                 return;
             }
-            session.World.UpdateFieldPlot(new FieldPlotRequest {
+            session.World.TellPlotChange(new FieldPlotRequest {
                 MapId = session.Field.MapId,
                 PlotNumber = plot.Number,
                 IgnoreChannel = GameServer.GetChannel(),
@@ -244,7 +245,7 @@ public class HousingManager {
 
         session.Field.Broadcast(CubePacket.BuyPlot(plotInfo));
         SetPlot(plotInfo);
-        session.World.UpdateFieldPlot(new FieldPlotRequest {
+        session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = session.Field.MapId,
             PlotNumber = plotInfo.Number,
@@ -296,7 +297,7 @@ public class HousingManager {
 
         fieldManager.Broadcast(CubePacket.ForfeitPlot(plotInfo));
         SetPlot(null);
-        session.World.UpdateFieldPlot(new FieldPlotRequest {
+        session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = fieldManager.MapId,
             PlotNumber = plotInfo.Number,
@@ -362,7 +363,7 @@ public class HousingManager {
 
         session.Field.Broadcast(CubePacket.ExtendPlot());
         SetPlot(plotInfo);
-        session.World.UpdateFieldPlot(new FieldPlotRequest {
+        session.World.TellPlotChange(new FieldPlotRequest {
             MapId = session.Field.MapId,
             PlotNumber = plotInfo.Number,
             IgnoreChannel = GameServer.GetChannel(),

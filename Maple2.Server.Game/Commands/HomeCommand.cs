@@ -8,6 +8,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util.Sync;
 
 namespace Maple2.Server.Game.Commands;
 
@@ -188,7 +189,7 @@ public class HomeCommand : GameCommand {
 
         session.Field.Broadcast(CubePacket.BuyPlot(plotInfo));
         session.Housing.SetPlot(plotInfo);
-        session.World.UpdateFieldPlot(new FieldPlotRequest {
+        session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = session.Field.MapId,
             PlotNumber = plotInfo.Number,
@@ -227,7 +228,7 @@ public class HomeCommand : GameCommand {
             }
         }
 
-        session.World.UpdateFieldPlot(new FieldPlotRequest {
+        session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = forfeited.MapId,
             PlotNumber = forfeited.Number,

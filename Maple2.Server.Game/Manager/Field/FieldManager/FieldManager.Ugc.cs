@@ -12,6 +12,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util.Sync;
 
 namespace Maple2.Server.Game.Manager.Field;
 
@@ -237,7 +238,7 @@ public partial class FieldManager {
                 session.Field.AnnounceFunctionCube(plotCube);
 
                 if (plot.MapId is not Constant.DefaultHomeMapId) {
-                    session.World.UpdateFieldPlot(new FieldPlotRequest {
+                    session.World.TellPlotChange(new FieldPlotRequest {
                         IgnoreChannel = GameServer.GetChannel(),
                         MapId = session.Field.MapId,
                         PlotNumber = plot.Number,

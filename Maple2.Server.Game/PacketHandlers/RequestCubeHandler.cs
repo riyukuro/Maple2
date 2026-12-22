@@ -17,6 +17,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -390,7 +391,7 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, position));
         if (plot.MapId is not Constant.DefaultHomeMapId) {
-            session.World.UpdateFieldPlot(new FieldPlotRequest {
+            session.World.TellPlotChange(new FieldPlotRequest {
                 IgnoreChannel = GameServer.GetChannel(),
                 MapId = session.Field.MapId,
                 PlotNumber = plot.Number,
@@ -436,7 +437,7 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         session.Field.Broadcast(CubePacket.RotateCube(session.Player.ObjectId, cube));
         if (plot.MapId is not Constant.DefaultHomeMapId) {
-            session.World.UpdateFieldPlot(new FieldPlotRequest {
+            session.World.TellPlotChange(new FieldPlotRequest {
                 IgnoreChannel = GameServer.GetChannel(),
                 MapId = session.Field.MapId,
                 PlotNumber = plot.Number,
@@ -503,7 +504,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         session.Field.AnnounceFunctionCube(placedCube);
 
         if (plot.MapId is not Constant.DefaultHomeMapId) {
-            session.World.UpdateFieldPlot(new FieldPlotRequest {
+            session.World.TellPlotChange(new FieldPlotRequest {
                 IgnoreChannel = GameServer.GetChannel(),
                 MapId = session.Field.MapId,
                 PlotNumber = plot.Number,
