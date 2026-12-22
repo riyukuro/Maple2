@@ -285,4 +285,99 @@ public class CardReverseGameTests {
         Assert.That(session.CardReverseGame, Is.Null);
         Assert.That(Sent(test), Is.Empty);
     }
+
+    // Object |entityId| (ui value 6) used, with the coins given and every card's item known.
+    private static TestGameSession Play(int coins) {
+        var test = new TestGameSession();
+        test.Store(TestGameSession.Metadata(CoinId), coins);
+        foreach (int id in CardIds) {
+            test.Register(TestGameSession.Metadata(id));
+        }
+        test.SetServerTable(Table());
+        MigrationSaveRefusalTests.Live(test);
+        test.EnterMap(TestGameSession.Map(63000031));
+        foreach (string entityId in new[] { "ab", "cd" }) {
+            test.AddInteract(Row(31000002, new InteractObjectMetadataUi("CardReverseGameDialog", "6")),
+                new InteractUiObject(entityId, new Ms2SimpleUiObject(31000002, Vector3.Zero, Vector3.Zero)));
+        }
+        Use(test, "ab");
+        Send(test.Session, 0);
+        test.TakeSent();
+        return test;
+    }
+
+    private static void Use(TestGameSession test, string entityId) {
+        new InteractObjectHandler().Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteByte(12);
+            writer.WriteInt(1);
+            writer.WriteString(entityId);
+        }));
+    }
+
+    // The cards given, as the database has them: every card has another amount (1 to 4), so three cards of one shuffle
+    // are three rows.
+    private static int CardRows(TestGameSession test) {
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        return context.Item.Count(item => CardIds.Contains(item.ItemId));
+    }
+
+    // The card's row cannot be written: the pick stays, and the next click draws again. Before, the pick was used up
+    // and the card lost.
+    [Test]
+    public void Pick_TheCardIsNotStored_ThePickStays() {
+        TestGameSession test = Play(1);
+        Send(test.Session, 1);
+        test.TakeSent();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Added);
+
+        Send(test.Session, 2);
+        test.FailSave = null;
+        Assert.That(Sent(test), Is.Empty);
+        for (int i = 0; i < 4; i++) {
+            Send(test.Session, 2);
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(Sent(test), Has.Count.EqualTo(3), "three picks a shuffle");
+            Assert.That(CardRows(test), Is.EqualTo(3));
+        });
+    }
+
+    public enum End { PageOpenedAgain, OtherObject, FieldLeft, SessionMove }
+
+    // The picks paid for and not clicked when the game ends are given then, once. Before, they were dropped.
+    [Test]
+    public void PicksLeft_AreGivenWhenTheGameEnds([Values] End end) {
+        TestGameSession test = Play(2);
+        Send(test.Session, 1);
+        Send(test.Session, 2);
+        Assert.That(CardRows(test), Is.EqualTo(1));
+
+        for (int i = 0; i < 2; i++) {
+            switch (end) {
+                case End.PageOpenedAgain:
+                    Send(test.Session, 0);
+                    break;
+                case End.OtherObject:
+                    Use(test, i == 0 ? "cd" : "ab");
+                    break;
+                case End.FieldLeft:
+                    test.EnterMap(TestGameSession.Map(2000001));
+                    Send(test.Session, 0);
+                    break;
+                case End.SessionMove:
+                    if (i == 0) {
+                        Assert.That(test.Session.MigrationSave(), Is.True);
+                    }
+                    break;
+            }
+        }
+        Send(test.Session, 2);
+
+        Assert.Multiple(() => {
+            Assert.That(CardRows(test), Is.EqualTo(3));
+            Assert.That(Coins(test.Session), Is.EqualTo(1));
+        });
+    }
 }

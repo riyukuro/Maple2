@@ -2585,6 +2585,8 @@ public sealed partial class GameSession : Core.Network.Session {
         // only. Before, the save stored the wallet (or the bag) with the fee taken, and neither the design nor the fee
         // was there at the next login or on the next server.
         UgcFeeRefund.GiveBackAtLeave(this);
+        // And the paid card picks not clicked yet, which are in this session's memory only.
+        CardReverseGameHandler.PayPicksLeft(this);
         // An open storage and the summoned pet are stored by the save below (SaveRows), with the bag. Once the move's
         // save stored, they write nothing more (MoveStored).
 
