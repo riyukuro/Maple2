@@ -298,9 +298,14 @@ public class PartyManager : IDisposable {
     public void LoadMoved(int partyId) {
         RemoveParty();
 
-        PartyInfoResponse response = world.PartyInfo(new PartyInfoRequest { PartyId = partyId });
-        if (response.Party != null) {
-            SetParty(response.Party, joinNotify: true);
+        try {
+            PartyInfoResponse response = world.PartyInfo(new PartyInfoRequest { PartyId = partyId });
+            if (response.Party != null) {
+                SetParty(response.Party, joinNotify: true);
+            }
+        } catch (RpcException ex) {
+            // Runs in the World server's own call to this channel, which a throw would fail for the other members too.
+            logger.Error(ex, "Failed to load party {PartyId} of {CharacterId}", partyId, session.CharacterId);
         }
     }
 
