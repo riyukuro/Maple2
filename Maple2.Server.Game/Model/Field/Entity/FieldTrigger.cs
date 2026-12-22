@@ -104,7 +104,12 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
             return;
         }
 
+        // A step late by less than a step is made up for, so the rate holds. The time the field stood still (no update runs
+        // without a player) is not: it would run as one step per update until the whole pause is caught up.
         nextTick += Constant.NextStateTriggerDefaultTick;
+        if (nextTick <= tickCount) {
+            nextTick = tickCount + Constant.NextStateTriggerDefaultTick;
+        }
 
         if (nextState != null) {
             Context.DebugLog("[OnExit] {State}", state?.Name ?? "null");
