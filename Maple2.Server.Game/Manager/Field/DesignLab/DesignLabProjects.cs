@@ -94,6 +94,8 @@ public static class DesignLabProjects {
     // An empty text over a project's script: a client with DesignLabScript was given that script and asks before it sends
     // one, so it is an erase. A client without it sends its empty script box for a script it never showed, so the stored
     // script stays, the cubes are saved, and the player is told.
+    // An own project the room does not hold is refused: the room's cubes and script are another project's (a client whose
+    // held id is old, after a load by command) and would replace it.
     public static Code Save(GameSession session, Func<string, bool> banned, long id, string? name, string? script, out UgdProject? saved) {
         saved = null;
         DesignLabRoom? room = Room(session, banned);
@@ -105,6 +107,11 @@ public static class DesignLabProjects {
         }
 
         using GameStorage.Request db = session.GameStorage.Context();
+        if (id != 0 && room.Project?.Id != id && db.GetUgdProject(session.AccountId, id) is { } other) {
+            string holds = room.Project is { } held ? $"project {held.Id} ({held.Name})" : "no project";
+            Notice(session, $"Not saved: the room holds {holds}, not project {other.Id} ({other.Name}).");
+            return Code.Failed;
+        }
         bool kept = false;
         if (id != 0 && script is { Length: 0 } && !session.Extensions.Has(ServerExtension.DesignLabScript)
             && db.GetUgdProject(session.AccountId, id) is { Script.Length: > 0 } stored) {

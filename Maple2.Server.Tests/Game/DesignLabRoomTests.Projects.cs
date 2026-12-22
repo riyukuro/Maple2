@@ -559,6 +559,49 @@ public partial class DesignLabRoomTests {
         });
     }
 
+    // A save of an own project the room does not hold (a client whose held id is old, after a load by command) changes
+    // nothing, with or without a script, and the list after the answer names the held one; that one is saved as before.
+    [TestCase(null)]
+    [TestCase("c()")]
+    [TestCase("")]
+    public void Save_AnotherProjectThanTheRoomHolds_ChangesNothing(string? script) {
+        Lab();
+        UgdProject one = SaveNew("one", "a()");
+        UgdProject two = SaveNew("two", "b()");
+        cubes.Place(Cube, -1, -1, 1, 0, 0, out _);
+        Notices();
+        Answers();
+
+        Save(one.Id, script);
+        List<string> refused = Answers();
+        UgdProject held = room.Project!;
+        room.Saved(null);
+        Save(one.Id, script);
+        List<string> holdsNone = Answers();
+        room.Saved(two);
+        Save(two.Id, null);
+        UgdProject saved = room.Project!;
+        UgdProject stored;
+        using (GameStorage.Request db = test.Session.GameStorage.Context()) {
+            stored = db.GetUgdProject(test.Session.AccountId, one.Id)!;
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(stored.Script, Is.EqualTo("a()"));
+            Assert.That(stored.CubeCount, Is.EqualTo(0));
+            Assert.That(stored.Version, Is.EqualTo(one.Version));
+            Assert.That(refused, Has.Count.EqualTo(2));
+            Assert.That(refused[0], Is.EqualTo("1D01" + "2100" + "06"));
+            Assert.That(refused[1], Does.StartWith("1D01" + "2000" + "00"));
+            Assert.That(refused[1], Does.Contain(Convert.ToHexString(BitConverter.GetBytes(two.Id))));
+            Assert.That(holdsNone, Has.Count.EqualTo(2));
+            Assert.That(held.Id, Is.EqualTo(two.Id));
+            Assert.That(saved.Id, Is.EqualTo(two.Id));
+            Assert.That(saved.Script, Is.EqualTo("b()"));
+            Assert.That(saved.CubeCount, Is.EqualTo(1));
+        });
+    }
+
     // An empty script over a stored one: kept for a client without DesignLabScript (its box never showed the script), with
     // the cubes saved and a line to the player; an erase for a client with it. A comment clears it without the bit too.
     [Test]
@@ -577,6 +620,7 @@ public partial class DesignLabRoomTests {
         Save(0, "");
         string fresh = room.Project!.Script;
         string freshNotices = Notices();
+        LoadId(saved.Id);
         Save(saved.Id, "c()");
         AgreeOnScripts();
         Answers();
