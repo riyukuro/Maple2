@@ -1465,29 +1465,39 @@ public class HousingManager {
         }
     }
 
-    // Takes these cubes off the plot and back into storage, as TryRemoveCube does with one; the cubes that left.
-    public IReadOnlyList<PlotCube> RemoveCubes(Plot plot, IReadOnlyList<PlotCube> cubes) {
+    // Takes the cubes which picks off the plot and back into storage, as TryRemoveCube does with one; the cubes that
+    // left. They are picked under the plot's lock: a build helper edits the plot on another thread.
+    public IReadOnlyList<PlotCube> RemoveCubes(Plot plot, Func<PlotCube, bool> which) {
         lock (plot.EditLock) {
+            List<PlotCube> cubes = plot.Cubes.Values.Where(which).ToList();
+            if (plot.IsPlanner) {
+                // A planner's cubes are in memory only.
+                foreach (PlotCube cube in cubes) {
+                    TakeOffPlot(plot, cube);
+                }
+                plot.MarkCubesChanged();
+                return cubes;
+            }
+
             List<PlotCube> removed = [];
             IEnumerable<PlotCube> rest = cubes;
-            if (!plot.IsPlanner) {
-                // A maid and a mannequin's items go back with their cube, one by one.
-                List<PlotCube> together = cubes.Where(cube => cube.Metadata.Housing?.MaidId is not > 0 && cube.Interact?.Metadata.FittingDoll == null
-                    && plot.Cubes.TryGetValue(cube.Position, out PlotCube? there) && there == cube).ToList();
-                if (together.Count > 1) {
-                    if (ReturnTogether(plot, together, out List<PlotCube> refused, out bool unknown) is { } returned) {
-                        foreach (PlotCube cube in returned) {
-                            TakeOffPlot(plot, cube);
-                        }
-                        removed.AddRange(returned);
-                        foreach (PlotCube _ in refused) {
-                            session.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_cant_be_removed, session.Player.ObjectId));
-                        }
-                        rest = cubes.Except(together);
-                    } else if (unknown) {
-                        // The session is ended (CommitCubes): nothing more is taken off.
-                        rest = [];
+            // A maid and a mannequin's items go back with their cube, one by one.
+            List<PlotCube> together = cubes.Where(cube => cube.Metadata.Housing?.MaidId is not > 0 && cube.Interact?.Metadata.FittingDoll == null).ToList();
+            if (together.Count > 1) {
+                if (ReturnTogether(plot, together, out List<PlotCube> refused, out bool unknown) is { } returned) {
+                    foreach (PlotCube cube in returned) {
+                        TakeOffPlot(plot, cube);
                     }
+                    // Once for all of them: each call copies every cube left on the plot.
+                    plot.MarkCubesChanged();
+                    removed.AddRange(returned);
+                    foreach (PlotCube _ in refused) {
+                        session.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_cant_be_removed, session.Player.ObjectId));
+                    }
+                    rest = cubes.Except(together);
+                } else if (unknown) {
+                    // The session is answered and ended (CommitCubes): nothing more is taken off.
+                    rest = [];
                 }
             }
             foreach (PlotCube cube in rest) {
@@ -1571,10 +1581,10 @@ public class HousingManager {
         }
     }
 
-    // A cube whose return is stored leaves the plot and the field: its portal, its function and its maid.
+    // A cube whose return is stored leaves the plot and the field: its portal, its function and its maid. The caller
+    // marks the plot's cubes changed.
     private void TakeOffPlot(Plot plot, PlotCube cube) {
         plot.Cubes.Remove(cube.Position);
-        plot.MarkCubesChanged();
         session.Field?.RemoveMaid(cube.Id);
         RemoveFromField(plot, cube);
     }

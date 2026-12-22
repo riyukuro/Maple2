@@ -621,7 +621,7 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, plot.Cubes.Values.ToList())) {
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, _ => true)) {
             session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
@@ -698,8 +698,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         // Remove cubes that are now outside the new area
-        List<PlotCube> cubesToRemove = plot.Cubes.Values.Where(cube => session.Housing.IsCoordOutsideArea(cube.Position)).ToList();
-        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cubesToRemove)) {
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cube => session.Housing.IsCoordOutsideArea(cube.Position))) {
             session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
@@ -754,8 +753,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         // Remove cubes that are now outside the new height
-        List<PlotCube> cubesToRemove = plot.Cubes.Values.Where(cube => cube.Position.Z > newHeight).ToList();
-        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cubesToRemove)) {
+        foreach (PlotCube cube in session.Housing.RemoveCubes(plot, cube => cube.Position.Z > newHeight)) {
             session.Field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
         }
 
@@ -1254,7 +1252,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (BlueprintPreviewRule.ClearsFirst(plot.Cubes.Count)) {
             // The model home still shows an earlier preview: take it down and ask the client to send the request
             // again. The client holds that second request until its own cube changes are done.
-            foreach (PlotCube cube in session.Housing.RemoveCubes(plot, plot.Cubes.Values.ToList())) {
+            foreach (PlotCube cube in session.Housing.RemoveCubes(plot, _ => true)) {
                 session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
             }
             if (!BlueprintPreviewRule.ClearsFirst(plot.Cubes.Count)) {

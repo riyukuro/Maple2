@@ -171,6 +171,40 @@ public class CubesTogetherTests {
     }
 
     // Three pieces of the first item for five cubes of it: the three are used and only the other cubes are bought.
+    // Each change copies the plot's cubes for the maids' walk, so a clear that marks one for every cube slows down with
+    // the square of the cubes.
+    [Test]
+    public void Clear_ChangesThePlotOnce() {
+        Apply(20);
+        int before = plot.CubeVersion;
+
+        Clear();
+
+        Assert.That(plot.Cubes, Is.Empty);
+        Assert.That(plot.WalkSpace.Cubes, Is.Empty);
+        Assert.That(plot.CubeVersion, Is.EqualTo(before + 1));
+    }
+
+    // A cube another thread puts on the plot while it holds the plot's lock is there when the clear picks its cubes.
+    [Test]
+    public void Clear_TakesTheCubeAHelperIsPlacing() {
+        Apply(2);
+        PlotCube moved = plot.Cubes.Values.First();
+        Thread clear;
+        lock (plot.EditLock) {
+            clear = new Thread(Clear);
+            clear.Start();
+            Assert.That(SpinWait.SpinUntil(() => (clear.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(5)), Is.True);
+            plot.Cubes.Remove(moved.Position);
+            moved.Position = new Vector3B(-9, -9, 2);
+            plot.Cubes[moved.Position] = moved;
+        }
+        Assert.That(clear.Join(TimeSpan.FromSeconds(10)), Is.True);
+
+        Assert.That(plot.Cubes, Is.Empty);
+        Assert.That(Rows(), Is.Empty);
+    }
+
     [Test]
     public void Apply_UsesTheStoredPieces_AndBuysTheRest() {
         Stock(First, 3);
