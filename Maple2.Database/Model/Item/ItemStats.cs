@@ -6,6 +6,10 @@ namespace Maple2.Database.Model;
 
 internal record ItemStats(Dictionary<BasicAttribute, BasicOption>[] BasicOption,
         Dictionary<SpecialAttribute, SpecialOption>[] SpecialOption, int MergeId = 0) {
+    public ItemStats Copy() => new(
+        Array.ConvertAll(BasicOption, options => new Dictionary<BasicAttribute, BasicOption>(options)),
+        Array.ConvertAll(SpecialOption, options => new Dictionary<SpecialAttribute, SpecialOption>(options)), MergeId);
+
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator ItemStats?(Maple2.Model.Game.ItemStats? other) {
         if (other == null) {

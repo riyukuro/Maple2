@@ -52,16 +52,16 @@ internal class Home {
             Lighting = other.Lighting,
             Camera = other.Camera,
             Passcode = other.Passcode,
-            Permissions = other.Permissions,
+            Permissions = new Dictionary<HomePermission, HomePermissionSetting>(other.Permissions),
             Layouts = other.Layouts.Select(layout => layout.Uid).ToList(),
             Blueprints = other.Blueprints.Select(layout => layout.Uid).ToList(),
             DecorationLevel = other.DecorationLevel,
             DecorationExp = other.DecorationExp,
             DecorationRewardTimestamp = other.DecorationRewardTimestamp,
-            InteriorRewardsClaimed = other.InteriorRewardsClaimed,
+            InteriorRewardsClaimed = other.InteriorRewardsClaimed.ToList(),
             BuildMeso = other.BuildMeso,
             BuildMerat = other.BuildMerat,
-            Builders = other.Builders,
+            Builders = other.Builders.ToList(),
         };
     }
 

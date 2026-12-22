@@ -51,14 +51,17 @@ public partial class GameStorage {
         }
 
         public bool SaveQuests(long ownerId, ICollection<Quest> quests) {
+            var models = new List<Model.Quest>(quests.Count);
             foreach (Quest quest in quests) {
                 Model.Quest model = quest;
                 model.OwnerId = ownerId;
-
-                Context.Quest.Update(model);
+                models.Add(model);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.Quest.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         // The stored accept reward grant of a quest (see Model.QuestAcceptReward): the completion count and the time of

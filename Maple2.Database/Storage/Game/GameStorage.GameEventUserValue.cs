@@ -21,11 +21,17 @@ public partial class GameStorage {
                 .ToList();
         }
 
+        // The rows are made at once: the values go on changing while a copy waits to be written.
         public bool SaveAccountEventValues(long accountId, IList<GameEventUserValue> values) {
+            List<Model.AccountEventValue> rows = values.Select<GameEventUserValue, Model.AccountEventValue>(value => value).ToList();
+            return Step(() => WriteAccountEventValues(accountId, rows));
+        }
+
+        private bool WriteAccountEventValues(long accountId, List<Model.AccountEventValue> values) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             List<Model.AccountEventValue> existing = Context.AccountEventValue.Where(model => model.AccountId == accountId).ToList();
-            foreach (GameEventUserValue value in values) {
+            foreach (Model.AccountEventValue value in values) {
                 Model.AccountEventValue? model = existing.FirstOrDefault(row => row.EventId == value.EventId && row.Type == value.Type);
                 if (model != null) {
                     model.Value = value.Value;
@@ -108,6 +114,11 @@ public partial class GameStorage {
         }
 
         public bool SaveGameEventUserValues(long characterId, IList<GameEventUserValue> values) {
+            List<Model.GameEventUserValue> rows = values.Select<GameEventUserValue, Model.GameEventUserValue>(value => value).ToList();
+            return Step(() => WriteGameEventUserValues(characterId, rows));
+        }
+
+        private bool WriteGameEventUserValues(long characterId, List<Model.GameEventUserValue> values) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             Dictionary<int, Dictionary<GameEventUserValueType, Model.GameEventUserValue>> existing = Context.GameEventUserValue
@@ -120,7 +131,7 @@ public partial class GameStorage {
                     group => group.ToDictionary(model => model.Type, model => model)
                 );
 
-            foreach (GameEventUserValue value in values) {
+            foreach (Model.GameEventUserValue value in values) {
                 if (existing.TryGetValue(value.EventId, out Dictionary<GameEventUserValueType, Model.GameEventUserValue>? modelDictionary) &&
                     modelDictionary.TryGetValue(value.Type, out Model.GameEventUserValue? model)) {
                     model.Value = value.Value;

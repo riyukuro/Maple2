@@ -167,15 +167,18 @@ public partial class GameStorage {
         // stored row has (its FreeRelistUsed is false, the row's true) is older than that relist, and saving its
         // state, kind and end time would take the relisted listing off sale again, so it is not saved.
         public bool SaveUgcMarketItems(ICollection<UgcMarketItem> items) {
-            HashSet<long> stale = CopiesBeforeRelist(items);
-            foreach (UgcMarketItem item in items) {
-                if (stale.Contains(item.Id)) {
-                    continue;
+            List<Model.UgcMarketItem> models = items.Select<UgcMarketItem, Model.UgcMarketItem>(item => item).ToList();
+            return Step(() => {
+                HashSet<long> stale = CopiesBeforeRelist(models);
+                foreach (Model.UgcMarketItem model in models) {
+                    if (stale.Contains(model.Id)) {
+                        continue;
+                    }
+                    Update(model);
                 }
-                Update(item);
-            }
 
-            return Context.TrySaveChanges();
+                return Context.TrySaveChanges();
+            });
         }
 
         // False for a copy older than the listing's relist (see SaveUgcMarketItems): nothing is written.
@@ -187,15 +190,14 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
-        private void Update(UgcMarketItem item) {
-            Model.UgcMarketItem model = item;
+        private void Update(Model.UgcMarketItem model) {
             Context.UgcMarketItem.Update(model);
             Context.Entry(model).Property(listing => listing.SalesCount).IsModified = false;
             Context.Entry(model).Property(listing => listing.FreeRelistUsed).IsModified = model.FreeRelistUsed;
         }
 
         // The listings of these copies whose stored free relist is spent while the copy's is not.
-        private HashSet<long> CopiesBeforeRelist(ICollection<UgcMarketItem> items) {
+        private HashSet<long> CopiesBeforeRelist(ICollection<Model.UgcMarketItem> items) {
             List<long> ids = items.Where(item => !item.FreeRelistUsed).Select(item => item.Id).ToList();
             if (ids.Count == 0) {
                 return [];
@@ -296,12 +298,11 @@ public partial class GameStorage {
         }
 
         public bool SaveSoldUgcMarketItems(ICollection<SoldUgcMarketItem> items) {
-            foreach (SoldUgcMarketItem item in items) {
-                Model.SoldUgcMarketItem model = item;
-                Context.SoldUgcMarketItem.Update(model);
-            }
-
-            return Context.TrySaveChanges();
+            List<Model.SoldUgcMarketItem> models = items.Select<SoldUgcMarketItem, Model.SoldUgcMarketItem>(item => item).ToList();
+            return Step(() => {
+                Context.SoldUgcMarketItem.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         public bool DeleteSoldUgcMarketItem(long id) {
@@ -318,7 +319,9 @@ public partial class GameStorage {
 
         // The account's sales of the ids that are still stored are deleted; an id already gone is no failure (a
         // removal stored by another save meanwhile). False only when the delete was not written.
-        public bool DeleteSoldUgcMarketItems(long accountId, ICollection<long> ids) {
+        public bool DeleteSoldUgcMarketItems(long accountId, ICollection<long> ids) => Step(() => DeleteSold(accountId, ids));
+
+        private bool DeleteSold(long accountId, ICollection<long> ids) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             List<Model.SoldUgcMarketItem> stored = Context.SoldUgcMarketItem

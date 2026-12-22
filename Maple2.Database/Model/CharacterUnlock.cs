@@ -47,6 +47,7 @@ internal class CharacterUnlock {
             EmoteStates = new Dictionary<int, Maple2.Model.Game.EmoteState>(),
             DungeonRankRewards = new Dictionary<int, DungeonRankReward>(),
         } : new CharacterUnlock {
+            // Every collection is a copy: a session's save writes them on another thread than the one that changes them.
             LastModified = other.LastModified,
             Expand = new InventoryExpand {
                 Gear = other.Expand.GetValueOrDefault(InventoryType.Gear),
@@ -66,20 +67,23 @@ internal class CharacterUnlock {
                 Fragment = other.Expand.GetValueOrDefault(InventoryType.Fragment),
             },
             HairSlotExpand = other.HairSlotExpand,
-            Maps = other.Maps,
-            Taxis = other.Taxis,
+            Maps = new SortedSet<int>(other.Maps),
+            Taxis = new SortedSet<int>(other.Taxis),
             Titles = new SortedSet<int>(other.TitlesCopy()), // copied under the lock the title writers hold
-            Emotes = other.Emotes,
-            StickerSets = other.StickerSets,
-            MasteryRewardsClaimed = other.MasteryRewardsClaimed,
+            Emotes = other.Emotes.ToList(),
+            StickerSets = new Dictionary<int, long>(other.StickerSets),
+            MasteryRewardsClaimed = new Dictionary<int, bool>(other.MasteryRewardsClaimed),
             DungeonRankRewards = other.DungeonRankRewards.Values.Select<Maple2.Model.Game.Dungeon.DungeonRankReward, DungeonRankReward>(reward => reward).ToDictionary(reward => reward.Id),
-            Pets = other.Pets,
+            Pets = new SortedDictionary<int, short>(other.Pets),
             FishAlbum = other.FishAlbum.Values.Select<Maple2.Model.Game.FishEntry, FishEntry>(fish => fish).ToArray(),
-            InteractedObjects = other.InteractedObjects,
-            CollectedItems = other.CollectedItems,
-            FamePoints = other.FamePoints,
-            FameLogs = other.FameLogs,
-            EmoteStates = other.EmoteStates,
+            InteractedObjects = new SortedSet<int>(other.InteractedObjects),
+            CollectedItems = new Dictionary<int, byte>(other.CollectedItems),
+            FamePoints = new SortedDictionary<AllianceType, int>(other.FamePoints),
+            FameLogs = new SortedDictionary<int, long>(other.FameLogs),
+            EmoteStates = other.EmoteStates.ToDictionary(entry => entry.Key, entry => new Maple2.Model.Game.EmoteState {
+                LearnTime = entry.Value.LearnTime,
+                Favorite = entry.Value.Favorite,
+            }),
         };
     }
 

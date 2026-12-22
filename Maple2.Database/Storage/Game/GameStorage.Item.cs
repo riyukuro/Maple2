@@ -361,29 +361,17 @@ public partial class GameStorage {
         // would be written with the values it was last stored with (by this item object, see StoredRows) is not
         // written again: a session save wrote every row of the bag, storage and equips each time.
         public bool SaveItems(long ownerId, Item[] items, Item[] discard) {
+            if (Copying) {
+                return CopyItems(ownerId, items, discard);
+            }
             Dictionary<long, EntityEntry<Model.Item>>? tracked = null;
             var written = new List<Written>();
             bool saved = false;
             try {
                 foreach ((Item item, long owner) in items.Select(item => (item, ownerId)).Concat(discard.Select(item => (item, 0L)))) {
-                    if (item.Uid == 0) {
+                    if (ToWrite(item, owner, written) is not { } model) {
                         continue;
                     }
-
-                    Model.Item model = item;
-                    model.OwnerId = owner;
-                    object?[] row = RowValues(model);
-                    Stored stored = StoredRows.GetValue(item, _ => new Stored());
-                    long stamp;
-                    lock (stored) {
-                        stamp = Volatile.Read(ref RowWrite(model.Id));
-                        if (stored.Pending == 0 && stored.Values != null && stored.Uid == model.Id && stored.Stamp == stamp
-                            && stored.Values.SequenceEqual(row)) {
-                            continue;
-                        }
-                        stored.Pending++;
-                    }
-                    written.Add(new Written(stored, model.Id, row, stamp));
                     // A row this request created (CreateItem) is still tracked; updating a second instance of it threw,
                     // so a new item that merged in part into a stack was not saved and the add stopped half way. The
                     // tracked rows are listed once: each lookup ran DetectChanges over every tracked row.
@@ -410,6 +398,63 @@ public partial class GameStorage {
             }
         }
 
+        // The row of item to write for owner, added to written; null when it has none or is stored with these values.
+        private Model.Item? ToWrite(Item item, long owner, List<Written> written) {
+            if (item.Uid == 0) {
+                return null;
+            }
+
+            Model.Item model = item;
+            model.OwnerId = owner;
+            object?[] row = RowValues(model);
+            Stored stored = StoredRows.GetValue(item, _ => new Stored());
+            long stamp;
+            lock (stored) {
+                stamp = Volatile.Read(ref RowWrite(model.Id));
+                if (stored.Pending == 0 && stored.Values != null && stored.Uid == model.Id && stored.Stamp == stamp
+                    && stored.Values.SequenceEqual(row)) {
+                    return null;
+                }
+                stored.Pending++;
+            }
+            written.Add(new Written(stored, model.Id, row, stamp));
+            return model;
+        }
+
+        // SaveItems of a copy: the rows are taken now and written later (WriteCopy). A row anything else has written
+        // meanwhile (its stamp moved) makes the whole copy outdated: the item may be another owner's by then.
+        private bool CopyItems(long ownerId, Item[] items, Item[] discard) {
+            var written = new List<Written>();
+            var models = new List<Model.Item>();
+            // Before the rows: a conversion that throws drops those taken so far with the copy.
+            AfterEnd(() => MarkStored(written), () => DropStoredRows(written), anyThread: true);
+            foreach ((Item item, long owner) in items.Select(item => (item, ownerId)).Concat(discard.Select(item => (item, 0L)))) {
+                if (ToWrite(item, owner, written) is not { } model) {
+                    continue;
+                }
+                model.Detach();
+                models.Add(model);
+            }
+            if (models.Count == 0) {
+                return true;
+            }
+            return Step(() => {
+                if (written.Any(write => Volatile.Read(ref RowWrite(write.Uid)) != write.Stamp)) {
+                    Outdated = true;
+                    return false;
+                }
+                Dictionary<long, EntityEntry<Model.Item>> tracked = TrackedItems();
+                foreach (Model.Item model in models) {
+                    if (tracked.Remove(model.Id, out EntityEntry<Model.Item>? entry)) {
+                        entry.State = EntityState.Detached;
+                    }
+                    tracked[model.Id] = Context.Item.Update(model);
+                }
+                ItemRowsWritten += models.Count;
+                return Context.TrySaveChanges();
+            });
+        }
+
         private readonly record struct Written(Stored Stored, long Uid, object?[] Row, long Stamp);
 
         private Dictionary<long, EntityEntry<Model.Item>> TrackedItems() {
@@ -431,20 +476,22 @@ public partial class GameStorage {
                 DropStoredRows(written);
                 return;
             }
-            AfterEnd(() => {
-                foreach (Written write in written) {
-                    lock (write.Stored) {
-                        write.Stored.Pending--;
-                        long next = Interlocked.Increment(ref WriteClock);
-                        if (Interlocked.CompareExchange(ref RowWrite(write.Uid), next, write.Stamp) == write.Stamp) {
-                            (write.Stored.Values, write.Stored.Uid, write.Stored.Stamp) = (write.Row, write.Uid, next);
-                        } else {
-                            write.Stored.Values = null;
-                            BumpRow(write.Uid);
-                        }
+            AfterEnd(() => MarkStored(written), () => DropStoredRows(written), anyThread: true);
+        }
+
+        private static void MarkStored(List<Written> written) {
+            foreach (Written write in written) {
+                lock (write.Stored) {
+                    write.Stored.Pending--;
+                    long next = Interlocked.Increment(ref WriteClock);
+                    if (Interlocked.CompareExchange(ref RowWrite(write.Uid), next, write.Stamp) == write.Stamp) {
+                        (write.Stored.Values, write.Stored.Uid, write.Stored.Stamp) = (write.Row, write.Uid, next);
+                    } else {
+                        write.Stored.Values = null;
+                        BumpRow(write.Uid);
                     }
                 }
-            }, () => DropStoredRows(written));
+            }
         }
 
         // A write that may or may not be stored: nothing is kept for it, and what other objects keep for its row is
@@ -763,7 +810,9 @@ public partial class GameStorage {
             }
         }
 
-        public bool SaveStorageInfo(long accountId, long mesos, short expand) {
+        public bool SaveStorageInfo(long accountId, long mesos, short expand) => Step(() => WriteStorageInfo(accountId, mesos, expand));
+
+        private bool WriteStorageInfo(long accountId, long mesos, short expand) {
             ItemStorage? info = Context.ItemStorage.Find(accountId);
             if (info == null) {
                 Context.Add(new ItemStorage {
@@ -784,6 +833,11 @@ public partial class GameStorage {
         // with the same ItemUid is tracked): every save with a summoned pet whose config row existed failed, and with it
         // the save before a move (the move refused, the session ended).
         public bool SavePetConfig(long itemUid, PetConfig config) {
+            Model.PetConfig row = config;
+            return Step(() => WritePetConfig(itemUid, row));
+        }
+
+        private bool WritePetConfig(long itemUid, Model.PetConfig config) {
             Model.PetConfig? model = Context.PetConfig.Find(itemUid);
             if (model == null) {
                 model = config;
@@ -791,7 +845,7 @@ public partial class GameStorage {
 
                 Context.Add(model);
             } else {
-                model.PotionConfigs = config.PotionConfig;
+                model.PotionConfigs = config.PotionConfigs;
                 model.LootConfig = config.LootConfig;
                 // The json columns have no value comparer: written whole.
                 Context.Entry(model).State = EntityState.Modified;

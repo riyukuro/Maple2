@@ -468,8 +468,6 @@ public partial class GameStorage {
         }
 
         public bool SavePlayer(Player player) {
-            Logger.LogInformation("> Begin Save... {ContextId}:{CharacterId}", Context.ContextId, player.Character.Id);
-
             // One copy of the wallets, so the account's and the character's currency come from the same moment.
             Currency wallets = player.Currency.Snapshot();
             Model.Account account = player.Account;
@@ -477,6 +475,38 @@ public partial class GameStorage {
 
             Model.Character character = player.Character;
             character.Currency = ToCharacterCurrency(wallets);
+
+            CharacterUnlock unlock = player.Unlock;
+            unlock.CharacterId = character.Id;
+
+            var stored = new RowTimes();
+            if (Copying) {
+                AfterCommit(() => stored.SetOn(player));
+            }
+            return Step(() => {
+                if (!WritePlayer(account, character, unlock, stored)) {
+                    return false;
+                }
+                if (!IsCopy) {
+                    stored.SetOn(player);
+                }
+                return true;
+            }, required: true);
+        }
+
+        // The row versions a player's save left on its rows; the next save of the player needs them.
+        private sealed class RowTimes {
+            public (DateTime Character, DateTime Account, DateTime Unlock) Times;
+
+            public void SetOn(Player player) {
+                player.Account.LastModified = Times.Account;
+                player.Character.LastModified = Times.Character;
+                player.Unlock.LastModified = Times.Unlock;
+            }
+        }
+
+        private bool WritePlayer(Model.Account account, Model.Character character, CharacterUnlock unlock, RowTimes stored) {
+            Logger.LogInformation("> Begin Save... {ContextId}:{CharacterId}", Context.ContextId, character.Id);
 
             Model.Account? dbAccount = Context.Account.Find(account.Id);
             if (dbAccount == null) {
@@ -497,9 +527,6 @@ public partial class GameStorage {
 
             Context.Update(account);
             Context.Update(character);
-
-            CharacterUnlock unlock = player.Unlock;
-            unlock.CharacterId = character.Id;
             Context.Update(unlock);
 
             bool saved = false;
@@ -512,7 +539,7 @@ public partial class GameStorage {
                     Context.SaveChanges();
                     saved = true;
                 } catch (DbUpdateConcurrencyException ex) {
-                    Logger.LogWarning("> Concurrency conflict (attempt {Attempt}) for CharacterId={CharacterId}", attempt, player.Character.Id);
+                    Logger.LogWarning("> Concurrency conflict (attempt {Attempt}) for CharacterId={CharacterId}", attempt, character.Id);
                     foreach (EntityEntry entry in ex.Entries) {
                         string entityName = entry.Metadata.ClrType.Name;
                         if (entry.Entity is not Model.Account && entry.Entity is not Model.Character && entry.Entity is not CharacterUnlock) {
@@ -581,26 +608,24 @@ public partial class GameStorage {
                         entry.OriginalValues.SetValues(databaseValues);
                     }
                 } catch (Exception ex) {
-                    Logger.LogError("> Save failed (non-concurrency) CharacterId={CharacterId} attempt={Attempt}\n{Exception}", player.Character.Id, attempt, ex);
+                    Logger.LogError("> Save failed (non-concurrency) CharacterId={CharacterId} attempt={Attempt}\n{Exception}", character.Id, attempt, ex);
                     return false;
                 }
             }
             if (!saved) {
-                Logger.LogError("> Save failed after {MaxAttempts} attempts CharacterId={CharacterId}", maxAttempts, player.Character.Id);
+                Logger.LogError("> Save failed after {MaxAttempts} attempts CharacterId={CharacterId}", maxAttempts, character.Id);
                 return false;
             }
 
             // get updated values after save
             (DateTime CharacterLastModified, DateTime AccountLastModified, DateTime UnlockLastModified)? newPlayer = GetLastModifiedTimestamps(character.Id);
             if (newPlayer == null) {
-                Logger.LogError("> Save succeeded but failed to fetch updated timestamps CharacterId={CharacterId}", player.Character.Id);
+                Logger.LogError("> Save succeeded but failed to fetch updated timestamps CharacterId={CharacterId}", character.Id);
                 return false;
             }
-            player.Account.LastModified = newPlayer.Value.AccountLastModified;
-            player.Character.LastModified = newPlayer.Value.CharacterLastModified;
-            player.Unlock.LastModified = newPlayer.Value.UnlockLastModified;
+            stored.Times = newPlayer.Value;
 
-            Logger.LogInformation("> Save complete {ContextId}:{CharacterId}", Context.ContextId, player.Character.Id);
+            Logger.LogInformation("> Save complete {ContextId}:{CharacterId}", Context.ContextId, character.Id);
             return true;
         }
 
@@ -1161,48 +1186,68 @@ public partial class GameStorage {
             IDictionary<int, int> gatheringCounts,
             IDictionary<int, int> guideRecords,
             SkillBook skillBook) {
-            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
-
-            CharacterConfig? config = Context.CharacterConfig.Find(characterId);
-            if (config == null) {
-                return false;
-            }
-
-            config.KeyBinds = keyBinds;
-            config.HotBars = hotBars;
-            config.SkillMacros = skillMacros.Select<SkillMacro, Model.SkillMacro>(macro => macro).ToList();
-            config.Wardrobes = wardrobes.Select<Wardrobe, Model.Wardrobe>(wardrobe => wardrobe).ToList();
-            config.FavoriteStickers = favoriteStickers;
-            config.FavoriteDesigners = favoriteDesigners;
-            config.Lapenshards = lapenshards;
-            config.InstantRevivalCount = instantRevivalCount;
-            config.ExplorationProgress = explorationProgress;
-            config.StatAllocation = allocation.Attributes.ToDictionary(
+            // The columns are made at once (a copy is written later, on another thread, while the settings go on
+            // changing), then set on the stored row.
+            var macros = skillMacros.Select<SkillMacro, Model.SkillMacro>(macro => macro).ToList();
+            var outfits = wardrobes.Select<Wardrobe, Model.Wardrobe>(wardrobe => wardrobe).ToList();
+            var binds = keyBinds.ToList();
+            var bars = hotBars.Select(slots => slots.ToArray()).ToList();
+            var stickers = favoriteStickers.ToList();
+            var designers = favoriteDesigners.ToList();
+            var shards = new Dictionary<LapenshardSlot, int>(lapenshards);
+            var statAllocation = allocation.Attributes.ToDictionary(
                 attribute => attribute,
                 attribute => allocation[attribute]);
-            config.StatPoints = statSources.Points;
-            config.SkillPoint = skillPoint.Points.SelectMany(point => point.Value.Ranks.Select(rankPoint => new Model.SkillPoint {
+            var statPoints = new Dictionary<AttributePointSource, int>(statSources.Points);
+            var skillPoints = skillPoint.Points.SelectMany(point => point.Value.Ranks.Select(rankPoint => new Model.SkillPoint {
                 Source = point.Key,
                 Rank = rankPoint.Key,
                 Points = rankPoint.Value,
             }))
                 .ToList();
-            config.GatheringCounts = gatheringCounts;
-            config.GuideRecords = guideRecords;
-            config.SkillBook = new Model.SkillBook {
+            var gathering = new Dictionary<int, int>(gatheringCounts);
+            var guides = new Dictionary<int, int>(guideRecords);
+            var book = new Model.SkillBook {
                 MaxSkillTabs = skillBook.MaxSkillTabs,
                 ActiveSkillTabId = skillBook.ActiveSkillTabId,
             };
-            config.ExtraSkills = new Dictionary<int, short>(skillBook.ExtraSkills);
-            Context.CharacterConfig.Update(config);
-
+            var extraSkills = new Dictionary<int, short>(skillBook.ExtraSkills);
+            var skillTabs = new List<Model.SkillTab>(skillBook.SkillTabs.Count);
             foreach (SkillTab skillTab in skillBook.SkillTabs) {
                 Model.SkillTab model = skillTab;
                 model.CharacterId = characterId;
-                Context.SkillTab.Update(model);
+                skillTabs.Add(model);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+                CharacterConfig? config = Context.CharacterConfig.Find(characterId);
+                if (config == null) {
+                    return false;
+                }
+
+                config.KeyBinds = binds;
+                config.HotBars = bars;
+                config.SkillMacros = macros;
+                config.Wardrobes = outfits;
+                config.FavoriteStickers = stickers;
+                config.FavoriteDesigners = designers;
+                config.Lapenshards = shards;
+                config.InstantRevivalCount = instantRevivalCount;
+                config.ExplorationProgress = explorationProgress;
+                config.StatAllocation = statAllocation;
+                config.StatPoints = statPoints;
+                config.SkillPoint = skillPoints;
+                config.GatheringCounts = gathering;
+                config.GuideRecords = guides;
+                config.SkillBook = book;
+                config.ExtraSkills = extraSkills;
+                Context.CharacterConfig.Update(config);
+                Context.SkillTab.UpdateRange(skillTabs);
+
+                return Context.TrySaveChanges();
+            });
         }
 
         #region Create

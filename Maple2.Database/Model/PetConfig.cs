@@ -15,7 +15,7 @@ internal class PetConfig {
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator PetConfig?(Maple2.Model.Game.PetConfig? other) {
         return other == null ? null : new PetConfig {
-            PotionConfigs = other.PotionConfig,
+            PotionConfigs = other.PotionConfig.ToArray(),
             LootConfig = other.LootConfig,
         };
     }

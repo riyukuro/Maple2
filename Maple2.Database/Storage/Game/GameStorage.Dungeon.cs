@@ -68,16 +68,22 @@ public partial class GameStorage {
 
         // The counts of the given account rooms' records, with the character's rows.
         public bool SaveDungeonRecords(long accountId, long ownerId, IReadOnlySet<int> accountRooms, params DungeonRecord[] records) {
+            var models = new List<Model.DungeonRecord>(records.Length);
+            var accountModels = new List<Model.DungeonAccountRecord>();
             foreach (DungeonRecord record in records) {
                 Model.DungeonRecord model = record;
                 model.OwnerId = ownerId;
-                Context.DungeonRecord.Update(model);
+                models.Add(model);
                 if (accountRooms.Contains(record.DungeonId)) {
-                    Context.DungeonAccountRecord.Update(Model.DungeonAccountRecord.From(accountId, record));
+                    accountModels.Add(Model.DungeonAccountRecord.From(accountId, record));
                 }
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.DungeonRecord.UpdateRange(models);
+                Context.DungeonAccountRecord.UpdateRange(accountModels);
+                return Context.TrySaveChanges();
+            });
         }
     }
 }

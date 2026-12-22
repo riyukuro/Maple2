@@ -70,7 +70,7 @@ internal class Account {
             PrestigeLevelsGained = other.PrestigeLevelsGained,
             PrestigeExp = other.PrestigeExp,
             PrestigeCurrentExp = other.PrestigeCurrentExp,
-            PrestigeRewardsClaimed = other.PrestigeRewardsClaimed,
+            PrestigeRewardsClaimed = other.PrestigeRewardsClaimed.ToList(),
             PrestigeMissions = other.PrestigeMissions.Select(mission => new PrestigeMission {
                 Id = mission.Id,
                 GainedLevels = mission.GainedLevels,
@@ -78,7 +78,7 @@ internal class Account {
             }).ToList(),
             PremiumTime = other.PremiumTime,
             Birthday = other.Birthday,
-            PremiumRewardsClaimed = other.PremiumRewardsClaimed,
+            PremiumRewardsClaimed = other.PremiumRewardsClaimed.ToList(),
             VipGoodsPurchases = other.VipGoodsPurchases.Count == 0 ? null : other.VipGoodsPurchases.Select(purchase => new VipGoodsPurchase {
                 GoodsId = purchase.GoodsId,
                 Count = purchase.Count,

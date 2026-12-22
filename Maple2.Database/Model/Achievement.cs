@@ -32,7 +32,7 @@ internal class Achievement {
             Favorite = other.Favorite,
             Counter = other.Counter,
             Category = other.Category,
-            Grades = other.Grades,
+            Grades = new Dictionary<int, long>(other.Grades),
         };
     }
 

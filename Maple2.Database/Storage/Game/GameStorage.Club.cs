@@ -65,7 +65,12 @@ public partial class GameStorage {
         }
 
         // Part of the player's save, in its transaction. A club left since has no row and is passed over.
-        public void StoreClubJoinCounted(long characterId, IReadOnlyCollection<long> clubIds) {
+        public void StoreClubJoinCounted(long characterId, IReadOnlyCollection<long> clubIds) => Step(() => {
+            StoreJoinCounted(characterId, clubIds);
+            return true;
+        });
+
+        private void StoreJoinCounted(long characterId, IReadOnlyCollection<long> clubIds) {
             IQueryable<Model.ClubMember> rows = Context.ClubMember
                 .Where(member => member.CharacterId == characterId && clubIds.Contains(member.ClubId));
             if (Context.Database.IsRelational()) {

@@ -435,30 +435,41 @@ public partial class GameStorage {
 
         public bool SaveHome(Home home) {
             Model.Home model = home;
-            Context.Home.Update(model);
-            if (!Context.TrySaveChanges()) {
-                return false;
+            if (Copying) {
+                AfterCommit(() => home.LastModified = model.LastModified.ToEpochSeconds());
             }
+            return Step(() => {
+                Context.Home.Update(model);
+                if (!Context.TrySaveChanges()) {
+                    return false;
+                }
 
-            home.LastModified = model.LastModified.ToEpochSeconds();
-            return true;
+                if (!IsCopy) {
+                    home.LastModified = model.LastModified.ToEpochSeconds();
+                }
+                return true;
+            });
         }
 
         public bool SavePlotInfo(PlotInfo plotInfo) {
-            UgcMap? model = Context.UgcMap.Find(plotInfo.Id);
-            if (model == null) {
-                return false;
-            }
+            (long id, long ownerId, int mapId, int number, int apartmentNumber, long expiryTime, string name) =
+                (plotInfo.Id, plotInfo.OwnerId, plotInfo.MapId, plotInfo.Number, plotInfo.ApartmentNumber, plotInfo.ExpiryTime, plotInfo.Name);
+            return Step(() => {
+                UgcMap? model = Context.UgcMap.Find(id);
+                if (model == null) {
+                    return false;
+                }
 
-            model.OwnerId = plotInfo.OwnerId;
-            model.MapId = plotInfo.MapId;
-            model.Number = plotInfo.Number;
-            model.ApartmentNumber = plotInfo.ApartmentNumber;
-            model.ExpiryTime = plotInfo.ExpiryTime.FromEpochSeconds();
-            model.Name = plotInfo.Name;
-            Context.UgcMap.Update(model);
+                model.OwnerId = ownerId;
+                model.MapId = mapId;
+                model.Number = number;
+                model.ApartmentNumber = apartmentNumber;
+                model.ExpiryTime = expiryTime.FromEpochSeconds();
+                model.Name = name;
+                Context.UgcMap.Update(model);
 
-            return Context.TrySaveChanges();
+                return Context.TrySaveChanges();
+            });
         }
 
         public bool SavePlotInfoName(long plotInfoId, string name) {

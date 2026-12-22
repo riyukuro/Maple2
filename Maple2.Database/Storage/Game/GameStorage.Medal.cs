@@ -28,10 +28,12 @@ public partial class GameStorage {
             for (int i = 0; i < medals.Length; i++) {
                 models[i] = medals[i];
                 models[i].OwnerId = ownerId;
-                Context.Medal.Update(models[i]);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.Medal.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         // Converts model to medal if possible, otherwise returns null.

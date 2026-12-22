@@ -93,6 +93,23 @@ internal class Item {
         return item;
     }
 
+    // The conversion shares the option dictionaries and a badge's marks with the game item. A row written later, on
+    // another thread, takes its own copies here; a save writes few of the rows it converts, so not in the conversion.
+    public void Detach() {
+        Stats = Stats?.Copy();
+        Enchant = Enchant == null ? null : Enchant with { BasicOptions = new Dictionary<BasicAttribute, Maple2.Model.Game.BasicOption>(Enchant.BasicOptions) };
+        LimitBreak = LimitBreak == null ? null : LimitBreak with {
+            BasicOptions = new Dictionary<BasicAttribute, Maple2.Model.Game.BasicOption>(LimitBreak.BasicOptions),
+            SpecialOptions = new Dictionary<SpecialAttribute, Maple2.Model.Game.SpecialOption>(LimitBreak.SpecialOptions),
+        };
+        Socket = Socket == null ? null : Socket with {
+            Sockets = Array.ConvertAll(Socket.Sockets, gem => gem == null! ? null! : gem with { Stats = gem.Stats?.Copy()! }),
+        };
+        if (SubType is ItemBadge badge) {
+            SubType = badge with { Transparency = badge.Transparency.ToArray() };
+        }
+    }
+
     // Use explicit Convert() here because we need metadata to construct Item.
     public Maple2.Model.Game.Item Convert(ItemMetadata metadata) {
         var item = new Maple2.Model.Game.Item(metadata, Maple2.Model.Game.Item.LoadedRarity(Rarity, metadata), Amount, false) {

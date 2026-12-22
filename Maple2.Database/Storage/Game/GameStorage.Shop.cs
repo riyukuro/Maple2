@@ -27,14 +27,17 @@ public partial class GameStorage {
         }
 
         public bool SaveCharacterShopData(long ownerId, ICollection<CharacterShopData> shopDatas) {
+            var models = new List<Model.Shop.CharacterShopData>(shopDatas.Count);
             foreach (CharacterShopData data in shopDatas) {
                 Model.Shop.CharacterShopData model = data;
                 model.OwnerId = ownerId;
-
-                Context.CharacterShopData.Update(model);
+                models.Add(model);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.CharacterShopData.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         public bool DeleteCharacterShopData(long ownerId, int shopId) {
@@ -67,14 +70,18 @@ public partial class GameStorage {
         }
 
         public bool SaveCharacterShopItemData(long ownerId, ICollection<CharacterShopItemData> itemDatas) {
+            var models = new List<Model.Shop.CharacterShopItemData>(itemDatas.Count);
             foreach (CharacterShopItemData data in itemDatas) {
                 Model.Shop.CharacterShopItemData model = data;
                 model.OwnerId = ownerId;
-
-                Context.CharacterShopItemData.Update(model);
+                model.Item?.Detach();
+                models.Add(model);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.CharacterShopItemData.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         public bool DeleteCharacterShopItemData(long ownerId, int shopId, int shopItemId) {

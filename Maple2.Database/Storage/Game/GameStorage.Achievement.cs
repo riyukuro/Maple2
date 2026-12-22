@@ -43,14 +43,17 @@ public partial class GameStorage {
         }
 
         public bool SaveAchievements(long ownerId, ICollection<Achievement> achievements) {
+            var models = new List<Model.Achievement>(achievements.Count);
             foreach (Achievement achievement in achievements) {
                 Model.Achievement model = achievement;
                 model.OwnerId = ownerId;
-
-                Context.Achievement.Update(model);
+                models.Add(model);
             }
 
-            return Context.TrySaveChanges();
+            return Step(() => {
+                Context.Achievement.UpdateRange(models);
+                return Context.TrySaveChanges();
+            });
         }
 
         // Converts model to item if possible, otherwise returns null.

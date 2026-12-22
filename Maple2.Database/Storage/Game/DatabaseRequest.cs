@@ -13,7 +13,8 @@ public abstract class DatabaseRequest<TContext> : IDisposable
 
     private IDbContextTransaction? transaction;
     public bool IsTransaction => transaction != null;
-    private readonly List<(Action Committed, Action? Dropped)> afterCommit = [];
+    private readonly List<EndStep> afterCommit = [];
+    private readonly record struct EndStep(Action Committed, Action? Dropped, bool AnyThread);
 
     // Runs action once the open transaction is committed: memory that may only change when the writes are kept (the
     // bag's delete list). It is dropped when the transaction is rolled back or disposed uncommitted. Without an open
@@ -22,12 +23,90 @@ public abstract class DatabaseRequest<TContext> : IDisposable
 
     // As AfterCommit, and dropped runs instead when the transaction ends without a commit: a rollback, a dispose
     // uncommitted, or a commit that threw (its answer lost: the writes may be kept or not).
-    public void AfterEnd(Action committed, Action? dropped) {
-        if (transaction == null) {
+    // anyThread: the steps lock what they change, so a copy's (BeginCopy) run on the thread that writes it.
+    public void AfterEnd(Action committed, Action? dropped, bool anyThread = false) {
+        if (transaction == null && !Copying) {
             committed();
             return;
         }
-        afterCommit.Add((committed, dropped));
+        afterCommit.Add(new EndStep(committed, dropped, anyThread));
+    }
+
+    // A save made in two parts: the caller's thread copies the state (BeginCopy, then the storage's Save methods),
+    // another thread writes the copy (WriteCopy, in a transaction it opens itself). In between nothing of this request
+    // touches the database and nothing of the copy is shared with the state it was made from.
+    private sealed class Copy {
+        public readonly List<(Func<bool> Write, bool Required)> Writes = [];
+        public readonly List<Action> Ended = [];
+        public bool Taken; // the copy is complete, the writes follow
+    }
+
+    private Copy? copy;
+    // The storage methods queue their writes now (Step).
+    public bool Copying => copy is { Taken: false };
+    // The request's writes are those of a copy: what they change in memory waits for RunEndSteps.
+    protected bool IsCopy => copy != null;
+
+    // A row of the copy was written by something else since the copy was made: writing it would undo that.
+    public bool Outdated { get; protected set; }
+
+    public void BeginCopy() {
+        if (copy != null || transaction != null) {
+            throw new InvalidOperationException("A copy needs a request of its own");
+        }
+        copy = new Copy();
+    }
+
+    public void EndCopy() {
+        copy!.Taken = true;
+    }
+
+    // The database part of a storage method's save. At once on an ordinary request; while a copy is made it is kept
+    // for WriteCopy, and the method answers true. A required write fails the copy with its answer; any other as an
+    // ordinary save of several parts does, by a save that failed (FailedSaves).
+    protected bool Step(Func<bool> write, bool required = false) {
+        if (!Copying) {
+            return write();
+        }
+        copy!.Writes.Add((write, required));
+        return true;
+    }
+
+    // The copy's writes, in the order they were queued. False when one failed or found its rows outdated: the ones
+    // after it are not made, and the caller does not commit.
+    public bool WriteCopy() {
+        foreach ((Func<bool> write, bool required) in copy!.Writes) {
+            int failed = FailedSaves;
+            bool saved = write();
+            if (Outdated || (required ? !saved : FailedSaves != failed)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Runs what waited for the end of the copy's transaction (AfterEnd's steps), on the thread the state belongs to.
+    // Once; the request may be disposed already.
+    public void RunEndSteps() {
+        if (copy == null) {
+            return;
+        }
+        Action[] steps = copy.Ended.ToArray();
+        copy.Ended.Clear();
+        foreach (Action step in steps) {
+            step();
+        }
+    }
+
+    private void End(EndStep[] steps, bool committed) {
+        foreach (EndStep end in steps) {
+            Action? step = committed ? end.Committed : end.Dropped;
+            if (copy != null && step != null && !end.AnyThread) {
+                copy.Ended.Add(step);
+            } else {
+                step?.Invoke();
+            }
+        }
     }
 
     // The saves on this request that failed, whether or not the storage method that made them reports it: a caller
@@ -69,11 +148,9 @@ public abstract class DatabaseRequest<TContext> : IDisposable
 
     private void Committed() {
         transaction = null; // transaction is completed.
-        (Action Committed, Action? Dropped)[] committed = afterCommit.ToArray();
+        EndStep[] committed = afterCommit.ToArray();
         afterCommit.Clear();
-        foreach ((Action action, _) in committed) {
-            action();
-        }
+        End(committed, true);
     }
 
     // After a commit that threw: the transaction is rolled back first (nothing on the database when the commit was
@@ -97,18 +174,12 @@ public abstract class DatabaseRequest<TContext> : IDisposable
             }
         }
         bool? answer = kept();
-        (Action Committed, Action? Dropped)[] steps = afterCommit.ToArray();
+        EndStep[] steps = afterCommit.ToArray();
         afterCommit.Clear();
         if (answer != true) {
             Context.ChangeTracker.Clear();
         }
-        foreach ((Action committed, Action? dropped) in steps) {
-            if (answer == true) {
-                committed();
-            } else {
-                dropped?.Invoke();
-            }
-        }
+        End(steps, answer == true);
         return answer;
     }
 
@@ -124,11 +195,9 @@ public abstract class DatabaseRequest<TContext> : IDisposable
 
         IDbContextTransaction open = transaction;
         transaction = null;
-        (Action Committed, Action? Dropped)[] dropped = afterCommit.ToArray();
+        EndStep[] dropped = afterCommit.ToArray();
         afterCommit.Clear();
-        foreach ((_, Action? action) in dropped) {
-            action?.Invoke();
-        }
+        End(dropped, false);
         try {
             open.Rollback();
         } catch (Exception ex) {
@@ -151,6 +220,11 @@ public abstract class DatabaseRequest<TContext> : IDisposable
     // undone. (It used to be committed here, which kept the first writes of a call that had failed half way.)
     public void Dispose() {
         Rollback();
+        if (afterCommit.Count > 0) {
+            // A copy that was never written: no transaction was opened for it.
+            End(afterCommit.ToArray(), false);
+            afterCommit.Clear();
+        }
         Context.Dispose();
     }
 }
