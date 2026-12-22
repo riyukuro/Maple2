@@ -1,5 +1,5 @@
-﻿using System.Numerics;
-using System.Text;
+﻿using System.Linq;
+using System.Numerics;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Tools.Collision;
@@ -82,6 +82,10 @@ public abstract class Polygon : IPolygon {
     }
 
     public bool Intersects(IPolygon other) {
+        // A polygon without points (IPolygon.Null, the shape of an attack without a range) meets nothing.
+        if (Points.Length == 0 || other is Polygon { Points.Length: 0 }) {
+            return false;
+        }
         foreach (Vector2 axis in other.GetAxes(this)) {
             Range range = AxisProjection(axis);
             Range otherRange = other.AxisProjection(axis);
@@ -103,11 +107,6 @@ public abstract class Polygon : IPolygon {
     }
 
     public override string ToString() {
-        var builder = new StringBuilder();
-        foreach (Vector2 point in Points) {
-            builder.Append($"({point.X}, {point.Y}), ");
-        }
-
-        return builder.ToString(0, builder.Length - 2);
+        return string.Join(", ", Points.Select(point => $"({point.X}, {point.Y})"));
     }
 }
