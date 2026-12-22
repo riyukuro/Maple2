@@ -99,4 +99,26 @@ public class PortalUseRefusalTests : TriggerTestBase {
         Assert.That(Field.UsePortal(test.Session, 2, ""), Is.False);
         Assert.That(test.TakeSent(), Is.Empty);
     }
+
+    // A quest's portal to another map is used up by the move, not by the try: a refused move (here: a map the played
+    // client lacks) leaves it. Before, it was removed first, and the quest's map could not be reached any more.
+    [Test]
+    public void AQuestPortalWhoseMoveIsRefused_Stays() {
+        StartWithPortal(PortalType.Field);
+        MapMetadata target = TestGameSession.Map(2000901);
+        test.AddMap(target with {
+            Property = target.Property with { NotInPlayedClient = true },
+            Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
+        });
+        var questPortal = new FieldQuestPortal(test.Session.Player, Field, 900, new Portal(900, 2000901, 1, PortalType.Quest,
+            PortalActionType.Interact, Vector3.Zero, Vector3.Zero, new Vector3(100, 100, 100), 0, 0, true, false, true));
+        var portals = (System.Collections.IDictionary) typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Field)!;
+        portals[900] = questPortal;
+        test.Session.Player.Position = Vector3.Zero;
+
+        Field.UsePortal(test.Session, 900, "");
+
+        Assert.That(test.Session.Field, Is.SameAs(Field));
+        Assert.That(Field.TryGetPortal(900, out _), Is.True);
+    }
 }

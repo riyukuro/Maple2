@@ -252,4 +252,21 @@ public class PortalRoomReturnTests {
             Assert.That(character.ReturnPosition, Is.EqualTo(default(Vector3)));
         });
     }
+
+    // The entry that would fill the room closes its portal; a refused one leaves it open. Before, the portal was
+    // removed first, and nobody could take the place given back.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void TheLastPlace_ClosesThePortalOnlyWhenEntered(bool refused) {
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        MapMetadata roomMap = Map(80000010, 80000010);
+        roomMap = roomMap with { Property = roomMap.Property with { NotInPlayedClient = refused } };
+        (FieldManager origin, _, FieldPortal portal) = RealmPortal(test, roomMap);
+
+        bool entered = (bool) typeof(FieldManager).GetMethod("UseRoomPortal", Any)!.Invoke(origin, [session, portal, 1, true, 0])!;
+
+        Assert.That(entered, Is.EqualTo(!refused));
+        Assert.That(origin.TryGetPortal(portal.Value.Id, out _), Is.EqualTo(refused));
+    }
 }

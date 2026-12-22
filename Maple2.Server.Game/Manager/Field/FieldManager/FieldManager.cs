@@ -1188,9 +1188,6 @@ public partial class FieldManager : IField {
                 }
                 session.SendFieldEnter(session.PrepareFieldByPortal(dungeonField.Lobby.MapId, portalId: 2, roomId: dungeonField.Lobby.RoomId));
                 return true;
-            case PortalType.Quest:
-                session.Field?.RemovePortal(fieldPortal.ObjectId);
-                break;
             case PortalType.FieldToHome:
                 // The door of an outdoor plot: the same check as a visit-home request.
                 Home? plotHome = GetHome(session, fieldPortal);
@@ -1206,6 +1203,12 @@ public partial class FieldManager : IField {
                 // (the home map, 62000000) is not entered here, which took a refused visitor into their own home.
                 session.Migrate(Constant.DefaultHomeMapId, fieldPortal.HomeId);
                 return true;
+        }
+
+        // A quest's portal is used once. One that leads to another map goes when the move is made (below): a refused
+        // move leaves it for another try.
+        if (srcPortal.Type == PortalType.Quest && (srcPortal.TargetMapId == MapId || srcPortal.TargetMapId == 0)) {
+            RemovePortal(fieldPortal.ObjectId);
         }
 
         if (srcPortal.TargetMapId == MapId) {
@@ -1256,6 +1259,8 @@ public partial class FieldManager : IField {
         bool entered = session.PrepareFieldByPortal(srcPortal.TargetMapId, portalId: srcPortal.TargetPortalId, roomId: fieldPortal.RoomId);
         if (!entered) {
             character.ReturnPosition = spotBefore;
+        } else if (srcPortal.Type == PortalType.Quest) {
+            RemovePortal(fieldPortal.ObjectId);
         }
 
         session.SendFieldEnter(entered);
@@ -1305,10 +1310,6 @@ public partial class FieldManager : IField {
             close = autoClosing && RandomRoomRules.Full(fieldPortal.RoomEntered, maxUserCount);
         }
 
-        if (close) {
-            RemovePortal(fieldPortal.ObjectId);
-        }
-
         // The portal's spot is the return field's spot while the player is in the room, as for a move by portal:
         // leaving the room (its portal, the pause menu, the expired clock) comes back to it.
         Character character = session.Player.Value.Character;
@@ -1324,6 +1325,9 @@ public partial class FieldManager : IField {
             lock (fieldPortal) {
                 fieldPortal.RoomEntered--;
             }
+        } else if (close) {
+            // Closed by the entry that filled the room, not before it: a refused one gives its place back.
+            RemovePortal(fieldPortal.ObjectId);
         }
         session.SendFieldEnter(entered);
         return entered;
