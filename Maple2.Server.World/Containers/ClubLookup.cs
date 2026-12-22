@@ -106,7 +106,14 @@ public class ClubLookup : IDisposable {
         };
 
         // Two first lookups of one club at once both read it; both take the one that is cached.
-        return clubs.GetOrAdd(clubId, manager);
+        ClubManager cached = clubs.GetOrAdd(clubId, manager);
+        // A disband between the read above and here found no entry to remove: the row is asked for again now that
+        // there is one. A disband after this answer deletes the row first and removes the entry itself.
+        if (!db.ClubExists(clubId)) {
+            clubs.TryRemove(clubId, out _);
+            return null;
+        }
+        return cached;
     }
 
     public ClubError Create(string name, long leaderId, out long clubId) {
@@ -160,7 +167,8 @@ public class ClubLookup : IDisposable {
             }
         }
 
-        clubs.TryRemove(new KeyValuePair<long, ClubManager>(clubId, manager));
+        // Any copy: the row is gone, and a lookup may have cached one of its own (FetchClub).
+        clubs.TryRemove(clubId, out _);
         manager.Disband();
         return ClubError.none;
     }

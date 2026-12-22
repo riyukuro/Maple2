@@ -125,17 +125,20 @@ public class GuildLookup : IDisposable {
             return GuildError.s_guild_err_exist_member;
         }
 
-        if (!guilds.TryRemove(guildId, out manager)) {
-            // Failed to remove guild after validating.
-            return GuildError.s_guild_err_unknown;
-        }
-        manager.Dispose();
-
         using GameStorage.Request db = gameStorage.Context();
-        // The delete drops the guild's open join requests; each applicant is answered as for a declined request.
-        IList<GuildApplicationRow> open = db.GetGuildApplications(guildId);
-        if (!db.DeleteGuild(guildId)) {
-            return GuildError.s_guild_err_unknown;
+        IList<GuildApplicationRow> open;
+        try {
+            manager.Dispose();
+            // The delete drops the guild's open join requests; each applicant is answered as for a declined request.
+            open = db.GetGuildApplications(guildId);
+            // Of two disbands at once, the second finds no row.
+            if (!db.DeleteGuild(guildId)) {
+                return GuildError.s_guild_err_unknown;
+            }
+        } finally {
+            // After the delete: a lookup in between finds the closed guild here, and does not read the row that is
+            // about to go and keep it. A guild that was not deleted loads again, open to joins.
+            guilds.TryRemove(guildId, out _);
         }
         foreach (GuildApplicationRow row in open) {
             playerLookup.TryGet(row.ApplicantId, out PlayerInfo? applicant);
@@ -198,10 +201,16 @@ public class GuildLookup : IDisposable {
             ServerTableMetadata = serverTableMetadata,
         };
         // Two first lookups of one guild at once both read it; the second takes the one that is cached.
-        if (!guilds.TryAdd(guild.Id, manager)) {
-            return guilds.TryGetValue(guild.Id, out GuildManager? cached) ? cached : null;
+        GuildManager cached = guilds.GetOrAdd(guild.Id, manager);
+        // A disband between the read above and here found no entry to remove: the row is asked for again now that
+        // there is one. A disband after this answer deletes the row first and removes the entry itself.
+        if (!db.GuildExists(guildId)) {
+            guilds.TryRemove(guildId, out _);
+            return null;
         }
-        manager.RollPvp(DateTime.Now);
-        return manager;
+        if (cached == manager) {
+            manager.RollPvp(DateTime.Now);
+        }
+        return cached;
     }
 }
