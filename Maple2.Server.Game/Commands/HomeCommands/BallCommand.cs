@@ -46,7 +46,7 @@ public class BallCommand : GameCommand {
         }
 
         size = Math.Min(30 + size * 30, 330);
-        if (size < 0) {
+        if (!(size >= 0)) { // also NaN, which the parser reads as a number
             size = 60;
         }
 

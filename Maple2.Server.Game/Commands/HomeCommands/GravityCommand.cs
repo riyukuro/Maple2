@@ -40,7 +40,7 @@ public class GravityCommand : GameCommand {
 
         // Convert user-friendly gravity (0-10) to game units (0-400)
         gravity = Math.Min(gravity * GravityMultiplier, MaxGravity);
-        if (gravity < 0) {
+        if (!(gravity >= 0)) { // also NaN, which the parser reads as a number
             gravity = 0;
         }
 
