@@ -597,9 +597,9 @@ public class HousingManager {
         CubeReturn? plan = null;
         List<long> deleted = [];
         if (db.SaveCubes(Home.Indoor, placed, session.CharacterId, mailed, cubes => {
-                deleted = cubes.Select(cube => cube.Id).ToList();
-                return plan = furnishing.PlanReturn(cubes, session.CharacterId);
-            }) is not { } saved || saved.Count != placed.Count) {
+            deleted = cubes.Select(cube => cube.Id).ToList();
+            return plan = furnishing.PlanReturn(cubes, session.CharacterId);
+        }) is not { } saved || saved.Count != placed.Count) {
             return false;
         }
         (back, returned) = (plan, deleted);

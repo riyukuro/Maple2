@@ -156,7 +156,12 @@ public class PlotPurchaseStorageTests(bool mysql) {
         cubeIds = [.. cubeIds, cube.Id];
         using GameStorage.Request db = storage.Context();
         Assert.That(db.CreateMaid(new Maid {
-            Uid = cube.Id, OwnerId = owner, ItemId = UnknownItemId, MaidId = 4, CreationTime = 1700000000, ExpiryTime = 1702592000,
+            Uid = cube.Id,
+            OwnerId = owner,
+            ItemId = UnknownItemId,
+            MaidId = 4,
+            CreationTime = 1700000000,
+            ExpiryTime = 1702592000,
             Profile = new MaidProfile { Name = "u" },
         }), Is.Not.Null);
         return cube.Id;

@@ -304,8 +304,12 @@ public partial class GameStorage {
                     if (!game.itemMetadata.TryGet(cube.ItemId, out _)) {
                         // Its rarity is in the missing data: a row of 1 loads at the item's default (Item.LoadedRarity).
                         var unknown = new Model.Item {
-                            ItemId = cube.ItemId, Rarity = 1, Group = ItemGroup.Furnishing, OwnerId = ownerId,
-                            Appearance = new ColorAppearance(default), SubType = cube.Template == null ? null : new ItemUgc(cube.Template, new Maple2.Model.Game.ItemBlueprint()),
+                            ItemId = cube.ItemId,
+                            Rarity = 1,
+                            Group = ItemGroup.Furnishing,
+                            OwnerId = ownerId,
+                            Appearance = new ColorAppearance(default),
+                            SubType = cube.Template == null ? null : new ItemUgc(cube.Template, new Maple2.Model.Game.ItemBlueprint()),
                         };
                         Context.Item.Add(unknown);
                         if (maids.Remove(cube.Id, out Model.Maid? kept)) {
