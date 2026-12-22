@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using Autofac;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
@@ -29,6 +32,10 @@ public class ConnectionLimitTests {
         protected override void AddSession(PlainSession session) {
             lock (Sessions) Sessions.Add(session);
             session.Start();
+        }
+
+        public PlainSession Last() {
+            lock (Sessions) return Sessions[^1];
         }
     }
 
@@ -103,5 +110,40 @@ public class ConnectionLimitTests {
 
         host.Create = create;
         Assert.That(host.Served(out _), Is.True, "the next connection");
+    }
+
+    private static Thread? Worker(CoreSession session) {
+        FieldInfo field = typeof(CoreSession).GetField("sendWorkerThread", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        return (Thread?) field.GetValue(session);
+    }
+
+    [Test]
+    public void AnIdleConnection_HasNoSendThread() {
+        using var host = new Host();
+        Assert.That(host.Served(out _), Is.True);
+        Assert.That(Worker(host.Server.Last()), Is.Null);
+    }
+
+    // The thread is made by the first packet; what was sent before the close still arrives.
+    [Test]
+    public void PacketsBeforeAClose_Arrive() {
+        using var host = new Host();
+        TcpClient client = host.Connect();
+        const int header = 6;
+        const int packets = 50;
+        client.GetStream().ReadExactly(new byte[header]);
+        PlainSession session = null!;
+        Assert.That(SpinWait.SpinUntil(() => {
+            lock (host.Server.Sessions) return (session = host.Server.Sessions.LastOrDefault()!) != null;
+        }, 5000), Is.True);
+
+        // From several threads at once: one thread sends them all.
+        Parallel.For(0, packets, _ => session.Send(new byte[100]));
+        session.Disconnect();
+
+        long received = 0;
+        var buffer = new byte[4096];
+        for (int read; (read = client.GetStream().Read(buffer)) > 0;) received += read;
+        Assert.That(received, Is.GreaterThanOrEqualTo(packets * (header + 100)));
     }
 }

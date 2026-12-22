@@ -72,7 +72,9 @@ public abstract class Session : IDisposable {
 
     // Send queue for non-blocking sends
     private readonly BlockingCollection<(byte[] packet, int length)> sendQueue = new(new ConcurrentQueue<(byte[], int)>());
-    private Thread sendWorkerThread = null!;
+    // Sends the queue; made with the first packet (StartSendWorker), so a connection that never logs in has none.
+    private volatile Thread? sendWorkerThread;
+    private readonly object sendWorkerLock = new();
 
     public long AccountId { get; protected set; }
     public long CharacterId { get; protected set; }
@@ -109,13 +111,23 @@ public abstract class Session : IDisposable {
         networkStream = tcpClient.GetStream();
         sendCipher = new MapleCipher.Encryptor(VERSION, siv, BLOCK_IV);
         recvCipher = new MapleCipher.Decryptor(VERSION, riv, BLOCK_IV);
+    }
 
-        // Start send worker thread
-        sendWorkerThread = new Thread(SendWorker) {
-            Name = $"SendWorker-{name}",
-            IsBackground = true,
-        };
-        sendWorkerThread.Start();
+    // Before the packet is queued: a close ends the queue and then waits for the worker, so it finds the worker of every
+    // packet that got in.
+    private void StartSendWorker() {
+        // No socket (a session made without its constructor): the queue is read by whoever made it.
+        if (sendWorkerThread != null || networkStream == null) return;
+
+        lock (sendWorkerLock) {
+            if (sendWorkerThread != null) return;
+            var worker = new Thread(SendWorker) {
+                Name = $"SendWorker-{name}",
+                IsBackground = true,
+            };
+            worker.Start();
+            sendWorkerThread = worker;
+        }
     }
 
     ~Session() => Dispose(false);
@@ -174,7 +186,7 @@ public abstract class Session : IDisposable {
         // Drain the send queue before disposing — ensures queued packets (e.g. migration)
         // are delivered to the client before the connection is closed.
         try { sendQueue.CompleteAdding(); } catch (ObjectDisposedException) { }
-        try { sendWorkerThread.Join(STOP_TIMEOUT); } catch (Exception ex) {
+        try { sendWorkerThread?.Join(STOP_TIMEOUT); } catch (Exception ex) {
             Logger.Debug(ex, "SendWorker drain join failed");
         }
 
@@ -511,6 +523,7 @@ public abstract class Session : IDisposable {
         // Queue the raw packet for background processing
         // Make a copy since the caller may reuse the buffer
         byte[] packetCopy = packet.Take(length).ToArray();
+        StartSendWorker();
         try {
             sendQueue.Add((packetCopy, length));
         } catch (InvalidOperationException) {
