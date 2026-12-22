@@ -5,6 +5,8 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -41,6 +43,18 @@ public class ChannelDownNoticeTests {
             Take($"sold {request.PurchaseResponse.SellerId}", new Maple2.Server.Channel.Service.BlackMarketResponse());
         public override DisconnectResponse Disconnect(DisconnectRequest request, CallOptions options) =>
             Take($"disconnect {request.CharacterId}", new DisconnectResponse { Success = true });
+        public readonly ManualResetEventSlim Answer = new(true);
+        public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
+            Answer.Wait();
+            return new PlayerUpdateResponse();
+        }
+        public override AsyncUnaryCall<PlayerUpdateResponse> UpdatePlayerAsync(PlayerUpdateRequest request, CallOptions options) {
+            lock (Updates) {
+                Updates.Add($"player {request.CharacterId} on {request.Channel}");
+            }
+            return new AsyncUnaryCall<PlayerUpdateResponse>(Task.Run(() => UpdatePlayer(request, options)), Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess, () => [], () => { });
+        }
         public override ChannelsUpdateResponse UpdateChannels(ChannelsUpdateRequest request, CallOptions options) => new();
     }
 
@@ -176,5 +190,34 @@ public class ChannelDownNoticeTests {
         MethodInfo active = typeof(ChannelClientLookup).GetMethod("Active", Any)!;
         Assert.DoesNotThrow(() => active.Invoke(channels, [entries[1]]));
         Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard" }));
+    }
+
+    private object Entry(int id) => ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!)[id]!;
+
+    // The players of a channel that ended are offline at once, also when another channel hangs: before, each of them
+    // waited for that channel's answer to the ones before, and showed online meanwhile.
+    [Test]
+    public void AnEndedChannelsPlayers_AreOfflineWhileAnotherChannelHangs() {
+        channels.InjectDependencies(world, (PlayerInfoLookup) typeof(WorldServer).GetField("playerInfoLookup", Any)!.GetValue(world)!);
+        AddPlayer(11, 1);
+        AddPlayer(12, 1);
+        AddPlayer(21, 2);
+        up.Answer.Reset();
+        object ended = Entry(1);
+        PropertyInfo status = ended.GetType().GetProperty("Status")!;
+        status.SetValue(ended, Enum.Parse(status.PropertyType, "Inactive"));
+
+        Task inactive = Task.Run(() => typeof(ChannelClientLookup).GetMethod("Inactive", Any)!.Invoke(channels, [ended]));
+        bool done = inactive.Wait(TimeSpan.FromSeconds(5));
+        long[] online = players.Values.Where(player => player.Online).Select(player => player.CharacterId).ToArray();
+        up.Answer.Set();
+        inactive.Wait();
+        SpinWait.SpinUntil(() => up.Updates.Count >= 2, TimeSpan.FromSeconds(5));
+
+        Assert.Multiple(() => {
+            Assert.That(done, Is.True);
+            Assert.That(online, Is.EqualTo(new[] { 21L }));
+            Assert.That(up.Updates, Is.EquivalentTo(new[] { "player 11 on -1", "player 12 on -1" }));
+        });
     }
 }

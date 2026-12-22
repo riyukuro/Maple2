@@ -421,36 +421,18 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         }
     }
 
+    // The other channels are told through the lookup's queue of each: one that hangs delays neither the players after it
+    // nor the others.
     private void UpdateAllPlayersToOffline(int channelId) {
         foreach (PlayerInfo playerInfo in playerInfoLookup.GetPlayersOnChannel(channelId)) {
             // Compared and written in one step: a player who logged in on another channel since the list was
             // read stays online there, and the other channels are not told otherwise.
-            if (playerInfo.ApplyIfOn(channelId, new PlayerUpdateRequest {
-                    AccountId = playerInfo.AccountId,
-                    CharacterId = playerInfo.CharacterId,
-                    LastOnlineTime = DateTime.UtcNow.ToEpochSeconds(),
-                    Channel = -1,
-                }) == null) {
-                continue;
-            }
-
-            foreach ((int id, ChannelClient channelClient) in this) {
-                if (id == channelId) {
-                    continue;
-                }
-                // Another channel that is down too must not keep the rest from the update, nor end the monitor.
-                try {
-                    channelClient.UpdatePlayer(new PlayerUpdateRequest {
-                        AccountId = playerInfo.AccountId,
-                        CharacterId = playerInfo.CharacterId,
-                        LastOnlineTime = DateTime.UtcNow.ToEpochSeconds(),
-                        Channel = -1,
-                        Async = true,
-                    });
-                } catch (RpcException ex) {
-                    logger.Warning("{Error} telling channel {Channel} that {CharacterId} is offline", ex.Message, id, playerInfo.CharacterId);
-                }
-            }
+            playerInfoLookup.UpdateIfOn(channelId, new PlayerUpdateRequest {
+                AccountId = playerInfo.AccountId,
+                CharacterId = playerInfo.CharacterId,
+                LastOnlineTime = DateTime.UtcNow.ToEpochSeconds(),
+                Channel = -1,
+            });
         }
     }
 
