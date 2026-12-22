@@ -7,6 +7,7 @@ using Maple2.Server.Game.Util;
 using Maple2.Model.Metadata;
 using Maple2.Model.Game.Field;
 using System.Numerics;
+using Grpc.Core;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -602,9 +603,15 @@ public class DebugCommand : GameCommand {
                 ctx.Console.Error.WriteLine("No field loaded.");
                 return;
             }
-            session.World.UpdateFieldPlot(new FieldPlotRequest {
-                MapId = -1,
-            });
+            try {
+                session.World.UpdateFieldPlot(new FieldPlotRequest {
+                    MapId = -1,
+                });
+            } catch (RpcException ex) {
+                ctx.Console.Error.WriteLine($"The World server did not take the reload: {ex.StatusCode}");
+                ctx.ExitCode = 1;
+                return;
+            }
             ctx.Console.Out.WriteLine("Requested reload for all plots in current map.");
         }
     }
