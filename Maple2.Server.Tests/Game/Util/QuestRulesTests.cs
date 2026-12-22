@@ -330,4 +330,20 @@ public class QuestRulesTests {
     public void NoEndFields_NeverExpires() {
         Assert.That(QuestRules.IsExpired(Basic(), Start, long.MaxValue, null), Is.False);
     }
+
+    // The accept reward grant covers a start at its own completion count; for an event quest only within the run of
+    // the term it was given in (the client offers the quest again in another run).
+    [Test]
+    public void AcceptRewardGiven_SameCountAndSameRunOnly() {
+        var term = new Maple2.Model.Metadata.TermTagTable.Entry(1, "Term", 1000, 2000);
+        Assert.Multiple(() => {
+            Assert.That(QuestRules.AcceptRewardGiven(null, 0, null), Is.False);
+            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 0, null), Is.True);
+            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 1, null), Is.False);
+            Assert.That(QuestRules.AcceptRewardGiven((3, 1500), 0, null), Is.False);
+            Assert.That(QuestRules.AcceptRewardGiven((0, 1500), 0, term), Is.True);
+            Assert.That(QuestRules.AcceptRewardGiven((0, 500), 0, term), Is.False);
+            Assert.That(QuestRules.AcceptRewardGiven((0, 2000), 0, term), Is.False);
+        });
+    }
 }

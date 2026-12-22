@@ -369,6 +369,14 @@ public sealed class QuestManager {
         // The job rows of the accept reward too (quest 50100720 has only those): the client loads one item list for
         // either reward and shows each row to the jobs its item recommends.
         acceptItems.AddRange(JobRewardItems(metadata.AcceptReward));
+        // The accept items are given once per completion: an abandon keeps the count (or deletes a row never
+        // completed, which this start creates again at 0), so the start after it gives none. See AcceptRewardGiven.
+        long ownerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
+        int completionCount = held?.CompletionCount ?? 0;
+        if (acceptItems.Count > 0 && AcceptRewardGiven(metadata, ownerId, completionCount)) {
+            acceptItems.Clear();
+        }
+        long acceptTime = DateTime.Now.ToEpochSeconds();
         if (!bypassRequirements && acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {
             return QuestError.s_quest_error_inventory_full;
         }
@@ -387,7 +395,7 @@ public sealed class QuestManager {
             quest.LastEndTime = quest.EndTime;
             quest.Track = true;
             quest.State = QuestState.Started;
-            quest.StartTime = DateTime.Now.ToEpochSeconds();
+            quest.StartTime = acceptTime;
             quest.EndTime = 0;
             quest.Conditions = new SortedDictionary<int, Quest.Condition>();
             for (int i = 0; i < metadata.Conditions.Length; i++) {
@@ -398,9 +406,15 @@ public sealed class QuestManager {
             // The started row is stored before the accept items, which get their rows at once (AddOrMail): left to
             // the next session save, a crash or a failed save kept the stored row completed, so the quest could be
             // started again and its accept items given again. Not stored: the quest stays completed, nothing given.
-            long heldOwnerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
+            // The grant of the accept items is stored with it.
             Quest started = quest;
-            if (!session.TrySavePurchase(db => db.SaveQuests(heldOwnerId, [started]))) {
+            bool grant = acceptItems.Count > 0;
+            if (!session.TrySavePurchase(db => {
+                    if (grant) {
+                        db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+                    }
+                    return db.SaveQuests(ownerId, [started]);
+                })) {
                 (quest.LastStartTime, quest.LastEndTime, quest.Track, quest.State, quest.StartTime, quest.EndTime, quest.Conditions) =
                     (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
                 logger.Error("Failed to store the started quest {questId}", metadata.Id);
@@ -410,7 +424,7 @@ public sealed class QuestManager {
             quest = new Quest(metadata) {
                 Track = true,
                 State = QuestState.Started,
-                StartTime = DateTime.Now.ToEpochSeconds(),
+                StartTime = acceptTime,
             };
 
             for (int i = 0; i < metadata.Conditions.Length; i++) {
@@ -420,7 +434,10 @@ public sealed class QuestManager {
             mapCounted = CountMapAtStart(quest);
 
             using GameStorage.Request db = session.GameStorage.Context();
-            long ownerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
+            // The grant of the accept items is stored with the new row (one save).
+            if (acceptItems.Count > 0) {
+                db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+            }
             quest = db.CreateQuest(ownerId, quest);
             if (quest == null) {
                 logger.Error("Failed to create quest entry {questId}", metadata.Id);
@@ -899,6 +916,26 @@ public sealed class QuestManager {
         }
 
         return false;
+    }
+
+    // Whether a start of the quest at this completion count already gave its accept reward items (the stored grant,
+    // Model.QuestAcceptReward). The client's abandon (UIQuestDialog::GiveUpQuest, uiquestdialog.cpp:1792-1830) only
+    // warns that the quest's progress resets (s_quest_giveup_warning) and sends Quest 6; no client text says the
+    // accept items are taken back or given again, and taking them back cannot undo a sale or a trade. So the items go
+    // once per completion: a repeat after a completion (a higher count) gives them again, an abandon does not. An
+    // event quest gives them again in another run of its term, which the client offers the quest again in
+    // (HeldFromAnotherTerm); the term's row reset (GameEventUserValue) also sets the count back to 0.
+    private bool AcceptRewardGiven(QuestMetadata metadata, long ownerId, int completionCount) {
+        (int CompletionCount, long GrantTime)? grant;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            grant = db.GetQuestAcceptReward(ownerId, metadata.Id);
+        }
+        TermTagTable.Entry? term = null;
+        string tag = metadata.Basic.EventTag;
+        if (!string.IsNullOrEmpty(tag) && !StampQuests().Contains(metadata.Id)) {
+            term = Term(tag);
+        }
+        return QuestRules.AcceptRewardGiven(grant, completionCount, term);
     }
 
     /// <summary>

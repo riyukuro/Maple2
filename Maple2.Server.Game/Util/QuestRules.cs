@@ -94,6 +94,15 @@ public static class QuestRules {
             _ => true,
         };
 
+    // Whether the stored accept reward grant covers a start at this completion count: a grant of the same count (an
+    // abandon keeps it) and, for an event quest (term: its running term tag), one from the same run of the term.
+    public static bool AcceptRewardGiven((int CompletionCount, long GrantTime)? grant, int completionCount, TermTagTable.Entry? term) {
+        if (grant is not { } given || given.CompletionCount != completionCount) {
+            return false;
+        }
+        return term == null || TermTagState.Running(term, given.GrantTime);
+    }
+
     // A completed quest that may be started again, the client's own rule (CQuestManagerCommon::vfunc_o10_21,
     // commonfiles/questdata.cpp:376): repeat 0 never; 2 (daily) not on the calendar day the quest was last
     // started; 3 (weekly) not before the start of the reset weekday after the last start (NextWeekdayStart,

@@ -1979,6 +1979,25 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("quest", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.QuestAcceptReward", b =>
+                {
+                    b.Property<long>("OwnerId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("QuestId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CompletionCount")
+                        .HasColumnType("int");
+
+                    b.Property<long>("GrantTime")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("OwnerId", "QuestId");
+
+                    b.ToTable("quest-accept-reward", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.RankDuelJobRecord", b =>
                 {
                     b.Property<long>("CharacterId")

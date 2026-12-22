@@ -46,6 +46,32 @@ public partial class GameStorage {
             return Context.TrySaveChanges();
         }
 
+        // The stored accept reward grant of a quest (see Model.QuestAcceptReward): the completion count and the time of
+        // the start that gave the items, or null when none gave them.
+        public (int CompletionCount, long GrantTime)? GetQuestAcceptReward(long ownerId, int questId) {
+            Model.QuestAcceptReward? grant = Context.QuestAcceptReward.AsNoTracking()
+                .FirstOrDefault(model => model.OwnerId == ownerId && model.QuestId == questId);
+            return grant == null ? null : (grant.CompletionCount, grant.GrantTime);
+        }
+
+        // Marks the accept reward of a quest given, stored with the request's next save (the quest's own row, so the
+        // two are stored together or not at all).
+        public void StageQuestAcceptReward(long ownerId, int questId, int completionCount, long grantTime) {
+            Model.QuestAcceptReward? grant = Context.QuestAcceptReward.Find(ownerId, questId);
+            if (grant == null) {
+                Context.QuestAcceptReward.Add(new Model.QuestAcceptReward {
+                    OwnerId = ownerId,
+                    QuestId = questId,
+                    CompletionCount = completionCount,
+                    GrantTime = grantTime,
+                });
+                return;
+            }
+            grant.CompletionCount = completionCount;
+            grant.GrantTime = grantTime;
+            Context.QuestAcceptReward.Update(grant);
+        }
+
         // Converts model to quest if possible, otherwise returns null.
         private Quest? ToQuest(Model.Quest? model) {
             if (model == null) {

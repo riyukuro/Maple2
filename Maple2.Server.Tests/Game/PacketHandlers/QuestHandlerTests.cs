@@ -447,6 +447,63 @@ public class QuestHandlerTests {
         });
     }
 
+    // The accept items go once per completion: the abandon of a quest never completed deletes its row, so the accept
+    // after it counted as a first start and gave them again. The client's abandon only warns that the quest's progress
+    // resets (s_quest_giveup_warning, UIQuestDialog::GiveUpQuest, uiquestdialog.cpp:1804).
+    [Test]
+    public void Accept_AfterAnAbandon_GivesTheAcceptItemsOnce() {
+        GameSession session = Login();
+        test.Register(Data(acceptItem: true));
+
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(1));
+        Abandon(session);
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.False);
+        test.TakeSent();
+
+        Accept(session);
+        Abandon(session);
+        Accept(session);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest), Is.True);
+            Assert.That(quest!.State, Is.EqualTo(QuestState.Started));
+            Assert.That(Held(session), Is.EqualTo(1));
+            Assert.That(test.Errors, Is.Empty);
+        });
+        // The grant is stored, so a new session (a relog) gives none either.
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetQuestAcceptReward(test.CharacterId, QuestId)?.CompletionCount, Is.EqualTo(0));
+    }
+
+    // A repeat after a completion gives the accept items again (a new completion count); its abandon puts the
+    // completion back and the accept after it gives none.
+    [Test]
+    public void Accept_OfARepeatAfterACompletion_GivesTheAcceptItemsAgain() {
+        GameSession session = Login();
+        QuestMetadata daily = Data(acceptItem: true, repeat: 2);
+        test.Register(daily);
+        Accept(session);
+        Assert.That(session.Quest.TryGetQuest(QuestId, out Quest? quest), Is.True);
+        Assert.That(Held(session), Is.EqualTo(1));
+        quest!.State = QuestState.Completed;
+        quest.CompletionCount = 1;
+        quest.StartTime = 1700000000;
+        quest.EndTime = 1700000600;
+
+        Accept(session);
+        Assert.That(Held(session), Is.EqualTo(2));
+        Abandon(session);
+        Assert.That((quest.State, quest.CompletionCount), Is.EqualTo((QuestState.Completed, 1)));
+        Accept(session);
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Started));
+            Assert.That(Held(session), Is.EqualTo(2));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
     private static string Error(QuestError error) => Convert.ToHexString(QuestPacket.Error(error).ToArray());
 
     private static int Held(GameSession session) => session.Item.Inventory.Find(RewardId).Sum(item => item.Amount);
