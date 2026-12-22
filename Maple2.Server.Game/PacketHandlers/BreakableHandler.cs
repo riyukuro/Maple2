@@ -93,7 +93,7 @@ public class BreakableHandler : FieldPacketHandler {
             session.Field.Survival?.Breakable(session.Player);
             breakable.UpdateState(BreakableState.Break);
         } else {
-            Console.WriteLine(entityId + " does not exist...");
+            Logger.Warning("Breakable {EntityId} does not exist on map {MapId}", entityId, session.Field.MapId);
         }
     }
 }

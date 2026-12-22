@@ -121,14 +121,10 @@ public sealed class Navigation : IDisposable {
     }
 
     private static DtNavMesh LoadNavMesh(string name) {
-        FileStream fs = new FileStream(MeshPath(name), FileMode.Open, FileAccess.Read);
-        BinaryReader br = new BinaryReader(fs);
-        DtMeshSetReader reader = new DtMeshSetReader();
-
-        DtNavMesh dtNavMesh = reader.Read(br, DotRecastHelper.VERTS_PER_POLY);
-        br.Close();
-        fs.Close();
-        return dtNavMesh;
+        // Closed also when the file cannot be read as a navmesh.
+        using var fs = new FileStream(MeshPath(name), FileMode.Open, FileAccess.Read);
+        using var br = new BinaryReader(fs);
+        return new DtMeshSetReader().Read(br, DotRecastHelper.VERTS_PER_POLY);
     }
 
     public AgentNavigation ForAgent(FieldNpc npc, DtCrowdAgent agent) {
