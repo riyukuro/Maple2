@@ -23,6 +23,8 @@ public class PlayerAddressTests {
     private sealed class FakeChannel : ChannelClient {
         public string Address = "";
         public StatusCode? Error;
+        // Thrown as it is: a client that is closed throws no RpcException.
+        public Exception? Closed;
         // Held: the channel answers only when the test lets it.
         public readonly ManualResetEventSlim Answer = new(true);
         public readonly ManualResetEventSlim Asked = new();
@@ -32,6 +34,9 @@ public class PlayerAddressTests {
             AccountAsked = request.AccountId;
             Asked.Set();
             Answer.Wait(TimeSpan.FromSeconds(20));
+            if (Closed != null) {
+                throw Closed;
+            }
             return Error is { } code
                 ? throw new RpcException(new Status(code, "down"))
                 : new PlayerAddressResponse { Address = Address };
@@ -88,6 +93,25 @@ public class PlayerAddressTests {
 
         Assert.That(asked.Wait(TimeSpan.FromSeconds(5)), Is.True);
         Assert.That(asked.Result.Address, Is.EqualTo(Address));
+    }
+
+    // A channel whose client is closed while it is asked counts as one that did not answer.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AChannelWhoseClientIsClosed_CountsAsUnanswered(bool found) {
+        channels[0].Closed = new ObjectDisposedException("channel");
+        channels[2].Answer.Reset();
+        channels[2].Address = found ? Address : "";
+
+        Task<PlayerAddressResponse> asked = Ask();
+        channels[0].Asked.Wait(TimeSpan.FromSeconds(5));
+        Thread.Sleep(100);
+        channels[2].Answer.Set();
+
+        PlayerAddressResponse? response = null;
+        Assert.That(() => response = asked.GetAwaiter().GetResult(), Throws.Nothing);
+        Assert.That(response!.Address, Is.EqualTo(found ? Address : ""));
+        Assert.That(response.Unanswered, Is.EqualTo(found ? Array.Empty<int>() : new[] { 1 }));
     }
 
     [Test]

@@ -220,6 +220,10 @@ public partial class WorldService {
                 } catch (RpcException ex) {
                     logger.Warning("PlayerAddress: channel {Channel} did not answer for account {AccountId}: {Status}", id, request.AccountId, ex.StatusCode);
                     return (id, null);
+                } catch (Exception ex) {
+                    // A client closed with its channel throws no RpcException; the others' answers still count.
+                    logger.Warning(ex, "PlayerAddress: channel {Channel} could not be asked for account {AccountId}", id, request.AccountId);
+                    return (id, null);
                 }
             }));
         }
