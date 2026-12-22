@@ -561,6 +561,30 @@ public class BlackMarketRefusalTests {
         });
     }
 
+    // Listings the World was not told of: a new one is found by a later search, and one taken back is no longer found.
+    // Before, both waited for the World server's next start.
+    [Test]
+    public void Search_FindsWhatTheWorldWasNotToldOf() {
+        test = new TestGameSession();
+        BlackMarketListing gone = List(1);
+        TimeSpan interval = Maple2.Server.World.Containers.BlackMarketLookup.CheckInterval;
+        try {
+            Maple2.Server.World.Containers.BlackMarketLookup.CheckInterval = TimeSpan.Zero;
+            using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage);
+            BlackMarketListing added = List(1);
+            using (GameStorage.Request db = test.Storage.Context()) {
+                Assert.That(db.DeleteBlackMarketListing(gone.Id), Is.True);
+            }
+
+            ICollection<long> found = lookup.Search([metadata.Property.BlackMarketCategory], 0, 0, JobFilterFlag.None, 0, 0, 0,
+                0, 3, "", 1, BlackMarketSort.PriceAscending, new Dictionary<BasicAttribute, BasicOption>(), new Dictionary<SpecialAttribute, SpecialOption>());
+
+            Assert.That(found, Is.EqualTo(new[] { added.Id }));
+        } finally {
+            Maple2.Server.World.Containers.BlackMarketLookup.CheckInterval = interval;
+        }
+    }
+
     // The take-back sent again after it went through (a second click, or two sessions): the item is mailed
     // once, and the second answer is the removed-already one (flag 1), not an error.
     [Test]

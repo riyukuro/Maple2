@@ -128,7 +128,7 @@ public sealed class BlackMarketManager {
         listing = created!;
 
         // Also add to World. Without an answer the listing stands: it is stored, World may have it by now, and one that
-        // does not loads it at its next start. The seller sees it and can take it back.
+        // does not finds it with a later search (BlackMarketLookup.CheckStored). The seller sees it and can take it back.
         BlackMarketResponse response;
         try {
             response = session.World.BlackMarket(new BlackMarketRequest {
@@ -137,7 +137,7 @@ public sealed class BlackMarketManager {
                 },
             });
         } catch (Grpc.Core.RpcException ex) {
-            logger.Error(ex, "Black market listing {ListingId} is stored, but World did not answer: it may be missing in the search", listing.Id);
+            logger.Error(ex, "Black market listing {ListingId} is stored, but World did not answer: it may be missing in the search for a minute", listing.Id);
             session.Send(BlackMarketPacket.Add(listing));
             return;
         }

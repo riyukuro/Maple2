@@ -497,6 +497,11 @@ public partial class GameStorage {
             }
         }
 
+        // The ids alone, for a check of what World's search holds.
+        public HashSet<long> GetBlackMarketListingIds() {
+            return Context.BlackMarketListing.Select(listing => listing.Id).ToHashSet();
+        }
+
         public bool DeleteBlackMarketListing(long listingId) {
             Model.BlackMarketListing? listing = Context.BlackMarketListing.Find(listingId);
             if (listing == null) {
