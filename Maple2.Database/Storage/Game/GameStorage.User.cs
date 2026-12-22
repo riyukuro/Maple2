@@ -64,7 +64,12 @@ public partial class GameStorage {
         }
 
         public bool VerifyPassword(long accountId, string password) {
-            return PasswordMatches(password, Context.Account.Find(accountId)?.Password);
+            return PasswordMatches(password, GetPasswordHash(accountId));
+        }
+
+        // For a check with PasswordMatches once the database connection is given back: the check is slow.
+        public string? GetPasswordHash(long accountId) {
+            return Context.Account.Find(accountId)?.Password;
         }
 
         // An account row with no password (made by hand) takes any password on a test server (TestAccounts) and none
@@ -82,7 +87,7 @@ public partial class GameStorage {
             BCrypt.Net.BCrypt.Verify(password, NoAccountHash.Value);
         }
 
-        private static readonly Lazy<string> NoAccountHash = new(() => BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"), 13));
+        private static readonly Lazy<string> NoAccountHash = new(() => HashPassword(Guid.NewGuid().ToString("N")));
 
         public bool UpdateMachineId(long accountId, Guid machineId) {
             Model.Account? account = Context.Account.Find(accountId);
@@ -1203,9 +1208,16 @@ public partial class GameStorage {
 
         #region Create
         public Account CreateAccount(Account account, string password) {
+            return CreateAccountWithHash(account, HashPassword(password));
+        }
+
+        public static string HashPassword(string password) => BCrypt.Net.BCrypt.HashPassword(password, 13);
+
+        // With the hash made before (HashPassword, slow), so no transaction or lock is held for it.
+        public Account CreateAccountWithHash(Account account, string passwordHash) {
             Model.Account model = account;
             model.Id = 0;
-            model.Password = BCrypt.Net.BCrypt.HashPassword(password, 13);
+            model.Password = passwordHash;
             if (TestAccounts.Enabled) {
                 model.Currency = new AccountCurrency {
                     Meret = 9_999_999,

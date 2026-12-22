@@ -1,16 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Net;
-using System.Net.Sockets;
+using Maple2.Server.Core.Helpers;
 
 namespace Maple2.Server.Web.Controllers;
 
 // A fixed-window count of accepted requests per client address. A refused request is not counted, so a client that
 // keeps asking gets in again when its window ends. Behind a reverse proxy, a carrier-grade NAT or one shared NAT (an
-// internet cafe), every client has the same address and they share one count.
-//
-// An IPv6 address counts by its /56: that is the usual prefix a provider gives one home, and every /64 inside it is the
-// same customer, so a /64 key would give one home 256 counts. A /48 holder still gets 256 counts.
+// internet cafe), every client has the same address and they share one count. An IPv6 address counts by its /56 (AddressKey).
 //
 // At most maxTracked addresses are tracked. When a new address comes in with the table full, the address whose window
 // started first is dropped and starts over; refusing new addresses instead would let whoever fills the table lock every
@@ -56,20 +53,7 @@ public sealed class AddressRateLimiter {
         }
     }
 
-    public static string Key(IPAddress? address) {
-        if (address == null) {
-            return "";
-        }
-        if (address.IsIPv4MappedToIPv6) {
-            return address.MapToIPv4().ToString();
-        }
-        if (address.AddressFamily == AddressFamily.InterNetworkV6) {
-            byte[] bytes = address.GetAddressBytes();
-            Array.Clear(bytes, 7, 9);
-            return new IPAddress(bytes) + "/56";
-        }
-        return address.ToString();
-    }
+    public static string Key(IPAddress? address) => AddressKey.Of(address);
 
     public bool TryAcquire(string key, long nowMs) {
         lock (windows) {

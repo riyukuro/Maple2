@@ -44,6 +44,14 @@ public static class Target {
     // logins (web login, a launcher's ticket) get in then.
     public static bool PasswordLogin = true;
 
+    // LOGIN_TRIES_PER_ADDRESS: the wrong passwords one address (an IPv6 /56) may send in five minutes, over all ids and
+    // both logins, before its tries are refused; 0 = no limit per address. The limits per id stay (LoginTryLimiter).
+    public static readonly int LoginTriesPerAddress = 60;
+
+    // NEW_ACCOUNTS_PER_ADDRESS: the accounts one address (an IPv6 /56) may make in a day by logging in with a new id;
+    // 0 = no limit.
+    public static readonly int NewAccountsPerAddress = 20;
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -155,6 +163,14 @@ public static class Target {
 
         if (bool.TryParse(Environment.GetEnvironmentVariable("PASSWORD_LOGIN"), out bool passwordLogin)) {
             PasswordLogin = passwordLogin;
+        }
+
+        if (int.TryParse(Environment.GetEnvironmentVariable("LOGIN_TRIES_PER_ADDRESS"), out int loginTries) && loginTries >= 0) {
+            LoginTriesPerAddress = loginTries;
+        }
+
+        if (int.TryParse(Environment.GetEnvironmentVariable("NEW_ACCOUNTS_PER_ADDRESS"), out int newAccounts) && newAccounts >= 0) {
+            NewAccountsPerAddress = newAccounts;
         }
 
         if (int.TryParse(Environment.GetEnvironmentVariable("CHANNEL_CAPACITY"), out int channelCapacity) && channelCapacity > 0) {

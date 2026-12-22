@@ -1,18 +1,30 @@
+using System.Security.Cryptography;
+using System.Text;
+using Maple2.Server.Core.Constants;
+
 namespace Maple2.Server.World.Login;
 
-// Failed web login tries, counted in fixed windows per id from one address, per id from all addresses and per address.
-// A try over any of the three limits is refused without its password being checked until that window ends. The tight
-// limit is the id's from one address: tries from elsewhere cannot lock a player out with a few wrong passwords, as one
-// per-id count would let anyone who knows the id do. The id's count from all addresses is higher and caps tries spread
-// over many addresses. A right password clears the id's counts from all addresses and from its own address (not the
-// address's own count, which many ids may share). At most MaxTracked keys are kept: past that the expired ones go, then
-// the oldest windows.
+// The tries of both logins (the login dialog's password and the web login's), counted in fixed windows per id from one
+// address, per id from all addresses and per address. A try counts when it starts, so many at once cannot pass a limit
+// together, and a right password takes it back. A try over a limit is refused without its password being checked until
+// that window ends.
+//
+// The tight limit is the id's from one address: tries from elsewhere cannot lock a player out with a few wrong
+// passwords, as one per-id count would let anyone who knows the id do. The id's count from all addresses is higher and
+// caps tries spread over many addresses; an address the id logged in from lately is not held by it, so those tries
+// do not keep the player out either. The address's count is high enough for several players behind one address. A right
+// password clears the id's counts from all addresses and from its own address, not the address's own count.
+//
+// The accounts made from one address are counted the same way, over a longer window. At most MaxTracked keys are kept
+// per table: past that the expired ones go, then the oldest windows.
 public sealed class LoginTryLimiter {
-    public const int DefaultPerIdAddress = 5;
-    public const int DefaultPerId = 30;
-    public const int DefaultPerAddress = 20;
+    public const int DefaultPerIdAddress = 10;
+    public const int DefaultPerId = 60;
     public static readonly TimeSpan DefaultWindow = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan NewAccountWindow = TimeSpan.FromHours(24);
+    private static readonly TimeSpan KnownFor = TimeSpan.FromDays(7);
     private const int MaxTracked = 65536;
+    private const int MaxIdLength = 64;
 
     private sealed class Window {
         public long Start;
@@ -22,71 +34,128 @@ public sealed class LoginTryLimiter {
     private readonly int perIdAddress;
     private readonly int perId;
     private readonly int perAddress;
+    private readonly int newAccounts;
     private readonly long windowMs;
     private readonly Func<long> nowMs;
     private readonly Dictionary<string, Window> windows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Window> accounts = new(StringComparer.Ordinal);
+    // The pair keys of the last right passwords; Start is the time of the login.
+    private readonly Dictionary<string, Window> known = new(StringComparer.Ordinal);
 
-    public LoginTryLimiter() : this(DefaultPerIdAddress, DefaultPerId, DefaultPerAddress, DefaultWindow, () => Environment.TickCount64) { }
+    public LoginTryLimiter() : this(DefaultPerIdAddress, DefaultPerId, Target.LoginTriesPerAddress, DefaultWindow,
+        () => Environment.TickCount64, Target.NewAccountsPerAddress) { }
 
-    public LoginTryLimiter(int perIdAddress, int perId, int perAddress, TimeSpan window, Func<long> nowMs) {
+    // perAddress 0: no count per address; newAccounts 0: any number of new accounts.
+    public LoginTryLimiter(int perIdAddress, int perId, int perAddress, TimeSpan window, Func<long> nowMs, int newAccounts = 0) {
         this.perIdAddress = perIdAddress;
         this.perId = perId;
         this.perAddress = perAddress;
+        this.newAccounts = newAccounts;
         windowMs = (long) window.TotalMilliseconds;
         this.nowMs = nowMs;
     }
 
-    public bool Limited(string id, string address) {
+    // Counts a try; false (and not counted) when it is over a limit. A try that started ends with Succeeded for a right
+    // password, with Cancel when nothing was checked, and stays counted otherwise.
+    public bool TryStart(string id, string address) {
+        id = Short(id);
+        string pair = PairKey(id, address);
         lock (windows) {
             long now = nowMs();
-            return Count(PairKey(id, address), now) >= perIdAddress || Count(IdKey(id), now) >= perId
-                || Count(AddressKey(address), now) >= perAddress;
-        }
-    }
-
-    public void Failed(string id, string address) {
-        lock (windows) {
-            long now = nowMs();
-            if (windows.Count >= MaxTracked) {
-                Trim(now);
+            if (Count(windows, pair, now, windowMs) >= perIdAddress
+                || (perAddress > 0 && Count(windows, AddressKey(address), now, windowMs) >= perAddress)
+                || (Count(windows, IdKey(id), now, windowMs) >= perId && Count(known, pair, now, (long) KnownFor.TotalMilliseconds) == 0)) {
+                return false;
             }
-            Add(PairKey(id, address), now);
-            Add(IdKey(id), now);
-            Add(AddressKey(address), now);
+            Add(windows, pair, now, windowMs);
+            Add(windows, IdKey(id), now, windowMs);
+            Add(windows, AddressKey(address), now, windowMs);
+            return true;
         }
     }
 
     public void Succeeded(string id, string address) {
+        id = Short(id);
+        string pair = PairKey(id, address);
         lock (windows) {
+            long now = nowMs();
             windows.Remove(IdKey(id));
-            windows.Remove(PairKey(id, address));
+            windows.Remove(pair);
+            TakeBack(windows, AddressKey(address), now, windowMs);
+            known.Remove(pair);
+            Add(known, pair, now, (long) KnownFor.TotalMilliseconds);
         }
     }
+
+    public void Cancel(string id, string address) {
+        id = Short(id);
+        lock (windows) {
+            long now = nowMs();
+            TakeBack(windows, PairKey(id, address), now, windowMs);
+            TakeBack(windows, IdKey(id), now, windowMs);
+            TakeBack(windows, AddressKey(address), now, windowMs);
+        }
+    }
+
+    // Counts a new account from the address; false (and not counted) when the address made its number of them already.
+    public bool TryNewAccount(string address) {
+        if (newAccounts <= 0) {
+            return true;
+        }
+        lock (windows) {
+            long now = nowMs();
+            if (Count(accounts, address, now, (long) NewAccountWindow.TotalMilliseconds) >= newAccounts) {
+                return false;
+            }
+            Add(accounts, address, now, (long) NewAccountWindow.TotalMilliseconds);
+            return true;
+        }
+    }
+
+    // The account of TryNewAccount was not made.
+    public void CancelNewAccount(string address) {
+        lock (windows) {
+            TakeBack(accounts, address, nowMs(), (long) NewAccountWindow.TotalMilliseconds);
+        }
+    }
+
+    // A client may send an id of any length; the tables hold a long one by its hash.
+    private static string Short(string id) =>
+        id.Length <= MaxIdLength ? id : "#" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
 
     private static string IdKey(string id) => "i:" + id;
     // An address cannot hold a newline, so the pair key is never another id's.
     private static string PairKey(string id, string address) => "p:" + address + "\n" + id;
     private static string AddressKey(string address) => "a:" + address;
 
-    private int Count(string key, long now) =>
-        windows.TryGetValue(key, out Window? window) && now - window.Start < windowMs ? window.Count : 0;
+    private static int Count(Dictionary<string, Window> table, string key, long now, long length) =>
+        table.TryGetValue(key, out Window? window) && now - window.Start < length ? window.Count : 0;
 
-    private void Add(string key, long now) {
-        if (!windows.TryGetValue(key, out Window? window) || now - window.Start >= windowMs) {
-            windows[key] = window = new Window { Start = now };
+    private static void Add(Dictionary<string, Window> table, string key, long now, long length) {
+        if (!table.TryGetValue(key, out Window? window) || now - window.Start >= length) {
+            if (window == null && table.Count >= MaxTracked) {
+                Trim(table, now, length);
+            }
+            table[key] = window = new Window { Start = now };
         }
         window.Count++;
     }
 
-    private void Trim(long now) {
-        foreach ((string key, Window window) in windows.ToArray()) {
-            if (now - window.Start >= windowMs) {
-                windows.Remove(key);
+    private static void TakeBack(Dictionary<string, Window> table, string key, long now, long length) {
+        if (Count(table, key, now, length) > 0) {
+            table[key].Count--;
+        }
+    }
+
+    private static void Trim(Dictionary<string, Window> table, long now, long length) {
+        foreach ((string key, Window window) in table.ToArray()) {
+            if (now - window.Start >= length) {
+                table.Remove(key);
             }
         }
-        if (windows.Count >= MaxTracked) {
-            foreach ((string key, _) in windows.OrderBy(pair => pair.Value.Start).Take(windows.Count - MaxTracked / 2).ToArray()) {
-                windows.Remove(key);
+        if (table.Count >= MaxTracked) {
+            foreach ((string key, _) in table.OrderBy(pair => pair.Value.Start).Take(table.Count - MaxTracked / 2).ToArray()) {
+                table.Remove(key);
             }
         }
     }

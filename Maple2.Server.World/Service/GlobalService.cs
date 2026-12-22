@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.World;
 using Maple2.Server.World.Login;
@@ -21,12 +22,15 @@ public partial class GlobalService : Global.GlobalBase {
     private readonly GameStorage gameStorage;
     // Maintenance and a full server (LoginGateRules); none in tests that check the account only.
     private readonly ILoginGate? gate;
-    // The web login's tickets and failed tries (WorldServer's single ones); without them no ticket is given or taken.
+    // The web login's tickets, and the tries of both logins (the container's single ones). Without them no ticket is
+    // given or taken, and password logins have no limit.
     private readonly LoginTickets? tickets;
     private readonly LoginTryLimiter? tries;
 
     private readonly ILogger logger = Log.Logger.ForContext<GlobalService>();
     private static readonly object createLock = new();
+    // One for the process: gRPC builds a service per call.
+    private static readonly PasswordWork passwords = new();
 
     // One constructor only: gRPC builds the service with ActivatorUtilities.CreateFactory, which refuses a type with
     // two constructors it could call (every login failed with that). The gate comes from the container (WorldServer).
@@ -40,23 +44,23 @@ public partial class GlobalService : Global.GlobalBase {
     // A ban's times are stored in UTC (CreateBan); the database gives them back with no kind.
     private static long UtcEpoch(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds();
 
-    public override Task<LoginResponse> Login(LoginRequest request, ServerCallContext context) {
+    public override async Task<LoginResponse> Login(LoginRequest request, ServerCallContext context) {
         if (request.Ticket.Length > 0) {
-            return Task.FromResult(TicketLogin(request));
+            return TicketLogin(request);
         }
         // A test server (TestAccounts) also takes an empty id or password.
         if (!TestAccounts.Enabled && string.IsNullOrWhiteSpace(request.Username)) {
-            return Task.FromResult(new LoginResponse {
+            return new LoginResponse {
                 Code = LoginResponse.Types.Code.ErrorId,
                 Message = "Invalid Id",
-            });
+            };
         }
 
         if (!TestAccounts.Enabled && string.IsNullOrWhiteSpace(request.Password)) {
-            return Task.FromResult(new LoginResponse {
+            return new LoginResponse {
                 Code = LoginResponse.Types.Code.ErrorPassword,
                 Message = "Invalid Password.",
-            });
+            };
         }
 
         // Normalize username
@@ -65,46 +69,121 @@ public partial class GlobalService : Global.GlobalBase {
         var machineId = new Guid(request.MachineId);
         string clientIp = request.ClientIp;
 
-        using GameStorage.Request db = gameStorage.Context();
-
         // Hardware and ip ban pre-check (no account context yet, prevents auto-registration for banned hardware)
-        (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, clientIp, machineId);
-        if (hwStatus is { IsBanned: true, Ban: not null }) {
-            return Task.FromResult(new LoginResponse {
-                Code = LoginResponse.Types.Code.Restricted,
-                Message = hwStatus.Ban.Reason,
-                AccountId = 0,
-                BanStart = UtcEpoch(hwStatus.Ban.CreatedAt),
-                BanExpiry = UtcEpoch(hwStatus.Ban.ExpiresAt),
+        using (GameStorage.Request db = gameStorage.Context()) {
+            (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, clientIp, machineId);
+            if (hwStatus is { IsBanned: true, Ban: not null }) {
+                return new LoginResponse {
+                    Code = LoginResponse.Types.Code.Restricted,
+                    Message = hwStatus.Ban.Reason,
+                    AccountId = 0,
+                    BanStart = UtcEpoch(hwStatus.Ban.CreatedAt),
+                    BanExpiry = UtcEpoch(hwStatus.Ban.ExpiresAt),
+                };
+            }
+        }
+
+        PasswordCheck check = await CheckPassword(username, password, AddressKey.Of(clientIp), clientIp, machineId);
+        if (check.Account == null) {
+            return check.Refusal ?? WrongPassword();
+        }
+        if (check.Created) {
+            return new LoginResponse { AccountId = check.Account.Id };
+        }
+
+        using GameStorage.Request admit = gameStorage.Context();
+        return Admit(admit, check.Account, machineId, clientIp);
+    }
+
+    // What CheckPassword found: the account (Created: this login made it), or none with the refusal to answer (null: a
+    // wrong password). Limited: refused by the try limit, with nothing checked.
+    private readonly record struct PasswordCheck(Account? Account, LoginResponse? Refusal = null, bool Created = false, bool Limited = false);
+
+    // The password check of both logins (the login dialog's and the web login's). A new id makes its account when
+    // AutoRegister is on. Everyone who may not log in gets the wrong password's answer, after the time a password check
+    // takes: a wrong password, an unknown id that makes no account, a banned address with a new id, and an address over
+    // its new accounts. A try over a limit gets that answer at once. The slow part runs in PasswordWork, with no
+    // database connection, transaction or lock held.
+    // address: what the limits count by (AddressKey).
+    private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId) {
+        if (tries != null && !tries.TryStart(username, address)) {
+            return new PasswordCheck(null, Limited: true);
+        }
+        // The try stays counted once a hash was worked out for it, whatever comes after.
+        bool worked = false;
+        bool reserved = false;
+        try {
+            Account? account;
+            string? hash = null;
+            bool register = false;
+            using (GameStorage.Request db = gameStorage.Context()) {
+                account = db.GetAccount(username);
+                if (account != null) {
+                    hash = db.GetPasswordHash(account.Id);
+                } else if (Constant.AutoRegister) {
+                    register = db.GetBanStatus(null, clientIp, machineId) is not { IsBanned: true, Ban: not null };
+                }
+            }
+
+            if (register) {
+                // A new account is never a GM and never online: a refusal comes before it is made, so none is kept.
+                if (Refused(0, false) is { } refusedNew) {
+                    return new PasswordCheck(null, refusedNew);
+                }
+                register = reserved = tries == null || tries.TryNewAccount(address);
+                if (!register) {
+                    logger.Warning("No new account: {Address} made as many as NEW_ACCOUNTS_PER_ADDRESS allows", address);
+                }
+            }
+            if (register) {
+                if (passwords.TryRun(() => GameStorage.Request.HashPassword(password)) is not { } hashing) {
+                    return Busy();
+                }
+                worked = true;
+                string made = await hashing;
+                Account? created = CreateAccount(username, made, machineId, out Account existing);
+                if (created != null) {
+                    reserved = false;
+                    tries?.Succeeded(username, address);
+                    return new PasswordCheck(created, Created: true);
+                }
+                // Another login made the account first: its password decides.
+                account = existing;
+                using GameStorage.Request db = gameStorage.Context();
+                hash = db.GetPasswordHash(existing.Id);
+            }
+
+            bool known = account != null;
+            Task<bool>? checking = passwords.TryRun(() => {
+                if (!known) {
+                    GameStorage.Request.VerifyNoAccount(password);
+                    return false;
+                }
+                return GameStorage.Request.PasswordMatches(password, hash);
             });
-        }
-
-        Account? account = db.GetAccount(username);
-        if (account is null) {
-            if (!Constant.AutoRegister) {
-                return Task.FromResult(new LoginResponse {
-                    Code = LoginResponse.Types.Code.ErrorId,
-                    Message = "Account not found",
-                });
+            if (checking == null) {
+                return Busy();
             }
-
-            // A new account is never a GM and never online: a refusal comes before it is made, so none is kept.
-            if (Refused(0, false) is { } refusedNew) {
-                return Task.FromResult(refusedNew);
+            worked = true;
+            if (!await checking) {
+                return new PasswordCheck(null);
             }
-            Account? created = CreateAccount(username, password, machineId, out account);
-            if (created != null) {
-                return Task.FromResult(new LoginResponse { AccountId = created.Id });
+            tries?.Succeeded(username, address);
+            return new PasswordCheck(account);
+        } finally {
+            if (!worked) {
+                tries?.Cancel(username, address);
             }
-            // Another login made the account first: it is checked below as an existing one.
+            if (reserved) {
+                tries?.CancelNewAccount(address);
+            }
         }
+    }
 
-        bool isPasswordValid = db.VerifyPassword(account.Id, password);
-        if (!isPasswordValid) {
-            return Task.FromResult(WrongPassword());
-        }
-
-        return Task.FromResult(Admit(db, account, machineId, clientIp));
+    // Too many logins wait for their password check already.
+    private PasswordCheck Busy() {
+        logger.Warning("A login was refused: too many password checks are waiting");
+        return new PasswordCheck(null, new LoginResponse { Code = LoginResponse.Types.Code.FullServer });
     }
 
     private static LoginResponse WrongPassword() => new() {
@@ -137,67 +216,27 @@ public partial class GlobalService : Global.GlobalBase {
         return account == null ? refused : Admit(db, account, machineId, request.ClientIp);
     }
 
-    // The web login (an HTTPS endpoint of the web server): the password is checked as Login checks it (a new id makes
-    // the account when AutoRegister is on), and a right one gets a one-use ticket for the login server. A wrong
-    // password and an unknown id get the same answer; an id or address with too many failed tries is refused without
-    // its password being checked.
-    public override Task<TicketResponse> IssueTicket(TicketRequest request, ServerCallContext context) {
-        return Task.FromResult(Ticket(request));
-    }
-
-    private TicketResponse Ticket(TicketRequest request) {
+    // The web login (an HTTPS endpoint of the web server): the password is checked as Login checks it, under the same
+    // limits, and a right one gets a one-use ticket for the login server.
+    public override async Task<TicketResponse> IssueTicket(TicketRequest request, ServerCallContext context) {
         if (tickets == null || tries == null) {
             return new TicketResponse { Result = new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport } };
         }
         string username = request.Username.Trim().ToLower();
         string password = request.Password.Trim();
-        if (tries.Limited(username, request.ClientKey)) {
-            return new TicketResponse { Result = WrongPassword(), Limited = true };
-        }
-        TicketResponse Failed() {
-            tries.Failed(username, request.ClientKey);
-            return new TicketResponse { Result = WrongPassword() };
-        }
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || ResponseLoginData.IsTicket(username)) {
-            return Failed();
+            // Never an account: a failed try with nothing to check.
+            return new TicketResponse { Result = WrongPassword(), Limited = !tries.TryStart(username, request.ClientKey) };
         }
 
-        Account? account;
-        using (GameStorage.Request db = gameStorage.Context()) {
-            account = db.GetAccount(username);
-            if (account == null) {
-                if (!Constant.AutoRegister) {
-                    GameStorage.Request.VerifyNoAccount(password);
-                    return Failed();
-                }
-                (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, request.ClientIp, default);
-                if (hwStatus is { IsBanned: true, Ban: not null }) {
-                    GameStorage.Request.VerifyNoAccount(password);
-                    return Failed();
-                }
-                if (Refused(0, false) is { } refusedNew) {
-                    return new TicketResponse { Result = refusedNew };
-                }
-            } else if (!db.VerifyPassword(account.Id, password)) {
-                return Failed();
-            }
-        }
         // The machine id comes with the ticket login, which stores it as a password login does for a new account.
-        if (account == null) {
-            if (CreateAccount(username, password, default, out Account existing) == null) {
-                // Another login made the account first: its password decides.
-                using GameStorage.Request db = gameStorage.Context();
-                if (!db.VerifyPassword(existing.Id, password)) {
-                    return Failed();
-                }
-            }
-            account = existing;
+        PasswordCheck check = await CheckPassword(username, password, request.ClientKey, request.ClientIp, default);
+        if (check.Account == null) {
+            return new TicketResponse { Result = check.Refusal ?? WrongPassword(), Limited = check.Limited };
         }
-
-        tries.Succeeded(username, request.ClientKey);
         return new TicketResponse {
-            Result = new LoginResponse { AccountId = account.Id },
-            Ticket = tickets.Issue(account.Id),
+            Result = new LoginResponse { AccountId = check.Account.Id },
+            Ticket = tickets.Issue(check.Account.Id),
         };
     }
 
@@ -262,7 +301,7 @@ public partial class GlobalService : Global.GlobalBase {
     // The client may open two login connections at once, and both find no account for a new name. The creates are
     // serialized and each looks again first; a create that still fails on the unique username (another writer) reads
     // the account back. Returns the new account, or null with the one another login made in existing.
-    private Account? CreateAccount(string username, string password, Guid machineId, out Account existing) {
+    private Account? CreateAccount(string username, string passwordHash, Guid machineId, out Account existing) {
         lock (createLock) {
             using (GameStorage.Request db = gameStorage.Context()) {
                 Account? found = db.GetAccount(username);
@@ -273,10 +312,10 @@ public partial class GlobalService : Global.GlobalBase {
 
                 try {
                     db.BeginTransaction();
-                    Account account = db.CreateAccount(new Account {
+                    Account account = db.CreateAccountWithHash(new Account {
                         Username = username,
                         MachineId = machineId,
-                    }, password);
+                    }, passwordHash);
                     db.Commit();
                     existing = account;
                     return account;
