@@ -217,7 +217,9 @@ public class PortalRoomReturnTests {
         Assert.That(origin.UsePortal(session, portal.Value.Id, ""), Is.True);
         Assert.That(room.RoomTimer, Is.Not.Null);
         QuestConditionWiringTests.ReadyFieldChange(test, origin);
+        // The player's client loaded the room (FieldManager.OnAddPlayer).
         room.Players[session.Player.ObjectId] = session.Player;
+        ((ConcurrentDictionary<int, byte>) typeof(FieldManager).GetField("arriving", Any)!.GetValue(room)!).Clear();
         room.RoomTimer!.Update(1_000);
 
         Exception? threadError = null;

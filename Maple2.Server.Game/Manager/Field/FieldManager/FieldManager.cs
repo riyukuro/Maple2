@@ -1276,7 +1276,7 @@ public partial class FieldManager : IField {
                 session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_member_limit));
                 return false;
             }
-            if (fieldPortal.RoomField is { Disposed: true }) {
+            if (fieldPortal.RoomField is { Retired: true }) {
                 RemovePortal(fieldPortal.ObjectId);
                 session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_dungeon_not_exist));
                 return false;
@@ -1619,6 +1619,10 @@ public partial class FieldManager : IField {
     private int disposing;
 
     public void Dispose() {
+        // From here on nobody is let in, whoever closes the field.
+        lock (entryLock) {
+            Retired = true;
+        }
         // Dispose waits for the field's thread to end, so the thread itself cannot run it: a room timer or a dungeon
         // lobby whose time ran out (RoomTimer.Update, DungeonFieldManager.UpdateRoomTimer) closes the field from its
         // update. Joined there, the thread waited for itself and the field never closed. It goes to the pool instead.

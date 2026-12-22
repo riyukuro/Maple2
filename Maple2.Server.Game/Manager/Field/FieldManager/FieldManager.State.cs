@@ -38,20 +38,103 @@ public partial class FieldManager {
     // the map. Key: object id.
     private readonly ConcurrentDictionary<int, byte> arriving = [];
     private readonly object entryLock = new();
-    // Taken out of the factory's list to be disposed (a home whose model house was applied since it was loaded):
-    // nobody is let in any more.
-    public bool Retired { get; private set; }
+    // Moves that have this field as their target and have not spawned their player yet (TryReserveEntry).
+    private int reservedEntries;
+    // The field closes or is closed: nobody is let in any more, and the factory answers with another field. Set by
+    // a retire (the factory's dispose loop, a home whose model house was applied since it was loaded, a dungeon
+    // room's reset), by a room whose time ran out, and by Dispose itself.
+    private bool retired;
+    public bool Retired {
+        get => retired || Disposed;
+        private set => retired = value;
+    }
 
-    // Retires the field when nobody is in it nor on the way in; false (nothing changed) otherwise. The arrival
-    // in SpawnPlayer takes the same lock, so a player is either counted here or sees Retired there.
+    // Players in the field or on the way in. Read under entryLock.
+    private bool InUse => !Players.IsEmpty || OnTheWayIn;
+    private bool OnTheWayIn => reservedEntries > 0 || !arriving.IsEmpty;
+
+    // Retires the field when nobody is in it nor on the way in; false (nothing changed) otherwise. An entry takes the
+    // same lock, so it is either counted here or refused there.
     public bool TryRetire() {
         lock (entryLock) {
-            if (!Players.IsEmpty || !arriving.IsEmpty) {
+            if (InUse) {
                 return false;
             }
             Retired = true;
             return true;
         }
+    }
+
+    // Retires all these fields (a dungeon's lobby and stages) when nobody is in any of them nor on the way in, else
+    // none of them. Only this takes the entry locks of several fields, and always in the same order.
+    public static bool TryRetireAll(IEnumerable<FieldManager> fields) {
+        FieldManager[] all = fields.Distinct().OrderBy(field => field.RoomId).ToArray();
+        int locked = 0;
+        try {
+            foreach (FieldManager field in all) {
+                Monitor.Enter(field.entryLock);
+                locked++;
+            }
+            if (all.Any(field => field.InUse)) {
+                return false;
+            }
+            foreach (FieldManager field in all) {
+                field.Retired = true;
+            }
+            return true;
+        } finally {
+            while (locked > 0) {
+                Monitor.Exit(all[--locked].entryLock);
+            }
+        }
+    }
+
+    // A move reserves its place before the player leaves the old field: from here to ReleaseEntry the field does not
+    // retire. false: the field closes, and the move asks the factory again (or is refused with the player still in
+    // the old field). Whoever reserved releases once SpawnPlayer has put the player among the arriving ones.
+    public bool TryReserveEntry() {
+        lock (entryLock) {
+            if (Retired) {
+                return false;
+            }
+            reservedEntries++;
+            return true;
+        }
+    }
+
+    public void ReleaseEntry() {
+        lock (entryLock) {
+            reservedEntries--;
+        }
+    }
+
+    // The players an ended room has sent back (object ids).
+    private HashSet<int>? sentBack;
+
+    /// <summary>
+    /// A room whose time ran out: nobody is let in from now on, its players are sent back once each, and the field is
+    /// disposed. A player whose client still loads the map is waited for and sent back at its entry, so the caller
+    /// (the field's update) calls again until this is true. A player who leaves instead of entering leaves the empty
+    /// field to the factory's dispose loop.
+    /// </summary>
+    internal bool CloseRoom(Action<FieldPlayer> sendBack) {
+        bool waiting;
+        lock (entryLock) {
+            Retired = true;
+            // Read before the players: one who enters after this line is still waited for.
+            waiting = OnTheWayIn;
+        }
+        sentBack ??= [];
+        foreach (FieldPlayer player in Players.Values) {
+            if (sentBack.Add(player.ObjectId)) {
+                sendBack(player);
+            }
+        }
+        if (waiting) {
+            return false;
+        }
+        Dispose();
+        return true;
     }
     public ConcurrentDictionary<int, FieldNpc> Npcs { get; } = [];
     public ConcurrentDictionary<int, FieldNpc> Mobs { get; } = [];
@@ -196,9 +279,7 @@ public partial class FieldManager {
         }
 
         lock (entryLock) {
-            if (!Retired) {
-                arriving[fieldPlayer.ObjectId] = 0;
-            }
+            arriving[fieldPlayer.ObjectId] = 0;
         }
         return fieldPlayer;
     }

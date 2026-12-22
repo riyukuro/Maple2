@@ -87,19 +87,22 @@ public class DungeonFieldManager : FieldManager {
         }
     }
 
-    // The lobby returned its players at the room's close (LobbyExpiry).
+    // The lobby's room ran out of time (LobbyExpires): it sends its players back and closes.
     private bool lobbyExpiryHandled;
+    // It waits for a player on the way in to close (CloseRoom).
+    private bool lobbyClosing;
 
     protected override void UpdateRoomTimer(long tickCount) {
         base.UpdateRoomTimer(tickCount);
-        if (RoomTimer is null && LobbyExpires(tickCount)) {
+        if (RoomTimer is null && (lobbyClosing || LobbyExpires(tickCount))) {
             lobbyExpiryHandled = true;
-            foreach (FieldPlayer player in Players.Values) {
+            lobbyClosing = !CloseRoom(player => {
                 int returnMapId = player.Session.ReturnMapId();
                 player.Session.SendFieldEnter(player.Session.PrepareField(returnMapId, returnMapId));
+            });
+            if (!lobbyClosing) {
+                resultLogger.Debug("Dungeon {DungeonId} room time ran out, disposing lobby {MapId}", DungeonId, MapId);
             }
-            resultLogger.Debug("Dungeon {DungeonId} room time ran out, disposing lobby {MapId}", DungeonId, MapId);
-            Dispose();
         }
     }
 

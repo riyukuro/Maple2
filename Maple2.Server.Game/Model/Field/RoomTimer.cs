@@ -158,6 +158,8 @@ public class RoomTimer : IUpdatable {
     public bool Closed { get; private set; }
     private bool started;
     private bool expiredHandled;
+    // The room's time ran out and the field waits for a player on the way in to close; a restart does not stop that.
+    private bool closing;
     // What this field's players were last sent of the shared clock; another field's change shows up in Update.
     private int seenGeneration;
     private bool seenStopped;
@@ -277,24 +279,24 @@ public class RoomTimer : IUpdatable {
             Sync(broadcast: true);
         }
 
-        if (!ExpiresRoom || expiredHandled || !Clock.Expired(tickCount)) {
+        if (!closing && (!ExpiresRoom || expiredHandled || !Clock.Expired(tickCount))) {
             return;
         }
+        // The close goes on at the next updates while a player is on the way in (FieldManager.CloseRoom).
         expiredHandled = true;
-
-        foreach ((int objectId, FieldPlayer player) in field.Players) {
+        closing = !field.CloseRoom(player => {
             // A random room portal's room sends the player back to the portal's spot (the return field and spot
             // the portal's use saved).
             if (field.PortalRoom) {
                 player.Session.ReturnField();
-                continue;
+                return;
             }
             int returnMapId = player.Session.ReturnMapId();
             player.Session.SendFieldEnter(player.Session.PrepareField(returnMapId, returnMapId));
+        });
+        if (!closing) {
+            logger.Debug("Room timer expired, disposing field {FieldId}", field.MapId);
         }
-
-        logger.Debug("Room timer expired, disposing field {FieldId}", field.MapId);
-        field.Dispose();
     }
 
     /// <summary>

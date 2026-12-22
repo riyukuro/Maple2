@@ -962,12 +962,19 @@ public sealed partial class GameSession : Core.Network.Session {
                 newField = nextDungeonField;
             } else if (mapId == dungeonField.Lobby.MapId) {
                 newField = dungeonField.Lobby;
-                Dungeon.LeaveStage();
             } else {
                 Migrate(mapId, beforeMove: beforeMove, position: position, portalId: portalId, moveUndone: moveUndone);
                 fieldChangeMigrated = true;
                 newField = null;
                 return false;
+            }
+            // The room closes (its time ran out): the player stays and is sent back with the others.
+            if (!newField.TryReserveEntry()) {
+                newField = null;
+                return false;
+            }
+            if (newField == dungeonField.Lobby) {
+                Dungeon.LeaveStage();
             }
         } else if (InstancedGameRules.FieldChangeMigrates(GameServer.InstancedContent, Field == null,
                        ServerTableMetadata.InstanceFieldTable.Entries.ContainsKey(mapId), roomId)) {
@@ -977,20 +984,45 @@ public sealed partial class GameSession : Core.Network.Session {
             newField = null;
             return false;
         } else {
-            newField = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
+            newField = ReserveField(mapId, ownerId, roomId);
             if (newField == null) {
-                return false;
-            }
-            // A design lab takes its owner and the guests it admits only, whatever the way in (a room id named by a
-            // command or a party move).
-            if (!DesignLabRules.MayEnter(newField.DesignLabOwner, CharacterId,
-                    newField.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None)) {
-                Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
-                newField = null;
                 return false;
             }
         }
 
+        try {
+            MoveToField(newField, portalId, position, rotation);
+        } finally {
+            newField.ReleaseEntry();
+        }
+        return true;
+    }
+
+    // The factory's field for this move, with a place reserved in it (FieldManager.TryReserveEntry); null: none, and
+    // the player stays where it is. A field that closes between the factory's answer and the reservation is asked for
+    // again; the factory then answers with another one. The count is only a bound.
+    private FieldManager? ReserveField(int mapId, long ownerId, int roomId) {
+        for (int i = 0; i < 5; i++) {
+            FieldManager? field = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
+            if (field == null) {
+                return null;
+            }
+            // A design lab takes its owner and the guests it admits only, whatever the way in (a room id named by a
+            // command or a party move).
+            if (!DesignLabRules.MayEnter(field.DesignLabOwner, CharacterId,
+                    field.DesignLabGuests?.Admission(CharacterId) == DesignLabRules.GuestRefusal.None)) {
+                Send(NoticePacket.Message(DesignLabRules.NotOwnerMessage));
+                return null;
+            }
+            if (field.TryReserveEntry()) {
+                return field;
+            }
+        }
+        Logger.Error("Field {MapId} of {OwnerId}, room {RoomId}, closed at every try to enter it", mapId, ownerId, roomId);
+        return null;
+    }
+
+    private void MoveToField(FieldManager newField, int portalId, in Vector3 position, in Vector3 rotation) {
         State = SessionState.ChangeMap;
         leftField = (Field?.MapId ?? 0, Field is HomeFieldManager leftHome ? leftHome.OwnerId : 0);
         leftDungeonGroup = StatsManager.DungeonGroupOf(Field);
@@ -1007,26 +1039,6 @@ public sealed partial class GameSession : Core.Network.Session {
         Field = newField;
         Player.Dispose();
         Player = Field.SpawnPlayer(this, Player, portalId, position, rotation);
-        // The field was retired between the factory's answer and the spawn (another entry found the home's model
-        // house applied since it was loaded): the factory now loads the home again, so the player goes there.
-        // Before, the player entered the retired field, which the factory disposes. Should the new load fail, the
-        // player stays in the retired field (logged).
-        if (Field.Retired && Field is not DungeonFieldManager) {
-            FieldManager? again = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
-            if (again != null && !again.Retired) {
-                Field.RemovePlayer(Player.ObjectId, out _);
-                // The spawn there pushed its return map (when it saves one); the spawn here pushes it again.
-                if (FieldEntryRules.SavesReturnMap(Field.FieldInstance.Type, Field.FieldInstance.SaveField, false, Field.Metadata.Property.EnterReturnId, Field.PortalRoom)
-                    && !Player.Value.Character.ReturnMaps.IsEmpty) {
-                    Player.Value.Character.ReturnMaps.Pop();
-                }
-                Field = again;
-                Player.Dispose();
-                Player = Field.SpawnPlayer(this, Player, portalId, position, rotation);
-            } else {
-                Logger.Error("Field {MapId} of {OwnerId} was retired and not loaded again", mapId, ownerId);
-            }
-        }
         Stat health = Stats.Values[BasicAttribute.Health];
         if (RevivalRules.FillsHpOnFieldEntry(leftDead, health.Current)) {
             health.Current = health.Total;
@@ -1036,8 +1048,6 @@ public sealed partial class GameSession : Core.Network.Session {
         Player.Buffs.LoadFieldBuffs();
         Player.CheckRegen();
         InvincibleArrival = ArrivesInvincible(leftType, Field.Metadata.Property.Type);
-
-        return true;
     }
 
     // The field enter's global portal announce: sent while the World server has a portal open, in the field types

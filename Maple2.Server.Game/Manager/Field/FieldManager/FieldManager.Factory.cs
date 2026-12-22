@@ -93,7 +93,8 @@ public partial class FieldManager {
                 full = DesignLabRules.Full(OpenDesignLabs(), cap, own != null);
                 if (own != null) {
                     // The owner comes back: the empty time starts over, so the dispose loop (which does not take this
-                    // lock) cannot close the room between this return and the owner's entry.
+                    // lock) does not close the room between this return and the owner's entry. If it already does,
+                    // the entry finds the room retired and is refused.
                     own.fieldEmptySince = null;
                     return own;
                 }
@@ -118,32 +119,32 @@ public partial class FieldManager {
         public FieldManager? FindDesignLab(long characterId) {
             return ownerRooms.TryGetValue((DesignLabRules.MapId, characterId), out int roomId)
                    && fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
-                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Disposed && lab.DesignLabOwner == characterId
+                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Retired && lab.DesignLabOwner == characterId
                 ? lab : null;
         }
 
         // The open design lab room with this room id, whoever owns it; null when there is none.
         public FieldManager? FindDesignLabRoom(int roomId) {
             return roomId != 0 && fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
-                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Disposed && lab.DesignLabOwner != 0
+                   && labs.TryGetValue(roomId, out FieldManager? lab) && !lab.Retired && lab.DesignLabOwner != 0
                 ? lab : null;
         }
 
         private int OpenDesignLabs() {
             return fields.TryGetValue(DesignLabRules.MapId, out ConcurrentDictionary<int, FieldManager>? labs)
-                ? labs.Values.Count(lab => lab.DesignLabOwner != 0 && !lab.Disposed) : 0;
+                ? labs.Values.Count(lab => lab.DesignLabOwner != 0 && !lab.Retired) : 0;
         }
 
         /// <summary>
         /// The running home field of this owner on this channel, if there is one. Never creates a field.
         /// </summary>
         public HomeFieldManager? FindHome(long ownerId) {
-            return homes.TryGetValue(ownerId, out HomeFieldManager? home) && !home.Disposed ? home : null;
+            return homes.TryGetValue(ownerId, out HomeFieldManager? home) && !home.Retired ? home : null;
         }
 
         // The owners of the homes loaded on this channel.
         public List<long> HomeOwners() {
-            return homes.Values.Where(home => !home.Disposed).Select(home => home.OwnerId).ToList();
+            return homes.Values.Where(home => !home.Retired).Select(home => home.OwnerId).ToList();
         }
 
         /// <summary>
@@ -339,7 +340,7 @@ public partial class FieldManager {
         // Whether the PvP match field of this room (a rank duel that still takes its duelists, an individual arena, or
         // a guild vs game match whose game has not ended) still runs on this channel. Never creates a field.
         public bool HasPvpMatch(int roomId) {
-            return fields.Values.Any(mapFields => mapFields.TryGetValue(roomId, out FieldManager? field) && !field.Disposed
+            return fields.Values.Any(mapFields => mapFields.TryGetValue(roomId, out FieldManager? field) && !field.Retired
                                                   && (field.RankDuel is { Runs: true } || field.Arena != null
                                                       || field.GuildVsGame is { MatchId: > 0, State.Ended: false }
                                                       || (field.GuildPvp != null && field.PvpZone is not { Ended: true })));
@@ -409,7 +410,7 @@ public partial class FieldManager {
                 || !rooms.TryGetValue(ox.StadiumRoomId, out FieldManager? field)) {
                 return null;
             }
-            return !field.Disposed && field.UgcOx == ox ? field : null;
+            return !field.Retired && field.UgcOx == ox ? field : null;
         }
 
         // Takes the event out without a game end (a failed create, a stadium gone empty): it never reached the
@@ -543,7 +544,7 @@ public partial class FieldManager {
         }
 
         public bool HasDungeon(int roomId) {
-            return dungeons.TryGetValue(roomId, out DungeonFieldManager? dungeon) && !dungeon.Disposed;
+            return dungeons.TryGetValue(roomId, out DungeonFieldManager? dungeon) && !dungeon.Retired;
         }
 
         /// <summary>
@@ -551,7 +552,7 @@ public partial class FieldManager {
         /// Never creates a field.
         /// </summary>
         public DungeonFieldManager? FindDungeonField(long characterId, int mapId) {
-            return FieldEntryRules.RejoinedField(dungeons.Values.Where(lobby => !lobby.Disposed)
+            return FieldEntryRules.RejoinedField(dungeons.Values.Where(lobby => !lobby.Retired)
                 .Select(lobby => new FieldEntryRules.RunningRoom<DungeonFieldManager>(lobby.RoomId,
                     lobby.DungeonRoomRecord.UserResults.ContainsKey(characterId), lobby.MapId, lobby, lobby.RoomFields)), mapId);
         }
@@ -593,7 +594,13 @@ public partial class FieldManager {
             }
         }
 
+        // Closes the field unless a player is in it or on the way in (FieldManager.TryRetire): it then stays, and its
+        // empty time starts over.
         private void CloseField(int mapId, int roomId, FieldManager field) {
+            if (!field.TryRetire()) {
+                field.fieldEmptySince = null;
+                return;
+            }
             DisposeLogged(field);
             RemoveField(mapId, roomId, field);
         }
@@ -687,6 +694,10 @@ public partial class FieldManager {
                         homeField.fieldEmptySince = DateTime.UtcNow;
                     } else if (DateTime.UtcNow - homeField.fieldEmptySince > Constant.FieldDisposeEmptyTime) {
                         logger.Debug("Field {MapId} {OwnerId} has been empty for more than {Time}, disposing", homeField.MapId, homeField.OwnerId, Constant.FieldDisposeEmptyTime);
+                        if (!homeField.TryRetire()) {
+                            homeField.fieldEmptySince = null;
+                            continue;
+                        }
                         DisposeLogged(homeField);
                         bool success = homes.TryRemove(new KeyValuePair<long, HomeFieldManager>(ownerId, homeField));
                         logger.Debug("Home {OwnerId} removed: {Success}", ownerId, success);
@@ -718,6 +729,10 @@ public partial class FieldManager {
 
                     // Grace period passed -> dispose
                     MigrationError result = DisposeEmptyDungeon(dungeonField);
+                    if (result != MigrationError.ok) {
+                        // A player is on the way into one of its fields.
+                        dungeonField.fieldEmptySince = null;
+                    }
                     logger.Debug("Dungeon Grace Dispose attempt LobbyMap:{LobbyMapId} Room:{RoomId} Result:{Result}", dungeonField.MapId, dungeonField.RoomId, result);
                 }
 
@@ -746,8 +761,8 @@ public partial class FieldManager {
         }
 
         private MigrationError DisposeDungeon(DungeonFieldManager dungeon) {
-            int playerCount = dungeon.Players.Values.Count + dungeon.RoomFields.Values.Sum(x => x.Players.Values.Count);
-            if (playerCount > 0) {
+            // A player whose client still loads one of the room's fields counts as inside.
+            if (!TryRetireAll(dungeon.RoomFields.Values.Prepend(dungeon))) {
                 return MigrationError.s_move_err_InsideDungeonUser;
             }
 
@@ -812,8 +827,12 @@ public partial class FieldManager {
         private FieldManager? GetInternal(int mapId, long ownerId = 0, int roomId = 0) {
             if (roomId != 0) { // Specified room
                 FieldManager? foundField = FindRoom();
-                if (foundField != null) {
+                if (foundField is { Retired: false }) {
                     return foundField;
+                }
+                // A dungeon room that closes is not made again as a plain field of its map.
+                if (foundField is DungeonFieldManager) {
+                    return null;
                 }
                 // A rank duel room that is gone (disposed since the arrival checked it) is not made again as a
                 // plain field: the arrival fails and takes its fallback field.
@@ -831,8 +850,9 @@ public partial class FieldManager {
                         if (!homes.TryGetValue(ownerId, out HomeFieldManager? homeField)) {
                             return Create(mapId, ownerId: ownerId, roomId: roomId, instanceFieldMetadata: metadata);
                         }
-                        if (Outdated(homeField) && homeField.TryRetire()) {
-                            // Its cubes are not the home's: a model house replaced them in the database (InitNewHome).
+                        if (homeField.Retired || (Outdated(homeField) && homeField.TryRetire())) {
+                            // It closes, or its cubes are not the home's: a model house replaced them in the database
+                            // (InitNewHome).
                             homes.TryRemove(new KeyValuePair<long, HomeFieldManager>(ownerId, homeField));
                             retired.Enqueue(homeField);
                             return Create(mapId, ownerId: ownerId, roomId: roomId, instanceFieldMetadata: metadata);
@@ -841,8 +861,9 @@ public partial class FieldManager {
                     case InstanceType.DungeonLobby:
                         return Create(mapId, ownerId: ownerId, roomId: roomId); // TODO: this should never happen.
                     case InstanceType.channelScale:
-                        if (fields.TryGetValue(mapId, out ConcurrentDictionary<int, FieldManager>? scalingFields) && !scalingFields.IsEmpty) {
-                            return scalingFields.Values.FirstOrDefault(f => !f.Disposed);
+                        if (fields.TryGetValue(mapId, out ConcurrentDictionary<int, FieldManager>? scalingFields)
+                            && scalingFields.Values.FirstOrDefault(f => !f.Retired) is { } scalingField) {
+                            return scalingField;
                         }
                         break;
                     default:
@@ -863,14 +884,14 @@ public partial class FieldManager {
             if (roomId == 0 && !mapFields.IsEmpty) {
                 // A rank duel's field is entered only by its match (with its room id), an OX quiz stadium only by its
                 // event's portal, a design lab only by its owner's command.
-                FieldManager? firstField = mapFields.Values.FirstOrDefault(mapField => mapField.RankDuel is null && mapField.Arena is null && mapField.UgcOx is null
+                FieldManager? firstField = mapFields.Values.FirstOrDefault(mapField => !mapField.Retired && mapField.RankDuel is null && mapField.Arena is null && mapField.UgcOx is null
                     && mapField.DesignLabOwner == 0);
                 if (firstField != null) {
                     return firstField;
                 }
             }
 
-            return mapFields.TryGetValue(roomId, out FieldManager? field) ? field :
+            return mapFields.TryGetValue(roomId, out FieldManager? field) && !field.Retired ? field :
                 Create(mapId, ownerId: ownerId, roomId: roomId);
 
             // One room of the map per owner (a guild): the owner's room while it runs, else a new one.
@@ -878,7 +899,7 @@ public partial class FieldManager {
             FieldManager? GetOwnerRoom() {
                 if (ownerRooms.TryGetValue((mapId, ownerId), out int ownerRoomId)
                     && fields.TryGetValue(mapId, out ConcurrentDictionary<int, FieldManager>? ownerFields)
-                    && ownerFields.TryGetValue(ownerRoomId, out FieldManager? ownerField) && !ownerField.Disposed) {
+                    && ownerFields.TryGetValue(ownerRoomId, out FieldManager? ownerField) && !ownerField.Retired) {
                     return ownerField;
                 }
 
