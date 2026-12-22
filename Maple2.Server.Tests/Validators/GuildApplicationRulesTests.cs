@@ -19,16 +19,16 @@ public class GuildApplicationRulesTests {
     }
 
     [Test]
-    public void CancelIdIsTheGuildFirstThenTheRequest() {
+    public void CancelIdIsTheRequestNeverTheGuild() {
         GuildApplicationRow[] own = [
             new GuildApplicationRow(Id: 7, GuildId: 3, ApplicantId: 1, CreationTime: 0),
             new GuildApplicationRow(Id: 3, GuildId: 9, ApplicantId: 1, CreationTime: 0),
         ];
 
-        Assert.That(GuildRules.FindOwnApplication(own, 9)?.Id, Is.EqualTo(3));
         Assert.That(GuildRules.FindOwnApplication(own, 7)?.Id, Is.EqualTo(7));
-        // 3 is both a guild and a request of this player: the guild wins, as the client names the id.
-        Assert.That(GuildRules.FindOwnApplication(own, 3)?.Id, Is.EqualTo(7));
+        // 3 is both a guild and a request of this player: the request to guild 9 is the one meant.
+        Assert.That(GuildRules.FindOwnApplication(own, 3)?.Id, Is.EqualTo(3));
+        Assert.That(GuildRules.FindOwnApplication(own, 9), Is.Null);
         Assert.That(GuildRules.FindOwnApplication(own, 5), Is.Null);
         Assert.That(GuildRules.FindOwnApplication([], 3), Is.Null);
     }

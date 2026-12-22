@@ -396,7 +396,7 @@ message GuildRequest {
     int64 fund = 3;
   }
   message CancelApplication {
-    // the guild id or the request id, see GuildRules.FindOwnApplication
+    // the request id, see GuildRules.FindOwnApplication
     int64 id = 1;
   }
   message RespondApplication {

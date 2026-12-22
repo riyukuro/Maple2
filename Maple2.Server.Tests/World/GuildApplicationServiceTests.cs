@@ -203,15 +203,14 @@ public class GuildApplicationServiceTests {
         Assert.That(channel.Guilds, Is.Empty);
     }
 
-    // The client's id may be the guild's or the request's (GuildRules.FindOwnApplication); another's request is not found.
-    [TestCase(true)]
-    [TestCase(false)]
-    public void Cancel_RemovesTheOwnRequest(bool byGuildId) {
+    // The client sends the request's id (GuildRules.FindOwnApplication); another's request is not found.
+    [Test]
+    public void Cancel_RemovesTheOwnRequest() {
         Apply(guild.Id);
         GuildApplicationRow row = Open().Single();
 
         GuildResponse response = Call(applicant, request => request.CancelApplication = new GuildRequest.Types.CancelApplication {
-            Id = byGuildId ? guild.Id : row.Id,
+            Id = row.Id,
         });
 
         Assert.That((response.Error, response.GuildId, response.ApplicationId, response.GuildName), Is.EqualTo((0, guild.Id, row.Id, "Home")));

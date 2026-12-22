@@ -156,21 +156,12 @@ public static class GuildRules {
         return GuildError.none;
     }
 
-    // Guild 83 (SendGuildMode83) carries one id. The client code names it the guild id; the join page hands the
-    // script both the guild id and the request id of a row, and which of the two the script passes back is not
-    // in the client code. So the id is matched against the player's own requests only: first as the guild,
-    // then as the request.
+    // Guild 83 (SendGuildMode83) carries one id. The client code names it the guild id, but the join page's script
+    // passes the row's request id (GuildSearchGuildRenderer.OnRequestCancelJoin: "requestSn", in the KMS2 and the
+    // GMS2 movie). It is matched against the player's own requests only. The guild id is not taken: the two id
+    // spaces overlap, and a request's id could then name the player's request to another guild.
     public static GuildApplicationRow? FindOwnApplication(IEnumerable<GuildApplicationRow> own, long id) {
-        GuildApplicationRow? byRequest = null;
-        foreach (GuildApplicationRow row in own) {
-            if (row.GuildId == id) {
-                return row;
-            }
-            if (row.Id == id) {
-                byRequest = row;
-            }
-        }
-        return byRequest;
+        return own.FirstOrDefault(row => row.Id == id);
     }
 
     // Guild 84 (SendGuildMode84) carries one id of an accept page row, which shows both the request id and the

@@ -90,7 +90,7 @@ public class GuildApplicationStorageTests {
     }
 
     [Test]
-    public void Cancel_FindsTheOwnRowByGuildOrByRequestAndDeletesIt() {
+    public void Cancel_FindsTheOwnRowByItsRequestIdAndDeletesIt() {
         NeedsBatchDelete();
         GuildApplicationRow first = Apply(guildA, applicant);
         GuildApplicationRow second = Apply(guildB, applicant);
@@ -100,7 +100,7 @@ public class GuildApplicationStorageTests {
         using (GameStorage.Request db = storage.Context()) {
             own = db.GetGuildApplicationsOf(applicant);
         }
-        Assert.That(GuildRules.FindOwnApplication(own, guildB), Is.EqualTo(second));
+        Assert.That(GuildRules.FindOwnApplication(own, second.Id), Is.EqualTo(second));
         Assert.That(GuildRules.FindOwnApplication(own, foreign.Id), Is.Null, "another player's request is never found");
 
         using (GameStorage.Request db = storage.Context()) {
