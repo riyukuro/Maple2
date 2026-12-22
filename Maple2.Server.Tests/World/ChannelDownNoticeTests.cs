@@ -230,17 +230,25 @@ public class ChannelDownNoticeTests {
         PropertyInfo status = ended.GetType().GetProperty("Status")!;
         status.SetValue(ended, Enum.Parse(status.PropertyType, "Inactive"));
 
-        Task inactive = Task.Run(() => typeof(ChannelClientLookup).GetMethod("Inactive", Any)!.Invoke(channels, [ended]));
+        // On a thread of its own: Task.Run waits for a free pool thread, and on a loaded machine that took the whole wait.
+        Task inactive = Task.Factory.StartNew(() => typeof(ChannelClientLookup).GetMethod("Inactive", Any)!.Invoke(channels, [ended]),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         bool done = inactive.Wait(TimeSpan.FromSeconds(5));
         long[] online = players.Values.Where(player => player.Online).Select(player => player.CharacterId).ToArray();
         up.Answer.Set();
         inactive.Wait();
-        SpinWait.SpinUntil(() => up.Updates.Count >= 2, TimeSpan.FromSeconds(5));
+        string[] updates = [];
+        SpinWait.SpinUntil(() => {
+            lock (up.Updates) {
+                updates = up.Updates.ToArray();
+            }
+            return updates.Length >= 2;
+        }, TimeSpan.FromSeconds(30));
 
         Assert.Multiple(() => {
             Assert.That(done, Is.True);
             Assert.That(online, Is.EqualTo(new[] { 21L }));
-            Assert.That(up.Updates, Is.EquivalentTo(new[] { "player 11 on -1", "player 12 on -1" }));
+            Assert.That(updates, Is.EquivalentTo(new[] { "player 11 on -1", "player 12 on -1" }));
         });
     }
 
