@@ -94,8 +94,7 @@ public partial class WorldService {
 
         try {
             return Task.FromResult(channelClient.MailNotification(request));
-        } catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound) {
-            logger.Information("{CharacterId} not found...", request.CharacterId);
+        } catch (RpcException ex) when (NotReached(ex, channel, request.CharacterId)) {
             return Task.FromResult(new MailNotificationResponse());
         }
     }

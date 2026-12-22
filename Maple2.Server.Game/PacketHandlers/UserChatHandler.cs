@@ -230,13 +230,12 @@ public class UserChatHandler : FieldPacketHandler {
             session.Send(ChatPacket.Whisper(0, 0, info.Name, request.Message));
         } catch (RpcException ex) {
             switch (ex.StatusCode) {
-                case StatusCode.NotFound:
-                    session.Send(ChatPacket.Alert(StringCode.s_err_cannot_find_user));
-                    return;
                 case StatusCode.PermissionDenied:
                     session.Send(ChatPacket.WhisperReject(info.AccountId, info.CharacterId, info.Name, 0));
                     return;
-                case StatusCode.Unavailable:
+                default:
+                    // Offline, or a server that does not answer: the line did not go out either way.
+                    session.Send(ChatPacket.Alert(StringCode.s_err_cannot_find_user));
                     return;
             }
         }

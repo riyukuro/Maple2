@@ -44,6 +44,13 @@ public class ChannelDownNoticeTests {
             Take($"sold {request.PurchaseResponse.SellerId}", new Maple2.Server.Channel.Service.BlackMarketResponse());
         public override DisconnectResponse Disconnect(DisconnectRequest request, CallOptions options) =>
             Take($"disconnect {request.CharacterId}", new DisconnectResponse { Success = true });
+        public override BuddyResponse Buddy(BuddyRequest request, CallOptions options) => Take($"buddy {request.ReceiverId}", new BuddyResponse());
+        public override MarriageResponse Marriage(MarriageRequest request, CallOptions options) => Take($"marriage {request.ReceiverId}", new MarriageResponse());
+        public override MentoringResponse Mentoring(MentoringRequest request, CallOptions options) => Take($"mentoring {request.ReceiverId}", new MentoringResponse());
+        public override MailNotificationResponse MailNotification(MailNotificationRequest request, CallOptions options) =>
+            Take($"mail {request.CharacterId}", new MailNotificationResponse());
+        // Player updates come from the lookup's own queue, beside the calls above.
+        public readonly List<string> Updates = [];
         public readonly ManualResetEventSlim Answer = new(true);
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) {
             Answer.Wait();
@@ -144,6 +151,21 @@ public class ChannelDownNoticeTests {
         AssertBothTold("AddStringBoard", "RemoveStringBoard");
         Assert.That(added.Message, Does.Contain("Channel 1 failed: Unavailable"));
         Assert.That(removed.Message, Does.Contain("Channel 1 failed: Unavailable"));
+    }
+
+    // A notice for a player whose channel is down is answered as for an offline player: the caller has already made the
+    // change, and the player reads it from its rows at the next login.
+    [Test]
+    public void ANoticeToAPlayerOnADownChannel_IsAnsweredAsForAnOfflinePlayer() {
+        AddPlayer(11, 1);
+        Assert.Multiple(() => {
+            Assert.That(() => service.Buddy(new BuddyRequest { ReceiverId = 11 }, null!).GetAwaiter().GetResult(), Is.EqualTo(new BuddyResponse()));
+            Assert.That(() => service.Marriage(new MarriageRequest { ReceiverId = 11 }, null!).GetAwaiter().GetResult(), Is.EqualTo(new MarriageResponse()));
+            Assert.That(() => service.Mentoring(new MentoringRequest { ReceiverId = 11 }, null!).GetAwaiter().GetResult(), Is.EqualTo(new MentoringResponse()));
+            Assert.That(() => service.MailNotification(new MailNotificationRequest { CharacterId = 11 }, null!).GetAwaiter().GetResult(),
+                Is.EqualTo(new MailNotificationResponse()));
+        });
+        Assert.That(down.Calls, Is.EqualTo(new[] { "buddy 11", "marriage 11", "mentoring 11", "mail 11" }));
     }
 
     // The buyer's purchase is done in the World server before the seller is told.

@@ -53,6 +53,21 @@ public partial class WorldService : World.WorldBase {
         this.guildPvpLookup = guildPvpLookup;
     }
 
+    // Whether a request handed to a player's channel did not reach the player: the channel has no session for it any more
+    // (NotFound), or it is down or did not answer in time. The caller then gets the answer for an offline player.
+    private bool NotReached(RpcException ex, int channel, long characterId) {
+        switch (ex.StatusCode) {
+            case StatusCode.NotFound:
+                logger.Information("{CharacterId} not found...", characterId);
+                return true;
+            case StatusCode.Unavailable or StatusCode.DeadlineExceeded:
+                logger.Warning("Channel {Channel} did not answer for {CharacterId}: {Status}", channel, characterId, ex.StatusCode);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public override Task<ChannelsResponse> Channels(ChannelsRequest request, ServerCallContext context) {
         var response = new ChannelsResponse();
         var channels = channelClients.Keys.ToHashSet();

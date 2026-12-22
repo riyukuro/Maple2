@@ -21,8 +21,7 @@ public partial class WorldService {
 
         try {
             return Task.FromResult(channelClient.Marriage(request));
-        } catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound) {
-            logger.Information("{ReceiverId} not found...", request.ReceiverId);
+        } catch (RpcException ex) when (NotReached(ex, channel, request.ReceiverId)) {
             return Task.FromResult(new MarriageResponse());
         }
     }

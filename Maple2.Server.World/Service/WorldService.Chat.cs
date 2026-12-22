@@ -69,7 +69,7 @@ public partial class WorldService {
 
         try {
             return Task.FromResult(channelClient.Chat(channelChat));
-        } catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound) {
+        } catch (RpcException ex) when (NotReached(ex, channel, request.Whisper.RecipientId)) {
             throw new RpcException(new Status(StatusCode.NotFound, $"Unable to whisper: {request.Whisper.RecipientName}"));
         }
     }

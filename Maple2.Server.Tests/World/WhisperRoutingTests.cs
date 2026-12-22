@@ -23,11 +23,11 @@ public class WhisperRoutingTests {
 
     private sealed class FakeChannel : ChannelClient {
         public readonly List<ChatRequest> Chats = [];
-        public bool NotFound;
+        public StatusCode? Fails;
 
         public override ChatResponse Chat(ChatRequest request, CallOptions options) {
-            if (NotFound) {
-                throw new RpcException(new Status(StatusCode.NotFound, "gone"));
+            if (Fails != null) {
+                throw new RpcException(new Status(Fails.Value, "gone"));
             }
             Chats.Add(request);
             return new ChatResponse();
@@ -129,10 +129,12 @@ public class WhisperRoutingTests {
         Assert.That(second.Chats, Is.Empty);
     }
 
-    // The world still lists the recipient on a channel that has no session for it any more.
-    [Test]
-    public void Whisper_TheRecipientsChannelDoesNotFindIsNotFound() {
-        second.NotFound = true;
+    // The world still lists the recipient on a channel that has no session for it any more, is down or hangs.
+    [TestCase(StatusCode.NotFound)]
+    [TestCase(StatusCode.Unavailable)]
+    [TestCase(StatusCode.DeadlineExceeded)]
+    public void Whisper_TheRecipientsChannelDoesNotTakeIsNotFound(StatusCode fails) {
+        second.Fails = fails;
 
         var ex = Assert.Throws<RpcException>(() => Whisper());
 

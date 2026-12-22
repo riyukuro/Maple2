@@ -142,10 +142,13 @@ public class WhisperTests {
     }
 
     // The character exists but its game server has no session: the sender gets the notice and no own copy.
-    [Test]
-    public void Whisper_ToAPlayerWhoIsOfflineSendsTheNotice() {
+    // Offline, or a server that does not answer: before, the line vanished without a word in the second case.
+    [TestCase(StatusCode.NotFound)]
+    [TestCase(StatusCode.Unavailable)]
+    [TestCase(StatusCode.DeadlineExceeded)]
+    public void Whisper_ThatDoesNotArriveSendsTheNotice(StatusCode status) {
         senderTest.World.AddPlayer(recipient.AccountId, recipient.CharacterId, recipient.PlayerName);
-        senderTest.World.ChatDelivery = _ => throw new RpcException(new Status(StatusCode.NotFound, "offline"));
+        senderTest.World.ChatDelivery = _ => throw new RpcException(new Status(status, "offline"));
 
         Whisper(recipient.PlayerName, "psst");
 
