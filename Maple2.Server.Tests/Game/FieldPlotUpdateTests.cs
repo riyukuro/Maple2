@@ -394,6 +394,23 @@ public class FieldPlotUpdateTests {
         Assert.That(field.GetPortals(), Has.Count.EqualTo(1));
     }
 
+    // The load of the map makes the portals of the plot's portal cubes, as a home's does, besides the door home.
+    [Test]
+    public void TheLoadOfAPlot_MakesThePortalsOfItsCubes() {
+        plot.OwnerId = OwnerId;
+        PlotCube cube = PlacedFunction(new Vector3B(1, 2, 3), portal: true);
+        plot.Cubes[new Vector3B(2, 2, 3)] = new PlotCube(Door, 902) { Position = new Vector3B(2, 2, 3), Type = PlotCube.CubeType.Construction };
+        field.Plots.Clear();
+
+        field.AddLoadedPlot(plot);
+
+        Assert.Multiple(() => {
+            Assert.That(field.Plots[PlotNumber], Is.SameAs(plot));
+            Assert.That(field.GetPortals().Select(portal => portal.Value.Type), Is.EquivalentTo(new[] { PortalType.InHome, PortalType.FieldToHome }));
+            Assert.That(field.GetPortals().Select(portal => portal.ObjectId), Does.Contain(cube.Interact!.PortalSettings!.PortalObjectId));
+        });
+    }
+
     // A change for a plot this field does not have, or a block change of no kind, is dropped.
     [Test]
     public void Block_OnAnUnknownPlotOrOfNoKind_ChangesNothing() {

@@ -402,21 +402,7 @@ public partial class FieldManager : IField {
         if (ugcMetadata.Plots.Count > 0) {
             using GameStorage.Request db = GameStorage.Context();
             foreach (Plot plot in db.LoadPlotsForMap(MapId)) {
-                Plots[plot.Number] = plot;
-
-                plot.Cubes.Values
-                    .Where(plotCube => plotCube.Interact != null)
-                    .ToList()
-                    .ForEach(plotCube => AddFieldFunctionInteract(plotCube, plot));
-
-                foreach (PlotCube plotCube in plot.Cubes.Values) {
-                    AddMaid(plotCube, plot);
-                }
-
-                plot.Cubes.Values
-                    .Where(plotCube => plotCube.Metadata.Install is { IndoorPortal: true })
-                    .ToList()
-                    .ForEach(plotCube => SpawnFieldToHomePortal(plotCube, plot.OwnerId));
+                AddLoadedPlot(plot);
             }
         }
 

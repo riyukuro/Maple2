@@ -264,11 +264,37 @@ public partial class FieldManager {
             if (cube.Metadata.Install is { IndoorPortal: true } && SpawnFieldToHomePortal(cube, plot.OwnerId) is { } portal) {
                 Broadcast(PortalPacket.Add(portal));
             }
+            if (SpawnCubePortal(cube) is { } cubePortal) {
+                Broadcast(PortalPacket.Add(cubePortal));
+            }
         }
         plot.MarkCubesChanged();
         plot.Unsettled = false;
         logger.Information("Plot {PlotId}: its cubes were read again, {Count} stand on it", plot.Id, plot.Cubes.Count);
         return true;
+    }
+
+    // An outdoor plot as the load of the map read it, with what its cubes do: their functions, maids and portals.
+    internal void AddLoadedPlot(Plot plot) {
+        Plots[plot.Number] = plot;
+
+        foreach (PlotCube plotCube in plot.Cubes.Values.ToList()) {
+            if (plotCube.Interact != null) {
+                AddFieldFunctionInteract(plotCube, plot);
+            }
+            AddMaid(plotCube, plot);
+            if (plotCube.Metadata.Install is { IndoorPortal: true }) {
+                SpawnFieldToHomePortal(plotCube, plot.OwnerId);
+            }
+        }
+        SpawnCubePortals(plot);
+    }
+
+    // The portals of a loaded plot's portal cubes, at home and on an outdoor plot; the players that enter get them.
+    internal void SpawnCubePortals(Plot plot) {
+        foreach (PlotCube cube in plot.Cubes.Values) {
+            SpawnCubePortal(cube);
+        }
     }
 
     // Makes the portals of the plot's portal cubes again, from the cubes the plot holds: under the edit lock, or a

@@ -455,6 +455,33 @@ public class CubesTogetherTests {
         Assert.That(Rows(), Has.Length.EqualTo(9));
     }
 
+    // A portal cube the rows hold and the plot does not is put back with its portal, as a door home is.
+    [Test]
+    public void AnOutdoorPlot_ReadAgain_HasThePortalsOfItsCubes() {
+        const int portalId = 50420006;
+        ItemMetadata item = Furniture(portalId) with { Install = new ItemMetadataInstall(true, 0, portalId, false, MapAttribute.none) };
+        test.Register(item);
+        var functions = (IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage)
+            .GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.FunctionCubeMetadata)!;
+        functions[portalId] = new FunctionCubeMetadata(portalId, 0, ConfigurableCubeType.UGCPortal, InteractCubeState.Available,
+            InteractCubeControlType.None, [], 0, null);
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        Stock(portalId, 1);
+        var cell = new Vector3B(-5, -5, 1);
+        Assert.That(session.Housing.TryPlaceCube(new PlotCube(item, session.Item.Furnishing.GetItem(portalId)!.Uid) { Type = PlotCube.CubeType.Default },
+            plot, item, cell, 0, out _), Is.True);
+        FieldManager field = StandOutdoors();
+        plot.Cubes.Remove(cell);
+        plot.Unsettled = true;
+        Assert.That(field.GetPortals(), Is.Empty);
+
+        Assert.That(field.SettlePlot(plot), Is.True);
+
+        FieldPortal portal = field.GetPortals().Single();
+        Assert.That(plot.Cubes[cell].Interact!.PortalSettings!.PortalObjectId, Is.EqualTo(portal.ObjectId));
+        Assert.That(Sent(Convert.ToHexString(PortalPacket.Add(portal).ToArray())), Is.EqualTo(1));
+    }
+
     // The plots of a map are read again when one of them is sold, given up or runs out. Who holds a plot meanwhile (a
     // place waiting for its lock) goes on with the plot the field has, and the cubes on it stay the same objects.
     [Test]

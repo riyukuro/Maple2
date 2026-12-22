@@ -98,10 +98,7 @@ public class HomeFieldManager : FieldManager {
             Plots[plot.Number] = plot;
             Saved(plot);
 
-            plot.Cubes.Values
-                .Where(p => p.Interact?.PortalSettings is not null)
-                .ToList()
-                .ForEach(cubePortal => SpawnCubePortal(cubePortal));
+            SpawnCubePortals(plot);
 
             plot.Cubes.Values
                 .Where(plotCube => plotCube.Interact != null)
