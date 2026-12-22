@@ -29,9 +29,13 @@ public partial class WorldService {
                 return Task.FromResult(InviteParty(request.RequestorId, request.Invite));
             case PartyRequest.PartyOneofCase.RespondInvite:
                 return Task.FromResult(RespondInviteParty(request.RequestorId, request.RespondInvite));
-            case PartyRequest.PartyOneofCase.Leave:
-                pvpLookup.LeaveSquad(request.RequestorId);
-                return Task.FromResult(LeaveParty(request.RequestorId, request.Leave));
+            case PartyRequest.PartyOneofCase.Leave: {
+                PartyResponse response = LeaveParty(request.RequestorId, request.Leave);
+                if (response.Error == 0) {
+                    pvpLookup.LeaveSquad(request.RequestorId);
+                }
+                return Task.FromResult(response);
+            }
             case PartyRequest.PartyOneofCase.Kick: {
                 // Only a kick the party took (the leader's, of a member) takes the member out of a squad's queue.
                 PartyResponse response = KickParty(request.RequestorId, request.Kick);

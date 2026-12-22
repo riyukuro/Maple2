@@ -42,4 +42,22 @@ public class PartyKickSquadTests {
         // Still queued: the member's own cancel takes the squad out.
         Assert.That(pvp.ArenaUnregister(2), Is.EqualTo(RankDuelError.none));
     }
+
+    // The same for a leave: the squad goes with the member only when the party let the member go.
+    [Test]
+    public void RefusedLeave_LeavesTheSquadQueued() {
+        PvpLookup pvp = Pvp();
+        WorldService world = World(pvp);
+        Assert.That(pvp.ArenaRegisterSquad([1, 2], 100, 3, 3), Is.EqualTo(RankDuelError.none));
+        squadNotices.Clear();
+
+        PartyResponse response = world.Party(new PartyRequest {
+            RequestorId = 2,
+            Leave = new PartyRequest.Types.Leave { PartyId = 999 },
+        }, null!).Result;
+
+        Assert.That(response.Error, Is.EqualTo((int) PartyError.s_party_err_not_found));
+        Assert.That(squadNotices, Is.Empty);
+        Assert.That(pvp.ArenaUnregister(2), Is.EqualTo(RankDuelError.none));
+    }
 }
