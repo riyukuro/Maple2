@@ -1004,7 +1004,7 @@ public class HousingManager {
         }
 
         // can only place one indoor portal per plot
-        if (outdoor && plot.Cubes.Any(x => x.Value.Metadata.Install is { IndoorPortal: true }) && itemMetadata.Install.IndoorPortal) {
+        if (outdoor && plot.Cubes.Values.Any(x => x.Metadata.Install is { IndoorPortal: true }) && itemMetadata.Install.IndoorPortal) {
             Refuse(UgcMapError.s_ugcmap_cant_create_on_place);
             return false;
         }
@@ -1170,7 +1170,7 @@ public class HousingManager {
                 return false;
             }
             Item? existingItem = session.Item.Furnishing.GetItem(cube.ItemId);
-            int existingCubeCount = plot.Cubes.Count(x => x.Value.ItemId == cube.ItemId);
+            int existingCubeCount = plot.Cubes.Values.Count(x => x.ItemId == cube.ItemId);
             if (shopEntry is null && (existingItem is null || existingCubeCount >= existingItem.Amount)) {
                 Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
                 return false;

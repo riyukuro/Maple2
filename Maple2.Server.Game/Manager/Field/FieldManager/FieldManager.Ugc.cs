@@ -352,8 +352,14 @@ public partial class FieldManager {
                     Position = position,
                     Rotation = rotation,
                 };
-                if (plot.Cubes.TryAdd(position, cube)) {
-                    plot.MarkCubesChanged();
+                bool placed;
+                lock (plot.EditLock) {
+                    placed = plot.Cubes.TryAdd(position, cube);
+                    if (placed) {
+                        plot.MarkCubesChanged();
+                    }
+                }
+                if (placed) {
                     Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
                 }
                 Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));

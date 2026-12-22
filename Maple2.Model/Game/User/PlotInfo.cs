@@ -72,9 +72,10 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
 
     // A field has one Plot object for each number as long as it lives: whoever holds one (a place that waits for its
     // edit lock) holds the plot of the field. A change of the row is taken into it (FieldManager.UpdateAllPlots).
-    public readonly Dictionary<Vector3B, PlotCube> Cubes = new();
+    // Read by any thread, changed under EditLock.
+    public readonly PlotCubes Cubes = new();
     // Held while a cube is placed, removed, rotated or replaced: the owner and its build helpers edit the
-    // same plot from their own sessions.
+    // same plot from their own sessions. The lock order is at PlotCubes.
     public readonly object EditLock = new();
     // Rows of cubes this instance took off the plot but could not delete (a place refused after its row was written,
     // a remove): the instance's next save deletes them. Read and changed under EditLock.
@@ -100,12 +101,13 @@ public class Plot(UgcMapGroup metadata) : PlotInfo(metadata) {
     // Bumps CubeVersion and publishes a fresh immutable snapshot for lock-free field-thread reads.
     public void MarkCubesChanged() {
         int next = Interlocked.Increment(ref cubeVersion);
-        if (Cubes.Count == 0) {
+        IReadOnlyList<PlotCube> cubes = Cubes.Values;
+        if (cubes.Count == 0) {
             walkSpace = new WalkSpaceSnapshot(next, WalkSpaceSnapshot.Empty.Cubes);
             return;
         }
-        var dict = new Dictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry>(Cubes.Count);
-        foreach (PlotCube cube in Cubes.Values) {
+        var dict = new Dictionary<(int X, int Y, int Z), HomePlotWalkRules.CubeEntry>(cubes.Count);
+        foreach (PlotCube cube in cubes) {
             dict[(cube.Position.X, cube.Position.Y, cube.Position.Z)] =
                 new HomePlotWalkRules.CubeEntry(cube.Id, cube.Metadata.Install?.IsSolidCube == true);
         }

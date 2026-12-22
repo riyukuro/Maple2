@@ -401,7 +401,7 @@ public class CubesTogetherTests {
         Stock(Second, 5);
         // Placed in the home, where no tile is asked for, then the same cubes stand on an outdoor plot.
         Apply(10);
-        Dictionary<Vector3B, PlotCube> cubes = plot.Cubes;
+        var cubes = plot.Cubes;
         test.EnterMap(TestGameSession.Map(mapId));
         plot = new Plot(plot.Metadata) { Id = session.Player.Value.Home.Indoor.Id, MapId = mapId, Number = plot.Number, OwnerId = session.AccountId };
         // The storage reads the plot's data from the map's metadata.

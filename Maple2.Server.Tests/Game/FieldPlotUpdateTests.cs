@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Game;
@@ -102,6 +103,46 @@ public class FieldPlotUpdateTests {
             Assert.That(cube.Id, Is.EqualTo(saved.Id));
             Assert.That(cube.PlotId, Is.EqualTo(PlotNumber));
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(CubePacket.PlaceCube(field.FieldActor.ObjectId, plot, cube)) }));
+        });
+    }
+
+    // The owner or a helper can be building on this channel: the change waits for the plot's edit lock.
+    [TestCase("add")]
+    [TestCase("replace")]
+    [TestCase("remove")]
+    [TestCase("rotate")]
+    public void AChange_WaitsForAnEditOfThePlot(string change) {
+        var position = new Vector3B(1, 2, 3);
+        PlotCube? there = change == "add" ? null : Placed(position);
+        var block = new FieldPlotRequest.Types.UpdateBlock { X = position.X, Y = position.Y, Z = position.Z };
+        switch (change) {
+            case "add":
+                block.BlockUid = Saved(position).Id;
+                block.Add = new();
+                break;
+            case "replace":
+                block.BlockUid = Saved(position).Id;
+                block.Replace = new();
+                break;
+            case "remove":
+                block.Remove = new();
+                break;
+            default:
+                block.Rotate = new() { Clockwise = true };
+                break;
+        }
+
+        Task update;
+        lock (plot.EditLock) {
+            update = Task.Run(() => Block(block));
+            Assert.That(update.Wait(200), Is.False, "the plot is being edited");
+            Assert.That(plot.Cubes.GetValueOrDefault(position), Is.SameAs(there));
+            Assert.That(there?.Rotation ?? 0, Is.Zero);
+        }
+        Assert.That(update.Wait(TimeSpan.FromSeconds(10)), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes.ContainsKey(position), Is.EqualTo(change != "remove"));
+            Assert.That(test.TakeSent(), Is.Not.Empty);
         });
     }
 

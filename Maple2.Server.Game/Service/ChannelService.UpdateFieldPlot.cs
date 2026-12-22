@@ -65,7 +65,7 @@ public partial class ChannelService {
         if (fieldManager == null) {
             return;
         }
-        // The plots and their cubes are the field thread's (its handlers and LoadUgcMap iterate them).
+        // On the field's thread, as a block's change below.
         fieldManager.RunOnField(() => UpdatePlotOnField(fieldManager, plotNumber, request.Forfeit, request.AccountId));
     }
 
@@ -87,7 +87,7 @@ public partial class ChannelService {
         if (fieldManager == null) {
             return;
         }
-        // The plot's cubes are the field thread's (its handlers and LoadUgcMap iterate them).
+        // On the field's thread, so the field's players get the cube packets in the order of its other changes.
         fieldManager.RunOnField(() => UpdateBlockOnField(fieldManager, mapId, plotNumber, request));
     }
 
@@ -97,35 +97,41 @@ public partial class ChannelService {
             return;
         }
 
-        using GameStorage.Request db = gameStorage.Context();
-
+        // The cubes are changed under the plot's edit lock, as a player can build on this channel at that moment. The
+        // row is read before it and the field follows after it (a maid and a mannequin read their rows).
         switch (request.RequestCase) {
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Replace:
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Add:
                 bool isReplace = request.RequestCase == FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Replace;
 
-                PlotCube? plotCube = db.GetCube(request.BlockUid);
+                PlotCube? plotCube;
+                using (GameStorage.Request db = gameStorage.Context()) {
+                    plotCube = db.GetCube(request.BlockUid);
+                }
                 if (plotCube == null) {
                     logger.Error("Plot cube with UID {BlockUid} not found in database", request.BlockUid);
                     return;
                 }
 
-                if (plot.Cubes.ContainsKey(plotCube.Position) && !isReplace) {
-                    logger.Error("Cube already exists at position {Position} in plot {PlotNumber}", plotCube.Position, plotNumber);
-                    return;
-                }
-
-                if (isReplace && plot.Cubes.Remove(plotCube.Position, out PlotCube? cube)) {
-                    if (cube.Interact is not null) {
-                        fieldManager.RemoveFieldFunctionInteract(cube.Interact.Id);
-                    }
-                    fieldManager.RemoveMaid(cube.Id);
-                }
-
                 plotCube.PlotId = plot.Number;
+                PlotCube? replaced;
+                lock (plot.EditLock) {
+                    if (plot.Cubes.TryGetValue(plotCube.Position, out replaced) && !isReplace) {
+                        logger.Error("Cube already exists at position {Position} in plot {PlotNumber}", plotCube.Position, plotNumber);
+                        return;
+                    }
+                    // Off and on again, so the new cube is the last one placed.
+                    plot.Cubes.Remove(plotCube.Position);
+                    plot.Cubes.Add(plotCube.Position, plotCube);
+                    plot.MarkCubesChanged();
+                }
 
-                plot.Cubes.Add(plotCube.Position, plotCube);
-                plot.MarkCubesChanged();
+                if (replaced is not null) {
+                    if (replaced.Interact is not null) {
+                        fieldManager.RemoveFieldFunctionInteract(replaced.Interact.Id);
+                    }
+                    fieldManager.RemoveMaid(replaced.Id);
+                }
                 if (plotCube.Interact is not null) {
                     fieldManager.AddFieldFunctionInteract(plotCube, plot, announce: false);
                 }
@@ -140,15 +146,14 @@ public partial class ChannelService {
                 break;
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Remove:
                 var positionToRemove = new Vector3B(request.X, request.Y, request.Z);
-                if (!plot.Cubes.TryGetValue(positionToRemove, out PlotCube? cubeToRemove)) {
-                    logger.Error("No cube found at position {Position} in plot {PlotNumber}", positionToRemove, plotNumber);
-                    return;
+                PlotCube? cubeToRemove;
+                lock (plot.EditLock) {
+                    if (!plot.Cubes.Remove(positionToRemove, out cubeToRemove)) {
+                        logger.Error("No cube found at position {Position} in plot {PlotNumber}", positionToRemove, plotNumber);
+                        return;
+                    }
+                    plot.MarkCubesChanged();
                 }
-                if (!plot.Cubes.Remove(positionToRemove)) {
-                    logger.Error("Failed to remove cube at position {Position} in plot {PlotNumber}", positionToRemove, plotNumber);
-                    return;
-                }
-                plot.MarkCubesChanged();
                 if (cubeToRemove.Interact is not null) {
                     fieldManager.RemoveFieldFunctionInteract(cubeToRemove.Interact.Id);
                 }
@@ -157,12 +162,14 @@ public partial class ChannelService {
                 break;
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Rotate:
                 var position = new Vector3B(request.X, request.Y, request.Z);
-                if (!plot.Cubes.TryGetValue(position, out PlotCube? existingCube)) {
-                    logger.Error("No cube found at position {Position} in plot {PlotNumber}", position, plotNumber);
-                    return;
+                PlotCube? existingCube;
+                lock (plot.EditLock) {
+                    if (!plot.Cubes.TryGetValue(position, out existingCube)) {
+                        logger.Error("No cube found at position {Position} in plot {PlotNumber}", position, plotNumber);
+                        return;
+                    }
+                    existingCube.Rotate(request.Rotate.Clockwise);
                 }
-
-                existingCube.Rotate(request.Rotate.Clockwise);
 
                 fieldManager.Broadcast(CubePacket.RotateCube(fieldManager.FieldActor.ObjectId, existingCube));
                 break;

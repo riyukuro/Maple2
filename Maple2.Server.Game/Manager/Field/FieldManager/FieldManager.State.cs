@@ -2361,8 +2361,15 @@ public partial class FieldManager {
             return false;
         }
 
-        if (Plots[0].Cubes.Remove(fieldLiftable.Position)) {
-            Plots[0].MarkCubesChanged();
+        Plot plot = Plots[0];
+        bool removed;
+        lock (plot.EditLock) {
+            removed = plot.Cubes.Remove(fieldLiftable.Position);
+            if (removed) {
+                plot.MarkCubesChanged();
+            }
+        }
+        if (removed) {
             Broadcast(CubePacket.RemoveCube(fieldLiftable.ObjectId, fieldLiftable.Position));
         }
 
