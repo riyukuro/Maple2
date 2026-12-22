@@ -38,9 +38,11 @@ public class CubeBulkBuildTests {
     }
 
     // The ResponseCube modes and the furnishing storage updates in send order: "storage" for an add or a purchase (the
-    // updates with a notice), "count" for the others.
+    // updates with a notice), "count" for the others. The new home's decoration level (mode 39) is no part of the build:
+    // HomeConceptTests checks it.
     private List<string> Sent() => test.TakeSent()
         .Where(packet => TestGameSession.Op(packet) is SendOp.ResponseCube or SendOp.FurnishingStorage)
+        .Where(packet => TestGameSession.Op(packet) != SendOp.ResponseCube || packet[2] != 39)
         .Select(packet => TestGameSession.Op(packet) == SendOp.ResponseCube ? $"cube {packet[2]}" : packet[2] is 3 or 5 ? "storage" : "count")
         .ToList();
 

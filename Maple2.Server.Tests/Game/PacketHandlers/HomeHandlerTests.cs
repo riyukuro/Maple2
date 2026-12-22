@@ -57,6 +57,12 @@ public class HomeHandlerTests {
         }
     }
 
+    // The player has a home; the packet with its decoration level (HomeConceptTests) is taken out of what was sent.
+    private void MakeHome() {
+        player.Housing.InitNewHome("home", null);
+        playerTest.TakeSent();
+    }
+
     private void Invite(string name) {
         handler.Handle(player, TestGameSession.Packet(writer => {
             writer.WriteByte(1);
@@ -76,7 +82,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Invite_AnEmptyOrUnknownNameGetsTheInvalidUserBox() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         Invite("");
         Invite("nobody");
 
@@ -100,7 +106,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Invite_AnOfflineCharacterAnswersOffline() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
 
         Invite(other.PlayerName);
 
@@ -109,7 +115,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Invite_ReachesTheOnlinePlayerAndTheirAnswerReachesTheInviter() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         Online(player, other);
         otherTest.TakeSent();
 
@@ -143,7 +149,7 @@ public class HomeHandlerTests {
     // the answer each go through the World server to the other one.
     [Test]
     public void Invite_ToAPlayerOnAnotherServer_GoesThroughTheWorldAndTheAnswerComesBack() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         otherTest.TakeSent();
         ChannelService otherServer = OtherServer(otherTest, other, player);
         playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
@@ -169,7 +175,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Invite_APlayerNoServerHasOrAWorldThatDoesNotAnswer_IsOfflineAndLeavesNoInvite() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         ChannelService otherServer = OtherServer(otherTest, player);
         playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
 
@@ -203,7 +209,7 @@ public class HomeHandlerTests {
     // the server that runs homes, so its answer reaches no session there. Its arrival in the home is the answer.
     [Test]
     public void Arrival_InTheInvitersHome_TellsTheInviterOnce() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         ChannelService otherServer = OtherServer(otherTest, other);
         playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
         Invite(other.PlayerName);
@@ -225,7 +231,7 @@ public class HomeHandlerTests {
     // the World server names the owner's online character, and the accept goes to its server.
     [Test]
     public void Arrival_InTheHomeOfAnInviterElsewhere_TellsTheInviterThroughTheWorldOnce() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         ChannelService otherServer = OtherServer(otherTest, other);
         playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
         Invite(other.PlayerName);
@@ -254,7 +260,7 @@ public class HomeHandlerTests {
     // With the owner offline, or a World server that does not answer, the arrival tells nobody and nothing fails.
     [Test]
     public void Arrival_InTheHomeOfAnOfflineOwnerOrWithoutAWorld_TellsNobody() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         HomeFieldManager home = HomeWithOwner();
         home.Players.Clear();
         other.Field = home;
@@ -271,7 +277,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Arrival_WithoutALiveInviteOrInYourOwnHome_TellsNobody() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         HomeFieldManager home = HomeWithOwner();
         player.Field = home;
         other.Field = home;
@@ -284,7 +290,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Accept_FromAnotherServerWithoutALiveInvite_TellsNobody() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         ChannelService otherServer = OtherServer(otherTest, player);
         playerTest.World.PlayerWarpRelay = request => otherServer.PlayerWarp(request, null!).GetAwaiter().GetResult();
 
@@ -298,7 +304,7 @@ public class HomeHandlerTests {
     [TestCase((byte) 5)]
     [TestCase((byte) 6)]
     public void Accept_EachAnswerCodeIsPassedOnAsIs(byte answer) {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         Online(player, other);
         Invite(other.PlayerName);
         playerTest.TakeSent();
@@ -310,7 +316,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Accept_WithoutAnInviteOrWithAnUnknownCodeTellsNobody() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         Online(player, other);
         Accept(other, player.PlayerName, 1);
         Invite(other.PlayerName);
@@ -346,7 +352,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Warp_InYourOwnHomeGetsTheSamePlaceBox() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
         playerTest.EnterHome();
         playerTest.TakeSent();
 
@@ -357,7 +363,7 @@ public class HomeHandlerTests {
 
     [Test]
     public void Warp_ASetUpHomeMovesToItsMap() {
-        player.Housing.InitNewHome("home", null);
+        MakeHome();
 
         handler.Handle(player, TestGameSession.Packet(writer => writer.WriteByte(3)));
 

@@ -226,7 +226,8 @@ public class TrophyWiringTests {
         Assert.That(Sent(), Is.EqualTo(new[] { SendOp.Notice }));
     }
 
-    // The first warp makes the home: its level 1 is the first interior_level report, then the move counts.
+    // The first warp makes the home: its level 1 is the first interior_level report and goes to the client, then the
+    // move counts.
     [Test]
     public void HomeWarp_FirstTimeMakesTheHomeAndCountsBoth() {
         GameSession session = Start(
@@ -238,7 +239,7 @@ public class TrophyWiringTests {
         Assert.That(session.Player.Value.Home.Indoor.Name, Is.Not.Empty);
         Assert.That(test.TrophyCounter(OtherTrophy), Is.EqualTo(1));
         Assert.That(test.TrophyCounter(Trophy), Is.EqualTo(1));
-        Assert.That(Sent(), Is.EqualTo(new[] { SendOp.Achieve, SendOp.Achieve, SendOp.GameToGame }));
+        Assert.That(Sent(), Is.EqualTo(new[] { SendOp.Achieve, SendOp.ResponseCube, SendOp.Achieve, SendOp.GameToGame }));
 
         // The home exists now: a second warp reports no level again.
         HomeHandler().Handle(session, Warp());
