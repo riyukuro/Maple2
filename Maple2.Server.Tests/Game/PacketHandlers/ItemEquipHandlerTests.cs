@@ -513,4 +513,53 @@ public class ItemEquipHandlerTests {
 
         Assert.That(session.Item.Equips.Gear.Values.Select(item => item.Uid), Is.EquivalentTo(new[] { overall.Uid, cap.Uid }));
     }
+
+    // Two items stored as worn in one slot (one whose take-off could not be stored at a login, one put on since): one is
+    // worn, the other goes to the bag, or to the mail when the bag is full. Before, it was in no list.
+    [TestCase(0, true)]
+    [TestCase(48, false)]
+    public void Login_TwoItemsWornInOneSlot_TheOtherComesOff(int held, bool inBag) {
+        test = new TestGameSession();
+        Item first = test.Store(TestGameSession.Metadata(11300900, EquipSlot.CP, type: 1, slotMax: 1), group: ItemGroup.Gear, slot: EquipSlot.CP);
+        Item second = test.Store(TestGameSession.Metadata(11300901, EquipSlot.CP, type: 1, slotMax: 1), group: ItemGroup.Gear, slot: EquipSlot.CP);
+        for (int i = 0; i < held; i++) {
+            Item item = test.Store(TestGameSession.Metadata(11300001 + i, EquipSlot.CP, type: 1, slotMax: 1));
+            item.Slot = (short) i;
+            using GameStorage.Request db = test.Storage.Context();
+            Assume.That(db.SaveItems(test.CharacterId, item), Is.True);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1000 }), Is.Not.Null);
+        }
+
+        GameSession session = test.Start();
+
+        List<long> mailed;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            mailed = db.GetAllMail(test.CharacterId).SelectMany(mail => mail.Items).Select(item => item.Uid).ToList();
+        }
+        long worn = session.Item.Equips.Gear.Values.Single().Uid;
+        long other = worn == first.Uid ? second.Uid : first.Uid;
+        Assert.Multiple(() => {
+            Assert.That(new[] { first.Uid, second.Uid }, Does.Contain(worn));
+            Assert.That(session.Item.Inventory.Get(other), inBag ? Is.Not.Null : Is.Null);
+            Assert.That(mailed, Is.EqualTo(inBag ? Array.Empty<long>() : new[] { other }));
+        });
+    }
+
+    // An overall that could not come off for the pants, then a top put on: the top and the pants stay on.
+    [Test]
+    public void Login_TopPantsAndOverallWorn_OnlyTheOverallComesOff() {
+        test = new TestGameSession();
+        Item top = test.Store(TestGameSession.Metadata(11400001, EquipSlot.CL, type: 1, slotMax: 1), group: ItemGroup.Gear, slot: EquipSlot.CL);
+        Item pants = test.Store(TestGameSession.Metadata(11500001, EquipSlot.PA, type: 1, slotMax: 1), group: ItemGroup.Gear, slot: EquipSlot.PA);
+        Item overall = test.Store(Overall(12200001), group: ItemGroup.Gear, slot: EquipSlot.CL);
+
+        GameSession session = test.Start();
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Equips.Gear.Values.Select(item => item.Uid), Is.EquivalentTo(new[] { top.Uid, pants.Uid }));
+            Assert.That(session.Item.Inventory.Get(overall.Uid), Is.Not.Null);
+        });
+    }
 }

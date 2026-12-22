@@ -24,6 +24,8 @@ public class EquipManager {
     public readonly ConcurrentDictionary<BadgeType, Item> Badge;
 
     private readonly List<Item> delete = [];
+    // Loaded as worn in a slot another item is worn in (LoadWorn), until TakeOverlapping.
+    private readonly List<Item> sameSlot = [];
 
     public EquipManager(GameStorage.Request db, GameSession session) {
         this.session = session;
@@ -44,29 +46,49 @@ public class EquipManager {
                             delete.Add(item);
                             continue;
                         }
-                        Gear[equipSlot] = item;
+                        LoadWorn(Gear, equipSlot, item);
                         break;
                     case ItemGroup.Outfit:
                         if (equipSlot is EquipSlot.Unknown) {
                             delete.Add(item);
                             continue;
                         }
-                        Outfit[equipSlot] = item;
+                        LoadWorn(Outfit, equipSlot, item);
                         break;
                     case ItemGroup.Outfit2:
                         if (equipSlot is EquipSlot.Unknown) {
                             delete.Add(item);
                             continue;
                         }
-                        Outfit2[equipSlot] = item;
+                        LoadWorn(Outfit2, equipSlot, item);
                         break;
                     case ItemGroup.Badge:
                         if (item.Badge != null) {
+                            if (Badge.TryGetValue(item.Badge.Type, out Item? hidden)) {
+                                sameSlot.Add(hidden);
+                            }
                             Badge[item.Badge.Type] = item;
                         }
                         break;
                 }
             }
+        }
+    }
+
+    // Two rows can be worn in one slot (an item that could not be taken off at a login keeps its row, and another was
+    // put on since). One is worn and the other comes off (TakeOverlapping); it was in no list, so the player never saw
+    // it again. The later row is worn, as before, but an overall or a two-handed weapon gives way to a one-slot item.
+    // A second hair, face, face decoration or ears is no item of the bag and stays out, as before.
+    private void LoadWorn(ConcurrentDictionary<EquipSlot, Item> equips, EquipSlot slot, Item item) {
+        if (!equips.TryGetValue(slot, out Item? other)) {
+            equips[slot] = item;
+            return;
+        }
+
+        bool otherStays = item.Metadata.SlotNames.Length > 1 && other.Metadata.SlotNames.Length == 1;
+        equips[slot] = otherStays ? other : item;
+        if (!FittingDollRules.BodyPart(item.Metadata.SlotNames)) {
+            sameSlot.Add(otherStays ? item : other);
         }
     }
 
@@ -357,10 +379,11 @@ public class EquipManager {
 
     // Takes the worn overalls and two-handed weapons out whose slots another worn item of the tab takes too (pants put
     // on over an overall left both on before Equip looked at the worn item's slots). The single-slot item was put on
-    // last, so it stays, as Equip leaves it. Only at load: nothing is sent, the caller puts the items in the bag or
-    // the mail (InventoryManager).
+    // last, so it stays, as Equip leaves it. The items whose very slot another worn item has (LoadWorn) come with them.
+    // Only at load: nothing is sent, the caller puts the items in the bag or the mail (InventoryManager).
     internal List<Item> TakeOverlapping() {
-        var taken = new List<Item>();
+        var taken = new List<Item>(sameSlot);
+        sameSlot.Clear();
         foreach (ConcurrentDictionary<EquipSlot, Item> equips in new[] { Gear, Outfit, Outfit2 }) {
             foreach ((EquipSlot slot, Item item) in equips.Where(entry => entry.Value.Metadata.SlotNames.Length > 1).ToList()) {
                 bool overlaps = FittingDollRules.Displaced(slot, item.Metadata.SlotNames, Worn(equips, slot)).Any(other => other != slot);
