@@ -77,7 +77,7 @@ public class WorldChampionHandler : FieldPacketHandler {
         if (session.Field.MapId == season.MapId) {
             return;
         }
-        session.SendFieldEnter(session.PrepareField(season.MapId));
+        session.ChangeField(season.MapId);
     }
 
     // At login, the reward mails of the seasons ended in the reward days (constants worldChampionRewardDays) the

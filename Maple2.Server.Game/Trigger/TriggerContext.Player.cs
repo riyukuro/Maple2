@@ -96,7 +96,7 @@ public partial class TriggerContext {
                 continue;
             }
 
-            player.Session.SendFieldEnter(player.Session.PrepareField(mapId, portalId));
+            player.Session.ChangeField(mapId, portalId);
         }
     }
 
@@ -141,7 +141,7 @@ public partial class TriggerContext {
             return;
         }
         foreach (FieldPlayer player in players) {
-            player.Session.SendFieldEnter(player.Session.PrepareField(mapId, portalId));
+            player.Session.ChangeField(mapId, portalId);
         }
     }
 

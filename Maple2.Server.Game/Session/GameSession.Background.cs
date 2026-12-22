@@ -137,11 +137,15 @@ public partial class GameSession {
 
     // Only on the thread of the player's own field, whose loop will run the end; not inside another store.
     private bool CanSaveBehind([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldManager? field) {
+        return OnOwnField(SavesBehind, out field);
+    }
+
+    private bool OnOwnField(bool? forced, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldManager? field) {
         field = Field;
         if (field == null || CloseBegun || leaving || afterStore != null || Storing) {
             return false;
         }
-        return SavesBehind ?? (field.OnFieldThread && field.LoopRuns);
+        return forced ?? (field.OnFieldThread && field.LoopRuns);
     }
 
     // The copy of the state, in the order SaveRows writes it; null when a component could not be copied (logged).

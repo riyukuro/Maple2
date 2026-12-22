@@ -43,7 +43,7 @@ public class WarpCommand : GameCommand {
             }
 
             ctx.Console.Out.WriteLine($"Warping to '{map.Name}' ({map.Id})");
-            session.SendFieldEnter(session.PrepareField(map.Id, portalId));
+            session.ChangeField(map.Id, portalId);
 
             ctx.ExitCode = 0;
         } catch (SystemException ex) {
@@ -87,7 +87,7 @@ public class GotoCommand : GameCommand {
                 if (mapIndex >= 0 && mapIndex < results.Count && mapIndex != -1) {
                     MapMetadata choosenMap = results[mapIndex];
                     ctx.Console.Out.WriteLine($"Warping to '{choosenMap.Name}' ({choosenMap.Id})");
-                    session.SendFieldEnter(session.PrepareField(choosenMap.Id, -1));
+                    session.ChangeField(choosenMap.Id);
 
                     ctx.ExitCode = 0;
                     return;
@@ -101,7 +101,7 @@ public class GotoCommand : GameCommand {
 
                 MapMetadata map = results.First();
                 ctx.Console.Out.WriteLine($"Warping to '{map.Name}' ({map.Id})");
-                session.SendFieldEnter(session.PrepareField(map.Id, -1));
+                session.ChangeField(map.Id);
 
                 ctx.ExitCode = 0;
             } catch (SystemException ex) {

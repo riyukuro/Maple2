@@ -25,6 +25,8 @@ public class FieldPortal : FieldEntity<Portal> {
     // The room of a random-room or OpenMassive portal, and how many players went in through the portal.
     public FieldManager? RoomField;
     public int RoomEntered;
+    // Held while the room is made (FieldManager.MakeRoom), which can be on another thread.
+    public readonly object RoomMaking = new();
 
     public FieldPortal(FieldManager field, int objectId, Portal value) : base(field, objectId, value) {
         Visible = value.Visible;

@@ -292,7 +292,7 @@ public class RoomTimer : IUpdatable {
                 return;
             }
             int returnMapId = player.Session.ReturnMapId();
-            player.Session.SendFieldEnter(player.Session.PrepareField(returnMapId, returnMapId));
+            player.Session.ChangeField(returnMapId, returnMapId);
         });
         if (!closing) {
             logger.Debug("Room timer expired, disposing field {FieldId}", field.MapId);

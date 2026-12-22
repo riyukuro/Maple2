@@ -579,9 +579,9 @@ public partial class FieldManager : IField {
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
             foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in queuedPackets) {
-                // Its save is being written: what the player asks next waits for its end, in order, so the field's
-                // thread never waits for that write itself.
-                if (waiting?.Contains(packet.session) == true || packet.session.SavePending()) {
+                // Its save is being written or the map it moves to is being made: what the player asks next waits for
+                // the end, in order, so the field's thread never waits for either itself.
+                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()) {
                     (held ??= []).Add(packet);
                     (waiting ??= []).Add(packet.session);
                     continue;
@@ -1172,7 +1172,8 @@ public partial class FieldManager : IField {
                 return false;
             case PortalType.LeaveDungeon:
                 //TODO: Migrate back to original channel
-                session.SendFieldEnter(session.PrepareFieldByPortal(session.ReturnMapId()));
+                int leaveTo = session.ReturnMapId();
+                session.WhenMapReady(leaveTo, 0, 0, () => session.SendFieldEnter(session.PrepareFieldByPortal(leaveTo)));
                 return true;
             case PortalType.DungeonReturnToLobby:
                 // The hat realms' leave portals are this type with no target map, in a random room portal's room (the
@@ -1245,6 +1246,17 @@ public partial class FieldManager : IField {
             return true;
         }
 
+        session.WhenMapReady(srcPortal.TargetMapId, 0, fieldPortal.RoomId, () => MoveThroughPortal(session, fieldPortal));
+        return true;
+    }
+
+    private void MoveThroughPortal(GameSession session, FieldPortal fieldPortal) {
+        Portal srcPortal = fieldPortal;
+        // A quest's portal is used once: gone while its map was made.
+        if (srcPortal.Type == PortalType.Quest && !fieldPortals.ContainsKey(fieldPortal.ObjectId)) {
+            return;
+        }
+
         // The spot the portal was used at is the return field's spot while the player is away (a logout comes back
         // to it); a refused move keeps the one there was.
         Character character = session.Player.Value.Character;
@@ -1272,7 +1284,6 @@ public partial class FieldManager : IField {
         }
 
         session.SendFieldEnter(entered);
-        return true;
     }
 
     // The portal's own room is made at the first entry, with durationTick on the clock when above 0; it takes
@@ -1281,7 +1292,19 @@ public partial class FieldManager : IField {
     // Makes the field of a room portal's room; null = the channel's field factory (a test gives its own field).
     internal Func<int, FieldManager?>? RoomFieldMaker { get; set; }
 
-    private bool UseRoomPortal(GameSession session, FieldPortal fieldPortal, int maxUserCount, bool autoClosing, int durationTick) {
+    // made: the room was asked for already (beside this thread), so one that is not there could not be made.
+    private bool UseRoomPortal(GameSession session, FieldPortal fieldPortal, int maxUserCount, bool autoClosing, int durationTick, bool made = false) {
+        if (!made && fieldPortal.RoomField == null && !RandomRoomRules.Full(fieldPortal.RoomEntered, maxUserCount)
+            && session.WhenMade(fieldPortal, () => MakeRoom(fieldPortal, durationTick), () => {
+                if (!fieldPortals.ContainsKey(fieldPortal.ObjectId)) {
+                    session.Send(FieldEnterPacket.Error(MigrationError.s_move_err_dungeon_not_exist));
+                    return;
+                }
+                UseRoomPortal(session, fieldPortal, maxUserCount, autoClosing, durationTick, made: true);
+            })) {
+            return true;
+        }
+
         FieldManager? roomField;
         bool close;
         lock (fieldPortal) {
@@ -1295,22 +1318,10 @@ public partial class FieldManager : IField {
                 return false;
             }
             if (fieldPortal.RoomField == null) {
-                FieldManager? created = RoomFieldMaker != null ? RoomFieldMaker(fieldPortal.Value.TargetMapId) : FieldFactory.Create(fieldPortal.Value.TargetMapId);
-                if (created == null) {
+                if (made || MakeRoom(fieldPortal, durationTick) == null) {
                     session.RefuseFieldEnter($"no room for Map:{fieldPortal.Value.TargetMapId} of portal {fieldPortal.Value.Id}");
                     return false;
                 }
-                created.Init();
-                if (fieldPortal.RandomRoom != null) {
-                    // A random room (room_random.xml, FieldType 1 "Random Rooms like Pocket Realms"): left back to the
-                    // portal's field, and no channel change or OpenMassive portal inside it.
-                    created.PortalRoom = true;
-                    created.FieldType = FieldType.Random;
-                }
-                if (durationTick > 0) {
-                    created.SetRoomTimer(RoomTimerType.Clock, durationTick);
-                }
-                fieldPortal.RoomField = created;
             }
 
             roomField = fieldPortal.RoomField;
@@ -1339,6 +1350,31 @@ public partial class FieldManager : IField {
         }
         session.SendFieldEnter(entered);
         return entered;
+    }
+
+    // The one room of the portal, made by the first who asks. Null: it could not be made.
+    private FieldManager? MakeRoom(FieldPortal fieldPortal, int durationTick) {
+        lock (fieldPortal.RoomMaking) {
+            if (fieldPortal.RoomField != null) {
+                return fieldPortal.RoomField;
+            }
+            FieldManager? created = RoomFieldMaker != null ? RoomFieldMaker(fieldPortal.Value.TargetMapId) : FieldFactory.Create(fieldPortal.Value.TargetMapId);
+            if (created == null) {
+                return null;
+            }
+            created.Init();
+            if (fieldPortal.RandomRoom != null) {
+                // A random room (room_random.xml, FieldType 1 "Random Rooms like Pocket Realms"): left back to the
+                // portal's field, and no channel change or OpenMassive portal inside it.
+                created.PortalRoom = true;
+                created.FieldType = FieldType.Random;
+            }
+            if (durationTick > 0) {
+                created.SetRoomTimer(RoomTimerType.Clock, durationTick);
+            }
+            fieldPortal.RoomField = created;
+            return created;
+        }
     }
 
     // A lifted weapon cube is away until its respawn time: nobody lifts it again before, and a player who enters

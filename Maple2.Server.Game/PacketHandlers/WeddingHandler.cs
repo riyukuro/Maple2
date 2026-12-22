@@ -361,13 +361,15 @@ public class WeddingHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.PrepareField(mapId, out FieldManager? field, ownerId: marriageId)) {
-            session.SendFieldEnter(false);
-            return;
-        }
+        session.WhenMapReady(mapId, marriageId, 0, () => {
+            if (!session.PrepareField(mapId, out FieldManager? field, ownerId: marriageId)) {
+                session.SendFieldEnter(false);
+                return;
+            }
 
-        Interlocked.CompareExchange(ref field.Wedding, ceremony, null);
-        session.Send(FieldEnterPacket.Request(session.Player));
+            Interlocked.CompareExchange(ref field.Wedding, ceremony, null);
+            session.Send(FieldEnterPacket.Request(session.Player));
+        });
     }
 
     // Client: WeddingManager::OnActingAnswer (weddingmanager.cpp:821) sends the type of the box and the answer;

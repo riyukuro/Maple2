@@ -84,7 +84,7 @@ public class BackgroundSaveTests {
     }
 
     // A session that plays, so its saves and its Dispose run whole.
-    private static GameSession Playing(TestGameSession test) {
+    internal static GameSession Playing(TestGameSession test) {
         GameSession session = test.Start();
         test.SavingConfig(session);
         var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(session)!;

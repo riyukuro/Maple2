@@ -108,15 +108,22 @@ public class TaxiHandler : FieldPacketHandler {
         // like, taxiuse with that map as their progress map) are the departure's. The payment runs once the change went,
         // with the character already on the arrival map, so a ride ticked the arrival's mission and never the departure's.
         int departure = session.Player.Value.Character.MapId;
-        RideForMeso(session, mapId, cost, () => {
-            session.ConditionUpdate(ConditionType.taxiuse, fieldMapId: departure);
-            session.ConditionUpdate(ConditionType.taxifee, counter: cost, fieldMapId: departure);
-        }, position, rotation);
+        session.WhenMapReady(mapId, 0, 0, () => {
+            // Killed while the map was made: no ride, as at the request.
+            if (session.Player.IsDead) {
+                return;
+            }
+            RideForMeso(session, mapId, cost, () => {
+                session.ConditionUpdate(ConditionType.taxiuse, fieldMapId: departure);
+                session.ConditionUpdate(ConditionType.taxifee, counter: cost, fieldMapId: departure);
+            }, position, rotation);
+        });
     }
 
     // A ride paid in meso. The fare is held (taken unshown) for the field change and kept only when the change went
     // (GameSession.PaidFieldChange); a refused change gives it back unshown. It used to be taken for good before the
-    // change, so a refused change (FieldEnter's error box) kept it.
+    // change, so a refused change (FieldEnter's error box) kept it. The map is open already (WhenMapReady): nothing is
+    // taken while it is made.
     private static void RideForMeso(GameSession session, int mapId, long cost, Action? paid = null, in Vector3 position = default, in Vector3 rotation = default) {
         long sends = session.Currency.MesoSends;
         if (cost > 0 && !session.Currency.TryTakeMeso(cost, notify: false)) {
@@ -177,7 +184,7 @@ public class TaxiHandler : FieldPacketHandler {
             TaxiRules.AirFare(Lua.CalcAirTaxiCharge((ushort) session.Player.Value.Character.Level), AirTaxiReduceRate(session)),
             premium, session.FindEvent(GameEventType.FreeAirTaxi).Count > 0);
 
-        RideForMeso(session, mapId, cost);
+        session.WhenMapReady(mapId, 0, 0, () => RideForMeso(session, mapId, cost));
     }
 
     public const string VipAirTaxiFeature = "VIPAirTaxi";
@@ -196,6 +203,10 @@ public class TaxiHandler : FieldPacketHandler {
         }
 
         long price = TaxiRules.AirFare(Constants.MeratAirTaxiPrice, AirTaxiReduceRate(session));
+        session.WhenMapReady(mapId, 0, 0, () => RideForMeret(session, mapId, price));
+    }
+
+    private static void RideForMeret(GameSession session, int mapId, long price) {
         if (!session.Currency.TryTakeMeret(price, notify: false)) {
             session.Send(NoticePacket.MessageBox(StringCode.s_err_lack_merat));
             return;

@@ -20,7 +20,7 @@ using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 namespace Maple2.Server.Game.Manager.Field;
 
 public partial class FieldManager {
-    public sealed class Factory : IDisposable {
+    public sealed partial class Factory : IDisposable {
         #region Autofac Autowired
         // ReSharper disable MemberCanBePrivate.Global
         public GameStorage GameStorage { get; init; } = null!;
@@ -154,6 +154,14 @@ public partial class FieldManager {
         /// roomId can be used to create a new instance of the map.
         /// </summary>
         public FieldManager? Create(int mapId, long ownerId = 0, int roomId = 0, InstanceFieldMetadata? instanceFieldMetadata = null) {
+            if (FieldMaker is { } make) {
+                FieldManager? made = make(mapId, ownerId, roomId);
+                if (made != null) {
+                    AddField(made);
+                }
+                return made;
+            }
+
             var sw = new Stopwatch();
             sw.Start();
             if (!MapMetadata.TryGet(mapId, out MapMetadata? metadata)) {
@@ -780,6 +788,8 @@ public partial class FieldManager {
         }
 
         public void Dispose() {
+            StopBuilding();
+
             // The shutdown gives every entrant of an OX quiz event its fee back, by mail (CloseUgcOx). A crash
             // cannot: the event lives in memory only (FORK.md).
             foreach (UgcOxEvent ox in ugcOxEvents.Values) {

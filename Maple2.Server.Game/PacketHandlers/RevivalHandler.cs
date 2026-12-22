@@ -70,6 +70,16 @@ public class RevivalHandler : FieldPacketHandler {
             Logger.Debug("Safe revive refused for {CharacterId}: dungeon revival limit used up", session.CharacterId);
             return;
         }
+        // A map that sends its dead to another one: the player stays down until that map is open.
+        int returnId = session.Field.Metadata.Property.RevivalReturnId;
+        if (returnId != 0 && returnId != session.Field.Metadata.Id) {
+            session.WhenMapReady(returnId, 0, 0, () => Revive(session, inDungeon));
+        } else {
+            Revive(session, inDungeon);
+        }
+    }
+
+    private void Revive(GameSession session, bool inDungeon) {
         // Revive player - this will handle moving to spawn point
         if (session.Player.Revive()) {
             session.Player.Tombstone = null;

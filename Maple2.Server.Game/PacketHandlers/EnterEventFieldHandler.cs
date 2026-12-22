@@ -49,6 +49,6 @@ public class EnterEventFieldHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(fieldPopup!.MapId));
+        session.ChangeField(fieldPopup!.MapId);
     }
 }

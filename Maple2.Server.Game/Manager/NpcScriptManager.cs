@@ -360,17 +360,27 @@ public sealed class NpcScriptManager {
             return;
         }
 
-        long fare = JobCondition.Mesos;
+        JobConditionMetadata job = JobCondition;
+        if (job.MoveMapId <= 0) {
+            if (job.Mesos <= 0) {
+                return;
+            }
+            if (!session.Currency.TryTakeMeso(job.Mesos, notify: false)) {
+                session.Send(ChatPacket.Alert(StringCode.s_err_lack_meso));
+                return;
+            }
+            session.Currency.NotifyMeso();
+            return;
+        }
+        // Nothing is taken while the map is made.
+        session.WhenMapReady(job.MoveMapId, 0, 0, () => SellRide(job));
+    }
+
+    private void SellRide(JobConditionMetadata job) {
+        long fare = job.Mesos;
         long sends = session.Currency.MesoSends;
         if (fare > 0 && !session.Currency.TryTakeMeso(fare, notify: false)) {
             session.Send(ChatPacket.Alert(StringCode.s_err_lack_meso));
-            return;
-        }
-
-        if (JobCondition.MoveMapId <= 0) {
-            if (fare > 0) {
-                session.Currency.NotifyMeso();
-            }
             return;
         }
 
@@ -384,12 +394,12 @@ public sealed class NpcScriptManager {
             givenBack = true;
             session.Currency.ReturnHeldMeso(fare, sends);
         }
-        bool prepared = session.PaidFieldChange(JobCondition.MoveMapId, () => {
+        bool prepared = session.PaidFieldChange(job.MoveMapId, () => {
             kept = true;
             if (fare > 0) {
                 session.Currency.NotifyMeso();
             }
-        }, portalId: JobCondition.MovePortalId > 0 ? JobCondition.MovePortalId : -1, unpay: () => {
+        }, portalId: job.MovePortalId > 0 ? job.MovePortalId : -1, unpay: () => {
             kept = false;
             GiveBack();
         });
@@ -487,6 +497,19 @@ public sealed class NpcScriptManager {
 
         if ((scriptFunction.EndFunction & enter) ||
             (!scriptFunction.EndFunction & !enter)) {
+            return;
+        }
+
+        // A paid move is run as a whole once its map is open: nothing is taken while the map is made.
+        if (scriptFunction.MoveMapId > 0 && (scriptFunction.CollectMeso > 0 || scriptFunction.CollectItems.Count > 0)) {
+            session.WhenMapReady(scriptFunction.MoveMapId, 0, 0, () => RunScriptFunction(scriptFunction));
+        } else {
+            RunScriptFunction(scriptFunction);
+        }
+    }
+
+    private void RunScriptFunction(ScriptFunctionMetadata scriptFunction) {
+        if (session.Field is null) {
             return;
         }
 
@@ -609,7 +632,7 @@ public sealed class NpcScriptManager {
                 }
                 session.SendFieldEnter(prepared);
             } else {
-                session.SendFieldEnter(session.PrepareField(scriptFunction.MoveMapId, portalId: portalId));
+                session.ChangeField(scriptFunction.MoveMapId, portalId);
             }
         }
     }

@@ -806,6 +806,7 @@ public sealed partial class GameSession : Core.Network.Session {
     private void LeaveField() {
         // The end of a save that is still being written changes the state it was made from: before anything is left.
         SettleSaves();
+        CancelMapBuild();
         entryCounted = default;
         InteractStarted.Clear();
         InteractStartTick = null;
@@ -969,10 +970,7 @@ public sealed partial class GameSession : Core.Network.Session {
         InvincibleArrival = false;
         fieldChangeMigrated = false;
         fieldChangeRefusal = null;
-        // If entering home without instanceKey set, default to own home.
-        if (mapId == Player.Value.Home.Indoor.MapId && ownerId == 0) {
-            ownerId = AccountId;
-        }
+        ownerId = MoveOwner(mapId, ownerId);
 
         // A field with enterAdminLevel above 0 takes GM accounts only, whatever the way in (portal, taxi,
         // command, login into a saved field). The client only tests it for the taxi, in fielddatacli.cpp.
@@ -1057,6 +1055,12 @@ public sealed partial class GameSession : Core.Network.Session {
     // the player stays where it is. A field that closes between the factory's answer and the reservation is asked for
     // again; the factory then answers with another one. The count is only a bound.
     private FieldManager? ReserveField(int mapId, long ownerId, int roomId) {
+        if (TakeReadyMap(mapId, ownerId, roomId, out FieldManager? ready)) {
+            if (ready == null) {
+                fieldChangeRefusal = $"no field for Map:{mapId}, owner {ownerId}, room {roomId}";
+            }
+            return ready;
+        }
         for (int i = 0; i < 5; i++) {
             FieldManager? field = FieldFactory.Get(mapId, ownerId: ownerId, roomId: roomId);
             if (field == null) {
@@ -1381,7 +1385,8 @@ public sealed partial class GameSession : Core.Network.Session {
             metadata?.Property.NotInPlayedClient ?? false);
     }
 
-    public void ReturnField() {
+    // refused: what follows when the move to the return field does not go.
+    public void ReturnField(Action? refused = null) {
         Player player = Player.Value;
         if (player.Home.IsHomeSetup && !Player.Field.Plots.IsEmpty && (Player.Session.Housing.GetFieldPlot()?.IsPlanner ?? false)) {
             MigrateToPlanner(PlotMode.Normal);
@@ -1391,7 +1396,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The OX quiz stadium's way out (its portals, the host's leave, the script's MoveAllUser) is the host's home,
         // where the event's portal led in from.
         if (Field?.UgcOx is { } ox) {
-            SendFieldEnter(PrepareField(ox.HomeMapId, ownerId: ox.HostAccountId));
+            ChangeField(ox.HomeMapId, ownerId: ox.HostAccountId);
             return;
         }
 
@@ -1427,7 +1432,13 @@ public sealed partial class GameSession : Core.Network.Session {
         }
 
         // If returning to a map, pass in the spawn point. PaidFieldChange runs UseSpot only once the change went.
-        SendFieldEnter(PaidFieldChange(mapId, UseSpot, position));
+        WhenMapReady(mapId, 0, 0, () => {
+            bool prepared = PaidFieldChange(mapId, UseSpot, position);
+            SendFieldEnter(prepared);
+            if (!prepared && !FieldChangeMigrated) {
+                refused?.Invoke();
+            }
+        });
     }
 
     // /designlab: the character's design lab (DesignLabRules), its own room while open, entered from the return field
@@ -1545,8 +1556,15 @@ public sealed partial class GameSession : Core.Network.Session {
     // A quest's dispatch move (directAccept/directComplete, the dispatch box) or a guide window move: the field left
     // and the spot in it are kept (Character.Dispatch) as the way back by the target field's contents guide portal
     // (LeaveGuideField); a move that starts in a guide field carries the way back it had on (DispatchAfterMove). A
-    // refused move that did not go to another server keeps the way back it had.
+    // refused move that did not go to another server keeps the way back it had. True: it went before this returned (a map
+    // that is made first is entered later, WhenMapReady).
     public bool SendDispatchMove(int mapId, int portalId = -1, long ownerId = 0) {
+        bool went = false;
+        WhenMapReady(mapId, ownerId, 0, () => went = DispatchMove(mapId, portalId, ownerId));
+        return went;
+    }
+
+    private bool DispatchMove(int mapId, int portalId, long ownerId) {
         Character character = Player.Value.Character;
         DispatchOrigin? before = character.Dispatch;
         FieldManager? from = Field;
@@ -1570,13 +1588,13 @@ public sealed partial class GameSession : Core.Network.Session {
         switch (FieldEntryRules.GuidePortalExit(here, character.Dispatch, ReturnMapId(), Constant.DefaultReturnMapId)) {
             case FieldEntryRules.GuideExit.Origin:
                 DispatchOrigin origin = character.Dispatch!;
-                SendFieldEnter(PaidFieldChange(origin.FromMapId, () => character.Dispatch = null, origin.Position));
+                WhenMapReady(origin.FromMapId, 0, 0, () => SendFieldEnter(PaidFieldChange(origin.FromMapId, () => character.Dispatch = null, origin.Position)));
                 return;
             case FieldEntryRules.GuideExit.ReturnField:
                 ReturnField();
                 return;
             case FieldEntryRules.GuideExit.Default:
-                SendFieldEnter(PrepareField(Constant.DefaultReturnMapId));
+                ChangeField(Constant.DefaultReturnMapId);
                 return;
         }
     }

@@ -1703,10 +1703,14 @@ public class ItemUseHandler : FieldPacketHandler {
         if (tickets <= 0) {
             return; // the client refuses this itself (s_err_cash_taxi_need_advanced_ticket, a client-only string)
         }
+        session.WhenMapReady(mapId, 0, 0, () => RideForTickets(session, mapId, item, tickets));
+    }
+
+    private void RideForTickets(GameSession session, int mapId, Item item, int tickets) {
         // The tickets are counted before the field change and used after it, only when it went: they used to be used
         // first, so a refused change (FieldEnter's error box) used them up.
         bool held = tickets == 1
-            ? item.IsSpendable() && item.Amount >= 1
+            ? item.IsSpendable() && item.Amount >= 1 && session.Item.Inventory.Get(item.Uid) == item
             : session.Item.Inventory.SpendableCount(ItemTag.air_taxi_advanced) >= tickets;
         if (!held) {
             session.Send(NoticePacket.MessageBox(StringCode.s_err_lack_itemcount));

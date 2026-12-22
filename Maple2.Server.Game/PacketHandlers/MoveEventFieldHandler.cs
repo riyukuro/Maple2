@@ -89,7 +89,7 @@ public class MoveEventFieldHandler : FieldPacketHandler {
                 session.Send(MoveEventFieldPacket.Refuse(MoveEventFieldPacket.NO_EVENT));
                 return;
             case EventFieldRules.Result.Move:
-                session.SendFieldEnter(session.PrepareField(fieldId));
+                session.ChangeField(fieldId);
                 return;
         }
     }

@@ -63,6 +63,10 @@ public sealed class DesignLabGuests {
                 sentAway.Remove(player.ObjectId);
                 continue;
             }
+            // Sent away, the map it goes to is being made.
+            if (player.Session.WaitsForMap) {
+                continue;
+            }
             DesignLabRules.GuestRefusal refusal = Admission(player.Session.CharacterId);
             if (refusal == DesignLabRules.GuestRefusal.None) {
                 sentAway.Remove(player.ObjectId);
@@ -92,9 +96,6 @@ public sealed class DesignLabGuests {
             return;
         }
         session.Send(NoticePacket.Message(DesignLabRules.GuestMessage(refusal, inside: true)));
-        session.ReturnField();
-        if (session.Field == field && !session.FieldChangeMigrated) {
-            session.SendFieldEnter(session.PrepareField(Constant.DefaultReturnMapId));
-        }
+        session.ReturnField(refused: () => session.ChangeField(Constant.DefaultReturnMapId));
     }
 }

@@ -965,7 +965,7 @@ public sealed class MarriageManager {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(session.ServerTableMetadata.ConstantsTable.WeddingDivorceFieldID));
+        session.ChangeField(session.ServerTableMetadata.ConstantsTable.WeddingDivorceFieldID);
     }
     #endregion
 

@@ -43,7 +43,7 @@ public class MoveFieldCommand : GameCommand {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(map.Id));
+        session.ChangeField(map.Id);
         ctx.ExitCode = 0;
     }
 }

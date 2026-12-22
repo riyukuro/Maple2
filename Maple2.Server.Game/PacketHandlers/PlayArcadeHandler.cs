@@ -65,6 +65,6 @@ public class PlayArcadeHandler : FieldPacketHandler {
             || session.Player.IsDead || session.Player.InBattle || session.Field.MapId == game.TargetField) {
             return;
         }
-        session.SendFieldEnter(session.PrepareField(game.TargetField));
+        session.ChangeField(game.TargetField);
     }
 }

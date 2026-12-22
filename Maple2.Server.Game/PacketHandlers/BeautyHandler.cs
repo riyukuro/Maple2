@@ -496,7 +496,7 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(mapId, portalId: portalId));
+        session.ChangeField(mapId, portalId: portalId);
     }
 
     // A dead player (a tombstone), one in combat and one already in the salon's field do not move.

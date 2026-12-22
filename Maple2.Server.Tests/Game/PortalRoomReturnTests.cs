@@ -264,7 +264,7 @@ public class PortalRoomReturnTests {
         roomMap = roomMap with { Property = roomMap.Property with { NotInPlayedClient = refused } };
         (FieldManager origin, _, FieldPortal portal) = RealmPortal(test, roomMap);
 
-        bool entered = (bool) typeof(FieldManager).GetMethod("UseRoomPortal", Any)!.Invoke(origin, [session, portal, 1, true, 0])!;
+        bool entered = (bool) typeof(FieldManager).GetMethod("UseRoomPortal", Any)!.Invoke(origin, [session, portal, 1, true, 0, false])!;
 
         Assert.That(entered, Is.EqualTo(!refused));
         Assert.That(origin.TryGetPortal(portal.Value.Id, out _), Is.EqualTo(refused));

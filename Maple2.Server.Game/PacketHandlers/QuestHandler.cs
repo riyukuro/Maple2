@@ -379,7 +379,7 @@ public class QuestHandler : FieldPacketHandler {
             return;
         }
 
-        session.SendFieldEnter(session.PrepareField(quest.Metadata.GoToNpc.MapId, portalId: quest.Metadata.GoToNpc.PortalId));
+        session.ChangeField(quest.Metadata.GoToNpc.MapId, portalId: quest.Metadata.GoToNpc.PortalId);
     }
 
     // The alliance of the talk npc: its kind is an alliance's officerNpcKind (CFameTable::GetAllianceByNpc,
@@ -604,7 +604,7 @@ public class QuestHandler : FieldPacketHandler {
         session.Quest.StartAutoQuests();
         Logger.Information("Epic restart of {CharacterId} in event {EventId}: {Count} quests removed", session.CharacterId, gameEvent.Id, removed.Count);
 
-        session.SendFieldEnter(session.PrepareField(restart.MapId, restart.PortalId));
+        session.ChangeField(restart.MapId, restart.PortalId);
     }
 
     // CQuestManager::SendQuestMode15 (questmanager_2.cpp:1766): one field id, sent from the world map's mission attack
@@ -625,7 +625,7 @@ public class QuestHandler : FieldPacketHandler {
 
         // Counted once the move went, here or before a move to another server (from a dungeon: the client sends the
         // attack from any field where its PC is alive, CanEnterSkyFortress).
-        session.SendFieldEnter(session.PaidFieldChange(mapId, session.Quest.CountMissionAttack));
+        session.WhenMapReady(mapId, 0, 0, () => session.SendFieldEnter(session.PaidFieldChange(mapId, session.Quest.CountMissionAttack)));
     }
 
     private void HandleSkyFortressTeleport(GameSession session) {
@@ -637,7 +637,7 @@ public class QuestHandler : FieldPacketHandler {
         // The trophy condition skyfortress_system: the trophy 22500040's description (achievedescription.xml
         // manualDesc) counts the rides on the warship, this move, once it went here or before a move to another
         // server (from a dungeon, as for the mission attack).
-        session.SendFieldEnter(session.PaidFieldChange(Constants.FameContentsSkyFortressGotoMapID,
-            () => session.ConditionUpdate(ConditionType.skyfortress_system), portalId: Constants.FameContentsSkyFortressGotoPortalID));
+        session.WhenMapReady(Constants.FameContentsSkyFortressGotoMapID, 0, 0, () => session.SendFieldEnter(session.PaidFieldChange(Constants.FameContentsSkyFortressGotoMapID,
+            () => session.ConditionUpdate(ConditionType.skyfortress_system), portalId: Constants.FameContentsSkyFortressGotoPortalID)));
     }
 }
