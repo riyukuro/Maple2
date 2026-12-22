@@ -233,7 +233,7 @@ public sealed class PetManager : IDisposable {
             }
 
             // The item leaves the pet's bag only when the owner's bag takes all of it.
-            if (amount <= 0 || !session.Item.Inventory.CanAdd(withdraw, amount)) {
+            if (amount <= 0 || !session.Item.Inventory.CanAdd(withdraw, amount, returned: true)) {
                 return StringCode.s_err_inventory;
             }
 

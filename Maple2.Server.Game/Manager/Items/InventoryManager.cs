@@ -267,7 +267,7 @@ public class InventoryManager {
             }
 
             // Bound before the split, so the pieces and the stacks they are matched with carry the same transfer.
-            if (!returned && add.Metadata.Limit.TransferType is TransferType.BindOnLoot) {
+            if (BindsOnAdd(add, returned)) {
                 add.Transfer?.Bind(session.Player.Value.Character);
             }
 
@@ -513,14 +513,32 @@ public class InventoryManager {
         }
     }
 
+    private static bool BindsOnAdd(Item item, bool returned) {
+        return !returned && item.Transfer is { Returned: false } && item.Metadata.Limit.TransferType is TransferType.BindOnLoot;
+    }
+
+    // The item as Add puts it in the bag. A bind-on-loot item is bound before it is matched with the stacks, so the room
+    // checks below match the bound item too. Matched unbound, it counted the room of an unbound stack it does not join (a
+    // full bag passed the check of a trade or a mail) and not the room of the bound stack it does join.
+    private Item AsAdded(Item item, bool returned) {
+        if (!BindsOnAdd(item, returned)) {
+            return item;
+        }
+        Item added = item.Clone();
+        added.Slot = item.Slot;
+        added.Transfer?.Bind(session.Player.Value.Character);
+        return added;
+    }
+
+    // returned, here and in the checks below: as in Add.
     // A furnishing item goes into furnishing storage (Add), so the room asked about is there.
-    public bool CanAdd(Item item) {
+    public bool CanAdd(Item item, bool returned = false) {
         if (item.Type.IsFurnishing) {
             return session.Item.Furnishing.Takes([item]);
         }
         lock (session.Item) {
             if (tabs.TryGetValue(item.Inventory, out ItemCollection? items)) {
-                return items.OpenSlots > 0 || items.GetStackResult(item) == 0;
+                return items.OpenSlots > 0 || items.GetStackResult(AsAdded(item, returned)) == 0;
             }
 
             return false;
@@ -528,13 +546,13 @@ public class InventoryManager {
     }
 
     // Room for <paramref name="amount"/> pieces of the item: a free slot, or stacks that take all of them.
-    public bool CanAdd(Item item, int amount) {
+    public bool CanAdd(Item item, int amount, bool returned = false) {
         if (item.Type.IsFurnishing) {
             return session.Item.Furnishing.Takes(item, amount);
         }
         lock (session.Item) {
             return tabs.TryGetValue(item.Inventory, out ItemCollection? items)
-                   && StorageRules.HasRoom(items.OpenSlots, items.GetStackResult(item, amount));
+                   && StorageRules.HasRoom(items.OpenSlots, items.GetStackResult(AsAdded(item, returned), amount));
         }
     }
 
@@ -550,14 +568,14 @@ public class InventoryManager {
         }
         lock (session.Item) {
             return tabs.TryGetValue(item.Inventory, out ItemCollection? items)
-                   && items.OpenSlots >= StorageRules.SlotsNeeded(items.GetStackResult(item), item.Metadata.Property.SlotMax);
+                   && items.OpenSlots >= StorageRules.SlotsNeeded(items.GetStackResult(AsAdded(item, returned: false)), item.Metadata.Property.SlotMax);
         }
     }
 
     // Whether Add of each of the items in turn takes all of them. Currency and medals need no slot; the
     // furnishing items need room in furnishing storage for all of them together. taken: amounts used up before the adds
     // (uid, amount), whose room counts.
-    public bool TakesAll(IEnumerable<Item> adds, IReadOnlyDictionary<long, int>? taken = null) {
+    public bool TakesAll(IEnumerable<Item> adds, IReadOnlyDictionary<long, int>? taken = null, bool returned = false) {
         lock (session.Item) {
             Item[] furnishings = adds.Where(item => !item.IsCurrency() && !item.Type.IsMedal && item.Type.IsFurnishing).ToArray();
             if (furnishings.Length > 0 && !session.Item.Furnishing.Takes(furnishings)) {
@@ -566,7 +584,7 @@ public class InventoryManager {
             foreach (IGrouping<InventoryType, Item> group in adds
                          .Where(item => !item.IsCurrency() && !item.Type.IsMedal && !item.Type.IsFurnishing)
                          .GroupBy(item => item.Inventory)) {
-                if (!tabs.TryGetValue(group.Key, out ItemCollection? items) || !items.TakesAll(group, taken)) {
+                if (!tabs.TryGetValue(group.Key, out ItemCollection? items) || !items.TakesAll(group.Select(item => AsAdded(item, returned)), taken)) {
                     return false;
                 }
             }
@@ -592,7 +610,7 @@ public class InventoryManager {
                 short availableSlots = collection.OpenSlots;
 
                 foreach (Item item in typeItems) {
-                    int stackResult = collection.GetStackResult(item);
+                    int stackResult = collection.GetStackResult(AsAdded(item, returned: false));
 
                     if (stackResult == 0) {
                         // Item can be fully stacked, no slots needed

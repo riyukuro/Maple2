@@ -792,7 +792,7 @@ public sealed class ShopManager {
                 return;
             }
 
-            if (!session.Item.Inventory.CanAdd(buyBackItem.Item)) {
+            if (!session.Item.Inventory.CanAdd(buyBackItem.Item, returned: true)) {
                 session.Send(ShopPacket.Error(ShopError.s_err_inventory, BuyBackCommand));
                 return;
             }

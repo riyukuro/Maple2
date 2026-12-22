@@ -329,7 +329,7 @@ public class TradeManager : IDisposable {
                 }
                 // The item goes back to the bag only when the bag takes it; otherwise it stays in the trade window.
                 Item? offered = self.Items[(short) tradeSlot];
-                if (offered == null || !caller.Item.Inventory.CanAdd(offered)) {
+                if (offered == null || !caller.Item.Inventory.CanAdd(offered, returned: true)) {
                     if (offered != null) {
                         caller.Send(ItemInventoryPacket.Error(Maple2.Model.Error.ItemInventoryError.s_err_inventory));
                     }

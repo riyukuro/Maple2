@@ -30,7 +30,7 @@ public class TradeHandlerTests {
     [SetUp]
     public void StartTrade() => StartTrade(TestGameSession.Metadata(20000001, type: 2));
 
-    private void StartTrade(ItemMetadata metadata, bool takerBagFull = false, int amount = 3) {
+    private void StartTrade(ItemMetadata metadata, bool takerBagFull = false, int amount = 3, bool? takerStackBound = null) {
         giverTest = new TestGameSession();
         // One database, as on a server: the item rows the trade moves are in it.
         takerTest = new TestGameSession(giverTest.Options);
@@ -41,6 +41,11 @@ public class TradeHandlerTests {
             takerTest.Store(TestGameSession.Metadata(20000009));
             takerTest.SetServerTable(takerTest.ServerTableMetadata.ConstantsTable with { bagSlotTabMiscCount = [(short) 1, 0] });
         }
+        if (takerStackBound != null) {
+            // One slot in the taker's Misc tab, taken by a stack of the same item.
+            takerTest.Store(metadata, amount: 5);
+            takerTest.SetServerTable(takerTest.ServerTableMetadata.ConstantsTable with { bagSlotTabMiscCount = [(short) 1, 0] });
+        }
         // The request's time-out is set far off: with the table's 0 seconds the timer can end the request before
         // the taker's answer below, and the trade then never starts.
         foreach (TestGameSession test in new[] { giverTest, takerTest }) {
@@ -48,6 +53,9 @@ public class TradeHandlerTests {
         }
         giverTest.Start();
         takerTest.Start();
+        if (takerStackBound == true) {
+            taker.Item.Inventory.Find(metadata.Id).Single().Transfer!.Bind(taker.Player.Value.Character);
+        }
         taker.Currency.Meso = 5000;
         var trade = new TradeManager(giver, taker);
         giver.Trade = trade;
@@ -1200,6 +1208,24 @@ public class TradeHandlerTests {
         Assert.Multiple(() => {
             Assert.That((got.Amount, got.Transfer?.Binding?.CharacterId), Is.EqualTo((amount, taker.CharacterId)));
             Assert.That(giver.Item.Inventory.Find(20000001).Select(left => left.Transfer?.Binding), Is.All.Null);
+        });
+    }
+
+    // The receiver's bag is full but for a stack of the item. What the trade brings is bound, so it joins a bound stack
+    // and not an unbound one: that trade is refused as with any full bag, and nothing goes out by mail.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ACompletedTrade_IntoAStackOfABindOnLootItem(bool stackBound) {
+        StartTrade(Ruled(TransferType.BindOnLoot), takerStackBound: stackBound);
+        Assert.That(taker.Item.Inventory.FreeSlots(item.Inventory), Is.Zero);
+        OfferItem(3);
+        CompleteTrade();
+
+        using GameStorage.Request db = takerTest.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That((Held(giver), Held(taker)), Is.EqualTo(stackBound ? (0, 8) : (3, 5)));
+            Assert.That(giver.Item.Inventory.Find(20000001).Select(left => left.Transfer?.Binding), Is.All.Null);
+            Assert.That(db.GetAllMail(taker.CharacterId), Is.Empty);
         });
     }
 }

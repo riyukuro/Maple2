@@ -253,7 +253,7 @@ public sealed class StorageManager : IDisposable {
             }
 
             // A failed add discards the item: with no room it must not leave the storage.
-            if (!session.Item.Inventory.CanAdd(withdraw, amount)) {
+            if (!session.Item.Inventory.CanAdd(withdraw, amount, returned: true)) {
                 session.Send(ItemInventoryPacket.Error(Maple2.Model.Error.ItemInventoryError.s_err_inventory));
                 return;
             }

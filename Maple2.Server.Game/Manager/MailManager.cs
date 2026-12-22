@@ -322,7 +322,7 @@ public sealed class MailManager {
         List<Item> bag = mail.Items.Where(item => !item.Type.IsFurnishing).ToList();
         // TakesAll counts the slots each attachment needs (one per SlotMax); CanAdd counted one per attachment, so an
         // attachment of more than SlotMax passed with one slot open and the collect stopped partway.
-        if (bag.Count > 0 && !session.Item.Inventory.TakesAll(bag)) {
+        if (bag.Count > 0 && !session.Item.Inventory.TakesAll(bag, returned: HoldsOwnItem(mail))) {
             return MailError.s_mail_error_receiveitem_to_inven;
         }
         if (furnishing.Count > 0 && !session.Item.Furnishing.StorageTakes(furnishing.SelectMany(item =>
@@ -417,13 +417,17 @@ public sealed class MailManager {
         return MailError.none;
     }
 
+    // A listing taken back, or one that was not made, is the seller's own item.
+    private static bool HoldsOwnItem(Mail mail) {
+        return mail.Type is MailType.BlackMarketListingCancel or MailType.BlackMarketFail;
+    }
+
     // Items on input mail will be cleared. Each item given is reported at once (mode 10 with its slot); the closing
     // packet (mode 11) is CollectCurrency's.
     private MailError CollectItems(Mail mail, long now) {
         // The slot of an attachment is its place in the list (Mail.WriteTo).
         MailError error = MailError.none;
-        // A listing taken back, or one that was not made, is the seller's own item.
-        bool returned = mail.Type is MailType.BlackMarketListingCancel or MailType.BlackMarketFail;
+        bool returned = HoldsOwnItem(mail);
         for (int i = mail.Items.Count - 1; i >= 0; i--) {
             Item item = mail.Items[i];
             if (!session.Item.Inventory.Add(item, notifyNew: true, commit: true, returned: returned)) {
