@@ -138,4 +138,16 @@ public class RewardContentPrestigeTests {
 
         Assert.That(session.Exp.PrestigeCurrentExp - before, Is.EqualTo(Amount));
     }
+
+    // An exp table without the character's level gives no exp; the rest of the row is still given.
+    [Test]
+    public void Reward_NoExpForTheLevel_GivesTheRest() {
+        GameSession session = Start(IdExp, 60, expTableId: 7);
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> { [7] = new Dictionary<int, long> { [1] = 10 } }, new Dictionary<int, long>()));
+
+        RewardRecord record = default!;
+        Assert.DoesNotThrow(() => record = session.GetRewardContent(Row));
+
+        Assert.That(record.PrestigeExp, Is.EqualTo(Amount));
+    }
 }

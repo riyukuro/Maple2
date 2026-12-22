@@ -1664,7 +1664,9 @@ public sealed partial class GameSession : Core.Network.Session {
             if (baseMetadata.ExpTableId > 100000 && TableMetadata.RewardContentTable.ExpStaticEntries.TryGetValue(baseMetadata.ExpTableId, out exp)) {
                 // Static exp entry found
             } else if (TableMetadata.ExpTable.ExpBase.TryGetValue(baseMetadata.ExpTableId, out IReadOnlyDictionary<int, long>? expTable)) {
-                exp = expTable[tableLevel];
+                if (!expTable.TryGetValue(tableLevel, out exp)) {
+                    Logger.Error("Failed to find exp for level {Level} in table {TableId}", tableLevel, baseMetadata.ExpTableId);
+                }
             }
             if (baseMetadata.ExpFactor > 0f) {
                 exp = (long) (exp * baseMetadata.ExpFactor);
