@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
+using Maple2.Database.Extensions;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
@@ -97,14 +99,30 @@ public class NpcAiPaceTests : NpcCastFixture {
         Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(4.1).Within(0.25));
     }
 
-    // The casts of an npc whose tree picks the node whenever its cooltime is over and else stands 50 ms.
-    private List<(long Tick, int Skill, float Distance)> FightWith(int milliseconds, float[] motions, Entry node) {
+    // Two nodes of an AI file with the same values and nothing under them are two nodes: each has its own cooltime. 64 KR
+    // AI files have such a pair (AI_BlackKatvan_Quest.xml: skill 2 with a cooltime of 10 s in two health phases).
+    [Test]
+    public void EqualNodesHaveTheirOwnCooltimes() {
+        // As the tables store them.
+        Entry[] nodes = Enumerable.Range(0, 2).Select(_ => JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize<Entry>(
+            new SkillNode("skill", [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 4000, 0, false), PropertyBuilderExtensions.Options), PropertyBuilderExtensions.Options)!).ToArray();
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(30_000, [1f],
+            nodes[0], new SelectNode("select", [nodes[1], Standby(50)], [9999, 0], false));
+        // One after the other, and the first one again its cooltime after its own end.
+        long[] gaps = Gaps(casts, 1);
+        Assert.That(gaps, Has.Length.GreaterThan(6));
+        Assert.That(gaps.Where((_, i) => i % 2 == 0), Is.All.InRange(1000, 1300));
+        Assert.That(gaps.Zip(gaps.Skip(1), (a, b) => a + b), Is.All.InRange(5000, 5400));
+    }
+
+    // The casts of an npc whose tree picks the node whenever its cooltime is over and else the rest (a stand of 50 ms).
+    private List<(long Tick, int Skill, float Distance)> FightWith(int milliseconds, float[] motions, Entry node, Entry? rest = null) {
         int[] ids = Enumerable.Range(1, motions.Length).ToArray();
         CasterMetadata = AiStateTests.Npc(CasterId, new NpcMetadataSkill(ids.Select(id => new NpcMetadataSkill.Entry(id, 1, 100)).ToArray(), 0)) with {
             AiPath = "AI_Named.xml",
             Action = new NpcMetadataAction(0, 100, 400, [], 0, ""),
         };
-        CasterTrees = [new AiMetadata("AI_Named.xml", [], [new SelectNode("select", [node, Standby(50)], [9999, 0], false)], [], [])];
+        CasterTrees = [new AiMetadata("AI_Named.xml", [], [new SelectNode("select", [node, rest ?? Standby(50)], [9999, 0], false)], [], [])];
         SpawnAt = new Vector3(150, 0, 0);
         return Casts(milliseconds, motions);
     }

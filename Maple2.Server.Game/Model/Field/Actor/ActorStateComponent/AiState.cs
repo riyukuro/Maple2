@@ -32,9 +32,11 @@ public class AiState {
     // The field tick the battle time counts from (combatTime; setData aiBattleTime moves it).
     private long battleStartTick;
 
-    private Dictionary<string, long> coolTimes = new();
-    // The coolTimes keys written while the battle tree ran, cleared at the walk home (ResetBattleCooltimes).
-    private readonly HashSet<string> battleCoolKeys = new();
+    // Each node of the tree has its own cooltime, also one that is written the same as another (64 KR AI files repeat a
+    // step word for word, as a boss's third and fifth): the entries are records, so they are told apart by reference.
+    private readonly Dictionary<Entry, long> coolTimes = new(ReferenceEqualityComparer.Instance);
+    // The coolTimes nodes written while the battle tree ran, cleared at the walk home (ResetBattleCooltimes).
+    private readonly HashSet<Entry> battleCoolNodes = new(ReferenceEqualityComparer.Instance);
     // The field tick from which the battle tree may cast again without a pace of its own (HasNoPace).
     private long noPaceCastTick;
     private List<Node> reservedNodes = new List<Node>();
@@ -474,10 +476,9 @@ public class AiState {
     }
 
     private void SetCoolTime(Entry entry, long tick) {
-        string key = GetNodeKey(entry);
-        coolTimes[key] = tick;
+        coolTimes[entry] = tick;
         if (currentTree == DecisionTreeType.Battle) {
-            battleCoolKeys.Add(key);
+            battleCoolNodes.Add(entry);
         }
     }
 
@@ -491,7 +492,7 @@ public class AiState {
     // apart). A standby node does the same (29000301: cooltime 5 s, stand 1.5 s, 6.5 s apart).
     private void StartCooltimeAtEnd() {
         // A time that is gone was cleared by the walk home (ResetBattleCooltimes): the node is new again.
-        if (coolingNode is { } node && coolTimes.ContainsKey(GetNodeKey(node))) {
+        if (coolingNode is { } node && coolTimes.ContainsKey(node)) {
             SetCoolTime(node, actor.Field.FieldTick);
         }
         coolingNode = null;
@@ -511,10 +512,10 @@ public class AiState {
     // are new again (a boss's run-once openers run on the next pull), the battleEnd tree's keep their times. Nothing in
     // the data or the packets tells whether the original server did so; chosen here.
     public void ResetBattleCooltimes() {
-        foreach (string key in battleCoolKeys) {
-            coolTimes.Remove(key);
+        foreach (Entry entry in battleCoolNodes) {
+            coolTimes.Remove(entry);
         }
-        battleCoolKeys.Clear();
+        battleCoolNodes.Clear();
     }
 
     private bool CanEvaluateNode(Entry entry) {
@@ -522,7 +523,7 @@ public class AiState {
             return true;
         }
 
-        bool hasTicked = coolTimes.TryGetValue(GetNodeKey(entry), out long lastTick);
+        bool hasTicked = coolTimes.TryGetValue(entry, out long lastTick);
 
         Type parent = entry.GetType();
         long? initialCooltime = parent.GetProperty("InitialCooltime")?.GetValue(entry, null) as long?;
@@ -565,9 +566,6 @@ public class AiState {
             default:
                 throw new ArgumentOutOfRangeException(nameof(op), op, null);
         }
-    }
-    private string GetNodeKey(Entry entry) {
-        return $"{entry.Name}_{entry.GetHashCode()}";
     }
 
     // isKeepBattle holds the battle, on every node and condition that has it (KR: on 186 move, 153 SetValue, 82 buff,
