@@ -589,7 +589,7 @@ public class TradeManager : IDisposable {
                     trader.Session.Send(TradePacket.AddItem(true, item));
                 }
                 trader.Session.Send(TradePacket.RemoveItem(true, slot, item.Uid));
-                // The row is this player's already (StoreOffers, or never moved on a cancel) and gets its slot here
+                // The row is this player's already (StoreTrade, or never moved on a cancel) and gets its slot here
                 // (commit). A failed bag write mails the row; when that fails too it stays this player's row, which
                 // the next login loads.
                 if (!trader.Session.Item.AddOrMail(item, commit: true)) {
