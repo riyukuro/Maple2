@@ -15,6 +15,8 @@
      hp: base + factor * curve(level) + offset(level), cut to a whole number. The curve is shared by all jobs; curve levels
      listed in derived have no recorded value and lie on a line between their neighbours. An offset lies on a line between the
      levels given and keeps the last value.
+     best: no numbers of its own; at each level the best value any of the listed jobs has: the highest, for a regen interval
+     the shortest.
      hpRegen: per level, the last value holds for every level after. defense is the level. -->
 <playerBaseStats levels="99">
   <common source="capture" hpRegenInterval="3000" spirit="100" stamina="120" staminaRegen="10" staminaRegenInterval="500"
@@ -136,12 +138,5 @@
     <luk start="1" gain="0.334" late="0" source="capture"/>
     <hp factor="0.94497" source="capture"/>
   </job>
-  <job code="999" name="GameMaster" source="choice"
-       spiritRegen="10" spiritRegenInterval="500" evasion="80" criticalRate="60">
-    <str start="8" gain="7" late="1" source="choice"/>
-    <dex start="8" gain="7" late="1" source="choice"/>
-    <int start="8" gain="7" late="1" source="choice"/>
-    <luk start="8" gain="7" late="1" source="choice"/>
-    <hp factor="2" source="choice"/>
-  </job>
+  <job code="999" name="GameMaster" source="choice" best="10 20 30 40 50 60 70 80 90 100 110"/>
 </playerBaseStats>

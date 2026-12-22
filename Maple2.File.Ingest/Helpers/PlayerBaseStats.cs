@@ -40,6 +40,10 @@ public static class PlayerBaseStats {
             if (!Enum.IsDefined(code) || code.ToString() != job.Attribute("name")?.Value) {
                 throw new InvalidDataException($"{File}: job {(int) code} is not {job.Attribute("name")?.Value}");
             }
+            if (job.Attribute("best") is { } best) {
+                jobs.Add(code, Best(Numbers(best.Value).Select(other => jobs[(JobCode) (int) other]).ToArray(), levels));
+                continue;
+            }
             long[] strength = MainStat(job, "str", levels);
             long[] dexterity = MainStat(job, "dex", levels);
             long[] intelligence = MainStat(job, "int", levels);
@@ -93,6 +97,24 @@ public static class PlayerBaseStats {
         }
         return new UserStatTable(jobs);
     }
+
+    // The best value any of the given jobs has at each level, so the job is in no stat weaker than one of them.
+    private static Dictionary<short, IReadOnlyDictionary<BasicAttribute, long>> Best(
+            IReadOnlyDictionary<short, IReadOnlyDictionary<BasicAttribute, long>>[] jobs, int levels) {
+        var rows = new Dictionary<short, IReadOnlyDictionary<BasicAttribute, long>>();
+        for (short level = 1; level <= levels; level++) {
+            short at = level;
+            rows[level] = jobs[0][level].Keys.ToDictionary(stat => stat, stat => {
+                IEnumerable<long> values = jobs.Select(job => job[at][stat]);
+                return IsInterval(stat) ? values.Min() : values.Max();
+            });
+        }
+        return rows;
+    }
+
+    // A regen interval is a wait: shorter is better.
+    public static bool IsInterval(BasicAttribute stat) =>
+        stat is BasicAttribute.HpRegenInterval or BasicAttribute.SpRegenInterval or BasicAttribute.StaminaRegenInterval;
 
     // The sum runs in single precision on purpose: the recorded intelligence of the casters is one lower at levels 75, 80,
     // 85 and so on than exact fifths give, which is what adding 0.4f each level leads to.

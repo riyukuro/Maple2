@@ -92,6 +92,18 @@ public class PlayerBaseStatsTests {
     }
 
     [Test]
+    public void GameMasterIsInNoStatWeakerThanAPlayer() {
+        JobCode[] classes = Table.JobStats.Keys.Where(job => job is not (JobCode.Newbie or JobCode.GameMaster)).ToArray();
+        Assert.That(classes, Has.Length.EqualTo(11));
+        for (short level = 1; level <= 99; level++) {
+            foreach ((BasicAttribute stat, long value) in Table.JobStats[JobCode.GameMaster][level]) {
+                long[] values = classes.Select(job => Table.JobStats[job][level][stat]).ToArray();
+                Assert.That(value, Is.EqualTo(PlayerBaseStats.IsInterval(stat) ? values.Min() : values.Max()), $"{level} {stat}");
+            }
+        }
+    }
+
+    [Test]
     public void EveryRowSaysWhereItComesFrom() {
         XElement root = XDocument.Parse(PlayerBaseStats.ReadFile()).Root!;
         string[] rows = ["common", "hpCurve", "job", "str", "dex", "int", "luk", "hp"];
@@ -139,7 +151,7 @@ public class PlayerBaseStatsTests {
                 IReadOnlyDictionary<BasicAttribute, long> rebuilt = Table.JobStats[job][level];
                 Assert.That(rebuilt.Keys, Is.EquivalentTo(stats.Keys), $"{job} {level}");
                 if (job == JobCode.GameMaster) {
-                    continue; // never recorded: the fork's own numbers
+                    continue; // never recorded: the fork gives it the best of the playable classes
                 }
                 foreach ((BasicAttribute stat, long value) in stats) {
                     long allowed = (stat, job) switch {
