@@ -39,6 +39,37 @@ public class ResumeWindowTests {
         Assert.That(Ids(window.Replay(5, Packet(101), None)), Is.EqualTo(new byte[] { 101, 5, 6 }));
     }
 
+    // Many sessions that keep a lot: past the total each keeps its share, so the ones that confirm lose nothing.
+    [Test]
+    public void OverTheTotalOfAllSessions_EachKeepsItsShare() {
+        var budget = new ResumeBudget(200, 20);
+        var small = new ResumeWindow(1000, budget);
+        var large = new ResumeWindow(1000, budget);
+        var held = new ResumeWindow(1000, budget);
+        small.Add(Packet(1));
+        held.BeginHold();
+        for (int i = 0; i < 5; i++) Assert.That(held.Add(Packet(1)), Is.True);
+        for (int i = 0; i < 14; i++) large.Add(Packet(1));
+        Assert.That(budget.Bytes, Is.EqualTo(200));
+
+        Assert.Multiple(() => {
+            Assert.That(held.Add(Packet(1)), Is.False, "a hold over its share ends");
+            Assert.That(small.Add(Packet(2)), Is.True);
+            Assert.That(small.Bytes, Is.EqualTo(20), "one that keeps little keeps all of it");
+            large.Add(Packet(1));
+            Assert.That(large.Bytes, Is.EqualTo(20), "one that is far behind makes room");
+        });
+
+        held.Release();
+        large.Release();
+        Assert.That(budget.Bytes, Is.EqualTo(small.Bytes));
+        large.Add(Packet(1));
+        large.Release();
+        small.Ack(small.Last);
+        Assert.That(budget.Bytes, Is.Zero, "a session that is over counts for nothing, whatever is still sent to it");
+        Assert.That(large.Replay(large.Last, Packet(100), None), Is.Null);
+    }
+
     [Test]
     public void AckFreesAndRefusesNumbersNeverSent() {
         var window = new ResumeWindow(1000);

@@ -8,14 +8,24 @@ namespace Maple2.Server.Core.Network;
 /// </summary>
 public sealed class ResumeWindow {
     private readonly int capBytes;
+    private readonly ResumeBudget? budget;
+    private bool released;
     private readonly Queue<byte[]> sent = new();
     private readonly List<byte[]?> waiting = [];
     // Of a state that only counts in its newest form (a position): where the waiting one is.
     private readonly Dictionary<long, int> newest = new();
     private int empty; // the places in waiting that a newer state left
 
-    public ResumeWindow(int capBytes) {
+    public ResumeWindow(int capBytes, ResumeBudget? budget = null) {
         this.capBytes = capBytes;
+        this.budget = budget;
+    }
+
+    private int Cap => budget?.CapOf(capBytes) ?? capBytes;
+
+    private void Count(int change) {
+        Bytes += change;
+        budget?.Add(change);
     }
 
     /// <summary>The number of the last packet sent.</summary>
@@ -34,12 +44,16 @@ public sealed class ResumeWindow {
     /// <param name="packet">The packet; the caller does not change it afterwards.</param>
     /// <param name="newestKey">While held, replaces the waiting packet of the same key; 0 replaces none.</param>
     public bool Add(byte[] packet, long newestKey = 0) {
+        if (released) {
+            return true;
+        }
         if (!Held) {
             sent.Enqueue(packet);
             Last++;
-            Bytes += packet.Length;
-            while (Bytes > capBytes) {
-                Bytes -= sent.Dequeue().Length;
+            Count(packet.Length);
+            int cap = Cap;
+            while (Bytes > cap) {
+                Count(-sent.Dequeue().Length);
             }
             return true;
         }
@@ -47,7 +61,7 @@ public sealed class ResumeWindow {
         if (newestKey != 0) {
             // The old one leaves its place: the newest state must not come before what was sent in between.
             if (newest.TryGetValue(newestKey, out int index)) {
-                Bytes -= waiting[index]!.Length;
+                Count(-waiting[index]!.Length);
                 waiting[index] = null;
                 empty++;
                 if (empty > 1024 && empty > waiting.Count / 2) {
@@ -57,8 +71,8 @@ public sealed class ResumeWindow {
             newest[newestKey] = waiting.Count;
         }
         waiting.Add(packet);
-        Bytes += packet.Length;
-        return Bytes <= capBytes;
+        Count(packet.Length);
+        return Bytes <= Cap;
     }
 
     // A crowd that moves through a long hold leaves far more places than packets.
@@ -84,9 +98,18 @@ public sealed class ResumeWindow {
             return false;
         }
         while (sent.Count > 0 && First <= sequence) {
-            Bytes -= sent.Dequeue().Length;
+            Count(-sent.Dequeue().Length);
         }
         return true;
+    }
+
+    /// <summary>The session is over: nothing is kept from now on.</summary>
+    public void Release() {
+        released = true;
+        sent.Clear();
+        waiting.Clear();
+        newest.Clear();
+        Count(-Bytes);
     }
 
     public void BeginHold() => Held = true;
@@ -100,7 +123,7 @@ public sealed class ResumeWindow {
     /// <param name="result">The packet that tells the client its session goes on.</param>
     /// <param name="skip">Packets of the old connection that mean nothing on the new one.</param>
     public IReadOnlyList<byte[]>? Replay(int sequence, byte[] result, Func<byte[], bool> skip) {
-        if (sequence < First - 1 || sequence > Last) {
+        if (released || sequence < First - 1 || sequence > Last) {
             return null;
         }
         Ack(sequence);
@@ -118,10 +141,10 @@ public sealed class ResumeWindow {
         waiting.TrimExcess();
         newest.Clear();
         empty = 0;
-        Bytes = 0;
+        Count(-Bytes);
         foreach (byte[] packet in replay) {
             sent.Enqueue(packet);
-            Bytes += packet.Length;
+            Count(packet.Length);
         }
         Last = sequence + replay.Count;
         Held = false;

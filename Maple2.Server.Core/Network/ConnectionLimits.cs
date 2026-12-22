@@ -4,11 +4,13 @@ using Maple2.Server.Core.Helpers;
 namespace Maple2.Server.Core.Network;
 
 // How many connections a server keeps open: in total, from one address (AddressKey), and from one
-// address without a login. 0 is no limit.
+// address without a login. 0 is no limit. A held session (SessionResume) has no connection and is counted apart, with
+// the same limits: as many players of one address as may play there may be held, and all of them can come back.
 public sealed class ConnectionLimits(int total, int perAddress, int waitingPerAddress) {
     private readonly object mutex = new();
     private readonly Dictionary<string, HashSet<Session>> open = [];
     private int count;
+    private readonly Dictionary<Session, string> held = [];
 
     public int Count {
         get {
@@ -47,6 +49,23 @@ public sealed class ConnectionLimits(int total, int perAddress, int waitingPerAd
             }
         }
         session.Ended = Remove;
+        session.Limits = this;
+    }
+
+    // Counts a session whose connection from this address is lost. False when too many are held already.
+    public bool Hold(Session session, IPAddress? address) {
+        lock (mutex) {
+            string source = AddressKey.Of(address);
+            if (total > 0 && held.Count >= total || perAddress > 0 && held.Values.Count(other => other == source) >= perAddress) {
+                return false;
+            }
+            held[session] = source;
+            return true;
+        }
+    }
+
+    public void EndHold(Session session) {
+        lock (mutex) held.Remove(session);
     }
 
     private void Remove(Session session) {

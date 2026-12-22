@@ -388,6 +388,32 @@ public class SessionResumeTests {
         by.Dispose();
     }
 
+    // A lost connection frees its place among the open ones, so the held sessions have a limit of their own.
+    [Test]
+    public void OneAddress_HasALimitOfHeldSessions() {
+        var limits = new ConnectionLimits(0, 1, 0);
+        using var client = new Client();
+        using var other = new Client();
+        using var third = new Client();
+        using HeldSession session = Login(client);
+        using HeldSession second = Login(other);
+        using HeldSession last = Login(third);
+        limits.Add(session);
+        limits.Add(second);
+        limits.Add(last);
+
+        Hold(client, session);
+        other.Drop();
+        Until(() => second.Closed, "one more is closed at the loss");
+        Assert.That(second.HeldCount, Is.Zero);
+        using CoreSession by = Reconnect(client, session);
+        Until(() => session.ResumedCount == 1, "the held one comes back");
+        Hold(third, last);
+        last.Disconnect();
+        Until(() => last.Disposes == 1, "closed");
+        Assert.That(limits.Hold(second, IPAddress.Loopback), Is.True, "a resume and an end make room");
+    }
+
     [Test]
     public void AHoldOverItsSize_Ends() {
         using var client = new Client();

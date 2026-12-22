@@ -90,6 +90,7 @@ public abstract partial class Session : IDisposable {
 
     // Called once the socket is closed (ConnectionLimits).
     internal Action<Session>? Ended { get; set; }
+    internal ConnectionLimits? Limits { get; set; }
     private readonly ConcurrentDictionary<SendOp, byte[]> lastSentPackets = [];
 
     protected abstract PatchType Type { get; }
@@ -160,6 +161,7 @@ public abstract partial class Session : IDisposable {
         State = SessionState.Disconnected;
         loginTimer?.Dispose();
         holdTimer?.Dispose();
+        EndResume();
         carrier?.Cut();
         try {
             Complete();

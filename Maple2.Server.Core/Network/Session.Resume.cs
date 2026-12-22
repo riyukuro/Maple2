@@ -17,6 +17,10 @@ public abstract partial class Session {
     // The packets kept for one session (chosen here). Connected, the client confirms at least every PING_BYTES, so
     // only a slow connection has more than a few hundred KB waiting. Held, a session over it ends.
     public const int RESUME_WINDOW_BYTES = 2 * 1024 * 1024;
+    // Of all sessions together, and what each may keep past that (chosen here): a client is asked to confirm at least
+    // that often.
+    public const long RESUME_TOTAL_BYTES = 256L * 1024 * 1024;
+    private static readonly ResumeBudget Budget = new(RESUME_TOTAL_BYTES, PING_BYTES);
     // The client is asked to confirm after this much, or with the first packet after this time.
     private const int PING_BYTES = 64 * 1024;
     private const long PING_MS = 5000;
@@ -88,7 +92,7 @@ public abstract partial class Session {
     private void StartWindow() {
         if (window == null && served == null && HoldTime > TimeSpan.Zero && Extensions.Has(ServerExtension.SessionResume)) {
             pingMs = Environment.TickCount64;
-            window = new ResumeWindow(RESUME_WINDOW_BYTES);
+            window = new ResumeWindow(RESUME_WINDOW_BYTES, Budget);
         }
     }
 
@@ -196,7 +200,7 @@ public abstract partial class Session {
                 }
                 if (!sent.Add(packet, NewestKey(packet))) {
                     holdOver = true;
-                    Logger.Information("Ending the hold of {Session}: more than {Bytes} bytes wait for its client", this, RESUME_WINDOW_BYTES);
+                    Logger.Information("Ending the hold of {Session}: {Bytes} bytes wait for its client, {Total} for all", this, sent.Bytes, Budget.Bytes);
                     // Not here: the sender is a field's thread, and the close saves.
                     ThreadPool.QueueUserWorkItem(_ => Cut(nameof(SendNumbered)));
                 }
@@ -302,6 +306,15 @@ public abstract partial class Session {
     private bool Hold(Session from) {
         TimeSpan time = HoldTime;
         if (window is not { } sent || windowOff || time <= TimeSpan.Zero || Leaves || !Holdable) {
+            return false;
+        }
+        // The connection's place is free from now on, so held sessions have a count of their own.
+        if (Limits?.Hold(this, from.RemoteAddress) == false) {
+            Logger.Information("{Session} is not held: too many are", this);
+            return false;
+        }
+        if (disposed) { // its Dispose may have been past EndResume
+            Limits?.EndHold(this);
             return false;
         }
 
@@ -441,6 +454,7 @@ public abstract partial class Session {
                     held = false;
                     (again, bytes) = (missed.Count, sent.Bytes);
                 }
+                Limits?.EndHold(this);
                 holdTimer?.Dispose();
                 MarkReceived(Environment.TickCount64);
                 OnResumed();
@@ -461,6 +475,16 @@ public abstract partial class Session {
             LinkLost(by);
         }
         return true;
+    }
+
+    // The session is over: what it kept and its place among the held ones.
+    private void EndResume() {
+        Limits?.EndHold(this);
+        if (window is { } sent) {
+            lock (sent) {
+                sent.Release();
+            }
+        }
     }
 
     // Closes the socket alone, on whatever thread saw the loss: nothing is waited for.
