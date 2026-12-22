@@ -30,6 +30,10 @@ public class ClubManager : IDisposable {
     private static readonly object RenameLock = new();
     private bool disbanded;
 
+    // How long a staged club waits for its members' answers. The client's box asks for 20 s and a countdown that ends
+    // is a refusal (76, clubcli.cpp:1052, FUN_140b18390), so past this no answer comes.
+    public static readonly TimeSpan StagedLifetime = TimeSpan.FromSeconds(30);
+
 
     public ClubManager(Club club) {
         Club = club;
@@ -44,6 +48,9 @@ public class ClubManager : IDisposable {
 
     // acceptedInvites is a plain list: two accepts at once would each add and could both miss the last count.
     private ClubError NewClubInviteLocked(long characterId, Model.Enum.ClubResponse reply) {
+        if (disbanded) {
+            return ClubError.s_club_err_null_club;
+        }
         if (Club.State == ClubState.Established) {
             return ClubError.s_club_err_unknown;
         }
@@ -467,6 +474,22 @@ public class ClubManager : IDisposable {
                 Reply = (int) Model.Enum.ClubResponse.Fail,
             },
         });
+    }
+
+    public bool StagedExpired(DateTime now) {
+        return Club.State == ClubState.Staged && Club.CreationTime.FromEpochSeconds() + StagedLifetime < now;
+    }
+
+    // Ends a club that can no longer get all its members' accepts, as a declined invite ends it. Under the lock, so
+    // the last accept either founded the club before (nothing ends) or finds it disbanded.
+    public ClubError EndStaged(Func<ClubError> disband) {
+        lock (clubLock) {
+            if (disbanded || Club.State != ClubState.Staged) {
+                return ClubError.none;
+            }
+            FailStaged();
+            return disband();
+        }
     }
 
     public void Broadcast(ClubRequest request, ClubMember? also = null) {

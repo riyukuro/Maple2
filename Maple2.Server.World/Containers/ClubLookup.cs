@@ -42,10 +42,35 @@ public class ClubLookup : IDisposable {
         return club != null;
     }
 
-    // A logout ends the invites still open to that player; each club that sent one tells its members (code 2).
+    // A logout ends the invites still open to that player; each club that sent one tells its members (code 2). A club
+    // still being created with the player ends too: the player's answer can no longer come.
     public void InviteeLoggedOut(long characterId, string name) {
         foreach (ClubManager manager in clubs.Values) {
             manager.InviteeLoggedOut(characterId, name);
+            if (manager.Club.State == ClubState.Staged && manager.Club.Members.ContainsKey(characterId)) {
+                EndStaged(manager);
+            }
+        }
+    }
+
+    // Ends the clubs still being created whose members' time to answer is over (a lost connection, a channel that
+    // stopped): the name is free again and no member keeps a club it cannot see.
+    public void ExpireStaged(DateTime now) {
+        foreach (ClubManager manager in clubs.Values) {
+            if (manager.StagedExpired(now)) {
+                EndStaged(manager);
+            }
+        }
+    }
+
+    private void EndStaged(ClubManager manager) {
+        try {
+            ClubError error = manager.EndStaged(() => Disband(manager));
+            if (error != ClubError.none) {
+                logger.Warning("Staged club {ClubId} was not removed ({Error})", manager.Club.Id, error);
+            }
+        } catch (Exception ex) {
+            logger.Warning(ex, "Staged club {ClubId} was not removed", manager.Club.Id);
         }
     }
 
@@ -55,9 +80,11 @@ public class ClubLookup : IDisposable {
         IList<long> clubIds = db.ListClubs(characterId);
         foreach (long clubId in clubIds) {
             if (TryGet(clubId, out ClubManager? club)) {
-                // If the club is staged, we can dispose it.
+                // A staged club is no club yet: it is not listed, and one whose time to answer is over goes.
                 if (club.Club.State == ClubState.Staged) {
-                    club.Dispose();
+                    if (club.StagedExpired(DateTime.Now)) {
+                        EndStaged(club);
+                    }
                     continue;
                 }
                 clubManagers.Add(club);

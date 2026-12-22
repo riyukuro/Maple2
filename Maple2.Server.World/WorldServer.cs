@@ -34,6 +34,7 @@ public class WorldServer : ILoginGate {
     private readonly PlayerInfoLookup playerInfoLookup;
     private readonly GuildLookup guildLookup;
     private readonly GuildVsGameLookup guildVsGameLookup;
+    private readonly ClubLookup clubLookup;
     private ConstantsTable Constants => serverTableMetadata.ConstantsTable;
     #endregion
 
@@ -56,7 +57,7 @@ public class WorldServer : ILoginGate {
 
     private readonly LoginClient login;
 
-    public WorldServer(GameStorage gameStorage, ChannelClientLookup channelClients, ServerTableMetadataStorage serverTableMetadata, GlobalPortalLookup globalPortalLookup, WorldBossLookup worldBossLookup, FieldWarLookup fieldWarLookup, PlayerInfoLookup playerInfoLookup, GuildLookup guildLookup, GuildVsGameLookup guildVsGameLookup, LoginClient login, ItemMetadataStorage itemMetadata, QuestMetadataStorage questMetadata) {
+    public WorldServer(GameStorage gameStorage, ChannelClientLookup channelClients, ServerTableMetadataStorage serverTableMetadata, GlobalPortalLookup globalPortalLookup, WorldBossLookup worldBossLookup, FieldWarLookup fieldWarLookup, PlayerInfoLookup playerInfoLookup, GuildLookup guildLookup, GuildVsGameLookup guildVsGameLookup, ClubLookup clubLookup, LoginClient login, ItemMetadataStorage itemMetadata, QuestMetadataStorage questMetadata) {
         this.gameStorage = gameStorage;
         this.channelClients = channelClients;
         this.serverTableMetadata = serverTableMetadata;
@@ -66,6 +67,7 @@ public class WorldServer : ILoginGate {
         this.playerInfoLookup = playerInfoLookup;
         this.guildLookup = guildLookup;
         this.guildVsGameLookup = guildVsGameLookup;
+        this.clubLookup = clubLookup;
         this.login = login;
         this.itemMetadata = itemMetadata;
         this.questMetadata = questMetadata;
@@ -81,6 +83,7 @@ public class WorldServer : ILoginGate {
         using GameStorage.Request db = gameStorage.Context();
         db.SetAllCharacterToOffline();
         db.DeleteUnownedItems();
+        db.DeleteStagedClubs();
         // Mannequin items on cubes that no longer exist are logged; mailing the bound ones back is opt-in.
         db.ReturnOrphanedDollItems(mail: Environment.GetEnvironmentVariable("MAIL_ORPHANED_DOLL_ITEMS") == "1");
 
@@ -91,6 +94,7 @@ public class WorldServer : ILoginGate {
         StartWorldBossEvents();
         ScheduleGameEvents();
         FieldPlotExpiryCheck();
+        scheduler.ScheduleRepeated(() => this.clubLookup.ExpireStaged(DateTime.Now), TimeSpan.FromMinutes(1));
         thread = new Thread(Loop);
         thread.Start();
 

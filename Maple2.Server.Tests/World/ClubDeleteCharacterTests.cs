@@ -9,6 +9,7 @@ using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Channel.Service;
@@ -222,5 +223,103 @@ public class ClubDeleteCharacterTests {
         byte[][] clubPackets = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Club).ToArray();
         Assert.That(clubPackets, Has.Length.EqualTo(1));
         Assert.That(clubPackets[0][2], Is.EqualTo(0x1c));
+    }
+
+    // The time a staged club was made, set back as if the members had been asked that long ago.
+    private void SetAge(long clubId, TimeSpan age) {
+        using var context = new Ms2Context(test.Options);
+        context.Club.Find(clubId)!.CreationTime = DateTime.Now - age;
+        context.SaveChanges();
+    }
+
+    // A member who logs out while the club waits for the answers can give none any more: the club ends as a declined one
+    // does, its name is free and no member keeps a club the client does not list.
+    [Test]
+    public void StagedClub_AMemberLogsOut_TheClubIsGone() {
+        long clubId = StoreClub("Club", true, ids[0], ids[1], ids[2]);
+        Assume.That(lookup.TryGet(clubId, out _), Is.True);
+
+        lookup.InviteeLoggedOut(ids[1], "Second");
+
+        Assert.That(Stored(clubId), Is.Null);
+        Assert.That(lookup.TryGet(clubId, out _), Is.False);
+        Assert.That(Cases(), Is.EqualTo(new[] { ClubRequest.ClubOneofCase.StagedClubFail, ClubRequest.ClubOneofCase.Disband }));
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.ClubExists("Club"), Is.False);
+        Assert.That(db.ListClubs(ids[0]), Is.Empty);
+    }
+
+    // Another player's logout, and a member's from an established club, end nothing.
+    [Test]
+    public void Logout_EndsOnlyAStagedClubOfThatPlayer() {
+        long staged = StoreClub("Staged", true, ids[0], ids[1]);
+        long established = StoreClub("Club", false, ids[0], ids[2], ids[3]);
+        Assume.That(lookup.TryGet(staged, out _) && lookup.TryGet(established, out _), Is.True);
+
+        lookup.InviteeLoggedOut(ids[3], "Fourth");
+
+        Assert.That(Stored(staged), Is.Not.Null);
+        Assert.That(Stored(established), Is.Not.Null);
+        Assert.That(channel.Requests, Is.Empty);
+    }
+
+    // A connection or a channel that is lost sends no logout: the club ends when the time to answer is over, not before.
+    [Test]
+    public void StagedClub_EndsWhenTheTimeToAnswerIsOver() {
+        long clubId = StoreClub("Club", true, ids[0], ids[1], ids[2]);
+        long established = StoreClub("Old", false, ids[0], ids[1]);
+        Assume.That(lookup.TryGet(clubId, out _) && lookup.TryGet(established, out _), Is.True);
+
+        lookup.ExpireStaged(DateTime.Now + TimeSpan.FromSeconds(20));
+        Assert.That(Stored(clubId), Is.Not.Null);
+
+        lookup.ExpireStaged(DateTime.Now + TimeSpan.FromMinutes(1));
+        Assert.That(Stored(clubId), Is.Null);
+        Assert.That(Stored(established), Is.Not.Null);
+    }
+
+    // A member's club load leaves a staged club out and keeps it while its members are still asked.
+    [TestCase(0, true)]
+    [TestCase(60, false)]
+    public void StagedClub_LoadingAMembersClubs(int ageSeconds, bool kept) {
+        long clubId = StoreClub("Club", true, ids[0], ids[1], ids[2]);
+        SetAge(clubId, TimeSpan.FromSeconds(ageSeconds));
+
+        Assert.That(lookup.TryGetByCharacterId(ids[0]), Is.Empty);
+
+        Assert.That(Stored(clubId), kept ? Is.Not.Null : Is.Null);
+    }
+
+    // The last accept that comes after the club ended founds nothing.
+    [Test]
+    public void StagedClubEnded_ALateAcceptIsRefused() {
+        long clubId = StoreClub("Club", true, ids[0], ids[1]);
+        Assume.That(lookup.TryGet(clubId, out Maple2.Server.World.Containers.ClubManager? manager), Is.True);
+        Assume.That(manager!.NewClubInvite(ids[0], Maple2.Model.Enum.ClubResponse.Accept), Is.EqualTo(ClubError.none));
+        lookup.InviteeLoggedOut(ids[1], "Second");
+        channel.Requests.Clear();
+
+        Assert.That(manager.NewClubInvite(ids[1], Maple2.Model.Enum.ClubResponse.Accept), Is.EqualTo(ClubError.s_club_err_null_club));
+
+        Assert.That(manager.Club.State, Is.EqualTo(ClubState.Staged));
+        Assert.That(channel.Requests, Is.Empty);
+    }
+
+    // World start removes every staged club with its members' rows; an established one stays. Until then a staged club
+    // is not one of the clubs that count against the limit.
+    [Test]
+    public void StagedClubs_AreNotCountedAndGoAtWorldStart() {
+        long staged = StoreClub("Staged", true, ids[0], ids[1]);
+        long established = StoreClub("Club", false, ids[0], ids[2]);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetPlayerInfo(ids[0])!.ClubIds, Is.EqualTo(new[] { established }));
+        Assert.That(db.ListClubs(ids[0]), Is.EquivalentTo(new[] { staged, established }));
+
+        Assert.That(db.DeleteStagedClubs(), Is.EqualTo(1));
+
+        Assert.That(db.ListClubs(ids[0]), Is.EqualTo(new[] { established }));
+        Assert.That(db.ListClubs(ids[1]), Is.Empty);
+        Assert.That(db.ClubExists("Staged"), Is.False);
     }
 }

@@ -224,7 +224,7 @@ public partial class GameStorage {
                 .FirstOrDefault() ?? new Tuple<long, string>(0, string.Empty);
 
             AchievementInfo achievementInfo = GetAchievementInfo(result.character.AccountId, result.character.Id);
-            IList<long> clubs = ListClubs(result.character.Id);
+            IList<long> clubs = ListEstablishedClubs(result.character.Id);
             return BuildPlayerInfo(result.character, result.Permissions, result.indoor, result.outdoor, achievementInfo, guild.Item1, guild.Item2, result.PremiumTime, clubs);
         }
 
@@ -429,12 +429,6 @@ public partial class GameStorage {
                     (member, guild) => new Tuple<long, string>(guild.Id, guild.Name))
                 .FirstOrDefault() ?? new Tuple<long, string>(0, string.Empty);
 
-            List<Tuple<long, string>> clubs = Context.ClubMember
-                .Where(member => member.CharacterId == characterId)
-                .Join(Context.Club, member => member.ClubId, club => club.Id,
-                    (member, club) => new Tuple<long, string>(club.Id, club.Name))
-                .ToList();
-
             Home? home = GetHome(accountId);
             if (home == null) {
                 return null;
@@ -461,7 +455,7 @@ public partial class GameStorage {
                 Character = {
                     GuildId = guild.Item1,
                     GuildName = guild.Item2,
-                    ClubIds = clubs.Select(club => club.Item1).ToList(),
+                    ClubIds = ListEstablishedClubs(characterId).ToList(),
                     AchievementInfo = GetAchievementInfo(accountId, characterId),
                     MarriageInfo = GetMarriageInfo(characterId),
                     PremiumTime = account.PremiumTime,

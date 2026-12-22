@@ -2,6 +2,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Tools.Extensions;
+using Microsoft.Extensions.Logging;
 using Z.EntityFramework.Plus;
 using Club = Maple2.Model.Game.Club.Club;
 using ClubMember = Maple2.Model.Game.Club.ClubMember;
@@ -44,6 +45,26 @@ public partial class GameStorage {
             return Context.ClubMember.Where(member => member.CharacterId == characterId)
                 .Select(member => member.ClubId)
                 .ToList();
+        }
+
+        // The clubs that count against the limit: one still waiting for its members' answers is none yet.
+        public IList<long> ListEstablishedClubs(long characterId) {
+            return Context.ClubMember.Where(member => member.CharacterId == characterId)
+                .Join(Context.Club.Where(club => club.State == ClubState.Established), member => member.ClubId, club => club.Id,
+                    (member, club) => club.Id)
+                .ToList();
+        }
+
+        // World start: a club still staged can get no answer any more, the World that asked its members is gone.
+        public int DeleteStagedClubs() {
+            List<long> staged = Context.Club.Where(club => club.State == ClubState.Staged)
+                .Select(club => club.Id)
+                .ToList();
+            int deleted = staged.Count(DeleteClub);
+            if (staged.Count > 0) {
+                Logger.LogInformation("Deleted {Count} of {Staged} clubs that were never founded.", deleted, staged.Count);
+            }
+            return deleted;
         }
 
         public Club? CreateClub(IPlayerInfoProvider provider, string name, long leaderId, List<PlayerInfo> members) {
