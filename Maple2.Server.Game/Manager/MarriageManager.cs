@@ -102,7 +102,7 @@ public sealed class MarriageManager {
     // player is found by character id among this channel's sessions, so it does not matter which field
     // either is on now; a player who moved to another channel lost the record with that move.
     // The couple message of this player: stored, saved and shown to both partners.
-    // The partner is found among this channel's sessions; on another channel they see it at their next load.
+    // A partner on this channel gets the change itself; one on another channel reads the marriage again.
     public void SetCoupleMessage(string message) {
         if (!CoupleMessageRule.Apply(Marriage, session.CharacterId, message)) {
             return;
@@ -136,13 +136,15 @@ public sealed class MarriageManager {
             if (CoupleMessageRule.Apply(other, session.CharacterId, message)) {
                 partnerSession.Send(WeddingPacket.UpdateMarriage(other));
             }
+        } else if (saved) {
+            ReloadPartner(partnerId);
         }
     }
 
     // Ugc 12: the wedding profile picture the web server stored for this player (upload kind 10). Only a married
     // couple can upload it (the client's own test, CUgcViewerWeddingProfile::vfunc_3, and the web server's), and only
     // a path of this character's folder is stored. The player gets the marriage and Wedding 35 (the dialog shows the
-    // picture); a partner on this channel gets the marriage.
+    // picture); the partner gets the marriage, on another channel by reading it again.
     public void SetWeddingProfile(string path) {
         if (Marriage.Status != MaritalStatus.Married || !UgcRules.WeddingProfilePathValid(path, session.CharacterId)) {
             return;
@@ -167,6 +169,8 @@ public sealed class MarriageManager {
             if (CoupleMessageRule.ApplyProfile(other, session.CharacterId, path)) {
                 partnerSession.Send(WeddingPacket.UpdateMarriage(other));
             }
+        } else {
+            ReloadPartner(partnerId);
         }
     }
 

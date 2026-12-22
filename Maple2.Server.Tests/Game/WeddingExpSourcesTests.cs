@@ -133,6 +133,33 @@ public class WeddingExpSourcesTests {
         Assert.That(test.Session.Marriage.Marriage.Exp, Is.EqualTo(5));
     }
 
+    // The day's second message and an engaged partner's message write no exp line: the partner on another channel is
+    // told to read the marriage again all the same. Before, they saw the old message until their next login.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void CoupleMessage_WithoutExp_ReachesAPartnerOnAnotherChannel(bool married) {
+        Marry(married, married ? DateTime.Now.AddDays(-1) : default);
+        if (married) {
+            test.Session.Marriage.SetCoupleMessage("a");
+        }
+        test.World.MarriageRequests.Clear();
+
+        test.Session.Marriage.SetCoupleMessage("b");
+
+        Assert.That(test.World.MarriageRequests.Select(request => (request.ReceiverId, request.Reload != null)),
+            Is.EqualTo(new[] { (partnerId, true) }));
+    }
+
+    [Test]
+    public void WeddingProfile_ReachesAPartnerOnAnotherChannel() {
+        Marry(true, DateTime.Now.AddDays(-1));
+
+        test.Session.Marriage.SetWeddingProfile($"data/profiles/wedding/{test.CharacterId}/1.png");
+
+        Assert.That(test.World.MarriageRequests.Select(request => (request.ReceiverId, request.Reload != null)),
+            Is.EqualTo(new[] { (partnerId, true) }));
+    }
+
     // The storage refuses a character outside the marriage and a line that is not due.
     [Test]
     public void AddMarriageExp_Refusals() {
