@@ -11,6 +11,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
@@ -206,6 +207,8 @@ public class GuildDisbandApplicantTests {
     [Test]
     public void AFirstLookupThatADisbandOvertakes_KeepsNoGuild() {
         GuildError? disbanded = null;
+        Dictionary<int, SeasonDataTable.Entry> none = [];
+        test.SetTable(new SeasonDataTable(none, none, none, none, none, none, none, none, none));
         // The master is a player the lookup knows, or the guild would have no leader's name and no members.
         var cache = (ConcurrentDictionary<long, PlayerInfo>) typeof(PlayerInfoLookup).GetField("cache", Any)!.GetValue(playerLookup)!;
         cache[test.CharacterId] = Info(test.CharacterId, "Master", ChannelId);
@@ -216,6 +219,12 @@ public class GuildDisbandApplicantTests {
             .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .AddInterceptors(onRead)
             .Options;
+        // A guild is read together with its leader's character.
+        using (var from = new Ms2Context(test.Options))
+        using (var to = new Ms2Context(options)) {
+            to.Character.Add(from.Character.AsNoTracking().Single(row => row.Id == test.CharacterId));
+            to.SaveChanges();
+        }
         Z.EntityFramework.Extensions.EntityFrameworkManager.ContextFactory = _ => new Ms2Context(options);
         var storage = new GameStorage(options, test.ItemMetadata, test.MapMetadata, null!, null!, test.TableMetadata, test.ServerTableMetadata, NullLogger<GameStorage>.Instance, null!);
         using var raced = new GuildLookup(storage, test.TableMetadata, test.ItemMetadata, test.ServerTableMetadata, new ChannelClientLookup(), playerLookup);

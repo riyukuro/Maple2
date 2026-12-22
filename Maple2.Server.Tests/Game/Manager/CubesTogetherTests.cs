@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using Caching;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
@@ -11,11 +12,13 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
+using UgcMap = Maple2.Database.Model.UgcMap;
 using UgcMapCube = Maple2.Database.Model.UgcMapCube;
 
 namespace Maple2.Server.Tests.Game.Manager;
@@ -397,16 +400,33 @@ public class CubesTogetherTests {
         const int mapId = 2000902;
         Stock(First, 5);
         Stock(Second, 5);
+        // Placed in the home, where no tile is asked for, then the same cubes stand on an outdoor plot.
+        Apply(10);
+        Dictionary<Vector3B, PlotCube> cubes = plot.Cubes;
         test.EnterMap(TestGameSession.Map(mapId));
         plot = new Plot(plot.Metadata) { Id = session.Player.Value.Home.Indoor.Id, MapId = mapId, Number = plot.Number, OwnerId = session.AccountId };
+        // The storage reads the plot's data from the map's metadata.
+        var maps = (LRUCache<int, UgcMapMetadata>) typeof(MapMetadataStorage)
+            .GetField("UgcCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.MapMetadata)!;
+        maps.AddReplace(mapId, new UgcMapMetadata(mapId, new Dictionary<int, UgcMapGroup> { [plot.Number] = plot.Metadata }));
         using (var context = new Ms2Context(test.Options)) {
-            context.UgcMap.Single(row => row.Id == plot.Id).MapId = mapId;
+            UgcMap stored = context.UgcMap.Single(row => row.Id == plot.Id);
+            (stored.MapId, stored.Number) = (mapId, plot.Number);
+            // The home's plot has no id here, so its cubes were stored without one.
+            foreach (UgcMapCube row in context.UgcMapCube.Where(row => row.UgcMapId == 0).ToList()) {
+                row.UgcMapId = plot.Id;
+            }
             context.SaveChanges();
+        }
+        foreach ((Vector3B position, PlotCube cube) in cubes) {
+            plot.Cubes.Add(position, cube);
         }
         session.Housing.SetPlot(plot);
         FieldManager field = session.Field!;
+        // The cubes put back are announced in the name of the field's own actor.
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
         field.Plots[plot.Number] = plot;
-        Apply(10);
         long[] placed = Placed();
         Assert.That(placed, Has.Length.EqualTo(10));
         LoseTheEnd();
