@@ -62,6 +62,53 @@ public class NpcAiPaceTests : NpcCastFixture {
         Assert.That(ticks.Zip(ticks.Skip(1), (a, b) => b - a), Is.All.InRange(gap, gap + 200));
     }
 
+    // A skill node's cooltime runs from the end of its cast: the next one comes the cooltime and the cast after the last
+    // one's start, as recorded (the shortest recorded gap, give or take a stand of the file). The stands under the node
+    // run inside the cooltime.
+    [TestCase(6000, 2.27f, 0, 8.25, TestName = "TheCooltimeRunsFromTheEndOfTheCast(29000315, 80 gaps)")]
+    [TestCase(5000, 1.33f, 0, 6.34, TestName = "TheCooltimeRunsFromTheEndOfTheCast(21420312, 11 gaps)")]
+    [TestCase(4500, 2.00f, 500, 6.60, TestName = "TheCooltimeRunsFromTheEndOfTheCast(21502218, 16 gaps)")]
+    [TestCase(4000, 2.43f, 1500, 6.51, TestName = "TheCooltimeRunsFromTheEndOfTheCast(22000042, 2 gaps)")]
+    public void TheCooltimeRunsFromTheEndOfTheCast(int cooltime, float motion, int stand, double recorded) {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [motion],
+            new SkillNode("skill", stand > 0 ? [Standby(stand)] : [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, cooltime, 0, false));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4));
+        Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(recorded).Within(0.25));
+    }
+
+    // A standby node's cooltime runs from the end of its stand, and the skill under it runs inside the cooltime.
+    [Test]
+    public void TheCooltimeOfAStandRunsFromItsEnd() {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [1.37f], new StandbyNode("standby", [
+            new SkillNode("skill", [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+        ], 1500, 100, "", Vector3.Zero, 1, 0, 5000, false));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4));
+        Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(6.5).Within(0.25));
+    }
+
+    // A node with a cooltime and no step of its own (its skill is not on the npc) cools from its start: the cast under it
+    // does not count.
+    [Test]
+    public void TheCooltimeOfANodeWithoutAStepRunsFromItsStart() {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [2f], new SkillNode("missing", [
+            new SkillNode("skill", [], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+        ], 9, 0, 100, false, Vector3.Zero, 1, 0, 0, 4000, 0, false));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4));
+        Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(4.1).Within(0.25));
+    }
+
+    // The casts of an npc whose tree picks the node whenever its cooltime is over and else stands 50 ms.
+    private List<(long Tick, int Skill, float Distance)> FightWith(int milliseconds, float[] motions, Entry node) {
+        int[] ids = Enumerable.Range(1, motions.Length).ToArray();
+        CasterMetadata = AiStateTests.Npc(CasterId, new NpcMetadataSkill(ids.Select(id => new NpcMetadataSkill.Entry(id, 1, 100)).ToArray(), 0)) with {
+            AiPath = "AI_Named.xml",
+            Action = new NpcMetadataAction(0, 100, 400, [], 0, ""),
+        };
+        CasterTrees = [new AiMetadata("AI_Named.xml", [], [new SelectNode("select", [node, Standby(50)], [9999, 0], false)], [], [])];
+        SpawnAt = new Vector3(150, 0, 0);
+        return Casts(milliseconds, motions);
+    }
+
     // The casts of an npc in a fight of so many milliseconds; it has a skill for each motion length, with the stand after it.
     private List<(long Tick, int Skill, float Distance)> Fight(int milliseconds, int coolDown, params (float Motion, int Stand)[] skills) {
         int[] ids = Enumerable.Range(1, skills.Length).ToArray();
@@ -78,9 +125,14 @@ public class NpcAiPaceTests : NpcCastFixture {
         CasterTrees = [new AiMetadata("AI_Named.xml", [], [new SelectNode("select", picks, ids.Select(_ => 100).ToArray(), true)], [], [])];
         // The target is in reach from the start, as in the clean pairs the recorded times come from.
         SpawnAt = new Vector3(150, 0, 0);
+        return Casts(milliseconds, skills.Select(skill => skill.Motion).ToArray());
+    }
+
+    private List<(long Tick, int Skill, float Distance)> Casts(int milliseconds, float[] motions) {
+        int[] ids = Enumerable.Range(1, motions.Length).ToArray();
         Dictionary<string, (string, float)[]> sequences = new[] { "Idle_A", "Attack_Idle_A", "Walk_A", "Run_A" }.ToDictionary(name => name, _ => new[] { ("end", 1f) });
         foreach (int id in ids) {
-            sequences.Add($"Attack_0{id}_A", [("end", skills[id - 1].Motion)]);
+            sequences.Add($"Attack_0{id}_A", [("end", motions[id - 1])]);
         }
         StartCaster(sequences.Keys.ToArray(), sequences, ids.Select(id => Skill(id, ($"Attack_0{id}_A", "Hit"))).ToArray());
         List<(long Tick, int Skill, float Distance)> casts = CastsOf(milliseconds);

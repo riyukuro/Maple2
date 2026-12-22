@@ -108,6 +108,7 @@ public class AiState {
     public void Hold(NpcTask task) {
         if (currentTask != task) {
             currentTask?.Cancel();
+            StartCooltimeAtEnd();
         }
         currentTask = task;
         currentLimitTick = 0;
@@ -155,6 +156,7 @@ public class AiState {
 
         currentTask = null;
         currentLimitTick = 0;
+        StartCooltimeAtEnd();
 
         if (actor.IsDead) {
             return;
@@ -394,6 +396,7 @@ public class AiState {
     // A cleared stack ends a hold its nodes had (a new tree, the death).
     private void ClearStack() {
         aiStack.Clear();
+        coolingNode = null;
         if (keepDepth is not null) {
             keepDepth = null;
             actor.BattleState.KeepBattle = false;
@@ -477,6 +480,32 @@ public class AiState {
             battleCoolKeys.Add(key);
         }
     }
+
+    // The node whose own step (a cast, a stand, a walk, a jump) runs now, when it has a cooltime.
+    private Entry? coolingNode;
+
+    // A node's cooltime runs from the end of its own step, not from its start; the nodes under it are not part of it.
+    // The client has no AI code; in retail runs 1,107 of 1,112 gaps between two casts of a skill node with a cooltime
+    // (67 npc skills) are at least the cooltime and the cast long. The shortest come just after that (29000315: cooltime
+    // 6 s, cast 2.27 s, 8.25 s apart), also with a stand under the node (21502218: 4.5 s, cast 2 s, stand 0.5 s, 6.6 s
+    // apart). A standby node does the same (29000301: cooltime 5 s, stand 1.5 s, 6.5 s apart).
+    private void StartCooltimeAtEnd() {
+        // A time that is gone was cleared by the walk home (ResetBattleCooltimes): the node is new again.
+        if (coolingNode is { } node && coolTimes.ContainsKey(GetNodeKey(node))) {
+            SetCoolTime(node, actor.Field.FieldTick);
+        }
+        coolingNode = null;
+    }
+
+    private static long CooltimeOf(Entry entry) => entry switch {
+        SkillNode node => node.Cooltime,
+        StandbyNode node => node.Cooltime,
+        TraceNode node => node.Cooltime,
+        MoveNode node => node.Cooltime,
+        RunawayNode node => node.Cooltime,
+        JumpNode node => node.Cooltime,
+        _ => 0,
+    };
 
     // A battle that ended without a death (a wipe, everyone gone) starts over at the walk home: the battle tree's nodes
     // are new again (a boss's run-once openers run on the next pull), the battleEnd tree's keep their times. Nothing in
@@ -573,6 +602,8 @@ public class AiState {
                 HoldBattle();
             }
 
+            // Before the node runs: a select runs the child it picks in here, and the step is that child's.
+            coolingNode = CooltimeOf(entry) > 0 ? entry : null;
             ProcessNode((dynamic) entry);
 
             if (node.Entries.Length > 0 && node is not SelectNode && aiStack.Last().Node != node && CanEvaluateNode(node.Entries[0])) {

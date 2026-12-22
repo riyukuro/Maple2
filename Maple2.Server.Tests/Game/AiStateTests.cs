@@ -1167,6 +1167,20 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    // The walk home can clear the cooltimes while a jump is in the air; its landing does not start the jump's again.
+    [Test]
+    public void Cooltime_ClearedInTheAirStaysClearedAtTheLanding() {
+        Spawn([new SelectNode("select", [new JumpNode("jump", [new SetValueNode("SetValue", [], "Landed", 1, 0, 0, true, false)], new Vector3(300, 0, 0), 100, 1f, NodeJumpType.JumpA, 999999, false), Standby(500)], [9999, 0], false)],
+            sequences: Walker);
+        long start = Field.FieldTick;
+        RunTo(start + 1000);
+        Assert.That(npc.MovementState.HoldsJump, Is.True, "in the air");
+        npc.AiState.ResetBattleCooltimes();
+        RunTo(start + 12000);
+        Assert.That(npc.AiExtraData.GetValueOrDefault("Landed"), Is.EqualTo(2), "once more after the reset, then its cooltime holds");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // Damage between the monster and its target, either way, counts the 8 s again.
     [TestCase(true)]
     [TestCase(false)]
