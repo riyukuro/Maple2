@@ -328,4 +328,18 @@ public class HomePlotCommandTests {
         Assert.That(router.Invoke("home plot"), Is.Not.EqualTo(0));
         Assert.That(session.Player.Value.Home.Outdoor, Is.Null);
     }
+
+    // A level the housing table lacks (or a negative exp) is refused: the decoration rewards read the table by the level.
+    [TestCase("home level 99")]
+    [TestCase("home level 0")]
+    [TestCase("home setexp -5")]
+    public void HomeLevelOrExp_OutsideTheTable_IsRefused(string command) {
+        test.SetTable(new MasteryUgcHousingTable(new Dictionary<int, MasteryUgcHousingTable.Entry> { [1] = new(1, 0, 0) }));
+        Home home = session.Player.Value.Home;
+        (long, long) before = (home.DecorationLevel, home.DecorationExp);
+
+        Assert.That(BuildRouter().Invoke(command), Is.Not.EqualTo(0));
+
+        Assert.That(((long) home.DecorationLevel, (long) home.DecorationExp), Is.EqualTo(before));
+    }
 }

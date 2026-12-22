@@ -56,6 +56,11 @@ public class HomeCommand : GameCommand {
         }
 
         private void Handle(InvocationContext context, int level) {
+            if (!session.TableMetadata.MasteryUgcHousingTable.Entries.ContainsKey(level)) {
+                context.Console.Error.WriteLine($"There is no home decoration level {level}.");
+                context.ExitCode = 1;
+                return;
+            }
             Home home = session.Player.Value.Home;
             home.DecorationLevel = level;
             session.Send(CubePacket.DesignRankReward(home));
@@ -75,6 +80,11 @@ public class HomeCommand : GameCommand {
         }
 
         private void Handle(InvocationContext context, int exp) {
+            if (exp < 0) {
+                context.Console.Error.WriteLine("The home decoration exp cannot be negative.");
+                context.ExitCode = 1;
+                return;
+            }
             Home home = session.Player.Value.Home;
             home.DecorationExp = exp;
             session.Send(CubePacket.DesignRankReward(home));
