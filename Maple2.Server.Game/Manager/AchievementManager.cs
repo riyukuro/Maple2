@@ -338,25 +338,23 @@ public sealed class AchievementManager {
                 if (item == null) {
                     return;
                 }
-                // The claimed grade is stored before the item's row is made, so a crash between them cannot give the
-                // item again after a relog; a refused store gives nothing and leaves the grade to claim. The row's
+                // The claimed grade and the item's row are stored together, so a crash neither gives the item again
+                // nor loses it; a refused store gives nothing and leaves the grade to claim. The row's
                 // grade is also past the grades whose reward was given without a claim (stat and skill points in the
                 // config, an emote in the unlock row, kept only in memory until the session save), so those are
                 // stored with it: stored alone, a crash lost them for good.
                 achievement.RewardGrade++;
                 long ownerId = achievement.Metadata.AccountWide ? session.AccountId : session.CharacterId;
-                if (!session.TrySavePurchase(db => {
-                        session.Config.Save(db);
-                        return db.SavePlayer(session.Player) && db.SaveAchievements(ownerId, [achievement]);
-                    })) {
-                    achievement.RewardGrade--;
+                StoredGift? gift = StoredGift.Store(session, [item], alsoSave: db => {
+                    session.Config.Save(db);
+                    return db.SavePlayer(session.Player) && db.SaveAchievements(ownerId, [achievement]);
+                }, undo: () => achievement.RewardGrade--);
+                if (gift == null) {
                     logger.Warning("Trophy {AchievementId} grade {Grade} claim not stored, nothing given CharacterId={CharacterId}",
                         achievement.Id, achievement.RewardGrade, session.CharacterId);
                     return;
                 }
-                if (!session.Item.Inventory.Add(item, true, commit: true)) {
-                    session.Item.MailOrKeep(item);
-                }
+                gift.Hand();
                 return;
             case AchievementRewardType.title:
                 if (!manualClaim) {

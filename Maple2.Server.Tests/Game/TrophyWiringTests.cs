@@ -1117,4 +1117,32 @@ public class TrophyWiringTests {
         Assert.That(test.TrophyCounter(Trophy), Is.EqualTo(4));
     }
     #endregion
+    // The grade's item cannot be written: the grade stays to claim, stored too, and the next claim gives it once.
+    // Before, the grade was stored as claimed first and the item was lost.
+    [Test]
+    public void Claim_TheItemIsNotStored_TheGradeStays() {
+        const int RewardItem = 20000001;
+        test.Register(TestGameSession.Metadata(RewardItem));
+        AchievementMetadata trophy = TestGameSession.Trophy(Trophy, ConditionType.use_merat, [10, Goal]);
+        var grades = new Dictionary<int, AchievementMetadataGrade>(trophy.Grades);
+        grades[1] = grades[1] with { Reward = new AchievementMetadataReward(AchievementRewardType.item, RewardItem, 3, 1) };
+        GameSession session = Start(trophy with { Grades = grades });
+        LoadConfig(session);
+        session.Currency.Meret = 100;
+        session.Currency.Meret -= 10;
+        int Held() => session.Item.Inventory.Find(RewardItem).Sum(item => item.Amount);
+        int Grade() => session.Achievement.TryGetAchievement(Trophy, out Achievement? achievement) ? achievement.RewardGrade : 0;
+        test.FailSave = TestGameSession.NewItem(RewardItem);
+
+        session.Achievement.ClaimReward(Trophy);
+        test.FailSave = null;
+
+        Assert.That((Held(), Grade()), Is.EqualTo((0, 1)));
+
+        session.Achievement.ClaimReward(Trophy);
+        session.Achievement.ClaimReward(Trophy);
+
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.That((Held(), Grade(), db.GetAchievements(test.CharacterId)[Trophy].RewardGrade), Is.EqualTo((3, 2, 2)));
+    }
 }
