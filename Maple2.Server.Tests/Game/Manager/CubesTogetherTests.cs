@@ -605,6 +605,28 @@ public class CubesTogetherTests {
         Assert.That(source.Interact.PortalSettings.PortalName, Is.EqualTo("north"));
     }
 
+    // A portal cube that was not taken up before the apply has its portal once afterwards: its first one stayed beside
+    // the new one.
+    [Test]
+    public void Apply_LeavesOnePortalPerPortalCube() {
+        typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Field, new System.Collections.Concurrent.ConcurrentDictionary<int, FieldPortal>());
+        var cell = new Vector3B(-5, -5, 1);
+        plot.Cubes[cell] = new PlotCube(Furniture(Constant.InteriorPortalCubeId), 900) {
+            Position = cell, Type = PlotCube.CubeType.Default,
+            Interact = new InteractCube(cell, new FunctionCubeMetadata(Constant.InteriorPortalCubeId, 0, ConfigurableCubeType.UGCPortal,
+                InteractCubeState.Available, InteractCubeControlType.None, [], 0, null)),
+        };
+        session.Field!.SpawnCubePortal(plot.Cubes[cell]);
+        Stock(First, 1);
+
+        Apply(1);
+
+        Assert.That(plot.Cubes, Has.Count.EqualTo(2));
+        Assert.That(session.Field.GetPortals().Select(portal => portal.ObjectId),
+            Is.EqualTo(new[] { plot.Cubes[cell].Interact!.PortalSettings!.PortalObjectId }));
+    }
+
     // The text of a notice changed while the plot is being saved stays: the saved cube came back with the text of the
     // copy, and the next save stored that.
     [Test]

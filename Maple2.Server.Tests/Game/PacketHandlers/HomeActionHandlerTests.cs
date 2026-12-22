@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -123,6 +124,28 @@ public class HomeActionHandlerTests {
             Assert.That(second, Has.Length.EqualTo(cubePortals + 1));
             Assert.That(second, Does.Contain(PortalSettings.PortalObjectId));
         });
+    }
+
+    // The end of a plot save, a build helper or another channel holds the plot's edit lock while it changes the cubes:
+    // a settings change waits for it, and goes to the cube that stands there then.
+    [Test]
+    public void Settings_WaitForTheEditLock([Values] bool portal) {
+        Vector3B cell = portal ? PortalCell : NoticeCell;
+        Task change;
+        lock (plot.EditLock) {
+            change = Task.Run(() => {
+                if (portal) {
+                    Portal(cell, "gate");
+                } else {
+                    Notice(cell, "gate", 3);
+                }
+            });
+            Assert.That(change.Wait(200), Is.False);
+            AddCube(cell, portal ? ConfigurableCubeType.UGCPortal : ConfigurableCubeType.UGCNotice);
+        }
+        Assert.That(change.Wait(10_000), Is.True);
+
+        Assert.That(portal ? PortalSettings.PortalName : NoticeSettings.Notice, Is.EqualTo("gate"));
     }
 
     [TestCase("taken", 0, 0, TestName = "Portal_NameOfAnotherPortal_Refused")]

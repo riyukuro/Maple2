@@ -246,6 +246,26 @@ public partial class FieldManager {
         return true;
     }
 
+    // Makes the portals of the plot's portal cubes again, from the cubes the plot holds: under the edit lock, or a
+    // portal cube removed meanwhile would leave its new portal behind. Only these: the map's exit, a quest's or an
+    // event's portal stays.
+    internal void RespawnCubePortals(Plot plot) {
+        lock (plot.EditLock) {
+            List<PlotCube> cubePortals = plot.Cubes.Values
+                .Where(cube => cube.ItemId is Constant.InteriorPortalCubeId && cube.Interact?.PortalSettings is not null)
+                .ToList();
+            foreach (PlotCube cube in cubePortals) {
+                RemovePortal(cube.Interact!.PortalSettings!.PortalObjectId);
+                cube.Interact.PortalSettings.PortalObjectId = 0;
+            }
+            foreach (PlotCube cube in cubePortals) {
+                if (SpawnCubePortal(cube) is { } portal) {
+                    Broadcast(PortalPacket.Add(portal));
+                }
+            }
+        }
+    }
+
     // A cube that left its outdoor plot leaves the field: its portal, its function, its door home and its maid.
     private void TakeCubeOffField(PlotCube cube, long ownerId) {
         if (cube.Interact?.PortalSettings is not null && fieldPortals != null) {

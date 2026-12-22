@@ -216,44 +216,30 @@ public partial class HomeActionHandler : FieldPacketHandler {
             return;
         }
 
-        if (!plot.Cubes.TryGetValue(coord, out PlotCube? cube)) {
-            Logger.Warning("Cube not found at {0}", coord);
-            return;
-        }
-
-        if (cube.Interact?.PortalSettings is null) {
-            Logger.Warning("Cube does not have portal settings at {0}", coord);
-            return;
-        }
-
-        IEnumerable<string> otherNames = plot.Cubes.Values
-            .Where(x => x.Id != cube.Id && x.Interact?.PortalSettings is not null)
-            .Select(x => x.Interact!.PortalSettings!.PortalName);
-        if (!HomeEditRules.PortalAllowed(name, method, destination, target, otherNames)) {
-            return;
-        }
-
-        cube.Interact.PortalSettings.PortalName = name;
-        cube.Interact.PortalSettings.Method = (PortalActionType) method;
-        cube.Interact.PortalSettings.Destination = (CubePortalDestination) destination;
-        cube.Interact.PortalSettings.DestinationTarget = target;
-
-        List<PlotCube> cubePortals = plot.Cubes.Values
-            .Where(x => x.ItemId is Constant.InteriorPortalCubeId && x.Interact?.PortalSettings is not null)
-            .ToList();
-
-        // Only the portals of the plot's own cubes are made again: the map's exit, a quest's or an event's portal stays.
-        foreach (PlotCube cubePortal in cubePortals) {
-            session.Field.RemovePortal(cubePortal.Interact!.PortalSettings!.PortalObjectId);
-            cubePortal.Interact.PortalSettings.PortalObjectId = 0;
-        }
-
-        foreach (PlotCube cubePortal in cubePortals) {
-            FieldPortal? fieldPortal = session.Field.SpawnCubePortal(cubePortal);
-            if (fieldPortal == null) {
-                continue;
+        // Under the edit lock: the end of a plot save puts the saved cubes in the place of the held ones.
+        lock (plot.EditLock) {
+            if (!plot.Cubes.TryGetValue(coord, out PlotCube? cube)) {
+                Logger.Warning("Cube not found at {0}", coord);
+                return;
             }
-            session.Field.Broadcast(PortalPacket.Add(fieldPortal));
+
+            if (cube.Interact?.PortalSettings is null) {
+                Logger.Warning("Cube does not have portal settings at {0}", coord);
+                return;
+            }
+
+            IEnumerable<string> otherNames = plot.Cubes.Values
+                .Where(x => x.Id != cube.Id && x.Interact?.PortalSettings is not null)
+                .Select(x => x.Interact!.PortalSettings!.PortalName);
+            if (!HomeEditRules.PortalAllowed(name, method, destination, target, otherNames)) {
+                return;
+            }
+
+            cube.Interact.PortalSettings.PortalName = name;
+            cube.Interact.PortalSettings.Method = (PortalActionType) method;
+            cube.Interact.PortalSettings.Destination = (CubePortalDestination) destination;
+            cube.Interact.PortalSettings.DestinationTarget = target;
+            session.Field.RespawnCubePortals(plot);
         }
 
         session.Housing.SaveHome();
@@ -267,18 +253,22 @@ public partial class HomeActionHandler : FieldPacketHandler {
             return;
         }
 
-        if (!plot.Cubes.TryGetValue(coord, out PlotCube? cube)) {
-            Logger.Warning("Cube not found at {0}", coord);
-            return;
-        }
+        PlotCube? cube;
+        // Under the edit lock, as a portal's settings are.
+        lock (plot.EditLock) {
+            if (!plot.Cubes.TryGetValue(coord, out cube)) {
+                Logger.Warning("Cube not found at {0}", coord);
+                return;
+            }
 
-        if (cube.Interact?.NoticeSettings is null) {
-            Logger.Warning("Cube does not have notice settings at {0}", coord);
-            return;
-        }
+            if (cube.Interact?.NoticeSettings is null) {
+                Logger.Warning("Cube does not have notice settings at {0}", coord);
+                return;
+            }
 
-        cube.Interact.NoticeSettings.Notice = notice;
-        cube.Interact.NoticeSettings.Distance = distance;
+            cube.Interact.NoticeSettings.Notice = notice;
+            cube.Interact.NoticeSettings.Distance = distance;
+        }
 
         session.Field?.Broadcast(HomeActionPacket.SendCubeNoticeSettings(cube, editing: false));
         session.Housing.SaveHome();

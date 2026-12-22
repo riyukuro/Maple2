@@ -2321,17 +2321,7 @@ public class HousingManager {
 
         StoreCubePrices();
 
-        List<PlotCube> cubePortals = plot.Cubes.Values
-            .Where(x => x.ItemId is Constant.InteriorPortalCubeId && x.Interact?.PortalSettings is not null)
-            .ToList();
-
-        foreach (PlotCube cubePortal in cubePortals) {
-            FieldPortal? fieldPortal = session.Field.SpawnCubePortal(cubePortal);
-            if (fieldPortal is null) {
-                continue;
-            }
-            session.Field.Broadcast(PortalPacket.Add(fieldPortal));
-        }
+        session.Field.RespawnCubePortals(plot);
 
         Vector3 position = Home.CalculateSafePosition(plot.Cubes.Values.ToList());
         foreach (FieldPlayer fieldPlayer in session.Field.Players.Values) {
