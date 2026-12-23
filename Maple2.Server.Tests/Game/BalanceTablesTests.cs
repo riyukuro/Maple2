@@ -198,6 +198,25 @@ public class BalanceTablesTests {
         });
     }
 
+    // What equipment sells for and what a quest pays: a factor of this server, and 1 for one it does not have.
+    [Test]
+    public void EveryShownFactorGoesOut() {
+        var constants = new ConstantsTable(SellPriceEliteMax: 900) {
+            EquipmentSellPriceFactors = new Dictionary<int, float> { [3] = 0.25f },
+            QuestRewardMesoFactors = new Dictionary<int, float> { [4] = 0f },
+        };
+        Set set = Read(BalanceTables.Of(Small(constants)));
+        Dictionary<long, float> factors = set.Sections[(byte) BalanceTables.Section.Factor]
+            .ToDictionary(row => row.Key, row => BitConverter.Int32BitsToSingle((int) row.Value.Single()));
+
+        Assert.Multiple(() => {
+            Assert.That(set.Texts["SellPriceEliteMax"], Is.EqualTo("900"));
+            Assert.That(factors, Has.Count.EqualTo(6 + Enum.GetValues<QuestType>().Length));
+            Assert.That(factors.Where(row => row.Value != 1), Is.EquivalentTo(new Dictionary<long, float> { [3003] = 0.25f, [5004] = 0f }));
+            Assert.That(Read(BalanceTables.Of(Small())).Sections[(byte) BalanceTables.Section.Factor].Values, Has.All.EqualTo(new long[] { BitConverter.SingleToInt32Bits(1f) }));
+        });
+    }
+
     private static TestGameSession Start(ExtensionSet agreed) {
         var test = new TestGameSession();
         test.Start();

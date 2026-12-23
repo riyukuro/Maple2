@@ -39,6 +39,7 @@ public sealed class BalanceTables {
         GuildHouse = 12,
         GuildNpc = 13,
         GuildProperty = 14,
+        Factor = 15,
     }
 
     // SHA-256 of the raw set, the raw set's size and the set deflated.
@@ -103,7 +104,8 @@ public sealed class BalanceTables {
         "MesoMarketProductUnit0", "MesoMarketProductUnit1", "MesoMarketProductUnit2", "MesoMarketProductUnit3",
         "MesoMarketProductUnit4", "MesoMarketProductUnit5", "MesoMarketProductUnit6", "MesoMarketProductUnit7",
         "MesoMarketProductUnit8", "MesoMarketProductUnit9", "NurturingEatMaxCount", "NurturingPlayMaxCount", "PartyRecallMerat",
-        "PetMaxLevel", "QuestRewardSAIgnoreLevel", "ReverseCoinMax", "SkillBookTreeAddTabFeeMerat", "SkillPointLimitLevel1",
+        "PetMaxLevel", "QuestRewardSAIgnoreLevel", "ReverseCoinMax", "SellPriceArtifactMax", "SellPriceEliteMax",
+        "SellPriceExcellentMax", "SellPriceLegendaryMax", "SellPriceNormalMax", "SellPriceRareMax", "SkillBookTreeAddTabFeeMerat", "SkillPointLimitLevel1",
         "SkillPointLimitLevel2", "StatPointLimit_cap", "StatPointLimit_dex", "StatPointLimit_hp", "StatPointLimit_int",
         "StatPointLimit_luk", "StatPointLimit_str", "StoreDepositMax", "StoreExpandMaxSlotCount", "StoreExpandPrice1Row",
         "StoreWithdrawMax", "TamingPetMaxPoint", "TradeFeePercent", "TradeMaxMeso", "TradeMinMeso", "TradeRequestDuration",
@@ -238,6 +240,11 @@ public sealed class BalanceTables {
         yield return (Section.GuildProperty, sources.Guild.Properties.Select(entry => ((long) entry.Key, new[] {
             entry.Value.Experience, entry.Value.FundMax, entry.Value.DonateMax,
         })).ToList());
+        // multicontrol type (3: an equipment's sell price by rarity, 5: a quest's mesos by quest type) and key: the factor's
+        // float bits. All of them, since a client row that this server does not have is factor 1 here.
+        yield return (Section.Factor, Enumerable.Range(1, 6).Select(rarity => (Key: Pair(3, rarity), Factor: sources.Constants.EquipmentSellPriceFactor(rarity)))
+            .Concat(Enum.GetValues<QuestType>().Select(type => (Key: Pair(5, (int) type), Factor: sources.Constants.QuestRewardMesoFactor(type))))
+            .Select(entry => (entry.Key, new long[] { BitConverter.SingleToInt32Bits(entry.Factor) })).ToList());
     }
 
     // The key of a row that is found by two numbers.
