@@ -774,6 +774,7 @@ public sealed class NpcScriptManager {
         int mood = scriptFunction.MaidMoodIncrease;
         int exp = scriptFunction.MaidClosenessIncrease;
         IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
+        SendMaidRewards(maid.Copy(), mood, exp, exps, constants.MaidAffinityMax);
         field.Scheduler.Schedule(() => {
             if (!MaidRules.StillPlaced(field.GetMaid(maidUid), maid) || maid.OwnerId != session.AccountId) {
                 return; // removed meanwhile: nothing was taken
@@ -802,6 +803,24 @@ public sealed class NpcScriptManager {
                 field.SaveMaid(maid);
             }
         });
+    }
+
+    // The mood and closeness lines of the reward box. The page that shows them is sent right after its function, before
+    // the field thread changes the maid, so they are worked out on a copy: what the maid gains, nothing at the end of
+    // a scale. The rank of a rank up is read from the field's maid, so the talker gets that maid first.
+    private void SendMaidRewards(Maid copy, int mood, int exp, IReadOnlyDictionary<int, int> exps, int affinityMax) {
+        int oldMood = copy.Mood;
+        if (mood != 0 && MaidRules.AddMood(copy, mood)) {
+            session.Send(NpcTalkPacket.MaidMood(copy.Mood - oldMood));
+        }
+        if (exp == 0 || MaidRules.IsAffinityLevelAtMax(copy, affinityMax, exps.Count)) {
+            return;
+        }
+        bool gradeUp = MaidRules.AddExp(copy, exp, exps, affinityMax);
+        if (gradeUp) {
+            session.Send(FieldMaidPacket.Add(copy));
+        }
+        session.Send(NpcTalkPacket.MaidAffinity(exp, gradeUp));
     }
 
     // Takes the salary and extends the contract, both stored in one transaction (at different times before). False when
