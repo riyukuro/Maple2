@@ -170,6 +170,22 @@ public class TickSyncCooldownTests : TriggerTestBase {
         Assert.That(drawn, Is.EqualTo(500), "one draw for the longer (two drew 680)");
     }
 
+    // The cast hands the player its uid and the time its motion ends at (the motion of 2 s, at the attack speed): a
+    // region that depends on the caster's state stays when the motion was played out.
+    [TestCase(100, 2_000)]
+    [TestCase(125, 1_600)]
+    [TestCase(200, 1_333)]
+    public void ACastTellsWhenItsMotionEnds(long attackSpeed, long motionMs) {
+        SetUp(cooldownSeconds: 0);
+        test.Session.Player.Stats.Values[BasicAttribute.AttackSpeed].Total = attackSpeed;
+        Cast();
+        long end = (long) typeof(FieldPlayer).GetField("motionEndTick", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.Session.Player)!;
+        Assert.Multiple(() => {
+            Assert.That(test.Session.Player.LastCastUid, Is.EqualTo(1));
+            Assert.That(end - Field.FieldTick, Is.EqualTo(motionMs));
+        });
+    }
+
     // The ingest reads chargingSkill from the played client's <basic><combo> (made-up rows).
     [Test]
     public void TheIngestReadsChargingSkillFromThePlayedClient() {

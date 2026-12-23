@@ -415,8 +415,16 @@ public static class SkillCastRules {
     // leaves the region its whole life, and a caster who walks on, jumps or is hit (no cancel is sent then) loses it at
     // its next fire. A cast taken counts as the skill state until the next sync. A caster who is dead or held by a stun
     // here holds none, whatever its client syncs.
-    public static bool HoldsRegions(ActorState synced, bool castSinceSync, bool dead, bool stunned) =>
-        !dead && !stunned && (castSinceSync || synced == ActorState.PcSkill);
+    // Chosen here: a cast played to its end keeps its region. At 1.5 times the speed the 3.5 s of 10100081 are over after
+    // 2.3 s, while its region fires for 2.9 s from the start of it; no packets show such a cast, and the motions of the
+    // three skills above outlast their regions at every speed.
+    public static bool HoldsRegions(ActorState synced, bool castSinceSync, bool playedOut, bool dead, bool stunned) =>
+        !dead && !stunned && (castSinceSync || playedOut || synced == ActorState.PcSkill);
+
+    // Whether a caster who left the skill state at a tick had played the motion to its end. The syncs come about every
+    // 100 ms, so one that comes that much early still counts.
+    public const long PlayedOutSlackMs = 100;
+    public static bool PlayedOut(long tick, long motionEndTick) => motionEndTick != long.MaxValue && tick >= motionEndTick - PlayedOutSlackMs;
 
     // The speed of a motion (calc_pc_asiR): the attack speed scales it between 0.1 and 1.5 times.
     public const int UnscaledMoveType = 3;

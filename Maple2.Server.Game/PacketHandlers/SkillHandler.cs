@@ -163,7 +163,7 @@ public class SkillHandler : FieldPacketHandler {
         SkillRecord? before = session.Player.ActiveSkills.Get(record.CastUid);
         bool laterMotion = SkillCastRules.LaterMotion(record.MotionPoint, record.SkillId, before?.SkillId, before?.MotionPoint ?? 0);
         session.Player.ActiveSkills.Add(record, startTick, SkillHitRules.CastKeepMs(record.Metadata, paths));
-        session.Player.CastTaken();
+        session.Player.CastTaken(record.CastUid, session.Config.MotionMs(record.Motion.MotionProperty));
         session.Field.Broadcast(SkillPacket.Use(record));
         session.Send(StatsPacket.Init(session.Player));
         session.Field.Broadcast(StatsPacket.Update(session.Player), session);
