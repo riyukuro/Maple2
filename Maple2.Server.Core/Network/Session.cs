@@ -651,6 +651,8 @@ public abstract partial class Session : IDisposable {
     // not cost the memory. A connection that carries a resumed session is as good as logged in.
     private bool Compresses => Extensions.Has(ServerExtension.PacketCompression) && !WaitsForLogin;
 
+    protected virtual PacketCompressor NewCompressor() => new();
+
     // Nothing is waited for, so no packet goes out later. The socket sends each write at once (Server.Accept): with a write
     // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them. A
     // client that takes compressed packets gets those that wait together in one frame.
@@ -703,9 +705,20 @@ public abstract partial class Session : IDisposable {
                 Logger.Error(end, "The end of {Session} failed", this);
             }
         } finally {
-            compressor?.Dispose();
+            DropCompressor();
         }
         return;
+
+        // It holds memory outside the runtime's. Its end writes the stream's last bytes, which can fail like any write to
+        // it, and an exception on this thread would end the whole server.
+        void DropCompressor() {
+            try {
+                compressor?.Dispose();
+            } catch (Exception ex) {
+                Logger.Debug(ex, "The end of a compressed stream failed");
+            }
+            compressor = null;
+        }
 
         void AddBatch() {
             if (batch.Count == 0) return;
@@ -713,11 +726,12 @@ public abstract partial class Session : IDisposable {
             (byte[] Buffer, int Length)? frame = null;
             if (!compressorFailed && (batch.Count > 1 || batch[0].Length >= PacketCompressor.MIN_BYTES)) {
                 try {
-                    frame = (compressor ??= new PacketCompressor()).Pack(batch);
+                    frame = (compressor ??= NewCompressor()).Pack(batch);
                 } catch (Exception ex) {
                     // The client reads plain packets at any time; only the stream cannot go on.
                     compressorFailed = true;
                     Logger.Warning(ex, "Packets to {Session} go on uncompressed", this);
+                    DropCompressor();
                 }
             }
             if (frame is { } packed) {

@@ -26,10 +26,11 @@ public sealed class PacketCompressor : IDisposable {
     private const int KEPT_BUFFER = 128 * 1024;
 
     private readonly byte[] varint = new byte[MAX_VARINT];
-    private readonly MemoryStream frame = new();
+    private readonly MemoryStream frame;
     private readonly DeflateStream deflate;
 
-    public PacketCompressor() {
+    public PacketCompressor(MemoryStream? frame = null) {
+        this.frame = frame ??= new MemoryStream();
         deflate = new DeflateStream(frame, CompressionLevel.Fastest, leaveOpen: true);
     }
 
@@ -80,7 +81,13 @@ public sealed class PacketCompressor : IDisposable {
         return (frame.GetBuffer(), length);
     }
 
-    public void Dispose() => deflate.Dispose();
+    public void Dispose() {
+        try {
+            deflate.Dispose();
+        } finally {
+            frame.Dispose();
+        }
+    }
 
     /// <summary>The bytes a packet's length takes in a frame.</summary>
     public static int SizeOf(int value) {

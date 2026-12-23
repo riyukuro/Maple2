@@ -42,6 +42,9 @@ public class SessionResumeTests {
 
         public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
 
+        public PacketCompressionTests.Output? Stream;
+        protected override PacketCompressor NewCompressor() => new(Stream = new PacketCompressionTests.Output());
+
         // As after the key exchange: packets are compressed from here on.
         public void LogIn() => AccountId = 1;
 
@@ -644,6 +647,25 @@ public class SessionResumeTests {
         }
         Assert.That(took, Is.InRange(450, 1500));
         Assert.That(session.Got(), Is.EqualTo(new[] { 0 }), "a session that closes handles nothing");
+    }
+
+    // A held session has no connection, so it keeps no stream either; the next connection makes its own.
+    [Test]
+    public void ALostConnection_GivesItsStreamBack() {
+        using var client = new Client();
+        using HeldSession session = Login(client, compressed: true);
+        Send(session, 1, 2, 3);
+        Until(() => client.Got().Length == 3, "the first states came");
+        PacketCompressionTests.Output first = session.Stream!;
+        Hold(client, session);
+        Until(() => first.Closed, "the lost connection's stream is closed");
+        var by = (HeldSession) Reconnect(client, session);
+        Send(session, 4, 5);
+        Until(() => client.Got().Length == 5, "the later states came");
+        Assert.That(session.Stream, Is.SameAs(first));
+        Assert.That(by.Stream!.Closed, Is.False);
+        session.Disconnect();
+        Until(() => by.Stream.Closed, "the new connection's stream is closed");
     }
 
     [Test]

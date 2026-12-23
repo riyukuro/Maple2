@@ -71,8 +71,32 @@ public class PacketCompressionTests {
         }
     }
 
+    // What a compressor writes to: knows whether it was closed with it, and fails when told to.
+    internal sealed class Output : MemoryStream {
+        public volatile bool Fails;
+        public volatile bool Closed;
+
+        public override void Write(byte[] buffer, int offset, int count) {
+            if (Fails) throw new IOException("no stream");
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer) {
+            if (Fails) throw new IOException("no stream");
+            base.Write(buffer);
+        }
+
+        protected override void Dispose(bool disposing) {
+            Closed = true;
+            base.Dispose(disposing);
+        }
+    }
+
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
+        public Output? Stream;
+        public bool NoCompressor;
         protected override PatchType Type => PatchType.Ignore;
+        protected override PacketCompressor NewCompressor() => NoCompressor ? throw new OutOfMemoryException() : new PacketCompressor(Stream = new Output());
         public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
         public void LogIn() => AccountId = 1;
         // Packets that wait together: queued before the worker that sends them is there.
@@ -124,6 +148,13 @@ public class PacketCompressionTests {
             int n = client.GetStream().Read(data, have, data.Length - have);
             Assert.That(n, Is.GreaterThan(0), "the connection is open");
             have += n;
+        }
+
+        // The connection breaks while packets go out.
+        public void Drop() {
+            for (int i = 0; i < 20; i++) Session.Send(Packet(SendOp.UserSync, 60, i));
+            client.LingerState = new LingerOption(true, 0);
+            client.Close();
         }
 
         public void Dispose() {
@@ -270,6 +301,68 @@ public class PacketCompressionTests {
         }
         Assert.That(got, Is.EqualTo(packets.Length));
         closing.Join(5000);
+    }
+
+    // The stream breaks: that connection goes on with plain packets, the stream's memory is given back at once, and its end,
+    // which fails too, does not reach the server.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WithoutAStream_ThePacketsGoOnPlain(bool fromTheStart) {
+        using var link = new Link(ServerExtension.PacketCompression);
+        link.Session.NoCompressor = fromTheStart;
+        link.Session.LogIn();
+        byte[][] packets = Enumerable.Range(1, 5).Select(i => Packet(SendOp.UserSync, 60, i)).ToArray();
+        if (!fromTheStart) {
+            link.Session.Send(packets[0]);
+            Assert.That(new Reader().Unpack(link.Next()).Single(), Is.EqualTo(packets[0]));
+            link.Session.Stream!.Fails = true;
+        }
+        foreach (byte[] packet in packets) {
+            link.Session.Send(packet);
+            Assert.That(link.Next(), Is.EqualTo(packet));
+        }
+        Assert.That(link.Session.Stream?.Closed, Is.EqualTo(fromTheStart ? null : (bool?) true));
+        Assert.That(link.Session.Closed, Is.False);
+    }
+
+    // A client may answer the hello again at any time. Its stream stays the one it has.
+    [Test]
+    public void AnAnswerThatChangesTheAgreement_LeavesTheStreamAsItIs() {
+        using var link = new Link(ServerExtension.PacketCompression);
+        link.Session.LogIn();
+        var reader = new Reader();
+        for (int i = 0; i < 6; i++) {
+            bool agreed = i % 2 == 0;
+            link.Session.Agree(agreed ? [ServerExtension.PacketCompression] : []);
+            byte[] packet = Packet(SendOp.UserSync, 60, i);
+            link.Session.Send(packet);
+            byte[] next = link.Next();
+            Assert.That(IsFrame(next), Is.EqualTo(agreed));
+            Assert.That(agreed ? reader.Unpack(next).Single() : next, Is.EqualTo(packet));
+        }
+    }
+
+    // Its memory is not the runtime's, so nothing but the end of the connection gives it back.
+    [Test]
+    public void AThousandConnections_LeaveNoStreamBehind() {
+        var streams = new System.Collections.Concurrent.ConcurrentBag<Output>();
+        System.Threading.Tasks.Parallel.For(0, 1000, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 16 }, i => {
+            using var link = new Link(ServerExtension.PacketCompression);
+            link.Session.LogIn();
+            link.Session.Send(Packet(SendOp.UserSync, 60, i));
+            Assert.That(IsFrame(link.Next()), Is.True);
+            streams.Add(link.Session.Stream!);
+            switch (i % 5) {
+                case 0: link.Session.Disconnect(); break;
+                case 1: link.Session.Cut(); break;
+                case 2: link.Session.Dispose(); break;
+                case 3: link.Drop(); break; // in the middle of what the server sends
+                case 4 when i % 25 == 4: link.Session.CutAfterSend(); break;
+            }
+            Assert.That(SpinWait.SpinUntil(() => i % 25 is 9 or 14 or 19 or 24 || link.Session.Closed, 10000), Is.True, $"closed {i}");
+        });
+        Assert.That(streams, Has.Count.EqualTo(1000));
+        Assert.That(SpinWait.SpinUntil(() => streams.All(stream => stream.Closed), 10000), Is.True, $"open: {streams.Count(stream => !stream.Closed)}");
     }
 
     [Test]
