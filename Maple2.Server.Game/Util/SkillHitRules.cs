@@ -53,6 +53,12 @@ public static class SkillHitRules {
 
     public static bool PointMoved(Vector3 point, Vector3 cast) => !Finite(point) || !Finite(cast) || Vector3.Distance(point, cast) > PointSlack;
 
+    // Whether an attack point packet's position is neither the cast's nor, once a held skill's motion went round (loops),
+    // the player's own: a held skill that moves the player (GMS2 10100291, a rush with the shield) sends its later points
+    // from where the player is by then, up to 13 from the last synced position in the recorded packets.
+    public static bool PointElsewhere(Vector3 point, Vector3 cast, Vector3 player, bool held, int loops) =>
+        PointMoved(point, cast) && !(held && loops > 0 && Finite(point) && Vector3.Distance(point, player) <= TargetMargin);
+
     public static float ImpactReach(float rangeDistance) {
         float distance = MathF.Max(0f, rangeDistance);
         return MathF.Max(ImpactFactor * distance, distance + ImpactExtra);
@@ -723,6 +729,13 @@ public sealed class SkillHitBudget {
 
     // What the last taken attack point packet would have been refused for with enforce set; null when nothing.
     public string? Unenforced { get; private set; }
+    // A loop of a held motion the client told with a tick sync, taken or not: its count is what the attack point packets
+    // carry as their iteration (CSkillRecord::m_nSendCount, one more after each sync, skillrecord.cpp:441-450). A charged
+    // skill fires its first attack point only after the loops it was held for, so that one starts at any count up to here.
+    public void CountLoop() => Loops++;
+
+    public int Loops { get; private set; }
+
 
     // maxCount: the most attacks the packet may declare (SkillHitRules.MaxAttacks). intervalMs: the shortest time
     // between two iterations of a held skill (SkillHitRules.HeldInterval), 0 when not known. lag: the session's
@@ -748,7 +761,9 @@ public sealed class SkillHitBudget {
         long due = tick;
         bool early = false;
         if (iterations.TryGetValue(attackPoint, out int last)) {
-            if (!held || iteration != last + 1) {
+            // The next one, or a later one the client told the loops of: two syncs can come in one frame, and the point
+            // between them is never sent.
+            if (!held || iteration != last + 1 && (iteration <= last || iteration > Loops)) {
                 return false;
             }
             due = dueTicks.GetValueOrDefault(attackPoint, tick);
@@ -761,7 +776,7 @@ public sealed class SkillHitBudget {
             } else {
                 early = earlyBy > 0;
             }
-        } else if (iteration != 0) {
+        } else if (iteration != 0 && (!held || iteration < 0 || iteration > Loops)) {
             return false;
         }
 

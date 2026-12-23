@@ -218,7 +218,7 @@ public class SkillHandler : FieldPacketHandler {
         // An attack point packet outside what a cast sends (SkillHitRules) is dropped: nothing is declared or relayed. The
         // client's point carries its own cast position (stateskill.cpp:1376), the one it sent with the use, so the point is
         // held to that, not to where the server stood a cast too far from the player.
-        bool taken = !SkillHitRules.PointMoved(position, record.SentPosition) && SkillHitRules.Finite(direction)
+        bool taken = !SkillHitRules.PointElsewhere(position, record.SentPosition, session.Player.Position, record.Metadata.Property.ContinueSkill, record.Hits.Loops) && SkillHitRules.Finite(direction)
             && record.Hits.TakePoint(attackPoint, iterations, record.Metadata.Property.ContinueSkill, count, session.Field.FieldTick,
                 SkillHitRules.MaxAttacks(record.Attack.TargetCount, record.Attack.Arrow.NonTarget == SkillTargetType.Owner),
                 session.Config.HeldInterval(record.Motion.MotionProperty, record.CastUid), session.Config.Lag, CastCheckSetting.Enforce);
@@ -693,6 +693,7 @@ public class SkillHandler : FieldPacketHandler {
         }
 
         record.ServerTick = packet.ReadInt();
+        record.Hits.CountLoop();
         // A sync forgets what the cast's point groups hit only as often as the client sends one: at each loop end of
         // a looping motion (SkillHitBudget.Sync). A sync is refused only when the motion's sequence is known to have
         // no loop and the skill does not continue while held. A sync refused here is still taken for the rest.
