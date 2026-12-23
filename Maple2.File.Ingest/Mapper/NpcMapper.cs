@@ -119,6 +119,14 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     private static bool RawBool(string attributes, string name) =>
         RawAttribute(attributes, name) is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
+    // additionalEffect rewardCodes with their rewardLevels, in order; a code with no level listed is level 1. Null
+    // when there is none.
+    public static NpcMetadataBuff[]? RewardBuffs(int[]? codes, short[]? levels) {
+        NpcMetadataBuff[] buffs = (codes ?? []).Select((code, i) => new NpcMetadataBuff(code, i < (levels?.Length ?? 0) ? levels![i] : 1))
+            .Where(buff => buff.Id > 0).ToArray();
+        return buffs.Length == 0 ? null : buffs;
+    }
+
     public static int[]? ParseSummonNpcIds(string xml) {
         Match match = Regex.Match(xml, "<aiInfo\\b[^>]*\\bsummonNpcIDs=\"([^\"]*)\"");
         if (!match.Success) {
@@ -343,7 +351,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 Collision: data.collision.shape == "box" ? new NpcMetadataCollision(
                     Dimensions: new Vector3(data.collision.width, data.collision.depth, data.collision.height),
                     Offset: new Vector3(data.collision.widthOffset, data.collision.depthOffset, data.collision.heightOffset)
-                ) : null),
+                ) : null,
+                RewardBuffs: RewardBuffs(data.additionalEffect.rewardCodes, data.additionalEffect.rewardLevels)),
             DropInfo: new NpcMetadataDropInfo(
                 DropDistanceBase: data.dropiteminfo.dropDistanceBase,
                 DropDistanceRandom: data.dropiteminfo.dropDistanceRandom,

@@ -120,7 +120,8 @@ public static class PlayedNpcFields {
         if (!SameSkills(pack.Skill.Entries, skills)) {
             counts.Skills++;
         }
-        if (!pack.Property.Buffs.SequenceEqual(client.Property.Buffs)) {
+        if (!pack.Property.Buffs.SequenceEqual(client.Property.Buffs)
+            || !(pack.Property.RewardBuffs ?? []).SequenceEqual(client.Property.RewardBuffs ?? [])) {
             counts.Buffs++;
         }
         NpcMetadataDropInfo drop = pack.DropInfo;
@@ -177,7 +178,11 @@ public static class PlayedNpcFields {
                 SummonNpcIds = summonIds,
             },
             Skill = pack.Skill with { Entries = skills },
-            Property = pack.Property with { Buffs = client.Property.Buffs, Capsule = client.Property.Capsule },
+            Property = pack.Property with {
+                Buffs = client.Property.Buffs,
+                Capsule = client.Property.Capsule,
+                RewardBuffs = client.Property.RewardBuffs,
+            },
             Dead = pack.Dead with { ExtendRoomTime = client.Dead.ExtendRoomTime },
             Action = pack.Action with { Actions = client.Action.Actions, MoveArea = moveArea },
             DropInfo = drop with {

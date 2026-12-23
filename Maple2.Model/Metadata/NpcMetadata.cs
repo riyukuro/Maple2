@@ -92,7 +92,10 @@ public record NpcMetadataBasic(
 public record NpcMetadataProperty(
     NpcMetadataBuff[] Buffs,
     NpcMetadataCapsule Capsule,
-    NpcMetadataCollision? Collision);
+    NpcMetadataCollision? Collision,
+    // The additionalEffect rewardCodes and rewardLevels lists: buffs the npc's death gives (npcdata.cpp:1590-1593).
+    // Null when the row has none or was ingested before the field existed.
+    NpcMetadataBuff[]? RewardBuffs = null);
 
 
 public record NpcMetadataBuff(int Id, int Level);
