@@ -2,7 +2,10 @@ using System.Collections.Generic;
 using System.Text.Json;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Parser.Xml.Object;
+using Maple2.Model.Common;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game;
+using Serilog;
 
 namespace Maple2.Server.Tests.Ingest;
 
@@ -34,5 +37,20 @@ public class CubeTrapIngestTests {
         Table table = new CubeTrapTable(new Dictionary<int, CubeTrapTable.Entry> { [50300004] = new(70000141, 1, 0) });
         var read = (CubeTrapTable) JsonSerializer.Deserialize<Table>(JsonSerializer.Serialize(table))!;
         Assert.That(read.Entries[50300004], Is.EqualTo(new CubeTrapTable.Entry(70000141, 1, 0)));
+    }
+
+    // A database ingested before the row was read loads (TableMetadataStorage gives the empty table), and the start says so once.
+    [Test]
+    public void ServerStart_WarnsOnceWithoutTheRow() {
+        var lines = new List<string>();
+        using Serilog.Core.Logger logger = new LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        GameServer.WarnWithoutCubeTraps(new CubeTrapTable(new Dictionary<int, CubeTrapTable.Entry>()), logger);
+        Assert.That(lines, Is.Empty);
+        GameServer.WarnWithoutCubeTraps(CubeTrapTable.Empty, logger);
+        Assert.That(lines, Has.Count.EqualTo(1).And.One.Contains(TableNames.CUBE_TRAP));
+    }
+
+    private sealed class Lines(List<string> lines) : Serilog.Core.ILogEventSink {
+        public void Emit(Serilog.Events.LogEvent logEvent) => lines.Add(logEvent.RenderMessage());
     }
 }
