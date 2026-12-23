@@ -286,10 +286,12 @@ public static class QuestRules {
 
     // The items a completion takes: those of the item_exist conditions, each by its condition's value, in the order of
     // the conditions. An item two conditions name (none does) is taken once, by the larger value, as one held count
-    // meets both. item_inven takes none: KR 90000794 asks for the pet 61000002 with it where NA has item_exist, and no
-    // completion of it is known. Chosen here: the pet, which may be a raised one, stays.
+    // meets both. A pet is never taken: 90000794 (the only quest that asks for one, 61000002) has item_exist in NA and
+    // item_inven, which takes nothing, in KR, and no completion of it is known. Chosen here: the player's pet, which may
+    // be a raised one, stays in both.
     public static List<(int ItemId, int Amount)> ItemsTaken(IEnumerable<ConditionMetadata> conditions) =>
-        conditions.Where(condition => condition.Type == ConditionType.item_exist && HeldItem(condition) != 0 && condition.Value > 0)
+        conditions.Where(condition => condition.Type == ConditionType.item_exist && HeldItem(condition) != 0 && condition.Value > 0
+                                         && !new ItemType(HeldItem(condition)).IsPet)
             .GroupBy(HeldItem)
             .Select(group => (group.Key, (int) Math.Min(int.MaxValue, group.Max(condition => condition.Value))))
             .ToList();

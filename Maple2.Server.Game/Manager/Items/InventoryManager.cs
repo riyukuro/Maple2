@@ -1426,15 +1426,17 @@ public class InventoryManager {
     }
 
     // The bag stacks a quest's completion takes for its items (QuestRules.ItemsTaken: each item once), over as many
-    // stacks as the amount needs, in bag order. The summoned pet stays, and of several pets the least raised goes first
-    // (90000793 and 90000794 ask for pet items). Null when the bag does not hold one of them in full; with partial, what it holds.
+    // stacks as the amount needs, the one worth least to the player first: the lower rarity, then the bound one, then the one
+    // that expires first, then bag order. Null when the bag does not hold one of them in full; with partial, what it holds.
     public IReadOnlyList<(long Uid, int Amount)>? PlanQuestItems(IEnumerable<(int ItemId, int Amount)> wanted, bool partial) {
         lock (session.Item) {
             var plan = new List<(long Uid, int Amount)>();
             foreach ((int itemId, int amount) in wanted) {
                 int remaining = amount;
-                foreach (Item item in Filter(item => item.Id == itemId && item.IsSpendable() && item.Uid != session.SummonedPetUid)
-                             .OrderBy(item => item.Pet?.Level ?? 0).ThenBy(item => item.Pet?.Exp ?? 0)) {
+                foreach (Item item in Filter(item => item.Id == itemId && item.IsSpendable())
+                             .OrderBy(item => item.Rarity)
+                             .ThenBy(item => item.Transfer?.Binding == null)
+                             .ThenBy(item => item.ExpiryTime > 0 ? item.ExpiryTime : long.MaxValue)) {
                     if (remaining <= 0) {
                         break;
                     }

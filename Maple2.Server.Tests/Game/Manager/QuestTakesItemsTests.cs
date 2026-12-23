@@ -314,21 +314,39 @@ public class QuestTakesItemsTests {
         Assert.That((Held(ItemA), Held(RewardId)), Is.EqualTo((1, 1)));
     }
 
-    // Of several pets the least raised is taken.
+    // NA 90000794 asks for the pet 61000002 with item_exist: the player's pet, which may be a raised one, stays.
     [Test]
-    public void PlanQuestItems_TakesTheLeastRaisedPet() {
-        for (int i = 0; i < 3; i++) {
-            test.Store(TestGameSession.Metadata(ItemA, slotMax: 1));
+    public void Complete_APetIsNotTaken() {
+        const int petId = 61000002;
+        test.Store(TestGameSession.Metadata(petId, slotMax: 1));
+        GameSession session = Start();
+        Quest quest = Quest(90000794, RewardId, Wants(petId, 1));
+
+        Assert.That(session.Quest.Complete(quest), Is.True);
+
+        Assert.That((Held(petId), Stored(petId), Held(RewardId)), Is.EqualTo((1, 1L, 1)));
+    }
+
+    // Of several stacks the one worth least goes first, whatever its place in the bag: the lower rarity, then the bound
+    // one, then the one that expires first.
+    [Test]
+    public void PlanQuestItems_TakesTheStackWorthLeastFirst() {
+        foreach (int rarity in new[] { 4, 1, 1, 1, 1 }) {
+            test.Store(TestGameSession.Metadata(ItemA, slotMax: 5), 5, rarity: rarity);
         }
         GameSession session = Start();
-        GameItem[] pets = session.Item.Inventory.Find(ItemA).ToArray();
-        Assume.That(pets, Has.Length.EqualTo(3));
-        pets[0].Pet = new ItemPet { Level = 5, Exp = 1 };
-        pets[1].Pet = new ItemPet { Level = 1, Exp = 7 };
-        pets[2].Pet = new ItemPet { Level = 1, Exp = 3 };
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        GameItem rare = session.Item.Inventory.Find(ItemA).Single(item => item.Rarity == 4);
+        GameItem[] stacks = session.Item.Inventory.Find(ItemA).Where(item => item.Rarity == 1).ToArray();
+        Assume.That(stacks, Has.Length.EqualTo(4));
+        stacks[1].ExpiryTime = now + 7200;
+        stacks[2].ExpiryTime = now + 3600;
+        stacks[3].Transfer = new ItemTransfer(binding: new ItemBinding(test.CharacterId, "Bound"));
 
-        Assert.That(session.Item.Inventory.PlanQuestItems([(ItemA, 2)], partial: false), Is.EqualTo(new[] { (pets[2].Uid, 1), (pets[1].Uid, 1) }));
-        Assert.That(session.Item.Inventory.PlanQuestItems([(ItemA, 4)], partial: false), Is.Null);
+        Assert.That(session.Item.Inventory.PlanQuestItems([(ItemA, 23)], partial: false), Is.EqualTo(new[] {
+            (stacks[3].Uid, 5), (stacks[2].Uid, 5), (stacks[1].Uid, 5), (stacks[0].Uid, 5), (rare.Uid, 3),
+        }));
+        Assert.That(session.Item.Inventory.PlanQuestItems([(ItemA, 26)], partial: false), Is.Null);
     }
 
     [Test]
