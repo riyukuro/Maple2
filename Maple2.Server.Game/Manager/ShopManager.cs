@@ -162,8 +162,7 @@ public sealed class ShopManager {
         this.systemShopKind = systemShopKind;
         listDay = (DateTime.Now + ShopRules.ClockTolerance).Date;
 
-        session.Send(ShopPacket.Open(activeShop, shopNpcId));
-        session.Send(ShopPacket.LoadItems(activeShop.Items.Values));
+        SendShop(activeShop);
         if (!metadata.IsOnlySell) {
             session.Send(ShopPacket.BuyBackItemCount((short) buyBackItems.Count));
             if (buyBackItems.Count > 0) {
@@ -254,42 +253,20 @@ public sealed class ShopManager {
         List<ShopItemMetadata> shopItemMetadatas = ShopShowItemRules.Filter(allShopItems.Values, hidden).ToList();
 
         if (metadata.EnableReset) {
-            int minItemCount = metadata.RestockData.MinItemCount;
-            if (shopItemMetadatas.Count < metadata.RestockData.MinItemCount) {
-                minItemCount = shopItemMetadatas.Count;
-            }
-
-            int failSafe = 0;
-            const int maxIterations = 10;
-
-            while (items.Count < minItemCount && failSafe < maxIterations) {
-                foreach (ShopItemMetadata shopItemMetadata in shopItemMetadatas) {
-                    if (items.Count >= metadata.RestockData.MaxItemCount) {
-                        break;
-                    }
-
-                    if (items.ContainsKey(shopItemMetadata.Id)) {
-                        continue;
-                    }
-
-                    if (Random.Shared.Next(10000) > shopItemMetadata.Probability) {
-                        continue;
-                    }
-
-                    Item? item = session.Field?.ItemDrop.CreateItem(shopItemMetadata.ItemId, shopItemMetadata.Rarity, shopItemMetadata.SellUnit);
-                    if (item == null) {
-                        continue;
-                    }
-
-                    var shopItem = new ShopItem(shopItemMetadata) {
-                        Item = item,
-                    };
-                    items.Add(shopItemMetadata.Id, shopItem);
+            int count = ShopRules.RollCount(metadata.RestockData.MinItemCount, metadata.RestockData.MaxItemCount, Random.Shared);
+            foreach (ShopItemMetadata shopItemMetadata in ShopRules.RollOrder(shopItemMetadatas, Random.Shared)) {
+                if (items.Count >= count) {
+                    break;
                 }
-                failSafe++;
-            }
-            if (failSafe >= maxIterations) {
-                logger.Warning("GetShopItems: Fail safe triggered after {MaxIterations} iterations for shop {ShopId}", maxIterations, metadata.Id);
+
+                Item? item = session.Field?.ItemDrop.CreateItem(shopItemMetadata.ItemId, shopItemMetadata.Rarity, shopItemMetadata.SellUnit);
+                if (item == null) {
+                    continue;
+                }
+
+                items.Add(shopItemMetadata.Id, new ShopItem(shopItemMetadata) {
+                    Item = item,
+                });
             }
         } else {
             foreach (ShopItemMetadata shopItemMetadata in shopItemMetadatas) {
@@ -422,8 +399,7 @@ public sealed class ShopManager {
         }
         activeShop = CreateInstancedShop(shop.Metadata, data, data.RestockTime);
         session.Send(ShopPacket.InstantRestock());
-        session.Send(ShopPacket.Open(activeShop, shopNpcId));
-        session.Send(ShopPacket.LoadItems(activeShop.Items.Values));
+        SendShop(activeShop);
     }
 
     public void Refresh() {
@@ -448,8 +424,21 @@ public sealed class ShopManager {
         }
 
         listDay = (DateTime.Now + ShopRules.ClockTolerance).Date;
-        session.Send(ShopPacket.Open(activeShop, shopNpcId));
-        session.Send(ShopPacket.LoadItems(activeShop.Items.Values));
+        SendShop(activeShop);
+    }
+
+    // The shop and its products. A product packet counts its rows in one byte, and the client shows the list once it
+    // holds as many as the shop named (UIShopDialog::ReadProducts, uishopdialog.cpp:1649), so a longer list goes in
+    // several packets.
+    private void SendShop(Shop shop) {
+        session.Send(ShopPacket.Open(shop, shopNpcId));
+        if (shop.Items.Count == 0) {
+            session.Send(ShopPacket.LoadItems([]));
+            return;
+        }
+        foreach (ShopItem[] items in shop.Items.Values.Chunk(byte.MaxValue)) {
+            session.Send(ShopPacket.LoadItems(items));
+        }
     }
 
     // The shown product counts the buy even when its row was not stored (CreateShopItemData skips a failed insert),
