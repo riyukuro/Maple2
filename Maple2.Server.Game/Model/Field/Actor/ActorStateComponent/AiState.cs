@@ -39,7 +39,11 @@ public class AiState {
     private readonly HashSet<Entry> battleCoolNodes = new(ReferenceEqualityComparer.Instance);
     // The field tick from which the battle tree may cast again without a pace of its own (HasNoPace).
     private long noPaceCastTick;
+    // The health phases (<reserved>) that are still to come: each runs once.
     private List<Node> reservedNodes = new List<Node>();
+    // The phases whose health was passed and that have not started yet, and the one that was started last.
+    private readonly List<Node> passedPhases = [];
+    private Node? startedPhase;
 
     private enum DecisionTreeType {
         None,
@@ -186,6 +190,7 @@ public class AiState {
             // at the death, RunDeathBattleEnd). The tree was set here and then never pushed.
             if (currentTree == DecisionTreeType.Battle) {
                 ClearStack();
+                KeepPassedPhases();
                 LogBattle("end", actor.BattleState.LostReason, AiMetadata.BattleEndAni);
                 // The battle tree's target node has no say once the battle is over: the npc looks for its next target
                 // in its own sight, as before its first battle. It used to keep the node's window, so a monster that
@@ -238,15 +243,27 @@ public class AiState {
 
         lastEvaluated = AiMetadata;
 
-        foreach (var node in reservedNodes.ToList()) {
+        // A passed phase takes the battle tree's place at once, but waits for a phase that still runs. Retail runs:
+        // Varrekant (29000203) passes 75% and 38% within 4 s and 6.9 s in two fights, and both phases run to their end one
+        // after the other; Landevian (23501111) passes 30% 5.5 s after 40%, before that phase's first cast, and Mason
+        // (24120001) 40%, 39% and 34% within 1.2 s, the same. Before, the later phase cut the running one off, and of
+        // phases passed in one update only the last ran: Varrekant's first phase also sets the trigger value that says
+        // it ended. Phases passed in one update run in the file's order (chosen here, no recorded fight tells).
+        foreach (Node node in reservedNodes.ToList()) {
             if (ProcessCondition((dynamic) node)) {
-                ClearStack();
-                if (KeepsBattle(node)) {
-                    HoldBattle();
-                }
                 reservedNodes.Remove(node);
-                Push(node);
+                passedPhases.Add(node);
             }
+        }
+        if (passedPhases.Count > 0 && !PhaseRuns) {
+            Node phase = passedPhases[0];
+            passedPhases.RemoveAt(0);
+            ClearStack();
+            if (KeepsBattle(phase)) {
+                HoldBattle();
+            }
+            Push(phase);
+            startedPhase = phase;
         }
 
         if (aiStack.Count == 0) {
@@ -258,6 +275,19 @@ public class AiState {
         }
 
         RunStack(tickCount);
+    }
+
+    // Whether the phase started last still has nodes to run: it is the bottom of the stack until then.
+    private bool PhaseRuns => startedPhase is not null && aiStack.Count > 0 && ReferenceEquals(aiStack[0].Node, startedPhase);
+
+    // The battle ended with the npc alive: a phase that was passed but had not started is still to come, at its health.
+    private void KeepPassedPhases() {
+        if (passedPhases.Count == 0) {
+            return;
+        }
+        Node[] all = AiMetadata!.Reserved;
+        reservedNodes = reservedNodes.Concat(passedPhases).OrderBy(node => Array.IndexOf(all, node)).ToList();
+        passedPhases.Clear();
     }
 
     // Both battleEnd kinds run at the death: onlyDead="true" only then, a plain one also when a battle ends
@@ -274,6 +304,7 @@ public class AiState {
         currentTask = null;
         currentLimitTick = 0;
         ClearStack();
+        passedPhases.Clear();
         if (battleEnd is null) {
             currentTree = DecisionTreeType.None;
             return;
