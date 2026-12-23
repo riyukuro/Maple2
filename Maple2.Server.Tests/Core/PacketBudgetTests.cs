@@ -36,7 +36,7 @@ public class PacketBudgetTests {
     public void PutBack() => PacketBudget.Enforce = enforce;
 
     private static int Taken(PacketBudget budget, Kind kind, int count, long now) =>
-        Enumerable.Range(0, count).Count(i => budget.Take(kind, now, false, out _) == Verdict.Handle);
+        Enumerable.Range(0, count).Count(i => budget.Take(kind, now, out _) == Verdict.Handle);
 
     [Test]
     public void OnlyLogTurnsItOff() {
@@ -69,7 +69,7 @@ public class PacketBudgetTests {
         foreach ((Kind kind, int second, int five, _) in Played) {
             Assert.That(Taken(budget, kind, five * 3, 10_000), Is.EqualTo(five * 3), kind.ToString());
             for (int i = 0; i < second; i++) {
-                Assert.That(budget.Take(kind, 10_000 + i * 1000 / second, false, out _), Is.EqualTo(Verdict.Handle), $"{kind} {i}");
+                Assert.That(budget.Take(kind, 10_000 + i * 1000 / second, out _), Is.EqualTo(Verdict.Handle), $"{kind} {i}");
             }
         }
     }
@@ -92,7 +92,7 @@ public class PacketBudgetTests {
         foreach ((Kind kind, _, _, int minute) in Played) {
             int count = minute * 3;
             for (int i = 0; i < count * 10; i++) { // ten minutes
-                Assert.That(budget.Take(kind, i * 60_000L / count, false, out _), Is.EqualTo(Verdict.Handle), $"{kind} {i}");
+                Assert.That(budget.Take(kind, i * 60_000L / count, out _), Is.EqualTo(Verdict.Handle), $"{kind} {i}");
             }
         }
     }
@@ -103,12 +103,12 @@ public class PacketBudgetTests {
         Taken(budget, Kind.Position, PacketBudget.Position.Burst, 0);
         Taken(budget, Kind.Request, PacketBudget.Request.Burst, 0);
         Assert.Multiple(() => {
-            Assert.That(budget.Take(Kind.Position, 0, false, out _), Is.EqualTo(Verdict.Drop));
-            Assert.That(budget.Take(Kind.Request, 0, false, out long wait), Is.EqualTo(Verdict.Wait));
+            Assert.That(budget.Take(Kind.Position, 0, out _), Is.EqualTo(Verdict.Drop));
+            Assert.That(budget.Take(Kind.Request, 0, out long wait), Is.EqualTo(Verdict.Wait));
             Assert.That(wait, Is.EqualTo(PacketBudget.Request.RefillMs));
-            Assert.That(budget.Take(Kind.Request, wait, true, out _), Is.EqualTo(Verdict.Handle));
-            Assert.That(budget.Take(Kind.Fight, 0, false, out _), Is.EqualTo(Verdict.Handle), "the other budgets are full");
-            Assert.That(budget.Take(Kind.Clock, 0, false, out _), Is.EqualTo(Verdict.Handle));
+            Assert.That(budget.Take(Kind.Request, wait, out _), Is.EqualTo(Verdict.Handle));
+            Assert.That(budget.Take(Kind.Fight, 0, out _), Is.EqualTo(Verdict.Handle), "the other budgets are full");
+            Assert.That(budget.Take(Kind.Clock, 0, out _), Is.EqualTo(Verdict.Handle));
         });
     }
 
@@ -116,7 +116,7 @@ public class PacketBudgetTests {
         for (int second = 0; second < seconds; second++) {
             int count = packetsIn(second);
             for (int i = 0; i < count; i++) {
-                if (budget.Take(kind, second * 1000L + i * 1000L / count, false, out _) == Verdict.Disconnect) {
+                if (budget.Take(kind, second * 1000L + i * 1000L / count, out _) == Verdict.Disconnect) {
                     return second;
                 }
             }
@@ -124,25 +124,46 @@ public class PacketBudgetTests {
         return null;
     }
 
-    // Far over: no line can hold back that much for that long.
-    [TestCase(Kind.Position)]
-    [TestCase(Kind.Request)]
-    public void FarOverForSeconds_IsDisconnected(Kind kind) {
-        int far = 3 * 1000 / (kind == Kind.Position ? PacketBudget.Position : PacketBudget.Request).RefillMs;
-        int? cut = SecondOfTheCut(new PacketBudget(), kind, _ => far, 60);
+    // Far over: no client draws that many frames.
+    [Test]
+    public void FarMorePositionsThanFrames_IsDisconnected() {
+        int far = 1000 / PacketBudget.Position.RefillMs + PacketBudget.FarOverPositions + 100;
+        int? cut = SecondOfTheCut(new PacketBudget(), Kind.Position, _ => far, 60);
         Assert.That(cut, Is.Not.Null);
         Assert.That(cut, Is.GreaterThanOrEqualTo(PacketBudget.FarOverSeconds));
     }
 
-    // One flood, or one second in two, or just over the budget: dropped, never disconnected.
+    // One flood, or one second in two, or a client that draws 3000 frames a second: dropped, never disconnected.
     [Test]
-    public void AShortFloodOrALittleOver_IsNotDisconnected() {
-        int perSecond = 1000 / PacketBudget.Position.RefillMs;
+    public void AShortFloodOrManyFrames_IsNotDisconnected() {
         Assert.Multiple(() => {
-            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, second => second < PacketBudget.FarOverSeconds ? perSecond * 5 : 60, 60), Is.Null);
-            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, second => second % 2 == 0 ? perSecond * 8 : 0, 60), Is.Null);
-            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, _ => perSecond * 5 / 4, 120), Is.Null);
+            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, second => second < PacketBudget.FarOverSeconds ? 8000 : 60, 60), Is.Null);
+            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, second => second % 2 == 0 ? 20_000 : 0, 60), Is.Null);
+            Assert.That(SecondOfTheCut(new PacketBudget(), Kind.Position, _ => 3000, 120), Is.Null);
         });
+    }
+
+    // The receive thread waits for each packet over the budget, so a long queue of them takes long; that it does is no
+    // reason to end the connection. Here each is asked for until it is taken, as the router does.
+    [TestCase(Kind.Fight)]
+    [TestCase(Kind.Clock)]
+    [TestCase(Kind.Request)]
+    public void PacketsThatWaitForAMinute_AreAllHandled(Kind kind) {
+        (int burst, int refill) = kind switch {
+            Kind.Fight => PacketBudget.Fight,
+            Kind.Clock => PacketBudget.Clock,
+            _ => PacketBudget.Request,
+        };
+        var budget = new PacketBudget();
+        long now = 0;
+        for (int i = 0; i < burst + 60_000 / refill; i++) {
+            Verdict verdict;
+            while ((verdict = budget.Take(kind, now, out long wait)) == Verdict.Wait) {
+                now += wait;
+            }
+            Assert.That(verdict, Is.EqualTo(Verdict.Handle), $"packet {i} at {now} ms");
+        }
+        Assert.That(now, Is.GreaterThanOrEqualTo(59_000));
     }
 
     // Each packet of each player takes this way.
@@ -157,7 +178,7 @@ public class PacketBudgetTests {
             long before = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
             for (int i = 0; i < count; i++) {
-                budget.Take(PacketBudget.KindOf(RecvOp.UserSync), round * 1_000_000L + i, false, out _);
+                budget.Take(PacketBudget.KindOf(RecvOp.UserSync), round * 1_000_000L + i, out _);
             }
             ns = Math.Min(ns, Stopwatch.GetElapsedTime(start).TotalNanoseconds / count);
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -229,7 +250,7 @@ public class PacketBudgetTests {
         int handled = handler.Handled.Count;
         typeof(Session).GetField("disconnecting", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(session, 1);
         // What came back meanwhile.
-        for (int i = 0; i < 10_000 && session.PacketBudget.Take(Kind.Request, Environment.TickCount64, true, out _) == Verdict.Handle; i++) { }
+        for (int i = 0; i < 10_000 && session.PacketBudget.Take(Kind.Request, Environment.TickCount64, out _) == Verdict.Handle; i++) { }
         send(-1);
         Assert.That(handler.Handled, Has.Count.EqualTo(handled));
     }

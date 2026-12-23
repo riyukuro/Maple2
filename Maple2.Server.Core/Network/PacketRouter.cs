@@ -77,7 +77,7 @@ public class PacketRouter<T> where T : Session {
     private bool WithinBudget(T session, RecvOp op) {
         PacketBudget budget = session.PacketBudget;
         PacketBudget.Kind kind = PacketBudget.KindOf(op);
-        PacketBudget.Verdict verdict = budget.Take(kind, Environment.TickCount64, false, out long waitMs);
+        PacketBudget.Verdict verdict = budget.Take(kind, Environment.TickCount64, out long waitMs);
         if (verdict == PacketBudget.Verdict.Handle) {
             return true;
         }
@@ -98,7 +98,7 @@ public class PacketRouter<T> where T : Session {
             if (session.Closing || session.DropsPackets) {
                 return false;
             }
-            verdict = budget.Take(kind, Environment.TickCount64, true, out waitMs);
+            verdict = budget.Take(kind, Environment.TickCount64, out waitMs);
         }
         return verdict == PacketBudget.Verdict.Handle;
     }

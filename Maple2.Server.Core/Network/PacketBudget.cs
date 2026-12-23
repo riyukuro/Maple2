@@ -14,8 +14,8 @@ namespace Maple2.Server.Core.Network;
 //
 // A position over the budget is dropped: the next one follows with the next step. Any other packet is held back until
 // the budget has room and is then handled as always, so no request is lost and no window waits for an answer that never
-// comes; the client's later packets wait behind it. A client that stays far over a budget for FarOverSeconds is
-// disconnected: no line can hold back that many packets.
+// comes; the client's later packets wait behind it. That bounds it already, so it never ends the connection. A client that
+// sends FarOverPositions more positions than its budget gives back, in each second for FarOverSeconds, is disconnected.
 public sealed class PacketBudget {
     // Environment variable: "log" only logs what would be dropped, held back or disconnected.
     public const string Option = "MS2_PACKET_RATE";
@@ -34,10 +34,19 @@ public sealed class PacketBudget {
     public static readonly (int Burst, int RefillMs) Clock = (500, 10);
     public static readonly (int Burst, int RefillMs) Request = (500, 10);
 
-    // A second counts as far over when at least half of what the budget gives back in it was over.
+    // The positions over the budget that make a second count as far over: five times what the budget gives back is sent
+    // then. A position goes out with a frame at the most, and no client draws that many.
+    public const int FarOverPositions = 4000;
     public const int FarOverSeconds = 10;
 
-    private readonly Meter[] meters = [new(Position), new(Fight), new(Clock), new(Request)];
+    private readonly TokenBucket[] buckets = [Bucket(Position), Bucket(Fight), Bucket(Clock), Bucket(Request)];
+    // Positions over the budget: the second they are counted in, their number in it, and the seconds before it in a row
+    // that were far over. Only the connection's receive thread takes packets.
+    private long second;
+    private int over;
+    private int seconds;
+
+    private static TokenBucket Bucket((int Burst, int RefillMs) limit) => new(limit.Burst, limit.RefillMs);
 
     // The lines on what is over: the first ones, then one a minute with the count (DropLogLimiter).
     public DropLogLimiter Log { get; } = new();
@@ -49,38 +58,26 @@ public sealed class PacketBudget {
         _ => Kind.Request,
     };
 
-    // Takes one packet of this kind at now (Environment.TickCount64). Wait: not taken, ask again after waitMs. again: a
-    // packet that waited and is asked for once more, so it is not counted twice.
-    public Verdict Take(Kind kind, long now, bool again, out long waitMs) {
-        Meter meter = meters[(int) kind];
-        if (meter.Bucket.TryTake(now, out waitMs)) {
+    // Takes one packet of this kind at now (Environment.TickCount64). Wait: not taken, ask again after waitMs.
+    public Verdict Take(Kind kind, long now, out long waitMs) {
+        if (buckets[(int) kind].TryTake(now, out waitMs)) {
             return Verdict.Handle;
         }
-        if (!again && meter.FarOver(now)) {
-            return Verdict.Disconnect;
+        if (kind != Kind.Position) {
+            return Verdict.Wait;
         }
-        return kind == Kind.Position ? Verdict.Drop : Verdict.Wait;
+        return FarOver(now) ? Verdict.Disconnect : Verdict.Drop;
     }
 
-    private sealed class Meter((int Burst, int RefillMs) limit) {
-        public readonly TokenBucket Bucket = new(limit.Burst, limit.RefillMs);
-        private readonly int far = 500 / limit.RefillMs;
-        private long second;
-        private int over;
-        private int seconds;
-
-        // Counts one packet over the budget. True when each of the last FarOverSeconds had far too many.
-        public bool FarOver(long now) {
-            long current = now / 1000;
-            lock (Bucket) {
-                if (current != second) {
-                    seconds = current == second + 1 && over >= far ? seconds + 1 : 0;
-                    second = current;
-                    over = 0;
-                }
-                over++;
-                return seconds >= FarOverSeconds;
-            }
+    // Counts one position over the budget. True when each of the last FarOverSeconds had far too many.
+    private bool FarOver(long now) {
+        long current = now / 1000;
+        if (current != second) {
+            seconds = current == second + 1 && over >= FarOverPositions ? seconds + 1 : 0;
+            second = current;
+            over = 0;
         }
+        over++;
+        return seconds >= FarOverSeconds;
     }
 }
