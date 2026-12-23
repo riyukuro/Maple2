@@ -13,15 +13,18 @@ namespace Maple2.Server.Game.Util.Sync;
 // ran out the World counts as not answering: the next calls on a field's thread are not sent but fail at once
 // (Unavailable, as for a World that is down), so a player whose packets each ask the World cannot hold the field
 // FieldWait per packet. A call not sent cannot be applied by the World later, so the callers' refunds on a failure
-// stay right. Every RetryWait one call is let through with the full FieldWait; any answered call (on any thread)
-// ends the state. Elsewhere (the receive threads, the sessions' loads and closes, the World's own calls to this
+// stay right. Any answered call (on any thread) ends the state: the World link asks every 5 s off the fields' threads
+// (WorldLinkService), so a World that goes on is found within seconds. Every RetryWait one call is let through with the
+// full FieldWait all the same, for a link that does not run.
+// The account lock's calls are a field call's on every thread (LockCalls): a save writes beside the field's thread, and
+// the player's packets wait for its end. Elsewhere (the receive threads, the sessions' loads and closes, the World's own calls to this
 // server) a call without a deadline gets OtherWait. Disconnect is left alone: the World answers it once the kicked
 // session's close ended (GameSession.Kick asks it off the field thread).
 public sealed class WorldCallDeadline : Interceptor {
     public static readonly WorldCallDeadline Instance = new();
 
     internal static TimeSpan FieldWait = TimeSpan.FromSeconds(5);
-    internal static TimeSpan RetryWait = TimeSpan.FromSeconds(5);
+    internal static TimeSpan RetryWait = TimeSpan.FromSeconds(30);
     internal static TimeSpan OtherWait = TimeSpan.FromSeconds(10);
 
     // The calls left as they are (method names of the World service).
@@ -29,12 +32,16 @@ public sealed class WorldCallDeadline : Interceptor {
     // The calls always sent, the World answering or not (they still get the deadline): the release of an account
     // lock the World just granted. Skipped, the lock stayed held to its 30 s expiry and refused the next save.
     private static readonly HashSet<string> NeverSkipped = ["ReleaseLock"];
+    // The calls that count as a field call on every thread. The World answers both from its memory.
+    private static readonly HashSet<string> LockCalls = ["AcquireLock", "ReleaseLock"];
+
+    private static bool AsField(string method) => fieldThread || LockCalls.Contains(method);
 
     // The trailer that marks a call not sent (its Unavailable is not a World that is down).
     private const string NotSentKey = "ms2-not-sent";
 
     // The call was not sent because the World is not answering. Its Unavailable says nothing of the World's state: a
-    // World that is down holds nothing, a slow one may (an account lock, so AcquireLock reads this as held).
+    // World that is down holds nothing, a slow one may (an account lock, so AcquireLock reads this as no answer).
     public static bool NotSent(RpcException ex) =>
         ex.StatusCode == StatusCode.Unavailable && ex.Trailers.Any(entry => entry.Key == NotSentKey);
 
@@ -51,6 +58,7 @@ public sealed class WorldCallDeadline : Interceptor {
     private static volatile bool worldSlow;
     // While the World is not answering: the time (UTC ticks) the next call on a field's thread may be sent.
     private static long retryAt;
+    // The World does not answer: a store that needs the account lock is not begun (GameSession.SaveThen).
     internal static bool WorldSlow => worldSlow;
 
     internal static void SetSlow(DateTime retry) {
@@ -72,8 +80,12 @@ public sealed class WorldCallDeadline : Interceptor {
         if (Unbounded.Contains(method)) {
             return null;
         }
-        if (!fieldThread) {
-            return options.Deadline == null ? now + OtherWait : null;
+        // Off a field's thread a call's own deadline stays, a lock call's too (a token given back has longer).
+        if (!fieldThread && options.Deadline != null) {
+            return null;
+        }
+        if (!AsField(method)) {
+            return now + OtherWait;
         }
         DateTime cap = now + FieldWait;
         return options.Deadline == null || options.Deadline > cap ? cap : null;
@@ -81,7 +93,7 @@ public sealed class WorldCallDeadline : Interceptor {
 
     // A call on a field's thread is sent: the World answers, or the retry time came (this call takes it).
     internal static bool Admit(string method, DateTime now) {
-        if (!fieldThread || !worldSlow || Unbounded.Contains(method) || NeverSkipped.Contains(method)) {
+        if (!AsField(method) || !worldSlow || Unbounded.Contains(method) || NeverSkipped.Contains(method)) {
             return true;
         }
         long retry = Interlocked.Read(ref retryAt);
@@ -96,7 +108,7 @@ public sealed class WorldCallDeadline : Interceptor {
     private static ClientInterceptorContext<TRequest, TResponse> WithDeadline<TRequest, TResponse>(ClientInterceptorContext<TRequest, TResponse> context,
         out bool capped) where TRequest : class where TResponse : class {
         DateTime? deadline = DeadlineFor(context.Method.Name, context.Options, DateTime.UtcNow);
-        capped = fieldThread && deadline != null;
+        capped = AsField(context.Method.Name) && deadline != null;
         if (deadline == null) {
             return context;
         }
@@ -111,7 +123,7 @@ public sealed class WorldCallDeadline : Interceptor {
                 return;
             }
             if (!worldSlow) {
-                Logger.Warning("World call {Method} on a field thread ran out: calls there are not sent for {Retry} s, or until one is answered", method, RetryWait.TotalSeconds);
+                Logger.Warning("World call {Method} ran out: the fields' calls are not sent for {Retry} s, or until one is answered", method, RetryWait.TotalSeconds);
             }
             SetSlow(DateTime.UtcNow + RetryWait);
         } else if (error is null or RpcException { StatusCode: not StatusCode.Unavailable }) {

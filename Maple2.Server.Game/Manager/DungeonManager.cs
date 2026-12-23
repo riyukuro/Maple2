@@ -1646,7 +1646,7 @@ public class DungeonManager {
         // A save that did not store refuses the move (GameSession.MigrationSave).
         (int lobbyFieldId, int lobbyRoomId) = (Metadata.LobbyFieldId, LobbyRoomId);
         session.SaveForMove(undo: null, stored: () => MoveToLobby(lobbyFieldId, lobbyRoomId),
-            refused: () => session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default)));
+            refused: () => session.Send(MigrationPacket.GameToGameError(session.MoveSaveError)));
     }
 
     private void MoveToLobby(int lobbyFieldId, int lobbyRoomId) {

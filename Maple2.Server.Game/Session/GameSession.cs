@@ -374,7 +374,15 @@ public sealed partial class GameSession : Core.Network.Session {
             // nothing else writes this account's and character's item rows while the session plays: the item loads
             // may keep the values they read (GameStorage.HoldOwners). Not taken (after the retries, or the world
             // down): another server may still write them, and no load of this session keeps any.
-            locked = AcquireLock(AccountId, out lockToken, 5) == LockTake.Taken;
+            LockTake take = AcquireLock(AccountId, out lockToken, 5);
+            locked = take == LockTake.Taken;
+            // No answer: the entry needs the World right after this, so it ends here, before it claims the account or
+            // writes anything.
+            if (take == LockTake.NoAnswer) {
+                Logger.Warning("Entry of {CharacterId} refused: the World server does not answer", CharacterId);
+                Send(MigrationPacket.MoveResult(MigrationError.s_move_err_no_server));
+                return false;
+            }
             // A running SendMail ReturnUser row mails a character that enters after its days away (KR 10100100:
             // 90), stored with the entry's stamp.
             IList<GameEvent> sendMail = FindEvent(GameEventType.SendMail);
@@ -459,7 +467,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The entry's save is a gate: a character whose state cannot be stored does not play (see SessionSave). It
         // runs before anything of the entry is created at once (items, mails), so a refused entry leaves nothing.
         if (!EntrySave()) {
-            Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
+            Send(MigrationPacket.MoveResult(MoveSaveError));
             return false;
         }
         CommandHandler.RegisterCommands(); // Refresh commands with proper permissions
@@ -1112,9 +1120,16 @@ public sealed partial class GameSession : Core.Network.Session {
             return;
         }
 
-        TimeEventResponse globalEventResponse = World.TimeEvent(new TimeEventRequest {
-            GetGlobalPortal = new TimeEventRequest.Types.GetGlobalPortal(),
-        });
+        TimeEventResponse globalEventResponse;
+        try {
+            globalEventResponse = World.TimeEvent(new TimeEventRequest {
+                GetGlobalPortal = new TimeEventRequest.Types.GetGlobalPortal(),
+            });
+        } catch (RpcException ex) {
+            // The announce only: the field entry goes on. A throw here ended it half done, without its save.
+            Logger.Warning("Open global portal not announced to {CharacterId}: {Status}", CharacterId, ex.StatusCode);
+            return;
+        }
 
         if (globalEventResponse.Error == 0 && globalEventResponse.GlobalPortalInfo != null
             && TimeEventRules.PortalAnnouncedIn(Field.Metadata.Property.Type) && GlobalPortalLevelAllowed()) {
@@ -1152,11 +1167,17 @@ public sealed partial class GameSession : Core.Network.Session {
         if (Field == null || !TimeEventRules.PortalAnnouncedIn(Field.Metadata.Property.Type)) {
             return;
         }
-        TimeEventResponse response = World.TimeEvent(new TimeEventRequest {
-            GetFieldWar = new TimeEventRequest.Types.GetFieldWar {
-                CharacterId = CharacterId,
-            },
-        });
+        TimeEventResponse response;
+        try {
+            response = World.TimeEvent(new TimeEventRequest {
+                GetFieldWar = new TimeEventRequest.Types.GetFieldWar {
+                    CharacterId = CharacterId,
+                },
+            });
+        } catch (RpcException ex) {
+            Logger.Warning("Open field war not announced to {CharacterId}: {Status}", CharacterId, ex.StatusCode); // as the portal's
+            return;
+        }
         if (response.Error == 0 && response.FieldWarInfo != null) {
             AnnounceFieldWar(response.FieldWarInfo.FieldWarId, response.FieldWarInfo.EventId);
         }
@@ -2146,7 +2167,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // Saved before the World is asked for the move (see Migrate).
         bool saved = !preMigrationSaved;
         SaveForMove(undo: null, stored: () => MoveToPlanner(plotMode, saved), refused: () => {
-            Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            Send(MigrationPacket.GameToGameError(MoveSaveError));
             if (saved) {
                 MigrationRefused();
             }
@@ -2216,10 +2237,15 @@ public sealed partial class GameSession : Core.Network.Session {
     // (CNetworkService::OnGameToGame, kind 2) and plays on in this field, so the session stays, as on a refused channel
     // change (ChannelHandler).
     internal static MigrationError MoveRefusedError(StatusCode status) => status switch {
-        StatusCode.Unavailable => MigrationError.s_move_err_no_server,
+        StatusCode.Unavailable or StatusCode.DeadlineExceeded => MigrationError.s_move_err_no_server,
         StatusCode.ResourceExhausted => MigrationError.s_move_err_member_limit,
         _ => MigrationError.s_move_err_default,
     };
+
+    // The answer to a move (or an entry) whose save did not store.
+    internal MigrationError MoveSaveError => saveUnanswered ? MigrationError.s_move_err_no_server : MigrationError.s_move_err_default;
+    // The last such save was not made because the World does not answer.
+    private bool saveUnanswered;
 
     // beforeMove runs right before the migrate packet, only when the move is made (not when the map is refused or
     // the World server gives no address); a second save of what it changed that does not store puts the return
@@ -2286,11 +2312,11 @@ public sealed partial class GameSession : Core.Network.Session {
 
         void Save(Action stored) {
             if (!atOnce) {
-                SaveForMove(Undo, stored, () => Refused(MigrationError.s_move_err_default));
+                SaveForMove(Undo, stored, () => Refused(MoveSaveError));
             } else if (MigrationSave(Undo)) {
                 stored();
             } else {
-                Refused(MigrationError.s_move_err_default);
+                Refused(MoveSaveError);
             }
         }
 
@@ -2375,8 +2401,10 @@ public sealed partial class GameSession : Core.Network.Session {
     // Taken: this caller holds the lock and gives it back. Held: another holder has it after the retries; the caller
     // neither writes (a store is refused) nor releases it (the release would free that holder's lock). WorldDown: the
     // World cannot be reached; a World that is down (stopped before this server) holds no locks, so a store goes on
-    // without one (a logout's last save at shutdown), and nothing is released.
-    private enum LockTake { Taken, Held, WorldDown }
+    // without one (a logout's last save at shutdown), and nothing is released. NoAnswer: the World runs but does not
+    // answer (it hangs), and may hold the lock for another server: nothing is stored now, as for Held, but nothing is
+    // wrong with this session either: the store is made later, a move is refused, and the player plays on.
+    private enum LockTake { Taken, Held, WorldDown, NoAnswer }
 
     // The wait between two tries of AcquireLock (tests set 0).
     internal int LockBackoffMs = 500;
@@ -2387,6 +2415,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // token: the take's, which the release passes back (0 when not taken).
     private LockTake AcquireLock(long accountId, out long token, int maxRetries = 3) {
         token = 0;
+        long mine = AccountLockToken.New();
         int retryCount = 0;
         int backoffMs = LockBackoffMs;
 
@@ -2395,12 +2424,15 @@ public sealed partial class GameSession : Core.Network.Session {
             try {
                 response = World.AcquireLock(new LockRequest {
                     AccountId = accountId,
+                    Token = mine,
                 });
             } catch (RpcException ex) when (WorldCallDeadline.NotSent(ex)) {
-                // Not sent: the World is alive but not answering, and may hold the lock. The store is refused as for
-                // a lock held elsewhere (without the lock it could write over another server's save).
-                Logger.Warning("World not answering; lock for account {AccountId} not asked, taken as held", accountId);
-                return LockTake.Held;
+                return LockTake.NoAnswer; // not asked: an earlier call ran out
+            } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
+                // The World may still carry the ask out once it goes on: the token is given back, before or after.
+                Logger.Warning("World not answering; lock for account {AccountId} not taken", accountId);
+                AccountLockToken.GiveBack(World, accountId, mine);
+                return LockTake.NoAnswer;
             } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
                 // A world that is down (stopped before this server) holds no locks and grants none. The save goes on
                 // without the lock, as after the retries below; a throw here would skip the save.
@@ -2421,7 +2453,24 @@ public sealed partial class GameSession : Core.Network.Session {
         return LockTake.Held;
     }
 
+    // The lock of a session's last save. A World that does not answer is asked again as long as a held lock is waited
+    // for (LastSaveLockTries), and so is a lock it then answers to be held.
+    private LockTake AcquireLastLock(out long token) {
+        long end = Environment.TickCount64 + (long) LastSaveLockTries * LockBackoffMs;
+        while (true) {
+            LockTake take = AcquireLock(AccountId, out token, LastSaveLockTries);
+            if (take != LockTake.NoAnswer || Environment.TickCount64 >= end) {
+                return take;
+            }
+            Thread.Sleep(LockBackoffMs);
+        }
+    }
+
     private void ReleaseLock(long accountId, long token) {
+        if (WorldCallDeadline.WorldSlow) {
+            AccountLockToken.GiveBack(World, accountId, token); // not waited for
+            return;
+        }
         try {
             LockResponse response = World.ReleaseLock(new LockRequest {
                 AccountId = accountId,
@@ -2433,6 +2482,9 @@ public sealed partial class GameSession : Core.Network.Session {
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
             // The world keeps its locks in memory: a world that is down (stopped before this server) holds none.
             Logger.Warning("World unavailable; lock for account {AccountId} not released", accountId);
+        } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
+            Logger.Warning("World not answering; lock for account {AccountId} given back later", accountId);
+            AccountLockToken.GiveBack(World, accountId, token);
         } catch (RpcException ex) {
             Logger.Error(ex, "Failed to release lock for account {AccountId}", accountId);
         }
@@ -2673,8 +2725,12 @@ public sealed partial class GameSession : Core.Network.Session {
     // its first read), so the reset never waits on it. 60 s bounds a reset that hangs (its statements time out at
     // 30 s each); before the share-lock read, the same save waited on the reset's rows in the database, up to 50 s.
     public bool MigrationSave(Action? undo = null) {
-        return MoveSettled() && MoveStoredOrEnded(SaveBeforeLeaving(), undo);
+        return MoveSettled() && MoveStoredOrEnded(MoveUnanswered ? SaveResult.NoAnswer : SaveBeforeLeaving(), undo);
     }
+
+    // A move while the World is known not to answer: refused before anything is changed for it (BeginLeaving ends the
+    // open trade).
+    private bool MoveUnanswered => WorldCallDeadline.WorldSlow && !preMigrationSaved;
 
     // The answer of a move's save: true when it is stored, else what follows a refused one.
     private bool MoveStoredOrEnded(SaveResult result, Action? undo) {
@@ -2682,7 +2738,11 @@ public sealed partial class GameSession : Core.Network.Session {
             return true;
         }
         undo?.Invoke();
+        saveUnanswered = result == SaveResult.NoAnswer;
         switch (result) {
+            case SaveResult.NoAnswer:
+                Logger.Warning("MigrationSave: the World server does not answer, the move is refused AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+                return false;
             case SaveResult.ResetRunning:
                 Logger.Warning("MigrationSave: a reset is still being stored after {Wait}, the move is refused AccountId={AccountId} CharacterId={CharacterId}",
                     ResetWait, AccountId, CharacterId);
@@ -2888,8 +2948,12 @@ public sealed partial class GameSession : Core.Network.Session {
             AfterStore(() => SessionSave());
             return true;
         }
-        if (LockedSave(tries: 2, ResetWait) == SaveResult.Stored) {
-            return true;
+        switch (LockedSave(tries: 2, ResetWait)) {
+            case SaveResult.Stored:
+                return true;
+            case SaveResult.NoAnswer:
+                SaveLater();
+                return true;
         }
         Logger.Fatal("SessionSave: not stored after a second try, the session is ended; the stored state is the last full save AccountId={AccountId} CharacterId={CharacterId}",
             AccountId, CharacterId);
@@ -2901,8 +2965,14 @@ public sealed partial class GameSession : Core.Network.Session {
     // database refuses each time) is not let in, and stays out until its row is fixed. The entry is refused before
     // anything of it is created, so nothing is given that a later save could not match.
     internal bool EntrySave() {
-        if (LockedSave(tries: 2, ResetWait) == SaveResult.Stored) {
+        SaveResult result = LockedSave(tries: 2, ResetWait);
+        if (result == SaveResult.Stored) {
             return true;
+        }
+        saveUnanswered = result == SaveResult.NoAnswer;
+        if (saveUnanswered) {
+            Logger.Warning("EntrySave: the World server does not answer, the entry is refused AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+            return false;
         }
         Logger.Fatal("EntrySave: the character's state cannot be stored, the entry is refused AccountId={AccountId} CharacterId={CharacterId}",
             AccountId, CharacterId);
@@ -2910,8 +2980,12 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // Unknown: a store (a purchase save or a session save) whose commit threw and whose mark could not be read again
-    // (storeUnknown).
-    private enum SaveResult { Stored, Failed, ResetRunning, Unknown }
+    // (storeUnknown). NoAnswer: the World did not answer for the account lock (LockTake.NoAnswer), and nothing was written:
+    // as a reset being stored, no failed save.
+    private enum SaveResult { Stored, Failed, ResetRunning, Unknown, NoAnswer }
+
+    // Nothing was written and nothing failed: the store is made again later.
+    private static bool ComesBack(SaveResult result) => result is SaveResult.ResetRunning or SaveResult.NoAnswer;
 
     // TryStoreExchange's answer. Refused: nothing is stored and both sessions go on.
     public enum ExchangeResult { Stored, Refused, Unknown }
@@ -2973,8 +3047,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // its Dispose makes this one), whose drop loses the player's state: it waits for the lock past the World's 30 s
     // expiry (LastSaveLockTries), and a lock still held after that does not drop it: the save goes on without the lock,
     // logged, as all saves did before the lock refused them (a session that entered after this one has claimed the
-    // account, ClaimSession, and such a save writes nothing). A World that is down lets every save go on without the
-    // lock; a World error other than that throws and refuses the save.
+    // account, ClaimSession, and such a save writes nothing). So does a last save whose World does not answer all that
+    // time. A World that is down lets every save go on without the lock; a World error other than that throws and
+    // refuses the save.
     // cutUnknown: the session is ended here when the commit's outcome is unknown; a move's save leaves it to its caller.
     private SaveResult LockedSave(int tries, TimeSpan resetWait, bool last = false, bool cutUnknown = true) {
         if (StoreRefused("SessionSave") || NestedStore("SessionSave")) {
@@ -2991,8 +3066,14 @@ public sealed partial class GameSession : Core.Network.Session {
         bool unknown = false;
         try {
             BeginOtherStore();
-            LockTake take = AcquireLock(AccountId, out lockToken, last ? LastSaveLockTries : 5);
+            LockTake take = last ? AcquireLastLock(out lockToken) : AcquireLock(AccountId, out lockToken, 5);
             locked = take == LockTake.Taken;
+            if (take == LockTake.NoAnswer) {
+                if (!last) {
+                    return SaveResult.NoAnswer;
+                }
+                Logger.Error("LastSave: the World server does not answer, saving without the account lock AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+            }
             if (take == LockTake.Held) {
                 if (!last) {
                     Logger.Error("SessionSave: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
@@ -3070,7 +3151,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // and a later save here would write over what it stored). A failed timed save is tried again about 2 s later on
     // the same field queue (the field thread does not wait), and the session is ended when that fails too. A timed
     // save (or its try again) that finds a reset being stored does not wait for it on the field thread: it comes back
-    // 2 s later, as often as needed, and is not counted as failed.
+    // 2 s later, as often as needed, and is not counted as failed. So does one the World does not answer (SaveLater).
     private void TimedSave() {
         FieldManager? field = Field;
         if (State != SessionState.Connected || field == null) {
@@ -3093,6 +3174,9 @@ public sealed partial class GameSession : Core.Network.Session {
             case SaveResult.ResetRunning:
                 field.Scheduler.Schedule(() => TimedSaveOnField(field), TimedSaveRetryDelay);
                 return;
+            case SaveResult.NoAnswer:
+                SaveLater();
+                return;
             case SaveResult.Unknown:
                 // Logged where the commit threw, and the session is ended there: no try again.
                 return;
@@ -3100,6 +3184,37 @@ public sealed partial class GameSession : Core.Network.Session {
         Logger.Warning("TimedSave: not stored, tried again in {Delay} AccountId={AccountId} CharacterId={CharacterId}", TimedSaveRetryDelay, AccountId, CharacterId);
         field.Scheduler.Schedule(() => TimedSaveRetry(field), TimedSaveRetryDelay);
     }
+
+    // The wait before a save the World did not answer is made again. While it is known not to answer a try costs nothing
+    // (SaveThen). Tests set 0.
+    internal TimeSpan NoAnswerDelay = TimeSpan.FromSeconds(5);
+    // The field such a save waits on: one waits there however many asked for it.
+    private volatile FieldManager? saveDueOn;
+
+    // A save of the whole session that the World did not answer: made again on the field's queue until it answers. The
+    // player plays on; a move to another field in between makes its own save (SaveAtEntry).
+    private void SaveLater() {
+        if (Field is not { } field || saveDueOn == field) {
+            return;
+        }
+        saveDueOn = field;
+        Logger.Warning("Save put off: the World server does not answer AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+        SaveAgain(field);
+    }
+
+    private void SaveAgain(FieldManager field) => field.Scheduler.Schedule(() => {
+        if (saveDueOn != field) {
+            return;
+        }
+        if (Field != field || leaving || CloseBegun) {
+            saveDueOn = null;
+        } else if (WorldCallDeadline.WorldSlow || !TimedSaveDue(field)) {
+            SaveAgain(field);
+        } else {
+            saveDueOn = null;
+            TimedSaveOnField(field);
+        }
+    }, NoAnswerDelay);
 
     internal void TimedSaveRetry(FieldManager field) {
         if (!TimedSaveDue(field)) {
@@ -3114,6 +3229,9 @@ public sealed partial class GameSession : Core.Network.Session {
                 return;
             case SaveResult.ResetRunning:
                 field.Scheduler.Schedule(() => TimedSaveRetry(field), TimedSaveRetryDelay);
+                return;
+            case SaveResult.NoAnswer:
+                SaveLater();
                 return;
             case SaveResult.Unknown:
                 return;
@@ -3134,16 +3252,19 @@ public sealed partial class GameSession : Core.Network.Session {
     // hold for every player of the field): this one, whose callers go on whatever it answers, comes back 2 s later
     // on the same field queue, as often as needed while the session plays on that field, as the timed save does. A
     // session that has left the field by then stored the purchase with its move's save. It used to wait up to 60 s.
+    // One the World does not answer comes back the same way, 5 s later.
     public bool SavePurchase(Action<GameStorage.Request>? alsoSave = null) {
         SaveResult result = PurchaseSave(db => {
             alsoSave?.Invoke(db);
             return true;
         });
-        if (result == SaveResult.ResetRunning && Field is { } field) {
-            field.Scheduler.Schedule(() => SavePurchaseRetry(field, alsoSave), TimedSaveRetryDelay);
+        if (ComesBack(result) && Field is { } field) {
+            field.Scheduler.Schedule(() => SavePurchaseRetry(field, alsoSave), ComesBackAfter(result));
         }
         return result == SaveResult.Stored;
     }
+
+    private TimeSpan ComesBackAfter(SaveResult result) => result == SaveResult.NoAnswer ? NoAnswerDelay : TimedSaveRetryDelay;
 
     // SavePurchase for a price given back (the currency alone): a failed store is tried once more too, 2 s later on
     // the field queue (a reset being stored, as often as needed), so a refund does not wait in memory for the next
@@ -3155,13 +3276,13 @@ public sealed partial class GameSession : Core.Network.Session {
         if (result == SaveResult.Stored) {
             return true;
         }
-        int left = result == SaveResult.ResetRunning ? failedTries : failedTries - 1;
+        int left = ComesBack(result) ? failedTries : failedTries - 1;
         if (field != null && left >= 0) {
             field.Scheduler.Schedule(() => {
                 if (TimedSaveDue(field)) {
                     SaveRefund(field, left);
                 }
-            }, TimedSaveRetryDelay);
+            }, ComesBackAfter(result));
         } else {
             Logger.Error("SaveRefund: refund not stored, left to the next save AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
         }
@@ -3179,10 +3300,11 @@ public sealed partial class GameSession : Core.Network.Session {
     // field thread does not wait for it; the player can buy again a few seconds later.
     public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave) => PurchaseSave(alsoSave) == SaveResult.Stored;
 
-    // TrySavePurchase that also says whether a reset being stored refused it (the caller may try again later).
+    // TrySavePurchase that also says whether a reset being stored refused it (the caller may try again later). A World
+    // that does not answer counts as one here.
     public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, out bool resetRunning) {
         SaveResult result = PurchaseSave(alsoSave);
-        resetRunning = result == SaveResult.ResetRunning;
+        resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }
 
@@ -3190,7 +3312,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // whether a reset being stored refused it.
     public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Action undo, out bool resetRunning) {
         SaveResult result = PurchaseSave(alsoSave, undo: undo);
-        resetRunning = result == SaveResult.ResetRunning;
+        resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }
 
@@ -3198,7 +3320,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // the account lock is given back.
     public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, Action undo, out bool resetRunning) {
         SaveResult result = PurchaseSave(alsoSave, refused, undo);
-        resetRunning = result == SaveResult.ResetRunning;
+        resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }
 
@@ -3206,7 +3328,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // another buyer took first); such a refusal is logged as information, not as an error.
     public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, out bool resetRunning) {
         SaveResult result = PurchaseSave(alsoSave, refused);
-        resetRunning = result == SaveResult.ResetRunning;
+        resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }
 
@@ -3344,6 +3466,10 @@ public sealed partial class GameSession : Core.Network.Session {
                 return result;
             }
             locked = take == LockTake.Taken;
+            if (take == LockTake.NoAnswer) {
+                Logger.Warning("StoreExchange: the World server does not answer, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+                return result = SaveResult.NoAnswer;
+            }
             if (take == LockTake.Held) {
                 Logger.Error("StoreExchange: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return result;
@@ -3397,6 +3523,10 @@ public sealed partial class GameSession : Core.Network.Session {
                 return result;
             }
             locked = take == LockTake.Taken;
+            if (take == LockTake.NoAnswer) {
+                Logger.Warning("SavePurchase: the World server does not answer, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+                return result = SaveResult.NoAnswer;
+            }
             if (take == LockTake.Held) {
                 Logger.Error("SavePurchase: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return result;

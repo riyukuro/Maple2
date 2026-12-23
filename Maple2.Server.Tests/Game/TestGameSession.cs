@@ -963,10 +963,25 @@ public sealed class TestGameSession {
         public Action? OnAcquire;
         // Set: the account lock is held by another holder, and each take is refused with this error.
         public string? LockError;
+        // Set: the ask for the account lock fails so (a World that hangs: DeadlineExceeded).
+        public RpcException? LockFault;
+        // The tokens the asks named, and the ones given back after an ask or a release that got no answer.
+        public readonly List<long> AskedTokens = [];
+        public readonly System.Collections.Concurrent.ConcurrentQueue<long> GivenBack = [];
+
+        public override AsyncUnaryCall<LockResponse> ReleaseLockAsync(LockRequest request, CallOptions options) {
+            GivenBack.Enqueue(request.Token);
+            return new AsyncUnaryCall<LockResponse>(System.Threading.Tasks.Task.FromResult(new LockResponse()),
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()), () => Status.DefaultSuccess, () => new Grpc.Core.Metadata(), () => { });
+        }
 
         public override LockResponse AcquireLock(LockRequest request, CallOptions options) {
             Acquired++;
+            AskedTokens.Add(request.Token);
             OnAcquire?.Invoke();
+            if (LockFault != null) {
+                throw LockFault;
+            }
             if (LockError != null) {
                 return new LockResponse { Error = LockError };
             }

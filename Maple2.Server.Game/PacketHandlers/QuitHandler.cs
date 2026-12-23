@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using Maple2.Server.Game.Util;
 using Grpc.Core;
+using Maple2.Model.Error;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
@@ -41,13 +42,12 @@ public class QuitHandler : FieldPacketHandler {
         }
 
         // A save that did not store sends no client to the character list, which would load the state from before it
-        // (GameSession.MigrationSave): the client is told as for a refused quit and the session is ended, its Dispose
-        // trying one last save, which stores the map the character is on (the return map set above is put back). A quit
-        // the World refuses after the save stored puts it back as well before the session ends.
+        // (GameSession.MigrationSave, which ends the session of a save that failed). A refused quit, and one the World
+        // refuses or does not answer after the save stored, puts the return map set above back, and the player plays on:
+        // the client shows the move error box (CNetworkService::OnGameToLogin) and stays in the game.
         void Undo() => session.Player.Value.Character.MapId = mapBefore;
         session.SaveForMove(Undo, stored: () => Quit(session, Undo), refused: () => {
-            session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-            session.CutAfterSend();
+            session.Send(MigrationPacket.GameToLoginError(session.MoveSaveError));
         });
     }
 
@@ -63,22 +63,23 @@ public class QuitHandler : FieldPacketHandler {
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(ChannelHandler.MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Quit to login", response.IpAddress, response.Port, session.CharacterId);
-                undo();
-                session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-                session.CutAfterSend();
+                Refuse(session, undo, s_move_err_default);
                 return;
             }
             session.Send(MigrationPacket.GameToLogin(endpoint, response.Token));
             session.LeaveServer();
         } catch (RpcException ex) {
-            Logger.Error(ex, "MigrateOut failed for account={AccountId} char={CharacterId}",
-                session.AccountId, session.CharacterId);
-            undo();
-            session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-            session.CutAfterSend();
+            Logger.Warning("Quit of character {CharacterId} to the character list refused by the World server: {Status}", session.CharacterId, ex.StatusCode);
+            Refuse(session, undo, GameSession.MoveRefusedError(ex.StatusCode));
         } catch {
             session.Disconnect();
             throw;
         }
+    }
+
+    private static void Refuse(GameSession session, Action undo, MigrationError error) {
+        undo();
+        session.MigrationRefused();
+        session.Send(MigrationPacket.GameToLoginError(error));
     }
 }

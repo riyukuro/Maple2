@@ -306,7 +306,7 @@ public class PvpHandler : FieldPacketHandler {
         // GameSession.Migrate does: the session plays on, and its next save stores the spot from before the join.
         void Undo() => character.ReturnPosition = returnBefore;
         session.SaveForMove(Undo, stored: () => EnterMatch(session, channel, mapId, roomId, failed, Undo), refused: () => {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            session.Send(MigrationPacket.GameToGameError(session.MoveSaveError));
             session.Send(failed);
         });
     }
@@ -341,7 +341,7 @@ public class PvpHandler : FieldPacketHandler {
             // The World counts the character as joined (it is not told again at the end): its client goes back to
             // state 0 here.
             undo();
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            session.Send(MigrationPacket.GameToGameError(GameSession.MoveRefusedError(ex.StatusCode)));
             session.Send(failed);
             session.MigrationRefused();
             return;

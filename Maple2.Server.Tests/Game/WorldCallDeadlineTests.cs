@@ -218,7 +218,16 @@ public class WorldCallDeadlineTests {
             return (TResponse) Activator.CreateInstance(typeof(TResponse))!;
         }
 
-        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) => throw new NotSupportedException();
+        public int Async;
+        public DateTime? AsyncDeadline;
+
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) {
+            AsyncDeadline = options.Deadline;
+            Interlocked.Increment(ref Async);
+            return new AsyncUnaryCall<TResponse>(Task.FromResult((TResponse) Activator.CreateInstance(typeof(TResponse))!), Task.FromResult(new Grpc.Core.Metadata()),
+                () => Status.DefaultSuccess, () => new Grpc.Core.Metadata(), () => { });
+        }
+
         public override AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options, TRequest request) => throw new NotSupportedException();
         public override AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
         public override AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(Method<TRequest, TResponse> method, string? host, CallOptions options) => throw new NotSupportedException();
@@ -237,24 +246,65 @@ public class WorldCallDeadlineTests {
         return method.Invoke(session, args);
     }
 
-    // While the World is not answering, the account lock is not asked on a field's thread: that is a lock held (the
-    // store is refused), not a World that is down (which holds none, and the store went on without the lock). The
-    // release of a lock taken is still sent, else the lock stayed held to its expiry.
-    [Test]
-    public void WhileTheWorldIsNotAnswering_TheLockCountsAsHeld_AndItsReleaseIsSent() {
+    // While the World is not answering, the account lock is not asked, on any thread: that is no answer, neither a lock
+    // held elsewhere (which ends a session after two tries) nor a World that is down (which holds none, and the store
+    // goes on without the lock). The release of a lock taken is still sent, but not waited for.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void WhileTheWorldIsNotAnswering_TheLockHasNoAnswer_AndItsReleaseIsSent(bool fieldThread) {
         var invoker = new CountingInvoker();
         GameSession session = SessionWith(new WorldClient(invoker.Intercept(WorldCallDeadline.Instance)));
-        WorldCallDeadline.FieldThread = true;
+        WorldCallDeadline.FieldThread = fieldThread;
         WorldCallDeadline.SetSlow(DateTime.UtcNow.AddMinutes(1));
 
         object? take = Invoke(session, "AcquireLock", [1L, 0L, 5]);
         Assert.Multiple(() => {
-            Assert.That(take?.ToString(), Is.EqualTo("Held"));
+            Assert.That(take?.ToString(), Is.EqualTo("NoAnswer"));
             Assert.That(invoker.Calls, Is.Zero);
         });
 
         Invoke(session, "ReleaseLock", [1L, 7L]);
-        Assert.That(invoker.Calls, Is.EqualTo(1));
+        Assert.That(SpinWait.SpinUntil(() => Volatile.Read(ref invoker.Async) == 1, TimeSpan.FromSeconds(5)), Is.True, "the release was not sent");
+        Assert.That(invoker.Calls, Is.Zero, "the release was waited for");
+    }
+
+    // A save asks for the lock beside the field's thread while the player's packets wait: that ask runs out as soon as
+    // a field call does, and the World counts as not answering from then on.
+    [Test]
+    public void TheLock_CountsAsAFieldCall_OnEveryThread() {
+        DateTime now = new(2026, 11, 14, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Multiple(() => {
+            Assert.That(WorldCallDeadline.DeadlineFor("AcquireLock", new CallOptions(), now), Is.EqualTo(now + WorldCallDeadline.FieldWait));
+            Assert.That(WorldCallDeadline.DeadlineFor("ReleaseLock", new CallOptions(), now), Is.EqualTo(now + WorldCallDeadline.FieldWait));
+        });
+
+        WorldCallDeadline.FieldWait = TimeSpan.FromMilliseconds(300);
+        using var world = new SilentWorld();
+        object? take = Invoke(SessionWith(GameWorld(world.Port)), "AcquireLock", [1L, 0L, 5]);
+        Assert.Multiple(() => {
+            Assert.That(take?.ToString(), Is.EqualTo("NoAnswer"));
+            Assert.That(WorldCallDeadline.WorldSlow, Is.True);
+            Assert.That(WorldCallDeadline.Admit("AcquireLock", DateTime.UtcNow), Is.False);
+            Assert.That(WorldCallDeadline.Admit("ReleaseLock", DateTime.UtcNow), Is.True);
+            Assert.That(WorldCallDeadline.Admit("Guild", DateTime.UtcNow), Is.True, "off a field's thread");
+        });
+    }
+
+    // A token is given back for as long as the World may hang, also when a field's thread asks for it: with a field
+    // call's few seconds it was given up before the World went on, and a late ask's lock stayed until it expired.
+    [Test]
+    public async System.Threading.Tasks.Task ATokenGivenBack_KeepsItsOwnDeadline() {
+        var invoker = new CountingInvoker();
+        var world = new WorldClient(invoker.Intercept(WorldCallDeadline.Instance));
+        WorldCallDeadline.FieldThread = true;
+        WorldCallDeadline.SetSlow(DateTime.UtcNow.AddMinutes(1));
+
+        await Maple2.Server.Core.Helpers.AccountLockToken.GiveBack(world, 1, 2);
+
+        Assert.Multiple(() => {
+            Assert.That(invoker.Async, Is.EqualTo(1));
+            Assert.That(invoker.AsyncDeadline, Is.GreaterThan(DateTime.UtcNow.AddSeconds(100)));
+        });
     }
 
     // A mail sent while the World hangs: the handler (on the field's thread) ends at once; the notice is sent.
