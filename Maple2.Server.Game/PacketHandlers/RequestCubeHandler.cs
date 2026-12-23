@@ -584,6 +584,10 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
         long ownerId = home.OwnerId;
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(CubePacket.ConfirmVote((byte) UgcMapError.s_ugcmap_add_commend_home_fail_from_db));
+            return;
+        }
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         using GameStorage.Request db = session.GameStorage.Context();
         long last = db.GetLastHomeCommend(session.AccountId);
@@ -655,7 +659,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleIncreaseArea(GameSession session) {
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         if (session.Player.Value.Home.IsPlanner) {
             int decorArea = session.Player.Value.Home.PlannerArea + 1;
             if (session.Player.Value.Home.SetPlannerArea(decorArea)) {
@@ -671,7 +675,8 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleDecreaseArea(GameSession session) {
-        if (session.Field is null || !InOwnHome(session) || !session.ServerTableMetadata.FeatureTable.IsOn(DownsizeFeature)) return;
+        if (session.Field is null || !InOwnHome(session) || !session.ServerTableMetadata.FeatureTable.IsOn(DownsizeFeature)
+            || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         // The client sends this only when its area table has a smaller step (uihomeresizedialog.cpp, OnShrinkArea);
         // a decrease that does not change the area (at the minimum, or a save that failed) removes no cube.
         int newArea;
@@ -710,7 +715,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleIncreaseHeight(GameSession session) {
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         if (session.Player.Value.Home.IsPlanner) {
             int decorHeight = session.Player.Value.Home.PlannerHeight + 1;
             if (session.Player.Value.Home.SetPlannerHeight(decorHeight)) {
@@ -726,7 +731,8 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleDecreaseHeight(GameSession session) {
-        if (session.Field is null || !InOwnHome(session) || !session.ServerTableMetadata.FeatureTable.IsOn(DownsizeFeature)) return;
+        if (session.Field is null || !InOwnHome(session) || !session.ServerTableMetadata.FeatureTable.IsOn(DownsizeFeature)
+            || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         // As the area: at the minimum height (3) SetHeight keeps the height, and the cubes of the top layer stayed in
         // bounds but were taken off the plot.
         int newHeight;
@@ -792,7 +798,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleEnablePermission(GameSession session, IByteReader packet) {
         var permission = packet.Read<HomePermission>();
         bool enabled = packet.ReadBool();
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
 
         Action undo = KeepPermission(session.Player.Value.Home, permission);
         if (HomePermissionRules.Enable(session.Player.Value.Home.Permissions, permission, enabled) && session.Housing.SaveHome(undo)) {
@@ -813,7 +819,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleSetPermission(GameSession session, IByteReader packet) {
         var permission = packet.Read<HomePermission>();
         var setting = packet.Read<HomePermissionSetting>();
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
 
         Action undo = KeepPermission(session.Player.Value.Home, permission);
         if (HomePermissionRules.Set(session.Player.Value.Home.Permissions, permission, setting) is { } applied && session.Housing.SaveHome(undo)) {
@@ -864,6 +870,10 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         Plot? plot = session.Housing.GetOwnFieldPlot();
         if (plot == null) {
+            return;
+        }
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db));
             return;
         }
 
@@ -1048,7 +1058,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleSetBackground(GameSession session, IByteReader packet) {
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         var background = packet.Read<HomeBackground>();
         HomeBackground before = session.Player.Value.Home.Background;
         if (session.Player.Value.Home.SetBackground(background) && session.Housing.SaveHome(() => session.Player.Value.Home.SetBackground(before))) {
@@ -1057,7 +1067,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleSetLighting(GameSession session, IByteReader packet) {
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         var lighting = packet.Read<HomeLighting>();
         HomeLighting before = session.Player.Value.Home.Lighting;
         if (session.Player.Value.Home.SetLighting(lighting) && session.Housing.SaveHome(() => session.Player.Value.Home.SetLighting(before))) {
@@ -1066,7 +1076,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleSetCamera(GameSession session, IByteReader packet) {
-        if (session.Field is null || !InOwnHome(session)) return;
+        if (session.Field is null || !InOwnHome(session) || CharacterLimits.RefuseSave(session, Environment.TickCount64)) return;
         var camera = packet.Read<HomeCamera>();
         HomeCamera before = session.Player.Value.Home.Camera;
         if (session.Player.Value.Home.SetCamera(camera) && session.Housing.SaveHome(() => session.Player.Value.Home.SetCamera(before))) {
@@ -1189,6 +1199,10 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (plot == null) {
             return;
         }
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db, blueprint: true));
+            return;
+        }
 
         byte area = home.PlannerArea;
         byte height = home.PlannerHeight;
@@ -1233,6 +1247,11 @@ public class RequestCubeHandler : FieldPacketHandler {
     private void HandleCalculateEstimate(GameSession session, IByteReader packet) {
         long blueprintId = packet.ReadLong();
 
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            return;
+        }
+
         using GameStorage.Request db = session.GameStorage.Context();
         // As for a preview: only a blueprint in the own bag or listed on the market, not any stored layout by uid.
         bool inOwnBag = session.Item.Inventory.Filter(item => item.Blueprint != null && item.Blueprint.BlueprintUid == blueprintId).Count > 0;
@@ -1263,6 +1282,11 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         // A preview builds only in the model home, never in a real home or another planner.
         if (!BlueprintPreviewRule.PlotAllows(plot.PlotMode)) {
+            return;
+        }
+
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
             return;
         }
 

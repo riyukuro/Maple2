@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.IO;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Enum;
@@ -359,7 +360,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                     Unrequire: data.require.unrequire.Length > 0 ? data.require.unrequire : null,
                     ProgressQuest: data.require.progressQuest.Length > 0 ? data.require.progressQuest : null,
                     GuildNpcLevel: data.require.guildNpcLevel,
-                    Weekdays: data.require.dayOfWeek.Length > 0 ? data.require.dayOfWeek.Select(day => (int) day).ToArray() : null,
+                    Weekdays: data.require.dayOfWeek.Length > 0 ? ParsedDays.Read(data.require.dayOfWeek, $"quest {id}").Select(day => (int) day).ToArray() : null,
                     Dungeon: data.require.dungeon,
                     UnrequireDungeon: data.require.unrequireDungeon,
                     EnterDungeon: data.require.enterDungeon,

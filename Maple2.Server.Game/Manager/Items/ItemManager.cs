@@ -1,6 +1,7 @@
 ﻿using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
@@ -35,6 +36,31 @@ public class ItemManager {
         using GameStorage.Request db = session.GameStorage.Context();
         Furnishing = new FurnishingManager(db, session);
         Furnishing.Load();
+    }
+
+    // Takes the items of uids out of wherever the session holds them (GameSession.TakeLeftOut), and tells the client.
+    // A worn item goes by way of the bag; with no free slot there it stays on until a later save finds one. The worn
+    // hair, face, ears and face decoration stay: a character is not shown without them.
+    public void TakeLeftOut(IEnumerable<long> uids) {
+        lock (session.Item) {
+            foreach (long uid in uids) {
+                Item? item = Inventory.Get(uid) ?? Equips.Get(uid);
+                if (item != null) {
+                    if (FittingDollRules.BodyPart(item.Metadata.SlotNames)) {
+                        continue;
+                    }
+                    if (Inventory.Get(uid) == null && !(item.Badge != null ? Equips.UnequipBadge(item.Badge.Type) : Equips.Unequip(uid))) {
+                        continue;
+                    }
+                    if (!Inventory.Remove(uid, out _)) {
+                        continue;
+                    }
+                } else if (!Furnishing.TakeLeftOut(uid) && session.Storage?.TakeLeftOut(uid) != true && session.Pet?.TakeLeftOut(uid) != true) {
+                    continue; // gone from the session since
+                }
+                logger.Warning("Item {Uid} taken from {CharacterId}: a save left it out", uid, session.CharacterId);
+            }
+        }
     }
 
     /// <summary>

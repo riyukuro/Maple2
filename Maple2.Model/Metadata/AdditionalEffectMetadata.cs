@@ -77,7 +77,10 @@ public record AdditionalEffectMetadataProperty(
     // enabled buffs that are not suspended (AdditionalCliList::FUN_140972a00, additionalcli_2.cpp:1105) and its cast check
     // skips a weapon row that needs the right hand while slot 5 is disabled, or the left hand while slot 4 is
     // (skillslot.cpp:3285-3293; SkillCastRules.WeaponRefuses).
-    int ItemSlotDisable = 0);
+    int ItemSlotDisable = 0,
+    // MotionProperty scale (the played client's <Motion scale> where it has the level): how much larger each stack draws the
+    // holder, 0 for none (AdditionalCliList::GetScaleMultiplier, additionalcli_2.cpp:475; BuffManager.GrownScale).
+    float Scale = 0);
 
 // BasicProperty attackPossibleSkillIDs, attackPossibleDotEffectIDs and attackPossibleEffectID (additionalactionadditional.cpp:1080):
 // the skills and the damage over time effects that still hit the holder, and an effect whose holders hit it with anything.

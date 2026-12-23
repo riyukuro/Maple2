@@ -39,12 +39,16 @@ public partial class GameStorage {
     private static long WriteClock;
     private static (IClrPropertyGetter Getter, ValueConverter? Converter)[]? ItemColumns;
     private static int LastModifiedColumn = -1;
+    private static int OwnerColumn = -1;
+    private static int AmountColumn = -1;
 
     private sealed class Stored {
         public object?[]? Values;
         public long Uid;
         public long Stamp;
         public int Pending;
+        public long? Owner; // the owner the row had at this object's load or last stored write; null: not known
+        public long GoneUid; // the row was gone at a save that went on without it (LeaveOutGoneRows)
     }
 
     // unchecked: the Debug build checks overflow, and this hash multiply wraps on purpose.
@@ -328,7 +332,11 @@ public partial class GameStorage {
         }
 
         private void SeedLoaded(Seeding seeding, Item item, Model.Item model) {
-            if (!seeding.Fresh || seeding.Tracked?.Contains(model.Id) == true || !HeldOwners.ContainsKey(model.OwnerId)) {
+            if (!seeding.Fresh || seeding.Tracked?.Contains(model.Id) == true) {
+                return;
+            }
+            StoredRows.GetValue(item, _ => new Stored()).Owner = model.OwnerId;
+            if (!HeldOwners.ContainsKey(model.OwnerId)) {
                 return;
             }
             long stamp = Volatile.Read(ref RowWrite(model.Id));
@@ -354,6 +362,148 @@ public partial class GameStorage {
 
         public bool SaveItems(long ownerId, params Item[] items) => SaveItems(ownerId, items, []);
 
+        // An item row that is gone (0 rows updated) fails a save, and with it everything in the same transaction. Two
+        // ways out, in every SaveItems:
+        // - The row is written again when nobody else can have had it: the last write of it was this item object's, to
+        //   owner 0 with an amount (a drop, a sold item), and this process has not written the row since. Rows of
+        //   owner 0 are loaded by nobody, so no other server can have taken it. A row whose last known owner was a
+        //   character, a mail or anything else is never written again: that owner may have given the item away or
+        //   used it up, and a second one would be made.
+        // - Otherwise the save fails, except on a request with LeaveOutGoneRows (a session's save): the row is left
+        //   out, logged once, and the rest is stored. The item stays in the session's memory until it ends, no trade,
+        //   mail or sale stores it (they fail), and the next login does not have it.
+        public bool LeaveOutGoneRows { get; set; }
+
+        // The item rows this request found gone, or with another owner (TakenRows), and did not write.
+        public HashSet<long> GoneItems { get; } = [];
+
+        // The ones of them this request's saves left out while the item was somebody's (not on its way to owner 0): the
+        // session takes the items out of its memory once the save is stored (GameSession.TakeLeftOut).
+        public HashSet<long> LeftOutItems { get; } = [];
+
+        // The rows of written that have an owner now which they cannot have by what this server knows: neither the one of
+        // the item object's load or last stored write, nor the one written. Another Game server (or another object of the
+        // row) moved the item, so this object is an old copy: written by row id alone, it took the item from its new owner,
+        // who went on with their copy, and one item was two until their logout. An object whose row's owner is not known (just
+        // made, or its last write failed or was of unknown outcome) is written as before. One read by primary key; the rows
+        // stay locked until the transaction ends.
+        private HashSet<long> TakenRows(List<Written> written) {
+            var groups = written.Where(write => write.Owner != null)
+                .GroupBy(write => (Known: write.Owner!.Value, Target: (long) write.Row[OwnerColumn]!), write => write.Uid)
+                .ToList();
+            if (groups.Count == 0) {
+                return [];
+            }
+            if (!Context.Database.IsRelational()) {
+                return groups.SelectMany(group => {
+                    long[] uids = group.ToArray();
+                    return Context.Item.AsNoTracking()
+                        .Where(row => uids.Contains(row.Id) && row.OwnerId != group.Key.Known && row.OwnerId != group.Key.Target)
+                        .Select(row => row.Id).ToList();
+                }).ToHashSet();
+            }
+            string where = string.Join(" OR ", groups.Select(group =>
+                $"(`Id` IN ({string.Join(",", group)}) AND `OwnerId` NOT IN ({group.Key.Known},{group.Key.Target}))"));
+            return Context.Database.SqlQueryRaw<long>($"SELECT `Id` AS `Value` FROM `item` WHERE {where} FOR UPDATE").ToHashSet();
+        }
+
+        // Takes the rows writes off the save: true when it goes on without them, false when it is refused.
+        private bool LeaveOut(List<Written> written, IEnumerable<Written> writes, EntityEntry<Model.Item> entry, string why) {
+            Model.Item row = entry.Entity;
+            GoneItems.Add(row.Id);
+            if (!LeaveOutGoneRows) {
+                Logger.LogError("Item {Uid} ({ItemId} x{Amount}) not saved for owner {OwnerId}: {Why}", row.Id, row.ItemId, row.Amount, row.OwnerId, why);
+                return false;
+            }
+            entry.State = EntityState.Detached;
+            Written[] left = writes.ToArray();
+            foreach (Written write in left) {
+                written.Remove(write);
+                lock (write.Stored) {
+                    write.Stored.GoneUid = row.Id;
+                }
+            }
+            DropStoredRows(left, refused: true);
+            // A write to owner 0 has nothing left to do.
+            if (row.OwnerId != 0) {
+                LeftOutItems.Add(row.Id);
+                Logger.LogError("Item {Uid} ({ItemId} x{Amount}) of owner {OwnerId}: {Why}; left out, the rest is saved",
+                    row.Id, row.ItemId, row.Amount, row.OwnerId, why);
+            }
+            return true;
+        }
+
+        // The save in progress wrote nothing (Refuse).
+        private bool rowsRefused;
+
+        // A refused save writes nothing: its rows are not left for a later save of this request.
+        private bool Refuse(Dictionary<long, EntityEntry<Model.Item>> tracked, List<Written> written) {
+            rowsRefused = true;
+            foreach (Written write in written) {
+                tracked[write.Uid].State = EntityState.Detached;
+            }
+            return false;
+        }
+
+        // Saves the tracked rows of written (see LeaveOutGoneRows). A row left out is taken off written.
+        private bool SaveWritten(List<Written> written, Dictionary<long, EntityEntry<Model.Item>> tracked) {
+            int failed = FailedSaves;
+            DbUpdateConcurrencyException? conflict = null;
+            try {
+                HashSet<long> taken = TakenRows(written);
+                bool refused = false;
+                foreach (IGrouping<long, Written> writes in written.Where(write => taken.Contains(write.Uid)).ToLookup(write => write.Uid)) {
+                    refused |= !LeaveOut(written, writes, tracked[writes.Key], "its row has another owner");
+                }
+                if (refused) {
+                    CountFailedSave();
+                    return Refuse(tracked, written);
+                }
+                if (taken.Count > 0 && !Context.ChangeTracker.HasChanges() || Context.TrySaveChanges(out conflict)) {
+                    return true;
+                }
+                if (conflict == null) {
+                    return false;
+                }
+                HashSet<long> stored = StoredUids(written.Select(write => write.Uid).Distinct().ToArray());
+                ILookup<long, Written> gone = written.Where(write => !stored.Contains(write.Uid)).ToLookup(write => write.Uid);
+                refused = gone.Count == 0;
+                foreach (IGrouping<long, Written> writes in gone) {
+                    EntityEntry<Model.Item> entry = tracked[writes.Key];
+                    Model.Item row = entry.Entity;
+                    if (writes.Any(write => write.Unowned)) {
+                        entry.State = EntityState.Added;
+                        Logger.LogWarning("Item {Uid} ({ItemId} x{Amount}): its row was gone and nobody else had it, written again for owner {OwnerId}",
+                            row.Id, row.ItemId, row.Amount, row.OwnerId);
+                        continue;
+                    }
+                    refused |= !LeaveOut(written, writes, entry, "its row is gone and may have had another owner since");
+                }
+                if (refused) {
+                    Logger.LogError(conflict, "Item rows not saved");
+                    return Refuse(tracked, written);
+                }
+                if (Context.ChangeTracker.HasChanges() && !Context.TrySaveChanges()) {
+                    return false;
+                }
+                SaveMadeGood(failed);
+                return true;
+            } catch (Exception ex) {
+                CountFailedSave();
+                Logger.LogError(ex, "Item rows not saved: their stored owners could not be read");
+                return Refuse(tracked, written);
+            }
+        }
+
+        // The ones of uids that have a row now. A transaction's plain read may still show a row deleted since the
+        // transaction began, so the rows are read for update.
+        private HashSet<long> StoredUids(long[] uids) {
+            if (!Context.Database.IsRelational()) {
+                return Context.Item.AsNoTracking().Where(row => uids.Contains(row.Id)).Select(row => row.Id).ToHashSet();
+            }
+            return Context.Database.SqlQueryRaw<long>($"SELECT `Id` AS `Value` FROM `item` WHERE `Id` IN ({string.Join(",", uids)}) FOR UPDATE").ToHashSet();
+        }
+
         // The item rows this request's saves (SaveItems) have written, for the session's save log.
         public int ItemRowsWritten { get; private set; }
 
@@ -367,6 +517,7 @@ public partial class GameStorage {
             Dictionary<long, EntityEntry<Model.Item>>? tracked = null;
             var written = new List<Written>();
             bool saved = false;
+            rowsRefused = false;
             try {
                 foreach ((Item item, long owner) in items.Select(item => (item, ownerId)).Concat(discard.Select(item => (item, 0L)))) {
                     if (ToWrite(item, owner, written) is not { } model) {
@@ -386,15 +537,34 @@ public partial class GameStorage {
                     return true;
                 }
 
-                saved = Context.TrySaveChanges();
+                saved = tracked == null ? Context.TrySaveChanges() : SaveChecked(written, tracked);
                 ItemRowsWritten += written.Count;
                 return saved;
             } finally {
                 if (saved) {
                     KeepStoredRows(written);
                 } else {
-                    DropStoredRows(written);
+                    DropStoredRows(written, rowsRefused);
                 }
+            }
+        }
+
+        // SaveWritten; outside a transaction in one of its own, so that the owners it read still hold at the write.
+        private bool SaveChecked(List<Written> written, Dictionary<long, EntityEntry<Model.Item>> tracked) {
+            if (Context.Database.CurrentTransaction != null || !Context.Database.IsRelational() || written.All(write => write.Owner == null)) {
+                return SaveWritten(written, tracked);
+            }
+            try {
+                using IDbContextTransaction own = Context.Database.BeginTransaction();
+                if (!SaveWritten(written, tracked)) {
+                    return false; // rolled back when it is disposed
+                }
+                own.Commit();
+                return true;
+            } catch (Exception ex) {
+                CountFailedSave();
+                Logger.LogError(ex, "Item rows not saved");
+                return false;
             }
         }
 
@@ -409,15 +579,25 @@ public partial class GameStorage {
             object?[] row = RowValues(model);
             Stored stored = StoredRows.GetValue(item, _ => new Stored());
             long stamp;
+            bool unowned;
+            long? storedOwner;
             lock (stored) {
-                stamp = Volatile.Read(ref RowWrite(model.Id));
-                if (stored.Pending == 0 && stored.Values != null && stored.Uid == model.Id && stored.Stamp == stamp
-                    && stored.Values.SequenceEqual(row)) {
+                if (LeaveOutGoneRows && stored.GoneUid == model.Id) {
+                    if (owner != 0) {
+                        LeftOutItems.Add(model.Id); // still held: it could not be taken out yet
+                    }
                     return null;
                 }
+                stamp = Volatile.Read(ref RowWrite(model.Id));
+                bool known = stored.Pending == 0 && stored.Values != null && stored.Uid == model.Id && stored.Stamp == stamp;
+                if (known && stored.Values!.SequenceEqual(row)) {
+                    return null;
+                }
+                storedOwner = stored.Owner;
+                unowned = known && stored.Values![OwnerColumn] is 0L && stored.Values[AmountColumn] is > 0;
                 stored.Pending++;
             }
-            written.Add(new Written(stored, model.Id, row, stamp));
+            written.Add(new Written(stored, model.Id, row, stamp, unowned, storedOwner));
             return model;
         }
 
@@ -450,12 +630,15 @@ public partial class GameStorage {
                     }
                     tracked[model.Id] = Context.Item.Update(model);
                 }
-                ItemRowsWritten += models.Count;
-                return Context.TrySaveChanges();
+                bool saved = SaveWritten(written, tracked);
+                ItemRowsWritten += written.Count;
+                return saved;
             });
         }
 
-        private readonly record struct Written(Stored Stored, long Uid, object?[] Row, long Stamp);
+        // Unowned: the row was last written by this item object, to owner 0 with an amount, and not since.
+        // Owner: the owner the row had when this item object was loaded or last stored, null when not known.
+        private readonly record struct Written(Stored Stored, long Uid, object?[] Row, long Stamp, bool Unowned, long? Owner);
 
         private Dictionary<long, EntityEntry<Model.Item>> TrackedItems() {
             bool detect = Context.ChangeTracker.AutoDetectChangesEnabled;
@@ -486,8 +669,10 @@ public partial class GameStorage {
                     long next = Interlocked.Increment(ref WriteClock);
                     if (Interlocked.CompareExchange(ref RowWrite(write.Uid), next, write.Stamp) == write.Stamp) {
                         (write.Stored.Values, write.Stored.Uid, write.Stored.Stamp) = (write.Row, write.Uid, next);
+                        write.Stored.Owner = (long) write.Row[OwnerColumn]!;
                     } else {
                         write.Stored.Values = null;
+                        write.Stored.Owner = null;
                         BumpRow(write.Uid);
                     }
                 }
@@ -496,11 +681,16 @@ public partial class GameStorage {
 
         // A write that may or may not be stored: nothing is kept for it, and what other objects keep for its row is
         // forgotten (the row may hold this write's values).
-        private static void DropStoredRows(List<Written> written) {
+        // refused: nothing was written, so the owner the row was known to have still holds (forgotten, the next try of an
+        // old copy would go through unchecked).
+        private static void DropStoredRows(IEnumerable<Written> written, bool refused = false) {
             foreach (Written write in written) {
                 lock (write.Stored) {
                     write.Stored.Pending--;
                     write.Stored.Values = null;
+                    if (!refused) {
+                        write.Stored.Owner = null;
+                    }
                 }
                 BumpRow(write.Uid);
             }
@@ -511,6 +701,8 @@ public partial class GameStorage {
             if (ItemColumns == null) {
                 IProperty[] properties = Context.Model.FindEntityType(typeof(Model.Item))!.GetProperties().ToArray();
                 LastModifiedColumn = Array.FindIndex(properties, property => property.Name == nameof(Model.Item.LastModified));
+                OwnerColumn = Array.FindIndex(properties, property => property.Name == nameof(Model.Item.OwnerId));
+                AmountColumn = Array.FindIndex(properties, property => property.Name == nameof(Model.Item.Amount));
                 ItemColumns = properties.Select(property => (property.GetGetter(), property.GetValueConverter())).ToArray();
             }
             var row = new object?[ItemColumns.Length];
@@ -659,6 +851,15 @@ public partial class GameStorage {
                 Logger.LogError(ex, "Failed to swap items with fitting doll {CubeUid}", cubeUid);
                 return ItemMove.Failed;
             } finally {
+                // Written past SaveItems: what the objects know of their rows, the owner too, is no longer so.
+                foreach (Item item in toDoll.Concat(toCharacter)) {
+                    if (StoredRows.TryGetValue(item, out Stored? stored)) {
+                        lock (stored) {
+                            stored.Values = null;
+                            stored.Owner = null;
+                        }
+                    }
+                }
                 ForgetRows(toDoll.Concat(toCharacter).Select(item => item.Uid));
             }
         }
@@ -690,7 +891,7 @@ public partial class GameStorage {
 
         // Deletes the rows of uids that are emptied stacks (owner 0, amount 0: a stack merged into another, or an add
         // merged whole into a stack). Such a row cannot come back to an owner, so it is not left to the delete of
-        // unowned rows at the next world start (one row a merge until then). A row that has an owner or an amount
+        // unowned rows (SweepUnownedItems). A row that has an owner or an amount
         // again is kept. The number of rows deleted, -1 when the delete failed (nothing is deleted then).
         public int DeleteEmptiedItems(long[] uids) {
             if (uids.Length == 0) {
@@ -714,14 +915,14 @@ public partial class GameStorage {
                     }
                     return Context.TrySaveChanges() ? rows.Count : -1;
                 } catch (Exception ex) {
-                    Logger.LogError(ex, "Failed to delete emptied item rows {Uids}: left owner 0 until the next world start", string.Join(",", uids));
+                    Logger.LogError(ex, "Failed to delete emptied item rows {Uids}: left at owner 0 for the sweep of unowned rows", string.Join(",", uids));
                     return -1;
                 }
             });
         }
 
-        // The item object has no owner: the row keeps the one it has (written as 0 it was an unowned row, deleted at
-        // the next world start, until a save of its owner wrote it back).
+        // The item object has no owner: the row keeps the one it has (written as 0 it was an unowned row, deleted by
+        // the sweep of those, until a save of its owner wrote it back).
         public bool UpdateItem(Item item) {
             long? ownerId = Context.Item.Where(row => row.Id == item.Uid).Select(row => (long?) row.OwnerId).FirstOrDefault();
             if (ownerId is null) {
@@ -734,14 +935,59 @@ public partial class GameStorage {
             return WriteForgetting([item.Uid], () => Context.TrySaveChanges());
         }
 
-        // Delete all items that are unowned. (Character, account, etc.)
-        public void DeleteUnownedItems() {
-            int deletedCount = Context.Database.ExecuteSqlRaw("DELETE FROM `item` WHERE OwnerId = 0");
-            if (deletedCount == 0) {
-                return;
-            }
+        // How long an item row stays at owner 0 before it is deleted. Chosen here: a week. A Game server holds such rows
+        // for a drop (a minute), a captured pet on the ground (90 s) and a sold item in the buy-back list (as long as
+        // the session lives).
+        public static readonly TimeSpan UnownedItemLife = TimeSpan.FromDays(7);
 
-            Logger.LogInformation("Deleted {Count} unowned items.", deletedCount);
+        // LastModified before this: the row was written since the last sweep. A save of an item writes the column as the
+        // minimum time, whatever owner the row gets.
+        private static readonly DateTime SweepMark = new(2000, 1, 1);
+        private const int SweepRows = 1000;
+
+        // A time further ahead than this was set by a clock that was wrong: the row gets a new one.
+        private static readonly TimeSpan ClockSlack = TimeSpan.FromDays(1);
+
+        // The rows without an owner (used up, thrown away, dropped and not picked up), at the World's start and once a day.
+        // Owner 0 is also where a Game server keeps items somebody can still get, and one may be running that this World
+        // does not know (yet), so a row goes by its own age only: a sweep sets the time (LastModified) on the rows that
+        // have none, and deletes those whose time is older than UnownedItemLife. A row written meanwhile has none again.
+        // Read without locks, then written by id in parts: the column has no index, and a statement over the whole table
+        // would hold up every item save.
+        public (int Marked, int Deleted) SweepUnownedItems(DateTime now) {
+            DateTime old = now - UnownedItemLife;
+            DateTime ahead = now + ClockSlack;
+            var rows = Context.Item.AsNoTracking().Where(row => row.OwnerId == 0).Select(row => new { row.Id, row.LastModified }).ToList();
+            int marked = 0;
+            foreach (long[] uids in rows.Where(row => row.LastModified < SweepMark || row.LastModified > ahead).Select(row => row.Id).Chunk(SweepRows)) {
+                IQueryable<Model.Item> unmarked = Context.Item.Where(row => uids.Contains(row.Id) && row.OwnerId == 0
+                    && (row.LastModified < SweepMark || row.LastModified > ahead));
+                if (Context.Database.IsRelational()) {
+                    marked += unmarked.ExecuteUpdate(update => update.SetProperty(row => row.LastModified, now));
+                    continue;
+                }
+                List<Model.Item> found = unmarked.AsTracking().ToList();
+                found.ForEach(row => row.LastModified = now);
+                Context.SaveChanges();
+                marked += found.Count;
+            }
+            int deleted = 0;
+            foreach (long[] uids in rows.Where(row => row.LastModified >= SweepMark && row.LastModified < old).Select(row => row.Id).Chunk(SweepRows)) {
+                IQueryable<Model.Item> over = Context.Item.Where(row => uids.Contains(row.Id) && row.OwnerId == 0
+                    && row.LastModified >= SweepMark && row.LastModified < old);
+                if (Context.Database.IsRelational()) {
+                    deleted += over.ExecuteDelete();
+                    continue;
+                }
+                List<Model.Item> found = over.AsTracking().ToList();
+                Context.Item.RemoveRange(found);
+                Context.SaveChanges();
+                deleted += found.Count;
+            }
+            if (marked > 0 || deleted > 0) {
+                Logger.LogInformation("Item rows without an owner: {Deleted} deleted, {Marked} new ones to go in {Days} days", deleted, marked, UnownedItemLife.Days);
+            }
+            return (marked, deleted);
         }
 
         // World start: mannequin item rows left on a cube that no longer exists (an older instance of the home deleted

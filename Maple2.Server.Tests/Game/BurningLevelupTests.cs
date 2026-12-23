@@ -598,6 +598,9 @@ public class BurningLevelupTests {
         if (session.Field!.Metadata.Property == null) {
             test.EnterMap(TestGameSession.Map(2000062));
         }
+        // What a level up reads, and the save of the potion stores.
+        GmTables(test);
+        test.SavingConfig(session);
         var handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteLong(potion.Uid)));
     }

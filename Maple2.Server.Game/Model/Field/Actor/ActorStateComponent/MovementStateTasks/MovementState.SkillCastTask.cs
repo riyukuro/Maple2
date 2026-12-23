@@ -47,6 +47,7 @@ public partial class MovementState {
 
         protected override void TaskFinished(bool isCompleted) {
             movement.castSkill = null;
+            movement.actor.Field.ForceZones.End(movement.actor.ObjectId, Environment.TickCount64);
             movement.CastTask = null;
             NoRigEndTick = 0;
             AfterEnd = false;
@@ -158,6 +159,7 @@ public partial class MovementState {
 
         CastTask = task;
         castSkill = cast;
+        actor.Field.ForceZones.Add(actor, cast.Motion.MotionProperty, Environment.TickCount64);
         task.Cast = cast;
 
         if (motion == 0) {

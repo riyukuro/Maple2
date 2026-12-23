@@ -348,6 +348,15 @@ public static class DungeonRoomRules {
         return true;
     }
 
+    // The mesos a room's score bonus adds to its clear: every step the board's score reached, together. Inferred from
+    // the data, not proven: neither the client nor a server file says that item id 0 is mesos or that steps add up. The
+    // room text of the premium dungeon (29001001, bonus 1) says the statues broken earn the money, and its script gives
+    // 100 points a statue, 8,600 in all, for steps from 100 to 7,900. The steps do not rise with the score (20,000 at 3,600, 4,500 at
+    // 4,100), so each is its own part. The table has no other item id than 0.
+    public static long ScoreBonusMeso(IReadOnlyList<DungeonScoreBonusTable.Step> steps, int score) {
+        return steps.Where(step => step.ItemId == 0 && score >= step.RequireScore).Sum(step => (long) step.Count);
+    }
+
     // The boxes a clear with a reward count left gives: the room's rewardLimitedDropBoxIds, the boxes the client's
     // reward preview lists (DungeonRoom::Load reads them into m_rewardDropBoxIds, dungeonroom.cpp:391-395), then its
     // rewardUnlimitedDropBoxIds. Box 0 is no box, and a box is given once when both lists name it (the KR client's

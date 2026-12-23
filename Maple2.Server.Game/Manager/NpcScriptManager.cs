@@ -18,6 +18,8 @@ public sealed class NpcScriptManager {
     private readonly GameSession session;
 
     public readonly FieldNpc? Npc;
+    // Where the player opened this talk; null for a talk the server started (a trigger's), which has no reach.
+    public NpcPlace? Place;
     private readonly ScriptMetadata? metadata;
     private readonly Dictionary<int, ScriptConditionMetadata>? scriptConditions;
     public SortedDictionary<int, QuestMetadata> Quests = new();

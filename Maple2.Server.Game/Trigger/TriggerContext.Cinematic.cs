@@ -116,6 +116,7 @@ public partial class TriggerContext {
         if (Field.Widgets.TryGetValue(nameof(WidgetType.SceneMovie), out Widget? widget) && widget is SceneMovieWidget movie) {
             movie.Play(skipType == "needAll");
         }
+        Field.MovieStarts.Start(movieId);
         Broadcast(TriggerPacket.UiStartMovie(fileName, movieId));
     }
 

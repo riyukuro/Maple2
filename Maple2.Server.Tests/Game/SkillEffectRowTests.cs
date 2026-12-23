@@ -29,7 +29,8 @@ public class SkillEffectRowTests {
     private TestGameSession test = null!;
     private FieldManager Field => test.Session.Field!;
     private FieldPlayer Player => test.Session.Player;
-    private FieldActor Other => Field.FieldActor;
+    // As an IActor: FieldActor has a Buffs of its own, which hides the one effects are added to.
+    private IActor Other => Field.FieldActor;
 
     private static BeginCondition Always => new(0, 0, Gender.All, [], 1, 0, 0, 0, false, false, false, true, false, true, [],
         new Dictionary<BasicAttribute, long>(), [], [], [], [], null, null, null, null);
@@ -48,6 +49,8 @@ public class SkillEffectRowTests {
             AdditionalEffectMetadata effect = BuffAttributeTests.Effect(id, DisabledBuffTests.Property with { DurationTick = 10000 });
             cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(effect.Id, effect.Level), effect]);
         }
+        AdditionalEffectMetadata cooled = BuffAttributeTests.Effect(40600050, DisabledBuffTests.Property with { DurationTick = 30000, MaxCount = 30, CooldownTime = 600000 });
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(cooled.Id, cooled.Level), cooled]);
         typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, skills);
         typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), Any)!.SetValue(Field, new FieldActor(Field, 99, Field.Metadata, null!));
         typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(Player, Field);
@@ -61,7 +64,7 @@ public class SkillEffectRowTests {
     }
 
     [TearDown]
-    public void TearDown() => Other.Dispose();
+    public void TearDown() => Field.FieldActor.Dispose();
 
     private static SkillEffectMetadata Row(int buffId, SkillTargetType owner, SkillTargetType target) =>
         new(0, [new SkillEffectMetadata.Skill(buffId, 1)], new SkillEffectMetadataCondition(Always, owner, target, 0, false), null);
@@ -83,6 +86,23 @@ public class SkillEffectRowTests {
         Other.ApplyEffects([Row(10100041, SkillTargetType.Target, SkillTargetType.Target)], Other, Other, skillId: 10100041, targets: [Player]);
         Assert.That(Player.Buffs.EnumerateBuffs(10100041).Select(buff => buff.Caster), Is.EqualTo(new IActor[] { Other }));
         Assert.That(Other.Buffs.EnumerateBuffs(10100041), Is.Empty);
+    }
+
+    // Two attacks of a skill that give their target the same effect: the second is held off by the effect's cooldown (npc
+    // skill 50003035 gives 40600050 on each of its attacks). One a skill gives its own caster is not (10200222's 10200032).
+    [Test]
+    public void AHitsEffect_WaitsForItsCooldown() {
+        Start();
+        SkillEffectMetadata hit = Row(40600050, SkillTargetType.Owner, SkillTargetType.Target), own = Row(40600050, SkillTargetType.Owner, SkillTargetType.Owner);
+        for (int i = 0; i < 2; i++) {
+            Other.ApplyEffects([hit], Other, Other, skillId: 50003035, targets: [Player]);
+            Other.ApplyEffects([own], Other, Other, skillId: 10200222, targets: [Player]);
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(Player.Buffs.EnumerateBuffs(40600050).Select(buff => buff.Stacks), Is.EqualTo(new[] { 1 }));
+            Assert.That(Other.Buffs.EnumerateBuffs(40600050).Select(buff => buff.Stacks), Is.EqualTo(new[] { 2 }));
+        });
     }
 
     private void HitBy(int skillId) {

@@ -140,11 +140,13 @@ public partial class GameStorage {
             }
 
             Context.Mail.Remove(mail);
-            // Uncollected items go with the mail: their rows lose the owner and the world server's start-up purge
-            // deletes them. Fitting doll rows are keyed by a cube uid that can equal the mail id and stay.
+            // Uncollected items go with the mail: their rows lose the owner, and the World's sweep of unowned rows deletes
+            // them a week later. That week starts with a row that has no time; the one it was made at would be long over.
+            // Fitting doll rows are keyed by a cube uid that can equal the mail id and stay.
             var written = new List<long>();
             foreach (Model.Item item in Context.Item.Where(item => item.OwnerId == mailId && item.Group != ItemGroup.FittingDoll)) {
                 item.OwnerId = 0;
+                item.LastModified = default;
                 written.Add(item.Id);
             }
             return WriteForgetting(written.ToArray(), SaveChanges);

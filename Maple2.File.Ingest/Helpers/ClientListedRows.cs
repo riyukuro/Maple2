@@ -61,11 +61,15 @@ public static class ClientListedRows {
 
     // As above, with the parser's own clean-up of the pack's text (sanitize: what its Parse method runs before reading).
     public static T Read<T>(M2dReader xmlReader, M2dReader? playedReader, string name, string rowTag, string key, Func<string, string> sanitize, out Counts? counts) where T : class {
-        string regional = $"table/{PackTables.Locale.ToLowerInvariant()}/{name}";
-        PackFileEntry entry = xmlReader.Files.FirstOrDefault(file => file.Name == regional)
-                              ?? xmlReader.Files.First(file => file.Name == $"table/{name}");
         XmlDocument? client = PlayedTableForLocale(playedReader, name, sanitize);
-        return Read<T>(xmlReader.GetString(entry), client, rowTag, key, sanitize, PackTables.Locale, out counts);
+        return Read<T>(xmlReader.GetString(PackEntry(xmlReader, name)), client, rowTag, key, sanitize, PackTables.Locale, out counts);
+    }
+
+    // The data pack's table/<pack region>/<name>, else its table/<name>.
+    public static PackFileEntry PackEntry(M2dReader xmlReader, string name) {
+        string regional = $"table/{PackTables.Locale.ToLowerInvariant()}/{name}";
+        return xmlReader.Files.FirstOrDefault(file => file.Name == regional)
+               ?? xmlReader.Files.First(file => file.Name == $"table/{name}");
     }
 
     // The pack's text of a table, cleaned up as the parser does, with the client document's listed rows added (Add, for

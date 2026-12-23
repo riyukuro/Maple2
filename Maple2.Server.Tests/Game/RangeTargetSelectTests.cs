@@ -300,7 +300,8 @@ public class RangeTargetSelectTests {
         });
     }
 
-    // Cylinder and hole cylinder: 3 and 4 by the distance to the target (a cylinder to the target's edge).
+    // Cylinder and hole cylinder: 3 and 4 by the distance to the target (a cylinder to the target's box, 70 by 70 for a
+    // player: B's nearest corner is 35 nearer on both axes).
     [Test]
     public void Direction_CylinderDistance() {
         Scene scene = Start();
@@ -311,7 +312,7 @@ public class RangeTargetSelectTests {
             Assert.That(Sorted(scene, pool, 3, SkillRegion.Cylinder), Is.EqualTo(new[] { a, b, c }));
             Assert.That(Sorted(scene, pool, 4, SkillRegion.HoleCylinder), Is.EqualTo(new[] { c, b, a }));
             Assert.That(RangeTargetSelect.Measured(scene.B, SkillRegion.Cylinder, sort).Distance,
-                Is.EqualTo(System.MathF.Pow(System.MathF.Sqrt(12500) - 10, 2)).Within(0.1));
+                Is.EqualTo(65 * 65 + 15 * 15).Within(0.1));
             Assert.That(RangeTargetSelect.Measured(scene.A, SkillRegion.Cylinder, sort).Distance, Is.Zero);
             Assert.That(RangeTargetSelect.Measured(scene.B, SkillRegion.HoleCylinder, sort).Distance,
                 Is.EqualTo(System.MathF.Sqrt(12500)).Within(1e-3));

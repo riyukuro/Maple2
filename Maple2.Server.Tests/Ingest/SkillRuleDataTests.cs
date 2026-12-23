@@ -11,6 +11,7 @@ using Maple2.File.Parser;
 using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.AdditionalEffect;
 using Maple2.File.Parser.Xml.Skill;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -26,7 +27,11 @@ public class SkillRuleDataTests {
         List<(int Id, AdditionalEffectData Data)> Effects,
         Dictionary<int, StoredSkillMetadata> Mapped,
         Dictionary<(int Id, short Level), AdditionalEffectMetadata> MappedEffects,
-        HashSet<int> PlayedIds);
+        Dictionary<int, (System.Xml.XmlElement Skill, List<(short Value, System.Xml.XmlElement Level)> Levels)> Played,
+        Dictionary<(int SkillId, short Level), PlayedClientActionAdditionals.LevelUses> PlayedUses,
+        Dictionary<int, PlayedClientAdditionalEffects.Entry> PlayedEffects) {
+        public Dictionary<int, (System.Xml.XmlElement Skill, List<(short Value, System.Xml.XmlElement Level)> Levels)>.KeyCollection PlayedIds => Played.Keys;
+    }
 
     private static Data? data;
 
@@ -62,10 +67,15 @@ public class SkillRuleDataTests {
                 language => new SkillMapper(reader, language, played));
             var effectMapper = new AdditionalEffectMapper(reader, played);
             effectMapper.Process();
-            HashSet<int> playedIds = played == null ? [] : PlayedClientSkills.SelectSkills(played.Files
-                .Where(file => PlayedClientSkills.IsSkillFile(file.Name)).Select(file => played.GetXmlDocument(file)), ClientListedRows.Available, (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale)).Keys.ToHashSet();
+            System.Xml.XmlElement Select(System.Xml.XmlElement a, System.Xml.XmlElement b) =>
+                PlayedNpcStats.SelectFeatureElement(a, b, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
+            List<System.Xml.XmlDocument> skillFiles = played == null ? [] : played.Files.Where(file => PlayedClientSkills.IsSkillFile(file.Name)).Select(file => played.GetXmlDocument(file)).ToList();
+            var playedEffects = played == null ? [] : PlayedClientAdditionalEffects.Read(played.Files
+                .Where(file => PlayedClientAdditionalEffects.IsAdditionalFile(file.Name)).Select(file => played.GetXmlDocument(file)), ClientListedRows.Available);
             data = new Data(skills, effects, mapped.ToDictionary(skill => skill.Id),
-                effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)), playedIds);
+                effectMapper.Results.ToDictionary(effect => (effect.Id, effect.Level)),
+                PlayedClientSkills.SelectSkills(skillFiles, ClientListedRows.Available, Select),
+                PlayedClientActionAdditionals.Read(skillFiles, out int _, ClientListedRows.Available, Select), playedEffects);
         } finally {
             FeatureLocaleFilter.Features = features;
         }
@@ -123,9 +133,72 @@ public class SkillRuleDataTests {
         return failures;
     }
 
+    private static string Row(SkillEffectMetadata row) => $"{row.Skills[0].Id}/{row.Skills[0].Level} link {row.Skills[0].LinkId} chance {row.Condition!.Condition.Probability:0.####}"
+        + $" caster {Test(row.Condition.Condition.Caster)} target {Test(row.Condition.Condition.Target)} on {row.Condition.Target}";
+
+    private static string Test(BeginConditionTarget? test) => test is null or { Buff.Length: 0, HasNotBuffIds.Length: 0 } ? "-"
+        : string.Join(",", test.Buff.Select(buff => $"{buff.Id}x{buff.Count}{(buff.Owned ? " own" : "")}").Concat(test.HasNotBuffIds.Select(id => $"not {id}{(test.HasNotBuffOwned ? " own" : "")}")));
+
+    // The played client's <actionAdditional> rows (SkillActionAdditional::Load, skillleveldata.cpp:342): every level and
+    // attack stores each of its client rows whose effect level the effect table holds, one row each, with its chance,
+    // buff tests, level and linked skill, and no other effect row of the client's effects.
+    [Test]
+    public void EveryPlayedClientEffectRow_IsStored() {
+        if (data!.PlayedUses.Count == 0) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set");
+        }
+        var failures = new List<string>();
+        int rows = 0;
+        foreach (((int id, short value), PlayedClientActionAdditionals.LevelUses uses) in data.PlayedUses) {
+            if (!data.Mapped.TryGetValue(id, out StoredSkillMetadata? skill) || !skill.Levels.TryGetValue(value, out SkillMetadataLevel? level)) {
+                continue;
+            }
+            void Check(string place, IEnumerable<PlayedClientActionAdditionals.Use> client, SkillEffectMetadata[] stored) {
+                PlayedClientActionAdditionals.Use[] held = client.Where(use => data.MappedEffects.ContainsKey((use.EffectId, use.Level))).ToArray();
+                rows += held.Length;
+                HashSet<int> ids = held.Select(use => use.EffectId).ToHashSet();
+                string expected = string.Join("; ", held.Select(PlayedClientActionAdditionals.ToEffect).Select(Row).Order(StringComparer.Ordinal));
+                string actual = string.Join("; ", stored.Where(row => row.Splash == null && ids.Contains(row.Skills[0].Id)).Select(Row).Order(StringComparer.Ordinal));
+                if (expected != actual) {
+                    failures.Add($"{id} level {value} {place}: stored {actual}, the client's {expected}");
+                }
+            }
+            Check("level", uses.Level, level.Skills);
+            foreach (((int motion, int attack), PlayedClientActionAdditionals.AttackUses attackUses) in uses.Attacks) {
+                if (Stored(id, value, motion, attack) is not { } stored || stored.Point != attackUses.Point) {
+                    continue;
+                }
+                Check($"motion {motion} attack {attack} on hit", attackUses.Uses.Where(use => !use.OnDamage), stored.Skills);
+                Check($"motion {motion} attack {attack} on damage", attackUses.Uses.Where(use => use.OnDamage), stored.SkillsOnDamage);
+            }
+        }
+        TestContext.Out.WriteLine($"{rows} client effect rows compared, {failures.Count} places not the client's");
+        Assert.That(rows, Is.GreaterThan(0));
+        Assert.That(failures.Take(20), Is.Empty);
+    }
+
+    // Every level of a data pack effect only the played client has is stored, unless what the ingest does not read
+    // leaves it out (AdditionalEffectMapper.LeftOut). Critical Step's 10700181 and 10700182, given by its passive
+    // 10700183 at the skill's level, have only their first level in the pack.
+    [Test]
+    public void EveryPlayedClientLevelOfAPackEffect_IsStored() {
+        if (data!.PlayedEffects.Count == 0) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set");
+        }
+        HashSet<int> packIds = data.Effects.Select(effect => effect.Id).ToHashSet();
+        List<string> missing = data.PlayedEffects.Where(entry => packIds.Contains(entry.Key))
+            .SelectMany(entry => entry.Value.Rows.Keys.Where(level => !data.MappedEffects.ContainsKey((entry.Key, level))).Select(level => $"{entry.Key} level {level}")).ToList();
+        Assert.Multiple(() => {
+            Assert.That(missing, Is.Empty);
+            Assert.That(data.MappedEffects[(10700181, 5)].Status.SpecialValues, Is.EquivalentTo(new Dictionary<SpecialAttribute, float> { [SpecialAttribute.CriticalRateIgnoreLimit] = 100 }));
+            Assert.That(data.MappedEffects[(10400263, 12)].Status.Rates.Values, Is.All.EqualTo(0.19f).Within(1e-4));
+        });
+    }
+
     // sensorProperty (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181; SkillSensorTests): every level with a
     // sensor shape stores it with its delays, force flag and buff filters, a level without one stores none, and every
-    // region that fires only when something enters it and has a sensor in the pack has it stored. The played client's
+    // region that fires only when something enters it and has a sensor in the pack has it stored. A skill the played client
+    // gives a sensor has the client's shape, delays, force flag and buff filters on every level. The played client's
     // npc skill 44110061 (basic/sensor, not in the pack) keeps its sensor when the played client is given.
     [Test]
     public void EverySensor_IsStored() {
@@ -146,7 +219,14 @@ public class SkillRuleDataTests {
                 rows++;
                 sensed.Add(group.Key.Id);
             }
-            if (!values.Contains(stored)) {
+            if (data.Played.TryGetValue(group.Key.Id, out var client) && PlayedClientSkills.WithSensor(null, client.Skill) is { } sensor) {
+                SkillMetadataSensor own = level.Sensor! with {
+                    Range = level.Sensor.Range with { IncludeCaster = sensor.Range.IncludeCaster, ApplyTarget = sensor.Range.ApplyTarget, CastTarget = sensor.Range.CastTarget },
+                };
+                if (own != sensor) {
+                    failures.Add($"{group.Key.Id} level {group.Key.value}: stored {stored}, the client's {Stored(sensor)}");
+                }
+            } else if (!values.Contains(stored)) {
                 failures.Add($"{group.Key.Id} level {group.Key.value}: stored {stored}, the pack's {string.Join(" / ", values)}");
             }
         }

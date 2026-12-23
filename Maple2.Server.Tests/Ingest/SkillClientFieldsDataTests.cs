@@ -146,7 +146,14 @@ public class SkillClientFieldsDataTests {
         yield return ("attack attacktype", $"{stored.AttackType}", $"{client.AttackType}");
         yield return ("attack attackMethodType", $"{stored.AttackMethodType}", $"{client.AttackMethodType}");
         yield return ("attack unrideOnHit", $"{stored.UnrideOnHit}", $"{client.UnrideOnHit}");
+        yield return ("attack splashes", Splashes(stored), Splashes(client));
+        yield return ("attack damageByTargetMaxHP", $"{stored.Damage.DamageByTargetMaxHp}", $"{client.Damage.DamageByTargetMaxHp}");
     }
+
+    // The splashes an attack fires: each row's skills and levels, fire count, delay and interval.
+    private static string Splashes(SkillMetadataAttack attack) => string.Join("; ", attack.Skills.Where(row => row.Splash != null)
+        .Select(row => $"{string.Join(",", row.Skills.Select(skill => $"{skill.Id}/{skill.Level}"))} x{row.FireCount} {row.Splash!.Delay}+{row.Splash.Interval}")
+        .Order(StringComparer.Ordinal));
 
     // Every data pack skill the played client has: its stored basic values and the stored attacks of each client level
     // with the same motions are the client's. 11000146 (cooldown group 11000141, compulsion 1,2, broken offence 1) and

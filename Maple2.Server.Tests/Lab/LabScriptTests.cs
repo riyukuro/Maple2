@@ -277,11 +277,11 @@ public class LabScriptTests {
         lab.PlayOk("function worst(s) return s:find('a*b') end function plain(s) return s:find('aab', 1, true) end");
         double worstMs = 0;
         foreach (int n in new[] { 300, 500 }) {
-            var watch = Stopwatch.StartNew();
+            WorkTime work = WorkTime.Start();
             lab.Script.BeginTick();
             LabResult result = lab.Script.Execute($"worst(string.rep('a', {n}))");
             Assert.That(result.Status, Is.EqualTo(LabStatus.Ok), result.Message);
-            worstMs = Math.Max(worstMs, watch.Elapsed.TotalMilliseconds);
+            worstMs = Math.Max(worstMs, work.ElapsedMs);
         }
         LabResult refused = lab.Script.Execute("worst(string.rep('a', 600))");
         TestContext.Out.WriteLine($"lab pattern: largest allowed 'a*b' search took {worstMs:F2} ms; n=600: {refused.Message}");

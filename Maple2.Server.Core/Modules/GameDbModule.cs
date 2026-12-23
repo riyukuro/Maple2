@@ -8,7 +8,7 @@ using Module = Autofac.Module;
 namespace Maple2.Server.Core.Modules;
 
 public class GameDbModule : Module {
-    private const string NAME = "GameDbOptions";
+    public const string NAME = "GameDbOptions";
 
     private readonly DbContextOptions options;
 

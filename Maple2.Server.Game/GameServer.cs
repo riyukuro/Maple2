@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Autofac;
 using Maple2.Database.Storage;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -20,6 +21,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.DebugGraphics;
+using Serilog;
 
 namespace Maple2.Server.Game;
 
@@ -60,6 +62,13 @@ public class GameServer : Server<GameSession> {
     private TermTagState? termTags;
     public TermTagState TermTags => LazyInitializer.EnsureInitialized(ref termTags);
 
+    // A database ingested before DungeonScoreBonus.xml was read has no row of it: the server starts, without the bonus.
+    internal static void WarnWithoutScoreBonus(DungeonScoreBonusTable table, ILogger logger) {
+        if (ReferenceEquals(table, DungeonScoreBonusTable.Empty)) {
+            logger.Warning("The database has no {Table}: dungeon rooms pay no score bonus. Rerun Ingest!", ServerTableNames.DUNGEON_SCORE_BONUS);
+        }
+    }
+
     public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel, bool instancedContent = false)
             : base((ushort) port, router, context, serverTableMetadataStorage) {
         _channel = (short) channel;
@@ -77,6 +86,8 @@ public class GameServer : Server<GameSession> {
         itemMetadataStorage.Load(serverTableMetadataStorage.MeretMarketTable.Entries.Values.Select(entry => entry.ItemId));
         premiumMarketCache = PremiumMarket(serverTableMetadataStorage.MeretMarketTable,
             itemId => itemMetadataStorage.TryGet(itemId, out ItemMetadata? itemMetadata) ? itemMetadata : null);
+
+        WarnWithoutScoreBonus(serverTableMetadataStorage.DungeonScoreBonusTable, Logger);
 
         debugGraphicsContext.Initialize();
         gameEvents = new ChannelGameEvents<GameSession>(eventCache, DateTime.Now);

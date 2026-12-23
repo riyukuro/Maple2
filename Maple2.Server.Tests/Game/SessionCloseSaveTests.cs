@@ -312,11 +312,9 @@ public class SessionCloseSaveTests {
         public bool LeftOnItsThread;
 
         public FieldLoop(FieldManager field, int objectId, Action handlerStart, Action handlerEnd) {
-            var batch = new List<(FieldPacketHandler, GameSession, Maple2.PacketLib.Tools.ByteReader)>();
-            typeof(FieldManager).GetField("queuedPackets", Any)!.SetValue(field, batch);
             typeof(FieldManager).GetField("cancel", Any)!.SetValue(field, cancel);
             thread = new Thread(() => {
-                lock (batch) {
+                lock (field.PacketBatchGate) {
                     handlerStart();
                     InHandler.Set();
                     Release.Wait();

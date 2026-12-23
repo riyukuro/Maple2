@@ -271,6 +271,7 @@ public class TriggerFieldDropTests {
         Assert.That(context.WidgetValue("ScoreBoard", "Compare", ">=,810", false), Is.True);
         Assert.That(((ScoreBoardWidget) field.Widgets["ScoreBoard"]).EnterPackets(), Is.Empty);
         Assert.That(field.ScoreBoardScore, Is.Null);
+        Assert.That(field.BoardScore, Is.EqualTo(810)); // what the clear after it pays the room's score bonus for
     }
 
     // The packets in order: open, place at align 1, then the score of each change; close.

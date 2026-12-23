@@ -1497,6 +1497,26 @@ public class SkillCastRulesTests {
         Assert.That(PlayedClientSkills.MissingSplashes(attack, []).Length, Is.EqualTo(2));
     }
 
+    // The client's second row of a skill the attack fires already is a splash of its own (120010020: 120010021 at once
+    // and again after 100 ms), and is added after the one WithClientSplashes paired.
+    [Test]
+    public void MissingSplashes_AddsTheClientsSecondRowOfTheSameSkill() {
+        var document = new System.Xml.XmlDocument();
+        document.LoadXml("""
+            <attack point="p0">
+              <actionSkill skillID="120010021" level="1" useDirection="1" />
+              <actionSkill skillID="120010021" level="1" delay="100" fireCount="2" useDirection="1" />
+            </attack>
+            """);
+        System.Xml.XmlElement attack = document.DocumentElement!;
+        SkillEffectMetadata[] both = PlayedClientSkills.BuildAttack(attack).Skills;
+
+        SkillEffectMetadata[] missing = PlayedClientSkills.MissingSplashes(attack, [both[0]]);
+
+        Assert.That(missing.Select(splash => (splash.FireCount, splash.Splash!.Delay)), Is.EqualTo(new[] { (2, 100) }));
+        Assert.That(PlayedClientSkills.MissingSplashes(attack, both), Is.Empty);
+    }
+
     // A paired attack's splash row takes the client's row of the same skills (10100191: the client's p0 fires
     // 10100192 6 times at 500 ms, the data pack's row 2 times at 2000 ms).
     [Test]

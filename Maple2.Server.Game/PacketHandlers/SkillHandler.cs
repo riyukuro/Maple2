@@ -218,7 +218,7 @@ public class SkillHandler : FieldPacketHandler {
         // An attack point packet outside what a cast sends (SkillHitRules) is dropped: nothing is declared or relayed. The
         // client's point carries its own cast position (stateskill.cpp:1376), the one it sent with the use, so the point is
         // held to that, not to where the server stood a cast too far from the player.
-        bool taken = !SkillHitRules.PointMoved(position, record.SentPosition) && SkillHitRules.Finite(direction)
+        bool taken = !SkillHitRules.PointElsewhere(position, record.SentPosition, session.Player.Position, record.Metadata.Property.ContinueSkill, record.Hits.Loops) && SkillHitRules.Finite(direction)
             && record.Hits.TakePoint(attackPoint, iterations, record.Metadata.Property.ContinueSkill, count, session.Field.FieldTick,
                 SkillHitRules.MaxAttacks(record.Attack.TargetCount, record.Attack.Arrow.NonTarget == SkillTargetType.Owner),
                 session.Config.HeldInterval(record.Motion.MotionProperty, record.CastUid), session.Config.Lag, CastCheckSetting.Enforce);
@@ -238,8 +238,12 @@ public class SkillHandler : FieldPacketHandler {
             return;
         }
         // Only a point that is taken moves the cast (a dropped one leaves its position and direction), by what it moved
-        // from the sent cast position, so a cast stood at the player's position stays there.
-        record.Position = record.CastPosition + (position - record.SentPosition);
+        // from the sent cast position, so a cast stood at the player's position stays there. A held skill's point taken
+        // because it is where the player is by now stands there itself: moved like the others, a cast sent from far off
+        // would stand as far on the other side of the player.
+        record.Position = SkillHitRules.PointMoved(position, record.SentPosition)
+            ? position
+            : record.CastPosition + (position - record.SentPosition);
         record.Direction = direction;
         DeclarePointTags(record.Hits, attackPoint, iterations, tags);
         SpawnMagicGuide(session, record, attackPoint, tags);
@@ -480,7 +484,7 @@ public class SkillHandler : FieldPacketHandler {
                     impactPosition, impactPosition2, wall.IsWhiteBox ? "whitebox" : "cube", wall.Id, wall.Bounds.Min, wall.Bounds.Max, unloggedWalls, targetUid, session.PlayerName, record);
             }
         } else {
-            if (!SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
+            if (!SkillHitRules.AnyFacing(record.Attack.Range) && !SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
                 packetRefusal = HitRefusal.Facing;
             }
             if (!SkillHitRules.RegionOwnerTrusted(impactPosition2, session.Player.Position)
@@ -501,7 +505,7 @@ public class SkillHandler : FieldPacketHandler {
         HitRefusal reason = HitRefusal.None;
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
-                found.Where(actor => actor != null && actor != record.Caster).Select(actor => (actor!.Position, SightRadius(actor))))
+                found.Where(actor => actor != null && actor != record.Caster).SelectMany(actor => SkillHitRules.HitPlaces(actor!, session.Field.FieldTick)))
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.
@@ -513,10 +517,10 @@ public class SkillHandler : FieldPacketHandler {
                     // The caster the range includes is hit wherever the packet says it searched.
                 } else if (packetRefusal != HitRefusal.None) {
                     refusal = packetRefusal;
-                } else if (!SkillHitRules.Reaches(area, actor)) {
+                } else if (!SkillHitRules.Reaches(area, actor, session.Field.FieldTick)) {
                     refusal = HitRefusal.Outside;
                 } else if (sightBoxes != null) {
-                    refusal = SightRefusal(session, sightOwner!.Value, actor, sightBoxes, targetUid, record);
+                    refusal = SightRefusal(session, sightOwner!.Value, actor, area, sightBoxes, targetUid, record);
                 }
             }
             if (refusal != HitRefusal.None) {
@@ -663,14 +667,24 @@ public class SkillHandler : FieldPacketHandler {
         session.Animation.TryPlaySequence(motion.SequenceName, motion.SequenceSpeed, AnimationType.Skill, record.Metadata);
     }
 
-    private static float SightRadius(IActor actor) => actor.Shape.Polygon is Circle circle ? circle.Radius : 0;
-
     // The client keeps a region hit of an attack with rayPhysxTest only when its line of sight from the owner reaches it
     // (SkillHitRules.SightTest, magicdata.cpp:1781-1799), so it never sends one past a wall or straight above or below
     // the owner: such a hit is refused. The server's test leans toward keeping, so an honest hit is not refused where
     // the server lacks the client's collision parts.
-    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
-        switch (SkillHitRules.SightTest(owner, hit.Position, SightRadius(hit), boxes, out FieldBoxColliderEntity? box)) {
+    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, Prism area, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
+        // In sight at any place the area reaches it at.
+        var drop = SkillHitRules.SightDrop.None;
+        FieldBoxColliderEntity? box = null;
+        foreach ((Vector3 place, IPrism shape) in SkillHitRules.HitPlaces(hit, session.Field!.FieldTick)) {
+            if (!area.Intersects(shape)) {
+                continue;
+            }
+            drop = SkillHitRules.SightTest(owner, place, shape.Polygon, boxes, out box);
+            if (drop == SkillHitRules.SightDrop.None) {
+                return HitRefusal.None;
+            }
+        }
+        switch (drop) {
             case SkillHitRules.SightDrop.Blocked:
                 if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
                     Logger.Information("Region hit past a box collider refused: {Kind} {Box} {Min}-{Max}, owner {Owner}, target {Target}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
@@ -693,6 +707,7 @@ public class SkillHandler : FieldPacketHandler {
         }
 
         record.ServerTick = packet.ReadInt();
+        record.Hits.CountLoop();
         // A sync forgets what the cast's point groups hit only as often as the client sends one: at each loop end of
         // a looping motion (SkillHitBudget.Sync). A sync is refused only when the motion's sequence is known to have
         // no loop and the skill does not continue while held. A sync refused here is still taken for the rest.

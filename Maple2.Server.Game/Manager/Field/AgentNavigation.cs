@@ -711,11 +711,11 @@ public sealed class AgentNavigation {
         }
 
         followSegment = false;
-        if (currentPath?.Count < 2) {
+        if (currentPath is not { Count: >= 2 }) {
             return default;
         }
 
-        Vector3 start = navigation.NpcPosition(currentPath![currentPathIndex]);
+        Vector3 start = navigation.NpcPosition(currentPath[currentPathIndex]);
 
         if (currentPathIndex >= currentPath.Count - 1) {
             return default;

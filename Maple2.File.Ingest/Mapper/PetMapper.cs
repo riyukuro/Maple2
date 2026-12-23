@@ -1,4 +1,5 @@
-﻿using Maple2.File.IO;
+﻿using Maple2.File.Ingest.Helpers;
+using Maple2.File.IO;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Pet;
 using Maple2.File.Parser.Xml.Table;
@@ -8,8 +9,13 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class PetMapper : TypeMapper<PetMetadata> {
     private readonly PetParser parser;
+    private readonly M2dReader xmlReader;
+    private readonly M2dReader? playedReader;
 
-    public PetMapper(M2dReader xmlReader) {
+    // playedReader: the played client's Xml pack, for the pets only it has (petproperty.xml).
+    public PetMapper(M2dReader xmlReader, M2dReader? playedReader = null) {
+        this.xmlReader = xmlReader;
+        this.playedReader = playedReader;
         parser = new PetParser(xmlReader);
     }
 
@@ -21,7 +27,11 @@ public class PetMapper : TypeMapper<PetMetadata> {
             petData[id] = data;
         }
 
-        foreach (PetProperty property in parser.ParseProperty()) {
+        PetPropertyRoot properties = PlayedTables.Merged<PetPropertyRoot>(xmlReader, playedReader, "petproperty.xml", xml => xml, out ClientListedRows.Counts? counts);
+        if (counts != null) {
+            Console.WriteLine($"petproperty.xml: {counts.ClientOnlyIds.Count} pets only the played client has ({string.Join(", ", counts.ClientOnlyIds)}), {counts.Changed.Count} values changed");
+        }
+        foreach (PetProperty property in properties.pets) {
             if (!petData.TryGetValue(property.code, out PetData? data)) {
                 // Defaults
                 data = new PetData {
@@ -50,7 +60,8 @@ public class PetMapper : TypeMapper<PetMetadata> {
                 Name: petNames.GetValueOrDefault(property.code),
                 Type: property.type,
                 AiPresets: property.tamingAiPresets.ToArray(),
-                NpcId: property.npcID,
+                // The client's rows name no npc: a pet's npc has the pet's own code (126 of the pack's 127 rows say so).
+                NpcId: property.npcID == 0 ? property.code : property.npcID,
                 ItemSlots: property.slotNum,
                 EnableExtraction: property.enablePetExtraction,
                 OptionLevel: property.optionLevel,
