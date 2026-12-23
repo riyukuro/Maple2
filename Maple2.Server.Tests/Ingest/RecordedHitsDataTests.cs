@@ -34,7 +34,7 @@ using Serilog.Events;
 namespace Maple2.Server.Tests.Ingest;
 
 // The hits recorded clients sent the original server, through the server's own skill handler: every Skill packet of a
-// recording in its order, with the real skills, magic paths and npcs (body, kind) of the data pack, the player where its
+// recorded client in its order, with the real skills, magic paths and npcs (body, kind) of the data pack, the player where its
 // last position sync put it and each npc where the original server last had it. A hit the original took and this server
 // refuses is written with its reason and the numbers that tell the cause. The field has no map collision, so a line of
 // sight refuses nothing here.
@@ -62,7 +62,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
         public required int Pet;
         public Vector3 Position;
         public int State;
-        public long Told; // when the recording last gave its place
+        public long Told; // when the recorded data last gave its place
     }
 
     private readonly Dictionary<(int, short), SkillMetadata> skills = new();
@@ -70,7 +70,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
     private Dictionary<int, NpcMetadata> npcs = null!;
     private MagicPathTable paths = null!;
     private string set = "";
-    private string recording = "";
+    private string recordedHits = "";
 
     private readonly Lines log = new();
     private SkillHandler handler = null!;
@@ -90,8 +90,8 @@ public class RecordedHitsDataTests : TriggerTestBase {
         Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
         Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
         set = locale == "KR" ? "kms2" : "gms2";
-        recording = Path.Combine(folder!, set + ".tsv");
-        if (!System.IO.File.Exists(recording)) {
+        recordedHits = Path.Combine(folder!, set + ".tsv");
+        if (!System.IO.File.Exists(recordedHits)) {
             Assert.Ignore("no recorded hits for " + locale);
         }
 
@@ -130,7 +130,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
     public void TheServerTakesTheHitsTheOriginalTook() {
         notes.Clear();
         handler = null!;
-        string[] lines = System.IO.File.ReadAllLines(recording);
+        string[] lines = System.IO.File.ReadAllLines(recordedHits);
         // What the original server paid of each target packet, by cast and tag.
         var paid = new Dictionary<(int, long, long), Dictionary<int, long>>();
         int file = 0;
@@ -198,12 +198,12 @@ public class RecordedHitsDataTests : TriggerTestBase {
             System.IO.File.WriteAllLines(Path.Combine(output, $"recorded-hits-{set}-wire.tsv"), wire.OrderBy(entry => entry.Key).Select(entry => $"{entry.Value}\t{entry.Key}"));
         }
         Assert.That(hits, Is.GreaterThan(0));
-        // What is left in the GMS2 set: 11 hits for nothing on objects the recording never added, and 2 on targets that moved.
+        // What is left in the GMS2 set: 11 hits for nothing on objects the recorded data never added, and 2 on targets that moved.
         Assert.That(refusedPaid, Is.LessThanOrEqualTo(set == "kms2" ? 0 : 13), summary);
         Assert.That(refused, Is.LessThanOrEqualTo(set == "kms2" ? 0 : 196), summary);
     }
 
-    // Where the recording puts the player and the npcs; false for a line of another kind.
+    // Where the recorded data puts the player and the npcs; false for a line of another kind.
     private bool Follow(string[] f) {
         switch (f[0]) {
             case "M":
@@ -250,7 +250,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
     public void TheServersRegionsReachTheNpcsTheOriginalsReached() {
         notes.Clear();
         handler = null!;
-        string[][] lines = System.IO.File.ReadLines(recording).Select(line => line.Split('\t')).ToArray();
+        string[][] lines = System.IO.File.ReadLines(recordedHits).Select(line => line.Split('\t')).ToArray();
         var next = new Dictionary<int, Dictionary<int, string[]>>(); // by the line of a region's damage: where each npc is told next
         var later = new Dictionary<int, string[]>();
         for (int i = lines.Length - 1; i >= 0; i--) {
@@ -359,7 +359,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
                 float turn = region.Yaw * MathF.PI / 180;
                 Vector3 off = place - nearest;
                 SkillMetadataRange range = attack.Range;
-                // The recording's buffs are not replayed, so a range that wants one on its target (KMS2 10400152) finds none.
+                // The recorded buffs are not replayed, so a range that wants one on its target (KMS2 10400152) finds none.
                 string reason = last ? npc.IsDead ? "Dead" : range.Select is { BuffId: not 0 } ? "Buff" : "Kind" : then ? "Moved" : "Outside";
                 if (reason is not ("Moved" or "Buff")) {
                     wrong++;
@@ -394,7 +394,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
         typeof(FieldNpc).GetProperty(nameof(FieldNpc.IsCorpse), Any)!.SetValue(npc, true);
     }
 
-    // A new field with the recording's own object id.
+    // A new field with the recorded object id.
     private void Enter(int self) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
@@ -512,7 +512,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
         }
         foreach ((int id, _) in named) {
             if (seen.TryGetValue(id, out Seen? target)) {
-                target.Npc.Position = target.Position; // a push of the server's own hit before is not the recording's
+                target.Npc.Position = target.Position; // a push of the server's own hit before is not a recorded one
             }
         }
         SkillRecord? record = test.Session.Player.ActiveSkills.Find(uid, now);
