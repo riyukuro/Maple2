@@ -925,8 +925,7 @@ public partial class GameStorage {
         }
 
         // Adds the bought slots of one bag tab to the stored ones (the unlock row's Expand), in the transaction that
-        // stores their merets. Slots a coupon added in memory are left to the session save, which stores the coupon as
-        // used with them. Callers hold the account lock.
+        // stores their merets or the coupon used for them. Callers hold the account lock.
         public bool SaveInventoryExpand(Player player, InventoryType type, short bought) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 

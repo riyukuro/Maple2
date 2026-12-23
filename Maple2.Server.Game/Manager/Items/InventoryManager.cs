@@ -10,6 +10,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 using Serilog;
 using static Maple2.Model.Error.ItemInventoryError;
@@ -1045,11 +1046,20 @@ public class InventoryManager {
         }
     }
 
+    // Whether a tab has room for that many more slots.
+    public bool CanExpand(InventoryType type, int slots) {
+        lock (session.Item) {
+            session.Player.Value.Unlock.Expand.TryGetValue(type, out short expanded);
+            return tabs.TryGetValue(type, out ItemCollection? items) && slots % 6 == 0 && expanded + slots <= MaxExpandSize(type)
+                && BaseSize(type) + expanded + slots > items.Size;
+        }
+    }
+
     // The Meret expansion of the bag window (charge: true) costs InventoryExpandPrice1Row and ends with
     // ExpandComplete, which shows s_msg_expand_inven_complete. An expansion coupon (item function ExpandInven) costs
     // nothing: the client asks with the plain item-use box, no price in it, and the ItemUse answer shows the same
     // message, so no ExpandComplete is sent for it.
-    public bool Expand(InventoryType type, int expandRowCount = Constant.InventoryExpandRowCount, bool charge = true) {
+    public bool Expand(InventoryType type, int expandRowCount = Constant.InventoryExpandRowCount, bool charge = true, Item? coupon = null) {
         // if expandRowCount is not divisible by 6, return false
         if (expandRowCount % 6 != 0) {
             return false;
@@ -1071,7 +1081,7 @@ public class InventoryManager {
             }
 
             short size = (short) (BaseSize(type) + newExpand);
-            if (!charge) {
+            if (!charge && coupon == null) {
                 if (!items.Expand(size)) {
                     return false;
                 }
@@ -1084,27 +1094,33 @@ public class InventoryManager {
             }
         }
 
-        // The merets and the slots are stored together, outside the bag lock (the purchase save takes the account lock
-        // first). Before, both waited in memory: any store of the wallet meanwhile wrote the merets alone, and a crash
-        // before the next session save then lost the slots.
+        // The merets or the coupon and the slots are stored together, outside the bag lock (the purchase save takes the
+        // account lock first). Before, they waited in memory: any store of the wallet meanwhile wrote the merets alone,
+        // and a crash before the next session save then lost the slots. A coupon's slots were written by such a store
+        // while the coupon was still in the bag's rows.
+        bool Save(GameStorage.Request db) => db.SaveInventoryExpand(session.Player.Value, type, (short) expandRowCount);
+        // Under the account lock: a session save after it writes the new count.
+        void Set() {
+            lock (session.Item) {
+                session.Player.Value.Unlock.Expand[type] = newExpand;
+                tabs[type].Expand((short) (BaseSize(type) + newExpand));
+            }
+        }
+        if (coupon != null) {
+            if (!StoredGift.Give(session, [], [(coupon.Uid, 1)], Save, Set)) {
+                session.Send(ItemInventoryPacket.Error(s_err_inventory));
+                return false;
+            }
+            session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
+            return true;
+        }
+
         long price = Constants.InventoryExpandPrice1Row;
         if (!session.Currency.TryTakeMeret(price, notify: false)) {
             session.Send(ItemInventoryPacket.Error(s_cannot_charge_merat));
             return false;
         }
-        if (!session.TrySavePurchase(db => {
-                if (!db.SaveInventoryExpand(session.Player.Value, type, (short) expandRowCount)) {
-                    return false;
-                }
-                // Under the account lock: a session save after it writes the new count.
-                db.AfterCommit(() => {
-                    lock (session.Item) {
-                        session.Player.Value.Unlock.Expand[type] = newExpand;
-                        tabs[type].Expand((short) (BaseSize(type) + newExpand));
-                    }
-                });
-                return true;
-            }, undo: () => session.Currency.ReturnMeret(price))) {
+        if (!StoredGift.Give(session, [], alsoSave: Save, afterCommit: Set, undo: () => session.Currency.ReturnMeret(price))) {
             session.Send(ItemInventoryPacket.Error(s_err_inventory));
             return false;
         }

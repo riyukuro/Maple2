@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -50,14 +51,14 @@ public class EmoteHandler : FieldPacketHandler {
             return;
         }
 
-        // Now that we know this item is valid and is an unlearned emote, try to consume it.
-        if (!session.Item.Inventory.Consume(itemUid, 1)) {
+        // The item and the learned emote are one store.
+        Unlock unlock = session.Player.Value.Unlock;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (!StoredGift.UseForCharacter(session, item, set: () => unlock.LearnEmote(emoteId, now), unset: () => unlock.ForgetEmote(emoteId))) {
             session.Send(EmotePacket.Error(EmoteError.s_dynamic_action_item_invalid));
             return;
         }
 
-        Unlock unlock = session.Player.Value.Unlock;
-        unlock.LearnEmote(emoteId, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         session.Send(EmotePacket.Learn(unlock.GetEmote(emoteId)));
     }
 

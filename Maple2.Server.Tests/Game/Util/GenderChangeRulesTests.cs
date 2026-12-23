@@ -66,14 +66,12 @@ public class GenderChangeRulesTests {
     }
 
     // What the storage does: the same item with its row's uid.
-    private static Item Stored(Item look, long uid) => new(look.Metadata) { Uid = uid, Appearance = look.Appearance };
+    private static Item Stored(Item look, long uid) => new(look.Metadata) { Uid = uid, Appearance = look.Appearance, Group = look.Group, Slot = look.Slot };
 
     private static readonly (EquipSlot Slot, ItemMetadata Metadata)[] Picks = [
         (EquipSlot.HR, Metadata(10200006, EquipSlot.HR)), (EquipSlot.FA, Metadata(10300002, EquipSlot.FA)),
         (EquipSlot.FD, Metadata(10400000, EquipSlot.FD)), (EquipSlot.ER, Metadata(10500001, EquipSlot.ER)),
     ];
-
-    private static Character Male() => new() { Name = "a", Gender = Gender.Male, Mastery = new Mastery() };
 
     private static Dictionary<EquipSlot, Item> FullLook() => new() {
         [EquipSlot.HR] = Worn(10200001, EquipSlot.HR, 1), [EquipSlot.FA] = Worn(10300001, EquipSlot.FA, 2),
@@ -81,29 +79,20 @@ public class GenderChangeRulesTests {
         [EquipSlot.CL] = Worn(11400001, EquipSlot.CL, 5),
     };
 
-    // The whole use: the voucher is consumed, the four look slots (the ear too) hold the new stored items,
-    // the old ones were taken off, other outfit slots are untouched and the gender flips.
+    // The new look: the four look slots (the ear too) hold the new stored items, the old ones were taken off and the
+    // other outfit slots are untouched. The worn hair's colour is kept.
     [Test]
-    public void ApplySwapsTheFourSlotsAndFlipsTheGender() {
-        Character character = Male();
+    public void TheNewLooks_TakeTheFourSlots() {
         Dictionary<EquipSlot, Item> outfit = FullLook();
         outfit[EquipSlot.HR].Appearance!.Color = new EquipColor(default, default, default, 7);
-        int vouchers = 1;
-        long nextUid = 100;
         var takenOff = new List<long>();
-        var unstored = new List<long>();
 
-        bool changed = GenderChangeRules.Apply(character, outfit, Picks,
-            store: look => Stored(look, nextUid++),
-            unstore: look => unstored.Add(look.Uid),
-            consume: () => vouchers-- > 0,
-            takeOff: old => takenOff.Add(old.Uid));
+        List<Item>? looks = GenderChangeRules.NewLooks(outfit, Picks);
+        Assert.That(looks, Is.Not.Null);
+        Assert.That(outfit.Values.Select(item => item.Uid), Is.EquivalentTo(new long[] { 1, 2, 3, 4, 5 }), "nothing is worn before the store");
+        GenderChangeRules.Wear(outfit, looks!.Select((look, i) => Stored(look, 100 + i)).ToList(), takeOff: old => takenOff.Add(old.Uid));
 
-        Assert.That(changed, Is.True);
-        Assert.That(vouchers, Is.EqualTo(0));
-        Assert.That(character.Gender, Is.EqualTo(Gender.Female));
         Assert.That(takenOff, Is.EquivalentTo(new long[] { 1, 2, 3, 4 }));
-        Assert.That(unstored, Is.Empty);
         Assert.That(outfit[EquipSlot.HR].Id, Is.EqualTo(10200006));
         Assert.That(outfit[EquipSlot.FA].Id, Is.EqualTo(10300002));
         Assert.That(outfit[EquipSlot.FD].Id, Is.EqualTo(10400000));
@@ -117,64 +106,24 @@ public class GenderChangeRulesTests {
         Assert.That(outfit[EquipSlot.HR].Appearance!.Color.PaletteId, Is.EqualTo(7));
     }
 
-    // No face decoration and no ear worn: none is added, and no row is stored for them.
+    // No face decoration and no ear worn: none is added.
     [Test]
-    public void ApplyAddsNothingToAnEmptyDecorationOrEarSlot() {
-        Character character = Male();
+    public void AnEmptyDecorationOrEarSlot_StaysEmpty() {
         Dictionary<EquipSlot, Item> outfit = FullLook();
         outfit.Remove(EquipSlot.FD);
         outfit.Remove(EquipSlot.ER);
-        int storedCount = 0;
 
-        bool changed = GenderChangeRules.Apply(character, outfit, Picks,
-            store: look => Stored(look, 100 + storedCount++), unstore: _ => { }, consume: () => true, takeOff: _ => { });
+        List<Item>? looks = GenderChangeRules.NewLooks(outfit, Picks);
 
-        Assert.That(changed, Is.True);
-        Assert.That(storedCount, Is.EqualTo(2));
-        Assert.That(outfit.ContainsKey(EquipSlot.FD), Is.False);
-        Assert.That(outfit.ContainsKey(EquipSlot.ER), Is.False);
+        Assert.That(looks!.Select(look => look.Slot), Is.EquivalentTo(new[] { (short) EquipSlot.HR, (short) EquipSlot.FA }));
     }
 
-    // A failed step changes nothing: the voucher, the gender and the worn items stay, and the rows
-    // stored so far are taken back.
-    [TestCase(true, false, 4)]  // the voucher cannot be consumed
-    [TestCase(false, true, 2)]  // the third item cannot be stored
-    public void ApplyFailureKeepsEverything(bool storeAll, bool consume, int takenBack) {
-        Character character = Male();
-        Dictionary<EquipSlot, Item> outfit = FullLook();
-        int storedCount = 0;
-        bool consumed = false;
-        var unstored = new List<long>();
-        var takenOff = new List<long>();
-
-        bool changed = GenderChangeRules.Apply(character, outfit, Picks,
-            store: look => {
-                if (!storeAll && storedCount == 2) {
-                    return null;
-                }
-                return Stored(look, 100 + storedCount++);
-            },
-            unstore: look => unstored.Add(look.Uid),
-            consume: () => { consumed = consume; return consume; },
-            takeOff: old => takenOff.Add(old.Uid));
-
-        Assert.That(changed, Is.False);
-        Assert.That(consumed, Is.False);
-        Assert.That(character.Gender, Is.EqualTo(Gender.Male));
-        Assert.That(takenOff, Is.Empty);
-        Assert.That(unstored, Has.Count.EqualTo(takenBack));
-        Assert.That(outfit.Values.Select(item => item.Uid), Is.EquivalentTo(new long[] { 1, 2, 3, 4, 5 }));
-    }
-
-    // Without a hair or face pick the change is refused before the voucher is touched.
+    // Without a hair or face pick there is no new look, so the voucher is not touched.
     [Test]
-    public void ApplyNeedsHairAndFace() {
-        Character character = Male();
-        bool consumed = false;
-        bool changed = GenderChangeRules.Apply(character, FullLook(), Picks[1..],
-            store: look => Stored(look, 100), unstore: _ => { }, consume: () => consumed = true, takeOff: _ => { });
-        Assert.That(changed, Is.False);
-        Assert.That(consumed, Is.False);
-        Assert.That(character.Gender, Is.EqualTo(Gender.Male));
+    public void NoHairOrFace_IsNoLook() {
+        Dictionary<EquipSlot, Item> outfit = FullLook();
+
+        Assert.That(GenderChangeRules.NewLooks(outfit, Picks[1..]), Is.Null);
+        Assert.That(outfit.Values.Select(item => item.Uid), Is.EquivalentTo(new long[] { 1, 2, 3, 4, 5 }));
     }
 }

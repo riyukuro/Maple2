@@ -35,6 +35,11 @@ public class Unlock {
             return Titles.Add(titleId);
         }
     }
+    public bool RemoveTitle(int titleId) {
+        lock (Titles) {
+            return Titles.Remove(titleId);
+        }
+    }
     public bool HasTitle(int titleId) {
         lock (Titles) {
             return Titles.Contains(titleId);
@@ -61,6 +66,12 @@ public class Unlock {
         Emotes.Add(emoteId);
         EmoteStates[emoteId] = new EmoteState { LearnTime = nowSeconds };
         return true;
+    }
+
+    // Takes back an emote whose learning was not stored.
+    public void ForgetEmote(int emoteId) {
+        Emotes.Remove(emoteId);
+        EmoteStates.Remove(emoteId);
     }
 
     // Emote mode 4: the favourite mark of an emote. Only a held emote takes one.
