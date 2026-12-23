@@ -10,6 +10,8 @@ public class DamagePropertyRecord {
     public RangeType RangeType { get; init; } = RangeType.None;
     public AttackType AttackType { get; init; }
     public CompulsionType[] CompulsionTypes { get; init; } = [];
+    // compulsionType 1: no evasion roll is made for the hit (DamageCalculator.HitRoll).
+    public bool CannotBeEvaded => CompulsionTypes.Contains(CompulsionType.Hit);
     public float Rate { get; init; } = 0;
     public long Value { get; init; } = 0;
     public bool SuperArmorBreak { get; set; }
