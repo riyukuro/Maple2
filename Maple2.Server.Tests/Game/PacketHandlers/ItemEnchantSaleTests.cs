@@ -129,6 +129,31 @@ public class ItemEnchantSaleTests {
         });
     }
 
+    // Tries made in a sale give back a tenth of what they took, not of the full price.
+    [Test]
+    public void Ophelia_PaysBackATenthOfTheSalePrice() {
+        GameSession session = Login(saleRate: 5000, enchants: 6);
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        for (int i = 0; i < 3; i++) {
+            Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+        }
+        ItemTag[] tags = [ItemTag.Onix, ItemTag.ChaosOnix, ItemTag.CrystalPiece];
+        Dictionary<ItemTag, int> held = tags.ToDictionary(tag => tag, tag => Held(session, tag));
+        test.TakeSent();
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
+        Dictionary<int, int> cost = StagedAmounts(test.TakeSent());
+
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+
+        int full = Maple2.Server.Core.Formulas.Enchant.GetPeachyCost(session.Item.Inventory.Get(gear.Uid)!, 6).Single(c => c.Tag == ItemTag.Onix).Amount;
+        Assert.That(30000 - held[ItemTag.Onix], Is.LessThan(3 * full));
+        Assert.Multiple(() => {
+            foreach (ItemTag tag in tags) {
+                Assert.That(Held(session, tag), Is.EqualTo(held[tag] - cost.GetValueOrDefault(ItemTagMap.ToClient(tag)) + (30000 - held[tag]) / 10), $"{tag}");
+            }
+        });
+    }
+
     // A SaleEnchant row (KR value1 1000, 3000 or 5000) is read as its rate; every KR row has ended, so the live table
     // has none and an operator's own row is what this reads.
     [TestCase("3000", 3000)]

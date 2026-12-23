@@ -5,6 +5,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
@@ -184,11 +185,45 @@ public class EnchantScrollHandlerTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray()) }));
     }
 
-    // The scroll and the grade are stored together, at once; a store that fails takes no scroll and keeps the grade.
+    // A scroll whose dialog says the item can no longer be dismantled (KR 31001498 to 31001500) marks it: the answer's
+    // item carries the mark and it is stored. Every other scroll leaves the item as it is.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Enchant_AScrollWithDisableBreak_MarksTheItem(bool disableBreak) {
+        Start(Row() with { DisableBreak = disableBreak });
+        Assert.That(Held().Transfer!.DisableBreak, Is.False);
+        TransferFlag flag = Held().Transfer!.Flag;
+
+        Send(2, scroll.Uid, gear.Uid);
+
+        ItemTransfer transfer = Held().Transfer!;
+        Assert.That((transfer.DisableBreak, transfer.Flag), Is.EqualTo((disableBreak, flag)));
+        Assert.That(DismantleRules.Breakable(true, transfer.DisableBreak, 0), Is.EqualTo(!disableBreak));
+        string answer = Sent().Single();
+        Assert.That(answer, Is.EqualTo(Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray())));
+        transfer.DisableBreak = !disableBreak;
+        Assert.That(answer, Is.Not.EqualTo(Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray())), "the answer shows the mark");
+        transfer.DisableBreak = disableBreak;
+
+        // Stored with the scroll, with no session save after it.
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.GetItem(gear.Uid)!.Transfer!.DisableBreak, Is.EqualTo(disableBreak));
+    }
+
+    // A preview of such a scroll marks nothing.
+    [Test]
+    public void Preview_AScrollWithDisableBreak_LeavesTheItem() {
+        Start(Row() with { DisableBreak = true });
+        Send(1, scroll.Uid, gear.Uid);
+        Assert.That(Held().Transfer!.DisableBreak, Is.False);
+    }
+
+    // The scroll, the grade and the mark against dismantling are stored together, at once; a store that fails takes no
+    // scroll, keeps the grade and marks nothing.
     [TestCase(false)]
     [TestCase(true)]
     public void Enchant_IsStoredWithItsScroll(bool fails) {
-        Start(Row());
+        Start(Row() with { DisableBreak = true });
         test.FailSave = fails ? _ => true : null;
 
         Send(2, scroll.Uid, gear.Uid);
@@ -198,6 +233,8 @@ public class EnchantScrollHandlerTests {
         Assert.Multiple(() => {
             Assert.That(Held().Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
             Assert.That(db.GetItem(gear.Uid)!.Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
+            Assert.That(Held().Transfer!.DisableBreak, Is.EqualTo(!fails));
+            Assert.That(db.GetItem(gear.Uid)!.Transfer?.DisableBreak ?? false, Is.EqualTo(!fails));
             Assert.That(session.Item.Inventory.Get(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
             Assert.That(test.Row(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
         });
