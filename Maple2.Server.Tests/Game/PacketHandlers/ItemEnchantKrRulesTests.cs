@@ -155,8 +155,8 @@ public class ItemEnchantKrRulesTests {
         Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(onyx - cost.GetValueOrDefault(ItemTag.Onix)));
     }
 
-    // The refund goes in with the session save, as the cleared exp and the spent materials do: with no save (a
-    // crash) the stored rows are the old ones (no refund, all materials), after it the new ones.
+    // The refund is stored with the try: with no session save after it (a crash) the rows hold the cleared exp, the
+    // spent materials and the refund.
     [Test]
     public void Ophelia_TheRefundIsStoredWithTheClearedExp() {
         GameSession session = Login(4, new ItemEnchant(enchants: 6, enchantExp: 7500));
@@ -169,13 +169,9 @@ public class ItemEnchantKrRulesTests {
             using var context = new Maple2.Database.Context.Ms2Context(test.Options);
             return context.Item.Where(row => row.ItemId == itemId && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);
         }
-        var crashed = (Stored(OnyxId), Stored(FragmentId));
-        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
-            session.Item.Inventory.Save(db);
-        }
-
+        using var stored = new Maple2.Database.Context.Ms2Context(test.Options);
         Assert.Multiple(() => {
-            Assert.That(crashed, Is.EqualTo((30000, 30000)));
+            Assert.That(stored.Item.Single(row => row.Id == gear.Uid).Enchant!.EnchantExp, Is.EqualTo(0));
             Assert.That((Stored(OnyxId), Stored(FragmentId)), Is.EqualTo((30000 - cost.GetValueOrDefault(ItemTag.Onix) + 181,
                 30000 - cost.GetValueOrDefault(ItemTag.CrystalPiece) + 4)));
         });

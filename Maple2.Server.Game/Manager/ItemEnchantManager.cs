@@ -355,6 +355,8 @@ public class ItemEnchantManager {
             return false;
         }
 
+        // The held one of that uid (a stay in the storage loads it anew).
+        upgradeItem = item;
         upgradeItem.Enchant ??= new ItemEnchant();
         // The staged item may have reached the last grade by the enchant before this one.
         if (!CanEnchant(upgradeItem, upgradeItem.Enchant.Enchants)) {
@@ -379,97 +381,140 @@ public class ItemEnchantManager {
             return false;
         }
 
-        // ConsumeMaterial sends error 3 itself at each refusal; the client gets it once.
-        if (!force && !ConsumeMaterial()) {
+        long sends = session.Currency.MesoSends;
+        long fee = 0;
+        IReadOnlyList<(long Uid, int Amount)>? take = force ? [] : PlanMaterial(out fee);
+        // The fee is taken in one step, so a spend elsewhere cannot leave it unpaid; given back when nothing is stored.
+        if (take == null || fee > 0 && (!LimitBreakRules.CanPay(session.Currency.Meso, fee) || !session.Currency.TryTakeMeso(fee, notify: false))) {
+            session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
             NpcTalkEvent(ScriptEventType.EnchantFail, ItemEnchantError.s_itemenchant_lack_ingredient);
             return false;
         }
 
+        // The try is made on a copy: the item gets it once the copy, the fee and the materials are stored together.
+        Item tried = item.Clone();
+        ItemEnchant enchant = tried.Enchant!;
+        if (!force) {
+            enchant.Charges -= useCharges;
+        }
+        List<Item> refund = [];
+        int gain = 0;
+
         void ApplyEnchantStats() {
             // GetBasicOptions() again to ensure rates match those in table.
             // This *MUST* be called before incrementing Enchants.
-            foreach ((BasicAttribute attribute, BasicOption option) in GetEnchant(session, upgradeItem).BasicOptions) {
-                if (upgradeItem.Enchant.BasicOptions.TryGetValue(attribute, out BasicOption existing)) {
-                    upgradeItem.Enchant.BasicOptions[attribute] = option + existing;
+            foreach ((BasicAttribute attribute, BasicOption option) in GetEnchant(session, tried).BasicOptions) {
+                if (enchant.BasicOptions.TryGetValue(attribute, out BasicOption existing)) {
+                    enchant.BasicOptions[attribute] = option + existing;
                 } else {
-                    upgradeItem.Enchant.BasicOptions[attribute] = option;
+                    enchant.BasicOptions[attribute] = option;
                 }
             }
-            upgradeItem.Enchant.Enchants++;
+            enchant.Enchants++;
         }
 
+        EnchantResult result = EnchantResult.None;
         switch (Type) {
             case EnchantType.Ophelia:
                 // The client asks first (s_itemenchant_exp_payback): an Ophelia try clears the Peachy exp,
                 // which the client also drops on a grade change (CItemEnchantInfo::IncreaseLevel), and gives
                 // back a tenth of the materials spent on it. The result packet carries the item with no exp.
                 // The exp stays when the refund could not be made, so nothing is lost.
-                if (upgradeItem.Enchant.EnchantExp > 0) {
-                    int exp = upgradeItem.Enchant.EnchantExp;
-                    if (force || PayBackExp(enchants, exp)) {
-                        upgradeItem.Enchant.EnchantExp = 0;
+                if (enchant.EnchantExp > 0) {
+                    if (force) {
+                        enchant.EnchantExp = 0;
+                    } else if (ExpRefund(enchants, enchant.EnchantExp) is { } made) {
+                        refund = made;
+                        enchant.EnchantExp = 0;
                     } else {
-                        logger.Warning("Enchant exp refund not made, exp kept: item {Uid}, exp {Exp}", upgradeItem.Uid, exp);
+                        logger.Warning("Enchant exp refund not made, exp kept: item {Uid}, exp {Exp}", item.Uid, enchant.EnchantExp);
                     }
                 }
 
                 float roll = Random.Shared.NextSingle() * MaxRate;
                 float totalRate = OpheliaRate();
-                enchantResult = force || roll < totalRate ? EnchantResult.Success : EnchantResult.Fail;
-                logger.Debug("Enchant result: {Roll} / {Total} = {Result}", roll, totalRate, enchantResult.ToString());
+                result = force || roll < totalRate ? EnchantResult.Success : EnchantResult.Fail;
+                logger.Debug("Enchant result: {Roll} / {Total} = {Result}", roll, totalRate, result.ToString());
 
-                if (enchantResult == EnchantResult.Success) {
+                if (result == EnchantResult.Success) {
                     ApplyEnchantStats();
-
-                    // KMS2 order: the result, then the quest and trophy updates.
-                    session.Send(ItemEnchantPacket.Success(upgradeItem, attributeDeltas));
-                    session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: upgradeItem.Enchant.Enchants);
-                    ChatUtil.SendEnchantAnnouncement(session, upgradeItem);
-                    RefreshWorn(upgradeItem);
                 } else {
-                    int gain = ItemEnchantRules.FailChargeGain(upgradeItem.Enchant.Charges, FailCharge[enchants],
-                        Constants.EnchantFailStackTakeMaxCount);
-                    upgradeItem.Enchant.Charges += gain;
-                    // The client shows the last int as the charges gained (s_itemenchant_fail_stack, +{0}).
-                    session.Send(ItemEnchantPacket.Failure(upgradeItem, gain));
-                    session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Fail, targetLong: upgradeItem.Enchant.Enchants);
+                    gain = ItemEnchantRules.FailChargeGain(enchant.Charges, FailCharge[enchants], Constants.EnchantFailStackTakeMaxCount);
+                    enchant.Charges += gain;
                 }
-
-                lastTry = (enchantResult, upgradeItem.Enchant.Enchants, (short) upgradeItem.Rarity);
-
-                // What was staged is spent: a request that follows without a new stage pays the cost of the
-                // item's grade as it is now, at that grade's rate, with no fodder and no charges. The last grade
-                // has no next cost (the tables end with it): nothing stays staged.
-                if (CanEnchant(upgradeItem, upgradeItem.Enchant.Enchants)) {
-                    Prepare();
-                } else {
-                    Reset();
-                }
-                return true;
+                break;
             case EnchantType.Peachy:
-                upgradeItem.Enchant.EnchantExp += force ? MaxExp : GainExp[enchants];
-                if (upgradeItem.Enchant.EnchantExp >= MaxExp) {
-                    upgradeItem.Enchant.EnchantExp = 0;
+                enchant.EnchantExp += force ? MaxExp : GainExp[enchants];
+                if (enchant.EnchantExp >= MaxExp) {
+                    enchant.EnchantExp = 0;
                     ApplyEnchantStats();
-
-                    session.Send(ItemEnchantPacket.Success(upgradeItem, attributeDeltas));
-                    session.Send(ItemEnchantPacket.UpdateExp(itemUid, 0));
-                    session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: upgradeItem.Enchant.Enchants);
-                    ChatUtil.SendEnchantAnnouncement(session, upgradeItem);
-                    RefreshWorn(upgradeItem);
-                    Reset();
-                } else {
-                    // Just clear the fodder as the same details are reused.
-                    fodders.Clear();
-                    fodderWeight = 0;
-
-                    session.Send(ItemEnchantPacket.UpdateExp(itemUid, upgradeItem.Enchant.EnchantExp));
+                    result = EnchantResult.Success;
                 }
-
-                return true;
+                break;
             default:
+                session.Currency.ReturnHeldMeso(fee, sends);
                 return false;
         }
+
+        // Before, the try changed the item in memory only: traded, mailed or put in the storage, the item was written
+        // with its new grade, and a crash before the next session save gave the materials and the fee back.
+        if (!ItemChange.Store(session, item, tried, take, give: refund,
+                taken: () => {
+                    if (fee > 0) {
+                        session.Currency.NotifyMeso(quests: false);
+                    }
+                },
+                undo: () => session.Currency.ReturnHeldMeso(fee, sends))) {
+            session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_unknown_err));
+            NpcTalkEvent(ScriptEventType.EnchantFail);
+            return false;
+        }
+        if (fee > 0) {
+            session.Quest?.UpdateMeso();
+        }
+
+        if (Type is EnchantType.Ophelia) {
+            enchantResult = result;
+            if (result == EnchantResult.Success) {
+                // KMS2 order: the result, then the quest and trophy updates.
+                session.Send(ItemEnchantPacket.Success(item, attributeDeltas));
+                session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: enchant.Enchants);
+                ChatUtil.SendEnchantAnnouncement(session, item);
+                RefreshWorn(item);
+            } else {
+                // The client shows the last int as the charges gained (s_itemenchant_fail_stack, +{0}).
+                session.Send(ItemEnchantPacket.Failure(item, gain));
+                session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Fail, targetLong: enchant.Enchants);
+            }
+
+            lastTry = (result, enchant.Enchants, (short) item.Rarity);
+
+            // What was staged is spent: a request that follows without a new stage pays the cost of the
+            // item's grade as it is now, at that grade's rate, with no fodder and no charges. The last grade
+            // has no next cost (the tables end with it): nothing stays staged.
+            if (CanEnchant(item, enchant.Enchants)) {
+                Prepare();
+            } else {
+                Reset();
+            }
+            return true;
+        }
+
+        if (result == EnchantResult.Success) {
+            session.Send(ItemEnchantPacket.Success(item, attributeDeltas));
+            session.Send(ItemEnchantPacket.UpdateExp(itemUid, 0));
+            session.ConditionUpdate(ConditionType.enchant_result, codeLong: (int) EnchantResult.Success, targetLong: enchant.Enchants);
+            ChatUtil.SendEnchantAnnouncement(session, item);
+            RefreshWorn(item);
+            Reset();
+        } else {
+            // Just clear the fodder as the same details are reused.
+            fodders.Clear();
+            fodderWeight = 0;
+
+            session.Send(ItemEnchantPacket.UpdateExp(itemUid, enchant.EnchantExp));
+        }
+        return true;
     }
 
     // The item a material tag pays out as, from the tag rows of the client's table/itemdata.xml
@@ -480,8 +525,9 @@ public class ItemEnchantManager {
         [ItemTag.CrystalPiece] = 40100001,
     };
 
-    // Makes every refund stack first and gives them only when all were made; false (nothing given) otherwise.
-    private bool PayBackExp(int enchants, int exp) {
+    // The stacks an exp pays back, as new items without rows (the try stores them with the cleared exp); null when one
+    // cannot be made.
+    private List<Item>? ExpRefund(int enchants, int exp) {
         var refund = new List<Item>();
         foreach (IngredientInfo ingredient in PeachyCost[enchants]) {
             int amount = ItemEnchantRules.ExpPayback(exp, GainExp[enchants], ingredient.Amount);
@@ -492,59 +538,37 @@ public class ItemEnchantManager {
             foreach (int stack in DismantleRules.Stacks(amount, metadata.Property.SlotMax)) {
                 Item? item = session.Field?.ItemDrop.CreateItem(id, amount: stack);
                 if (item == null) {
-                    return false;
+                    return null;
                 }
                 refund.Add(item);
             }
         }
-        // The rows are made at owner 0 and go to the bag in memory, so the session save writes them with the cleared
-        // exp and the spent materials: made as the character's at once (an add of a new item), a crash before that
-        // save kept the exp on the item and the refund, so the next try paid it back again.
-        using (GameStorage.Request db = session.GameStorage.Context()) {
-            for (int i = 0; i < refund.Count; i++) {
-                Item? made = db.CreateItem(0, refund[i]);
-                if (made == null) {
-                    return false;
-                }
-                refund[i] = made;
-            }
-        }
-        // The exp is cleared here, before a stack can be mailed: that mail stores the item with the bag.
-        upgradeItem!.Enchant!.EnchantExp = 0;
-        // A full bag mails a stack with the bag and the worn items (the try's price taken, the exp cleared) in one
-        // save (MailWithBag); alone, as before, only when that save fails.
-        foreach (Item item in refund) {
-            if (!session.Item.Inventory.Add(item, true) && !session.Item.MailWithBag(item) && !session.Item.MailHeldItem(item)) {
-                logger.Error("Enchant exp refund {ItemId} x{Amount} of {CharacterId} not given", item.Id, item.Amount, session.CharacterId);
-            }
-        }
-        return true;
+        return refund;
     }
 
-    // session.Item must be locked before calling.
-    // Consumes materials and charges for this upgrade.
-    private bool ConsumeMaterial() {
+    // The bag stacks this try uses up and the meso fee, or null when the charges, a copy or a catalyst is missing.
+    private IReadOnlyList<(long Uid, int Amount)>? PlanMaterial(out long fee) {
+        fee = 0;
         if (upgradeItem?.Enchant == null) {
-            return false;
+            return null;
         }
 
         lock (session.Item) {
             // Validate charges, fodder, catalyst
             if (upgradeItem.Enchant.Charges < useCharges) {
-                session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
-                return false;
+                return null;
             }
             // Each copy is looked at again: it can be gone, locked or changed since it was added.
+            var copies = new List<(long Uid, int Amount)>();
             foreach ((long fodderUid, _) in fodders) {
                 Item? item = session.Item.Inventory.Get(fodderUid);
                 if (item == null || !IsUsableFodder(upgradeItem, item)) {
-                    session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
-                    return false;
+                    return null;
                 }
+                copies.Add((fodderUid, 1));
             }
 
             // Missing Crystal Fragments are paid in mesos, as the client's ingredient list shows (s_itemenchant_fee).
-            long fee = 0;
             List<IngredientInfo> consume = new(catalysts.Count);
             foreach (IngredientInfo catalyst in catalysts) {
                 int amount = catalyst.Amount;
@@ -559,33 +583,7 @@ public class ItemEnchantManager {
                     consume.Add(new IngredientInfo(catalyst.Tag, amount));
                 }
             }
-            // The fee is taken here in one step, so a spend elsewhere cannot leave it unpaid once the catalysts are
-            // gone; its balance is sent where the take used to be.
-            if (fee > 0 && (!LimitBreakRules.CanPay(session.Currency.Meso, fee) || !session.Currency.TryTakeMeso(fee, notify: false))) {
-                session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
-                return false;
-            }
-
-            // Note: All validation should be above this point.
-            if (!session.Item.Inventory.Consume(consume)) {
-                session.Currency.ReturnMeso(fee, notify: false);
-                session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
-                return false;
-            }
-            if (fee > 0) {
-                session.Currency.NotifyMeso();
-            }
-
-            foreach ((long fodderUid, _) in fodders) {
-                if (!session.Item.Inventory.Consume(fodderUid, 1)) {
-                    logger.Fatal("Failed to consume item {ItemUid}", fodderUid);
-                    throw new InvalidOperationException($"Fatal: Consuming item: {fodderUid}");
-                }
-            }
-
-            upgradeItem.Enchant.Charges -= useCharges;
-
-            return true;
+            return session.Item.Inventory.PlanConsume(consume, beside: copies) is { } materials ? [.. materials, .. copies] : null;
         }
     }
 
@@ -805,13 +803,31 @@ public class ItemEnchantManager {
             return false;
         }
 
-        if (!ConsumeLimitBreakMaterial()) {
+        long sends = session.Currency.MesoSends;
+        if (PlanLimitBreakMaterial(out long meso) is not { } take) {
             return false;
         }
 
-        upgradeItem.LimitBreak = limitBreakItemUpgrade.LimitBreak.Clone();
-        if (upgradeItem.Enchant != null) {
-            upgradeItem.Enchant.Enchants = 0;
+        upgradeItem = item;
+        Item broken = item.Clone();
+        broken.LimitBreak = limitBreakItemUpgrade.LimitBreak.Clone();
+        if (broken.Enchant != null) {
+            broken.Enchant.Enchants = 0;
+        }
+        // The new level, the fee and the materials are stored together (see Enchant).
+        if (!ItemChange.Store(session, item, broken, take,
+                // KMS2 takes the meso before the materials.
+                committed: () => {
+                    if (meso > 0) {
+                        session.Currency.NotifyMeso(quests: false);
+                    }
+                },
+                undo: () => session.Currency.ReturnHeldMeso(meso, sends))) {
+            session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_lack_ingredient));
+            return false;
+        }
+        if (meso > 0) {
+            session.Quest?.UpdateMeso();
         }
         session.Send(LimitBreakPacket.LimitBreak(upgradeItem));
         if (upgradeItem.LimitBreak.Level == upgradeItem.Metadata.Property.LimitBreakMaxLevel) {
@@ -823,40 +839,29 @@ public class ItemEnchantManager {
         return true;
     }
 
-    private bool ConsumeLimitBreakMaterial() {
-        if (upgradeItem?.LimitBreak == null) {
-            return false;
-        }
-
+    // The bag stacks the staged limit break uses up; the meso fee is taken in memory with it (nothing sent), and the
+    // caller gives it back when nothing is stored. Null, with the error sent and nothing taken, when something is missing.
+    private IReadOnlyList<(long Uid, int Amount)>? PlanLimitBreakMaterial(out long meso) {
         lock (session.Item) {
             // The fee is paid in the crystal fragments the player owns, and in meso for the rest (the client's
-            // fee text). Nothing is taken unless everything can be; KMS2 takes the meso before the materials.
+            // fee text). Nothing is taken unless everything can be.
             long owned = session.Item.Inventory.SpendableCount(ItemTag.CrystalPiece);
-            (int fragments, long meso) = LimitBreakRules.Fee(mesoCost, owned);
-            // Checked and taken in one step; the balance is sent where the take used to be.
+            (int fragments, meso) = LimitBreakRules.Fee(mesoCost, owned);
+            // Checked and taken in one step.
             if (!LimitBreakRules.CanPay(session.Currency.Meso, meso) || !session.Currency.TryTakeMeso(meso, notify: false)) {
                 session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_lack_meso));
-                return false;
-            }
-            foreach (IngredientInfo catalyst in catalysts) {
-                if (session.Item.Inventory.SpendableCount(catalyst.Tag) < catalyst.Amount) {
-                    session.Currency.ReturnMeso(meso, notify: false);
-                    session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_lack_ingredient));
-                    return false;
-                }
-            }
-
-            if (meso > 0) {
-                session.Currency.NotifyMeso();
+                return null;
             }
             List<IngredientInfo> materials = [.. catalysts];
             if (fragments > 0) {
                 materials.Add(new IngredientInfo(ItemTag.CrystalPiece, fragments));
             }
-            if (!session.Item.Inventory.Consume(materials)) {
-                throw new InvalidOperationException("Failed to consume limit break materials after validating");
+            IReadOnlyList<(long Uid, int Amount)>? plan = session.Item.Inventory.PlanConsume(materials);
+            if (plan == null) {
+                session.Currency.ReturnMeso(meso, notify: false);
+                session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_lack_ingredient));
             }
-            return true;
+            return plan;
         }
     }
     #endregion
