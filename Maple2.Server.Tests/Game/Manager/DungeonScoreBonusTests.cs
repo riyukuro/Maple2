@@ -1,12 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Xml;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest.Mapper;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Game;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
+using Serilog;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -85,5 +95,52 @@ public class DungeonScoreBonusTests {
         session.Dungeon.CompleteDungeon(now);
         Assert.That(session.Currency.Meso - meso, Is.EqualTo(expected));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The score is the field's own at the clear. Later points, or a second clear, do not change it; a room without a
+    // bonus keeps none.
+    [TestCase(1, 700)]
+    [TestCase(0, 0)]
+    public void Clear_KeepsTheBoardsScoreOnce(int bonusId, int expected) {
+        var test = new TestGameSession();
+        DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 50000001, rewardCount: 1);
+        room = room with { Reward = room.Reward with { ScoreBonusId = bonusId } };
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetServerTable(Map());
+        test.Start();
+        var record = test.EnterDungeon(room);
+        var field = (DungeonFieldManager) test.Session.Field!;
+        typeof(DungeonFieldManager).GetField("resultLogger", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, Serilog.Log.Logger);
+        test.Session.Party = (PartyManager) RuntimeHelpers.GetUninitializedObject(typeof(PartyManager));
+        field.ScoreBoardScore = 700;
+
+        field.ChangeState(DungeonState.Clear);
+        field.ScoreBoardScore = 9000;
+        field.ChangeState(DungeonState.Clear);
+
+        Assert.That(record.BoardScore, Is.EqualTo(expected));
+    }
+
+    // A database ingested before the table was read gives the empty table, not an error that stops the server.
+    [Test]
+    public void Storage_WithoutTheRow_GivesTheEmptyTable() {
+        using var context = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        DungeonScoreBonusTable table = ServerTableMetadataStorage.Retrieve(context, ServerTableNames.DUNGEON_SCORE_BONUS, DungeonScoreBonusTable.Empty).Value;
+        Assert.That(table, Is.SameAs(DungeonScoreBonusTable.Empty));
+    }
+
+    [Test]
+    public void ServerStart_WarnsOnceWithoutTheRow() {
+        var lines = new List<string>();
+        using Serilog.Core.Logger logger = new LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        GameServer.WarnWithoutScoreBonus(Map(), logger);
+        Assert.That(lines, Is.Empty);
+        GameServer.WarnWithoutScoreBonus(DungeonScoreBonusTable.Empty, logger);
+        Assert.That(lines, Has.Count.EqualTo(1).And.One.Contains("DungeonScoreBonus.xml"));
+    }
+
+    private sealed class Lines(List<string> lines) : Serilog.Core.ILogEventSink {
+        public void Emit(Serilog.Events.LogEvent logEvent) => lines.Add(logEvent.RenderMessage());
     }
 }

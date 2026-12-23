@@ -122,7 +122,7 @@ public class ServerTableMetadataStorage {
         enchantLimitTable = Retrieve<EnchantLimitTable>(context, ServerTableNames.ENCHANT_LIMIT);
         promotionTable = Retrieve<PromotionTable>(context, ServerTableNames.PROMOTION);
         globalFactorTable = Retrieve<GlobalFactorTable>(context, ServerTableNames.GLOBAL_FACTOR);
-        dungeonScoreBonusTable = Retrieve<DungeonScoreBonusTable>(context, ServerTableNames.DUNGEON_SCORE_BONUS);
+        dungeonScoreBonusTable = Retrieve(context, ServerTableNames.DUNGEON_SCORE_BONUS, DungeonScoreBonusTable.Empty);
     }
 
     public IEnumerable<GameEvent> GetGameEvents() {
@@ -147,6 +147,16 @@ public class ServerTableMetadataStorage {
 
 #if !DEBUG
         // No lazy loading for RELEASE build.
+        _ = result.Value;
+#endif
+        return result;
+    }
+
+    // As Retrieve, but a missing row gives the fallback instead of throwing (the server that uses it says so at start).
+    internal static Lazy<T> Retrieve<T>(MetadataContext context, string key, T fallback) where T : ServerTable {
+        var result = new Lazy<T>(() => context.Read(read => read.ServerTableMetadata.Find(key))?.Table as T ?? fallback);
+
+#if !DEBUG
         _ = result.Value;
 #endif
         return result;
