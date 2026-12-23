@@ -15,10 +15,12 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
     protected FieldPacketHandler() { }
 
     public override bool TryHandleDeferred(GameSession session, IByteReader reader) {
-        return Queue(this, session, reader);
+        return Queue(this, session, reader, out _);
     }
 
-    private static bool Queue(FieldPacketHandler handler, GameSession session, IByteReader reader) {
+    // queuedOn: the field that has the packet, null when it was dropped.
+    private static bool Queue(FieldPacketHandler handler, GameSession session, IByteReader reader, out FieldManager? queuedOn) {
+        queuedOn = null;
         if (reader is not ByteReader packet) {
             return false;
         }
@@ -40,6 +42,7 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
         var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position);
 
         field.QueuePacket(handler, session, packetCopy);
+        queuedOn = field;
 
         return true;
     }
@@ -63,18 +66,32 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
             return false;
         }
 
-        long end = Environment.TickCount64 + (long) FieldQueueLimit.RoomWait.TotalMilliseconds;
+        // The time waited, step by step: a process that stood still (a machine asleep, a debugger) counts as one step.
+        long waited = 0;
+        long last = Environment.TickCount64;
         while (!FieldQueueLimit.HasRoom(kind, session.QueuedForField.Packets, session.QueuedForField.Bytes, size)) {
             if (session.Closing || session.DropsPackets) {
                 return false;
             }
-            if (Environment.TickCount64 > end) {
+            // The connection is lost and the session is held, which waits for this thread. The packet is counted as
+            // received, so the client does not send it again: it is taken, one over the bound.
+            if (session.Held) {
+                break;
+            }
+            if (waited > FieldQueueLimit.RoomWait.TotalMilliseconds) {
                 Log.Logger.ForContext<FieldPacketHandler>().Error("Field queue: map {MapId} took no packet of {Session} in {Seconds} s, closing the session",
                     field.MapId, session, FieldQueueLimit.RoomWait.TotalSeconds);
                 session.Cut();
                 return false;
             }
             Thread.Sleep(10);
+            long now = Environment.TickCount64;
+            waited += Math.Min(now - last, 1000);
+            last = now;
+            // The client is there: its packet is this one, so a long wait here is not its silence (HeartbeatRules).
+            if (now - session.LastReceivedMs >= FieldQueueLimit.ReceivedMarkMs) {
+                session.MarkReceived(now);
+            }
         }
         field = session.Field ?? field;
         return true;
@@ -95,12 +112,11 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
     // sets the new field in the middle of the handler, while the player is still being moved over.
     protected bool QueueAndWait(GameSession session, IByteReader reader) {
         var awaited = new AwaitedPacket(this);
-        FieldManager? field = session.Field;
+        if (!Queue(awaited, session, reader, out FieldManager? field)) {
+            return false;
+        }
         if (field == null) {
             return true;
-        }
-        if (!Queue(awaited, session, reader)) {
-            return false;
         }
         long end = Environment.TickCount64 + (long) MoveWait.TotalMilliseconds;
         while (!awaited.Done.Wait(20)) {

@@ -214,6 +214,76 @@ public class FieldQueueLimitTests {
         });
     }
 
+    // The connection is lost while a packet waits: the packet is counted as received, so it is kept, and the wait ends
+    // at once (the hold of the session gives the receive thread 5 s).
+    [Test]
+    public void ALossEndsTheWait_AndThePacketIsKept() {
+        for (int i = 0; i < FieldQueueLimit.Packets; i++) {
+            Send(session, buy, i);
+        }
+        Task waits = Task.Run(() => Send(session, buy, -1));
+        Assert.That(waits.Wait(100), Is.False);
+        FieldInfo held = typeof(Session).GetField("held", Any)!;
+        held.SetValue(session, true);
+        Assert.That(waits.Wait(TimeSpan.FromSeconds(4)), Is.True);
+        held.SetValue(session, false);
+        while (Queued > 0) {
+            Update();
+        }
+        Assert.That(handled[^1], Is.EqualTo(-1));
+    }
+
+    // The heartbeat round ends a session that is silent for 90 s: one whose packet waits here is not.
+    [Test]
+    public void AClientWhosePacketWaits_IsNotSilent() {
+        for (int i = 0; i < FieldQueueLimit.Packets; i++) {
+            Send(session, buy, i);
+        }
+        Task waits = Task.Run(() => Send(session, buy, -1));
+        Assert.That(waits.Wait(100), Is.False);
+        long before = Environment.TickCount64;
+        typeof(Session).GetField("lastReceivedMs", Any)!.SetValue(session, before - 89_000);
+        Assert.That(SpinWait.SpinUntil(() => session.LastReceivedMs >= before, Long), Is.True);
+        long marked = session.LastReceivedMs;
+        Assert.That(waits.Wait(100), Is.False);
+        Assert.That(session.LastReceivedMs, Is.EqualTo(marked), "not at each look");
+        Update();
+        Assert.That(waits.Wait(Long), Is.True);
+    }
+
+    private sealed class Awaited(Numbered inner) : FieldPacketHandler {
+        public override RecvOp OpCode => RecvOp.RequestQuit;
+        public override bool TryHandleDeferred(GameSession session, IByteReader reader) => QueueAndWait(session, reader);
+        public override void Handle(GameSession session, IByteReader packet) => inner.Handle(session, packet);
+    }
+
+    // The player moved while the packet of a further move waited for room: it is queued on the new field, and the receive
+    // thread waits for that one.
+    [Test]
+    public void AMoveThatWaitedForRoom_IsAwaitedOnTheNewField() {
+        for (int i = 0; i < FieldQueueLimit.Packets; i++) {
+            Send(session, buy, i);
+        }
+        Task waits = Task.Run(() => Send(session, new Awaited(buy), -1));
+        Assert.That(waits.Wait(100), Is.False);
+
+        FieldManager old = field;
+        FieldManager next = Playing(new TestGameSession().Start()).Field!;
+        FieldInfo queued = typeof(FieldManager).GetField("queuedPackets", Any)!;
+        queued.SetValue(next, Activator.CreateInstance(queued.FieldType));
+        typeof(GameSession).GetProperty("Field", Any)!.SetValue(session, next);
+        Update(); // the old field: room again
+        field = next;
+        Assert.That(SpinWait.SpinUntil(() => Queued > 0, Long), Is.True);
+        Assert.That(waits.Wait(300), Is.False, "the move is not handled yet");
+        Update();
+        Assert.Multiple(() => {
+            Assert.That(waits.Wait(Long), Is.True);
+            Assert.That(handled[^1], Is.EqualTo(-1));
+            Assert.That(old, Is.Not.SameAs(next));
+        });
+    }
+
     // A field that takes nothing any more ends the session, so its client does not wait for an answer for ever.
     [Test]
     public void AFieldThatStands_EndsTheSession() {

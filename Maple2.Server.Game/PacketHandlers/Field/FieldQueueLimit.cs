@@ -20,6 +20,10 @@ public static class FieldQueueLimit {
     // The packets of one player one update of the field handles; the rest is handled, in order, in the next ones.
     public const int PerUpdate = 256;
 
+    // While a packet waits, the client counts as heard from this long after its last packet (chosen here, far below the
+    // 90 s of HeartbeatRules).
+    public const long ReceivedMarkMs = 10_000;
+
     // The longest a packet waits for room. A field that takes nothing for this long does not run any more.
     internal static TimeSpan RoomWait { get; set; } = TimeSpan.FromSeconds(120);
 
