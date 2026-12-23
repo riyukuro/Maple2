@@ -1159,6 +1159,7 @@ public partial class FieldManager : IField {
     }
 
     public ICollection<FieldInteract> EnumerateInteract() => fieldInteracts.Values;
+    public ICollection<FieldFunctionInteract> EnumerateFunctionInteract() => fieldFunctionInteracts.Values;
     public ICollection<FieldLiftable> EnumerateLiftables() => fieldLiftables.Values;
     public FieldInteract? FindBillboard(long boardUid) {
         return fieldAdBalloons.Values.FirstOrDefault(interact => interact.Object is InteractBillBoardObject billboard && billboard.BoardUid == boardUid);
