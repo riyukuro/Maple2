@@ -18,6 +18,8 @@ public partial class ScriptedFightDataTests {
     private const int Train = 11001898;
     private const int TubeRing = 99999727;
     private const int TrainHit = 60170051;
+    // The skills of the auras a script gives the bosses of 02000431, 02000432 and 02100009.
+    private static readonly int[] AuraSkills = [40501007, 40501018, 40501028, 50100881, 50100882, 50100883, 50100884];
 
     // Every row of the pack's scripts with both flags, run as the script runs it: the npc of the spawn point it names holds
     // the effect afterwards, cast by itself, and no other npc and no player does.
@@ -150,5 +152,31 @@ public partial class ScriptedFightDataTests {
         long before = health.Current;
         Until(() => false, 10_000);
         Assert.That(health.Current, Is.EqualTo(before), "no more heals");
+    }
+
+    // The auras scripts give a boss (the rows without the flag): the boss is the caster, so each skill finds its side, the
+    // monsters next to the boss or the players. From the field, which has no side, none of them reached anyone.
+    [TestCase("02000431_bf", 40501006, 40501007, false)]
+    [TestCase("02000432_bf", 40501001, 40501002, false)]
+    [TestCase("02000432_bf", 40501003, 40501004, false)]
+    [TestCase("02100009_bf", 50000196, 50000197, false)]
+    [TestCase("02100009_bf", 50000198, 50000199, false)]
+    [TestCase("02100009_bf", 50000200, 50000201, true)]
+    [TestCase("02100009_bf", 50000202, 50000203, true)]
+    public void AnAuraOfABossReachesItsSide(string map, int effect, int given, bool toPlayers) {
+        Enter(map, [], []);
+        FieldNpc boss = Spawn(Turka, 2001, Vector3.Zero, ai: false);
+        FieldNpc near = Spawn(Turka, 2002, new Vector3(300, 0, 0), ai: false);
+        FieldNpc far = Spawn(Turka, 2003, new Vector3(3000, 0, 0), ai: false);
+        FieldPlayer player = test.Session.Player;
+        player.Position = new Vector3(0, 300, 0);
+        Action($"""<action name="add_buff" box_ids="2001" skill_id="{effect}" level="1" ignore_player="1" is_skill_set="0" />""");
+        Until(() => false, 5000);
+        Assert.Multiple(() => {
+            Assert.That(boss.Buffs.EnumerateBuffs(effect).Single().Caster, Is.SameAs(boss));
+            Assert.That(near.Buffs.HasBuff(given), Is.EqualTo(!toPlayers), "the monster next to the boss");
+            Assert.That(player.Buffs.HasBuff(given), Is.EqualTo(toPlayers), "the player");
+            Assert.That(far.Buffs.HasBuff(given), Is.False, "out of reach");
+        });
     }
 }

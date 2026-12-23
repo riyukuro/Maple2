@@ -97,7 +97,7 @@ public partial class ScriptedFightDataTests : NpcCastFixture {
             typeof(MetadataStorage<string, AiMetadata>).GetField("Cache", Any)!.SetValue(aiStorage, aiCache);
             typeof(MetadataStorage<string, AiMetadata>).GetField("Context", Any)!.SetValue(aiStorage,
                 new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
-            HashSet<int> used = npcRows.Values.SelectMany(row => row.Skill.Entries).Select(entry => entry.Id).Append(TubeRing).Append(TrainHit).ToHashSet();
+            HashSet<int> used = npcRows.Values.SelectMany(row => row.Skill.Entries).Select(entry => entry.Id).Append(TubeRing).Append(TrainHit).Concat(AuraSkills).ToHashSet();
 
             skillStorage = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
             object skillCache = typeof(MetadataStorage<(int, short), SkillMetadata>).GetField("Cache", Any)!.GetValue(skillStorage)!;
