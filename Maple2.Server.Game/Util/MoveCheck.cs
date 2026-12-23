@@ -81,5 +81,5 @@ public static class MoveCheck {
     }
 
     // The client names the map object it stands on (field 4 of the sync), a moving platform or a tram.
-    public static bool OnMapObject(StateSync sync) => sync.Flags.HasFlag(StateSync.Flag.Flag5);
+    public static bool OnMapObject(StateSync sync) => (sync.Flags & StateSync.Flag.Flag5) != 0;
 }
