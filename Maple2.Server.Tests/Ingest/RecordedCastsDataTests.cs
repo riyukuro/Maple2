@@ -228,8 +228,12 @@ public class RecordedCastsDataTests : TriggerTestBase {
                             if (fast) Note("fast clock");
                             cast.Hits.Open(now);
                             held[uid] = cast;
-                            config.SaveSkillCooldown(skill, now);
-                            config.SaveCastTime(skill, skill.Data.Motions[Math.Min(motion, skill.Data.Motions.Length - 1)].MotionProperty, tick, now);
+                            if (!later) {
+                                config.SaveSkillCooldown(skill, now, tick);
+                                config.SaveCastTime(skill, skill.Data.Motions[Math.Min(motion, skill.Data.Motions.Length - 1)].MotionProperty, tick, now);
+                            } else if (skill.Data.Condition.CooldownTime > 0) {
+                                Note($"later motion of a skill with a cooldown: {id}");
+                            }
                             config.SaveCastMotion(cast.MotionProperty, id, tick, now);
                             last[id] = (now, tick);
                             break;

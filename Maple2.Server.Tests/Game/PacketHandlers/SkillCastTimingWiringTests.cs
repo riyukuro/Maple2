@@ -211,6 +211,20 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(TimingFlagged(), Is.False);
     }
 
+    // The client starts a cooldown with the cast's first motion only (MyPC::FUN_141525ff0): measured from the later one,
+    // the next honest cast came 3 s too early.
+    [Test]
+    public void LaterMotionOfTheCast_StartsNoCooldown() {
+        SetUpSkill(skill => Cooldown(skill, 8));
+        long start = Field.FieldTick;
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        SetTick(start + 3000);
+        Assert.That(Cast(5, 0, motionPoint: 1), Is.Not.Null);
+        SetTick(start + 8000);
+        Assert.That(Cast(6, 0), Is.Not.Null);
+        Assert.That(TimingFlagged(), Is.False);
+    }
+
     private void CancelCast(long uid) {
         Handle(writer => {
             writer.WriteByte(4);

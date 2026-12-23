@@ -160,6 +160,8 @@ public class SkillHandler : FieldPacketHandler {
         session.ReleaseMagicGuide();
         IReadOnlyDictionary<long, IReadOnlyList<MagicPath>> paths = session.Field.TableMetadata.MagicPathTable.Entries;
         record.Hits.FlightMs = SkillHitRules.CastFlightMs(record.Metadata, paths);
+        SkillRecord? before = session.Player.ActiveSkills.Get(record.CastUid);
+        bool laterMotion = SkillCastRules.LaterMotion(record.MotionPoint, record.SkillId, before?.SkillId, before?.MotionPoint ?? 0);
         session.Player.ActiveSkills.Add(record, startTick, SkillHitRules.CastKeepMs(record.Metadata, paths));
         session.Field.Broadcast(SkillPacket.Use(record));
         session.Send(StatsPacket.Init(session.Player));
@@ -168,8 +170,12 @@ public class SkillHandler : FieldPacketHandler {
         CastStartEffects(session.Player, record.Metadata, record.SkillId);
 
         session.ConditionUpdate(ConditionType.skill, codeLong: skillId, targetLong: session.Field.MapId);
-        session.Config.SaveSkillCooldown(record.Metadata, startTick, serverTick);
-        session.Config.SaveCastTime(record.Metadata, record.Motion.MotionProperty, serverTick, startTick);
+        // The client starts the cooldown (and takes a recharge use) with a cast's first motion alone (MyPC::FUN_141525ff0
+        // returns for a later one), so the next cast is measured from there.
+        if (!laterMotion) {
+            session.Config.SaveSkillCooldown(record.Metadata, startTick, serverTick);
+            session.Config.SaveCastTime(record.Metadata, record.Motion.MotionProperty, serverTick, startTick);
+        }
         session.Config.SaveCastMotion(record.Motion.MotionProperty, record.SkillId, serverTick, startTick);
     }
 
