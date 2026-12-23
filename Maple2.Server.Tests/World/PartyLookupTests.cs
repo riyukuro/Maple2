@@ -393,22 +393,38 @@ public class PartyLookupTests {
     }
 
     // The client's four sort bytes (PartySearchSort): 11 least members first, 12 most, 21 oldest first, 22 newest.
-    // "old" is a party of 3 made first, "new" a party of 1 made later.
+    // "old" is the older listing, of a party of 3 made last; "new" the newer one, of a party of 1 made first: the
+    // finder's times are the listings', not the parties'.
     [TestCase((byte) 11, "new")]
     [TestCase((byte) 12, "old")]
     [TestCase((byte) 21, "old")]
     [TestCase((byte) 22, "new")]
     public void FetchSortsByTheClientsSortValue(byte sort, string expected) {
         PartyManager old = Party(3);
-        old.Party.CreationTime = 100;
+        old.Party.CreationTime = 200;
         PartyManager young = Party(1);
-        young.Party.CreationTime = 200;
+        young.Party.CreationTime = 100;
         Assert.That(partySearch.Create(old.Party, "old", true, 10, out _), Is.EqualTo(PartySearchError.none));
         Assert.That(partySearch.Create(young.Party, "new", true, 10, out _), Is.EqualTo(PartySearchError.none));
+        old.Party.Search!.CreationTime = 1100;
+        young.Party.Search!.CreationTime = 1200;
 
         Assert.That(Enum.IsDefined(typeof(PartySearchSort), sort), Is.True);
         ICollection<PartySearch> rows = partySearch.FetchEntries((PartySearchSort) sort, "", 1);
         Assert.That(rows.Select(row => row.Name).First(), Is.EqualTo(expected));
+    }
+
+    // A listing's time is when it was made. Before, it was the party's: an old party's new listing sorted as the oldest.
+    [Test]
+    public void AListingHasItsOwnTime() {
+        PartyManager party = Party(2);
+        party.Party.CreationTime = 100;
+        long before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        Assert.That(partySearch.Create(party.Party, "open", true, 10, out _), Is.EqualTo(PartySearchError.none));
+
+        Assert.That(party.Party.Search!.CreationTime, Is.InRange(before, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        Assert.That(party.Party.CreationTime, Is.EqualTo(100));
     }
 
     // rv44 MINOR 4: the leader's own room is refused while the party searches or is matched.

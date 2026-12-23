@@ -91,7 +91,6 @@ public class PartySearchLookup : IDisposable {
             LeaderCharacterId = party.LeaderCharacterId,
             LeaderName = party.LeaderName,
             MemberCount = party.Members.Count,
-            CreationTime = party.CreationTime,
         };
 
         var manager = new PartySearchManager(party.Search, party) {
