@@ -160,6 +160,27 @@ public class FieldQueueLimitTests {
         });
     }
 
+    // A player who leaves for another field in the middle of a batch: this field ends its packets in the same update, as it
+    // did without the share, and not beside the new field in the next ones.
+    [Test]
+    public void AfterAMove_TheOldFieldKeepsNothingBack() {
+        FieldManager next = Playing(new TestGameSession().Start()).Field!;
+        buy.Run = number => {
+            if (number == 0) {
+                typeof(GameSession).GetProperty("Field", Any)!.SetValue(session, next);
+            }
+        };
+        const int count = FieldQueueLimit.PerUpdate + 100;
+        for (int i = 0; i < count; i++) {
+            Send(session, buy, i);
+        }
+        Update();
+        Assert.Multiple(() => {
+            Assert.That(handled, Is.EqualTo(Enumerable.Range(0, count)));
+            Assert.That(Queued, Is.Zero);
+        });
+    }
+
     [Test]
     public void OverTheBound_APositionIsDropped_AndAPurchaseIsHandledLater() {
         for (int i = 0; i < FieldQueueLimit.Positions + 500; i++) {

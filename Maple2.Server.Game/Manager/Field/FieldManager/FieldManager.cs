@@ -613,6 +613,17 @@ public partial class FieldManager : IField {
         return true;
     }
 
+    // The look at a save that is written also runs its end and what waited for it (GameSession.SavePending), which may
+    // throw. Thrown out of the batch, the next update would handle all of it a second time.
+    private bool HoldsPackets(GameSession session) {
+        try {
+            return session.HoldsPackets();
+        } catch (Exception ex) {
+            (logger ?? Log.Logger).Error(ex, "The end of a save failed for account ID {AccountId}", session.AccountId);
+            return false;
+        }
+    }
+
     private void ProcessPackets() {
         lock (PacketBatchGate) {
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)> batch = packetBatch ??= [];
@@ -628,9 +639,10 @@ public partial class FieldManager : IField {
             foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
                 // the end, in order, so the field's thread never waits for either itself. And past its share of this
-                // update (FieldQueueLimit.PerUpdate), for the next one.
-                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()
-                    || !packet.session.QueuedForField.TakeShare(update) && PacketBudget.Enforce) {
+                // update (FieldQueueLimit.PerUpdate), for the next one; not when the player left for another field in this
+                // batch: the rest would be handled here beside what that field handles.
+                if (waiting?.Contains(packet.session) == true || HoldsPackets(packet.session)
+                    || !packet.session.QueuedForField.TakeShare(update) && packet.session.Field == this && PacketBudget.Enforce) {
                     (held ??= []).Add(packet);
                     (waiting ??= []).Add(packet.session);
                     continue;
