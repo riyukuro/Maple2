@@ -945,6 +945,9 @@ public partial class GameStorage {
         private static readonly DateTime SweepMark = new(2000, 1, 1);
         private const int SweepRows = 1000;
 
+        // A time further ahead than this was set by a clock that was wrong: the row gets a new one.
+        private static readonly TimeSpan ClockSlack = TimeSpan.FromDays(1);
+
         // The rows without an owner (used up, thrown away, dropped and not picked up), at the World's start and once a day.
         // Owner 0 is also where a Game server keeps items somebody can still get, and one may be running that this World
         // does not know (yet), so a row goes by its own age only: a sweep sets the time (LastModified) on the rows that
@@ -953,10 +956,12 @@ public partial class GameStorage {
         // would hold up every item save.
         public (int Marked, int Deleted) SweepUnownedItems(DateTime now) {
             DateTime old = now - UnownedItemLife;
+            DateTime ahead = now + ClockSlack;
             var rows = Context.Item.AsNoTracking().Where(row => row.OwnerId == 0).Select(row => new { row.Id, row.LastModified }).ToList();
             int marked = 0;
-            foreach (long[] uids in rows.Where(row => row.LastModified < SweepMark).Select(row => row.Id).Chunk(SweepRows)) {
-                IQueryable<Model.Item> unmarked = Context.Item.Where(row => uids.Contains(row.Id) && row.OwnerId == 0 && row.LastModified < SweepMark);
+            foreach (long[] uids in rows.Where(row => row.LastModified < SweepMark || row.LastModified > ahead).Select(row => row.Id).Chunk(SweepRows)) {
+                IQueryable<Model.Item> unmarked = Context.Item.Where(row => uids.Contains(row.Id) && row.OwnerId == 0
+                    && (row.LastModified < SweepMark || row.LastModified > ahead));
                 if (Context.Database.IsRelational()) {
                     marked += unmarked.ExecuteUpdate(update => update.SetProperty(row => row.LastModified, now));
                     continue;

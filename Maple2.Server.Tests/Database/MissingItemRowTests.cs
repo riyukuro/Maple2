@@ -230,6 +230,44 @@ public class MissingItemRowTests {
         Assert.That(context.Quest.AsNoTracking().Single(quest => quest.OwnerId == owner && quest.Id == keptId).CompletionCount, Is.EqualTo(leaveOut ? 4 : 0));
     }
 
+    // A clock that was ahead for a while: its times would keep their rows until that day came.
+    [Test]
+    public void Sweep_ATimeAheadOfTheClockIsSetAgain() {
+        DateTime now = DateTime.Now;
+        Item item = Store();
+        Assume.That(Save(0, item), Is.True);
+        Sweep(now.AddYears(5));
+        Sweep(now);
+        Sweep(now.AddDays(6));
+        Assert.That(Stored(item.Uid), Is.EqualTo(Row(0, 3)), "its week starts with the right clock");
+        Sweep(now.AddDays(8));
+        Assert.That(Stored(item.Uid), Is.Null);
+    }
+
+    // The items of a deleted mail: the week starts with the delete, however old their rows are.
+    [Test]
+    public void DeletedMail_ItsItemsHaveTheirWeek() {
+        DateTime now = DateTime.Now;
+        Item item = Store();
+        long mailId;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Mail mail = db.CreateMail(new Mail { ReceiverId = test.CharacterId, SenderName = "", Title = "", Content = "" })!;
+            mailId = mail.Id;
+            Assume.That(db.SaveItems(mailId, item), Is.True);
+        }
+        using (var context = new Ms2Context(test.Options)) {
+            context.Item.AsTracking().Single(row => row.Id == item.Uid).LastModified = now.AddDays(-30);
+            context.SaveChanges();
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.DeleteMail(mailId, test.CharacterId), Is.True);
+        }
+        Sweep(now);
+        Assert.That(Stored(item.Uid), Is.EqualTo(Row(0, 3)));
+        Sweep(now.AddDays(8));
+        Assert.That(Stored(item.Uid), Is.Null);
+    }
+
     // The row went to another owner while this object still says it is its own (an account entered twice, a session whose
     // place another took): a write by the row's id alone would take the item from that owner, or make it two.
     [TestCase(false)]
