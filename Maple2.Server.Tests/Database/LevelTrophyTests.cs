@@ -284,8 +284,13 @@ public class LevelTrophyTests(bool mysql) {
         }
     }
 
-    // The migration lowers a count of level ups above the highest level, and only that: the grades stay.
-    [TestCase(70, 9, 31, 31)] // two characters' level ups together
+    // The migration lowers a count of level ups above the highest level, but not below the goal of a grade already
+    // earned (the character that reached it can be deleted since), and only that: the grades stay.
+    [TestCase(70, 5, 31, 31)] // two characters' level ups together
+    [TestCase(70, 9, 31, 50)] // finished: "50 / 50" stays
+    [TestCase(48, 8, 31, 45)]
+    [TestCase(47, 8, 46, 46)]
+    [TestCase(20, 1, 5, 12)] // the other character is the highest
     [TestCase(4, 0, 31, 4)] // the login raises it
     [TestCase(31, 5, 31, 31)]
     public void TheMigration_LowersACountAboveTheHighestLevel(long count, int grades, short level, long migrated) {
@@ -302,10 +307,11 @@ public class LevelTrophyTests(bool mysql) {
         Migrate();
 
         Assert.That(Stored(), Is.EqualTo((migrated, grades)));
-        Assert.That(Stored(CharacterTrophy), Is.EqualTo((12L, 2)), "the character's own level");
+        Assert.That(Stored(CharacterTrophy), Is.EqualTo((25L, 2)), "the character's own level is 12, its second grade's goal 25");
         Login(test, 12);
         session.Achievement.CatchUpLevel();
-        Assert.That(Trophy(), Is.EqualTo((31L, Math.Max(grades, 5))));
+        int highest = Math.Max((int) level, 12);
+        Assert.That(Trophy(), Is.EqualTo((Math.Max(migrated, highest), Math.Max(grades, (highest - 5) / 5))));
         Assert.That(test.Errors, Is.Empty);
     }
 }
