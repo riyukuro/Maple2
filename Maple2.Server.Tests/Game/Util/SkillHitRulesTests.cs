@@ -1,4 +1,6 @@
 ﻿using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.Util;
@@ -83,6 +85,54 @@ public class SkillHitRulesTests {
         Assert.That(budget.TakePoint(0, 11, held: true, count: 1, tick: 0), Is.False, "repeated");
         Assert.That(budget.TakePoint(0, 13, held: true, count: 1, tick: 0), Is.False, "skipped");
         Assert.That(budget.TakePoint(0, 12, held: true, count: 1, tick: 0), Is.True);
+    }
+
+    // Recorded with the original server (GMS2, skill 10900263): two loops of the charge, then the first attack point with
+    // the count 2, and its hit paid.
+    [Test]
+    public void AChargedSkillsFirstAttackPointCarriesTheLoopsItWasHeldFor() {
+        var budget = new SkillHitBudget();
+        budget.CountLoop();
+        budget.CountLoop();
+        Assert.That(budget.TakePoint(0, 3, held: true, count: 1, tick: 0), Is.False, "more loops than the client told");
+        Assert.That(budget.TakePoint(0, -1, held: true, count: 1, tick: 0), Is.False);
+        Assert.That(budget.TakePoint(0, 2, held: false, count: 1, tick: 0), Is.False, "not a held skill");
+        Assert.That(budget.TakePoint(0, 2, held: true, count: 1, tick: 0), Is.True);
+        Assert.That(budget.TakePoint(0, 2, held: true, count: 1, tick: 0), Is.False, "repeated");
+        Assert.That(budget.TakePoint(0, 1, held: true, count: 1, tick: 0), Is.False, "back");
+        Assert.That(budget.TakePoint(0, 3, held: true, count: 1, tick: 0), Is.True);
+    }
+
+    // Recorded (GMS2, 10900263): both attack points at count 0, two loops told in one frame, then both at count 2.
+    [Test]
+    public void AnAttackPointMaySkipOnlyLoopsTheClientTold() {
+        var budget = new SkillHitBudget();
+        Assert.That(budget.TakePoint(0, 0, held: true, count: 1, tick: 0), Is.True);
+        budget.CountLoop();
+        budget.CountLoop();
+        Assert.That(budget.TakePoint(0, 3, held: true, count: 1, tick: 0), Is.False);
+        Assert.That(budget.TakePoint(0, 2, held: true, count: 1, tick: 0), Is.True);
+        Assert.That(budget.TakePoint(0, 1, held: true, count: 1, tick: 0), Is.False, "back");
+    }
+
+    // Recorded (GMS2, 10100291, a rush with the shield): cast at -1170, the second attack point after one loop at -1064.
+    [Test]
+    public void AHeldSkillThatMovesThePlayerSendsItsPointsFromWhereItIs() {
+        Vector3 cast = new(-1170, -1170, 151), point = new(-1064.1f, -1064.1f, 151), player = new(-1073, -1073, 151);
+        Assert.That(SkillHitRules.PointElsewhere(point, cast, player, held: true, loops: 1), Is.False);
+        Assert.That(SkillHitRules.PointElsewhere(point, cast, player, held: true, loops: 0), Is.True, "before the first loop");
+        Assert.That(SkillHitRules.PointElsewhere(point, cast, player, held: false, loops: 1), Is.True);
+        Assert.That(SkillHitRules.PointElsewhere(point, cast, cast + new Vector3(500, 0, 0), held: true, loops: 1), Is.True, "not where the player is");
+        Assert.That(SkillHitRules.PointElsewhere(new Vector3(float.NaN), cast, player, held: true, loops: 1), Is.True);
+        Assert.That(SkillHitRules.PointElsewhere(cast, cast, player, held: false, loops: 0), Is.False);
+    }
+
+    [Test]
+    public void OnlyARoundAreaAroundItsOwnerTakesAnyFacing() {
+        var range = new SkillMetadataRange(SkillRegion.Cylinder, 300, 150, 0, 0, 0, Vector3.Zero, Vector3.Zero, IncludeCasterType.Exclude, ApplyTargetType.Hostile, SkillTargetType.None);
+        Assert.That(SkillHitRules.AnyFacing(range), Is.True, "10200232");
+        Assert.That(SkillHitRules.AnyFacing(range with { RangeOffset = new Vector3(0, 200, 0) }), Is.False, "10900074 stands ahead");
+        Assert.That(SkillHitRules.AnyFacing(range with { Type = SkillRegion.Box }), Is.False);
     }
 
     [Test]
@@ -230,11 +280,12 @@ public class SkillHitRulesTests {
 
     [Test]
     public void FastMovesAreLoggedOnceInTenSeconds() {
-        var window = new MoveWindow();
-        Assert.That(window.CountFast(1000), Is.EqualTo(1));
-        Assert.That(window.CountFast(1100), Is.EqualTo(0));
-        Assert.That(window.CountFast(10999), Is.EqualTo(0));
-        Assert.That(window.CountFast(11000), Is.EqualTo(3));
+        var log = new MoveLog();
+        Assert.That(log.Count(MoveFinding.InASecond, 1000), Is.EqualTo(1));
+        Assert.That(log.Count(MoveFinding.InASecond, 1100), Is.EqualTo(0));
+        Assert.That(log.Count(MoveFinding.InTenSeconds, 1200), Is.EqualTo(1), "each kind on its own");
+        Assert.That(log.Count(MoveFinding.InASecond, 10999), Is.EqualTo(0));
+        Assert.That(log.Count(MoveFinding.InASecond, 11000), Is.EqualTo(3));
     }
 
     [Test]

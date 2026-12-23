@@ -45,7 +45,7 @@ public class SkillAttackHitTests : TriggerTestBase {
     }
 
     // A field with the flat test navmesh and an npc 100 ahead of the player (facing 0 faces -y), the skill cast.
-    private void Cast(SkillMetadataAttack attack, Vector3? npcAt = null, int motions = 1) {
+    private void Cast(SkillMetadataAttack attack, Vector3? npcAt = null, int motions = 1, Vector3 from = default, bool held = false) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
         typeof(FieldManager).GetField("<Navigation>k__BackingField", Any)!.SetValue(Field, TriggerHallGameTests.FlatNavigation());
@@ -61,13 +61,18 @@ public class SkillAttackHitTests : TriggerTestBase {
         SkillMetadata cast = QuestConditionWiringTests.CastSkill(SkillId);
         SkillMetadataMotion motion = cast.Data.Motions[0] with { Attacks = [attack] };
         SkillMetadataMotion[] all = motions == 1 ? [motion] : [motion, motion];
-        QuestConditionWiringTests.SetSkills(test, cast with { Data = cast.Data with { Motions = all } });
+        QuestConditionWiringTests.SetSkills(test, cast with {
+            Property = cast.Property with { ContinueSkill = held },
+            Data = cast.Data with { Motions = all },
+        });
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
         typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(test.Session.Player, Serilog.Log.ForContext<Player>());
         // The test's player is built without an object id; the field's first npc takes 1.
         typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(test.Session.Player, 900);
         test.Session.Player.Position = Vector3.Zero;
         test.Session.Player.Rotation = Vector3.Zero;
+        // The client has just told its place, so a cast far from it is stood at the player (SkillHitRules.CastTooFar).
+        typeof(FieldPlayer).GetProperty("StateSyncTrackingTick", Any)!.SetValue(test.Session.Player, Field.FieldTick);
 
         Assert.That(Field.NpcMetadata.TryGet(NpcId, out NpcMetadata? metadata), Is.True);
         npc = Field.SpawnNpc(metadata!, npcAt ?? new Vector3(0, -100, 0), Vector3.Zero)!;
@@ -79,7 +84,7 @@ public class SkillAttackHitTests : TriggerTestBase {
             writer.WriteInt(SkillId);
             writer.WriteShort(1);
             writer.WriteByte(0);
-            writer.Write(Vector3.Zero);
+            writer.Write(from);
             writer.Write(-Vector3.UnitY);
             writer.Write(Vector3.Zero);
             writer.WriteFloat(0);
@@ -285,6 +290,17 @@ public class SkillAttackHitTests : TriggerTestBase {
             Assert.That(Record.MotionPoint, Is.EqualTo(after));
             Assert.That(test.TakeSent().Count > 0, Is.EqualTo(failed), "the use-failed packet");
         });
+    }
+
+    // A held skill's later point stands where the player is by then. A cast sent from 3000 off is stood at the player, and
+    // its later point must not stand 3000 past them: the corpse search and a magicControl's guide start at the cast.
+    [TestCase(3000)]
+    [TestCase(100)]
+    public void AHeldSkillsPointAtThePlayer_StandsThere(float off) {
+        Cast(Attack(), from: new Vector3(-off, 0, 0), held: true);
+        Record.Hits.CountLoop();
+        Point(npc.ObjectId);
+        Assert.That(Record.Position, Is.EqualTo(Vector3.Zero));
     }
 
     // A point with no target (the npc died since the client's last search) finds the corpse in the attack's range and

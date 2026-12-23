@@ -30,6 +30,22 @@ public class PartySearchRulesTests {
         Assert.That(PartySearchRules.ValidAdd(title, size, new[] { 4, 6, 10 }), Is.EqualTo(expected));
     }
 
+    [TestCase(0, 1, true)]
+    [TestCase(PartySearchRules.MaxTextLength, PartySearchRules.MaxPage, true)]
+    [TestCase(PartySearchRules.MaxTextLength + 1, 1, false)]
+    [TestCase(5, PartySearchRules.MaxPage + 1, false)]
+    [TestCase(5, int.MaxValue, false)]
+    [TestCase(5, -1, false)]
+    public void ValidSearch(int length, int page, bool expected) {
+        Assert.That(PartySearchRules.ValidSearch(new string('a', length), page), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void ATitleIsBounded() {
+        Assert.That(PartySearchRules.ValidAdd(new string('a', PartySearchRules.MaxTextLength), 10, null), Is.True);
+        Assert.That(PartySearchRules.ValidAdd(new string('a', PartySearchRules.MaxTextLength + 1), 10, null), Is.False);
+    }
+
     [Test]
     public void NoList() {
         Assert.That(PartySearchRules.ValidAdd("ab", 10, null), Is.True);

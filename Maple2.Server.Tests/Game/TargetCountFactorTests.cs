@@ -43,10 +43,11 @@ public class TargetCountFactorTests {
     [Test]
     public void Roll_IsTheProbabilityTimesTheFactor() {
         Assert.Multiple(() => {
-            // 10700001 lv1 p0: probability 0.07; on 8 targets 0.00875 each.
-            Assert.That(SkillCastRules.ProcHolds(0.07f, 0.125f, 0.008), Is.True);
-            Assert.That(SkillCastRules.ProcHolds(0.07f, 0.125f, 0.01), Is.False);
-            Assert.That(SkillCastRules.ProcHolds(0.07f, 1f, 0.01), Is.True, "without the factor");
+            // 10700001 lv1 p0: probability 0.14 (the played client's row; the pack's has 0.07); on 8
+            // targets 0.0175 each.
+            Assert.That(SkillCastRules.ProcHolds(0.14f, 0.125f, 0.017), Is.True);
+            Assert.That(SkillCastRules.ProcHolds(0.14f, 0.125f, 0.018), Is.False);
+            Assert.That(SkillCastRules.ProcHolds(0.14f, 1f, 0.018), Is.True, "without the factor");
             Assert.That(SkillCastRules.ProcHolds(1f, 1f, 0.999999), Is.True, "a sure proc");
         });
     }
@@ -152,7 +153,7 @@ public class TargetCountFactorTests {
         Assert.Multiple(() => {
             Assert.That(Ingest(1).UseTargetCountFactor, Is.True, "pack row");
             Assert.That(Ingest(0).UseTargetCountFactor, Is.False, "flag off");
-            var use = new PlayedClientActionAdditionals.Use(10700001, 1, 1, 1, true, 1, 0, false, 0.07f, UseTargetCountFactor: true);
+            var use = new PlayedClientActionAdditionals.Use(10700001, 1, 1, 1, true, 1, 0, false, 0.14f, UseTargetCountFactor: true);
             Assert.That(PlayedClientActionAdditionals.ToEffect(use).Condition!.Condition.UseTargetCountFactor, Is.True, "played row");
         });
     }

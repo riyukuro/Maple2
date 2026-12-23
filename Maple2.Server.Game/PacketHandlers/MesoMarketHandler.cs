@@ -82,6 +82,10 @@ public class MesoMarketHandler : FieldPacketHandler {
     }
 
     private void HandleLoad(GameSession session) {
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(MesoMarketPacket.Error(s_mesoMarket_error_errorDB));
+            return;
+        }
         using (GameStorage.Request average = session.GameStorage.Context()) {
             session.Send(MesoMarketPacket.Load(AveragePrice(average)));
         }
@@ -256,6 +260,10 @@ public class MesoMarketHandler : FieldPacketHandler {
 
         if (!MesoMarketRules.IsSearchRange(minMesos, maxMesos)) {
             session.Send(MesoMarketPacket.Error(s_mesoMarket_error_invalidSearchParam));
+            return;
+        }
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(MesoMarketPacket.Error(s_mesoMarket_error_errorDB));
             return;
         }
 

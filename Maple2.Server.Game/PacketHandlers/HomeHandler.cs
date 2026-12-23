@@ -11,6 +11,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 
@@ -107,6 +108,10 @@ public class HomeHandler : FieldPacketHandler {
 
         if (!session.Player.Value.Home.IsHomeSetup) {
             session.Send(NoticePacket.MessageBox(StringCode.s_home_returnable_invalid_state));
+            return;
+        }
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(HomeInvitePacket.Result(HomeInvitePacket.InviteResult.Offline, playerName));
             return;
         }
 

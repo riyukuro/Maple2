@@ -228,7 +228,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             Console.WriteLine($"npcs: {playedOnly} only in the played client's NPC data, read from it");
             Console.WriteLine($"npcs: {playedFields.Npcs} both have take the played client's fields; changed: level {playedFields.Level}, "
                 + $"skills {playedFields.Skills}, additional effects {playedFields.Buffs}, drop boxes {playedFields.DropBoxes}, "
-                + $"property tags {playedFields.PropertyTags}, kind {playedFields.Kind}, model {playedFields.Model}, capsule {playedFields.Capsule}, "
+                + $"property tags {playedFields.PropertyTags}, kind {playedFields.Kind}, model {playedFields.Model}, capsule {playedFields.Capsule}, hit box {playedFields.Collision}, "
                 + $"extend room time {playedFields.ExtendRoomTime}, normal actions {playedFields.Actions}; "
                 + $"the pack's skill levels kept for {playedFields.LevelsKept}, skill probs for {playedFields.ProbsKept} and movearea for {playedFields.MoveAreaKept} (the played row does not name them)");
             Console.WriteLine($"npcs: skill levels the server skill table lacks: {playedFields.SkillLevelsNotOnServer} "

@@ -175,6 +175,21 @@ public partial class FieldManager {
     // removed on the first tick after its last fire, before the client's tags of that fire have met anything.
     public bool HasFieldSkill(IActor caster, int skillId, short level) => FieldSkillsOf(caster, skillId, level).Any();
 
+    // Whether any region of the caster is in the field or was removed within the hit window.
+    public bool HasAnyFieldSkill(IActor caster) {
+        foreach ((_, FieldSkill skill) in fieldSkills) {
+            if (skill.Caster == caster) {
+                return true;
+            }
+        }
+        foreach ((_, (FieldSkill skill, long removedTick)) in removedSkills) {
+            if (skill.Caster == caster && !SkillHitRules.TooLate(FieldTick, removedTick)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The regions HasFieldSkill counts, those in the field first.
     public IEnumerable<FieldSkill> FieldSkillsOf(IActor caster, int skillId, short level) {
         bool Matches(FieldSkill skill) => skill.Caster == caster && skill.Value.Id == skillId && skill.Value.Level == level;
@@ -245,6 +260,7 @@ public partial class FieldManager {
         session.Stats.ResetActor(fieldPlayer);
         session.Buffs.ResetActor(fieldPlayer);
         session.Animation.ResetActor(fieldPlayer);
+        fieldPlayer.Moves.Entered(Environment.TickCount64);
 
         // Use Portal if needed. Portal id 0 is no portal (a portal or a move without a target portal): the xblock's
         // portals without an id are read as id 0, such as the hidden marker outside Blaknov No. 1: Cabin (2000336), and
@@ -775,8 +791,14 @@ public partial class FieldManager {
         return fieldLiftable;
     }
 
+    private static readonly ConcurrentDictionary<(int MapId, int InteractId), byte> missingInteracts = new();
+
     public FieldInteract? AddInteract(string entityId, InteractObject interact) {
         if (!TableMetadata.InteractObjectTable.Entries.TryGetValue(interact.InteractId, out InteractObjectMetadata? metadata)) {
+            // Once for a map and id: a map is made again for every channel, room and dungeon run.
+            if (missingInteracts.TryAdd((MapId, interact.InteractId), 0)) {
+                logger.Warning("Map {MapId}: interact object {EntityId} not made, interactobject.xml has no row {InteractId}", MapId, entityId, interact.InteractId);
+            }
             return null;
         }
         IInteractObject interactObject = interact switch {
@@ -1384,6 +1406,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1395,6 +1418,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1423,6 +1447,7 @@ public partial class FieldManager {
             };
 
             fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+            Forces(fieldSkill);
             Broadcast(RegionSkillPacket.Add(fieldSkill));
         }
     }
@@ -1514,18 +1539,21 @@ public partial class FieldManager {
         return !target.IsScriptMarker && NpcTargetRules.FightsNpc(own.Friendly, own.AttackGroup, other.Friendly, other.DefenseGroup);
     }
 
+    private static bool SidesWithPlayers(FieldNpc npc) => npc.Value.Metadata.Basic.Friendly == 1 && !npc.IsScriptMarker && !npc.IsCorpse;
+
     // The players a skill can reach: every player but a rank duel's onlookers.
     private IEnumerable<FieldPlayer> TargetPlayers => Players.Values.Where(player => !IsOnlooker(player));
 
-    private bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
+    internal bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
 
     // The living actors on the center's hostile or friendly side (as its skills pick them, GetTargetPool) whose
-    // position lies between minRange and maxRange of its own; the center itself is not counted (chosen here).
+    // position lies between minRange and maxRange of its own; the center itself is not counted, nor the npcs on a
+    // player's side (both chosen here).
     public int CountAround(IActor center, float minRange, float maxRange, bool hostile) {
         Vector3 origin = center.Position;
         var prism = new Prism(new Circle(new Vector2(origin.X, origin.Y), maxRange), origin.Z - maxRange, maxRange * 2);
         return GetTargetPool(center, [prism], hostile ? ApplyTargetType.Hostile : ApplyTargetType.Friendly, int.MaxValue, [center])
-            .Count(actor => !actor.IsDead && actor.ObjectId != center.ObjectId &&
+            .Count(actor => !actor.IsDead && actor.ObjectId != center.ObjectId && (hostile || center is not FieldPlayer || actor is not FieldNpc { Value.Metadata.Basic.Friendly: 1 }) &&
                             Vector3.Distance(origin, actor.Position) is var distance && distance >= minRange && distance <= maxRange);
     }
 
@@ -1582,7 +1610,10 @@ public partial class FieldManager {
             bool friendly = targetType is ApplyTargetType.Player1 or ApplyTargetType.RegionBuff2 or ApplyTargetType.Player4;
             IEnumerable<IActor> pools = hostile ? TargetKinds(caster, ApplyTargetType.Hostile) : [];
             if (friendly) {
-                pools = pools.Concat(TargetKinds(caster, ApplyTargetType.Friendly));
+                // A range of both kinds is one that harms (the lifted cubes' weapons): it leaves out the npcs on the
+                // players' side, as before (chosen here).
+                pools = pools.Concat(TargetKinds(caster, ApplyTargetType.Friendly)
+                    .Where(actor => targetType is ApplyTargetType.RegionBuff2 || actor is not FieldNpc));
             }
             return pools.DistinctBy(actor => actor.ObjectId);
         }
@@ -1597,10 +1628,11 @@ public partial class FieldManager {
                     IEnumerable<FieldPlayer> friends = PkField
                         ? TargetPlayers.Where(player => !PlayerHostile(friendlyPlayer, player))
                         : TargetPlayers;
-                    if ((force & 1) != 0) {
-                        return friends.Cast<IActor>().Concat(Mobs.Values);
-                    }
-                    return friends;
+                    // The filter also takes the npcs of the players' own team (its friendly value is 1; one of 2 is never a
+                    // target, PCBase::vfunc_116): the original's packets name an escorted npc in a priest's holy region.
+                    // The players come first, so an npc takes no place of theirs in the target count (chosen here).
+                    IEnumerable<IActor> side = friends.Cast<IActor>().Concat(Npcs.Values.Where(SidesWithPlayers));
+                    return (force & 1) != 0 ? side.Concat(Mobs.Values) : side;
                 }
                 Log.Debug("Unhandled ApplyTargetType:{Entity} for {caster.GetType()}", targetType, caster.GetType());
                 return [];
@@ -1712,8 +1744,13 @@ public partial class FieldManager {
         if (!range.Select.Active() && sort == null) {
             return pool.Take(limit);
         }
-        return RangeTargetSelect.Apply(range.Select, caster, pool, range.Type, sort).Take(limit);
+        return PlayersFirst(caster, RangeTargetSelect.Apply(range.Select, caster, pool, range.Type, sort)).Take(limit);
     }
+
+    // A player's sorted targets with the npcs on the players' side after everyone else, so an npc takes no place of
+    // theirs in the target count under a sort either (TargetKinds; chosen here).
+    private static IEnumerable<IActor> PlayersFirst(IActor caster, IEnumerable<IActor> sorted) =>
+        caster is FieldPlayer ? sorted.OrderBy(actor => actor is FieldNpc npc && SidesWithPlayers(npc)) : sorted;
 
     public IEnumerable<IActor> GetTargets(SkillRecord record, ICollection<IActor>? ignore = null) {
         Prism[] prisms = [record.Attack.GetPrism(record.ImpactPosition, record.Rotation.Z)];
@@ -1759,7 +1796,7 @@ public partial class FieldManager {
     public List<IActor> GetStepTargets(IActor caster, Prism query, SkillMetadataRange range, Func<IActor, bool> hits, TargetSort sort) {
         IEnumerable<IActor> pool = GetTargetPool(caster, [query], range.ApplyTarget, int.MaxValue, [caster])
             .Where(target => target.ObjectId != caster.ObjectId && hits(target) && !RangeTargetSelect.Excludes(range, target));
-        return RangeTargetSelect.Apply(range.Select, caster, pool, SkillRegion.Box, sort).ToList();
+        return PlayersFirst(caster, RangeTargetSelect.Apply(range.Select, caster, pool, SkillRegion.Box, sort)).ToList();
     }
 
     // The client's bounce search: a cylinder of the arrow's bounce radius, 150 high, around the last hit; nearest first.
@@ -1776,6 +1813,7 @@ public partial class FieldManager {
 
     public void RemoveSkill(int objectId) {
         if (fieldSkills.Remove(objectId, out FieldSkill? removed)) {
+            ForceZones.End(objectId, Environment.TickCount64);
             // drop the ones past the hit window here too, so a field nobody breaks anything in keeps only 5 s of them
             foreach ((int oldId, (_, long removedTick)) in removedSkills) {
                 if (SkillHitRules.TooLate(FieldTick, removedTick)) {
@@ -1790,7 +1828,15 @@ public partial class FieldManager {
     public void RemoveSkillByTriggerId(int triggerId) {
         foreach (FieldSkill fieldSkill in fieldSkills.Values.Where(skill => skill.TriggerId == triggerId)) {
             fieldSkills.Remove(fieldSkill.ObjectId, out _);
+            ForceZones.End(fieldSkill.ObjectId, Environment.TickCount64);
             Broadcast(RegionSkillPacket.Remove(fieldSkill.ObjectId));
+        }
+    }
+
+    // The client takes a region skill's push from its first motion.
+    private void Forces(FieldSkill skill) {
+        if (skill.Value.Data.Motions is [{ MotionProperty.PushSpeed: > 0 } first, ..]) {
+            ForceZones.Add(skill, first.MotionProperty, Environment.TickCount64, skill.Points);
         }
     }
 
@@ -1807,6 +1853,7 @@ public partial class FieldManager {
             CubePosition = SplashTiming.TilePoint(position),
         };
         cubeSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
     }
     #endregion
 
@@ -2425,6 +2472,7 @@ public partial class FieldManager {
             // Already removed
             return;
         }
+        ForceZones.End(objectId, Environment.TickCount64);
         NpcEffects.TryRemove(objectId, out _);
         ShadowGaugeRemoved(objectId);
         RemovePassageGate(npc);

@@ -89,17 +89,18 @@ public class PlayedClientActionAdditionalsTests {
             Motions = [new SkillMetadataMotion(null!, [Attack("p0", Row(920)), Attack("p0"), Attack("p1")], new Dictionary<string, byte>())],
         };
 
-        SkillMetadataLevel merged = PlayedClientActionAdditionals.Merge(level, uses, (id, lv) => Pack.Contains((id, lv)), out int added, out int unmatched);
+        SkillMetadataLevel merged = PlayedClientActionAdditionals.Merge(level, uses, (id, lv) => Pack.Contains((id, lv)), out int added, out int changed, out int unmatched);
 
         Assert.That(merged.Skills.Select(Id), Is.EqualTo(new[] { 900, 901, 904 }), "900 was given, 999 has no effect file");
         Assert.That((merged.Skills[2].Condition!.Condition.AllowOnBattleMount, merged.Skills[2].Condition!.Condition.OnlyOnBattleMount),
             Is.EqualTo((true, false)));
         SkillMetadataAttack first = merged.Motions[0].Attacks[0];
-        Assert.That(first.Skills.Select(Id), Is.EqualTo(new[] { 920, 911 }), "901 is already the level's");
+        Assert.That(first.Skills.Select(Id), Is.EqualTo(new[] { 920, 911, 901 }), "901 is the level's and, in a row of its own, the attack's");
         Assert.That(first.SkillsOnDamage.Select(Id), Is.EqualTo(new[] { 910 }));
         Assert.That(merged.Motions[0].Attacks[1].Skills.Select(Id), Is.EqualTo(new[] { 912 }), "the second p0 attack's row stays on it");
         Assert.That(merged.Motions[0].Attacks[2].Skills.Select(Id), Is.EqualTo(new[] { 914 }));
-        Assert.That((added, unmatched), Is.EqualTo((6, 1)), "913 has no p9 attack");
+        Assert.That((added, changed, unmatched), Is.EqualTo((7, 1, 1)), "900's row takes the mount flag; 913 has no p9 attack");
+        Assert.That(merged.Skills[0].Condition!.Condition.AllowOnBattleMount, Is.True);
 
         SkillEffectMetadata onHit = first.SkillsOnDamage[0];
         Assert.That(onHit.Condition!.Condition.Probability, Is.EqualTo(0.07f));
@@ -156,9 +157,8 @@ public class PlayedClientActionAdditionalsTests {
             "a test with no buff to have or not to have is none (the client's HasContent)");
     }
 
-    // A data pack row with a hasNotBuffID: the played client's row of the same effect and level with hasNotBuffOwner on
-    // the same buff marks it, on the level or an attack's on-damage rows (10300222 with 10300227); a row whose buff or
-    // effect level differs, or whose played row has no owner flag, is left as it is.
+    // A data pack row with a hasNotBuffID takes the played client's test of the same effect: hasNotBuffOwner, on the
+    // level or an attack's on-damage rows (10300222 with 10300227), and the buff and effect level where they differ.
     private static SkillEffectMetadata NotBuffRow(int id, int notBuffId, short level = 1, bool owner = false, bool caster = false) {
         var test = new PlayedClientActionAdditionals.BuffTest(0, 0, false, notBuffId, owner);
         return PlayedClientActionAdditionals.ToEffect(new PlayedClientActionAdditionals.Use(
@@ -190,16 +190,19 @@ public class PlayedClientActionAdditionalsTests {
                     NotBuffUse(943, 953, owner: true), NotBuffUse(944, 954, owner: true, caster: true),
                 ]),
             });
-        SkillMetadataLevel marked = PlayedClientActionAdditionals.MarkNotBuffOwned(level, uses, out int count);
+        SkillMetadataLevel marked = PlayedClientActionAdditionals.Merge(level, uses, (_, _) => true, out int added, out int count, out _);
         SkillEffectMetadata[] rows = marked.Motions[0].Attacks[0].SkillsOnDamage;
         Assert.Multiple(() => {
-            Assert.That(count, Is.EqualTo(3));
-            Assert.That(rows.Select(row => row.Condition!.Condition.Target?.HasNotBuffOwned), Is.EqualTo(new bool?[] { true, false, false, false, null }));
+            Assert.That((added, count), Is.EqualTo((0, 5)));
+            Assert.That(rows.Select(row => row.Condition!.Condition.Target?.HasNotBuffOwned), Is.EqualTo(new bool?[] { true, true, false, true, null }));
+            Assert.That(rows[1].Condition!.Condition.Target!.HasNotBuffIds, Is.EqualTo(new[] { 959 }));
+            Assert.That(rows[3].Skills[0].Level, Is.EqualTo(1));
             Assert.That(rows[4].Condition!.Condition.Caster!.HasNotBuffOwned, Is.True, "a caster test the same way");
             Assert.That(marked.Skills[0].Condition!.Condition.Target!.HasNotBuffOwned, Is.True, "the level's own rows");
             Assert.That(level.Motions[0].Attacks[0].SkillsOnDamage[0].Condition!.Condition.Target!.HasNotBuffOwned, Is.False, "the input is not changed");
         });
-        Assert.That(PlayedClientActionAdditionals.MarkNotBuffOwned(level, new PlayedClientActionAdditionals.LevelUses([], new Dictionary<(int, int), PlayedClientActionAdditionals.AttackUses>()), out int none),
+        Assert.That(PlayedClientActionAdditionals.Merge(level, new PlayedClientActionAdditionals.LevelUses([], new Dictionary<(int, int), PlayedClientActionAdditionals.AttackUses>()),
+            (_, _) => true, out int none, out _, out _),
             Is.SameAs(level));
         Assert.That(none, Is.Zero);
     }
@@ -223,9 +226,9 @@ public class PlayedClientActionAdditionalsTests {
                 [(0, 0)] = new("p0", [NotBuffUse(946, 956, owner: false), NotBuffUse(946, 956, owner: true)]),
                 [(0, 1)] = new("p1", [NotBuffUse(946, 956, owner: false)]),
             });
-        SkillMetadataLevel marked = PlayedClientActionAdditionals.MarkNotBuffOwned(level, uses, out int count);
+        SkillMetadataLevel marked = PlayedClientActionAdditionals.Merge(level, uses, (_, _) => true, out int added, out int count, out _);
         Assert.Multiple(() => {
-            Assert.That(count, Is.EqualTo(1));
+            Assert.That((added, count), Is.EqualTo((0, 1)));
             Assert.That(marked.Motions[0].Attacks[0].SkillsOnDamage.Select(row => row.Condition!.Condition.Target!.HasNotBuffOwned),
                 Is.EqualTo(new[] { false, true }));
             Assert.That(marked.Motions[0].Attacks[0].Skills[0].Condition!.Condition.Target!.HasNotBuffOwned, Is.False);
@@ -233,8 +236,8 @@ public class PlayedClientActionAdditionalsTests {
         });
     }
 
-    // The same per row on the level's rows and on an attack's rows run on every hit (not dependOnDamageCount); a flagged
-    // use past the last row of its id and level marks nothing.
+    // The same per row on the level's rows and on an attack's rows run on every hit (not dependOnDamageCount); a use
+    // past the last row of its id is a row of its own.
     [Test]
     public void MarksTheHasNotBuffOwnerPerRow_LevelAndAttackRows() {
         SkillMetadataAttack attack = Attack("p0", NotBuffRow(947, 957), NotBuffRow(947, 957)) with {
@@ -252,15 +255,74 @@ public class PlayedClientActionAdditionalsTests {
                     NotBuffUse(947, 957, owner: false),
                 ]),
             });
-        SkillMetadataLevel marked = PlayedClientActionAdditionals.MarkNotBuffOwned(level, uses, out int count);
+        SkillMetadataLevel marked = PlayedClientActionAdditionals.Merge(level, uses, (_, _) => true, out int added, out int count, out _);
         Assert.Multiple(() => {
-            Assert.That(count, Is.EqualTo(2));
-            Assert.That(marked.Skills.Select(row => row.Condition!.Condition.Target!.HasNotBuffOwned), Is.EqualTo(new[] { true, false }),
-                "the level's third use has no row left");
+            Assert.That((added, count), Is.EqualTo((1, 2)));
+            Assert.That(marked.Skills.Select(row => row.Condition!.Condition.Target!.HasNotBuffOwned), Is.EqualTo(new[] { true, false, true }),
+                "the level's third use has no row left and is added");
             Assert.That(marked.Motions[0].Attacks[0].Skills.Select(row => row.Condition!.Condition.Target!.HasNotBuffOwned),
                 Is.EqualTo(new[] { false, true }));
             Assert.That(marked.Motions[0].Attacks[0].SkillsOnDamage[0].Condition!.Condition.Target!.HasNotBuffOwned, Is.False);
         });
+    }
+
+    private static PlayedClientActionAdditionals.Use HitUse(int id, short level, float probability = 1, int link = 0,
+            PlayedClientActionAdditionals.BuffTest? caster = null, PlayedClientActionAdditionals.BuffTest? target = null) =>
+        new(EffectId: id, Level: level, Target: 2, Owner: 1, OnDamage: false, OverlapCount: 1, LinkSkillId: link, AllowOnBattleMount: true,
+            Probability: probability, CasterTest: caster, TargetTest: target);
+
+    private static SkillEffectMetadata[] MergedHit(SkillEffectMetadata[] pack, PlayedClientActionAdditionals.Use[] uses, HashSet<(int, short)> effects) {
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with {
+            Skills = [],
+            Motions = [new SkillMetadataMotion(null!, [Attack("p0", pack)], new Dictionary<string, byte>())],
+        };
+        return PlayedClientActionAdditionals.Merge(level, new PlayedClientActionAdditionals.LevelUses([],
+                new Dictionary<(int, int), PlayedClientActionAdditionals.AttackUses> { [(0, 0)] = new("p0", uses) }),
+            (id, lv) => effects.Contains((id, lv)), out _, out _, out _).Motions[0].Attacks[0].Skills;
+    }
+
+    // A row of an effect id and level the client also has takes the client's chance and buff test, and keeps what the
+    // client does not read (10700001 at 0.14 for the pack's 0.07; 10200222's caster test, whose hasNotBuffID 1 only the pack has).
+    [Test]
+    public void ARowTakesTheClientsChanceAndBuffTest() {
+        SkillEffectMetadata pack = PlayedClientActionAdditionals.ToEffect(HitUse(960, 1, 0.07f, caster: new(970, 1, true, 0, false)));
+        BeginCondition packCondition = pack.Condition!.Condition;
+        pack = pack with {
+            Condition = pack.Condition with {
+                Condition = packCondition with {
+                    AllowOnSurvival = true,
+                    Caster = packCondition.Caster! with { Buff = [packCondition.Caster.Buff[0] with { Level = 3, Compare = CompareType.GreaterEquals }] },
+                },
+            },
+        };
+
+        SkillEffectMetadata row = MergedHit([pack], [HitUse(960, 1, 0.14f, caster: new(970, 1, false, 0, false))], [(960, 1)]).Single();
+
+        BeginCondition condition = row.Condition!.Condition;
+        Assert.That((condition.Probability, condition.AllowOnSurvival), Is.EqualTo((0.14f, true)));
+        Assert.That(condition.Caster!.Buff, Is.EqualTo(new[] { new BeginConditionTarget.HasBuff(970, 3, false, 1, CompareType.GreaterEquals) }));
+    }
+
+    // Each client row is its own: a second one of an effect the attack gives already is added, with its own test
+    // (10700091: one row for a target with a buff, one for a target with another).
+    [Test]
+    public void ASecondRowOfTheSameEffectIsAdded() {
+        PlayedClientActionAdditionals.Use first = HitUse(961, 1, target: new(971, 0, false, 0, false)), second = HitUse(961, 1, target: new(972, 0, false, 0, false));
+
+        SkillEffectMetadata[] rows = MergedHit([PlayedClientActionAdditionals.ToEffect(first)], [first, second], [(961, 1)]);
+
+        Assert.That(rows.Select(row => row.Condition!.Condition.Target!.Buff[0].Id), Is.EqualTo(new[] { 971, 972 }));
+    }
+
+    // A row of the same effect at another level takes the client's level and linked skill (10400231's effect 10400263
+    // at the skill's level for the pack's 1); the level stays where the effect table lacks the client's.
+    [Test]
+    public void ARowTakesTheClientsLevelAndLink() {
+        SkillEffectMetadata[] pack = [PlayedClientActionAdditionals.ToEffect(HitUse(962, 1))];
+        PlayedClientActionAdditionals.Use[] uses = [HitUse(962, 5, link: 980)];
+
+        Assert.That(MergedHit(pack, uses, [(962, 1), (962, 5)]).Single().Skills, Is.EqualTo(new[] { new SkillEffectMetadata.Skill(962, 5, 980) }));
+        Assert.That(MergedHit(pack, uses, [(962, 1)]).Single().Skills, Is.EqualTo(new[] { new SkillEffectMetadata.Skill(962, 1, 980) }));
     }
 
     // TiXmlElement::QueryBoolAttribute: a prefix of "true", "yes" or "1" in any case is set; "false", "no", "0" and

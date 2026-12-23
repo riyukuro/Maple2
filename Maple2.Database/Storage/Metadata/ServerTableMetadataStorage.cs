@@ -43,6 +43,7 @@ public class ServerTableMetadataStorage {
     private readonly Lazy<EnchantLimitTable> enchantLimitTable;
     private readonly Lazy<PromotionTable> promotionTable;
     private readonly Lazy<GlobalFactorTable> globalFactorTable;
+    private readonly Lazy<DungeonScoreBonusTable> dungeonScoreBonusTable;
 
     public InstanceFieldTable InstanceFieldTable => instanceFieldTable.Value;
     public ScriptConditionTable ScriptConditionTable => scriptConditionTable.Value;
@@ -81,6 +82,7 @@ public class ServerTableMetadataStorage {
     public EnchantLimitTable EnchantLimitTable => enchantLimitTable.Value;
     public PromotionTable PromotionTable => promotionTable.Value;
     public GlobalFactorTable GlobalFactorTable => globalFactorTable.Value;
+    public DungeonScoreBonusTable DungeonScoreBonusTable => dungeonScoreBonusTable.Value;
 
     public ServerTableMetadataStorage(MetadataContext context) {
         instanceFieldTable = Retrieve<InstanceFieldTable>(context, ServerTableNames.INSTANCE_FIELD);
@@ -120,6 +122,7 @@ public class ServerTableMetadataStorage {
         enchantLimitTable = Retrieve<EnchantLimitTable>(context, ServerTableNames.ENCHANT_LIMIT);
         promotionTable = Retrieve<PromotionTable>(context, ServerTableNames.PROMOTION);
         globalFactorTable = Retrieve<GlobalFactorTable>(context, ServerTableNames.GLOBAL_FACTOR);
+        dungeonScoreBonusTable = Retrieve(context, ServerTableNames.DUNGEON_SCORE_BONUS, DungeonScoreBonusTable.Empty);
     }
 
     public IEnumerable<GameEvent> GetGameEvents() {
@@ -144,6 +147,16 @@ public class ServerTableMetadataStorage {
 
 #if !DEBUG
         // No lazy loading for RELEASE build.
+        _ = result.Value;
+#endif
+        return result;
+    }
+
+    // As Retrieve, but a missing row gives the fallback instead of throwing (the server that uses it says so at start).
+    internal static Lazy<T> Retrieve<T>(MetadataContext context, string key, T fallback) where T : ServerTable {
+        var result = new Lazy<T>(() => context.Read(read => read.ServerTableMetadata.Find(key))?.Table as T ?? fallback);
+
+#if !DEBUG
         _ = result.Value;
 #endif
         return result;

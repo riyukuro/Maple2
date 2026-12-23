@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Xml;
 using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
@@ -210,30 +211,9 @@ public class TriggerMapper : TypeMapper<TriggerMetadata> {
     };
 
     public static string NormalizeTriggerXmlNames(XmlDocument xml) {
-        // check for state nodes with feature attributes and remove disabled ones
-        List<XmlNode> nodesToRemove = new List<XmlNode>();
-        foreach (XmlNode node in xml.SelectNodes("//state")!) {
-            XmlAttribute? featureAttr = node.Attributes?["feature"];
-            if (featureAttr != null && !FeatureLocaleFilter.FeatureEnabled(featureAttr.Value)) {
-                nodesToRemove.Add(node);
-            }
-        }
-
-        // Check for action nodes with feature attributes and remove disabled ones
-        foreach (XmlNode node in xml.SelectNodes("//action")!) {
-            XmlAttribute? featureAttr = node.Attributes?["feature"];
-            if (featureAttr != null && !FeatureLocaleFilter.FeatureEnabled(featureAttr.Value)) {
-                nodesToRemove.Add(node);
-            }
-        }
-
-        // Check for condition nodes with feature attributes and remove disabled ones
-        foreach (XmlNode node in xml.SelectNodes("//condition")!) {
-            XmlAttribute? featureAttr = node.Attributes?["feature"];
-            if (featureAttr != null && !FeatureLocaleFilter.FeatureEnabled(featureAttr.Value)) {
-                nodesToRemove.Add(node);
-            }
-        }
+        // The states, actions and conditions of a feature that is off or of another locale go, as a table's rows do.
+        List<XmlElement> nodesToRemove = xml.SelectNodes("//state | //action | //condition")!.OfType<XmlElement>()
+            .Where(node => !ClientListedRows.Available(node)).ToList();
 
         // Remove disabled feature nodes
         foreach (XmlNode node in nodesToRemove) {

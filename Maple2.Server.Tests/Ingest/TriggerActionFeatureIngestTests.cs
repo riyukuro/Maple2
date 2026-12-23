@@ -69,4 +69,22 @@ public class TriggerActionFeatureIngestTests {
         FeatureLocaleFilter.Features = new Dictionary<string, int>();
         Assert.That(MissionIds(), Is.EqualTo(new[] { "24090001" }));
     }
+
+    // The locale attr too, on a state, an action and a condition: the client's rows of another region do not run here.
+    [Test]
+    public void AnotherLocale_IsDropped() {
+        FeatureLocaleFilter.Features = new Dictionary<string, int>();
+        var xml = new XmlDocument();
+        xml.LoadXml("""
+            <ms2>
+                <state name="Other" locale="CN" />
+                <state name="Own" locale="KR">
+                    <onEnter><action name="DungeonClear" locale="CN" /><action name="DungeonClear" locale="KR" /><action name="DungeonClear" locale="" /></onEnter>
+                    <condition name="true" locale="CN" /><condition name="true" />
+                </state>
+            </ms2>
+            """);
+        TriggerMapper.NormalizeTriggerXmlNames(xml);
+        Assert.That((xml.SelectNodes("//state")!.Count, xml.SelectNodes("//action")!.Count, xml.SelectNodes("//condition")!.Count), Is.EqualTo((1, 2, 1)));
+    }
 }

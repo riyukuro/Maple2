@@ -215,6 +215,23 @@ public class BuffAttributeTests {
         Assert.That(Only(10200032).Stacks, Is.EqualTo(stacks));
     }
 
+    // A hit's effect comes again on its target only after its cooldown, counted for each caster (made up: 10200235's
+    // coolDownTime 500 with room for more stacks).
+    [TestCase(1499, true, 1)]
+    [TestCase(1500, true, 2)]
+    [TestCase(1499, false, 2)]
+    public void Cooldown_HoldsOffAHitsBuff(long again, bool sameCaster, int stacks) {
+        Start(MapType.None, Effect(10200235, Plain with { MaxCount = 10, CooldownTime = 500 }));
+        Assert.That(Buffs.AddBuff(Field.FieldActor, Player, 10200235, 1, 1000, onHit: true), Is.True);
+
+        bool added = Buffs.AddBuff(sameCaster ? Field.FieldActor : Player, Player, 10200235, 1, again, onHit: true);
+
+        Assert.Multiple(() => {
+            Assert.That(added, Is.EqualTo(stacks == 2));
+            Assert.That(Only(10200235).Stacks, Is.EqualTo(stacks));
+        });
+    }
+
     // maxBuffCount: each application adds a stack up to the maximum. 10200232 (KR: maxBuffCount 3, 5 s).
     [Test]
     public void MaxCount_CapsTheStacks() {

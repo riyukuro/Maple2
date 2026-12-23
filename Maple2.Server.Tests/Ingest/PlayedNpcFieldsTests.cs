@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Numerics;
 using System.Xml;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
@@ -26,10 +27,11 @@ public class PlayedNpcFieldsTests {
         NpcMetadata npc = AiStateTests.Npc(23500117);
         return npc with {
             AiPath = PlayedNpcData.DefaultAi,
-            Model = npc.Model with { Name = "client_model" },
+            Model = npc.Model with { Name = "client_model", Scale = 2.25f },
             Basic = npc.Basic with { Level = 50, Kind = 82, PropertyTags = ["keep_battle"] },
             Skill = new NpcMetadataSkill([new NpcMetadataSkill.Entry(100, 2, 50), new NpcMetadataSkill.Entry(101, 1, 20)], 0),
-            Property = npc.Property with { Buffs = [new NpcMetadataBuff(50004400, 1)], Capsule = new NpcMetadataCapsule(85, 280) },
+            Property = npc.Property with { Buffs = [new NpcMetadataBuff(50004400, 1)], Capsule = new NpcMetadataCapsule(85, 280),
+                Collision = new NpcMetadataCollision(new Vector3(160, 270, 160), new Vector3(0, 230, 0)) },
             DropInfo = new NpcMetadataDropInfo(200, 10, [], [], [721000112], [], [330001926]),
             Dead = npc.Dead with { ExtendRoomTime = 60000 },
             Action = npc.Action with { Actions = [new NpcAction("Idle_A", 10000)], MoveArea = 50 },
@@ -64,6 +66,8 @@ public class PlayedNpcFieldsTests {
             Assert.That((npc.DropInfo.DropDistanceBase, npc.DropInfo.DropDistanceRandom), Is.EqualTo((50f, 100)));
             Assert.That(npc.Model.Name, Is.EqualTo("client_model"));
             Assert.That(npc.Property.Capsule, Is.EqualTo(new NpcMetadataCapsule(85, 280)));
+            Assert.That(npc.Property.Collision, Is.EqualTo(new NpcMetadataCollision(new Vector3(160, 270, 160), new Vector3(0, 230, 0))));
+            Assert.That(npc.Model.Scale, Is.EqualTo(2.25f));
             Assert.That(npc.Dead.ExtendRoomTime, Is.EqualTo(60000));
             Assert.That(npc.Action.Actions, Is.EqualTo(new[] { new NpcAction("Idle_A", 10000) }));
             Assert.That(npc.Action.MoveArea, Is.EqualTo(50));
@@ -71,7 +75,7 @@ public class PlayedNpcFieldsTests {
             Assert.That(npc.Skill.Cooldown, Is.EqualTo(3000));
             Assert.That((counts.Npcs, counts.Level, counts.Kind, counts.PropertyTags, counts.Skills, counts.Buffs, counts.DropBoxes),
                 Is.EqualTo((1, 1, 1, 1, 1, 1, 1)));
-            Assert.That((counts.Model, counts.Capsule, counts.ExtendRoomTime, counts.Actions), Is.EqualTo((1, 1, 1, 1)));
+            Assert.That((counts.Model, counts.Capsule, counts.Collision, counts.ExtendRoomTime, counts.Actions), Is.EqualTo((1, 1, 1, 1, 1)));
         });
     }
 

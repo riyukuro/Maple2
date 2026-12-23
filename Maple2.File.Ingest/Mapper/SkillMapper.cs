@@ -110,14 +110,15 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                     packEffects.Add((effectId, data.BasicProperty.level));
                 }
             }
-            // And the levels of the played client's effects the pack lacks that the effect ingest takes over
-            // (AdditionalEffectMapper.PlayedOnly): Focused Fire 10600181's charge 10600280.
-            var packIds = packEffects.Select(effect => effect.Id).ToHashSet();
+            // And the played client's levels of effects the pack lacks, or has with fewer levels, that the effect ingest
+            // takes over (AdditionalEffectMapper.ClientOnly): Focused Fire 10600181's charge 10600280, Critical Step's
+            // 10700181 from level 2.
             var abilities = new ClientSpecialAbility(playedReader, xmlReader);
             var finals = new FinalStatusRows(xmlReader);
-            foreach ((int effectId, PlayedClientAdditionalEffects.Entry entry) in PlayedClientAdditionalEffects.Read(playedReader.Files
+            foreach ((int effectId, PlayedClientAdditionalEffects.Entry whole) in PlayedClientAdditionalEffects.Read(playedReader.Files
                          .Where(file => PlayedClientAdditionalEffects.IsAdditionalFile(file.Name)).Select(file => playedReader.GetXmlDocument(file)), ClientListedRows.Available)) {
-                if (packIds.Contains(effectId) || !PlayedOnlyTakenOver(effectId, entry, abilities, finals)) {
+                PlayedClientAdditionalEffects.Entry entry = AdditionalEffectMapper.ClientOnly(whole, level => packEffects.Contains((effectId, level)));
+                if (!PlayedOnlyTakenOver(effectId, entry, abilities, finals)) {
                     continue;
                 }
                 foreach (short level in entry.Rows.Keys) {
@@ -259,7 +260,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     private IEnumerable<StoredSkillMetadata> MapSkills() {
         List<long> magicPaths = [];
         List<long> cubeMagicPaths = [];
-        int clientAdded = 0, clientUnmatched = 0, clientSkills = 0, clientNotBuffOwned = 0;
+        int clientAdded = 0, clientUnmatched = 0, clientSkills = 0, clientRowsChanged = 0;
         int playedLevelsAdded = 0, playedSkillsAdded = 0, playedLevelsOfPackSkills = 0, playedLevelsOfItemSkills = 0;
         var packIds = new HashSet<int>();
         foreach ((int id, string name, SkillData data) in parser.Parse()) {
@@ -310,7 +311,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                         SkillLevels: level.upgrade.skillLevels,
                         QuestIds: level.upgrade.questIDs),
                     OnlyManualActiveSplash: level.splashManualActiveProperty?.onlyManualActiveSplash == true,
-                    Sensor: ConvertSensor(level.sensorProperty)
+                    Sensor: Sensor(id, ConvertSensor(level.sensorProperty))
                 ));
 
             // The played client's levels of the skill that the data pack lacks (PlayedClientSkills.BuildLevel), with
@@ -333,8 +334,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 }
             }
 
-            // The played client's effects of a level or attack that the data pack's rows lack (PlayedClientActionAdditionals).
-            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientNotBuffOwned);
+            // The played client's effects of a level or attack on the data pack's rows, with those the rows lack
+            // (PlayedClientActionAdditionals.Merge).
+            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientRowsChanged);
 
             var property = new SkillMetadataProperty(
                 Type: (SkillType) data.basic.kinds.type,
@@ -405,7 +407,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             if (levels.Count == 0) {
                 continue;
             }
-            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientNotBuffOwned);
+            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientRowsChanged);
             playedSkillsAdded++;
             playedLevelsAdded += levels.Count;
             yield return new StoredSkillMetadata(
@@ -420,7 +422,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
         if (clientEffects.Count > 0) {
             Console.WriteLine($"Skill effects added from the played client's skill data: {clientAdded} in {clientSkills} skills ({clientUnmatched} attack effects with no attack of their point)");
-            Console.WriteLine($"Effect buff tests given hasNotBuffOwner from the played client's skill data: {clientNotBuffOwned}");
+            Console.WriteLine($"Skill effect rows given the played client's level, link, chance or buff tests: {clientRowsChanged}");
         }
         if (clientSplashActive.Count > 0) {
             Console.WriteLine($"Skill attacks whose played splash skills to fire have another point: {splashActivePointMismatches} (left out)");
@@ -466,19 +468,19 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
     }
 
-    // The played client's effects of a level or attack that the data pack's rows lack (PlayedClientActionAdditionals).
+    // The played client's effects of a level or attack on the data pack's rows, with those the rows lack
+    // (PlayedClientActionAdditionals.Merge).
     private void AddClientEffects(int id, Dictionary<short, SkillMetadataLevel> levels, ref int clientAdded, ref int clientUnmatched,
-            ref int clientSkills, ref int clientNotBuffOwned) {
+            ref int clientSkills, ref int clientRowsChanged) {
         bool clientAddedHere = false;
         foreach (short value in levels.Keys.ToArray()) {
             if (!clientEffects.TryGetValue((id, value), out PlayedClientActionAdditionals.LevelUses? uses)) {
                 continue;
             }
-            levels[value] = PlayedClientActionAdditionals.MarkNotBuffOwned(levels[value], uses, out int marked);
-            clientNotBuffOwned += marked;
             levels[value] = PlayedClientActionAdditionals.Merge(levels[value], uses, (effectId, level) => packEffects.Contains((effectId, level)),
-                out int added, out int unmatched);
+                out int added, out int changed, out int unmatched);
             clientAdded += added;
+            clientRowsChanged += changed;
             clientUnmatched += unmatched;
             clientAddedHere |= added > 0;
         }
@@ -499,8 +501,12 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         return played.Unride;
     }
 
-    // The played client's type where it has the attack at that place with the same point, else the data pack's.
-    private int AttackMethod(int id, short level, int motion, int attack, string point, int pack) {
+    // The played client's type where it has the attack at that place with the same point, else the data pack's. Without a
+    // played client the clients read the pack's own skill files, by the rule of those files (PackAttackMethod).
+    private int AttackMethod(int id, short level, int motion, int attack, string point, int pack, string? arrowEffect) {
+        if (clientAttackMethods.Count == 0) {
+            return PackAttackMethod(pack, arrowEffect);
+        }
         if (!clientAttackMethods.TryGetValue((id, level, motion, attack), out (int Method, string Point) played)) {
             return pack;
         }
@@ -510,6 +516,12 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
         return played.Method;
     }
+
+    // The attack type of a per-skill file (skill/<nn>/<id>.xml): those files give attackMethodType for one attack or two only,
+    // and the client that reads them (GMS2, its test at 0x140467120) flies an attack as an arrow when the type is 1 or the
+    // arrow has an effect. In the recorded GMS2 packets every hit of an attack with an effect is written by the arrow writer
+    // (1710) and every hit of one without by the region writer (13138).
+    internal static int PackAttackMethod(int method, string? arrowEffect) => string.IsNullOrEmpty(arrowEffect) ? method : 1;
 
     // The played client's damage rate where it has the attack at that place with the same point, else the data pack's.
     private float DamageRate(int id, short level, int motion, int attack, string point, float pack) {
@@ -568,6 +580,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 MoveDistance: motion.motionProperty.movedistance,
                 MoveAngle: motion.motionProperty.moveangle,
                 LoopCount: motion.motionProperty.loopCount,
+                PushSpeed: Math.Abs(motion.motionProperty.pushCylinderVelH),
+                PushReach: motion.motionProperty.pushCylinderOuter,
                 FaceTarget: motion.motionProperty.faceTarget,
                 MoveType: moveTypes.Get(id, level, motionIndex),
                 SplashLifeTick: motion.motionProperty.splashLifeTick,
@@ -693,9 +707,10 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     // A paired data pack attack (MotionAttacks: same point, same place in the client's motion) with the values the
     // played client's attack row gives (SkillAttackData::Load, commonfiles/skillattackdata.cpp:574-600;
     // PlayedClientSkills.BuildAttack): its point group, magic paths, hit immune break, broken offence, compulsion
-    // types, grab target, target order (direction 3, nearest first, is null), object weapon release and attack type.
+    // types, grab target, target order (direction 3, nearest first, is null), object weapon release, attack type and
+    // damageByTargetMaxHP (99910221: 1.3, none in the pack).
     // The target count stays as TargetCount took it (the client's 0 keeps the data pack's,
-    // PlayedClientSkills.WithTargetCount); the range, damage, arrow, push, unride, method and splash ids are taken
+    // PlayedClientSkills.WithTargetCount); the range, damage rate, arrow, push, unride, method and splash ids are taken
     // field by field elsewhere. A cube magic path of int.MaxValue is 9000073111 as for the data pack's (90000775).
     private SkillMetadataAttack WithClientAttack(SkillMetadataAttack pack, System.Xml.XmlElement row) {
         SkillMetadataAttack client = PlayedClientSkills.BuildAttack(row);
@@ -711,6 +726,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             Direction = Take("attack direction", pack.Direction, client.Direction),
             KeepObjectWeaponOnHit = Take("attack releaseObjectWeaponOnHit", pack.KeepObjectWeaponOnHit, client.KeepObjectWeaponOnHit),
             AttackType = Take("attack attacktype", pack.AttackType, client.AttackType),
+            Damage = pack.Damage with {
+                DamageByTargetMaxHp = Take("attack damageByTargetMaxHP", pack.Damage.DamageByTargetMaxHp, client.Damage.DamageByTargetMaxHp),
+            },
         };
     }
 
@@ -783,7 +801,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             SkillsOnDamage: attack.conditionSkill.Where(skill => skill.dependOnDamageCount).Select(skill => skill.Convert()).ToArray(),
             GrabTargetType: attack.grabTargetType,
             Direction: directions.Get(id, level, motionIndex, packIndex),
-            AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType),
+            AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType, attack.arrowProperty.effect),
             SplashActiveSkillIds: SplashActive(id, level, motionIndex, attackIndex, attack.point),
             UnrideOnHit: Unride(id, level, motionIndex, attackIndex, attack.point),
             KeepObjectWeaponOnHit: attack.releaseObjectWeaponOnHit == 0,
@@ -811,6 +829,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             LoopCount = played.LoopCount,
             SplashLifeTick = played.SplashLifeTick,
             KeyMove = played.KeyMove,
+            PushSpeed = played.PushSpeed,
+            PushReach = played.PushReach,
         };
         if (taken != pack) {
             clientMotionsTaken++;
@@ -957,6 +977,11 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             IgnoreNpcClasses: region.applyTargetIgnoreNpcRanks.Length > 0 ? region.applyTargetIgnoreNpcRanks : null,
             HasNotBuffId: region.targetHasNotBuffID
         );
+    }
+
+    // The sensor with the played client's values, where the client has the skill (PlayedClientSkills.WithSensor).
+    private SkillMetadataSensor? Sensor(int id, SkillMetadataSensor? pack) {
+        return playedSkills.TryGetValue(id, out var playedSkill) ? Take("sensor", pack, PlayedClientSkills.WithSensor(pack, playedSkill.Skill)) : pack;
     }
 
     // The level's sensorProperty (SkillMetadataSensor), none when it gives no shape. The client's sensor loads its buff

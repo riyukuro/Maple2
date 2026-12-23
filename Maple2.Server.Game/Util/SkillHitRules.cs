@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System.Globalization;
+using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
@@ -52,6 +53,12 @@ public static class SkillHitRules {
     }
 
     public static bool PointMoved(Vector3 point, Vector3 cast) => !Finite(point) || !Finite(cast) || Vector3.Distance(point, cast) > PointSlack;
+
+    // Whether an attack point packet's position is neither the cast's nor, once a held skill's motion went round (loops),
+    // the player's own: a held skill that moves the player (GMS2 10100291, a rush with the shield) sends its later points
+    // from where the player is by then, up to 13 from the last synced position in the recorded packets.
+    public static bool PointElsewhere(Vector3 point, Vector3 cast, Vector3 player, bool held, int loops) =>
+        PointMoved(point, cast) && !(held && loops > 0 && Finite(point) && Vector3.Distance(point, player) <= TargetMargin);
 
     public static float ImpactReach(float rangeDistance) {
         float distance = MathF.Max(0f, rangeDistance);
@@ -259,6 +266,12 @@ public static class SkillHitRules {
         return AngleBetween(facing, castFacing) <= FacingMargin || AngleBetween(facing, syncedFacing) <= FacingMargin;
     }
 
+    // Whether a region is the same for every facing: a cylinder or ring around its owner, without an offset. Its packet's
+    // facing decides nothing and is not checked: a turning cast (10200232) sends one up to 150 degrees from the cast's
+    // rotation and the synced facing.
+    public static bool AnyFacing(SkillMetadataRange range) => range.Type is SkillRegion.Cylinder or SkillRegion.HoleCylinder
+        && range.RangeOffset is { X: 0, Y: 0 };
+
     private static float AngleBetween(float a, float b) {
         float d = (a - b) % 360;
         if (d < 0) {
@@ -267,9 +280,64 @@ public static class SkillHitRules {
         return d > 180 ? 360 - d : d;
     }
 
+    // An npc's hit box as the client places it: width by depth and height high (CNpc::BuildCollision,
+    // unit_14108e1e0_npcactorandvibrate.cpp:1648), times the model's scale (CBoxCollision::vfunc_3 with GetScale(), the
+    // row's model scale, :2103), turned to the npc's facing, at its position moved by the collision's offsets, the depth
+    // offset ahead of it and none of them scaled (CNpc::vfunc_51, :2215, through GameObject::vfunc_50, gameobject.cpp:1031).
+    // The lift of the playing animation (m_unk_108) and a scale a buff changes are left out here and tried for the hits a
+    // client names (FieldNpc.DrawnShapes). Not known: the boxes on the model's nodes an npc with <nodeCollisions> is hit on
+    // instead (its whole box stands for them, chosen here). The box of an npc bound to another object stands at that object
+    // (m_nF20, :2217), but only a FieldAddNpc or NpcRide packet binds one and this server never sends either so. A dead npc with a corpse that
+    // can be hit turns its corpse box by the dead animation's rotation (CNpc::vfunc_50, :2180; FieldNpc.HitShape keeps
+    // the capsule for it).
+    public static IPrism NpcBox(Vector3 position, float yaw, NpcMetadataCollision collision, float scale) {
+        Vector3 size = collision.Dimensions * (scale > 0 ? scale : 1);
+        Vector3 at = position + SkillUtils.TurnOffset(collision.Offset, yaw);
+        return new Prism(new Rectangle(new Vector2(at.X, at.Y), size.X, size.Y, yaw), at.Z, size.Z);
+    }
+
     // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
     // hit outside it is refused as Outside.
-    public static bool Reaches(Prism area, IActor actor) => area.Intersects(SkillUtils.HitShape(actor));
+    // tick: also on the shapes the client may draw it with instead (HitPlaces); only for the hits a client names.
+    public static bool Reaches(Prism area, IActor actor, long tick) {
+        if (area.Intersects(SkillUtils.HitShape(actor))) {
+            return true;
+        }
+        foreach ((_, IPrism shape) in HitPlaces(actor, tick)) {
+            if (area.Intersects(shape)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The places and shapes a hit a client names is tested on: the actor's position and hit box, an npc's others
+    // (FieldNpc.DrawnShapes) and the box of a player on foot as large as its buffs draw it.
+    public static IEnumerable<(Vector3 Position, IPrism Shape)> HitPlaces(IActor actor, long tick) {
+        yield return (actor.Position, SkillUtils.HitShape(actor));
+        if (actor is FieldNpc npc) {
+            foreach ((Vector3 Position, IPrism Shape) drawn in npc.DrawnShapes(tick)) {
+                yield return drawn;
+            }
+        } else if (actor is FieldPlayer player && player.Buffs.GrownScale(tick) is var grown and > 1 && SkillUtils.RideBox(player) == null) {
+            yield return (player.Position, NpcProjectileRules.PlayerBox(player.Position, player.Rotation.Z, grown: grown));
+        }
+    }
+
+    // The heights the animations of a model lift it to: the client reads a text key "HeightFromGround_<height>" of the
+    // playing animation (Unk_AnimTable::AddTextToItem, animationcallbackmanager.cpp:277) and moves the hit box up by it.
+    public static float[] Lifts(AnimationMetadata? model) => model == null ? [] : model.Sequences.Values
+        .SelectMany(sequence => sequence.Keys)
+        .Where(key => key.Name.StartsWith(LiftKey, StringComparison.Ordinal))
+        .Select(key => float.TryParse(key.Name.AsSpan(LiftKey.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out float height) ? height : 0)
+        .Where(height => height != 0 && float.IsFinite(height)).Distinct().Order().ToArray();
+
+    private const string LiftKey = "HeightFromGround_";
+
+    // How long an npc that jumps (a blink, a pull: more than TargetMargin in one update) is still hit at the place it left.
+    // The client hits what it draws: in the recorded GMS2 packets the original paid hits at the old place up to 185 ms
+    // after the client got the new one, and the server hears of them a round trip later still. Chosen here.
+    public const long JumpKeepMs = 500;
 
     // A region's area as the client searches it (FUN_141464d00): the attack's range at the owner's position, turned
     // to its facing, grown by TargetMargin on every side. reach: the cast's key move reach (SkillUtils.KeyMoveReach),
@@ -435,29 +503,27 @@ public static class SkillHitRules {
     // point, flattened to the owner's height, is not blocked; a point straight above or below the owner (flattened
     // length 0) is dropped too (:1793). The hit's point is the centre of the target's collision part nearest the magic
     // (FUN_141467100, magicdata.cpp:2420), the target's position when it has no parts. The server has neither the parts
-    // nor a PhysX scene, so it leans toward keeping: a hit counts as blocked only when the ray to the target's position
-    // and the ray to the point of its shape's circle nearest the owner are both blocked (none when the owner stands in
-    // that circle, where a part may be), and as dropped overhead only when its position is straight above or below
-    // and it has no circle. That lean is not strict: a part outside the circle, or off the line to the position, may
-    // see past a wall's edge where both rays are blocked, so a hit refused as blocked can still be one the client keeps.
-    public static SightDrop SightTest(Vector3 owner, Vector3 position, float radius, IReadOnlyCollection<FieldBoxColliderEntity> boxes, out FieldBoxColliderEntity? blocker) {
+    // nor a PhysX scene, so it leans toward keeping: a hit counts as blocked only when the rays to the target's position,
+    // to the middle of its hit box (SkillUtils.HitShape; an npc's may stand off its position) and to the box's point
+    // nearest the owner are all blocked (none when the owner stands in the box, where a part may be), and as dropped
+    // overhead only when its position is straight above or below and it has no box. That lean is not strict: a part
+    // elsewhere may see past a wall's edge where these rays are blocked, so a hit refused as blocked can still be one the
+    // client keeps.
+    public static SightDrop SightTest(Vector3 owner, Vector3 position, IPolygon? shape, IReadOnlyCollection<FieldBoxColliderEntity> boxes, out FieldBoxColliderEntity? blocker) {
         blocker = null;
-        var away = new Vector2(position.X - owner.X, position.Y - owner.Y);
-        float distance = away.Length();
-        if (radius > 0 && distance <= radius) {
+        var from = new Vector2(owner.X, owner.Y);
+        if (shape != null && shape.Contains(from)) {
             return SightDrop.None;
         }
-        if (distance <= 0) {
+        if (shape == null && from == new Vector2(position.X, position.Y)) {
             return SightDrop.Overhead;
         }
         if (SightBlocker(owner, position, boxes) is not { } box) {
             return SightDrop.None;
         }
-        if (radius > 0) {
-            Vector2 near = new Vector2(position.X, position.Y) - away * (radius / distance);
-            if (SightBlocker(owner, new Vector3(near, position.Z), boxes) == null) {
-                return SightDrop.None;
-            }
+        if (shape != null && (SightBlocker(owner, new Vector3(shape.Center(), position.Z), boxes) == null
+                || SightBlocker(owner, new Vector3(shape.Nearest(from), position.Z), boxes) == null)) {
+            return SightDrop.None;
         }
         blocker = box;
         return SightDrop.Blocked;
@@ -487,18 +553,23 @@ public static class SkillHitRules {
         return null;
     }
 
-    // The map's box colliders near the rays from the owner to the targets (positions, with their shape's radius), in
-    // one query for a packet; none when the field has no map data.
-    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, float Radius)> targets) {
+    // The map's box colliders near the rays from the owner to the targets (HitPlaces), in one query for a packet; none
+    // when the field has no map data.
+    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, IPrism Shape)> targets) {
         var boxes = new List<FieldBoxColliderEntity>();
         if (map == null) {
             return boxes;
         }
         Vector3 min = owner, max = owner;
-        foreach ((Vector3 position, float radius) in targets) {
-            var reach = new Vector3(radius, radius, 0);
-            min = Vector3.Min(min, position with { Z = owner.Z } - reach);
-            max = Vector3.Max(max, position with { Z = owner.Z } + reach);
+        // The points SightTest sends its rays to.
+        void Hold(Vector2 point) {
+            min = Vector3.Min(min, new Vector3(point, owner.Z));
+            max = Vector3.Max(max, new Vector3(point, owner.Z));
+        }
+        foreach ((Vector3 position, IPrism shape) in targets) {
+            Hold(new Vector2(position.X, position.Y));
+            Hold(shape.Polygon.Center());
+            Hold(shape.Polygon.Nearest(new Vector2(owner.X, owner.Y)));
         }
         var pad = new Vector3(1, 1, FieldAccelerationStructure.BLOCK_SIZE);
         map.QueryBox(min - pad, max + pad, entity => {
@@ -697,6 +768,13 @@ public sealed class SkillHitBudget {
     // The cast's tick, or a held skill's last taken attack point packet's.
     public long WindowTick => windowTick;
 
+    // A loop of a held motion the client told with a tick sync, taken or not: its count is what the attack point packets
+    // carry as their iteration (CSkillRecord::m_nSendCount, one more after each sync, skillrecord.cpp:441-450). A charged
+    // skill fires its first attack point only after the loops it was held for, so that one starts at any count up to here.
+    public void CountLoop() => Loops++;
+
+    public int Loops { get; private set; }
+
     public bool TooLate(long tick) => SkillHitRules.TooLate(tick, windowTick);
 
     // The longest flight of the cast's magic paths (SkillHitRules.CastFlightMs), 0 when it has none.
@@ -735,7 +813,9 @@ public sealed class SkillHitBudget {
         long due = tick;
         bool early = false;
         if (iterations.TryGetValue(attackPoint, out int last)) {
-            if (!held || iteration != last + 1) {
+            // The next one, or a later one the client told the loops of: two syncs can come in one frame, and the point
+            // between them is never sent.
+            if (!held || iteration != last + 1 && (iteration <= last || iteration > Loops)) {
                 return false;
             }
             due = dueTicks.GetValueOrDefault(attackPoint, tick);
@@ -748,7 +828,7 @@ public sealed class SkillHitBudget {
             } else {
                 early = earlyBy > 0;
             }
-        } else if (iteration != 0) {
+        } else if (iteration != 0 && (!held || iteration < 0 || iteration > Loops)) {
             return false;
         }
 

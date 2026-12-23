@@ -1528,6 +1528,8 @@ namespace Maple2.Server.World.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("OwnerId");
+
                     b.ToTable("item", (string)null);
                 });
 

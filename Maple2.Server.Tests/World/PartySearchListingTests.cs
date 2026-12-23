@@ -41,6 +41,19 @@ public class PartySearchListingTests {
         Assert.That(party.Search, Is.Null);
     }
 
+    // A page whose offset passes what an int holds is an empty one, not the first page.
+    [Test]
+    public void APageFarOut_IsEmpty() {
+        var party = new Party(5, 10, 20, "leader");
+        Assert.That(lookup.Create(party, "first", false, 10, out _), Is.EqualTo(PartySearchError.none));
+        Assert.Multiple(() => {
+            Assert.That(lookup.FetchEntries(PartySearchSort.Newest, "", 1), Has.Count.EqualTo(1));
+            Assert.That(lookup.FetchEntries(PartySearchSort.Newest, "", 0), Has.Count.EqualTo(1));
+            Assert.That(lookup.FetchEntries(PartySearchSort.Newest, "", 2), Is.Empty);
+            Assert.That(lookup.FetchEntries(PartySearchSort.Newest, "", int.MaxValue), Is.Empty);
+        });
+    }
+
     [Test]
     public void APartyListsAgainAfterItsCancel() {
         var party = new Party(5, 10, 20, "leader");

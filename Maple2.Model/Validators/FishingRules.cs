@@ -24,6 +24,17 @@ public static class FishingRules {
         return clientSuccess && bite && nowTick >= biteTick - BiteSlackTicks;
     }
 
+    // The reel game's bar runs this long from the bite tick (CFishingManager::Update), and the client reports a win
+    // only when the bar has run out.
+    public const int FightTicks = 5000;
+    // Room for a client clock ahead of the field's tick and for the game window ending the bar a little early.
+    public const int FightSlackTicks = 2000;
+
+    // Whether a won reel game came sooner after the bite than the game lasts.
+    public static bool IsFightTooShort(long nowTick, long biteTick) {
+        return nowTick < biteTick + FightTicks - FightSlackTicks;
+    }
+
     // Fishing 0x0073 mode 10 (auto fishing off): the client keeps the auto flag of the last catch answer (mode 8) and
     // recasts and uses bait by itself while it is on. When the last AutoFish buff ends while the player fishes, mode 10 with 0 turns
     // the flag off at once. The start of the buff is the client's own: CFishingManager::OnNotifyChangeBuff recasts

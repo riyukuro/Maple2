@@ -77,10 +77,14 @@ internal sealed class LabHarness : IDisposable {
     public readonly LabCooldowns Cooldowns;
     public readonly LabScript Script;
 
+    /// <summary>
+    /// clock: the budget clock. By default it stands still, so a script never runs out of time because the machine is
+    /// busy: a test of the time limits passes a FakeTicks it moves, or TimeProvider.System.
+    /// </summary>
     public LabHarness(LabBudget? budget = null, LabApi? api = null, long seed = 1, TimeProvider? clock = null) {
         Budget = budget ?? LabBudget.Default;
         Cooldowns = new LabCooldowns(Budget, Time);
-        Script = new LabScript(api ?? new LabApi(), Budget, Cooldowns, 1, seed, Log.Add, clock);
+        Script = new LabScript(api ?? new LabApi(), Budget, Cooldowns, 1, seed, Log.Add, clock ?? new FakeTicks());
     }
 
     public LabResult Play(string source) => Script.Play(source);

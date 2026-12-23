@@ -100,4 +100,28 @@ public class MotionKeepEffectsTests {
         Assert.That(Get(60152001, 1), Is.Null, "the client's level has none");
         Assert.That(Get(60152001, 2), Is.EqualTo("Eff_Laoz_Additional_ScreenMasking_2_Keep"), "a level the client does not have");
     }
+
+    // The same rule for <Motion scale>, how much larger a stack draws the holder.
+    [Test]
+    public void ThePlayedClientsScale_Wins_AndThePackFillsTheRest() {
+        var played = new XmlDocument();
+        played.LoadXml("""
+            <ms2>
+              <additional id="49016001">
+                <level level="1"><Motion scale="0.5" /></level>
+                <level level="2"><Motion /></level>
+              </additional>
+            </ms2>
+            """);
+        var mapper = (AdditionalEffectMapper) RuntimeHelpers.GetUninitializedObject(typeof(AdditionalEffectMapper));
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(AdditionalEffectMapper).GetField("played", any)!.SetValue(mapper, PlayedClientAdditionalEffects.Read([played], _ => true));
+        MethodInfo scale = typeof(AdditionalEffectMapper).GetMethod("Scale", any)!;
+        float Get(int id, short level, float pack) => (float) scale.Invoke(mapper, [id, level, pack])!;
+
+        Assert.That(Get(49016001, 1, 0.3f), Is.EqualTo(0.5f));
+        Assert.That(Get(49016001, 2, 0.3f), Is.Zero, "the client's level has none");
+        Assert.That(Get(49016001, 3, 0.3f), Is.EqualTo(0.3f), "a level the client does not have");
+        Assert.That(Get(49179001, 1, 1.5f), Is.EqualTo(1.5f), "an effect the client does not have");
+    }
 }

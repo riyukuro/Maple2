@@ -38,4 +38,5 @@ public static class ServerTableNames {
     public const string ENCHANT_LIMIT = "enchantLimitTable.xml";
     public const string PROMOTION = "promotionContents.xml";
     public const string GLOBAL_FACTOR = "expcontrol.xml";
+    public const string DUNGEON_SCORE_BONUS = "DungeonScoreBonus.xml";
 }

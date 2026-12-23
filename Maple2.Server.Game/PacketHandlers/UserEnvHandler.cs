@@ -3,6 +3,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -30,6 +31,12 @@ public class UserEnvHandler : FieldPacketHandler {
         int titleId = packet.ReadInt();
 
         if (titleId != 0 && !session.Player.Value.Unlock.HasTitle(titleId)) {
+            return;
+        }
+
+        // Past the rate limit the player is shown the title that stays.
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(UserEnvPacket.UpdateTitle(session.Player.ObjectId, session.Player.Value.Character.Title));
             return;
         }
 

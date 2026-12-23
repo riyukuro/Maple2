@@ -32,7 +32,7 @@ public class InvokeEffectTests {
             <level level="2"><Basic groupIDs="9" /></level>
           </additional>
           <additional id="49018002">
-            <level level="1"><Basic /><Motion skillUseDisable="6" hide="1" /></level>
+            <level level="1"><Basic /><Motion skillUseDisable="6" hide="1" scale="0.5" /></level>
             <level level="2"><Basic /></level>
           </additional>
           <additional id="11000102">
@@ -68,6 +68,14 @@ public class InvokeEffectTests {
         Assert.That(played[49018002].Hide[1], Is.True);
         Assert.That(played[49018002].Hide[2], Is.False);
         Assert.That(played[10300281].Hide.ContainsKey(1), Is.False, "a level that is off is not read");
+    }
+
+    // The client's <Motion scale> (m_motion.m_fScale), 0 for a level without one.
+    [Test]
+    public void ReadsTheClientScalePerLevel() {
+        Dictionary<int, PlayedClientAdditionalEffects.Entry> played = Read();
+        Assert.That(played[49018002].Scale[1], Is.EqualTo(0.5f));
+        Assert.That(played[49018002].Scale[2], Is.Zero);
     }
 
     [Test]

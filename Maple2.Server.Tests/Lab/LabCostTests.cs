@@ -1,8 +1,6 @@
 ﻿using System;
-using System.Diagnostics;
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Maple2.Lab;
 
 namespace Maple2.Server.Tests.Lab;
@@ -53,7 +51,7 @@ public class LabCostTests {
         LabHarness.Isolated(budget, lab => {
             LabResult result = lab.Play(source);
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
-        }, 10_000);
+        }, 10_000, clock: TimeProvider.System);
     }
 
     [Test]
@@ -134,10 +132,10 @@ public class LabCostTests {
     public void SortOfLongStringsIsCharged() {
         // The default order compares two strings in one C call, so long strings cost length per compare.
         LabHarness.Isolated(null, lab => {
-            var watch = Stopwatch.StartNew();
+            WorkTime work = WorkTime.Start();
             LabResult result = lab.Play("local s = ('a'):rep(1000000) local t = {} for i = 1, 50000 do t[i] = s end\nwhile true do table.sort(t) end");
             Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
-            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
+            Assert.That(work.ElapsedMs, Is.LessThan(2_000));
         }, 10_000);
     }
 
@@ -147,10 +145,10 @@ public class LabCostTests {
         LabHarness.Isolated(budget, lab => {
             lab.PlayOk("s = ('a'):rep(1000000) t = {} for i = 1, 3000 do t[i] = s end function onTick() while true do table.sort(t) end end");
             lab.Script.BeginTick();
-            var watch = Stopwatch.StartNew();
+            WorkTime work = WorkTime.Start();
             LabResult result = lab.Script.CallHandler("onTick");
             Assert.That(result.Stop, Is.EqualTo(LabStop.Instructions), result.Message);
-            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(200));
+            Assert.That(work.ElapsedMs, Is.LessThan(200));
         }, 10_000);
     }
 
@@ -170,7 +168,7 @@ public class LabCostTests {
         // No hook check runs during the call (fewer instructions than a period), so only the check after it can see
         // the overrun; string.rep charges over two periods first, so this is the script's own work, not a stall.
         var budget = LabBudget.Default with {
-            HookPeriod = 100_000, CallbackInstructions = long.MaxValue, TickWallMs = 0.05, MemoryBytes = 16 * 1024 * 1024,
+            HookPeriod = 100_000, CallbackInstructions = long.MaxValue, TickWallMs = 0.05, MemoryBytes = 16 * 1024 * 1024, PlayWallMs = 10_000,
         };
         LabHarness.Isolated(budget, lab => {
             lab.PlayOk("function slow() local s = string.rep('x', 3300000) for i = 1, 90000 do end end");
@@ -178,7 +176,7 @@ public class LabCostTests {
             LabResult result = lab.Script.CallHandler("slow");
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
             Assert.That(lab.Script.IsRunning, Is.False);
-        });
+        }, clock: TimeProvider.System);
     }
 
     [Test]
@@ -187,7 +185,7 @@ public class LabCostTests {
         LabHarness.Isolated(budget, lab => {
             LabResult result = lab.Play("for i = 1, 900000 do end");
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
-        });
+        }, clock: TimeProvider.System);
     }
 
     [Test]
@@ -196,29 +194,27 @@ public class LabCostTests {
         // can stop this.
         var budget = LabBudget.Default with { HookPeriod = int.MaxValue, PlayInstructions = long.MaxValue, PlayWallMs = 20 };
         LabHarness.Isolated(budget, lab => {
-            var watch = Stopwatch.StartNew();
+            WorkTime work = WorkTime.Start();
             LabResult result = lab.Play("local s = ('a'):rep(256 * 1024) for i = 1, 400000 do local u = s:upper() end");
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
-            Assert.That(watch.ElapsedMilliseconds, Is.LessThan(2_000));
-        }, 10_000);
+            Assert.That(work.ElapsedMs, Is.LessThan(2_000));
+        }, 10_000, clock: TimeProvider.System);
     }
 
     [Test]
     public void HostFunctionTimeDoesNotCountAgainstTheDeadlineCheck() {
         var budget = LabBudget.Default with { HookPeriod = int.MaxValue, TickWallMs = 1 };
+        var clock = new FakeTicks();
         var api = new LabApi();
         api.Register("busy", _ => {
-            var watch = Stopwatch.StartNew();
-            while (watch.ElapsedMilliseconds < 3) {
-                Thread.SpinWait(100);
-            }
+            clock.AdvanceMs(3);
             return null;
         });
         LabHarness.Isolated(budget, lab => {
             lab.PlayOk("function slow() busy() end");
             lab.Script.BeginTick();
             Assert.That(lab.Script.CallHandler("slow").Status, Is.EqualTo(LabStatus.Ok));
-        }, api: api);
+        }, api: api, clock: clock);
     }
 
     [Test]
@@ -228,20 +224,18 @@ public class LabCostTests {
         // calls under a 20 ms limit stops near its 20th call, not at the next hook look.
         var budget = LabBudget.Default with { PlayWallMs = 20 };
         int calls = 0;
+        var clock = new FakeTicks();
         var api = new LabApi();
         api.Register("busy", _ => {
             calls++;
-            var watch = Stopwatch.StartNew();
-            while (watch.Elapsed.TotalMilliseconds < 1) {
-                Thread.SpinWait(100);
-            }
+            clock.AdvanceMs(1);
             return null;
         });
         LabHarness.Isolated(budget, lab => {
             LabResult result = lab.Play("for i = 1, 3000 do end while true do busy() end");
             Assert.That(result.Stop, Is.EqualTo(LabStop.WallTime), result.Message);
             Assert.That(calls, Is.LessThan(100));
-        }, api: api);
+        }, api: api, clock: clock);
     }
 
     [Test]
@@ -254,16 +248,17 @@ public class LabCostTests {
             Assert.That(third.Stop, Is.EqualTo(LabStop.WallTime));
             Assert.That(third.Message, Does.EndWith("[lab] scripts are paused for 10 min after 3 limit hits"));
             Assert.That(lab.Play("log('hi')").Status, Is.EqualTo(LabStatus.CoolingDown));
-        });
+        }, clock: new FakeTicks { StepMs = 1 });
     }
 
     [Test]
     public void HostStallIsNotALimitHit() {
         // A stall outside the script (here a slow host function) ends the call but does not count
         // towards the cooldown.
+        var clock = new FakeTicks();
         var api = new LabApi();
         api.Register("stall", _ => {
-            Thread.Sleep(120);
+            clock.AdvanceMs(120);
             return null;
         });
         LabHarness.Isolated(null, lab => {
@@ -273,7 +268,7 @@ public class LabCostTests {
                 Assert.That(result.Message, Does.Not.Contain("paused"));
             }
             lab.PlayOk("log('hi')");
-        }, api: api);
+        }, api: api, clock: clock);
     }
 
     [Test]

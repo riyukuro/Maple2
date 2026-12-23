@@ -70,9 +70,10 @@ public static class PackTables {
         return names.Contains($"string/{folder}/{file}", StringComparer.OrdinalIgnoreCase) ? folder : language;
     }
 
-    public static TableParser NewParser(M2dReader xmlReader, string language) {
+    // folder: the region folder the parser reads, the data pack's own unless named (the played client's is LOCALE's).
+    public static TableParser NewParser(M2dReader xmlReader, string language, string? folder = null) {
         string rowLocale = FeatureLocaleFilter.Locale;
-        FeatureLocaleFilter.Locale = Locale;
+        FeatureLocaleFilter.Locale = folder ?? Locale;
         try {
             return new TableParser(xmlReader, language);
         } finally {

@@ -215,9 +215,9 @@ public class RideHitBoxTests {
     // Each consumer of the hit box takes the ride's: a hit 70 off centre lands on the wide ride and not on foot.
     [Test]
     public void APlayerHit_IsCheckedAgainstTheRideBox() {
-        Assert.That(SkillHitRules.Reaches(SideArea(), session.Player), Is.False, "on foot");
+        Assert.That(SkillHitRules.Reaches(SideArea(), session.Player, 0), Is.False, "on foot");
         Mount(Ride(Wide), session.Player.ObjectId);
-        Assert.That(SkillHitRules.Reaches(SideArea(), session.Player), Is.True, "mounted");
+        Assert.That(SkillHitRules.Reaches(SideArea(), session.Player, 0), Is.True, "mounted");
     }
 
     [Test]

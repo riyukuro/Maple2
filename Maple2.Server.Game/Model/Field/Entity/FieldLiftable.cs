@@ -38,6 +38,11 @@ public class FieldLiftable : FieldEntity<Liftable> {
             Field.RemoveLiftable(EntityId);
         } else {
             State = LiftableState.Removed;
+            // The last piece taken after that time: the object starts it again, or it would never come back. Chosen here
+            // (FORK.md, "Carry object with several pieces").
+            if (Value.RegenCheckTime > 0 && RespawnTick <= Field.FieldTick) {
+                RespawnTick = Field.FieldTick + Value.RegenCheckTime;
+            }
             Field.Broadcast(LiftablePacket.Update(this));
 
             // The state hides the object (CLiftableObject::SetState 1). A map liftable is no cube the client holds: a
@@ -52,7 +57,8 @@ public class FieldLiftable : FieldEntity<Liftable> {
     public override void Update(long tickCount) {
         switch (State) {
             case LiftableState.Removed:
-                if (RespawnTick > tickCount) {
+                // Also when the time ran out before this update.
+                if (RespawnTick != 0) {
                     State = LiftableState.Respawning;
                 }
                 break;

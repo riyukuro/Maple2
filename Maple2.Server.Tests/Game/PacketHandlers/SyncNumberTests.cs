@@ -25,6 +25,14 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // scene shows the interface again, and in a revive after RevivalConfirm; a UserSync with an older number sent just
 // before it is dropped (SyncNumberRules).
 public class SyncNumberTests {
+    // The map data every field has, as far as the move check asks for it.
+    internal static void GiveMap(TestGameSession test) {
+        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
+        typeof(MapEntityMetadata).GetField("<BoundingBox>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(entities,
+            new Prism(new Circle(Vector2.Zero, 100000), -100000, 200000));
+        typeof(FieldManager).GetField("<Entities>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Field, entities);
+    }
+
     internal static TestGameSession Start() {
         var test = new TestGameSession();
         test.Start();
@@ -37,15 +45,12 @@ public class SyncNumberTests {
         // The position checks of a sync, which the test session is made without.
         typeof(ConfigManager).GetField(nameof(ConfigManager.SyncClock))!.SetValue(test.Session.Config, new ClockRate(ClockRate.SyncBoundMs));
         typeof(ConfigManager).GetField(nameof(ConfigManager.MoveLag))!.SetValue(test.Session.Config, new LagBudget());
-        foreach (string name in new[] { nameof(FieldPlayer.Moves), nameof(FieldPlayer.TrophyMoves), nameof(FieldPlayer.RideMoves) }) {
+        foreach (string name in new[] { nameof(FieldPlayer.Moves), nameof(FieldPlayer.Climb), nameof(FieldPlayer.MoveLog), nameof(FieldPlayer.TrophyMoves) }) {
             FieldInfo field = typeof(FieldPlayer).GetField(name)!;
             field.SetValue(test.Session.Player, field.GetValue(test.Session.Player) ?? System.Activator.CreateInstance(field.FieldType));
         }
         // The map's bounds hold the player, so a sync is not taken as a fall.
-        var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
-        typeof(MapEntityMetadata).GetField("<BoundingBox>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(entities,
-            new Prism(new Circle(Vector2.Zero, 100000), -100000, 200000));
-        typeof(FieldManager).GetField("<Entities>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Field, entities);
+        GiveMap(test);
         test.TakeSent();
         return test;
     }

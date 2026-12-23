@@ -525,10 +525,11 @@ public sealed class QuestManager {
 
                 int previousCounter = condition.Counter;
                 // set_mastery_grade reports the grade reached, so it keeps the highest as the trophies do (no KR
-                // quest has it; the trophies 23100330-23100337 do).
+                // quest has it; the trophies 23100330-23100337 do). level reports the level reached (every KR quest
+                // that has it asks for 1 with the level as its target).
                 long counted = type switch {
                     ConditionType.interior_point => InteriorPointRules.Counter(condition.Counter, counter),
-                    ConditionType.set_mastery_grade or ConditionType.adventure_level => Math.Max(condition.Counter, counter),
+                    ConditionType.set_mastery_grade or ConditionType.adventure_level or ConditionType.level => Math.Max(condition.Counter, counter),
                     _ => condition.Counter + counter,
                 };
                 condition.Counter = (int) Math.Min(condition.Metadata.Value, counted);
@@ -1808,6 +1809,22 @@ public sealed class QuestManager {
             return true;
         }
         return Remove(quest, keepAcceptReward: true);
+    }
+
+    // The quests whose rows a save found gone (GameStorage's GoneQuests: a new run of their event deleted them) leave the
+    // session, and the client drops each with Quest 5, as at the epic restart below. One accepted again since has a row.
+    public void DropGone(IReadOnlyCollection<(long OwnerId, int QuestId)> gone) {
+        if (gone.Count == 0) {
+            return;
+        }
+        using GameStorage.Request db = session.GameStorage.Context();
+        foreach (IGrouping<long, int> quests in gone.GroupBy(quest => quest.OwnerId, quest => quest.QuestId)) {
+            HashSet<int> stored = db.StoredQuests(quests.Key, quests.ToArray());
+            IDictionary<int, Quest> held = quests.Key == session.AccountId ? accountValues : characterValues;
+            foreach (int questId in quests.Except(stored).Where(held.Remove)) {
+                session.Send(QuestPacket.Reset(questId));
+            }
+        }
     }
 
     // The epic quest restart (EpicRestart): every epic quest of the character the event does not keep is deleted,
