@@ -304,7 +304,8 @@ public class BlackMarketRefusalTests {
 
     // Mode 4 as CBlackMarketSchCond::WriteStream writes it, with KR blackmarkettable rows: the tabs in the id
     // range give the categories asked of World (31130 and 31131, not 32122), a stat line with no value is left out,
-    // and the listings World finds are answered in its order. A refusal by World is the mode 4 error.
+    // and the listings World finds are answered in its order, without one that is gone since. A refusal by World is the
+    // mode 4 error.
     [TestCase(0)]
     [TestCase((int) BlackMarketError.s_err_null_product)]
     public void Search_AsksWorldAndListsItsFinds(int answer) {
@@ -316,10 +317,12 @@ public class BlackMarketRefusalTests {
         }));
         BlackMarketListing first = List(1);
         BlackMarketListing second = List(2);
+        BlackMarketListing third = List(3);
+        long gone = third.Id + 1000;
         GameSession session = Login(test, 0);
         test.World.BlackMarketReply = _ => answer != 0
             ? new BlackMarketResponse { Error = answer }
-            : new BlackMarketResponse { Search = new BlackMarketResponse.Types.Search { ListingIds = { second.Id, first.Id } } };
+            : new BlackMarketResponse { Search = new BlackMarketResponse.Types.Search { ListingIds = { second.Id, gone, third.Id, first.Id } } };
 
         new BlackMarketHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(4);
@@ -356,8 +359,9 @@ public class BlackMarketRefusalTests {
         if (answer != 0) {
             Assert.That(sent, Is.EqualTo(new[] { Hex(BlackMarketPacket.Error((BlackMarketError) answer, 4)) }));
         } else {
-            Assert.That(sent, Has.Count.EqualTo(1));
-            Assert.That(sent[0][6..14], Is.EqualTo(Convert.ToHexString(BitConverter.GetBytes(2))));
+            using GameStorage.Request db = test.Storage.Context();
+            List<BlackMarketListing> inOrder = new[] { second, third, first }.Select(listing => db.GetBlackMarketListing(listing.Id)!).ToList();
+            Assert.That(sent, Is.EqualTo(new[] { Hex(BlackMarketPacket.Search(inOrder)) }));
         }
     }
 

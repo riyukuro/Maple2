@@ -197,6 +197,20 @@ public class ItemBoxHandlerTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    // A drop box whose groups hold no item (226 boxes of the GMS2 data: their items are all another region's) gives
+    // nothing, so the box and the key stay. Before, both were taken for nothing.
+    [TestCase(ItemFunction.OpenItemBox, "0,1,0,100,1")]
+    [TestCase(ItemFunction.OpenItemBoxWithKey, "20300002,1,0,0,0,100")]
+    public void ABoxOfGroupsWithoutItems_IsKept(ItemFunction function, string parameters) {
+        GameSession session = Login(function, parameters, amount: 1, keys: 1);
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [DropBoxId] = TestGameSession.DropBox(new (int, int)[0]),
+        }));
+        Use(session);
+        Assert.That(Held(session, BoxId), Is.EqualTo(1));
+        Assert.That(Held(session, KeyId), Is.EqualTo(1));
+    }
+
     // The item box meso rate (SpecialAttribute.ItemBoxRewardMeso, +100% here) raises the mesos a box gives; its
     // items are unchanged.
     [Test]
@@ -453,7 +467,8 @@ public class ItemBoxHandlerTests {
         Use(session, text);
 
         List<byte[]> sent = test.TakeSent();
-        Assert.That(Convert.ToHexString(sent[0]), Is.EqualTo(Hex(ItemInventoryPacket.UpdateAmount(box.Uid, 11))));
+        // The capsules of a multi open leave the bag together.
+        Assert.That(Convert.ToHexString(sent[0]), Is.EqualTo(Hex(ItemInventoryPacket.UpdateAmount(box.Uid, 12 - opened))));
         Assert.That(TestGameSession.Op(sent[^1]), Is.EqualTo(SendOp.ItemScript));
         Assert.That(BitConverter.ToInt32(sent[^1], 3), Is.EqualTo(opened * 2));
         Assert.That(sent.Select(TestGameSession.Op).Distinct(), Is.EquivalentTo(new[] { SendOp.ItemInventory, SendOp.ItemScript }));
@@ -483,27 +498,175 @@ public class ItemBoxHandlerTests {
         });
     }
 
-    // RewardA x3 at SlotMax 1 drops as three items of one (ItemDropTable::DropIndividualGroup splits a count by
-    // slotMax); with the second one's write failing it is mailed, two are in the bag, and the gacha script still
-    // shows all three beside RewardB.
-    [Test]
-    public void OpenGachaBox_Use_FailedWriteMidwayShowsWhatTheCapsuleGave() {
-        GameSession session = Login(ItemFunction.OpenGachaBox, $"{GachaInfoId}", amount: 2, rewardSlotMax: 1);
-        int writes = 0;
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item") && ++writes == 2;
+    // The box and what it gives are stored together: with one of its items not writable the box is kept and nothing is
+    // given. Before, the box was stored as used first and each item written after it, so a crash or a failed write in
+    // between lost them.
+    [TestCase(ItemFunction.OpenItemBox, false)]
+    [TestCase(ItemFunction.OpenItemBox, true)]
+    [TestCase(ItemFunction.OpenGachaBox, false)]
+    public void AnOpenWhoseItemsAreNotStored_KeepsTheBox(ItemFunction function, bool multi) {
+        GameSession session = Login(function, function == ItemFunction.OpenGachaBox ? $"{GachaInfoId}" : $"0,0,0,{DropBoxId}", amount: 2);
+        test.FailSave = TestGameSession.NewItem(RewardB);
 
-        Use(session, "");
+        if (multi) {
+            MultiOpen(session, 1);
+        } else {
+            Use(session, "");
+        }
         test.FailSave = null;
 
-        byte[] script = test.TakeSent().Last();
         Assert.Multiple(() => {
-            Assert.That(TestGameSession.Op(script), Is.EqualTo(SendOp.ItemScript));
-            Assert.That(BitConverter.ToInt32(script, 3), Is.EqualTo(4));
-            Assert.That(BitConverter.ToInt32(script, 7), Is.EqualTo(RewardA));
-            Assert.That(BitConverter.ToInt32(script, 11), Is.EqualTo(1));
-            Assert.That(Held(session, RewardA), Is.EqualTo(2));
-            Assert.That(Mails(), Is.EqualTo(1));
+            Assert.That(Held(session, BoxId), Is.EqualTo(2));
+            Assert.That(test.Row(box.Uid)!.Amount, Is.EqualTo(2));
+            Assert.That(Held(session, RewardA) + Held(session, RewardB), Is.Zero);
+            // The capsule machine waits for its answer, here an empty one; no other box has the packet.
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemScript).Select(Convert.ToHexString),
+                Is.EqualTo(function == ItemFunction.OpenGachaBox ? new[] { Hex(ItemScriptPacket.Gacha([])) } : []));
+        });
+    }
+
+    // Drop tables that throw once boxId was read reads times.
+    private sealed class ThrowingTables(IReadOnlyDictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> tables, int reads)
+            : Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>(tables), IReadOnlyDictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+        private int left = reads;
+
+        bool IReadOnlyDictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>.TryGetValue(int key, out IDictionary<int, IndividualDropItemTable.Entry> value) =>
+            left-- > 0 ? TryGetValue(key, out value!) : throw new InvalidOperationException("the table is gone");
+    }
+
+    // An open that throws on its second box: the first one is opened, stored and counted, and the dialog gets its
+    // answer. Before, no answer went out, and the next open's count held the first box too.
+    [Test]
+    public void AnOpenThatThrows_IsAnsweredWithTheBoxesOpened() {
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 4);
+        // Read by the open's check and by its first box.
+        test.SetServerTable(new IndividualDropItemTable(new ThrowingTables(test.ServerTableMetadata.IndividualDropItemTable.Entries, reads: 2)));
+
+        Assert.DoesNotThrow(() => MultiOpen(session, 3));
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemBox).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(ItemBoxPacket.Open(BoxId, 1, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail)) }));
+            Assert.That(Held(session, BoxId), Is.EqualTo(3));
+            Assert.That(Held(session, RewardA), Is.EqualTo(3));
+            Assert.That(session.ItemBox.BoxCount, Is.Zero);
+        });
+    }
+
+    // A request opens its boxes in one store, whatever the number of them: ten boxes write to the database as often as
+    // two. Before, each box had a store of its own and each of its items another, on the field's thread.
+    [TestCase(ItemFunction.OpenItemBox)]
+    [TestCase(ItemFunction.SelectItemBox)]
+    [TestCase(ItemFunction.OpenItemBoxWithKey)]
+    [TestCase(ItemFunction.OpenGachaBox)]
+    public void ManyBoxes_AreOneStore(ItemFunction function) {
+        int Writes(int boxes) {
+            GameSession session = Login(function, function switch {
+                ItemFunction.SelectItemBox => $"1,{DropBoxId}",
+                ItemFunction.OpenItemBoxWithKey => $"{KeyId},1,0,0,0,{DropBoxId}",
+                ItemFunction.OpenGachaBox => $"{GachaInfoId}",
+                _ => $"0,0,0,{DropBoxId}",
+            }, amount: 12, keys: 12);
+            int writes = 0;
+            test.FailSave = _ => {
+                writes++;
+                return false;
+            };
+            Assert.That(session.ItemBox.Open(box, boxes, "0"), Is.EqualTo(ItemBoxError.ok));
+            test.FailSave = null;
+            Assert.That(session.ItemBox.BoxCount, Is.EqualTo(boxes));
+            Assert.That(Held(session, BoxId), Is.EqualTo(12 - boxes));
+            Assert.That(test.Row(box.Uid)?.Amount, Is.EqualTo(12 - boxes));
+            Assert.That(Held(session, KeyId), Is.EqualTo(function == ItemFunction.OpenItemBoxWithKey ? 12 - boxes : 12));
+            Assert.That(Held(session, RewardA), Is.EqualTo(3 * boxes));
+            Assert.That(Stored(RewardA), Is.EqualTo(3 * boxes));
+            Assert.That(Stored(RewardB), Is.EqualTo(Held(session, RewardB)));
+            Assert.That(test.Errors, Is.Empty);
+            return writes;
+        }
+
+        int two = Writes(2);
+        Assert.That(two, Is.Positive);
+        Assert.That(Writes(10), Is.EqualTo(two));
+    }
+
+    // The amount of an item the character's rows hold.
+    private int Stored(int itemId) {
+        using var context = new Ms2Context(test.Options);
+        return context.Item.Where(row => row.ItemId == itemId && row.OwnerId == test.CharacterId).Sum(row => row.Amount);
+    }
+
+    // The bag fills at the fourth of ten boxes (four open slots, RewardA takes one each): that box is the last, its items
+    // go by mail and the ones before it stay opened.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ABagFullAfterSomeBoxes_KeepsTheOnesOpened(bool select) {
+        GameSession session = Login(select ? ItemFunction.SelectItemBox : ItemFunction.OpenItemBox, select ? $"1,{DropBoxId}" : $"0,0,0,{DropBoxId}",
+            amount: 12, rewardSlotMax: 3, tabCount: [5, 0]);
+        Assert.That(session.Item.Inventory.FreeSlots(InventoryType.Misc), Is.EqualTo(4));
+        // The test store counts mails from 1: used up here, so that no mail with an item has the character's id.
+        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
+            while (db.CreateMail(new Mail { ReceiverId = -1 })!.Id < test.CharacterId) { }
+        }
+
+        MultiOpen(session, 10, select ? "0" : "");
+
+        // The select box gives RewardA alone, so its fifth box is the first with no room.
+        int opened = select ? 5 : 4;
+        Assert.Multiple(() => {
+            Assert.That(Convert.ToHexString(test.TakeSent()[^1]), Is.EqualTo(Hex(ItemBoxPacket.Open(BoxId, opened, ItemBoxError.s_err_cannot_open_multi_itembox_inventory))));
+            Assert.That(Held(session, BoxId), Is.EqualTo(12 - opened));
+            Assert.That(test.Row(box.Uid)?.Amount, Is.EqualTo(12 - opened));
+            Assert.That((Held(session, RewardA), Stored(RewardA)), Is.EqualTo((3 * (opened - 1), 3 * (opened - 1))));
+            Assert.That((Held(session, RewardB), Stored(RewardB)), Is.EqualTo(select ? (0, 0) : (3, 3)));
+            Assert.That((test.Mailed(RewardA), test.Mailed(RewardB)), Is.EqualTo(select ? (3, 0) : (3, 1)));
+        });
+    }
+
+    // The bag's items could not be stored after the store that gave them: the rows are the character's all the same, and
+    // the next session save writes the stacks. Nothing is lost or doubled at any time.
+    [Test]
+    public void ItemsWhoseBagSaveFails_AreWrittenByTheNextSave() {
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 12);
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified && entry.Entity.ItemId == RewardA);
+
+        MultiOpen(session, 10);
+        test.FailSave = null;
+
+        Assert.That((Held(session, RewardA), Stored(RewardA)), Is.EqualTo((30, 30)));
+        Assert.That((Held(session, RewardB), Stored(RewardB)), Is.EqualTo((10, 10)));
+        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Inventory.Save(db); // the bag's part of the next session save
+        }
+        Assert.That((Held(session, RewardA), Stored(RewardA)), Is.EqualTo((30, 30)));
+        Assert.That((Held(session, RewardB), Stored(RewardB)), Is.EqualTo((10, 10)));
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.Item.Count(row => row.ItemId == RewardA && row.OwnerId == test.CharacterId), Is.EqualTo(1), "one stack");
+    }
+
+    // A box that gives mesos: the box taken and the wallet with them are one store, and no item row is made for them.
+    // Before, the mesos came in memory after the store, so a crash before the next session save lost them.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ABoxOfMesos_IsStoredWithTheWallet(bool fails) {
+        const int mesos = 90000001;
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 2, rewardA: mesos);
+        long before = session.Currency.Meso;
+        if (fails) {
+            test.FailSave = TestGameSession.NewItem(RewardB);
+        }
+
+        Use(session);
+        test.FailSave = null;
+
+        int gained = fails ? 0 : 3;
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(before + gained));
+            Assert.That(test.StoredMeso(), Is.EqualTo(before + gained), "stored with the box");
+            Assert.That(context.Item.Count(row => row.ItemId == mesos), Is.Zero);
+            Assert.That(Held(session, BoxId), Is.EqualTo(fails ? 2 : 1));
         });
     }
 
@@ -522,7 +685,7 @@ public class ItemBoxHandlerTests {
             Assert.That(Held(session, BoxId), Is.EqualTo(held + locked - opened));
             Assert.That(Held(session, RewardA), Is.EqualTo(3 * opened));
             if (opened == 0) {
-                Assert.That(test.TakeSent(), Is.Empty);
+                Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
             }
         });
     }
@@ -533,7 +696,7 @@ public class ItemBoxHandlerTests {
 
         Use(session, "");
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
         Assert.That(Held(session, BoxId), Is.EqualTo(1));
     }
 
@@ -650,7 +813,7 @@ public class ItemBoxHandlerTests {
     }
 
     // A simple Lulu box (OpenItemBoxLulluSimple) and a pet box (OpenPetBox) take one item of their tag per open and
-    // store the take before the box's items are given (ConsumeNow).
+    // store the take with the box's items (StoredGift).
     [TestCase(ItemFunction.OpenItemBoxLulluSimple, "keyItemTag")]
     [TestCase(ItemFunction.OpenPetBox, "itemTag")]
     public void TaggedBox_StoresTheTakeAtTheOpen(ItemFunction function, string tagParameter) {
@@ -817,6 +980,32 @@ public class ItemBoxHandlerTests {
             Assert.That(session.Currency.Meso, Is.EqualTo(5000));
             Assert.That(Held(session, RewardA), Is.EqualTo(6));
             Assert.That(Held(session, RewardB), Is.EqualTo(2));
+        });
+    }
+
+    // Ten Lulu boxes in one store: three are paid with the boxes held, four with mesos, and the eighth, with no price
+    // left, stops the open. When the store fails, the keys, the boxes and the mesos stay and the client is answered.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void OpenItemBoxLullu_Ten_PaysWithBoxesThenMesos(bool fails) {
+        (GameSession session, Item key) = LoginLullu(keys: 10, boxes: 3, meso: 4500);
+        if (fails) {
+            test.FailSave = TestGameSession.NewItem(RewardB);
+        }
+
+        UseLullu(session, key, "multi,autoPay");
+        test.FailSave = null;
+
+        int opened = fails ? 0 : 7;
+        List<byte[]> sent = test.TakeSent();
+        Assert.Multiple(() => {
+            Assert.That(Held(session, KeyId), Is.EqualTo(10 - opened));
+            Assert.That(test.Row(key.Uid)?.Amount, Is.EqualTo(10 - opened));
+            Assert.That(Held(session, LulluBoxId), Is.EqualTo(fails ? 3 : 0));
+            Assert.That(session.Currency.Meso, Is.EqualTo(fails ? 4500 : 500));
+            Assert.That(Held(session, RewardA), Is.EqualTo(6 * opened));
+            Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.ItemScript), Is.EqualTo(fails ? 0 : 1));
+            Assert.That(Convert.ToHexString(sent[^1]), Is.EqualTo(Hex(ItemBoxPacket.Open(KeyId, opened, ItemBoxError.s_err_cannot_open_multi_itembox_inventory))));
         });
     }
 

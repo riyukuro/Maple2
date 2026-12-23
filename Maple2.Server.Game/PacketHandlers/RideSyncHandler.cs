@@ -34,18 +34,10 @@ public class RideSyncHandler : FieldPacketHandler {
             return;
         }
 
-        // As UserSync: a move further than the ride goes in that time is only logged (RideSpeed, MoveWindow).
-        Ride ride = session.Ride.Ride;
-        float maxDistance = RideSpeed.MaxDistance(ride.Metadata.Speed,
-            session.Player.Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(),
-            session.Player.Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier());
+        // As UserSync, with the ride's own speed: a place it cannot have come to is not passed on, and the player is put back.
         long now = Environment.TickCount64;
-        for (int i = 0; i < stateSyncs.Length; i++) {
-            if (session.Player.RideMoves.Add(ticks[i], stateSyncs[i].Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance) is { } from
-                && session.Player.RideMoves.CountFast(now) is > 0 and int count) {
-                Logger.Information("Fast ride: player {Player} ({CharacterId}) on ride {RideId} from {From} to {To} beyond {Max} ({Count} since the last line)",
-                    session.PlayerName, session.CharacterId, ride.Metadata.Id, from, stateSyncs[i].Position, maxDistance, count);
-            }
+        if (!MoveCheck.Takes(session, stateSyncs, ticks, Logger)) {
+            return;
         }
         // A rider getting off mid-air falls from the ride's fall top, a position of these records (pcbase.cpp:3414, 2114).
         FallDamageHandler.LogExcess(Logger, session, session.Config.FallWatch.Seen(stateSyncs.Select(stateSync => stateSync.Position), now), now);
@@ -62,7 +54,7 @@ public class RideSyncHandler : FieldPacketHandler {
         if (last.State is ActorState.Walk) {
             last.State = ActorState.Ride;
         }
-        session.Player.OnStateSync(last, maxDistance);
+        session.Player.OnStateSync(last, session.Player.MoveBound());
     }
 
     // The client writes RideSync like UserSync (StateRideeController::vfunc_0): u8, i32 server tick, i32 elapsed,

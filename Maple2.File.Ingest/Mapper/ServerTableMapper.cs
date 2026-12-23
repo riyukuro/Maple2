@@ -1572,11 +1572,18 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             results.Add(board.Id, board);
             defaultBoardId = board.Id;
             Console.WriteLine($"Mapleopoly: no board row runs; board {board.Id} runs from {board.StartTime:yyyy-MM-dd HH:mm}");
+            // The rows that give its ticket run with it.
+            foreach (GameEventMetadata companion in DefaultMapleopolyBoard.Companions(board, ended, results, ClientRank)) {
+                results.Add(companion.Id, companion);
+                Console.WriteLine($"Mapleopoly: {companion.Type} {companion.Id} runs with board {board.Id}, to {companion.EndTime:yyyy-MM-dd HH:mm}");
+            }
         }
-        // The ended Mapleopoly boards stay apart for the GM start.
+        // The ended Mapleopoly boards stay apart for the GM start, with the rows that gave their tickets.
+        Dictionary<int, GameEventMetadata> endedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey);
         return new GameEventTable(results) {
-            EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey),
+            EndedBoards = endedBoards,
             DefaultBoardId = defaultBoardId,
+            BoardCompanions = DefaultMapleopolyBoard.ByBoard(endedBoards.Values, ended, results, ClientRank),
         };
     }
 
@@ -4144,8 +4151,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             QuestRewardMesoFactors = ConstantsTable.ReadMultiControl(MultiControlRows(), "questRewardMeso"),
         };
 
-        // Prices: the client's own row for this locale wins, so the server takes what the client's box shows.
-        foreach (ClientPriceConstants.Override price in ClientPriceConstants.Differences(ClientPriceConstants.Select(serverRows), ClientPriceRows())) {
+        // Prices: the client's own row for this locale wins, so the server takes what the client's box shows. Outside KR and
+        // CN its limits win too: the server pack has no rows of its own for the other regions.
+        bool limits = ClientPriceConstants.LimitsFromClient(FeatureLocaleFilter.Locale);
+        foreach (ClientPriceConstants.Override price in ClientPriceConstants.Differences(ClientPriceConstants.Select(serverRows), ClientPriceRows(), limits)) {
             if (!propertyLookup.TryGetValue(price.Key, out PropertyInfo? property)) continue;
             Console.WriteLine($"constants: {property.Name} = {price.ClientValue} from the client (server pack: {price.ServerValue ?? "no row"})");
             GenericHelper.SetValue(property, constants, CleanInput(price.ClientValue, property.Name, property.PropertyType));

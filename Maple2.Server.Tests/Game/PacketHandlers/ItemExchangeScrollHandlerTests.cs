@@ -104,6 +104,55 @@ public class ItemExchangeScrollHandlerTests {
         });
     }
 
+    // The reward is a box whose drop box has no rows (its rows are another region's): its opening is refused, so the
+    // exchange is too, and nothing is taken. With the rows it goes through.
+    [TestCase(ItemFunction.OpenItemBox, "0,1,0,555,1")]
+    [TestCase(ItemFunction.SelectItemBox, "1,555")]
+    [TestCase(ItemFunction.OpenItemBoxWithKey, "30000009,1,0,0,0,555")]
+    public void TheRewardIsABoxWithoutDrops_TakesNothing(ItemFunction function, string parameters) {
+        GameSession session = Start(out _, out BagItem scroll, out _, out BagItem material, fee: 100, meso: 1000);
+        test.Register(TestGameSession.Metadata(RewardId, slotMax: 100, function: new ItemMetadataFunction(function, function.ToString(), parameters, false)));
+        test.SetServerTable(new GlobalDropItemBoxTable(new Dictionary<int, Dictionary<int, IList<GlobalDropItemBoxTable.Group>>>(),
+            new Dictionary<int, IList<GlobalDropItemBoxTable.Item>>()));
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>()));
+
+        Exchange(session, scroll.Uid, 1);
+        Assert.Multiple(() => {
+            Assert.That(System.Convert.ToHexString(test.TakeSent().Single()), Is.EqualTo(System.Convert.ToHexString(
+                ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_scroll_invalid).ToArray())));
+            Assert.That(Held(session, scroll) && Held(session, material), Is.True);
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(Rewards(session) + test.Mailed(RewardId), Is.Zero);
+        });
+
+        // A group without items (they are all another region's) gives as little: 4 scrolls of the GMS2 data.
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [555] = TestGameSession.DropBox(new (int, int)[0]),
+        }));
+        Exchange(session, scroll.Uid, 1);
+        Assert.That(Held(session, scroll) && Held(session, material) && session.Currency.Meso == 1000, Is.True, "a group without items");
+
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [555] = TestGameSession.DropBox(new (int, int)[0], [(MaterialId, 1)]),
+        }));
+        Exchange(session, scroll.Uid, 1);
+        Assert.That(Rewards(session) + test.Mailed(RewardId), Is.EqualTo(1));
+        Assert.That(session.Currency.Meso, Is.EqualTo(900));
+    }
+
+    // A box of a fixed item alone needs no drop box; one that names a global box the data lacks cannot be opened.
+    [TestCase("0,1,30000001,0", false)]
+    [TestCase("0,1,0,0", true)]
+    [TestCase("777,1,30000001,0", true)]
+    public void BoxThatGivesNothing(string parameters, bool nothing) {
+        GameSession session = Start(out _, out _, out _, out _);
+        test.SetServerTable(new GlobalDropItemBoxTable(new Dictionary<int, Dictionary<int, IList<GlobalDropItemBoxTable.Group>>>(),
+            new Dictionary<int, IList<GlobalDropItemBoxTable.Item>>()));
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>()));
+        ItemMetadata box = TestGameSession.Metadata(30000004, function: new ItemMetadataFunction(ItemFunction.OpenItemBox, "OpenItemBox", parameters, false));
+        Assert.That(Maple2.Server.Game.Manager.ItemBoxManager.GivesNothing(box, session.ServerTableMetadata, session.ItemMetadata), Is.EqualTo(nothing));
+    }
+
     // A locked scroll is not one of the two the exchange takes.
     [TestCase(true)]
     [TestCase(false)]

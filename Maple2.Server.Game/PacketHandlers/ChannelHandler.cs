@@ -41,6 +41,8 @@ public class ChannelHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         short channel = packet.ReadShort();
+        // The ask goes with this request only, whatever becomes of it.
+        int keptMap = session.TakeSeamlessAsk(channel);
         // The client sends no request for its own channel, from a dungeon or random room, in combat or while dead.
         if (session.Field == null || !ChannelRules.CanChange(GameServer.GetChannel(), channel, session.Player.IsDead,
                 session.Player.InBattle, session.Field.FieldType == FieldType.Default)) {
@@ -69,11 +71,11 @@ public class ChannelHandler : FieldPacketHandler {
             return;
         }
         // A save that did not store refuses the change (GameSession.MigrationSave).
-        session.SaveForMove(undo: null, stored: () => Change(session, channel),
+        session.SaveForMove(undo: null, stored: () => Change(session, channel, keptMap),
             refused: () => Refuse(session, MigrationError.s_move_err_default, listed));
     }
 
-    private void Change(GameSession session, short channel) {
+    private void Change(GameSession session, short channel, int keptMap) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -85,6 +87,16 @@ public class ChannelHandler : FieldPacketHandler {
                 PetUid = session.SummonedPetUid,
                 PetAttackOff = session.PetAttackOff,
             };
+            // The spot is the server's own record of the character, never one the client names.
+            bool kept = session.KeepsField(keptMap, Environment.TickCount64);
+            if (kept) {
+                request.MapId = keptMap;
+                request.PositionX = session.Player.Position.X;
+                request.PositionY = session.Player.Position.Y;
+                request.PositionZ = session.Player.Position.Z;
+                request.KeptField = true;
+                request.KeptRotation = session.Player.Rotation.Z;
+            }
 
             MigrateOutResponse response = World.MigrateOut(request, deadline: DateTime.UtcNow.Add(MoveCallDeadline));
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
@@ -92,6 +104,9 @@ public class ChannelHandler : FieldPacketHandler {
                 session.MigrationRefused();
                 Refuse(session, MigrationError.s_move_err_default, Channels());
                 return;
+            }
+            if (kept) {
+                session.Send(ExtensionPacket.SeamlessChannel(keptMap));
             }
             session.Send(MigrationPacket.GameToGame(endpoint, response.Token, session.Field?.MapId ?? 0));
             session.State = SessionState.ChangeChannel;

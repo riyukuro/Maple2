@@ -37,10 +37,11 @@ public class PlayerConfigStorageTests {
     }
 
     private static PlayerConfigSave Save(int cooldownMs) => new() {
-        Buffs = [new PlayerConfigBuff { Id = Buff, Level = 2, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 3 }],
+        Buffs = [new PlayerConfigBuff { Id = Buff, Level = 2, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 3, ShieldHealth = 1500 }],
         SkillCooldowns = [new PlayerConfigCooldown { SkillId = Skill, SkillLevel = 1, GroupId = 4, MsRemaining = cooldownMs, StopTime = 1000, Charges = 2, RechargeMs = 9000 }],
         PvpHeldCooldowns = [new PlayerConfigCooldown { SkillId = Skill + 1, SkillLevel = 1, MsRemaining = 25000, StopTime = 1000 }],
         PvpStay = true,
+        EffectCooldowns = [new PlayerConfigEffectCooldown { EffectId = Buff, MsRemaining = cooldownMs, StopTime = 1000, PvpHeld = true }],
         DeathCount = 2,
         DeathMsRemaining = 20000,
         DeathStopTime = 1000,
@@ -60,6 +61,8 @@ public class PlayerConfigStorageTests {
                 Is.EqualTo(new[] { (Buff, 2, 60000, 1000L, true, 3) }));
             Assert.That(read.SkillCooldowns.Select(c => (c.SkillId, c.GroupId, c.MsRemaining, c.Charges, c.RechargeMs)),
                 Is.EqualTo(new[] { (Skill, 4, 30000, 2, 9000L) }));
+            Assert.That(read.Buffs.Single().ShieldHealth, Is.EqualTo(1500));
+            Assert.That(read.EffectCooldowns.Select(c => (c.EffectId, c.MsRemaining, c.StopTime, c.PvpHeld)), Is.EqualTo(new[] { (Buff, 30000, 1000L, true) }));
             Assert.That(read.PvpHeldCooldowns.Single().SkillId, Is.EqualTo(Skill + 1));
             Assert.That((read.PvpStay, read.DeathCount, read.DeathMsRemaining, read.DeathStopTime), Is.EqualTo((true, 2, 20000, 1000L)));
             Assert.That(db.SavePlayerConfig(characterId, Save(5000)), Is.True);

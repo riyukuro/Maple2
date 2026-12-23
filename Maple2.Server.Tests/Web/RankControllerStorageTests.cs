@@ -47,6 +47,15 @@ public class RankControllerStorageTests {
         Assert.That(kept, Is.EqualTo(page));
     }
 
+    // The guild championship page is kept like the others, under the season it shows (0: none runs now).
+    [Test]
+    public void GuildPvpPage_IsKept() {
+        (RankController controller, MemoryCache cache) = Controller();
+        string page = Page(controller.GetGuildPvp());
+        Assert.That(cache.TryGetValue("RankPage_GuildPVP_0", out string? kept), Is.True);
+        Assert.That(kept, Is.EqualTo(page));
+    }
+
     [Test]
     public void ArchitectPage_IsHtml() {
         (RankController controller, _) = Controller();

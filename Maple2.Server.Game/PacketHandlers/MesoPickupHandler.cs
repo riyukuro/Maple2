@@ -38,7 +38,7 @@ public class MesoPickupHandler : FieldPacketHandler {
 
             // The client lists only mesos within DropMoneyMaxLength of the player (WorldService::CollectDropItems,
             // worldservice_1.cpp:6386); a pet's meso pickup comes as RequestItemPickup.
-            if (!PickupRules.InReach(session.Player.Position, fieldItem.Position, PickupRules.Reach(session.ServerTableMetadata.ConstantsTable.DropMoneyMaxLength))) {
+            if (!PickupRules.Reaches(session, session.Player.Position, fieldItem.Position, PickupRules.Reach(session.ServerTableMetadata.ConstantsTable.DropMoneyMaxLength))) {
                 Logger.Debug("Meso pickup of drop {ObjectId} out of reach", objectId);
                 session.Send(ItemPickupPacket.Refuse(objectId));
                 continue;

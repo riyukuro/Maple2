@@ -1,6 +1,8 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.Model.Error;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Model.Validators;
@@ -203,6 +205,33 @@ public static class DungeonRoomRules {
         }
         return null;
     }
+
+    // A guild raid room is for one guild: every member of the party, offline ones too, is in the guild of the player who
+    // asks (error 25, "all party members must be from the same guild"). Null for any other room.
+    public static DungeonRoomError? GuildPartyError(DungeonGroupType groupType, IEnumerable<long> partyMembers, Guild? guild) {
+        if (groupType != DungeonGroupType.guildRaid) {
+            return null;
+        }
+        return guild != null && partyMembers.All(guild.Members.ContainsKey) ? null : DungeonRoomError.s_room_dungeon_require_guild_partry;
+    }
+
+    // "New guild members cannot participate until the Guild Raid Score is reset" (error 26): a member who joined since
+    // the last reset of the raid scores (scoreReset, epoch seconds; GuildRules.ResetRaids runs at the weekly reset)
+    // waits for the next one. Null for any other room; a member the guild does not have is error 25's.
+    public static DungeonRoomError? GuildJoinDateError(DungeonGroupType groupType, IEnumerable<long> members, Guild? guild, long scoreReset) {
+        if (groupType != DungeonGroupType.guildRaid || guild == null) {
+            return null;
+        }
+        return members.Any(id => guild.Members.TryGetValue(id, out GuildMember? member) && member.JoinTime >= scoreReset)
+            ? DungeonRoomError.s_room_dungeon_require_guild_join_date
+            : null;
+    }
+
+    // Whether check_dungeon_lobby_user_count has everybody: somebody stands in the lobby, and so does every member of the
+    // room's party who is online now. Who stands there without being in the party takes no member's place. With the party
+    // gone, or a room made without one, the first player is enough.
+    public static bool LobbyComplete(Party? party, IReadOnlySet<long> present) =>
+        present.Count > 0 && (party == null || party.Members.Values.All(member => !member.Info.Online || present.Contains(member.CharacterId)));
 
     // One player's enter state for a room when it blocks (10 and above, a missing room 0), else null: the test the
     // recruit links make before their join box (Unk_MsgUser::GetDungeonEnterState, uimessenger.cpp:2380 / :2423).

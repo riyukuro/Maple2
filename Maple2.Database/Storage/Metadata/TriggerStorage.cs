@@ -19,7 +19,10 @@ internal class TriggerStorage : ITriggerStorage {
     public ImmutableArray<Ms2TriggerSkill> Skills { get; }
     public ImmutableArray<Ms2TriggerSound> Sounds { get; }
 
-    public TriggerStorage(List<Ms2Trigger> triggers) {
+    public IReadOnlyDictionary<string, int> Entities { get; }
+
+    public TriggerStorage(List<Ms2Trigger> triggers, IReadOnlyDictionary<string, int>? entities = null) {
+        Entities = entities ?? ImmutableDictionary<string, int>.Empty;
         var builder = ImmutableDictionary.CreateBuilder<int, Ms2Trigger>();
         var actorBuilder = ImmutableArray.CreateBuilder<Ms2TriggerActor>();
         var agentBuilder = ImmutableArray.CreateBuilder<Ms2TriggerAgent>();

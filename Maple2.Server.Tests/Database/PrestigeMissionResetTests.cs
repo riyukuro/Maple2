@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Database;
 
-// The weekly reset starts the prestige missions of an offline account again: the SQL sets the column to its default,
-// an empty list, and the next login makes the list again from the mission table (ExperienceManager). The reset is
+// The weekly reset starts the prestige missions of an offline account again: the SQL empties the list
+// and the next login makes the list again from the mission table (ExperienceManager). The reset is
 // MySQL SQL: the test needs MS2_TEST_GAME_DB, a scratch MySQL game database.
 public class PrestigeMissionResetTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");

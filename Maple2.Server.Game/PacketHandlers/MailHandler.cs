@@ -111,6 +111,10 @@ public class MailHandler : FieldPacketHandler {
             session.Send(MailPacket.Error(MailError.s_mail_error_recipient_equal_sender, (byte) Command.Send));
             return;
         }
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(MailPacket.Error(MailError.s_mail_error_sendmail, (byte) Command.Send));
+            return;
+        }
 
         using GameStorage.Request db = session.GameStorage.Context();
         long receiverId = db.GetCharacterId(receiverName);

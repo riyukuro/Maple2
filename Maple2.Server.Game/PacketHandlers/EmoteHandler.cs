@@ -85,6 +85,9 @@ public class EmoteHandler : FieldPacketHandler {
             Logger.Debug("Dropped emote {EmoteId} sent with another emotion {AniKey}", emoteId, aniKey);
             return;
         }
+        if (!session.Progress.TakeEmote(session, Environment.TickCount64)) {
+            return;
+        }
 
         session.ConditionUpdate(ConditionType.emotion, codeString: aniKey);
         session.Buffs.TriggerEvent(session.Player, session.Player, session.Player, EventConditionType.OnEmote, skillId: emoteId);

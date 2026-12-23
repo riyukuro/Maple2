@@ -148,7 +148,7 @@ public class LoginHandler : PacketHandler<LoginSession> {
                 session.Init(response.AccountId, machineId);
 
                 session.Send(LoginResultPacket.Success(response.AccountId));
-                session.Send(UgcPacket.SetEndpoint(Target.WebUri));
+                session.Send(UgcPacket.SetEndpoint(Target.WebUri, session.NewUploadToken()));
 
                 session.ListCharacters();
                 session.SendEvents();

@@ -7,6 +7,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
+using Maple2.Server.World.Service;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
@@ -26,12 +27,16 @@ public class Buff : IUpdatable, IByteSerializable {
     public short Level => Metadata.Level;
 
     public long StartTick { get; private set; }
+    // When its holder's client was last told that this stun runs (BuffManager.NoteStun); 0 for no stun.
+    public long StunSince { get; internal set; }
     public long EndTick { get; private set; }
     public long IntervalTick { get; private set; }
     public long NextProcTick { get; protected set; }
     public int ProcCount { get; private set; }
     public int Stacks { get; private set; }
     public long ShieldHealth { get; set; }
+    // The shield was broken or its time is over; the buff goes right after (BuffManager.WriteShieldEnd).
+    public bool ShieldEnded { get; set; }
     // The effect of a reflect with a rate (ReflectRecord.HasShare): its dot ticks deal the reflected damage held
     // here, then none until another reflected hit.
     public bool Reflected { get; private set; }
@@ -251,7 +256,11 @@ public class Buff : IUpdatable, IByteSerializable {
 
         // A disabled buff has no proc due, so its timer ends it as well.
         if (canExpire && (!canProc || !Enabled) && tickCount > EndTick) {
-            Owner.Buffs.Remove(Id, Caster.ObjectId);
+            if (Metadata.Shield != null) {
+                Owner.Buffs.ExpireShield(this);
+            } else {
+                Owner.Buffs.Remove(Id, Caster.ObjectId);
+            }
             return;
         }
 
@@ -273,7 +282,7 @@ public class Buff : IUpdatable, IByteSerializable {
     // notifyField is false only in the constructor, before the buff is held: then neither the field nor the
     // holder's sums and stats are told.
     public bool UpdateEnabled(bool notifyField = true) {
-        bool enabled = Metadata.Condition.Check(Caster, Owner, Owner);
+        bool enabled = Metadata.Condition.HoldsFor(Caster, Owner);
         bool suspended = SuspendedOnBattleMount(Owner, Metadata.Condition);
         (bool packet, bool rebuild) = EnabledChanges(Enabled, enabled, Suspended, suspended);
         Enabled = enabled;
@@ -297,8 +306,8 @@ public class Buff : IUpdatable, IByteSerializable {
 
     // The client suspends a held buff while its holder rides a battle mount unless the level's begin condition has
     // allowBattleRidingState (AdditionalCli::Update @0x14096c520 sets m_bSuspended and leaves m_bEnabled), and one
-    // sum skips it (AdditionalCliList::FUN_140972a00, see Counted). It tests the holder; the begin condition's own
-    // test is the caster's.
+    // sum skips it (AdditionalCliList::FUN_140972a00, see Counted). It tests the holder, whoever gave the
+    // buff.
     internal static bool SuspendedOnBattleMount(IActor owner, BeginCondition condition) {
         return !condition.AllowOnBattleMount && owner is FieldPlayer player &&
                player.Session.Ride?.Ride?.Metadata.Basic.Type == RideOnType.Battle;
@@ -475,6 +484,9 @@ public class Buff : IUpdatable, IByteSerializable {
         var record = new DotDamageRecord(caster, Owner, dotDamage, Stacks, invokeRate, Id, reflectedDamage) {
             BuffObjectId = ObjectId,
         };
+        if (record.HpAmount < 0 && Owner is FieldPlayer trapped && caster.Field is HomeFieldManager home && !home.Traps.Hurts(caster, trapped)) {
+            return;
+        }
         var targetUpdated = new List<BasicAttribute>(3);
         long healthBefore = Owner.Stats.Values[BasicAttribute.Health].Current;
         // The change this tick made to the holder's health, after the floors (0 for a tick that takes none).
@@ -537,6 +549,11 @@ public class Buff : IUpdatable, IByteSerializable {
 
         AdditionalEffectMetadataDot.DotBuff dotBuff = Metadata.Dot.Buff;
         if (dotBuff.Target == DotTargetType.Caster) {
+            // A dead caster gets none: in the original's packets 10800081 on a monster gave its caster 10800082 about five
+            // times a second, none while the caster lay dead with 10800081 still on, and again from the revive on.
+            if (Caster.IsDead) {
+                return;
+            }
             Caster.Buffs.AddBuff(Owner, Caster, dotBuff.Id, dotBuff.Level, Field.FieldTick);
         } else {
             Owner.Buffs.AddBuff(Caster, Owner, dotBuff.Id, dotBuff.Level, Field.FieldTick);
@@ -610,6 +627,22 @@ public class Buff : IUpdatable, IByteSerializable {
 
     public void WriteShieldHealth(IByteWriter writer) {
         writer.WriteLong(ShieldHealth);
+    }
+
+    // The buff as the World keeps it for the next login. A shield goes with what it has left, also when that is 0.
+    public BuffInfo ToCache(long fieldTick, long stopTime) {
+        var info = new BuffInfo {
+            Id = Id,
+            Level = Level,
+            MsRemaining = (EndTick - fieldTick).Truncate32(),
+            Stacks = Stacks,
+            Enabled = Enabled,
+            StopTime = stopTime,
+        };
+        if (Metadata.Shield != null) {
+            info.ShieldHealth = ShieldHealth;
+        }
+        return info;
     }
 
     public override string ToString() {

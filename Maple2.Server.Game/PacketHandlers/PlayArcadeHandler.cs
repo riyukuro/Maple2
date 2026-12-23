@@ -48,6 +48,10 @@ public class PlayArcadeHandler : FieldPacketHandler {
     // The current arcade season (0 without one) and the player's best of each game in it.
     private void HandleScores(GameSession session) {
         int seasonId = ArcadeBest.SeasonAt(session.TableMetadata.SeasonDataTable.Arcade, DateTime.Now);
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(ArcadePacket.Scores(seasonId, []));
+            return;
+        }
         IList<ArcadeBest> bests;
         using (GameStorage.Request db = GameStorage.Context()) {
             bests = seasonId == 0 ? [] : db.GetArcadeBests(session.CharacterId, seasonId);

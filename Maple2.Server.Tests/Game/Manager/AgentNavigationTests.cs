@@ -69,6 +69,20 @@ public class AgentNavigationTests {
         Assert.That(path.All(point => Math.Abs(point.Y) < 0.01), Is.True);
     }
 
+    // No path found (the npc stands on no poly of the mesh): the step stays where it is. It threw, and the npc's update
+    // with it.
+    [Test]
+    public void AdvancePath_WithoutAPath_StaysAndDoesNotThrow() {
+        var navigation = (AgentNavigation) RuntimeHelpers.GetUninitializedObject(typeof(AgentNavigation));
+        object?[] arguments = [TimeSpan.FromMilliseconds(100), 150f, null];
+
+        object? step = typeof(AgentNavigation).GetMethod("AdvancePath", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(navigation, arguments);
+
+        Assert.That(step, Is.EqualTo((Vector3.Zero, Vector3.Zero)));
+        Assert.That(arguments[2], Is.EqualTo(false));
+    }
+
     // One flat strip, 200 x 10 navmesh units (20,000 by 1,000 map units) at height 0.
     private static DtNavMesh LongStrip() {
         var option = new DtNavMeshCreateParams {

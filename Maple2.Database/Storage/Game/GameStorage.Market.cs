@@ -561,13 +561,14 @@ public partial class GameStorage {
             return ToBlackMarketingListing(model);
         }
 
+        // In the order of the ids (a search's are sorted by the World server, BlackMarketLookup.Search), which the query
+        // does not keep. A listing that is gone by now is left out.
         public IEnumerable<BlackMarketListing> GetBlackMarketListings(params long[] listingIds) {
-            Model.BlackMarketListing[] models = Context.BlackMarketListing.Where(listing => listingIds.Contains(listing.Id))
-                .AsEnumerable()
-                .ToArray();
+            Dictionary<long, Model.BlackMarketListing> models = Context.BlackMarketListing.Where(listing => listingIds.Contains(listing.Id))
+                .ToDictionary(listing => listing.Id);
 
-            foreach (Model.BlackMarketListing model in models) {
-                BlackMarketListing? listing = ToBlackMarketingListing(model);
+            foreach (long listingId in listingIds) {
+                BlackMarketListing? listing = ToBlackMarketingListing(models.GetValueOrDefault(listingId));
                 if (listing != null) {
                     yield return listing;
                 }

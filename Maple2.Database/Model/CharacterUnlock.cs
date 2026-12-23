@@ -49,23 +49,7 @@ internal class CharacterUnlock {
         } : new CharacterUnlock {
             // Every collection is a copy: a session's save writes them on another thread than the one that changes them.
             LastModified = other.LastModified,
-            Expand = new InventoryExpand {
-                Gear = other.Expand.GetValueOrDefault(InventoryType.Gear),
-                Outfit = other.Expand.GetValueOrDefault(InventoryType.Outfit),
-                Mount = other.Expand.GetValueOrDefault(InventoryType.Mount),
-                Catalyst = other.Expand.GetValueOrDefault(InventoryType.Catalyst),
-                FishingMusic = other.Expand.GetValueOrDefault(InventoryType.FishingMusic),
-                Quest = other.Expand.GetValueOrDefault(InventoryType.Quest),
-                Gemstone = other.Expand.GetValueOrDefault(InventoryType.Gemstone),
-                Misc = other.Expand.GetValueOrDefault(InventoryType.Misc),
-                LifeSkill = other.Expand.GetValueOrDefault(InventoryType.LifeSkill),
-                Pets = other.Expand.GetValueOrDefault(InventoryType.Pets),
-                Consumable = other.Expand.GetValueOrDefault(InventoryType.Consumable),
-                Currency = other.Expand.GetValueOrDefault(InventoryType.Currency),
-                Badge = other.Expand.GetValueOrDefault(InventoryType.Badge),
-                Lapenshard = other.Expand.GetValueOrDefault(InventoryType.Lapenshard),
-                Fragment = other.Expand.GetValueOrDefault(InventoryType.Fragment),
-            },
+            Expand = ToExpand(other.Expand),
             HairSlotExpand = other.HairSlotExpand,
             Maps = new SortedSet<int>(other.Maps),
             Taxis = new SortedSet<int>(other.Taxis),
@@ -87,6 +71,46 @@ internal class CharacterUnlock {
         };
     }
 
+    public static InventoryExpand ToExpand(IDictionary<InventoryType, short> expand) {
+        return new InventoryExpand {
+            Gear = expand.GetValueOrDefault(InventoryType.Gear),
+            Outfit = expand.GetValueOrDefault(InventoryType.Outfit),
+            Mount = expand.GetValueOrDefault(InventoryType.Mount),
+            Catalyst = expand.GetValueOrDefault(InventoryType.Catalyst),
+            FishingMusic = expand.GetValueOrDefault(InventoryType.FishingMusic),
+            Quest = expand.GetValueOrDefault(InventoryType.Quest),
+            Gemstone = expand.GetValueOrDefault(InventoryType.Gemstone),
+            Misc = expand.GetValueOrDefault(InventoryType.Misc),
+            LifeSkill = expand.GetValueOrDefault(InventoryType.LifeSkill),
+            Pets = expand.GetValueOrDefault(InventoryType.Pets),
+            Consumable = expand.GetValueOrDefault(InventoryType.Consumable),
+            Currency = expand.GetValueOrDefault(InventoryType.Currency),
+            Badge = expand.GetValueOrDefault(InventoryType.Badge),
+            Lapenshard = expand.GetValueOrDefault(InventoryType.Lapenshard),
+            Fragment = expand.GetValueOrDefault(InventoryType.Fragment),
+        };
+    }
+
+    public static Dictionary<InventoryType, short> FromExpand(InventoryExpand expand) {
+        return new Dictionary<InventoryType, short> {
+            {InventoryType.Gear, expand.Gear},
+            {InventoryType.Outfit, expand.Outfit},
+            {InventoryType.Mount, expand.Mount},
+            {InventoryType.Catalyst, expand.Catalyst},
+            {InventoryType.FishingMusic, expand.FishingMusic},
+            {InventoryType.Quest, expand.Quest},
+            {InventoryType.Gemstone, expand.Gemstone},
+            {InventoryType.Misc, expand.Misc},
+            {InventoryType.LifeSkill, expand.LifeSkill},
+            {InventoryType.Pets, expand.Pets},
+            {InventoryType.Consumable, expand.Consumable},
+            {InventoryType.Currency, expand.Currency},
+            {InventoryType.Badge, expand.Badge},
+            {InventoryType.Lapenshard, expand.Lapenshard},
+            {InventoryType.Fragment, expand.Fragment},
+        };
+    }
+
     public static implicit operator Maple2.Model.Game.Unlock(CharacterUnlock? other) {
         if (other == null) {
             return new Maple2.Model.Game.Unlock();
@@ -94,23 +118,7 @@ internal class CharacterUnlock {
 
         var unlock = new Maple2.Model.Game.Unlock {
             LastModified = other.LastModified,
-            Expand = new Dictionary<InventoryType, short> {
-                {InventoryType.Gear, other.Expand.Gear},
-                {InventoryType.Outfit, other.Expand.Outfit},
-                {InventoryType.Mount, other.Expand.Mount},
-                {InventoryType.Catalyst, other.Expand.Catalyst},
-                {InventoryType.FishingMusic, other.Expand.FishingMusic},
-                {InventoryType.Quest, other.Expand.Quest},
-                {InventoryType.Gemstone, other.Expand.Gemstone},
-                {InventoryType.Misc, other.Expand.Misc},
-                {InventoryType.LifeSkill, other.Expand.LifeSkill},
-                {InventoryType.Pets, other.Expand.Pets},
-                {InventoryType.Consumable, other.Expand.Consumable},
-                {InventoryType.Currency, other.Expand.Currency},
-                {InventoryType.Badge, other.Expand.Badge},
-                {InventoryType.Lapenshard, other.Expand.Lapenshard},
-                {InventoryType.Fragment, other.Expand.Fragment},
-            },
+            Expand = FromExpand(other.Expand),
             HairSlotExpand = other.HairSlotExpand,
         };
 

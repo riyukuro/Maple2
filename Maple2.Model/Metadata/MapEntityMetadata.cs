@@ -43,6 +43,8 @@ public interface ITriggerStorage : IReadOnlyDictionary<int, Ms2Trigger> {
     public ImmutableArray<Ms2TriggerSkill> Skills { get; }
     public ImmutableArray<Ms2TriggerSound> Sounds { get; }
     public ImmutableArray<Ms2TriggerAgent> Agents { get; }
+    // The trigger meshes, ropes and ladders by their map entity's id, which their colliders carry (FieldEntityId.Id).
+    public IReadOnlyDictionary<string, int> Entities { get; }
 
     public bool TryGet<T>(int key, [NotNullWhen(true)] out T? trigger) where T : Ms2Trigger;
 }

@@ -15,6 +15,9 @@ public sealed class StoreFaults {
     // The next commit is stored, then throws: its answer was lost.
     public bool LoseCommitAnswer;
 
+    // The transactions committed.
+    public int Committed;
+
     public readonly IInterceptor[] Interceptors;
 
     public StoreFaults() {
@@ -33,6 +36,7 @@ public sealed class StoreFaults {
 
     private sealed class Commits(StoreFaults faults) : DbTransactionInterceptor {
         public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) {
+            faults.Committed++;
             if (faults.LoseCommitAnswer) {
                 faults.LoseCommitAnswer = false;
                 throw new InvalidOperationException("the commit's answer was lost");

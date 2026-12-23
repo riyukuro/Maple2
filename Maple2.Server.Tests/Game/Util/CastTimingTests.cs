@@ -20,7 +20,7 @@ public class CastTimingTests {
         int refused = 0;
         foreach ((int tick, long arrival) in casts) {
             clock?.Add(tick, arrival);
-            long need = last is { } l ? SkillCastRules.MotionShortfall(l, 11, false, 100, tick, arrival) : 0;
+            long need = last is { } l ? SkillCastRules.MotionShortfall(l, 11, false, 100, tick, arrival, clock?.Holds(tick, arrival, SkillCastRules.HeldUpMs) ?? false) : 0;
             if (SkillCastRules.TimingRefusal(need, clock?.IsFast(arrival) ?? false, lag, arrival) != null) {
                 refused++;
                 continue;
@@ -68,11 +68,89 @@ public class CastTimingTests {
     }
 
     [Test]
-    public void SettingIsEnforceOnlyWhenNamed() {
-        Assert.That(CastCheckSetting.Parse(null), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse(""), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse("log"), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse("1"), Is.EqualTo(CastCheckMode.LogOnly));
+    public void ALongStallIsTakenWhenItsTicksAreOnTime() {
+        foreach (long hold in new long[] { 2500, 3500, 5000 }) {
+            var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+            clock.Start(0, 0);
+            var lag = new LagBudget();
+            Assert.That(Refused(Spike(hold), lag, clock), Is.EqualTo(0), $"held {hold} ms");
+            Assert.That(lag.Level(5000 + hold), Is.EqualTo(LagBudget.CapacityMs), "nothing drawn");
+        }
+        // By the arrivals alone the budget is empty after 2 s.
+        Assert.That(Refused(Spike(5000), new LagBudget()), Is.GreaterThan(0));
+    }
+
+    [Test]
+    public void OldTicksGetNoMoreThanTheTimeHeldUp() {
+        // Every 60 s the casts of the whole time come at once, each with the tick it could have been sent at.
+        var casts = new List<(int, long)>();
+        for (int t = 0; t < 600_000; t += 500) {
+            casts.Add((t, (t / 60_000 + 1) * 60_000L));
+        }
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        clock.Start(0, 0);
+        // Per burst: the first, 4 from the budget, 11 of the last 5 s.
+        Assert.That(casts.Count - Refused(casts, new LagBudget(), clock), Is.InRange(1, 10 * 16));
+    }
+
+    // A client whose clock runs 5% fast, set right by a time sync each second (the server asks for one that often):
+    // its casts on time by its own clock are taken, however long it plays, also with a delay that changes.
+    [TestCase(0, 0)]
+    [TestCase(200, 0)]
+    [TestCase(500, 300)]
+    public void AClockThatRunsFivePercentFastIsTaken(int delayMs, int jitterMs) {
+        var random = new Random(5);
+        var casts = new List<(int, long)>();
+        long basis = 0;
+        long lastArrival = 0;
+        double nextCast = 500;
+        int lastTick = 0;
+        for (long now = 0; now < 1_200_000; now++) {
+            if (now % 1000 == 0) {
+                basis = now;
+            }
+            // The client's tick: the server's number at the last answer (one way late), its own clock since.
+            double own = now * 1.05;
+            if (own < nextCast) {
+                continue;
+            }
+            nextCast = own + 500;
+            lastTick = (int) (basis - delayMs + (now - basis) * 1.05);
+            lastArrival = Math.Max(lastArrival, now + delayMs + random.Next(jitterMs + 1));
+            casts.Add((lastTick, lastArrival));
+        }
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        clock.Start(0, 0);
+        Assert.That(Refused(casts, new LagBudget(), clock), Is.EqualTo(0));
+        Assert.That(clock.IsFast(lastArrival), Is.False);
+    }
+
+    [Test]
+    public void ClockRateHoldsATickThatCanBeTheTimeSent() {
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        Assert.That(clock.Holds(0, 0, 5000), Is.False, "nothing to measure from");
+        clock.Start(0, 0);
+        Assert.That(clock.Holds(4000, 4000, 5000), Is.False, "not measured yet");
+        clock.Add(10_000, 10_200);
+        Assert.That(clock.Holds(12_000, 12_000, 5000), Is.True);
+        Assert.That(clock.Holds(12_000, 17_000, 5000), Is.True);
+        Assert.That(clock.Holds(12_000, 17_001, 5000), Is.False, "too late");
+        Assert.That(clock.Holds(13_000, 12_000, 5000), Is.True);
+        Assert.That(clock.Holds(13_001, 12_000, 5000), Is.False, "ahead of the server's time");
+        clock.Add(20_000, 12_000);
+        Assert.That(clock.IsFast(12_000), Is.True);
+        Assert.That(clock.Holds(20_000, 12_000, 5000), Is.False, "a fast clock");
+    }
+
+    [Test]
+    public void SettingRefusesCooldownsUnlessItNamesAnotherMode() {
+        foreach (string? unset in new[] { null, "", " ", "1", "unknown" }) {
+            Assert.That(CastCheckSetting.Parse(unset), Is.EqualTo(CastCheckMode.Cooldown), $"'{unset}'");
+        }
+        foreach (string log in new[] { "log", " Log ", "off", "0", "false" }) {
+            Assert.That(CastCheckSetting.Parse(log), Is.EqualTo(CastCheckMode.LogOnly), log);
+        }
+        Assert.That(CastCheckSetting.Parse("cooldown"), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse("enforce"), Is.EqualTo(CastCheckMode.Enforce));
         Assert.That(CastCheckSetting.Parse(" Enforce "), Is.EqualTo(CastCheckMode.Enforce));
     }
@@ -275,6 +353,26 @@ public class CastTimingTests {
     }
 
     [Test]
+    public void RecentHighestKeepsAHigherValueForTheSlack() {
+        const long slack = SkillCastRules.BuffStateSlackMs;
+        var recent = new RecentHighest();
+        Assert.That(recent.Highest(0), Is.EqualTo(long.MinValue), "none set");
+        recent.Set(150, 0);
+        recent.Set(130, 10_000);
+        recent.Set(100, 10_500);
+        Assert.That(recent.Highest(10_000 + slack), Is.EqualTo(150));
+        Assert.That(recent.Highest(10_001 + slack), Is.EqualTo(130));
+        Assert.That(recent.Highest(10_501 + slack), Is.EqualTo(100));
+        // Set again to the same value: the time a value ended does not move.
+        recent.Set(150, 20_000);
+        recent.Set(100, 21_000);
+        recent.Set(100, 22_000);
+        Assert.That(recent.Highest(21_001 + slack), Is.EqualTo(100));
+        recent.Set(200, 22_100);
+        Assert.That(recent.Highest(22_100), Is.EqualTo(200), "a raise counts at once");
+    }
+
+    [Test]
     public void LogGateHoldsALineToOneInTenSeconds() {
         var gate = new LogGate();
         Assert.That(gate.Count(-5000), Is.EqualTo(1));
@@ -363,5 +461,17 @@ public class CastTimingTests {
             Assert.That(window.Add(t, new Vector3(t * 1.5f, 0, 0), held ? 8000 : t, lag), Is.Null, $"at {t}");
         }
         Assert.That(lag.Level(8100), Is.InRange(1000, 1200), "one draw of the window's length for the burst");
+    }
+
+    // A cast the line held up is timed by the attack speed and the cuts of when it was sent, so what a player lost
+    // is kept for that long too.
+    [Test]
+    public void RecentHighest_IsKeptForACastTheLineHeldUp() {
+        var speed = new RecentHighest();
+        speed.Set(150, 0);
+        speed.Set(100, 10_000);
+        speed.Set(100, 13_000);
+        Assert.That(speed.Highest(13_000), Is.EqualTo(100));
+        Assert.That(speed.Highest(10_500), Is.EqualTo(150), "sent then, arrived at 13 s");
     }
 }

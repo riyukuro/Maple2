@@ -171,6 +171,7 @@ public sealed class TestGameSession {
         SetTable(ClientItemOptionTable.Empty);
         // No portal has a table quest mask until a test sets one.
         SetTable(QuestMaskPortalTable.Empty);
+        SetTable(CubeTrapTable.Empty);
         SetTable(new UgcCubeCategoryTable(new Dictionary<int, int>()));
         // Beauty saves look up the palette row of every picked color (BeautyHandler.PaletteLocked).
         SetTable(new ColorPaletteTable(new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>>()));
@@ -420,7 +421,7 @@ public sealed class TestGameSession {
 
     // A live event (started three days ago, ending in thirty) of the game server the session asks for its events.
     // Added before Start: the login reads the character's stored user values of it. One added after Start goes
-    // to the started session's server too (its stored user values are not read then).
+    // to the started session's server too (its stored user values are read on the first use of one).
     public GameEvent AddEvent(int id, GameEventType type, GameEventData data, DateTime? start = null, DateTime? end = null) {
         var gameEvent = new GameEvent(new GameEventMetadata(id, type, start ?? DateTime.Now.AddDays(-3), end ?? DateTime.Now.AddDays(30),
             TimeSpan.Zero, TimeSpan.Zero, [], data, string.Empty, string.Empty, string.Empty, string.Empty));
@@ -453,6 +454,7 @@ public sealed class TestGameSession {
         GC.SuppressFinalize(session);
         Type core = typeof(Maple2.Server.Core.Network.Session);
         core.GetField("sendQueue", Any)!.SetValue(session, sendQueue);
+        core.GetField("DropLog", Any)!.SetValue(session, new Maple2.Server.Core.Network.DropLogLimiter());
         core.GetField("lastSentPackets", Any)!.SetValue(session, new ConcurrentDictionary<SendOp, byte[]>());
         core.GetField(nameof(Maple2.Server.Core.Network.Session.UnhandledOps), Any)!.SetValue(session, new Maple2.Server.Core.Network.UnhandledOpLog());
         core.GetField("Logger", Any)!.SetValue(session, new LoggerConfiguration().WriteTo.Sink(new ErrorSink(Errors)).CreateLogger());
@@ -462,6 +464,8 @@ public sealed class TestGameSession {
         typeof(GameSession).GetField(nameof(GameSession.Recalls), Any)!.SetValue(session, new PendingRecall?[3]);
         // The home invites this player sent and that wait for an answer (HomeHandler).
         typeof(GameSession).GetField($"<{nameof(GameSession.HomeInvites)}>k__BackingField", Any)!.SetValue(session, new Maple2.Server.Game.Util.HomeInviteTracker());
+        // The progress checks' rates and log gates.
+        typeof(GameSession).GetField(nameof(GameSession.Progress), Any)!.SetValue(session, new ProgressChecks());
         // The session's own timed tasks (a party that is asked for again): kept, and run only by a test that asks.
         typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(session, new Maple2.Tools.Scheduler.EventQueue(Log.Logger));
         Set(session, nameof(GameSession.CharacterId), CharacterId);
@@ -513,7 +517,8 @@ public sealed class TestGameSession {
         typeof(Actor<Player>).GetField("<Transform>k__BackingField", Any)!.SetValue(fieldPlayer, new Maple2.Tools.VectorMath.Transform());
         // The moves the client synced: a server move (MoveByPortal) starts them again.
         typeof(FieldPlayer).GetField(nameof(FieldPlayer.Moves), Any)!.SetValue(fieldPlayer, new MoveWindow());
-        typeof(FieldPlayer).GetField(nameof(FieldPlayer.RideMoves), Any)!.SetValue(fieldPlayer, new MoveWindow());
+        typeof(FieldPlayer).GetField(nameof(FieldPlayer.Climb), Any)!.SetValue(fieldPlayer, new ClimbWatch());
+        typeof(FieldPlayer).GetField(nameof(FieldPlayer.StunLog), Any)!.SetValue(fieldPlayer, new LogGate());
         typeof(FieldPlayer).GetField(nameof(FieldPlayer.TrophyMoves), Any)!.SetValue(fieldPlayer, new TrophyMoveBudget());
         Set(session, nameof(GameSession.Player), fieldPlayer);
         // The objects and cubes whose interaction the session began.
@@ -554,6 +559,7 @@ public sealed class TestGameSession {
             gate.SetValue(session.Config, new LogGate());
         }
         typeof(ConfigManager).GetField(nameof(ConfigManager.FallWatch))!.SetValue(session.Config, new FallHeightWatch());
+        typeof(ConfigManager).GetField(nameof(ConfigManager.InteractLag))!.SetValue(session.Config, new LagBudget());
         session.Quest = quest;
         var marriage = Uninitialized<MarriageManager>();
         typeof(MarriageManager).GetField("session", Any)!.SetValue(marriage, session);
@@ -569,6 +575,8 @@ public sealed class TestGameSession {
         session.Mastery = new MasteryManager(session);
         session.Stats = Uninitialized<StatsManager>();
         typeof(StatsManager).GetField("<Values>k__BackingField", Any)!.SetValue(session.Stats, new Stats(new Dictionary<BasicAttribute, long>(), 0));
+        typeof(StatsManager).GetField("attackSpeed", Any)!.SetValue(session.Stats, new RecentHighest());
+        typeof(StatsManager).GetField("reduceCooldown", Any)!.SetValue(session.Stats, new RecentHighest());
         session.Dungeon = new DungeonManager(session);
         session.Housing = new HousingManager(session, TableMetadata);
         session.Item = new ItemManager(db, session, stats);
@@ -581,6 +589,7 @@ public sealed class TestGameSession {
         session.UgcMarket = new UgcMarketManager(session);
         session.Shop = new ShopManager(session);
         session.ItemMerge = new ItemMergeManager(session);
+        session.PendingItem = new PendingItemManager(db, session);
         typeof(GameSession).GetField(nameof(GameSession.DismantleStaging), Any)!.SetValue(session, new (long Uid, int Amount)[100]);
         typeof(GameSession).GetField(nameof(GameSession.Limits), Any)!.SetValue(session, new CharacterLimits());
         typeof(GameSession).GetField(nameof(GameSession.ClubInvites), Any)!.SetValue(session, new ClubInviteList());
@@ -761,14 +770,16 @@ public sealed class TestGameSession {
         typeof(ConfigManager).GetField(nameof(ConfigManager.GatheringCounts), Any)!.SetValue(Session.Config, new Dictionary<int, int>());
     }
 
-    // The session stands in its own home, whose plot is returned (cubes can be put into Plot.Cubes).
-    public Plot EnterHome() {
-        Home home = Session.Player.Value.Home;
+    // The session stands in its own home, whose plot is returned (cubes can be put into Plot.Cubes), or in the home of
+    // another account (owner).
+    public Plot EnterHome(long owner = 0) {
+        Home own = Session.Player.Value.Home;
+        Home home = owner == 0 ? own : new Home { AccountId = owner, Indoor = own.Indoor };
         var field = NewField<HomeFieldManager>(Map(home.Indoor.MapId));
         typeof(HomeFieldManager).GetField("<Home>k__BackingField", Any)!.SetValue(field, home);
         var plot = new Plot(home.Indoor.Metadata) {
             Number = home.Indoor.Number,
-            OwnerId = AccountId,
+            OwnerId = home.AccountId,
             MapId = home.Indoor.MapId,
             Name = home.Indoor.Name,
         };
@@ -1366,13 +1377,23 @@ public sealed class TestGameSession {
         typeof(FieldManager).GetField("fieldPortals", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPortal>());
         typeof(FieldManager).GetField("fieldFunctionInteracts", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldFunctionInteract>());
         typeof(FieldManager).GetField("fieldItems", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldItem>());
+        // The field's region skills: an npc that leaves ends its own.
+        typeof(FieldManager).GetField("fieldSkills", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldSkill>());
+        typeof(FieldManager).GetField("removedSkills", Any)!.SetValue(field, new ConcurrentDictionary<int, (FieldSkill, long)>());
         typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
+        // A leaving player's fed pets are looked for among these.
+        typeof(FieldManager).GetField("<Pets>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPet>());
+        // The drawn effects of the npcs: a removed npc takes its own out.
+        System.Reflection.FieldInfo npcEffects = typeof(FieldManager).GetField(nameof(FieldManager.NpcEffects), Any)!;
+        npcEffects.SetValue(field, Activator.CreateInstance(npcEffects.FieldType));
         typeof(FieldManager).GetField("fieldInstruments", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldInstrument>());
         // The maids of the placed cubes (none): a removed cube asks for its maid.
         System.Reflection.FieldInfo maids = typeof(FieldManager).GetField("maids", Any)!;
         maids.SetValue(field, Activator.CreateInstance(maids.FieldType));
         // The billboards and the field's queue of delayed steps (a removed object leaves through it).
         typeof(FieldManager).GetField("fieldAdBalloons", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldChests", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldLiftables", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldLiftable>());
         var scheduler = new Maple2.Tools.Scheduler.EventQueue(Log.Logger);
         scheduler.Start();
         typeof(FieldManager).GetField(nameof(FieldManager.Scheduler), Any)!.SetValue(field, scheduler);

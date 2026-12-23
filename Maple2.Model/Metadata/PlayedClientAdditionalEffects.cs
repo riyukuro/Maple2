@@ -30,7 +30,8 @@ public static class PlayedClientAdditionalEffects {
     // ingest's ClientSpecialAbility); a level without the element has none. Effect and Rows: the <additional> row and
     // each level's <level> row, which the ingest maps for an effect the data pack does not have. SkillSet: each level's
     // <Basic skillSetID>, 0 where the level has none (m_nSkillSetID, the set AdditionalCliList::Add gives the holder,
-    // additionalcli_2.cpp:208-215).
+    // additionalcli_2.cpp:208-215). OnlyEnabledBuffs: every level's <Condition checkActivateBuff> as a flag, false where
+    // the level has none (m_bCheckActivateBuff, additionalactionadditional.cpp:1597).
     public sealed record Entry(int GroupId, Dictionary<short, AdditionalEffectMetadataInvokeEffect?> Levels) {
         public Dictionary<short, int> SkillUseDisable { get; init; } = [];
         public Dictionary<short, bool> Hide { get; init; } = [];
@@ -41,6 +42,7 @@ public static class PlayedClientAdditionalEffects {
         public XmlElement? Effect { get; init; }
         public Dictionary<short, XmlElement> Rows { get; init; } = [];
         public Dictionary<short, int> SkillSet { get; init; } = [];
+        public Dictionary<short, bool> OnlyEnabledBuffs { get; init; } = [];
     }
 
     public static bool IsAdditionalFile(string name) => name.StartsWith(AdditionalFolder, StringComparison.OrdinalIgnoreCase);
@@ -68,6 +70,7 @@ public static class PlayedClientAdditionalEffects {
                 var specialAbilities = new Dictionary<short, Dictionary<string, int>>();
                 var rows = new Dictionary<short, XmlElement>();
                 var skillSet = new Dictionary<short, int>();
+                var onlyEnabled = new Dictionary<short, bool>();
                 int groupId = 0;
                 bool first = true;
                 foreach (XmlElement level in effect.ChildNodes.OfType<XmlElement>().Where(child => child.Name == "level" && available(child))) {
@@ -89,6 +92,7 @@ public static class PlayedClientAdditionalEffects {
                     }
                     specialAbilities[levelId] = SpecialAbility(Child(level, "SpecialAbility"));
                     skillSet[levelId] = Number(Child(level, "Basic"), "skillSetID");
+                    onlyEnabled[levelId] = Number(Child(level, "Condition"), "checkActivateBuff") != 0;
                     rows[levelId] = level;
                 }
                 entries[id] = new Entry(groupId, levels) {
@@ -101,6 +105,7 @@ public static class PlayedClientAdditionalEffects {
                     Effect = effect,
                     Rows = rows,
                     SkillSet = skillSet,
+                    OnlyEnabledBuffs = onlyEnabled,
                 };
             }
         }

@@ -66,7 +66,10 @@ public class MapDataMapper : TypeMapper<MapDataMetadata> {
         }
     }
 
-    private FieldAccelerationStructure ParseMapEntities(IEnumerable<IMapEntity> entities) {
+    private FieldAccelerationStructure ParseMapEntities(IEnumerable<IMapEntity> entities) => Colliders(entities, invalidLlids, missingLlids);
+
+    // The colliders of a map's entities, as the field stores them. The sets take the NIF assets already told of.
+    internal static FieldAccelerationStructure Colliders(IEnumerable<IMapEntity> entities, ISet<string>? invalidLlids = null, ISet<uint>? missingLlids = null) {
         var gridAlignedEntities = new Dictionary<Vector3S, List<FieldEntity>>();
         var unalignedEntities = new List<FieldEntity>();
         var minIndex = new Vector3S(short.MaxValue, short.MaxValue, short.MaxValue);

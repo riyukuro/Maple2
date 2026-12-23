@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using Maple2.Database.Extensions;
 using Maple2.Model.Game;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
@@ -15,7 +16,7 @@ public class PlayerConfigPersistTests {
     private const int Skill = 10200001;
     private const int Buff = 70000001;
 
-    // The db in the test: the save goes through JSON, like the json columns of character-player-config.
+    // The db in the test: the save goes through JSON, with the options of the json columns of character-player-config.
     private sealed class JsonStore : IPlayerConfigStore {
         public readonly Dictionary<long, string> Rows = [];
         public int Loads;
@@ -27,14 +28,14 @@ public class PlayerConfigPersistTests {
             if (FailLoad) {
                 throw new InvalidOperationException("db down");
             }
-            return Rows.TryGetValue(characterId, out string? json) ? JsonSerializer.Deserialize<PlayerConfigSave>(json) : null;
+            return Rows.TryGetValue(characterId, out string? json) ? JsonSerializer.Deserialize<PlayerConfigSave>(json, PropertyBuilderExtensions.Options) : null;
         }
 
         public bool Store(long characterId, PlayerConfigSave save) {
             if (Fail) {
                 throw new InvalidOperationException("db down");
             }
-            Rows[characterId] = JsonSerializer.Serialize(save);
+            Rows[characterId] = JsonSerializer.Serialize(save, PropertyBuilderExtensions.Options);
             return true;
         }
     }
@@ -83,6 +84,65 @@ public class PlayerConfigPersistTests {
         Assert.That(cooldowns, Is.Empty);
         Assert.That((death.Count, death.MsRemaining), Is.EqualTo((0, 0)));
         Assert.That(held, Is.Empty);
+    }
+
+    // The proc cooldowns with those a PvP-zone stay holds: they run down while the player is away, and a save replaces them.
+    [Test]
+    public void Restart_KeepsProcCooldowns() {
+        var store = new JsonStore();
+        EffectCooldownInfo Running(int id, int ms, bool held = false) => new() { EffectId = id, MsRemaining = ms, StopTime = 1000, PvpHeld = held };
+        World(store).Save([], [], new DeathInfo(), CharacterId,
+            effects: [Running(Buff, 60000), Running(Buff + 1, 5000), Running(Buff, 90000, held: true)]);
+
+        PlayerConfigLookUp restarted = World(store);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1010).Select(c => (c.EffectId, c.MsRemaining, c.StopTime, c.PvpHeld)),
+            Is.EquivalentTo(new[] { (Buff, 50000, 1010L, false), (Buff, 80000, 1010L, true) }));
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1020).Select(c => c.MsRemaining), Is.EquivalentTo(new[] { 40000, 70000 }), "a second read");
+
+        restarted.Save([], [], new DeathInfo(), CharacterId);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
+        Assert.That(World(store).RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
+    }
+
+    // The clock set back by an hour since the save: every timer has what it had left, not an hour more, and runs down
+    // from there.
+    [Test]
+    public void ClockSetBack_LengthensNothing() {
+        var store = new JsonStore();
+        World(store).Save([new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 5000, Enabled = true, Stacks = 1 }],
+            [new SkillCooldownInfo { SkillId = Skill, SkillLevel = 1, MsRemaining = 30000, StopTime = 5000, Charges = 1 }],
+            new DeathInfo { Count = 2, MsRemaining = 20000, StopTime = 5000 }, CharacterId,
+            effects: [new EffectCooldownInfo { EffectId = Buff, MsRemaining = 40000, StopTime = 5000 }]);
+
+        PlayerConfigLookUp restarted = World(store);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1400).Single().MsRemaining, Is.EqualTo(40000));
+        (List<BuffInfo> buffs, List<SkillCooldownInfo> cooldowns, DeathInfo death) = restarted.Retrieve(CharacterId, 1400);
+        Assert.That((buffs.Single().MsRemaining, cooldowns.Single().MsRemaining, death.MsRemaining), Is.EqualTo((60000, 30000, 20000)));
+        (buffs, cooldowns, death) = restarted.Retrieve(CharacterId, 1410);
+        Assert.That((buffs.Single().MsRemaining, cooldowns.Single().MsRemaining, death.MsRemaining), Is.EqualTo((50000, 20000, 10000)));
+    }
+
+    // A shield's rest, 0 included; a buff without one has none.
+    [TestCase(321)]
+    [TestCase(0)]
+    [TestCase(null)]
+    public void Restart_KeepsAShieldsRest(long? left) {
+        var store = new JsonStore();
+        var buff = new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 1 };
+        if (left is { } rest) {
+            buff.ShieldHealth = rest;
+        }
+        World(store).Save([buff], [], new DeathInfo(), CharacterId);
+        BuffInfo read = World(store).Retrieve(CharacterId, 1010).Buffs.Single();
+        Assert.That(read.HasShieldHealth ? read.ShieldHealth : (long?) null, Is.EqualTo(left));
+    }
+
+    // A row written before the shield's rest and the proc cooldowns were kept.
+    [Test]
+    public void AnOldRow_HasNoShieldRestAndNoProcCooldowns() {
+        var old = JsonSerializer.Deserialize<PlayerConfigBuff>("""{"Id":1,"Level":1,"MsRemaining":5000,"StopTime":1000,"Enabled":true,"Stacks":1}""", PropertyBuilderExtensions.Options)!;
+        Assert.That(old.ShieldHealth, Is.Null);
+        Assert.That(new PlayerConfigSave().EffectCooldowns, Is.Empty);
     }
 
     [Test]

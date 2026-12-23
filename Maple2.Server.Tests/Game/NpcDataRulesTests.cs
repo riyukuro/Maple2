@@ -16,6 +16,7 @@ using Maple2.File.IO;
 using Maple2.File.Parser.Tools;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
@@ -508,6 +509,113 @@ public class NpcDataRulesTests : TriggerTestBase {
             if ((after == FullHealth) != has) failures.Add($"{row.Id} health {after} of {FullHealth}");
         }
         TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with always_full_hp");
+        Assert.That(tagged, Is.GreaterThan(0));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    private static readonly MethodInfo Regen = typeof(FieldNpc).GetMethod("RegenAfterBattle", Any)!;
+
+    private ConcurrentDictionary<int, DamageRecordTarget> Dealers() =>
+        (ConcurrentDictionary<int, DamageRecordTarget>) typeof(Actor<Npc>).GetField("DamageDealers", Any)!.GetValue(npc)!;
+
+    // The npc fights the player at half its health, its battle ends and a minute passes; its health then.
+    private long HealthAfterABattle(FieldPlayer player) {
+        Stat stat = npc.Stats.Values[BasicAttribute.Health];
+        stat.Total = FullHealth;
+        stat.Current = FullHealth / 2;
+        Dealers().TryAdd(player.ObjectId, new DamageRecordTarget(npc));
+        // Its last update in battle, and the ones after it.
+        typeof(FieldNpc).GetField("wasInBattle", Any)!.SetValue(npc, true);
+        for (int second = 0; second < 60; second++) {
+            SetTick(Field.FieldTick + 1000);
+            Regen.Invoke(npc, [Field.FieldTick]);
+        }
+        return stat.Current;
+    }
+
+    // An npc with the no_regen_hp tag stays at the health its battle left it with, and whoever hurt it stays its dealer;
+    // one without the tag regains it.
+    [Test]
+    public void NoRegenHp_KeepsItsWounds() {
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(npc.BattleState.InBattle, Is.False);
+        Assert.That(HealthAfterABattle(player), Is.GreaterThan(FullHealth * 3 / 4), "without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "keep_battle", "no_regen_hp"));
+        Assert.That(HealthAfterABattle(player), Is.EqualTo(FullHealth / 2), "with the tag");
+        Assert.That(Dealers().ContainsKey(player.ObjectId), Is.True);
+    }
+
+    // An npc with the no_regen_hp tag that something else brought back to full health out of battle has no dealers any more,
+    // as any npc at full health: who hurt it before that has no part in its next fight. In battle they stay.
+    [Test]
+    public void NoRegenHp_HealedToFull_ForgetsItsDealers() {
+        Spawn(Tagged(KeepWindowNpc(), "keep_battle", "no_regen_hp"));
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(HealthAfterABattle(player), Is.EqualTo(FullHealth / 2));
+        Assert.That(Dealers().ContainsKey(player.ObjectId), Is.True, "wounded");
+
+        npc.Stats.Values[BasicAttribute.Health].Current = FullHealth;
+        for (int second = 0; second < 5; second++) {
+            SetTick(Field.FieldTick + 1000);
+            Regen.Invoke(npc, [Field.FieldTick]);
+        }
+        Assert.That(Dealers(), Is.Empty, "at full health");
+    }
+
+    // Every npc row: its health comes back after a battle exactly when it has no no_regen_hp tag. Among the tagged ones
+    // are the gates of room 21002001 and the door of room 29070001.
+    [Test]
+    public void NoRegenHp_EveryRow_KeepsItsWounds() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        var tagged = new List<int>();
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool has = row.Basic.HasPropertyTag("no_regen_hp");
+            if (has) tagged.Add(row.Id);
+            long after = HealthAfterABattle(player);
+            if ((after == FullHealth / 2) != has) failures.Add($"{row.Id} health {after} of {FullHealth}");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged.Count} with no_regen_hp");
+        Assert.That(tagged, Is.SupersetOf(new[] { 24000201, 24000208, 24000209, 24000210, 24000211, 24000214, 24000215, 21450035 }));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    // A running event that gives every npc of the field a drop box.
+    private void UseEventDrop() => test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata> {
+        [280001] = new(280001, GameEventType.NpcEventDrop, DateTime.Now.AddDays(-1), DateTime.Now.AddDays(1), TimeSpan.Zero, TimeSpan.Zero, [],
+            new NpcEventDrop(0, 0, 0, 0, [], true, [700000001], 0), "", "", "", ""),
+    }));
+
+    // An npc with the no_event_drop tag gives no event's drop box; one without the tag does.
+    [Test]
+    public void NoEventDrop_GivesNoEventBox() {
+        Spawn(KeepWindowNpc());
+        UseEventDrop();
+        Assert.That(npc.EventDropIds(), Is.EqualTo(new[] { 700000001 }), "without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "no_event_drop"));
+        Assert.That(npc.EventDropIds(), Is.Empty, "with the tag");
+    }
+
+    [Test]
+    public void NoEventDrop_EveryRow_GivesNoEventBox() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        UseEventDrop();
+        int tagged = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool has = row.Basic.HasPropertyTag("no_event_drop");
+            if (has) tagged++;
+            if ((npc.EventDropIds().Length == 0) != has) failures.Add($"{row.Id}");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with no_event_drop");
         Assert.That(tagged, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }

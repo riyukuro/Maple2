@@ -1,9 +1,12 @@
-﻿using Maple2.Model.Enum;
+﻿using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
@@ -45,6 +48,18 @@ public class SmartPushHandler : FieldPacketHandler {
             return;
         }
 
+        // The whole request is refused before anything is taken. The client offers the push only for a recipe of the push's
+        // life skill whose object or cube is near and whose level and quest the character has (smartpush.cpp:1230-1330,
+        // CMasteryManager, masterymanager.cpp:139).
+        if ((int) recipeMetadata.Type != metadata.Value || !GatherInReach(session, recipeMetadata)) {
+            return;
+        }
+        MasteryError error = session.Mastery.GatherError(recipeMetadata);
+        if (error != 0) {
+            session.Send(MasteryPacket.Error(error));
+            return;
+        }
+
         int successCount = 0;
         for (int i = 0; i < amount; i++) {
             // The recipe's count today is tested before the item is taken: a gather past the recipe's max count
@@ -68,6 +83,24 @@ public class SmartPushHandler : FieldPacketHandler {
             return;
         }
         session.Send(SmartPushPacket.ActivateGather(metadata.Id, successCount));
+    }
+
+    // An object or a farming or breeding cube of the recipe is in reach, with the slack for position lag every reach test
+    // has. The client takes an object within its row's interactionDistance (KR 155 for each gathered object) and a cube
+    // within FunctionCubeDistance (125); the reach of a gather by hand (MasteryObjectInteractionDistance, 150) covers
+    // the cube. The state is not tested: another player can take the object or cube during the cast.
+    // The client offers a cube only in a home of the character's own account (CSmartPushAutoFunctionCubeObject::vfunc_6,
+    // smartpush.cpp; the owner test, cubemapinformationservice_3.cpp:1186), so a cube of another's home does not count.
+    private static bool GatherInReach(GameSession session, MasteryRecipeTable.Entry recipe) {
+        if (session.Field is not { } field) {
+            return false;
+        }
+        Vector3 position = session.Player.Position;
+        float reach = session.ServerTableMetadata.ConstantsTable.MasteryObjectInteractionDistance;
+        return field.EnumerateInteract().Any(interact => interact.Value.Type == InteractType.Gathering && interact.Value.Item.RecipeId == recipe.Id
+                   && InteractRules.InReach(position, interact.Position, Math.Max(reach, interact.Value.InteractionDistance)))
+               || field is HomeFieldManager home && home.OwnerId == session.AccountId && field.EnumerateFunctionInteract().Any(cube => cube.Value.ControlType is InteractCubeControlType.Farming or InteractCubeControlType.Breeding
+                   && cube.Value.RecipeId == recipe.Id && InteractRules.InReach(position, cube.Position, reach));
     }
 
     private void HandleAdditionalEffect(GameSession session, int packageId, SmartPushMetadata metadata) {

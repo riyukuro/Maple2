@@ -13,6 +13,8 @@ internal class CharacterPlayerConfig {
     public List<PlayerConfigCooldown> SkillCooldowns { get; set; } = [];
     public List<PlayerConfigCooldown> PvpHeldCooldowns { get; set; } = [];
     public bool PvpStay { get; set; }
+    // Null in a row from before the column.
+    public List<PlayerConfigEffectCooldown>? EffectCooldowns { get; set; }
     public int DeathCount { get; set; }
     public int DeathMsRemaining { get; set; }
     public long DeathStopTime { get; set; }
@@ -28,5 +30,6 @@ internal class CharacterPlayerConfig {
         builder.Property(config => config.Buffs).HasJsonConversion();
         builder.Property(config => config.SkillCooldowns).HasJsonConversion();
         builder.Property(config => config.PvpHeldCooldowns).HasJsonConversion();
+        builder.Property(config => config.EffectCooldowns).HasJsonConversion();
     }
 }

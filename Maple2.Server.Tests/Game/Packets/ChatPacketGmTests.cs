@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Text;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -59,6 +61,27 @@ public class ChatPacketGmTests {
         Assert.That(writer.Length, Is.EqualTo(plain.Length));
         if (type == ChatType.Super) {
             Assert.That(BitConverter.ToInt32(writer.Buffer, FlagOffset + 5), Is.EqualTo(20300041));
+        }
+    }
+
+    // A line made from the player is the same line as one made from its ids and name, with the megaphone's item or the
+    // club in the type's own field (0 before, whatever the line was for).
+    [TestCase(ChatType.Normal)]
+    [TestCase(ChatType.Super)]
+    [TestCase(ChatType.Wedding)]
+    [TestCase(ChatType.Club)]
+    public void Message_OfAPlayer_CarriesTheTypesOwnField(ChatType type) {
+        using GameSession session = new TestGameSession().Start();
+        Player player = session.Player.Value;
+        player.Character.Name = Name;
+        ByteWriter line = ChatPacket.Message(player, type, Text, 7, superChatId: 20300041, clubId: 55);
+        ByteWriter expected = ChatPacket.Message(player.Account.Id, player.Character.Id, Name, type, Text, superChatId: 20300041, clubId: 55, channel: 7);
+
+        Assert.That(line.ToArray(), Is.EqualTo(expected.ToArray()));
+        if (type is ChatType.Super or ChatType.Wedding) {
+            Assert.That(BitConverter.ToInt32(line.Buffer, FlagOffset + 5), Is.EqualTo(20300041));
+        } else if (type == ChatType.Club) {
+            Assert.That(BitConverter.ToInt64(line.Buffer, FlagOffset + 5), Is.EqualTo(55));
         }
     }
 

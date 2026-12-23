@@ -12,11 +12,14 @@ public enum CastCheckMode {
 }
 
 public static class CastCheckSetting {
-    // Environment variable: "enforce" refuses; "cooldown" refuses the cooldown and recharge checks of a cast only;
-    // anything else, or unset, only logs what would be refused.
+    // Environment variable: "cooldown", the default, refuses the cooldown and recharge checks of a cast only and logs the
+    // rest; "enforce" refuses all of them; "log" (or off, 0, false) only logs what would be refused.
     public const string Option = "MS2_CAST_CHECKS";
 
-    public static readonly CastCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
+    public const CastCheckMode Default = CastCheckMode.Cooldown;
+
+    // Set by tests only.
+    public static CastCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
 
     public static bool Enforce => Mode == CastCheckMode.Enforce;
 
@@ -28,11 +31,37 @@ public static class CastCheckSetting {
     }
 
     public static CastCheckMode Parse(string? value) {
+        return value?.Trim().ToLowerInvariant() switch {
+            "enforce" => CastCheckMode.Enforce,
+            "cooldown" => CastCheckMode.Cooldown,
+            "log" or "off" or "0" or "false" => CastCheckMode.LogOnly,
+            _ => Default,
+        };
+    }
+}
+
+// Whether the end of an interaction and a react on a reactor that come before their cast is over are refused.
+public enum InteractCheckMode {
+    LogOnly,
+    // The ends of objects that are not gathered are refused; those of gathered ones and the reacts are only logged:
+    // the recorded play the check was tried on holds neither.
+    Objects,
+    Enforce,
+}
+
+public static class InteractCheckSetting {
+    // Environment variable: "log" only logs what would be refused; "enforce" refuses gathers and reacts too; anything
+    // else, or unset, refuses the ends of objects that are not gathered.
+    public const string Option = "MS2_INTERACT_CHECKS";
+
+    public static readonly InteractCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
+
+    public static InteractCheckMode Parse(string? value) {
         string? mode = value?.Trim();
-        if (string.Equals(mode, "enforce", StringComparison.OrdinalIgnoreCase)) {
-            return CastCheckMode.Enforce;
+        if (string.Equals(mode, "log", StringComparison.OrdinalIgnoreCase)) {
+            return InteractCheckMode.LogOnly;
         }
-        return string.Equals(mode, "cooldown", StringComparison.OrdinalIgnoreCase) ? CastCheckMode.Cooldown : CastCheckMode.LogOnly;
+        return string.Equals(mode, "enforce", StringComparison.OrdinalIgnoreCase) ? InteractCheckMode.Enforce : InteractCheckMode.Objects;
     }
 }
 
@@ -152,6 +181,32 @@ public sealed class ClockRate {
         }
     }
 
+    // Whether a tick that arrives now can be the time it was sent at: no fast time runs, the first SettleMs are over (nothing
+    // is measured before) and it lies no more than the bound ahead of the lowest offset kept and no more than lateMs behind it. Takes nothing.
+    public bool Holds(int tick, long now, long lateMs) {
+        lock (mutex) {
+            if (!started || now < settledAt || now < fastUntil) {
+                return false;
+            }
+            long late = offset + (now - lastNow - unchecked(tick - lastTick)) - Math.Min(floor, windowMin);
+            return late >= -boundMs && late <= lateMs;
+        }
+    }
+
+    // How long a tick that arrives now was held up by the line, 0 when it cannot be the time it was sent at (Holds).
+    public long HeldUp(int tick, long now, long lateMs) {
+        lock (mutex) {
+            return Holds(tick, now, lateMs) ? Math.Max(0, offset + (now - lastNow - unchecked(tick - lastTick)) - Math.Min(floor, windowMin)) : 0;
+        }
+    }
+
+    // How long the last tick taken lies behind the lowest offset kept, however long that is (Holds' bounds do not apply).
+    public long Late() {
+        lock (mutex) {
+            return started ? Math.Max(0, offset - Math.Min(floor, windowMin)) : 0;
+        }
+    }
+
     // Takes a tick the client sent and the server's time at its arrival. True when this tick starts a fast time
     // (once for the time; to be logged).
     public bool Add(int tick, long now) {
@@ -186,6 +241,40 @@ public sealed class ClockRate {
             bool wasFast = now < fastUntil;
             fastUntil = now + WindowMs;
             return !wasFast;
+        }
+    }
+}
+
+// A stat a cast's timing is measured by, with what it was a moment ago: the client learns of a change by packet, so a
+// cast it sent before that packet came was timed by the value before. The highest one in force within the slack counts
+// (SkillCastRules.BuffStateSlackMs), as a higher attack speed or cooldown reduction only shortens the time asked for.
+public sealed class RecentHighest {
+    private readonly object mutex = new();
+    private readonly List<(long Value, long EndedAt)> ended = [];
+    private long current = long.MinValue;
+
+    // The value from now on.
+    public void Set(long value, long now) {
+        lock (mutex) {
+            if (value < current) {
+                ended.Add((current, now));
+            }
+            current = value;
+            // Kept for a cast the line held up too: Highest is then asked for the time it was sent at.
+            ended.RemoveAll(old => old.Value <= value || !SkillCastRules.ChangedWithinSlack(old.EndedAt, now - SkillCastRules.HeldUpMs));
+        }
+    }
+
+    // long.MinValue when none was set.
+    public long Highest(long now) {
+        lock (mutex) {
+            long highest = current;
+            foreach ((long value, long endedAt) in ended) {
+                if (value > highest && SkillCastRules.ChangedWithinSlack(endedAt, now)) {
+                    highest = value;
+                }
+            }
+            return highest;
         }
     }
 }

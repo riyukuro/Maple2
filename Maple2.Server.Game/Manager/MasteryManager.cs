@@ -212,8 +212,7 @@ public class MasteryManager {
             return 0;
         }
 
-        MasteryError error = MasteryRules.GatherError(this[recipeMetadata.Type], recipeMetadata.RequiredMastery,
-            recipeMetadata.RequiredQuests.Count, HasRequiredQuest(recipeMetadata));
+        MasteryError error = GatherError(recipeMetadata);
         if (error != 0) {
             session.Send(MasteryPacket.Error(error));
             return 0;
@@ -234,6 +233,11 @@ public class MasteryManager {
             gathers++;
         }
         return gathers;
+    }
+
+    // The life skill level and the quest the recipe asks for, the same for a gather by hand and an automatic one.
+    public MasteryError GatherError(MasteryRecipeTable.Entry recipe) {
+        return MasteryRules.GatherError(this[recipe.Type], recipe.RequiredMastery, recipe.RequiredQuests.Count, HasRequiredQuest(recipe));
     }
 
     private void GatherOnce(MasteryRecipeTable.Entry recipeMetadata, Vector3 position, Vector3 rotation) {
