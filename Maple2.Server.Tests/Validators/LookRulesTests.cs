@@ -111,6 +111,21 @@ public class LookRulesTests {
         });
     }
 
+    // Every mix of an old and a new ingest: an item without its limits takes any value, a palette table without the client's
+    // mark takes any value of a palette the item has.
+    [Test]
+    public void AnOldTableBesideANewOne_RefusesNoOfferedOrOldValue([Values] bool oldItems, [Values] bool oldPalettes) {
+        ColorPaletteTable palettes = Palettes with { ClientRows = !oldPalettes };
+        ItemMetadata hair = Item(EquipSlot.HR, oldItems ? null : new ItemMetadataLook(Own, true) { Hair = new HairLook([new LookSize(0.5f, 1f, [])], [], false) });
+        bool Offered(HairAppearance look) => LookRules.IsOffered(look, null, hair, palettes, Mix);
+        Assert.Multiple(() => {
+            Assert.That(Offered(new HairAppearance(new EquipColor(A, B, C, Own, 0), 0.7f, frontLength: 0.7f)), Is.True, "offered");
+            Assert.That(Offered(new HairAppearance(new EquipColor(Mixed, B, Mixed, 0), 0.7f, frontLength: 0.7f)), Is.True, "mixed");
+            Assert.That(Offered(new HairAppearance(new EquipColor(A, Mixed, C, Own, 0), 0.7f, frontLength: 0.7f)), Is.EqualTo(oldItems || oldPalettes), "another row's values");
+            Assert.That(Offered(new HairAppearance(new EquipColor(A, B, C, Own, 0), 7f, frontLength: 0.7f)), Is.EqualTo(oldItems), "too long");
+        });
+    }
+
     [TestCase(0.5f, 1f, true)]
     [TestCase(0.499f, 1f, true, Description = "within float error of the end")]
     [TestCase(0.495f, 1f, false)]
