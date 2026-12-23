@@ -11,7 +11,6 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game.Manager;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using Serilog;
 using StoredItem = Maple2.Model.Game.Item;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -54,9 +53,9 @@ public class UgcConfirmItemTests {
     });
 
     // A full bag and a failed mail write: the confirmed design's row stays the character's (the next login places
-    // or mails it) and the failure is logged. Before, the result was not read and nothing was logged.
+    // or mails it).
     [Test]
-    public void FullBagAndFailedMail_KeepsTheRowAndLogs() {
+    public void FullBagAndFailedMail_KeepsTheRow() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
             [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
@@ -65,33 +64,26 @@ public class UgcConfirmItemTests {
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(Town));
         session.Currency.Meso = 5000;
-        var errors = new List<string>();
-        ILogger before = Log.Logger;
-        try {
-            Log.Logger = new LoggerConfiguration().WriteTo.Sink(new ErrorLines(errors)).CreateLogger();
-            var handler = new UgcHandler {
-                WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
-                    NullLogger<WebStorage>.Instance),
-                ItemMetadata = session.ItemMetadata,
-                TableMetadata = test.TableMetadata,
-                World = null!,
-            };
-            handler.Handle(session, Packet(session, 1, 0));
-            StoredItem staged = session.StagedUgcItem!;
-            BagSplitTests.Bag(session, staged, (short) (session.Item.Inventory.Filter(_ => true, staged.Inventory).Count + 1), locked: 1);
-            test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Modified
-                                                                                   && entry.Entity.GetType().Name == "Item");
-            handler.Handle(session, Packet(session, 3, staged.Template!.Id));
-        } finally {
-            Log.Logger = before;
-            test.FailSave = null;
-        }
+        var handler = new UgcHandler {
+            WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
+                NullLogger<WebStorage>.Instance),
+            ItemMetadata = session.ItemMetadata,
+            TableMetadata = test.TableMetadata,
+            World = null!,
+        };
+        handler.Handle(session, Packet(session, 1, 0));
+        StoredItem staged = session.StagedUgcItem!;
+        BagSplitTests.Bag(session, staged, (short) (session.Item.Inventory.Filter(_ => true, staged.Inventory).Count + 1), locked: 1);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Modified
+                                                                               && entry.Entity.GetType().Name == "Item");
+        handler.Handle(session, Packet(session, 3, staged.Template!.Id));
+        test.FailSave = null;
 
         using var context = new Ms2Context(test.Options);
         List<long> owners = context.Item.Where(row => row.ItemId == Design && !row.IsLocked).Select(row => row.OwnerId).ToList();
         Assert.Multiple(() => {
             Assert.That(owners, Is.EqualTo(new[] { test.CharacterId }));
-            Assert.That(errors.Count(line => line.Contains("neither added nor mailed")), Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(Design).All(item => item.IsLocked), Is.True, "not in the bag");
         });
     }
 
@@ -333,13 +325,5 @@ public class UgcConfirmItemTests {
             Assert.That(context.Item.Count(row => row.ItemId == Furniture), Is.Zero);
             Assert.That(session.Item.Furnishing.GetItem(Furniture), Is.Null);
         });
-    }
-
-    private sealed class ErrorLines(List<string> errors) : Serilog.Core.ILogEventSink {
-        public void Emit(Serilog.Events.LogEvent logEvent) {
-            if (logEvent.Level >= Serilog.Events.LogEventLevel.Error) {
-                errors.Add(logEvent.RenderMessage());
-            }
-        }
     }
 }

@@ -121,6 +121,23 @@ public class UgcHandler : FieldPacketHandler {
         if (!stored) {
             Logger.Error("UGC fee of {UgcUid} for {CharacterId} not stored now, left to the next save", fee.UgcUid, session.CharacterId);
         }
+        CountMeretFee(session, fee);
+    }
+
+    // The voucher that paid a design, written with the design's row: the coupon's own row given up and the bag with the
+    // stack it came from lowered. A fee in currency is stored by the purchase save itself.
+    private static bool SaveVoucher(GameSession session, GameStorage.Request db, UgcPendingFee fee) {
+        if (fee.VoucherItemId == 0) {
+            return true;
+        }
+        if (fee.TakenVoucher is { Uid: > 0 } voucher && !db.SaveItems(0, voucher)) {
+            return false;
+        }
+        session.Item.Inventory.Save(db);
+        return true;
+    }
+
+    private static void CountMeretFee(GameSession session, UgcPendingFee fee) {
         if (fee.VoucherItemId == 0 && fee.Currency is MeretMarketCurrencyType.Meret or MeretMarketCurrencyType.RedMeret) {
             session.Currency.ReportMeretSpent(-fee.Amount);
         }
@@ -644,28 +661,23 @@ public class UgcHandler : FieldPacketHandler {
                     UgcFeeRefund.GiveBack(session, paidFee);
                     return;
                 }
+                StoreFee(session, paidFee!);
             } else {
-                using GameStorage.Request db = session.GameStorage.Context();
-                Item? newAdd = db.CreateItem(session.CharacterId, item);
-                if (newAdd == null) {
+                // The design and its fee are stored in one transaction. Before, the design's row was written first and the
+                // fee after it, so a crash in between kept the design and gave the fee back.
+                StoredGift? gift = StoredGift.Store(session, [item], alsoSave: db => SaveVoucher(session, db, paidFee!));
+                if (gift == null) {
                     // The fee was taken at the upload and the upload is finished: it goes back, as for a failed upload
                     // (Ugc 0). Before, it was lost. Chosen here: no answer is sent, as before.
                     Logger.Error("Failed to create UGC item {ItemId} for {CharacterId}; its fee is given back", item.Id, session.CharacterId);
                     UgcFeeRefund.GiveBack(session, paidFee);
                     return;
                 }
-
-                uid = newAdd.Uid;
-                // The row is the character's already, so an item neither the bag nor the mail takes (a full bag and a
-                // failed mail write) is not lost: it stays out of the bag, and the next login places or mails it.
-                // Its result was not read before; it is logged now.
-                if (!session.Item.AddOrMail(newAdd, notifyNew: true)) {
-                    Logger.Error("UGC item {ItemUid} ({ItemId}) of {CharacterId} neither added nor mailed; its row stays the character's",
-                        newAdd.Uid, newAdd.Id, session.CharacterId);
-                }
+                uid = gift.Row(item).Uid;
+                gift.Hand();
+                CountMeretFee(session, paidFee!);
             }
 
-            StoreFee(session, paidFee!);
             session.Send(UgcPacket.UpdateItem(session.Player.ObjectId, uid, item, ugcMetadata.CreatePrice, info.Type));
             // A design made from a template counts with its kind (70400058 "Craft 1 template in the workshop":
             // codes 1 item, 2 furniture, 7 mount, the three kinds made here).

@@ -127,23 +127,6 @@ public class MicrogameHandler : FieldPacketHandler {
         return items;
     }
 
-    // Puts each item in the inventory when the whole amount fits, else in the mail; the items delivered either way.
-    // The room is checked first: an Add over the slot maximum fills the stacks before it finds the slots short,
-    // and mailing the full amount after that gave the filled part twice.
-    private static List<Item> Deliver(GameSession session, List<Item> items, int eventId) {
-        var delivered = new List<Item>();
-        foreach (Item item in items) {
-            bool added = session.Item.Inventory.HasRoomFor(item) && session.Item.Inventory.Add(item, true);
-            if (added || session.Item.MailOrKeep(item)) {
-                delivered.Add(item);
-                continue;
-            }
-            Log.Error("Microgame reward of event {EventId} for {CharacterId}: item {ItemId} could not be added or mailed",
-                eventId, session.CharacterId, item.Id);
-        }
-        return delivered;
-    }
-
     // An invite or game of either microgame.
     private static bool IsBusy(FieldManager field, long characterId) {
         return field.Rps.IsBusy(characterId) || field.CoupleDance.IsBusy(characterId);
@@ -277,14 +260,15 @@ public class MicrogameHandler : FieldPacketHandler {
         }
         // Both tickets were found above; a consume that still fails ends the game without a count (the other ticket
         // is not taken when the first one failed).
-        bool inviterPaid = inviter.Session.Item.Inventory.Consume(inviterTicket.Uid, 1);
-        bool inviteePaid = inviterPaid && invitee.Session.Item.Inventory.Consume(inviteeTicket.Uid, 1);
+        List<(Item Item, int Amount)>? inviterPaid = inviter.Session.Item.Inventory.ConsumeToPutBack([(inviterTicket.Uid, 1)]);
+        bool inviteePaid = inviterPaid != null && invitee.Session.Item.Inventory.Consume(inviteeTicket.Uid, 1);
         if (!inviteePaid) {
-            if (inviterPaid) {
-                // The game does not count, so the inviter gets the ticket back.
+            if (inviterPaid != null) {
+                // The game does not count, so the inviter gets that ticket back. Before, a new one came, stored at once
+                // beside the row of the one taken, so a crash before the next session save left both.
                 Log.Error("RPS event {EventId}: ticket of {Invitee} not consumed after the ticket of {Inviter} was; giving it back",
                     gameEvent.Id, game.Invitee, game.Inviter);
-                Deliver(inviter.Session, CreateRewards(inviter.Session, [new RewardItem(rps.GameTicketId, (short) inviterTicket.Rarity, 1)], gameEvent.Id), gameEvent.Id);
+                inviter.Session.Item.Inventory.PutBack(inviterPaid);
             }
             inviter.Session.Send(MicrogamePacket.Failed(game.Invitee, RpsRules.ReasonFailed));
             invitee.Session.Send(MicrogamePacket.Failed(game.Inviter, RpsRules.ReasonFailed));
