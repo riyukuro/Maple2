@@ -268,7 +268,12 @@ public class MicrogameHandler : FieldPacketHandler {
                 // beside the row of the one taken, so a crash before the next session save left both.
                 Log.Error("RPS event {EventId}: ticket of {Invitee} not consumed after the ticket of {Inviter} was; giving it back",
                     gameEvent.Id, game.Invitee, game.Inviter);
-                inviter.Session.Item.Inventory.PutBack(inviterPaid);
+                // With no free slot left for it a new one goes by mail, stored in one save with the bag without the
+                // one taken.
+                if (!inviter.Session.Item.Inventory.PutBack(inviterPaid)
+                    && (inviter.Session.Item.CreateItem(rps.GameTicketId) is not { } ticket || !inviter.Session.Item.MailWithBag(ticket))) {
+                    Log.Error("RPS event {EventId}: ticket {ItemId} of {Inviter} not given back", gameEvent.Id, rps.GameTicketId, game.Inviter);
+                }
             }
             inviter.Session.Send(MicrogamePacket.Failed(game.Invitee, RpsRules.ReasonFailed));
             invitee.Session.Send(MicrogamePacket.Failed(game.Inviter, RpsRules.ReasonFailed));

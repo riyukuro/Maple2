@@ -61,4 +61,33 @@ public class ChangeAttributesScrollCostTests {
             Assert.That(context.Item.Count(row => row.ItemId == ScrollId && row.OwnerId == test.CharacterId), Is.EqualTo(1));
         });
     }
+
+    // The lock item cannot be taken: the scroll comes back as the same item, with its one row, whether it was the last
+    // of its stack or not, and the next save of the bag keeps the row.
+    [TestCase(1)]
+    [TestCase(3)]
+    public void LockItemNotTaken_GivesTheScrollBack(int scrolls) {
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(ScrollId), TestGameSession.Metadata(LockId));
+        GameSession session = test.Start();
+        Item scroll = Held(session, ScrollId);
+        scroll.Amount = scrolls;
+        Item notHeld = session.Field!.ItemDrop.CreateItem(LockId)!;
+
+        ChangeAttributesScrollError error;
+        lock (session.Item) {
+            error = ChangeAttributesScrollHandler.TakeCosts(session, scroll, notHeld);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Save(db);
+        }
+
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(error, Is.EqualTo(ChangeAttributesScrollError.s_itemremake_error_server_fail_lack_lock_consume_item));
+            Assert.That(session.Item.Inventory.Find(ScrollId).Select(item => (item.Uid, item.Amount)), Is.EqualTo(new[] { (scroll.Uid, scrolls) }));
+            Assert.That(context.Item.Where(row => row.ItemId == ScrollId && row.OwnerId == test.CharacterId)
+                .Select(row => new { row.Id, row.Amount }).ToArray().Select(row => (row.Id, row.Amount)), Is.EqualTo(new[] { (scroll.Uid, scrolls) }));
+        });
+    }
 }
