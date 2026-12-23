@@ -459,8 +459,8 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
 
-        int colorIndex = Random.Shared.Next(palette.Count);
-        ColorPaletteTable.Entry? colorEntry = palette.Values.ElementAtOrDefault(colorIndex);
+        // A row's index is its colorSN, the palette's key: rows may be missing between.
+        (int colorIndex, ColorPaletteTable.Entry? colorEntry) = palette.ElementAtOrDefault(Random.Shared.Next(palette.Count));
         if (colorEntry == null) {
             Refuse(session);
             return;

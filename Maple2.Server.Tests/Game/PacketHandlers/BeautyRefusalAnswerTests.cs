@@ -224,6 +224,15 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
     }
 
+    // The index stored with a random hair's color is the row's own number: the palette here has the one row 7.
+    [Test]
+    public void ARandomHairHasTheNumberOfItsColor() {
+        Start(type: BeautyShopType.Random);
+        Pick();
+        Assert.That(session.Item.Equips.Get(EquipSlot.HR)?.Id, Is.EqualTo(Other));
+        Assert.That(session.Item.Equips.Get(EquipSlot.HR)?.Appearance?.Color, Is.EqualTo(new EquipColor(new Color(1, 2, 3, 255), default, default, Constant.HairPaletteId, 7)));
+    }
+
     [TestCase(true, ShopCurrencyType.Meso)]
     [TestCase(false, ShopCurrencyType.GameMeret)]
     public void ADyeNotPaid_HasOneAnswer(bool voucher, ShopCurrencyType currency) {
