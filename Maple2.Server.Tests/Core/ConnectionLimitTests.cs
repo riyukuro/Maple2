@@ -83,9 +83,15 @@ public class ConnectionLimitTests {
             return client;
         }
 
-        // Connects and reads the first byte of the hello. False for a connection the server closed instead.
+        // Connects and reads the first byte of the hello. False for a connection the server closed instead; one closed
+        // before the connect returned fails the connect itself.
         public bool Served(out TcpClient client) {
-            client = Connect();
+            try {
+                client = Connect();
+            } catch (SocketException ex) when (ex.SocketErrorCode is SocketError.Shutdown or SocketError.ConnectionReset) {
+                client = clients[^1];
+                return false;
+            }
             return ReadsHello(client);
         }
 
