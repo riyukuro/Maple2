@@ -32,6 +32,12 @@ public partial class ChannelService {
                 HomeArchitectScore.Apply(server.FindHome(request.ArchitectScore.OwnerId), server.GetSessionByAccountId(request.ArchitectScore.OwnerId),
                     request.ArchitectScore.Current, request.ArchitectScore.Total);
                 break;
+            case FieldPlotRequest.RequestOneofCase.HomeVisitorsOut:
+                // On the home's thread, as a plot's change.
+                if (server.FindHome(request.HomeVisitorsOut.OwnerId) is { } visited) {
+                    visited.RunOnField(() => HomeVisitors.MoveOut(visited, request.HomeVisitorsOut.VisitorId));
+                }
+                break;
             case FieldPlotRequest.RequestOneofCase.None:
             default:
                 logger.Error("Invalid request type for UpdateFieldPlot: {RequestType}", request.RequestCase);
