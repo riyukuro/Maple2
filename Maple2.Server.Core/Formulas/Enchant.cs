@@ -16,6 +16,52 @@ public static class Enchant {
     private static float[] LV_70_ENCHANT_CHAOS_ONYX_MULTIPLIER = [1, 1, 1, 1.333f, 1.333f, 2.25f, 2.25f, 2.25f, 2.25f, 8f, 8f, 12f, 12f, 16f, 16f];
     private static float[] CHAOS_ONYX_RARITY_MULTIPLIER = [0, 0, 1.237f, 1.5548f, 1.9216f, 2.3115f, 2.7794f];
 
+    // Peachy's materials per try and grade for the level 50 rarity 4 two-hand weapon the server always charged, for
+    // every item: onyx, chaos onyx, crystal fragments. Now only the steps between the grades are taken from it.
+    private static readonly int[][] PEACHY_STEPS = [
+        [802, 4, 20],
+        [802, 4, 20],
+        [802, 4, 20],
+        [579, 2, 15],
+        [611, 2, 16],
+        [872, 4, 21],
+        [604, 2, 15],
+        [826, 3, 21],
+        [1133, 3, 29],
+        [2238, 6, 31],
+        [4828, 13, 78],
+        [6148, 16, 66],
+        [7347, 19, 79],
+        [6374, 17, 69],
+        [7784, 20, 84],
+    ];
+
+    // What one Peachy try took at the grade while the price was the same for every item. The exp of tries made then is
+    // paid back at it.
+    public static List<IngredientInfo> GetPeachyFixedCost(int grade) {
+        return [
+            new IngredientInfo(ItemTag.Onix, PEACHY_STEPS[grade][0]),
+            new IngredientInfo(ItemTag.ChaosOnix, PEACHY_STEPS[grade][1]),
+            new IngredientInfo(ItemTag.CrystalPiece, PEACHY_STEPS[grade][2]),
+        ];
+    }
+
+    // One Peachy try: each material is Ophelia's grade 0 count for the item times the material's step at the grade, at
+    // least 1. In KMS2 the first grade costs the same at both (two items staged at both, every material equal). The
+    // steps of the later grades for other items are chosen, not proven.
+    public static List<IngredientInfo> GetPeachyCost(Item item, int grade) {
+        return [
+            Step(GetOnyxCost(item, 0), 0),
+            Step(GetChaosOnyxCost(item, 0), 1),
+            Step(GetCrystalFragmentCost(item, 0), 2),
+        ];
+
+        IngredientInfo Step(IngredientInfo first, int material) {
+            double amount = (double) first.Amount * PEACHY_STEPS[grade][material] / PEACHY_STEPS[0][material];
+            return new IngredientInfo(first.Tag, Math.Max(1, (int) Math.Round(amount, MidpointRounding.AwayFromZero)));
+        }
+    }
+
     // The materials have no row for rarity 1 to 3 above level 50, so an enchant there was free: rarity 4 is the floor.
     private static int CostRarity(Item item) {
         return item.Metadata.Limit.Level > 50 ? Math.Max(4, item.Rarity) : item.Rarity;
@@ -23,22 +69,23 @@ public static class Enchant {
 
     public static List<IngredientInfo> GetEnchantCost(Item item) {
         List<IngredientInfo> costs = [];
-        IngredientInfo onyx = GetOnyxCost(item);
+        int grade = item.Enchant?.Enchants ?? 0;
+        IngredientInfo onyx = GetOnyxCost(item, grade);
         if (onyx.Amount > 0) {
             costs.Add(onyx);
         }
-        IngredientInfo chaosOnyx = GetChaosOnyxCost(item);
+        IngredientInfo chaosOnyx = GetChaosOnyxCost(item, grade);
         if (chaosOnyx.Amount > 0) {
             costs.Add(chaosOnyx);
         }
-        IngredientInfo crystalFragment = GetCrystalFragmentCost(item);
+        IngredientInfo crystalFragment = GetCrystalFragmentCost(item, grade);
         if (crystalFragment.Amount > 0) {
             costs.Add(crystalFragment);
         }
 
         return costs;
     }
-    private static IngredientInfo GetOnyxCost(Item item) {
+    private static IngredientInfo GetOnyxCost(Item item, int enchantLevel) {
         int itemLevel = item.Metadata.Limit.Level;
         double cost = 0;
         if (itemLevel is >= 20 and <= 50) {
@@ -68,8 +115,6 @@ public static class Enchant {
         }
 
         cost = ItemTypeMultiplier(item.Type, cost);
-
-        int enchantLevel = item.Enchant?.Enchants ?? 0;
         if (itemLevel <= 50) {
             cost *= LV_50_ENCHANT_ONYX_MULTIPLIER[enchantLevel];
         } else {
@@ -79,7 +124,7 @@ public static class Enchant {
         return new IngredientInfo(ItemTag.Onix, (int) Math.Round(cost));
     }
 
-    private static IngredientInfo GetCrystalFragmentCost(Item item) {
+    private static IngredientInfo GetCrystalFragmentCost(Item item, int enchantLevel) {
         int itemLevel = item.Metadata.Limit.Level;
         double cost = 0;
         if (itemLevel is >= 20 and <= 50) {
@@ -114,7 +159,6 @@ public static class Enchant {
         }
 
         cost = ItemTypeMultiplier(item.Type, cost);
-        int enchantLevel = item.Enchant?.Enchants ?? 0;
         if (itemLevel <= 50) {
             cost *= LV_50_ENCHANT_CRYSTAL_FRAGMENT_MULTIPLIER[enchantLevel];
         } else {
@@ -125,7 +169,7 @@ public static class Enchant {
         return new IngredientInfo(ItemTag.CrystalPiece, (int) cost);
     }
 
-    private static IngredientInfo GetChaosOnyxCost(Item item) {
+    private static IngredientInfo GetChaosOnyxCost(Item item, int enchantLevel) {
         int itemLevel = item.Metadata.Limit.Level;
         double cost = 0;
         if (itemLevel is >= 20 and <= 50) {
@@ -150,7 +194,6 @@ public static class Enchant {
         }
 
         cost = ItemTypeMultiplier(item.Type, cost);
-        int enchantLevel = item.Enchant?.Enchants ?? 0;
         if (itemLevel <= 50) {
             cost *= LV_50_ENCHANT_CHAOS_ONYX_MULTIPLIER[enchantLevel];
         } else {

@@ -24,35 +24,6 @@ public class ItemEnchantManager {
     private static readonly int[] FodderRate = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 7, 5, 4, 2];
     private static readonly int[] FailCharge = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 4, 5];
 
-    private static readonly IngredientInfo[][] PeachyCost = new IngredientInfo[15][];
-
-    // TODO: Dynamic catalysts
-    static ItemEnchantManager() {
-        PeachyCost[0] = Build(802, 4, 20); // 1x
-        PeachyCost[1] = Build(802, 4, 20); // 1x
-        PeachyCost[2] = Build(802, 4, 20); // 1x
-        PeachyCost[3] = Build(579, 2, 15); // 2x
-        PeachyCost[4] = Build(611, 2, 16); // 2x
-        PeachyCost[5] = Build(872, 4, 21); // 2x
-        PeachyCost[6] = Build(604, 2, 15); // 4x
-        PeachyCost[7] = Build(826, 3, 21); // 4x
-        PeachyCost[8] = Build(1133, 3, 29); // 4x
-        PeachyCost[9] = Build(2238, 6, 31); // 5x
-        PeachyCost[10] = Build(4828, 13, 78); // 3x
-        PeachyCost[11] = Build(6148, 16, 66); // 5x
-        PeachyCost[12] = Build(7347, 19, 79); // 5x
-        PeachyCost[13] = Build(6374, 17, 69); // 8x
-        PeachyCost[14] = Build(7784, 20, 84); // 8x
-
-        IngredientInfo[] Build(int onyx, int chaosOnyx, int crystalFragment) {
-            return [
-                new IngredientInfo(ItemTag.Onix, onyx),
-                new IngredientInfo(ItemTag.ChaosOnix, chaosOnyx),
-                new IngredientInfo(ItemTag.CrystalPiece, crystalFragment),
-            ];
-        }
-    }
-
     private readonly GameSession session;
     private readonly ILogger logger = Log.Logger.ForContext<ItemEnchantManager>();
 
@@ -447,7 +418,7 @@ public class ItemEnchantManager {
                 }
                 return true;
             case EnchantType.Peachy:
-                upgradeItem.Enchant.EnchantExp += force ? MaxExp : GainExp[enchants];
+                upgradeItem.Enchant.AddPeachyExp(force ? MaxExp : GainExp[enchants]);
                 if (upgradeItem.Enchant.EnchantExp >= MaxExp) {
                     upgradeItem.Enchant.EnchantExp = 0;
                     ApplyEnchantStats();
@@ -483,8 +454,13 @@ public class ItemEnchantManager {
     // Makes every refund stack first and gives them only when all were made; false (nothing given) otherwise.
     private bool PayBackExp(int enchants, int exp) {
         var refund = new List<Item>();
-        foreach (IngredientInfo ingredient in PeachyCost[enchants]) {
-            int amount = ItemEnchantRules.ExpPayback(exp, GainExp[enchants], ingredient.Amount);
+        // Each part of the exp comes back at the price its tries were paid at: the item's own, or for exp made before
+        // items had their own, the one price of that time.
+        int priced = upgradeItem!.Enchant!.ItemPriceExp;
+        List<IngredientInfo> itemPrice = Core.Formulas.Enchant.GetPeachyCost(upgradeItem, enchants);
+        List<IngredientInfo> fixedPrice = Core.Formulas.Enchant.GetPeachyFixedCost(enchants);
+        foreach ((IngredientInfo ingredient, IngredientInfo before) in itemPrice.Zip(fixedPrice)) {
+            int amount = ItemEnchantRules.ExpPayback(priced, exp - priced, GainExp[enchants], ingredient.Amount, before.Amount);
             if (amount <= 0 || !TagItemIds.TryGetValue(ingredient.Tag, out int id) ||
                 !session.ItemMetadata.TryGet(id, out ItemMetadata? metadata)) {
                 continue;
@@ -510,7 +486,7 @@ public class ItemEnchantManager {
             }
         }
         // The exp is cleared here, before a stack can be mailed: that mail stores the item with the bag.
-        upgradeItem!.Enchant!.EnchantExp = 0;
+        upgradeItem.Enchant.EnchantExp = 0;
         // A full bag mails a stack with the bag and the worn items (the try's price taken, the exp cleared) in one
         // save (MailWithBag); alone, as before, only when that save fails.
         foreach (Item item in refund) {
@@ -595,7 +571,7 @@ public class ItemEnchantManager {
         }
 
         int enchants = upgradeItem.Enchant?.Enchants ?? 0;
-        IEnumerable<IngredientInfo> costs = Type == EnchantType.Peachy ? PeachyCost[enchants] : Core.Formulas.Enchant.GetEnchantCost(upgradeItem);
+        IEnumerable<IngredientInfo> costs = Type == EnchantType.Peachy ? Core.Formulas.Enchant.GetPeachyCost(upgradeItem, enchants) : Core.Formulas.Enchant.GetEnchantCost(upgradeItem);
         foreach (IngredientInfo cost in costs) {
             yield return cost;
         }

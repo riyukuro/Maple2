@@ -127,6 +127,56 @@ public class ItemEnchantKrRulesTests {
         Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(30000));
     }
 
+    // A Peachy try takes the item's own price and its exp is paid back at that price: a tenth of what the tries took.
+    [TestCase(1)]
+    [TestCase(3)]
+    public void Ophelia_PaysBackNewPeachyExpAtTheItemsPrice(int tries) {
+        GameSession session = Login(4, new ItemEnchant(enchants: 6), gearId: 11600001);
+        Item item = session.Item.Inventory.Get(gear.Uid)!;
+        Dictionary<ItemTag, int> price = Maple2.Server.Core.Formulas.Enchant.GetPeachyCost(item, 6).ToDictionary(c => c.Tag, c => c.Amount);
+        Assert.That(price[ItemTag.Onix], Is.LessThan(604), "gloves cost less than the old price");
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        for (int i = 0; i < tries; i++) {
+            Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+        }
+        int spent = 30000 - Held(session, ItemTag.Onix);
+        Assert.That(spent, Is.EqualTo(tries * price[ItemTag.Onix]));
+        Assert.That((item.Enchant!.EnchantExp, item.Enchant.ItemPriceExp), Is.EqualTo((tries * 2500, tries * 2500)));
+
+        int cost = Maple2.Server.Core.Formulas.Enchant.GetEnchantCost(item).Single(c => c.Tag == ItemTag.Onix).Amount;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+
+        Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(30000 - spent - cost + spent / 10));
+        Assert.That((item.Enchant.EnchantExp, item.Enchant.ItemPriceExp), Is.EqualTo((0, 0)));
+    }
+
+    // Exp made while every item cost the same (a stored item has only its total) and exp made since, on one item:
+    // each part comes back at the price it was paid at, also after a save.
+    [Test]
+    public void Ophelia_PaysBackOldAndNewExpEachAtItsPrice() {
+        GameSession session = Login(4, new ItemEnchant(enchants: 6, enchantExp: 5000), gearId: 11600001);
+        Item item = session.Item.Inventory.Get(gear.Uid)!;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+        int spent = 30000 - Held(session, ItemTag.Onix);
+        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Inventory.Save(db);
+        }
+        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
+            ItemEnchant stored = db.GetItem(gear.Uid)!.Enchant!;
+            Assert.That((stored.EnchantExp, stored.ItemPriceExp), Is.EqualTo((7500, 2500)));
+            ItemEnchant copy = stored.Clone();
+            Assert.That((copy.EnchantExp, copy.ItemPriceExp), Is.EqualTo((7500, 2500)));
+        }
+
+        int cost = Maple2.Server.Core.Formulas.Enchant.GetEnchantCost(item).Single(c => c.Tag == ItemTag.Onix).Amount;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+
+        Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(30000 - spent - cost + (2 * 604 + spent) / 10));
+    }
+
     // Peachy exp of 7500 at grade 6 (2500 a try) is three tries of 604 onyx, 2 chaos onyx and 15 fragments: an
     // Ophelia try clears it and gives back a tenth, rounded down (181, 0, 4), on top of its own cost.
     [Test]

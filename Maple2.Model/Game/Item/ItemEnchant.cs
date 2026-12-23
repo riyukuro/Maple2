@@ -8,7 +8,17 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     public static readonly ItemEnchant Default = new ItemEnchant();
 
     public int Enchants { get; set; }
-    public int EnchantExp { get; set; }
+    private int enchantExp;
+    public int EnchantExp {
+        get => enchantExp;
+        set {
+            enchantExp = value;
+            ItemPriceExp = Math.Clamp(ItemPriceExp, 0, Math.Max(0, value));
+        }
+    }
+    // The part of EnchantExp made by tries at the item's own Peachy price. The rest is older: it was made while every
+    // item cost the same, and is paid back at that price. Server only, never sent.
+    public int ItemPriceExp { get; private set; }
     // Enchant based peachy charges, otherwise always require 10 charges
     public byte EnchantCharges { get; set; }
     public int Charges { get; set; }
@@ -16,8 +26,9 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     public readonly Dictionary<BasicAttribute, BasicOption> BasicOptions;
 
     public ItemEnchant(int enchants = 0, int enchantExp = 0, byte enchantCharges = 1, int charges = 0,
-                       Dictionary<BasicAttribute, BasicOption>? basicOptions = null) {
+                       Dictionary<BasicAttribute, BasicOption>? basicOptions = null, int itemPriceExp = 0) {
         Enchants = enchants;
+        ItemPriceExp = itemPriceExp;
         EnchantExp = enchantExp;
         EnchantCharges = enchantCharges;
         Charges = charges;
@@ -25,7 +36,14 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     }
 
     public ItemEnchant Clone() {
-        return new ItemEnchant(Enchants, EnchantExp, EnchantCharges, Charges, new Dictionary<BasicAttribute, BasicOption>(BasicOptions));
+        return new ItemEnchant(Enchants, EnchantExp, EnchantCharges, Charges, new Dictionary<BasicAttribute, BasicOption>(BasicOptions), ItemPriceExp);
+    }
+
+    // The exp of one Peachy try, paid at the item's own price.
+    public void AddPeachyExp(int gain) {
+        int priced = ItemPriceExp + gain;
+        EnchantExp += gain;
+        ItemPriceExp = priced;
     }
 
     public void WriteTo(IByteWriter writer) {
