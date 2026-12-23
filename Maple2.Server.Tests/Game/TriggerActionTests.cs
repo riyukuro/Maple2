@@ -1373,6 +1373,12 @@ public class TriggerFieldStateTests : TriggerTestBase {
         FieldSkill region = Field.DebugFieldSkills.Single();
         region.Update(region.NextTick);
         Assert.That(region.NextTick, Is.EqualTo(long.MaxValue));
+        // It stands a little longer (SplashTiming.LingerMs), then goes.
+        long fired = Field.FieldTick;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs);
+        region.Update(Field.FieldTick);
+        Assert.That(Field.DebugFieldSkills, Is.EqualTo(new[] { region }));
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs + 1);
         region.Update(Field.FieldTick);
         Assert.That(Field.DebugFieldSkills, Is.Empty);
         ByteReader removed = Sent(SendOp.RegionSkill).Single();
