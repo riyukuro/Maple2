@@ -232,6 +232,13 @@ public static class DamageCalculator {
             return DamageType.Block;
         }
 
+        // compulsionType 1 (Hit): the hit cannot be evaded. In KMS2 and GMS2 packets none of about 9,500 hits of such
+        // attacks is a Miss, against 2 to 4 % of the others; one of them was blocked by a target with perfect guard, so
+        // the blocks above stay. Chosen here: it holds against an evasion compulsion and True Evasion too.
+        if (property.CannotBeEvaded) {
+            return null;
+        }
+
         // Check evase
         if (Damage.TriggerCompulsionEvent(target.Buffs.TotalCompulsionRate(BuffCompulsionEventType.EvasionChanceOverride, property.SkillId))) {
             return DamageType.Miss;

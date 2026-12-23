@@ -2338,6 +2338,10 @@ public partial class FieldManager {
         if (Players.TryRemove(objectId, out fieldPlayer)) {
             CommitPlot(fieldPlayer.Session);
             fieldPlayer.Session.Ride.LeaveField(this);
+            // Its last synced state stays the skill state for ever: a region that depends on it ends here.
+            foreach (FieldSkill region in fieldSkills.Values) {
+                region.HolderLeft(fieldPlayer);
+            }
             foreach (FieldPet pet in Pets.Values) {
                 pet.TamerLeft(fieldPlayer);
             }
