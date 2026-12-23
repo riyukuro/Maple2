@@ -25,6 +25,8 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
             return false;
         }
 
+        // Before any wait for room: what the receive thread has now is this packet's.
+        (long arrived, long since) = (session.LastReceivedMs, session.ReceivedSince);
         // No field: the session has not entered one (a game session gets its field in EnterServer and keeps one
         // after). The packet is dropped; before, it ran on the receive thread with no field.
         FieldManager? field = session.Field;
@@ -39,7 +41,10 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
 
         byte[] bufferCopy = ArrayPool<byte>.Shared.Rent(packet.Length);
         Array.Copy(packet.Buffer, bufferCopy, packet.Length);
-        var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position);
+        var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position) {
+            ArrivedMs = arrived,
+            SinceMs = since,
+        };
 
         field.QueuePacket(handler, session, packetCopy);
         queuedOn = field;

@@ -74,8 +74,8 @@ public record FieldBoxColliderEntity(
     bool IsWhiteBox,
     bool IsFluid,
     MapAttribute MapAttribute,
-    // The client's PhysX shape group: a whitebox's PropCollisionGroup (worldservice_1.cpp:3748-3756), 9 for a cube's
-    // GeneratePhysX box (cubemapinformationservice_3.cpp:4342).
+    // The client's PhysX shape group: a whitebox's PropCollisionGroup (worldservice_1.cpp:3748-3756), 9 for a
+    // GeneratePhysX box (cubemapinformationservice_3.cpp:4342) but one whose own PropCollisionGroup is neither 0 nor 9.
     ushort CollisionGroup) : FieldEntity(Id, Position, Rotation, Scale, Bounds);
 
 public record FieldMeshColliderEntity(

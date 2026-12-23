@@ -17,7 +17,35 @@ public class SightBlockerTests {
     private static readonly FieldEntityId Id = new(0, 0, string.Empty);
 
     private static FieldBoxColliderEntity Box(Vector3 min, Vector3 max, bool fluid = false, float rotationZ = 0, ushort group = 9) {
-        return new FieldBoxColliderEntity(Id, 0.5f * (min + max), new Vector3(0, 0, rotationZ), 1f, new BoundingBox3(min, max), max - min, false, fluid, MapAttribute.grass, group);
+        Vector3 size = max - min;
+        if (rotationZ is 90 or 270) {
+            size = new Vector3(size.Y, size.X, size.Z); // the box's own, before the turn
+        }
+        return new FieldBoxColliderEntity(Id, 0.5f * (min + max with { Z = min.Z }), new Vector3(0, 0, rotationZ), 1f, new BoundingBox3(min, max), size, false, fluid, MapAttribute.grass, group);
+    }
+
+    // A whitebox 200 wide, 100 deep and 300 high as the map data holds it, its Bounds twice as wide and deep: the client's
+    // reaches half its size each way. A cube's generated box is not scaled with its entity.
+    [Test]
+    public void TheClientsBoxIsTested() {
+        var id = new FieldEntityId(0, 0, "box");
+        var white = new FieldBoxColliderEntity(id, new Vector3(300, 0, -150), Vector3.Zero, 1f,
+            new BoundingBox3(new Vector3(100, -100, -150), new Vector3(500, 100, 150)), new Vector3(200, 100, 300), true, false, MapAttribute.none, 0);
+        FieldBoxColliderEntity turned = white with { Rotation = new Vector3(0, 0, 90), Bounds = new BoundingBox3(new Vector3(200, -200, -150), new Vector3(400, 200, 150)) };
+        FieldBoxColliderEntity cube = white with { IsWhiteBox = false, Scale = 2, CollisionGroup = 9, Bounds = new BoundingBox3(new Vector3(100, -100, -150), new Vector3(500, 100, 450)) };
+        Assert.Multiple(() => {
+            Assert.That(Bounds(white), Is.EqualTo((new Vector3(200, -50, -150), new Vector3(400, 50, 150))));
+            Assert.That(Bounds(turned), Is.EqualTo((new Vector3(250, -100, -150), new Vector3(350, 100, 150))));
+            Assert.That(Bounds(cube), Is.EqualTo((new Vector3(200, -50, -150), new Vector3(400, 50, 150))));
+            foreach (FieldBoxColliderEntity box in new[] { white, cube }) {
+                Assert.That(SkillHitRules.SightBlocker(new Vector3(0, 80, 0), new Vector3(600, 80, 0), [box]), Is.Null, "beside it");
+                Assert.That(SkillHitRules.StepBlocker(new Vector3(0, 80, 0), new Vector3(600, 80, 0), [box]), Is.Null, "beside it");
+                Assert.That(SkillHitRules.SightBlocker(new Vector3(0, 40, 0), new Vector3(600, 40, 0), [box]), Is.SameAs(box));
+                Assert.That(SkillHitRules.StepBlocker(new Vector3(0, 40, 0), new Vector3(600, 40, 0), [box]), Is.SameAs(box));
+            }
+        });
+
+        static (Vector3, Vector3) Bounds(FieldBoxColliderEntity box) => (SkillHitRules.ClientBox(box).Min, SkillHitRules.ClientBox(box).Max);
     }
 
     private static readonly Vector3 Caster = new(0, 0, 0);
@@ -149,6 +177,18 @@ public class SightBlockerTests {
             Assert.That(SkillHitRules.StepBlocker(new Vector3(400, 0, 50), new Vector3(600, 0, 50), [Floor, Wall]), Is.Null, "past it");
             Assert.That(SkillHitRules.StepBlocker(new Vector3(0, 0, 400), new Vector3(600, 0, 400), [Floor, Wall]), Is.Null, "over it");
         });
+    }
+
+    // The step ends 5 short of the nearest box on its way, whatever the order they come in, as the client's ray does.
+    [Test]
+    public void AnArrowStep_EndsShortOfTheNearestBox() {
+        var from = new Vector3(0, 0, 50);
+        FieldBoxColliderEntity behind = Box(new Vector3(450, -500, -150), new Vector3(550, 500, 300));
+        Assert.That(SkillHitRules.StepBlocker(from, new Vector3(600, 0, 50), [behind, Floor, Wall], out Vector3 stop), Is.SameAs(Wall));
+        Assert.That(stop.X, Is.EqualTo(250 + SkillHitRules.StepWallMargin - SkillHitRules.StepWallStop).Within(0.1f));
+        Assert.That((stop.Y, stop.Z), Is.EqualTo((0f, 50f)));
+        Assert.That(SkillHitRules.StepBlocker(from, new Vector3(200, 0, 50), [Wall], out stop), Is.Null);
+        Assert.That(stop, Is.EqualTo(new Vector3(200, 0, 50)), "nothing on the way");
     }
 
     [Test]

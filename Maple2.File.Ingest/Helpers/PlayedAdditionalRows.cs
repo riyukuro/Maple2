@@ -857,8 +857,12 @@ public static class PlayedAdditionalRows {
         XmlElement skill = document.CreateElement("conditionSkill");
         XmlElement begin = document.CreateElement("beginCondition");
         skill.AppendChild(begin);
+        bool ownerRange = WriteOwnerRange(additional, begin);
         foreach (XmlAttribute attribute in additional.Attributes) {
             string name = attribute.Name;
+            if (OwnerRange.Contains(name) && ownerRange) {
+                continue;
+            }
             if (AdditionalSame.Contains(name)) {
                 skill.SetAttribute(name, attribute.Value);
             } else if (AdditionalCondition.TryGetValue(name, out (string Element, string Attribute) target)) {
@@ -872,12 +876,35 @@ public static class PlayedAdditionalRows {
                 // The pack's <target hasSkillID="1">; the server does not read it.
                 Sub(begin, "target").SetAttribute("hasSkillID", attribute.Value);
             } else {
-                // ownerHpLess (the pack has Less and LessEquals for it), ownerRange*, targetAdditionalCount,
-                // casterNoAdditionalID: no pack name.
+                // ownerHpLess (the pack has Less and LessEquals for it), targetAdditionalCount, casterNoAdditionalID and
+                // an owner range that is not one count: no pack name.
                 unread.Add("Additional." + name);
             }
         }
         return skill;
+    }
+
+    private static readonly IReadOnlySet<string> OwnerRange = new HashSet<string> {
+        "ownerRange", "ownerRangeCountOver", "ownerRangeCountLess",
+    };
+
+    // ownerRange with ownerRangeCountOver or ownerRangeCountLess: the pack's count of the holder's allies around it
+    // (targetCheckRange, targetInRangeCount, targetFriendly 2, targetCountSign). The client loads them and tests nothing;
+    // the texts of the two KR effects that have them give the meaning: 40600060 (575, over 1) "get away from the other
+    // party members", 40600070 (400, less 1) "gather with the other party members". So over holds from the count on,
+    // less under it, and the holder is not counted. False when the row has none or not exactly one count.
+    private static bool WriteOwnerRange(XmlElement additional, XmlElement begin) {
+        string over = additional.GetAttribute("ownerRangeCountOver");
+        string less = additional.GetAttribute("ownerRangeCountLess");
+        if (additional.GetAttribute("ownerRange") is not { Length: > 0 } range || over.Length > 0 == less.Length > 0) {
+            return false;
+        }
+        XmlElement owner = Sub(begin, "owner");
+        owner.SetAttribute("targetCheckRange", range);
+        owner.SetAttribute("targetInRangeCount", over.Length > 0 ? over : less);
+        owner.SetAttribute("targetFriendly", "2");
+        owner.SetAttribute("targetCountSign", over.Length > 0 ? "GreaterEquals" : "Less");
+        return true;
     }
 
     private static XmlElement Sub(XmlElement begin, string name) {

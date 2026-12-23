@@ -1364,13 +1364,23 @@ public sealed class TestGameSession {
         typeof(FieldManager).GetField("fieldPortals", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPortal>());
         typeof(FieldManager).GetField("fieldFunctionInteracts", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldFunctionInteract>());
         typeof(FieldManager).GetField("fieldItems", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldItem>());
+        // The field's region skills: an npc that leaves ends its own.
+        typeof(FieldManager).GetField("fieldSkills", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldSkill>());
+        typeof(FieldManager).GetField("removedSkills", Any)!.SetValue(field, new ConcurrentDictionary<int, (FieldSkill, long)>());
         typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
+        // A leaving player's fed pets are looked for among these.
+        typeof(FieldManager).GetField("<Pets>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPet>());
+        // The drawn effects of the npcs: a removed npc takes its own out.
+        System.Reflection.FieldInfo npcEffects = typeof(FieldManager).GetField(nameof(FieldManager.NpcEffects), Any)!;
+        npcEffects.SetValue(field, Activator.CreateInstance(npcEffects.FieldType));
         typeof(FieldManager).GetField("fieldInstruments", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldInstrument>());
         // The maids of the placed cubes (none): a removed cube asks for its maid.
         System.Reflection.FieldInfo maids = typeof(FieldManager).GetField("maids", Any)!;
         maids.SetValue(field, Activator.CreateInstance(maids.FieldType));
         // The billboards and the field's queue of delayed steps (a removed object leaves through it).
         typeof(FieldManager).GetField("fieldAdBalloons", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldChests", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldLiftables", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldLiftable>());
         var scheduler = new Maple2.Tools.Scheduler.EventQueue(Log.Logger);
         scheduler.Start();
         typeof(FieldManager).GetField(nameof(FieldManager.Scheduler), Any)!.SetValue(field, scheduler);

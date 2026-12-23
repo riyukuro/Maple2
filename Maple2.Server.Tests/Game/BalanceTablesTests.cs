@@ -176,9 +176,25 @@ public class BalanceTablesTests {
             Assert.That(texts["TradeFeePercent"], Is.EqualTo("7"));
             Assert.That(texts["TradeMaxMeso"], Is.EqualTo("0"));
             Assert.That(texts["MeratAirTaxiPrice"], Is.EqualTo("390"), "the server's own fallback");
-            Assert.That(unset.Where(key => !key.StartsWith("MesoMarketProductUnit")), Is.EqualTo(new[] { "BothHandGearScorePenaltyDiv" }));
+            Assert.That(unset.Where(key => !key.StartsWith("MesoMarketProductUnit")), Is.EquivalentTo(new[] { "BothHandGearScorePenaltyDiv", "MaxChatLength" }));
             Assert.That(BalanceTables.ConstantKeys, Is.Unique);
             Assert.That(texts.Values, Has.All.Matches<string>(text => decimal.TryParse(text, out _)));
+        });
+    }
+
+    // The limits the server takes from the client's table outside KR and CN (ClientPriceConstants.ClientLimits) are numbers the
+    // client shows or stops at, so a client on another data set needs them too. The outfit tab's size is a pair, no number.
+    [Test]
+    public void EveryClientLimitGoesOut() {
+        string[] limits = typeof(ConstantsTable).GetProperties().Select(property => property.Name).Where(ClientPriceConstants.IsClientLimit).ToArray();
+        Dictionary<string, string> texts = BalanceTables.Constants(new ConstantsTable(MaxChatLength: 100, RestExpAcquireRate: 10000))
+            .ToDictionary(text => text.Key, text => text.Value);
+
+        Assert.Multiple(() => {
+            Assert.That(limits, Has.Length.EqualTo(14));
+            Assert.That(limits.Except(BalanceTables.ConstantKeys), Is.EqualTo(new[] { "bagSlotTabSkinCount" }));
+            Assert.That(texts.GetValueOrDefault("MaxChatLength"), Is.EqualTo("100"));
+            Assert.That(texts.GetValueOrDefault("RestExpAcquireRate"), Is.EqualTo("10000"));
         });
     }
 
