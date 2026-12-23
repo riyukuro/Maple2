@@ -103,6 +103,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     protected override IEnumerable<AdditionalEffectMetadata> Map() {
         int packMasks = 0, masks = 0, changed = 0;
         var packIds = new HashSet<int>();
+        var packLevels = new HashSet<(int Id, short Level)>();
         // The pack's metadata of the levels the played client also has, for the A/B of the played rows' mapping.
         var shared = new Dictionary<(int Id, short Level), AdditionalEffectMetadata>();
         int takenLevels = 0;
@@ -120,6 +121,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         foreach ((int id, IList<AdditionalEffectData> datas) in parser.Parse()) {
             packIds.Add(id);
             foreach (AdditionalEffectData data in datas) {
+                packLevels.Add((id, data.BasicProperty.level));
                 int packMask = (int) data.MotionProperty.skillUseDisable;
                 int mask = SkillUseDisableMask(id, data.BasicProperty.level, packMask);
                 packMasks += packMask != 0 ? 1 : 0;
@@ -193,12 +195,15 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                           $"neither on the list nor written: {(unlistedBy.Count == 0 ? "none" : string.Join(", ", unlistedBy.Select(pair => $"{pair.Key} {pair.Value}")))}");
         Compare(shared);
 
-        // The played client's effects the data pack does not have, where every child of every level is one whose
-        // mapping the A/B proved (PlayedAdditionalRows.Gated) and every attribute has a pack name.
+        // The played client's effects the data pack does not have, and its levels of the effects the pack has with fewer
+        // levels, where every child of every such level is one whose mapping the A/B proved
+        // (PlayedAdditionalRows.Gated) and every attribute has a pack name.
         int own = 0, ownLevels = 0, ownAbilities = 0;
+        var added = new List<string>();
         var left = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach ((int id, PlayedClientAdditionalEffects.Entry entry) in played.OrderBy(pair => pair.Key)) {
-            if (packIds.Contains(id) || entry.Rows.Count == 0) {
+        foreach ((int id, PlayedClientAdditionalEffects.Entry whole) in played.OrderBy(pair => pair.Key)) {
+            PlayedClientAdditionalEffects.Entry entry = ClientOnly(whole, level => packLevels.Contains((id, level)));
+            if (entry.Rows.Count == 0) {
                 continue;
             }
             var unread = new List<string>();
@@ -206,6 +211,13 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
             if (levels == null) {
                 foreach (string reason in unread) {
                     left[reason] = left.GetValueOrDefault(reason) + 1;
+                }
+                continue;
+            }
+            if (packIds.Contains(id)) {
+                added.Add($"{id} {string.Join(",", levels.Select(metadata => metadata.Level))}");
+                foreach (AdditionalEffectMetadata metadata in levels) {
+                    yield return metadata;
                 }
                 continue;
             }
@@ -219,9 +231,17 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         Console.WriteLine($"Additional effects only the played client has, taken over: {own} ({ownLevels} levels; {ownAbilities} with a SpecialAbility read; " +
                           $"{played.Count(pair => !packIds.Contains(pair.Key) && pair.Value.Rows.Count > 0) - own} left out for what the ingest does not map: " +
                           $"{string.Join(", ", left.Select(pair => $"{pair.Key} {pair.Value}"))})");
+        Console.WriteLine($"Additional effects the data pack has with fewer levels than the played client, given the client's (levels): {(added.Count == 0 ? "none" : string.Join("; ", added))}");
     }
 
-    // The levels of an effect only the played client has, or null where a child is not read (named in unread). The
+    // The entry with only the levels the data pack lacks (inPack): the ones made from the client's row alone. The gate
+    // (LeftOut) is asked for these levels, as a level the pack has takes the client's by part (TakeOver) and says nothing
+    // about them. The skill ingest counts the same levels as present (SkillMapper).
+    public static PlayedClientAdditionalEffects.Entry ClientOnly(PlayedClientAdditionalEffects.Entry entry, Func<short, bool> inPack) {
+        return entry with { Rows = entry.Rows.Where(row => !inPack(row.Key)).ToDictionary(row => row.Key, row => row.Value) };
+    }
+
+    // The levels of an effect only the played client has (ClientOnly), or null where a child is not read (named in unread). The
     // client's <SpecialAbility> is read where every type the client keeps has a server stat and no level has final
     // stats (Status adds them to the stats it replaces).
     private List<AdditionalEffectMetadata>? Own(int id, PlayedClientAdditionalEffects.Entry entry, List<string> unread, out bool readAbilities) {

@@ -110,14 +110,15 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                     packEffects.Add((effectId, data.BasicProperty.level));
                 }
             }
-            // And the levels of the played client's effects the pack lacks that the effect ingest takes over
-            // (AdditionalEffectMapper.PlayedOnly): Focused Fire 10600181's charge 10600280.
-            var packIds = packEffects.Select(effect => effect.Id).ToHashSet();
+            // And the played client's levels of effects the pack lacks, or has with fewer levels, that the effect ingest
+            // takes over (AdditionalEffectMapper.ClientOnly): Focused Fire 10600181's charge 10600280, Critical Step's
+            // 10700181 from level 2.
             var abilities = new ClientSpecialAbility(playedReader, xmlReader);
             var finals = new FinalStatusRows(xmlReader);
-            foreach ((int effectId, PlayedClientAdditionalEffects.Entry entry) in PlayedClientAdditionalEffects.Read(playedReader.Files
+            foreach ((int effectId, PlayedClientAdditionalEffects.Entry whole) in PlayedClientAdditionalEffects.Read(playedReader.Files
                          .Where(file => PlayedClientAdditionalEffects.IsAdditionalFile(file.Name)).Select(file => playedReader.GetXmlDocument(file)), ClientListedRows.Available)) {
-                if (packIds.Contains(effectId) || !PlayedOnlyTakenOver(effectId, entry, abilities, finals)) {
+                PlayedClientAdditionalEffects.Entry entry = AdditionalEffectMapper.ClientOnly(whole, level => packEffects.Contains((effectId, level)));
+                if (!PlayedOnlyTakenOver(effectId, entry, abilities, finals)) {
                     continue;
                 }
                 foreach (short level in entry.Rows.Keys) {

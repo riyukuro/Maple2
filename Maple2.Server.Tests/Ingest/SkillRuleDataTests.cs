@@ -177,6 +177,24 @@ public class SkillRuleDataTests {
         Assert.That(failures.Take(20), Is.Empty);
     }
 
+    // Every level of a data pack effect only the played client has is stored, unless what the ingest does not read
+    // leaves it out (AdditionalEffectMapper.LeftOut). Critical Step's 10700181 and 10700182, given by its passive
+    // 10700183 at the skill's level, have only their first level in the pack.
+    [Test]
+    public void EveryPlayedClientLevelOfAPackEffect_IsStored() {
+        if (data!.PlayedEffects.Count == 0) {
+            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set");
+        }
+        HashSet<int> packIds = data.Effects.Select(effect => effect.Id).ToHashSet();
+        List<string> missing = data.PlayedEffects.Where(entry => packIds.Contains(entry.Key))
+            .SelectMany(entry => entry.Value.Rows.Keys.Where(level => !data.MappedEffects.ContainsKey((entry.Key, level))).Select(level => $"{entry.Key} level {level}")).ToList();
+        Assert.Multiple(() => {
+            Assert.That(missing, Is.Empty);
+            Assert.That(data.MappedEffects[(10700181, 5)].Status.SpecialValues, Is.EquivalentTo(new Dictionary<SpecialAttribute, float> { [SpecialAttribute.CriticalRateIgnoreLimit] = 100 }));
+            Assert.That(data.MappedEffects[(10400263, 12)].Status.Rates.Values, Is.All.EqualTo(0.19f).Within(1e-4));
+        });
+    }
+
     // sensorProperty (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181; SkillSensorTests): every level with a
     // sensor shape stores it with its delays, force flag and buff filters, a level without one stores none, and every
     // region that fires only when something enters it and has a sensor in the pack has it stored. The played client's
