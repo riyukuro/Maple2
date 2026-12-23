@@ -1163,10 +1163,10 @@ public class ItemUseHandler : FieldPacketHandler {
         }
 
         // A refused quest (its items do not fit the bag) is answered with the quest's own text, and the scroll stays
-        // unless one of its quests did start.
+        // unless one of its quests did start: the first one that starts is stored with the scroll taken.
         bool started = false;
         foreach (int questId in questIds) {
-            QuestError error = session.Quest.Start(questId);
+            QuestError error = session.Quest.Start(questId, take: started ? null : [(item.Uid, 1)]);
             if (error != QuestError.none) {
                 session.Send(QuestPacket.Error(error));
                 continue;
@@ -1177,10 +1177,6 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        session.Item.Inventory.Consume(item.Uid, 1);
-        // The started quests (and their accept items) are stored at once, so the bag (the scroll taken) is stored right
-        // after: left to the session save, a crash gave the scroll back with the quests started.
-        StoreBag(session, "quest scroll", item);
         session.Send(ItemUsePacket.QuestScroll(item.Id));
     }
 
@@ -1665,13 +1661,8 @@ public class ItemUseHandler : FieldPacketHandler {
         if (session.Player.Value.Character.Level < level) {
             return;
         }
-        if (session.Quest.Start(questId) != QuestError.none) {
-            return;
-        }
-
-        session.Item.Inventory.Consume(item.Uid, 1);
-        // Stored with the started quest (see HandleQuestScroll).
-        StoreBag(session, "quest start item", item);
+        // Stored taken with the started quest (see HandleQuestScroll).
+        session.Quest.Start(questId, take: [(item.Uid, 1)]);
     }
 
     // Stores the bag at once after an item use whose outcome is stored at once. Not under the bag lock.
