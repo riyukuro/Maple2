@@ -260,10 +260,18 @@ public class WebController : ControllerBase {
             if (refusal == null && !ProfileUploads.Take(type, characterId, now)) {
                 refusal = ProfileTooSoon;
             }
-        } else if (refusal == null) {
-            using WebStorage.Request db = webStorage.Context();
-            byte part = UgcRules.UploadPart(type);
-            if (!db.TakeUpload(resource!.Id, part, now)) {
+        }
+        UploadTarget? target = null;
+        if (refusal == null) {
+            target = Target(type, characterId, resource, Guid.NewGuid().ToString());
+            if (target == null) {
+                return HandleUnknownMode(type);
+            }
+            if (!IsProfile(type)) {
+                IResult? stored = StoreResource(type, target, resource!, now, fileBytes);
+                if (stored != null) {
+                    return stored;
+                }
                 refusal = UploadTaken;
             }
         }
@@ -282,8 +290,7 @@ public class WebController : ControllerBase {
             return Results.BadRequest(refusal);
         }
 
-        UploadTarget? target = Target(type, characterId, resource, Guid.NewGuid().ToString());
-        return target == null ? HandleUnknownMode(type) : Store(type, target, characterId, resource, now, fileBytes);
+        return StoreProfile(type, target!, characterId, now, fileBytes);
     }
 
     #region Ugc
@@ -467,35 +474,63 @@ public class WebController : ControllerBase {
         };
     }
 
-    // Writes the file and answers its key ("0,<key>", CSoapClient::UploadUgcFile reads code and text). A profile picture
-    // (or wedding profile picture) leaves only the character's current one in its folder (KeepCurrentProfile). A file
-    // that cannot be written gives its part (or the profile picture's turn) back, so the client's next try (up to 3,
-    // UploadPendingUgc) can still take it.
-    private IResult Store(UgcType type, UploadTarget target, long characterId, UgcResource? resource, DateTime now, byte[] fileBytes) {
+    // Stores a resource's file and answers its key ("0,<key>", CSoapClient::UploadUgcFile reads code and text); null when
+    // the part could not be taken. The file is written under a name of its own first, then one save takes the part and
+    // names the path, then the file gets its real name. So a write that fails has taken nothing, a save that fails leaves
+    // the resource as it was and no file, and the client's next try (up to 3, UploadPendingUgc) can still store it.
+    private IResult? StoreResource(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
+        string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder);
+        string written = Path.Combine(folder, $"{Guid.NewGuid()}.tmp");
+        byte part = UgcRules.UploadPart(type);
+        bool taken = false;
+        try {
+            Directory.CreateDirectory(folder);
+            System.IO.File.WriteAllBytes(written, fileBytes);
+            using (WebStorage.Request db = webStorage.Context()) {
+                taken = db.TakeUpload(resource.Id, part, now, target.SavesPath ? target.Key : null);
+            }
+            if (!taken) {
+                DeleteWritten(written);
+                return null;
+            }
+            System.IO.File.Move(written, Path.Combine(folder, target.File), true);
+        } catch (Exception ex) {
+            Log.Error(ex, "Failed storing upload: {Path}", folder);
+            DeleteWritten(written);
+            if (taken) {
+                using WebStorage.Request db = webStorage.Context();
+                db.GiveBackUpload(resource.Id, part);
+            }
+            return Results.Problem("Internal Server Error", statusCode: 500);
+        }
+        return Results.Text($"0,{target.Key}");
+    }
+
+    private static void DeleteWritten(string path) {
+        try {
+            System.IO.File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            Log.Warning(ex, "Failed deleting an upload that was not stored: {Path}", path);
+        }
+    }
+
+    // Stores a profile picture (or wedding profile picture) and answers its key. Only the character's current one stays
+    // in its folder beside it (KeepCurrentProfile). A file that cannot be written gives the picture's turn back, so the
+    // client's next try can still take it.
+    private IResult StoreProfile(UgcType type, UploadTarget target, long characterId, DateTime now, byte[] fileBytes) {
         string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder);
         try {
-            if (IsProfile(type)) {
-                string? current;
-                using (GameStorage.Request db = gameStorage.Context()) {
-                    current = type == UgcType.ProfileAvatar ? db.GetCharacterPicture(characterId) : db.GetWeddingProfile(characterId);
-                }
-                KeepCurrentProfile(folder, type, characterId, current);
+            string? current;
+            using (GameStorage.Request db = gameStorage.Context()) {
+                current = type == UgcType.ProfileAvatar ? db.GetCharacterPicture(characterId) : db.GetWeddingProfile(characterId);
             }
+            KeepCurrentProfile(folder, type, characterId, current);
             Directory.CreateDirectory(folder);
             System.IO.File.WriteAllBytes(Path.Combine(folder, target.File), fileBytes);
         } catch (Exception ex) {
             Log.Error(ex, "Failed storing upload: {Path}", folder);
-            if (resource == null) {
-                ProfileUploads.GiveBack(type, characterId, now);
-            } else {
-                using WebStorage.Request db = webStorage.Context();
-                db.GiveBackUpload(resource.Id, UgcRules.UploadPart(type));
-            }
+            ProfileUploads.GiveBack(type, characterId, now);
             return Results.Problem("Internal Server Error", statusCode: 500);
-        }
-        if (target.SavesPath) {
-            using WebStorage.Request db = webStorage.Context();
-            db.UpdatePath(resource!.Id, target.Key);
         }
         return Results.Text($"0,{target.Key}");
     }
