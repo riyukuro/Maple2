@@ -309,7 +309,7 @@ public sealed class ExperienceManager {
             session.Config.LoadHotBars();
             session.AdventureProtect.Update();
             session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: Level);
-            session.ConditionUpdate(ConditionType.level, targetLong: Level);
+            session.ConditionUpdate(ConditionType.level, counter: Level, targetLong: Level);
             session.GameEvent.BurningLevelupReach(startLevel, Level);
         }
         return startLevel != Level;

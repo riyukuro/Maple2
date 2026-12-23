@@ -158,7 +158,7 @@ public class PlayerCommand : GameCommand {
                 // so a level set across it counts them again, as a level up does.
                 session.Config.RecountPrestigeStatPoints();
 
-                session.ConditionUpdate(ConditionType.level, targetLong: level);
+                session.ConditionUpdate(ConditionType.level, counter: level, targetLong: level);
                 session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: level);
                 session.GameEvent.BurningLevelupReach(oldLevel, level);
 

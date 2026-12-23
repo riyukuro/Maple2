@@ -946,7 +946,7 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        int currentLevel = session.Player.Value.Character.Level;
+        short currentLevel = session.Player.Value.Character.Level;
         short level = (short) session.GameEvent.BurningLevelupLanding(target);
         session.Player.Value.Character.Level = level;
         session.Player.RaiseFlag(PlayerObjectFlag.Level);
@@ -962,9 +962,7 @@ public class ItemUseHandler : FieldPacketHandler {
 
         session.Quest.LevelPotion(level - 1, lastClearEpicQuestId);
 
-        for (int i = currentLevel; i < level; i++) {
-            session.ConditionUpdate(ConditionType.level, targetLong: i);
-        }
+        session.ConditionUpdate(ConditionType.level, counter: level, targetLong: level);
         // A potion past the jumping target or to the end level does what a level up does there. Its flags are stored
         // with the level, the potion taken and the quests in one save (below): stored on their own at once, a crash
         // before the session save kept them with the old level and the potion back.
