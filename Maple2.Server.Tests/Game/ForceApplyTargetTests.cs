@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
 
@@ -139,6 +140,24 @@ public class ForceApplyTargetTests {
             Assert.That(Pool(scene, scene.A, ApplyTargetType.Hostile), Is.EqualTo(new[] { scene.Mob.ObjectId }));
             Assert.That(Pool(scene, scene.A, ApplyTargetType.Player1), Is.EquivalentTo(new[] { scene.Mob.ObjectId, scene.B.ObjectId }));
             Assert.That(scene.Field.CountAround(scene.A, 0, 500, hostile: false), Is.EqualTo(1), "a count of friends stays the players");
+        });
+    }
+
+    // An attack's direction orders the targets by where they stand. An npc nearer than the player does not take the
+    // player's place in the target count.
+    [TestCase(ApplyTargetType.Friendly)]
+    [TestCase(ApplyTargetType.RegionBuff2)]
+    public void AnNpcNearerThanThePlayer_DoesNotTakeTheirPlace(ApplyTargetType type) {
+        Scene scene = Start();
+        FieldNpc ally = Npc(scene.Field, 11, 1);
+        ally.Position = new Vector3(20, 0, 0);
+        var range = new SkillMetadataRange(SkillRegion.Cylinder, 0, 0, 0, 0, 0, default, default, IncludeCasterType.Exclude, type, default);
+        Prism[] prisms = [new Prism(new Circle(Vector2.Zero, 500), -100, 500)];
+        var nearestFirst = new TargetSort(3, Vector3.Zero, 0);
+        int[] Hit(int limit) => scene.Field.GetTargets(scene.A, prisms, range, limit, null, nearestFirst).Select(actor => actor.ObjectId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(Hit(1), Is.EqualTo(new[] { scene.B.ObjectId }));
+            Assert.That(Hit(2), Is.EqualTo(new[] { scene.B.ObjectId, ally.ObjectId }));
         });
     }
 

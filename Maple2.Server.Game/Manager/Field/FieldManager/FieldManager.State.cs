@@ -1725,8 +1725,13 @@ public partial class FieldManager {
         if (!range.Select.Active() && sort == null) {
             return pool.Take(limit);
         }
-        return RangeTargetSelect.Apply(range.Select, caster, pool, range.Type, sort).Take(limit);
+        return PlayersFirst(caster, RangeTargetSelect.Apply(range.Select, caster, pool, range.Type, sort)).Take(limit);
     }
+
+    // A player's sorted targets with the npcs on the players' side after everyone else, so an npc takes no place of
+    // theirs in the target count under a sort either (TargetKinds; chosen here).
+    private static IEnumerable<IActor> PlayersFirst(IActor caster, IEnumerable<IActor> sorted) =>
+        caster is FieldPlayer ? sorted.OrderBy(actor => actor is FieldNpc npc && SidesWithPlayers(npc)) : sorted;
 
     public IEnumerable<IActor> GetTargets(SkillRecord record, ICollection<IActor>? ignore = null) {
         Prism[] prisms = [record.Attack.GetPrism(record.ImpactPosition, record.Rotation.Z)];
@@ -1772,7 +1777,7 @@ public partial class FieldManager {
     public List<IActor> GetStepTargets(IActor caster, Prism query, SkillMetadataRange range, Func<IActor, bool> hits, TargetSort sort) {
         IEnumerable<IActor> pool = GetTargetPool(caster, [query], range.ApplyTarget, int.MaxValue, [caster])
             .Where(target => target.ObjectId != caster.ObjectId && hits(target) && !RangeTargetSelect.Excludes(range, target));
-        return RangeTargetSelect.Apply(range.Select, caster, pool, SkillRegion.Box, sort).ToList();
+        return PlayersFirst(caster, RangeTargetSelect.Apply(range.Select, caster, pool, SkillRegion.Box, sort)).ToList();
     }
 
     // The client's bounce search: a cylinder of the arrow's bounce radius, 150 high, around the last hit; nearest first.
