@@ -525,8 +525,9 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
         bool mailed = false;
-        if (!newHairSelected) {
-            session.Beauty.SelectPreviousHair();
+        // The coupon is for the pick given up: with the old hair not put back the player keeps the new one, and no coupon
+        // is given.
+        if (!newHairSelected && session.Beauty.SelectPreviousHair()) {
             Item? voucher = session.Field?.ItemDrop.CreateItem(session.BeautyShop.Metadata.ReturnCouponId);
             if (voucher != null) {
                 // The client's answer (op 12, uibeautyshopdialog.cpp:1557) names the coupon given back, and whether it
@@ -541,6 +542,10 @@ public class BeautyHandler : FieldPacketHandler {
                 if (gift != null) {
                     voucherItemId = voucher.Id;
                     gift.HandEach((_, _, byMail) => mailed |= byMail);
+                } else if (session.StoreEndUnknown) {
+                    // The commit's end could not be read, so the coupon may be stored already; the session is ended and
+                    // the next login loads it. Given again here, it was there twice.
+                    Logger.Warning("Beauty: whether the return coupon of {CharacterId} is stored is not known, not given again", session.CharacterId);
                 } else if (session.Item.Inventory.Add(voucher, true)) {
                     voucherItemId = voucher.Id;
                 } else if (session.Item.MailOrKeep(voucher)) {
