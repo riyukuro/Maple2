@@ -139,7 +139,7 @@ public partial class ChannelService {
     }
 
     // A receiver's session, when it is here and in this party. A change for a party the session has left already (a
-    // matchmaker move, rv44 MINOR 1) is skipped, and so is one that comes before the session has the party: it reads
+    // matchmaker move) is skipped, and so is one that comes before the session has the party: it reads
     // the party again then (PartyManager.IsIn). One receiver that still loads has no party manager; it was not looked
     // for, and the members after it in the list were not told.
     private bool TryGetMember(long characterId, int partyId, [NotNullWhen(true)] out GameSession? session) =>
