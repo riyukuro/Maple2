@@ -265,6 +265,12 @@ public static class SkillHitRules {
         return AngleBetween(facing, castFacing) <= FacingMargin || AngleBetween(facing, syncedFacing) <= FacingMargin;
     }
 
+    // Whether a region is the same for every facing: a cylinder or ring around its owner, without an offset. Its packet's
+    // facing decides nothing and is not checked: a turning cast (10200232) sends one up to 150 degrees from the cast's
+    // rotation and the synced facing.
+    public static bool AnyFacing(SkillMetadataRange range) => range.Type is SkillRegion.Cylinder or SkillRegion.HoleCylinder
+        && range.RangeOffset is { X: 0, Y: 0 };
+
     private static float AngleBetween(float a, float b) {
         float d = (a - b) % 360;
         if (d < 0) {

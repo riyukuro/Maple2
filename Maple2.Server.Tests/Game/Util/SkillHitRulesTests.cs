@@ -128,6 +128,14 @@ public class SkillHitRulesTests {
     }
 
     [Test]
+    public void OnlyARoundAreaAroundItsOwnerTakesAnyFacing() {
+        var range = new SkillMetadataRange(SkillRegion.Cylinder, 300, 150, 0, 0, 0, Vector3.Zero, Vector3.Zero, IncludeCasterType.Exclude, ApplyTargetType.Hostile, SkillTargetType.None);
+        Assert.That(SkillHitRules.AnyFacing(range), Is.True, "10200232");
+        Assert.That(SkillHitRules.AnyFacing(range with { RangeOffset = new Vector3(0, 200, 0) }), Is.False, "10900074 stands ahead");
+        Assert.That(SkillHitRules.AnyFacing(range with { Type = SkillRegion.Box }), Is.False);
+    }
+
+    [Test]
     public void CastStandsNearThePlayer() {
         var player = new Vector3(100, 100, 150);
         Assert.That(SkillHitRules.CastTooFar(new Vector3(100, 607, 150), player, sinceSyncMs: 50), Is.False, "507 away");

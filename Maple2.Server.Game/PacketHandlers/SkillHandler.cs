@@ -480,7 +480,7 @@ public class SkillHandler : FieldPacketHandler {
                     impactPosition, impactPosition2, wall.IsWhiteBox ? "whitebox" : "cube", wall.Id, wall.Bounds.Min, wall.Bounds.Max, unloggedWalls, targetUid, session.PlayerName, record);
             }
         } else {
-            if (!SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
+            if (!SkillHitRules.AnyFacing(record.Attack.Range) && !SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
                 packetRefusal = HitRefusal.Facing;
             }
             if (!SkillHitRules.RegionOwnerTrusted(impactPosition2, session.Player.Position)
