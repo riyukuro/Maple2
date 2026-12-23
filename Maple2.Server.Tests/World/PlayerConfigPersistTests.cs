@@ -103,12 +103,27 @@ public class PlayerConfigPersistTests {
         Assert.That(World(store).RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
     }
 
-    [Test]
-    public void Restart_KeepsAShieldsRest() {
+    // A shield's rest, 0 included; a buff without one has none.
+    [TestCase(321)]
+    [TestCase(0)]
+    [TestCase(null)]
+    public void Restart_KeepsAShieldsRest(long? left) {
         var store = new JsonStore();
-        World(store).Save([new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 1, ShieldHealth = 321 }],
-            [], new DeathInfo(), CharacterId);
-        Assert.That(World(store).Retrieve(CharacterId, 1010).Buffs.Single().ShieldHealth, Is.EqualTo(321));
+        var buff = new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 1 };
+        if (left is { } rest) {
+            buff.ShieldHealth = rest;
+        }
+        World(store).Save([buff], [], new DeathInfo(), CharacterId);
+        BuffInfo read = World(store).Retrieve(CharacterId, 1010).Buffs.Single();
+        Assert.That(read.HasShieldHealth ? read.ShieldHealth : (long?) null, Is.EqualTo(left));
+    }
+
+    // A row written before the shield's rest and the proc cooldowns were kept.
+    [Test]
+    public void AnOldRow_HasNoShieldRestAndNoProcCooldowns() {
+        var old = JsonSerializer.Deserialize<PlayerConfigBuff>("""{"Id":1,"Level":1,"MsRemaining":5000,"StopTime":1000,"Enabled":true,"Stacks":1}""")!;
+        Assert.That(old.ShieldHealth, Is.Null);
+        Assert.That(new PlayerConfigSave().EffectCooldowns, Is.Empty);
     }
 
     [Test]

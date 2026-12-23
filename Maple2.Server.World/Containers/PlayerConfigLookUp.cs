@@ -283,7 +283,7 @@ public class PlayerConfigLookUp {
             StopTime = buff.StopTime,
             Enabled = buff.Enabled,
             Stacks = buff.Stacks,
-            ShieldHealth = buff.ShieldHealth,
+            ShieldHealth = buff.HasShieldHealth ? buff.ShieldHealth : null,
         }).ToList(),
         SkillCooldowns = skillCooldownInfos.Select(ToCooldown).ToList(),
         PvpHeldCooldowns = pvpHeld.Select(ToCooldown).ToList(),
@@ -309,15 +309,20 @@ public class PlayerConfigLookUp {
         RechargeMs = info.RechargeMs,
     };
 
-    private static BuffInfo ToInfo(PlayerConfigBuff buff) => new() {
-        Id = buff.Id,
-        Level = buff.Level,
-        MsRemaining = buff.MsRemaining,
-        StopTime = buff.StopTime,
-        Enabled = buff.Enabled,
-        Stacks = buff.Stacks,
-        ShieldHealth = buff.ShieldHealth,
-    };
+    private static BuffInfo ToInfo(PlayerConfigBuff buff) {
+        var info = new BuffInfo {
+            Id = buff.Id,
+            Level = buff.Level,
+            MsRemaining = buff.MsRemaining,
+            StopTime = buff.StopTime,
+            Enabled = buff.Enabled,
+            Stacks = buff.Stacks,
+        };
+        if (buff.ShieldHealth is { } shield) {
+            info.ShieldHealth = shield;
+        }
+        return info;
+    }
 
     private static EffectCooldownInfo ToInfo(PlayerConfigEffectCooldown cooldown) => new() {
         EffectId = cooldown.EffectId,

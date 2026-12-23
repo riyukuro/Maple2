@@ -1504,14 +1504,22 @@ public class BuffAttributeTests {
         Assert.That((held.Single(), stay), Is.EqualTo((KeyValuePair.Create(10000064, 139000L), true)));
     }
 
-    // A saved shield comes back with what it had left; a save without the value, and a fresh add, give the whole.
+    // A saved shield comes back with what it had left, 0 included (a hit of exactly its rest leaves it held with none); a
+    // save without the value, and a fresh add, give the whole.
     [TestCase(321, 321)]
-    [TestCase(0, 1200)]
-    public void ARestoredShieldKeepsItsRest(long saved, long left) {
+    [TestCase(0, 0)]
+    [TestCase(null, 1200)]
+    public void ARestoredShieldKeepsItsRest(long? saved, long left) {
         Start(MapType.None, Effect(61100121, Plain with { DurationTick = 30000 }) with { Shield = new AdditionalEffectMetadataShield(1200, 0) });
 
-        Buffs.SetCacheBuffs([new BuffInfo { Id = 61100121, Level = 1, MsRemaining = 5000, Stacks = 1, ShieldHealth = saved }], 2000);
+        var info = new BuffInfo { Id = 61100121, Level = 1, MsRemaining = 5000, Stacks = 1 };
+        if (saved is { } rest) {
+            info.ShieldHealth = rest;
+        }
+        Buffs.SetCacheBuffs([info], 2000);
         Assert.That(Only(61100121).ShieldHealth, Is.EqualTo(left));
+        BuffInfo again = Only(61100121).ToCache(3000, 77);
+        Assert.That((again.Id, again.MsRemaining, again.StopTime, again.HasShieldHealth, again.ShieldHealth), Is.EqualTo((61100121, 4000, 77L, true, left)));
 
         Buffs.Remove(61100121, Player.ObjectId);
         Add(61100121, tick: 3000);

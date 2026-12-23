@@ -2613,15 +2613,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 Buffs = {
                     buffs
                         .Where(buff => buff.EndTick - fieldTick > 0)
-                        .Select(buff => new BuffInfo {
-                            Id = buff.Id,
-                            Level = buff.Level,
-                            MsRemaining = (buff.EndTick - fieldTick).Truncate32(),
-                            Stacks = buff.Stacks,
-                            Enabled = buff.Enabled,
-                            StopTime = stopTime,
-                            ShieldHealth = buff.ShieldHealth,
-                        }),
+                        .Select(buff => buff.ToCache(fieldTick, stopTime)),
                 },
                 SkillCooldowns = {
                     skillCooldowns

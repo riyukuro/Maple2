@@ -107,8 +107,8 @@ public class BuffManager : IUpdatable {
     /// (coolDownTime), counted for each caster. In the original's packets no hit renews 10200235 (0.5 s), 10100272 (3 s) or
     /// 50000087 (1.9 s) on its target sooner, while 10200032 (0.8 s), which a skill gives its own caster, comes with every
     /// use. Chosen here: per caster, as those packets show one caster for each target.</param>
-    /// <param name="shieldHealth">What the shield of a saved buff had left; 0 gives it the whole.</param>
-    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false, long shieldHealth = 0) {
+    /// <param name="shieldHealth">What the shield of a saved buff had left; null gives it the whole.</param>
+    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false, long? shieldHealth = null) {
         if (!owner.Field.SkillMetadata.TryGetEffect(id, level, out AdditionalEffectMetadata? additionalEffect)) {
             logger.Error("Invalid buff: {SkillId},{Level}", id, level);
             return false;
@@ -725,13 +725,14 @@ public class BuffManager : IUpdatable {
         return ((int) value, rate);
     }
 
-    private void SetShield(Buff buff, long left = 0) {
+    private void SetShield(Buff buff, long? left = null) {
         if (buff.Metadata.Shield == null) {
             return;
         }
 
-        if (left > 0) {
-            buff.ShieldHealth = left;
+        // A shield that took exactly what it had is still held with 0 left (DamageCalculator.AbsorbShield).
+        if (left is { } rest) {
+            buff.ShieldHealth = rest;
         } else if (buff.Metadata.Shield.HpValue > 0) {
             buff.ShieldHealth = buff.Metadata.Shield.HpValue;
         } else if (buff.Metadata.Shield.HpByTargetMaxHp > 0f) {
@@ -1045,7 +1046,7 @@ public class BuffManager : IUpdatable {
             }
 
             if (additionalEffect.Property.UseInGameTime || info.MsRemaining > 0) {
-                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true, shieldHealth: info.ShieldHealth);
+                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true, shieldHealth: info.HasShieldHealth ? info.ShieldHealth : null);
             }
         }
     }

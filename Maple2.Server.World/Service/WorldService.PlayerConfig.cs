@@ -20,15 +20,8 @@ public partial class WorldService {
         (List<SkillCooldownInfo> pvpHeld, bool pvpStay) = playerConfigLookUp.RetrievePvpHold(requesterId);
         return new PlayerConfigResponse {
             Buffs = {
-                buffs.Select(b => new BuffInfo {
-                    Id = b.Id,
-                    Stacks = b.Stacks,
-                    Enabled = b.Enabled,
-                    Level = b.Level,
-                    MsRemaining = b.MsRemaining,
-                    StopTime = b.StopTime,
-                    ShieldHealth = b.ShieldHealth,
-                }),
+                // A copy of all its fields, a shield's rest that is not set among them.
+                buffs.Select(b => b.Clone()),
             },
             SkillCooldowns = {
                 skillCooldowns.Select(c => new SkillCooldownInfo {

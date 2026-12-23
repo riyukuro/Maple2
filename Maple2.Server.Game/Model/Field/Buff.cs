@@ -7,6 +7,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
+using Maple2.Server.World.Service;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
@@ -610,6 +611,22 @@ public class Buff : IUpdatable, IByteSerializable {
 
     public void WriteShieldHealth(IByteWriter writer) {
         writer.WriteLong(ShieldHealth);
+    }
+
+    // The buff as the World keeps it for the next login. A shield goes with what it has left, also when that is 0.
+    public BuffInfo ToCache(long fieldTick, long stopTime) {
+        var info = new BuffInfo {
+            Id = Id,
+            Level = Level,
+            MsRemaining = (EndTick - fieldTick).Truncate32(),
+            Stacks = Stacks,
+            Enabled = Enabled,
+            StopTime = stopTime,
+        };
+        if (Metadata.Shield != null) {
+            info.ShieldHealth = ShieldHealth;
+        }
+        return info;
     }
 
     public override string ToString() {
