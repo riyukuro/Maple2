@@ -22,6 +22,9 @@ public sealed class StoredGift {
     private readonly GameSession session;
     private readonly List<Item> bag = [];
     private readonly List<Mail> mails = [];
+    // The stored row (or mail attachment) of each item the caller gave.
+    private readonly Dictionary<Item, Item> rows = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Item, Item> given = new(ReferenceEqualityComparer.Instance);
 
     private StoredGift(GameSession session) {
         this.session = session;
@@ -49,9 +52,13 @@ public sealed class StoredGift {
         bool stored = session.TrySavePurchase(db => {
             // The items first: a gift that cannot be written leaves the take unwritten on any store.
             foreach (Item item in items) {
-                if (!Write(session, db, item, toBag.Contains(item), gift.bag, gift.mails)) {
+                bool fits = toBag.Contains(item);
+                if (!Write(session, db, item, fits, gift.bag, gift.mails)) {
                     return false;
                 }
+                Item row = fits ? gift.bag[^1] : gift.mails[^1].Items[^1];
+                gift.rows[item] = row;
+                gift.given[row] = item;
             }
             if (!session.Item.Inventory.SaveTaken(db, plan) || alsoSave != null && !alsoSave(db)) {
                 return false;
@@ -93,19 +100,26 @@ public sealed class StoredGift {
         return gift != null;
     }
 
+    // The stored row of an item given to Store: its uid is the one the player's client gets, unless it joins a stack.
+    public Item Row(Item item) => rows[item];
+
     // Puts the stored items into the bag and notices the mails. onAdded: called with each item that holds the gift (the
     // bag's item, a stack it joined, or the item in the mail). A row the bag no longer takes moves to a mail, and one
     // that cannot be moved stays the character's stored row for the next login.
-    public void Hand(Action<Item>? onAdded = null) {
+    public void Hand(Action<Item>? onAdded = null) => HandEach(onAdded == null ? null : (_, holder, _) => onAdded(holder));
+
+    // Hand that also names the item as the caller gave it to Store, and whether it went by mail.
+    public void HandEach(Action<Item, Item, bool>? onGiven) {
         bool currency = false;
         foreach (Item row in bag) {
+            Item source = given.GetValueOrDefault(row, row);
             try {
                 currency |= row.IsCurrency();
-                if (session.Item.Inventory.Add(row, true, commit: true, onAdded)) {
+                if (session.Item.Inventory.Add(row, true, commit: true, onGiven == null ? null : holder => onGiven(source, holder, false))) {
                     continue;
                 }
                 if (session.Item.MailHeldItem(row)) {
-                    onAdded?.Invoke(row);
+                    onGiven?.Invoke(source, row, true);
                     continue;
                 }
                 Logger.Error("Stored item {ItemId} row {Uid} went to neither bag nor mail of {CharacterId}; the next login loads it", row.Id, row.Uid, session.CharacterId);
@@ -118,7 +132,7 @@ public sealed class StoredGift {
             // nor the wallet's save below.
             try {
                 foreach (Item item in mail.Items) {
-                    onAdded?.Invoke(item);
+                    onGiven?.Invoke(given.GetValueOrDefault(item, item), item, true);
                 }
                 session.World.NotifyMail(session.CharacterId, mail.Id);
             } catch (Exception ex) {

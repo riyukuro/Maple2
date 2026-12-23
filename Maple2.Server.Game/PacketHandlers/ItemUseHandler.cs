@@ -1390,13 +1390,12 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
         DungeonRoomMetadata? room = session.Dungeon.RewardPouchRoom(item.Metadata.Function.Parameters);
-        // The pouch is stored as used before its rewards are given (a crash in between can lose the rewards, never
-        // give them twice); it was taken in memory only, and the rewards stored at once.
-        if (room is null || !session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+        if (room is null || item.IsExpired() || item.Amount < 1) {
             return;
         }
 
-        session.Dungeon.OpenRewardPouch(room, session.Field);
+        // The pouch, the reward count and the rewards are stored together.
+        session.Dungeon.OpenRewardPouch(room, session.Field, item.Uid);
     }
 
     // The pet training kits (PetTraining, 64000001-64000008): the item opens UIItemPetTrainingDialog (0x4f12,

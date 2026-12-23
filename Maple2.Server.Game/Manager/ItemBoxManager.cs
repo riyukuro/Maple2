@@ -117,36 +117,47 @@ public class ItemBoxManager {
         };
     }
 
-    // Adds an item that came out of the box. A drop row with isAnnounce is announced to the world with the box's
-    // name and a link to the inventory item that took it; an item that goes to the mail instead is not announced.
-    // The item box meso rate (SpecialAttribute.ItemBoxRewardMeso) raises the mesos a box gives.
-    private bool AddFromBox(Item box, Item newItem) {
-        if (newItem.IsMeso()) {
-            newItem.Amount = KillRate.Apply(newItem.Amount, session.Player.Stats.Values[SpecialAttribute.ItemBoxRewardMeso].Multiplier());
-        }
-        Item? target = null;
-        if (!session.Item.Inventory.Add(newItem, true, onAdded: added => target ??= added)) {
-            return false;
-        }
-        if (ShouldAnnounce(newItem, target)) {
-            ChatUtil.SendItemBoxAnnouncement(session, target!, box.Id);
-        }
-        return true;
-    }
-
     // Currency, medals and furnishings do not become an inventory item (no target), so there is nothing to link.
     public static bool ShouldAnnounce(Item newItem, Item? target) {
         return newItem.AnnounceOnOpen && target is { Uid: > 0 };
     }
 
-    // A box, key or capsule is taken and its row stored at once (InventoryManager.ConsumeNow), before the items it gives
-    // get theirs: taken in memory only, a crash after the items' rows were written kept the box for the next login,
-    // which opened it again. A crash between the take and the items now loses the items at worst.
-    private bool Take(ICollection<IngredientInfo> ingredients) =>
-        session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanConsume(ingredients));
+    // A box, key or capsule is taken and what it held is given in one transaction (StoredGift): both are stored, or
+    // nothing is taken. Before, the take had a store of its own and each item got its row after it, so a crash or a
+    // failed write in between lost the items with the box gone. The items are rolled before the take for that. Null when
+    // nothing was taken. The item box meso rate (SpecialAttribute.ItemBoxRewardMeso) raises the mesos a box gives.
+    private StoredGift? Take(IReadOnlyList<(long Uid, int Amount)>? plan, IReadOnlyList<Item> items, Action? undo = null) {
+        if (plan == null || plan.Count == 0) {
+            undo?.Invoke();
+            return null;
+        }
+        foreach (Item item in items.Where(item => item.IsMeso())) {
+            item.Amount = KillRate.Apply(item.Amount, session.Player.Stats.Values[SpecialAttribute.ItemBoxRewardMeso].Multiplier());
+        }
+        return StoredGift.Store(session, items, plan, undo: undo);
+    }
 
-    private bool Take(IReadOnlyList<ItemComponent> components) =>
-        session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanItemComponents(components));
+    private IReadOnlyList<(long Uid, int Amount)>? Plan(params IngredientInfo[] ingredients) => session.Item.Inventory.PlanConsume(ingredients);
+
+    private IReadOnlyList<(long Uid, int Amount)>? Plan(IReadOnlyList<ItemComponent> components) => session.Item.Inventory.PlanItemComponents(components);
+
+    // Puts a taken box's items into the bag. A drop row with isAnnounce is announced to the world with the box's name
+    // and a link to the inventory item that took it; an item that goes to the mail instead is not announced. False
+    // when an item went by mail: the client gets the full bag's text.
+    private bool Give(Item box, StoredGift gift) {
+        bool mailed = false;
+        var seen = new HashSet<Item>(ReferenceEqualityComparer.Instance);
+        gift.HandEach((newItem, holder, byMail) => {
+            mailed |= byMail;
+            if (!byMail && seen.Add(newItem) && ShouldAnnounce(newItem, holder)) {
+                ChatUtil.SendItemBoxAnnouncement(session, holder, box.Id);
+            }
+        });
+        if (mailed) {
+            session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
+        }
+        return !mailed;
+    }
 
     private ItemBoxError LogAndReturnError(string? type) {
         logger.Error("Invalid box type: {Type}", type);
@@ -209,10 +220,11 @@ public class ItemBoxManager {
             }
             // A key and a box of the same tag add up to two of it. The price is stored with the take (the purchase save
             // stores the currency).
-            if (!Take(boxPaid ? [keyIngredient, boxIngredient] : [keyIngredient])) {
-                if (!boxPaid) {
-                    session.Currency.ReturnMeso(mesoCost, notify: false);
-                }
+            // The script shows the amounts as rolled (before the meso rate).
+            List<Item> shown = items.Select(newItem => newItem.Clone()).ToList();
+            StoredGift? gift = Take(boxPaid ? Plan(keyIngredient, boxIngredient) : Plan(keyIngredient), items.ToList(),
+                undo: boxPaid ? null : () => session.Currency.ReturnMeso(mesoCost, notify: false));
+            if (gift == null) {
                 error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
                 break;
             }
@@ -220,14 +232,8 @@ public class ItemBoxManager {
                 session.Currency.NotifyMeso();
             }
 
-            foreach (Item newItem in items) {
-                // A copy with the amount the box gave: a failed add leaves the item with only the rest it mails.
-                totalItems.Add(newItem.Clone());
-                if (!AddFromBox(item, newItem)) {
-                    session.Item.MailOrKeep(newItem);
-                }
-            }
-
+            totalItems.AddRange(shown);
+            Give(item, gift);
             BoxCount++;
         }
 
@@ -272,19 +278,15 @@ public class ItemBoxManager {
                 break;
             }
 
-            if (!Take([keyItemTag])) {
+            List<Item> shown = items.Select(newItem => newItem.Clone()).ToList();
+            StoredGift? gift = Take(Plan(keyItemTag), items.ToList());
+            if (gift == null) {
                 error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
                 break;
             }
 
-            foreach (Item newItem in items) {
-                // A copy with the amount the box gave: a failed add leaves the item with only the rest it mails.
-                totalItems.Add(newItem.Clone());
-                if (!AddFromBox(item, newItem)) {
-                    session.Item.MailOrKeep(newItem);
-                }
-            }
-
+            totalItems.AddRange(shown);
+            Give(item, gift);
             BoxCount++;
         }
 
@@ -317,27 +319,29 @@ public class ItemBoxManager {
         var ingredient = new IngredientInfo(tag, 1);
         var results = new List<(Item Item, bool Special)>();
         for (int i = 0; i < count; i++) {
-            if (!Take([ingredient])) {
+            IReadOnlyList<(long Uid, int Amount)>? plan = Plan(ingredient);
+            if (plan == null) {
                 break;
             }
 
+            var rolled = new List<(Item Item, bool Special)>();
             foreach (int boxId in unCommonBoxIds) {
                 foreach (Item newItem in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
-                    results.Add((newItem, true));
+                    rolled.Add((newItem, true));
                 }
             }
             foreach (int boxId in commonBoxIds) {
                 foreach (Item newItem in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
-                    results.Add((newItem, false));
+                    rolled.Add((newItem, false));
                 }
             }
-            BoxCount++;
-        }
-
-        foreach ((Item newItem, _) in results) {
-            if (!AddFromBox(item, newItem)) {
-                session.Item.MailOrKeep(newItem);
+            StoredGift? gift = Take(plan, rolled.Select(entry => entry.Item).ToList());
+            if (gift == null) {
+                break;
             }
+            results.AddRange(rolled);
+            Give(item, gift);
+            BoxCount++;
         }
 
         // The dialog waits for this packet before it takes another click, so it is sent for an empty result too.
@@ -373,14 +377,12 @@ public class ItemBoxManager {
             if (itemList.Count == 0) {
                 return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
             }
-            if (!Take([ingredient])) {
+            StoredGift? gift = Take(Plan([ingredient]), itemList.ToList());
+            if (gift == null) {
                 return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
             }
-            foreach (Item newItem in itemList) {
-                if (!AddFromBox(item, newItem)) {
-                    session.Item.MailOrKeep(newItem);
-                    error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
-                }
+            if (!Give(item, gift)) {
+                error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
             }
             BoxCount++;
             if (error != ItemBoxError.ok) {
@@ -432,38 +434,41 @@ public class ItemBoxManager {
         var error = ItemBoxError.ok;
         var ingredient = new ItemComponent(item.Id, item.Rarity, itemRequiredAmount, ItemTag.None);
         for (int startCount = 0; startCount < count; startCount++) {
-            if (!Take([ingredient])) {
+            IReadOnlyList<(long Uid, int Amount)>? plan = Plan([ingredient]);
+            if (plan == null) {
                 return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
             }
 
-            if (effectId > 0) {
-                session.Player.Buffs.AddBuff(session.Player, session.Player, effectId, effectLevel, session.Field.FieldTick, notifyField: true);
-            }
             // The item box special effects held (type 8) open a box of their item ids a second time, the box not
             // taken again.
-            int opens = 1 + session.Buffs.TakeSpecialEffects(SpecialEffectRules.ItemBoxAgain,
-                effect => SpecialEffectRules.ItemBoxApplies(effect, item.Id)).Count;
-            for (int round = 0; round < opens; round++) {
+            List<SpecialEffectMetadata> again = session.Buffs.RollSpecialEffects(SpecialEffectRules.ItemBoxAgain,
+                effect => SpecialEffectRules.ItemBoxApplies(effect, item.Id));
+            var items = new List<Item>();
+            for (int round = 0; round < 1 + again.Count; round++) {
                 if (itemId > 0) {
                     // A fixed item that cannot be made does not cost the box its roll (it was skipped with the box taken).
                     Item? newItem = session.Field.ItemDrop.CreateItem(itemId, item.Metadata.Option?.ConstantId ?? 1);
-                    if (newItem != null && !AddFromBox(item, newItem)) {
-                        session.Item.MailOrKeep(newItem);
-                        error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
+                    if (newItem != null) {
+                        items.Add(newItem);
                     }
                 }
 
                 // The global box's rows are banded by level (the mission level-up box 30003: a potion or voucher per
                 // 10 levels): the opener's level, as the other global drops pass their source's.
-                IEnumerable<Item> itemList = session.Field.ItemDrop.GetGlobalDropItems(globalDropBoxId, session.Player.Value.Character.Level, session);
+                items.AddRange(session.Field.ItemDrop.GetGlobalDropItems(globalDropBoxId, session.Player.Value.Character.Level, session));
+                items.AddRange(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, individualDropBoxId));
+            }
 
-                itemList = itemList.Concat(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, individualDropBoxId));
-                foreach (Item newItem in itemList) {
-                    if (!AddFromBox(item, newItem)) {
-                        session.Item.MailOrKeep(newItem);
-                        error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
-                    }
-                }
+            StoredGift? gift = Take(plan, items);
+            if (gift == null) {
+                return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
+            }
+            if (effectId > 0) {
+                session.Player.Buffs.AddBuff(session.Player, session.Player, effectId, effectLevel, session.Field.FieldTick, notifyField: true);
+            }
+            session.Buffs.NotifySpecialEffects(again);
+            if (!Give(item, gift)) {
+                error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory;
             }
             BoxCount++;
             if (error != ItemBoxError.ok) {
@@ -498,23 +503,23 @@ public class ItemBoxManager {
             new ItemComponent(keyItemId, -1, keyAmountRequired, ItemTag.None),
         };
         for (int startCount = 0; startCount < count; startCount++) {
-            if (!Take(ingredients)) {
+            IReadOnlyList<(long Uid, int Amount)>? plan = Plan(ingredients);
+            if (plan == null) {
                 return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
             }
 
-            if (itemId > 0) {
-                Item? newItem = session.Field.ItemDrop.CreateItem(itemId, item.Metadata.Option?.ConstantId ?? 1);
-                if (newItem != null && !AddFromBox(item, newItem)) {
-                    session.Item.MailOrKeep(newItem);
-                }
+            var items = new List<Item>();
+            if (itemId > 0 && session.Field.ItemDrop.CreateItem(itemId, item.Metadata.Option?.ConstantId ?? 1) is { } fixedItem) {
+                items.Add(fixedItem);
             }
-
             // Each box opened is rolled on its own (the roll was made once and its items given for every box).
-            foreach (Item newItem in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId)) {
-                if (!AddFromBox(item, newItem)) {
-                    session.Item.MailOrKeep(newItem);
-                }
+            items.AddRange(session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId));
+
+            StoredGift? gift = Take(plan, items);
+            if (gift == null) {
+                return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
             }
+            Give(item, gift);
             BoxCount++;
         }
         return ItemBoxError.ok;
@@ -558,20 +563,24 @@ public class ItemBoxManager {
         var ingredient = new ItemComponent(item.Id, item.Rarity, 1, ItemTag.None);
         ItemBoxError error = ItemBoxError.ok;
         for (int startCount = 0; startCount < count; startCount++) {
-            if (!Take([ingredient])) {
+            IReadOnlyList<(long Uid, int Amount)>? plan = Plan([ingredient]);
+            if (plan == null) {
                 error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
                 break;
             }
 
-            IEnumerable<Item> items = session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, gachaEntry.DropBoxId);
+            List<Item> items = session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, gachaEntry.DropBoxId).ToList();
             foreach (Item createdItem in items) {
                 createdItem.GachaDismantleId = gachaInfoId;
-                // A copy with the amount the capsule gave: a failed add leaves the item with only the rest it mails.
-                totalItems.Add(createdItem.Clone());
-                if (!AddFromBox(item, createdItem)) {
-                    session.Item.MailOrKeep(createdItem);
-                }
             }
+            List<Item> shown = items.Select(createdItem => createdItem.Clone()).ToList();
+            StoredGift? gift = Take(plan, items);
+            if (gift == null) {
+                error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
+                break;
+            }
+            totalItems.AddRange(shown);
+            Give(item, gift);
             BoxCount++;
         }
 

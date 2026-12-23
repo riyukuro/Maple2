@@ -1291,7 +1291,7 @@ public class DungeonManager {
     /// The count is stored before the boxes are rolled, as a clear's is: the items are rows at once, so a crash before
     /// the session save kept them with the count unspent. A refused store gives nothing and the count goes back.
     /// </summary>
-    public ICollection<Item> OpenRewardPouch(DungeonRoomMetadata metadata, FieldManager field) {
+    public ICollection<Item> OpenRewardPouch(DungeonRoomMetadata metadata, FieldManager field, long pouchUid) {
         (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
         Dictionary<int, DungeonRecord> before = CopyRecords();
         DungeonRecord record = GetRecord(rewardId);
@@ -1304,22 +1304,24 @@ public class DungeonManager {
         }
         record.UnionClears++;
         Dictionary<int, DungeonRecord> counted = CopyRecords();
-        if (!session.TrySavePurchase(db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
-                undo: () => UndoClear(before, counted), ClearResetWait)) {
-            logger.Error("Dungeon {DungeonId}: the reward pouch's record of {CharacterId} not stored, no reward given", metadata.Id, session.CharacterId);
-            session.Send(DungeonRoomPacket.Load(Records));
-            return [];
-        }
-        session.Send(DungeonRoomPacket.Update(record));
 
         List<Item> items = [];
         foreach (int boxId in DungeonRoomRules.ClearDropBoxIds(metadata.Reward)) {
             items.AddRange(field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId));
             items.AddRange(field.ItemDrop.GetGlobalDropItems(boxId, metadata.Level, session));
         }
-        foreach (Item item in items) {
-            GiveItem(item);
+        // One transaction for the pouch used, the count and the rewards' rows. Before, each had a store of its own, so a
+        // crash or a failed write in between lost the rewards with the pouch used.
+        StoredGift? gift = StoredGift.Store(session, items, [(pouchUid, 1)],
+            alsoSave: db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
+            undo: () => UndoClear(before, counted));
+        if (gift == null) {
+            logger.Error("Dungeon {DungeonId}: the reward pouch's record of {CharacterId} not stored, no reward given", metadata.Id, session.CharacterId);
+            session.Send(DungeonRoomPacket.Load(Records));
+            return [];
         }
+        session.Send(DungeonRoomPacket.Update(record));
+        gift.Hand();
         return items;
     }
 
