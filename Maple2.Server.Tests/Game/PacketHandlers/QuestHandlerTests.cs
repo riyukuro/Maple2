@@ -1271,6 +1271,27 @@ public class QuestHandlerTests {
         Assert.That(NpcTalkUtil.GetQuestScriptState(session, bare, Npc), Is.Null);
     }
 
+    // The talk for the player's job (jobCondition) opens instead of the tier's first, in its own tier only; a job
+    // without one hears the first.
+    [Test]
+    public void Talk_OpensWithTheTalkOfThePlayersJob() {
+        GameSession session = Login();
+        var script = new ScriptMetadata(QuestId, ScriptType.Quest, new Dictionary<int, ScriptState> {
+            [100] = State(100),
+            [101] = State(101) with { JobCondition = JobCode.Knight },
+            [102] = State(102) with { JobCondition = JobCode.SoulBinder },
+            [200] = State(200),
+        });
+        session.Player.Value.Character.Job = Job.SoulBinderII;
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(102));
+        session.Player.Value.Character.Job = Job.Berserker;
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(100));
+
+        session.Player.Value.Character.Job = Job.SoulBinderII;
+        Started(met: false);
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(200));
+    }
+
     // A timed quest whose end time has come (a duration that ran out, an event tag whose term is over) gets
     // invalid_date (4) and nothing, as the shared completion check gives it; inside its time it completes.
     [TestCase(30, -10, false)]
