@@ -169,6 +169,7 @@ internal class Item {
     public static void Configure(EntityTypeBuilder<Item> builder) {
         builder.ToTable("item");
         builder.HasKey(item => item.Id);
+        builder.HasIndex(item => item.OwnerId);
 
         builder.Property(item => item.Appearance).HasJsonConversion().IsRequired();
         builder.Property(item => item.Stats).HasJsonConversion();
