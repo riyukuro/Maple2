@@ -84,6 +84,20 @@ public class CharacterSelectHomeTests {
         });
     }
 
+    // The live session ends by itself while the character is picked: there is none left to end, but it saved too.
+    [Test]
+    public void ALoginWhileTheLiveSessionEndsByItself_UsesTheMapOfItsLastSave() {
+        test.World.OnAccountInfo = () => SavedOn(Constant.DefaultHomeMapId);
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Disconnects, Is.Empty);
+            Assert.That(test.World.Moves.Single().InstancedContent, Is.True);
+            Assert.That(test.World.Moves.Single().MapId, Is.EqualTo(Constant.DefaultHomeMapId));
+        });
+    }
+
     [Test]
     public void ALoginOnAnOpenField_StaysOnAChannel() {
         Select();

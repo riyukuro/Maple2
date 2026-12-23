@@ -147,10 +147,10 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 return;
             }
 
-            // The ended session saved the character once more: where it enters comes from that save.
-            if (EndGameSession(session)) {
-                character = db.GetCharacter(characterId, session.AccountId) ?? character;
-            }
+            // The ended session saved the character once more: where it enters comes from that save. Read again also when
+            // there was no session left to end: one that ended by itself since the read above saved it too.
+            EndGameSession(session);
+            character = db.GetCharacter(characterId, session.AccountId) ?? character;
 
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
