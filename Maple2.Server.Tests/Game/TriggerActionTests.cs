@@ -18,6 +18,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
@@ -483,6 +484,32 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(Updates().Select(update => (update.Id, update.Visible, update.Body.ReadBool(), update.Body.ReadInt())), Is.EqualTo(new[] {
             (3000, true, false, 3), (3000, true, true, 3), (3000, false, true, 3), (3000, false, false, 3), (3001, true, false, 3), (3001, true, true, 3),
         }));
+    }
+
+    // A client that agreed on extension bit 7 takes the mesh's second flag as whether its animations run, so a server
+    // offers the bit only with the real value there: in the list at the field entry and in an update, whatever the map
+    // data's minimap flag says (true on 1101, false on 1102).
+    [Test]
+    public void TheSeamlessChannelBit_ComesWithTheRealMeshAnimation() {
+        Start(new Ms2TriggerMesh(1, 1101, true, true), new Ms2TriggerMesh(1, 1102, true, false));
+        test.Session.WriteHello();
+        bool[] AtEntry() => Field.TriggerObjects.Meshes.Values.OrderBy(mesh => mesh.Id).Select(mesh => {
+            // Command 2, the count, the id and whether it is shown come before the flag.
+            var body = new ByteReader(TriggerPacket.Load([mesh]).ToArray(), 2);
+            Assert.That((body.ReadByte(), body.ReadInt(), body.ReadInt(), body.ReadBool()), Is.EqualTo(((byte) 2, 1, mesh.Id, true)));
+            return body.ReadBool();
+        }).ToArray();
+
+        bool[] before = AtEntry();
+        test.TakeSent();
+        Action("""<action name="set_mesh_animation" trigger_ids="1101,1102" visible="1" />""");
+
+        Assert.Multiple(() => {
+            Assert.That(test.Session.ExtensionsOffered.Has(ServerExtension.SeamlessChannel), Is.True);
+            Assert.That(before, Is.EqualTo(new[] { false, false }));
+            Assert.That(Updates().Select(update => (update.Id, update.Body.ReadBool())), Is.EqualTo(new[] { (1101, true), (1102, true) }));
+            Assert.That(AtEntry(), Is.EqualTo(new[] { true, true }));
+        });
     }
 
     // set_random_mesh (361): the named meshes change (in a random order).

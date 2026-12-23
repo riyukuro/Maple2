@@ -53,15 +53,13 @@ public static class ItemEnchantRules {
     }
 
     // The Peachy experience an Ophelia try clears gives back 10% of the materials spent on it
-    // (s_itemenchant_exp_payback): the tries it took at the grade's exp per try, times each material, a tenth
-    // of that, rounded down.
+    // (s_itemenchant_exp_payback), rounded down: what the tries really took (ItemEnchant.Spent), and for exp older
+    // than that record its tries at the grade's exp per try, times the material's price all items shared then.
     public const int ExpPaybackPercent = 10;
 
-    public static int ExpPayback(int exp, int expPerTry, int amountPerTry) {
-        if (exp <= 0 || expPerTry <= 0 || amountPerTry <= 0) {
-            return 0;
-        }
-        long tries = exp / expPerTry;
-        return (int) Math.Min(int.MaxValue, tries * amountPerTry * ExpPaybackPercent / 100);
+    public static int ExpPayback(int taken, int olderExp, int expPerTry, int fixedAmount) {
+        long olderTries = expPerTry > 0 ? Math.Max(0, olderExp) / expPerTry : 0;
+        long spent = Math.Max(0, taken) + olderTries * Math.Max(0, fixedAmount);
+        return (int) Math.Min(int.MaxValue, spent * ExpPaybackPercent / 100);
     }
 }

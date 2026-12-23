@@ -592,6 +592,13 @@ public class ConfigManager {
         }
     }
 
+    // How long the motion plays on the player's rig at the player's attack speed, 0 when the rig lacks its sequence.
+    public long MotionMs(SkillMetadataMotionProperty motion) {
+        AnimationSequenceMetadata? sequence = null;
+        session.Player.Animation.RigMetadata?.Sequences.TryGetValue(motion.SequenceName, out sequence);
+        return sequence == null ? 0 : (long) (sequence.Time * 1000 / SkillCastRules.MotionSpeed(motion.SequenceSpeed, AttackSpeed, motion.MoveType));
+    }
+
     // The shortest time between two iterations of a held skill with this motion (SkillHitRules.HeldInterval);
     // 0 when the motion's sequence has no loop on the player's rig. The highest attack speed seen during the cast
     // counts: the client may keep the loop's speed when a buff ends.

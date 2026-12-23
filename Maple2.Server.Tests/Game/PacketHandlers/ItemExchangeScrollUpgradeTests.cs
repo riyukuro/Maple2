@@ -53,7 +53,7 @@ public class ItemExchangeScrollUpgradeTests {
         scroll.Rarity = 5;
         target = session.Item.Inventory.Get(target.Uid)!;
         target.Rarity = 5;
-        target.Enchant = new ItemEnchant(enchants, 1234);
+        target.Enchant = new ItemEnchant(enchants, 1234, spent: new PeachySpent(1000, 24, 1, 2));
         var basic = new Dictionary<BasicAttribute, BasicOption>[5];
         basic[4] = new Dictionary<BasicAttribute, BasicOption> { [BasicAttribute.Strength] = new BasicOption(7) };
         target.Stats = new ItemStats(basic.Select(group => group ?? new Dictionary<BasicAttribute, BasicOption>()).ToArray(),
@@ -106,6 +106,7 @@ public class ItemExchangeScrollUpgradeTests {
             Assert.That(reward, Is.Not.Null);
             Assert.That(reward!.Enchant!.Enchants, Is.EqualTo(3));
             Assert.That(reward.Enchant.EnchantExp, Is.EqualTo(1234));
+            Assert.That(reward.Enchant.Spent, Is.EqualTo(new PeachySpent(1000, 24, 1, 2)), "what the exp cost goes with it");
             // Three levels of the reward's own enchant option, 0.02 each.
             Assert.That(reward.Enchant.BasicOptions[BasicAttribute.Defense], Is.EqualTo(new BasicOption(60)));
             Assert.That(reward.Stats![ItemStats.Type.Empowerment].Basic[BasicAttribute.Strength], Is.EqualTo(new BasicOption(7)));

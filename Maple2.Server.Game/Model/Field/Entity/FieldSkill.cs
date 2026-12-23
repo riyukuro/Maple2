@@ -55,6 +55,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // once its life is over, fires left or not. A region with a sensor and without that flag also fires when something
     // enters it, and at its own time (forceTick) when no one came.
     private readonly bool sensing;
+    // A player's region that ends when its caster leaves the skill state (dependOnCasterState, SkillCastRules.HoldsRegions).
+    private readonly FieldPlayer? holder;
+    // The cast it was placed by, and since when a fire of it waits for its caster to be back in the skill state.
+    private readonly long holderCastUid;
+    private long? waitsSince;
+    // Its first fire comes as it is placed, whatever the caster does by then: a region path packet comes up to 0.3 s
+    // after the cast's cancel, and KMS2 regions of 10400122 (one fire) placed that late still hit.
+    private bool firesOnPlace;
     // The first fire's tick the placement packet names: the row's own time, though the sensor may bring it forward. A
     // player who enters once the region is spent is told of its last fire.
     private long? ownTick;
@@ -179,6 +187,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         secondAtOnce = SplashTiming.SecondAtOnce(splash.ImmediateActive, splash.Interval, fireCount);
         FireCount = fireCount;
         UseDirection = splash.UseDirection;
+        holder = splash.DependOnCasterState ? caster as FieldPlayer : null;
+        holderCastUid = holder?.LastCastUid ?? 0;
+        firesOnPlace = splash.ImmediateActive;
         linger = SplashTiming.Linger(splash.RemoveDelay);
         independent = splash.Independent;
 
@@ -232,6 +243,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Spend(Spent ? Math.Min(endTick, gone) : gone);
     }
 
+    // The player whose skill state the region depends on left the field: it goes as an npc's does.
+    public void HolderLeft(FieldPlayer player) {
+        if (holder == player) {
+            CasterLeft();
+        }
+    }
+
     // The region fires no more and is taken off the field after the tick.
     private void Spend(long removeAfter) {
         Spent = true;
@@ -261,6 +279,21 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         if (tickCount < NextTick) {
             return;
         }
+
+        // Looked at when a fire is due, as the original does: after the caster left the skill state no fire follows and
+        // the region goes LingerMs later. In GMS2 packets it goes about 0.2 s after the fire that does not come, and a
+        // caster whose next cast comes in that time (a step between two casts) keeps it: the due fire comes with the
+        // cast (regions of 10900156 and 10900154 due at 200 fire at 217, 224, 234 and 306, as their caster is back).
+        // With its fires spent (NextTick at its maximum) it stays for its removeDelay.
+        if (holder != null && !firesOnPlace && !holder.HoldsRegion(holderCastUid)) {
+            waitsSince ??= tickCount;
+            if (tickCount - waitsSince >= SplashTiming.LingerMs) {
+                Field.RemoveSkill(ObjectId);
+            }
+            return;
+        }
+        waitsSince = null;
+        firesOnPlace = false;
 
         // Check Activation for OnlySensingActive
         if (!Active) {

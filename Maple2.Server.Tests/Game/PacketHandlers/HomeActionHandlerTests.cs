@@ -617,9 +617,12 @@ public class HomeActionHandlerTests {
     public void Ball_Hit_GoesToTheBallsOwner() {
         FieldGuideObject ball = GiveBall();
 
-        BallPacket(3, BallId, Velocity, Angular);
+        var direction = new Vector3(0.6f, -0.8f, 0);
+        var force = new Vector3(900, -1200, 1125);
 
-        Assert.That(SentHex(), Does.Contain(Convert.ToHexString(HomeActionPacket.HitBall(ball, Velocity, Angular).ToArray())));
+        BallPacket(3, BallId, force, direction);
+
+        Assert.That(SentHex(), Does.Contain(Convert.ToHexString(HomeActionPacket.HitBall(ball, force, direction).ToArray())));
     }
 
     [TestCase(0)]
@@ -640,6 +643,25 @@ public class HomeActionHandlerTests {
         GiveBall();
 
         BallPacket(3, BallId, new Vector3(float.NaN, 0, 0), Angular);
+
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    [Test]
+    public void Ball_Move_OutOfTheHome_Dropped() {
+        FieldGuideObject ball = GiveBall();
+        Vector3 before = ball.Position;
+
+        BallPacket(2, BallId, new Vector3(1e6f, 0, 0), Velocity, Angular);
+
+        Assert.That(ball.Position, Is.EqualTo(before));
+    }
+
+    [Test]
+    public void Ball_Hit_StrongerThanAKick_Dropped() {
+        GiveBall();
+
+        BallPacket(3, BallId, new Vector3(1e6f, 0, 0), new Vector3(1, 0, 0));
 
         Assert.That(test.TakeSent(), Is.Empty);
     }

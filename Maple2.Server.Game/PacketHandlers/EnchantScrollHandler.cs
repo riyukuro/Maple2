@@ -88,6 +88,7 @@ public class EnchantScrollHandler : FieldPacketHandler {
 
         Item? item;
         ItemEnchant enchant;
+        bool disableBreak;
         lock (session.Item) {
             if (!TryGetMetadata(session, scrollUid, out EnchantScrollMetadata? metadata)) {
                 session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
@@ -112,6 +113,9 @@ public class EnchantScrollHandler : FieldPacketHandler {
                 return;
             }
 
+            // The scroll says so before it is used (s_enchantscroll_desc_disable_break): the item can no longer be
+            // dismantled. The flag is part of the transfer, which the answer's item carries.
+            disableBreak = metadata.DisableBreak;
             enchant = item.Enchant?.Clone() ?? new ItemEnchant();
             int enchantLevel = RollEnchant(metadata, Random.Shared);
             // Ensure that you cannot randomize an enchant lower than current item.
@@ -128,11 +132,16 @@ public class EnchantScrollHandler : FieldPacketHandler {
             }
         }
 
-        // The scroll's take and the item's new grade are stored in one transaction, or neither. Before, both waited for
-        // the next session save.
+        // The scroll's take, the item's new grade and its mark are stored in one transaction, or none of them. Before,
+        // they waited for the next session save.
         if (!StoredGift.Give(session, [], [(scrollUid, 1)],
-                alsoSave: db => SaveEnchanted(session, db, item, enchant),
-                afterCommit: () => item.Enchant = enchant)) {
+                alsoSave: db => SaveEnchanted(session, db, item, enchant, disableBreak),
+                afterCommit: () => {
+                    item.Enchant = enchant;
+                    if (disableBreak && item.Transfer != null) {
+                        item.Transfer.DisableBreak = true;
+                    }
+                })) {
             session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
             return;
         }
@@ -140,18 +149,27 @@ public class EnchantScrollHandler : FieldPacketHandler {
         session.Send(EnchantScrollPacket.Enchant(item));
     }
 
-    // Writes the item with its new enchant; memory follows at the commit.
-    private static bool SaveEnchanted(GameSession session, GameStorage.Request db, Item item, ItemEnchant enchant) {
+    // Writes the item with its new enchant and, for such a scroll, the mark against dismantling; memory follows at the
+    // commit.
+    private static bool SaveEnchanted(GameSession session, GameStorage.Request db, Item item, ItemEnchant enchant, bool disableBreak) {
         lock (session.Item) {
             if (session.Item.Inventory.Get(item.Uid) != item) {
                 return false;
             }
             ItemEnchant? before = item.Enchant;
+            ItemTransfer? transfer = item.Transfer;
+            bool marked = transfer?.DisableBreak ?? false;
             item.Enchant = enchant;
+            if (transfer != null) {
+                transfer.DisableBreak = marked || disableBreak;
+            }
             try {
                 return db.SaveItems(session.CharacterId, item);
             } finally {
                 item.Enchant = before;
+                if (transfer != null) {
+                    transfer.DisableBreak = marked;
+                }
             }
         }
     }

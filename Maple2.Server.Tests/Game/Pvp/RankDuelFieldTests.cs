@@ -14,8 +14,10 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.Pvp;
 
@@ -59,8 +61,8 @@ public class RankDuelFieldTests {
 
     // A, B and a bystander (C) in A's field, which is made a rank duel field for A and B.
     // beforeStart runs on A and B before their login (the events they are to see).
-    private static Duel Start(int season = 90, Action<TestGameSession>? beforeStart = null) {
-        var a = new TestGameSession();
+    private static Duel Start(int season = 90, Action<TestGameSession>? beforeStart = null, DbContextOptions? database = null) {
+        var a = new TestGameSession(database);
         beforeStart?.Invoke(a);
         a.Start();
         var b = new TestGameSession(a.Options);
@@ -327,6 +329,97 @@ public class RankDuelFieldTests {
 
         Assert.That(duel.A.TrophyCounter(90000001), Is.Null);
         Assert.That(duel.B.TrophyCounter(90000002), Is.EqualTo(1));
+    }
+
+    // As the database has a duelist: its record's rating, its valor tokens and its exp.
+    private static (int Rating, long Tokens, long Exp) Stored(TestGameSession test) {
+        using GameStorage.Request db = test.Storage.Context();
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Maple2.Database.Model.Character row = context.Character.AsNoTracking().Single(character => character.Id == test.CharacterId);
+        return (db.GetRankDuelRecord(test.CharacterId).Rating, row.Currency.ValorToken, row.Experience.Exp);
+    }
+
+    private static (long Tokens, long Exp) InMemory(TestGameSession test) =>
+        (test.Session.Currency[CurrencyType.ValorToken], test.Session.Player.Value.Character.Exp);
+
+    // A crash as soon as the records are stored: both duelists' tokens and exp are there with them. Before, they came
+    // with each one's next session save.
+    [Test]
+    public void Result_IsStoredWithBothPays() {
+        Duel duel = Start();
+        Fight(duel);
+        WinRound(duel, duel.PlayerB);
+        ((int, long, long), (int, long, long))? crash = null;
+        duel.A.World.OnRelease = duel.B.World.OnRelease = () => crash ??= (Stored(duel.A), Stored(duel.B));
+
+        duel.Field.RankDuel!.Death(duel.PlayerB);
+
+        Assert.That(crash, Is.EqualTo(((1030, 10L, 600L), (990, 10L, 200L))));
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))), "given once");
+    }
+
+    // One duelist left: the other's pay is stored with the records.
+    [Test]
+    public void Result_IsStoredWithTheOnePay() {
+        Duel duel = Start();
+        Fight(duel);
+        ((int, long, long), int)? crash = null;
+        duel.A.World.OnRelease = () => crash ??= (Stored(duel.A), Stored(duel.B).Rating);
+        duel.Field.Players.TryRemove(duel.PlayerB.ObjectId, out _);
+        duel.Field.RankDuel!.Leave(duel.PlayerB);
+
+        Assert.That(crash, Is.EqualTo(((1030, 10L, 600L), 990)));
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (0L, 0L))));
+    }
+
+    // The shared store refused (one account's lock is not given, as while a reset is stored): the result counts all the
+    // same, and each is paid once.
+    [Test]
+    public void Result_WhoseSharedStoreIsRefused_CountsAndPaysOnce() {
+        Duel duel = Start();
+        Fight(duel);
+        WinRound(duel, duel.PlayerB);
+        duel.B.World.OnAcquire = () => throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Internal, "test"));
+
+        duel.Field.RankDuel!.Death(duel.PlayerB);
+
+        Assert.That((Stored(duel.A).Rating, Stored(duel.B).Rating), Is.EqualTo((1030, 990)));
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))));
+        // The pay is in memory alone: it is saved soon, not with the next timed save.
+        Assert.That(typeof(GameSession).GetField("saveSoonField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(duel.A.Session), Is.Not.Null, "no save asked for");
+        Assert.That(typeof(GameSession).GetField("saveSoonField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(duel.B.Session), Is.Not.Null, "no save asked for");
+    }
+
+    // The shared store stopped at its commit. before: nothing of it is stored, so the records are saved alone and the
+    // pay is in memory, for the next session save; after: all of it is stored, and paid once.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Result_WhoseCommitIsStopped_CountsAndPaysOnce(bool kept) {
+        Duel duel = Start(database: ScratchDatabase.Options());
+        Fight(duel);
+        WinRound(duel, duel.PlayerB);
+
+        ScratchDatabase.WithCommitStopped(kept, () => duel.Field.RankDuel!.Death(duel.PlayerB));
+
+        Assert.That((Stored(duel.A), Stored(duel.B)), Is.EqualTo(kept ? ((1030, 10L, 600L), (990, 10L, 200L)) : ((1030, 0L, 0L), (990, 0L, 0L))));
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))));
+    }
+
+    // Records that cannot be saved at all change nothing and pay nobody.
+    [Test]
+    public void Result_NotSaved_PaysNobody() {
+        Duel duel = Start();
+        Fight(duel);
+        WinRound(duel, duel.PlayerB);
+        Func<DbContext, bool> records = context => context.ChangeTracker.Entries().Any(entry =>
+            entry.State is EntityState.Added or EntityState.Modified && entry.Metadata.ClrType.Name.Contains("RankDuel"));
+        duel.A.FailSave = duel.B.FailSave = records;
+
+        duel.Field.RankDuel!.Death(duel.PlayerB);
+        duel.A.FailSave = duel.B.FailSave = null;
+
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((0L, 0L), (0L, 0L))));
+        Assert.That((Stored(duel.A), Stored(duel.B)), Is.EqualTo(((1000, 0L, 0L), (1000, 0L, 0L))));
     }
 
     // A duelist who left before the result loses the rating but gets no tokens; the one in the field gets its own.

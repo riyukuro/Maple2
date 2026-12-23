@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using Maple2.Database.Context;
 using Maple2.Database.Extensions;
+using Maple2.Database.Storage;
 using Maple2.Model.Game.Dungeon;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,6 +24,30 @@ public class DungeonClaimOrderMySqlTests : DungeonClaimOrderTests {
 
     protected override TestGameSession NewSession() =>
         new(new DbContextOptionsBuilder().UseMySql(Connection!, ServerVersion.AutoDetect(Connection!)).Options);
+
+    [TearDown]
+    public void NoFault() => DatabaseRequest<Ms2Context>.CommitFault = null;
+
+    // The clear's store stopped at its commit. before: nothing of it is stored, and the next clear pays; after: it is
+    // kept and only the answer is lost, so it is paid once.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AClearWhoseCommitThrows_IsPaidOnce(bool kept) {
+        StartInRoom(exp: 300);
+        long now = DateTime.Now.ToEpochSeconds();
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after == kept) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                throw new InvalidOperationException("the test made the commit throw");
+            }
+        };
+        Clear(250, now);
+        if (!kept) {
+            Assert.That((Stored(), InMemory()), Is.EqualTo(((0, 0L, 0L), (0L, 0L))));
+            Clear(250, now);
+        }
+        Assert.That((Stored(), InMemory()), Is.EqualTo(((1, 1000L, 300L), (1000L, 300L))));
+    }
 
     // The second rank mail is refused after the ranks given and the first mail are written: none of them is stored,
     // the ranks are back in memory, and the next clear mails both ranks once.

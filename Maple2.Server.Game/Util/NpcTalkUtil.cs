@@ -324,14 +324,28 @@ public static class NpcTalkUtil {
         int stateBase = QuestRules.TalkStateBase(quest?.State,
             quest != null && (QuestManager.CanStartAgain(quest) || session.Quest.HeldFromAnotherTerm(quest)),
             quest != null && session.Quest.CanComplete(quest), quest != null && quest.Metadata.Basic.CompleteNpc == npcId);
-        int stateId = stateBase == 0 ? 0 : GetFirstStateScript(scriptMetadata.States.Keys.ToArray(), stateBase, stateBase + 100);
-
-        return scriptMetadata.States.TryGetValue(stateId, out ScriptState? scriptState) ? scriptState : null;
+        return stateBase == 0 ? null : FirstQuestState(scriptMetadata.States, stateBase, session.Player.Value.Character.Job.Code());
     }
 
-    public static int GetFirstStateScript(IEnumerable<int> questStates, int lowerBound, int upperBound) {
-        // 0 (no state) when the script has none in the range.
-        IEnumerable<int> statesInRange = questStates.Where(id => id >= lowerBound && id < upperBound);
-        return statesInRange.DefaultIfEmpty().Min();
+    // The script a quest's talk opens with in a tier (100 start, 200 progress, 300 complete, each to + 99): the one whose
+    // jobCondition is the player's job, else the tier's first. The client's own lookup has the rule (talkscript.cpp,
+    // 0x140855ed0) and no caller, so the server applies it. 35 scripts of 21 quests carry a jobCondition, in the KR and
+    // the GMS2 data: 40002793 (the second job advancement) has one complete talk for each job, 300 to 392. null when the
+    // tier has no script.
+    public static ScriptState? FirstQuestState(IReadOnlyDictionary<int, ScriptState> states, int stateBase, JobCode job) {
+        ScriptState? first = null;
+        ScriptState? own = null;
+        foreach (ScriptState state in states.Values) {
+            if (state.Id < stateBase || state.Id >= stateBase + 100) {
+                continue;
+            }
+            if (first == null || state.Id < first.Id) {
+                first = state;
+            }
+            if (state.JobCondition is { } condition && condition != JobCode.None && condition == job && (own == null || state.Id < own.Id)) {
+                own = state;
+            }
+        }
+        return own ?? first;
     }
 }

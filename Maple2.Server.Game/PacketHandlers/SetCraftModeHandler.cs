@@ -62,14 +62,18 @@ public class SetCraftModeHandler : FieldPacketHandler {
             return;
         }
 
+        if (session.Item.Furnishing.Held(firstCubeItem) is not { } held) {
+            return;
+        }
+
         session.GuideObject = session.Field.SpawnGuideObject(session.Player, new ConstructionGuideObject());
         // KMS2 sends the guide with the player's heading: x and y 0, z the angle from 0 to 360. The client turns the
         // guide to it (CConstructionGuideObject init) and takes the place from the owner, not from the packet.
         float heading = MathF.Round(session.Player.Rotation.Z, 3) % 360f;
         session.GuideObject.Heading = new Vector3(0, 0, heading < 0 ? heading + 360f : heading);
-        session.HeldCube = firstCubeItem;
+        session.HeldCube = held;
 
         session.Field.Broadcast(GuideObjectPacket.Create(session.GuideObject));
-        session.Field.Broadcast(SetCraftModePacket.Plot(session.Player.ObjectId, firstCubeItem));
+        session.Field.Broadcast(SetCraftModePacket.Plot(session.Player.ObjectId, held));
     }
 }

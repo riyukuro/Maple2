@@ -5,6 +5,9 @@ using Maple2.Server.Game.Session;
 namespace Maple2.Server.Game.Util;
 
 public static class ConditionUtil {
+    // A survival_kill target from here up is a map id, not a count of kills (the counts are 3 and 10).
+    private const int SurvivalMapTarget = 1_000_000;
+
     public static bool Check(this ConditionMetadata condition, GameSession session, string targetString = "", long targetLong = 0, string codeString = "", long codeLong = 0) {
         if (condition.PartyCount > 0) {
             if (session.Party.Party == null || session.Party.Party.Members.Count < condition.PartyCount) {
@@ -386,6 +389,13 @@ public static class ConditionUtil {
             // The Maple Survival conditions of one match: the target is the match's count, at least (21300042 "Defeat 10
             // players in one Mushking Royale match" target 10, 21300062 "Obtain 50 ..." target 50).
             case ConditionType.survival_kill:
+                // A target that is a map (NA 60110105: 82000012, 82000001, 82000003) asks for a kill in a match there.
+                if (target.Integers != null && target.Integers.Any(value => value >= SurvivalMapTarget
+                        ? longValue > 0 && value == session.Player.Value.Character.MapId
+                        : longValue >= value)) {
+                    return true;
+                }
+                break;
             case ConditionType.survival_kill_use_skill:
             case ConditionType.survival_npc_kill:
             case ConditionType.survival_breakable_object:

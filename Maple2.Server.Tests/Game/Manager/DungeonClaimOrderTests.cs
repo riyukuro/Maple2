@@ -30,12 +30,12 @@ public class DungeonClaimOrderTests {
     protected GameSession session => test.Session;
 
     // A room with meso, a season rank reward of 5 ranks (rank table 6: C 100 ... S+ 500), 3 counts.
-    protected void StartInRoom() {
+    protected void StartInRoom(int exp = 0) {
         test = NewSession();
         DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 2000062, rewardCount: 3);
         room = room with {
             GroupType = DungeonGroupType.worldBossDungeon,
-            Reward = room.Reward with { SeasonRankRewardId = RewardId, Meso = 1000 },
+            Reward = room.Reward with { SeasonRankRewardId = RewardId, Meso = 1000, Exp = exp },
         };
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
         test.SetTable(new DungeonConfigTable(new Dictionary<int, int>(), new Dictionary<int, DungeonMissionRankMetadata> {
@@ -50,6 +50,7 @@ public class DungeonClaimOrderTests {
             new DungeonSeasonTable.Entry(1002, DateTime.Today.AddDays(-30).AddHours(8), DateTime.Today.AddDays(30), 0, 53000000, 6, []),
         ]));
         test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long> { [1] = 100000 }));
         for (int rank = 1; rank <= 5; rank++) {
             test.Register(TestGameSession.Metadata(FirstItem + rank - 1));
         }
@@ -97,13 +98,55 @@ public class DungeonClaimOrderTests {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    protected (int Clears, long Meso, long Exp) Stored() => (StoredRecord(Room)?.Clears ?? 0, test.StoredMeso(), test.StoredCharacter().Exp);
+    protected (long Meso, long Exp) InMemory() => (session.Currency.Meso, session.Player.Value.Character.Exp);
+
+    // A crash as soon as the count is stored: the clear's mesos and exp are there with it. Before, they came with the
+    // next session save, and the count was gone without them.
+    [Test]
+    public void AClear_StoresItsMesosAndExpWithItsCount() {
+        StartInRoom(exp: 300);
+        (int, long, long)? crash = null;
+        test.World.OnRelease = () => crash ??= Stored();
+
+        Clear(250, DateTime.Now.ToEpochSeconds());
+
+        Assert.Multiple(() => {
+            Assert.That(crash, Is.EqualTo((1, 1000L, 300L)));
+            Assert.That(InMemory(), Is.EqualTo((1000L, 300L)), "given once");
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // Refused at the exp's row, after the count's and the mesos': the memory has none of them when the account lock is
+    // let go, and the next clear pays once.
+    [Test]
+    public void AClearRefusedAtItsExp_GivesNothing_ThenOnce() {
+        StartInRoom(exp: 300);
+        long now = DateTime.Now.ToEpochSeconds();
+        (long, long)? atRelease = null;
+        test.World.OnRelease = () => atRelease ??= InMemory();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>()
+            .Any(entry => entry.State == EntityState.Modified && entry.Entity.Experience.Exp == 300);
+        Clear(250, now);
+        test.FailSave = null;
+        Assert.That((atRelease, InMemory()), Is.EqualTo((((long, long)?) (0L, 0L), (0L, 0L))));
+        Assert.That(session.Dungeon.Records.TryGetValue(Room, out DungeonRecord? record) ? record.UnionClears : 0, Is.EqualTo(0));
+
+        Clear(250, now);
+        Assert.That((Stored(), InMemory()), Is.EqualTo(((1, 1000L, 300L), (1000L, 300L))));
+    }
+
     // A refused store of the counts gives nothing: no meso, no rank mail, and the count is back as it was.
     [Test]
     public void ARefusedCountStore_GivesNoReward() {
         StartInRoom();
+        const int firstClear = 22000912;
+        test.AddAchievement(TestGameSession.Trophy(firstClear, ConditionType.dungeon_first_clear, [5], [Room]));
         test.FailSave = Fails("DungeonRecord");
         Clear(250, DateTime.Now.ToEpochSeconds());
         test.FailSave = null;
+        Assert.That(test.TrophyCounter(firstClear) ?? 0, Is.Zero, "the next clear is the first");
 
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meso, Is.EqualTo(0));

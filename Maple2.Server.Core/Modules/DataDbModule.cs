@@ -46,6 +46,10 @@ public class DataDbModule : Module {
         if (MetadataSchemaCheck.ClientRankWarning(items, ranked) is { } warning) {
             Serilog.Log.Warning(warning);
         }
+        (int lookItems, int limited, bool palettes) = MetadataSchemaCheck.ItemLooks(context);
+        if (MetadataSchemaCheck.LookWarning(lookItems, limited, palettes) is { } unlimited) {
+            Serilog.Log.Warning(unlimited);
+        }
 
         context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
         builder.RegisterInstance(context);

@@ -63,6 +63,23 @@ public class FieldPlayer : Actor<Player> {
             StateSyncTimeTracking = 0; // Reset time tracking on state change
         }
     }
+    // A cast taken since the last state sync: its client is in the skill state already, and the sync that says so is
+    // still to come.
+    private volatile bool castSinceSync;
+    // The last cast taken and the field tick its motion is over at (long.MaxValue when its length is not known), and the
+    // cast whose motion the client played to its end.
+    public long LastCastUid { get; private set; }
+    private long motionEndTick = long.MaxValue;
+    private long playedOutUid;
+    public void CastTaken(long castUid = 0, long motionMs = 0) {
+        LastCastUid = castUid;
+        motionEndTick = motionMs > 0 ? Field.FieldTick + motionMs : long.MaxValue;
+        castSinceSync = true;
+    }
+    // Whether the player still holds a region the cast placed that depends on its caster's state (FieldSkill,
+    // dependOnCasterState).
+    public bool HoldsRegion(long castUid) =>
+        SkillCastRules.HoldsRegions(State, castSinceSync, castUid != 0 && castUid == playedOutUid, IsDead, Buffs.Stunned);
     // The last state sync, for the hold of a lost connection (HeldPose).
     public StateSync? LastSync { get; private set; }
     // The actor the last state sync names for a hold or a grab (AiTargetState), else 0.
@@ -516,8 +533,13 @@ public class FieldPlayer : Actor<Player> {
         Position = stateSync.Position;
         Rotation = new Vector3(0, 0, stateSync.Rotation / 10f);
 
+        if (stateSync.State != ActorState.PcSkill && (State == ActorState.PcSkill || castSinceSync)
+            && SkillCastRules.PlayedOut(Field.FieldTick, motionEndTick)) {
+            playedOutUid = LastCastUid;
+        }
         State = stateSync.State;
         SubState = stateSync.SubState;
+        castSinceSync = false;
         if (BattleStanceRules.DropsStance(State, SubState)) {
             DropBattleStance();
         }

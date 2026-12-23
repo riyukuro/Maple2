@@ -167,8 +167,7 @@ public partial class HomeActionHandler : FieldPacketHandler {
                     Vector3 coord = packet.Read<Vector3>();
                     Vector3 velocity = packet.Read<Vector3>();
                     Vector3 angularVelocity = packet.Read<Vector3>();
-                    if (!float.IsFinite(coord.LengthSquared()) || !float.IsFinite(velocity.LengthSquared())
-                        || !float.IsFinite(angularVelocity.LengthSquared())) {
+                    if (!HomeBallRules.IsMove(coord, velocity, angularVelocity)) {
                         return;
                     }
 
@@ -190,7 +189,7 @@ public partial class HomeActionHandler : FieldPacketHandler {
                     if (session.Field is null) {
                         return;
                     }
-                    if (!float.IsFinite(force.LengthSquared()) || !float.IsFinite(direction.LengthSquared())) {
+                    if (!HomeBallRules.IsHit(force, direction)) {
                         return;
                     }
 

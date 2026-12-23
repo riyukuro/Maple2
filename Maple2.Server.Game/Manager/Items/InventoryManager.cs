@@ -1441,6 +1441,33 @@ public class InventoryManager {
         }
     }
 
+    // The bag stacks a quest's completion takes for its items (QuestRules.ItemsTaken: each item once), over as many
+    // stacks as the amount needs, the one worth least to the player first: the lower rarity, then the bound one, then the one
+    // that expires first, then bag order. Null when the bag does not hold one of them in full; with partial, what it holds.
+    public IReadOnlyList<(long Uid, int Amount)>? PlanQuestItems(IEnumerable<(int ItemId, int Amount)> wanted, bool partial) {
+        lock (session.Item) {
+            var plan = new List<(long Uid, int Amount)>();
+            foreach ((int itemId, int amount) in wanted) {
+                int remaining = amount;
+                foreach (Item item in Filter(item => item.Id == itemId && item.IsSpendable())
+                             .OrderBy(item => item.Rarity)
+                             .ThenBy(item => item.Transfer?.Binding == null)
+                             .ThenBy(item => item.ExpiryTime > 0 ? item.ExpiryTime : long.MaxValue)) {
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    int take = Math.Min(remaining, item.Amount);
+                    plan.Add((item.Uid, take));
+                    remaining -= take;
+                }
+                if (remaining > 0 && !partial) {
+                    return null;
+                }
+            }
+            return plan;
+        }
+    }
+
     // Writes the row of bag item uid as Consume(uid, amount) leaves it (the stack's lower amount, or the last ones given
     // up: owner 0, as Save stores a removed item), in db's transaction; memory is not changed. For a use whose other
     // rows are stored at once (a worn lapenshard, a stored wedding hall): the caller calls ConsumeStored once db

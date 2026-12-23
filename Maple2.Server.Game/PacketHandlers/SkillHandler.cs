@@ -163,6 +163,7 @@ public class SkillHandler : FieldPacketHandler {
         SkillRecord? before = session.Player.ActiveSkills.Get(record.CastUid);
         bool laterMotion = SkillCastRules.LaterMotion(record.MotionPoint, record.SkillId, before?.SkillId, before?.MotionPoint ?? 0);
         session.Player.ActiveSkills.Add(record, startTick, SkillHitRules.CastKeepMs(record.Metadata, paths));
+        session.Player.CastTaken(record.CastUid, session.Config.MotionMs(record.Motion.MotionProperty));
         session.Field.Broadcast(SkillPacket.Use(record));
         session.Send(StatsPacket.Init(session.Player));
         session.Field.Broadcast(StatsPacket.Update(session.Player), session);
@@ -785,7 +786,6 @@ public class SkillHandler : FieldPacketHandler {
         }
 
         record.ServerTick = packet.ReadInt();
-        record.Hits.CountLoop();
         // A sync forgets what the cast's point groups hit only as often as the client sends one: at each loop end of
         // a looping motion (SkillHitBudget.Sync). A sync is refused only when the motion's sequence is known to have
         // no loop and the skill does not continue while held. A sync refused here is still taken for the rest.
@@ -797,6 +797,7 @@ public class SkillHandler : FieldPacketHandler {
             intervalMs = 0;
         }
         long tick = session.Field?.FieldTick ?? 0;
+        record.Hits.CountLoop(tick, intervalMs, record.Motion.MotionProperty.LoopCount);
         // The repeat also waits for the skill's cooldown or a recharge use (ConfigManager.SyncTimingRefusal, which
         // draws once on the lag budget for that and the loop's time together); one sent before keeps the hits too,
         // and an accepted one of a recharge skill takes a use.

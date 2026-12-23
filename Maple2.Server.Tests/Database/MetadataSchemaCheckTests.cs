@@ -71,6 +71,15 @@ public class MetadataSchemaCheckTests {
         Assert.That(MetadataSchemaCheck.ClientRankWarning(0, 0), Is.Null);
     }
 
+    [Test]
+    public void LookWarning_OnlyWithoutTheClientsLimits() {
+        Assert.That(MetadataSchemaCheck.LookWarning(35463, 0, false), Does.Contain("35463").And.Contain("not checked"));
+        Assert.That(MetadataSchemaCheck.LookWarning(35463, 0, true), Does.Contain("35463").And.Contain("not checked"));
+        Assert.That(MetadataSchemaCheck.LookWarning(35463, 30048, false), Does.Contain("color palettes"));
+        Assert.That(MetadataSchemaCheck.LookWarning(35463, 30048, true), Is.Null);
+        Assert.That(MetadataSchemaCheck.LookWarning(0, 0, false), Is.Null);
+    }
+
     // A database written with the played client: the KR client ranks 30048 of its items.
     [Test]
     public void ItemClientRanks_CountsTheRankedItems() {

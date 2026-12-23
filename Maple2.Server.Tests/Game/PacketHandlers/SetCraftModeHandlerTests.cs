@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
@@ -13,6 +15,7 @@ public class SetCraftModeHandlerTests {
     private readonly SetCraftModeHandler handler = new();
 
     private const string CUBE = "EBFEFD02" + "622C0C0E779C2F24" + "0000000000000000" + "00";
+    private const int CubeId = 0x02FDFEEB;
 
     private void Send(GameSession session, string hex) {
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteBytes(Convert.FromHexString(hex))));
@@ -22,6 +25,7 @@ public class SetCraftModeHandlerTests {
 
     // A session in its own home: the plot it may build on.
     private static GameSession InOwnHome(TestGameSession test) {
+        test.Register(TestGameSession.Metadata(CubeId) with { Install = new ItemMetadataInstall(true, 0, 0, false, MapAttribute.none) });
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
         test.EnterHome();

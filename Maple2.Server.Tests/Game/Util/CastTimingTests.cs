@@ -143,9 +143,9 @@ public class CastTimingTests {
     }
 
     [Test]
-    public void SettingRefusesCooldownsUnlessItNamesAnotherMode() {
+    public void SettingRefusesUnlessItNamesAnotherMode() {
         foreach (string? unset in new[] { null, "", " ", "1", "unknown" }) {
-            Assert.That(CastCheckSetting.Parse(unset), Is.EqualTo(CastCheckMode.Cooldown), $"'{unset}'");
+            Assert.That(CastCheckSetting.Parse(unset), Is.EqualTo(CastCheckMode.Enforce), $"'{unset}'");
         }
         foreach (string log in new[] { "log", " Log ", "off", "0", "false" }) {
             Assert.That(CastCheckSetting.Parse(log), Is.EqualTo(CastCheckMode.LogOnly), log);

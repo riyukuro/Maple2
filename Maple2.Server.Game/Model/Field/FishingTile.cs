@@ -2,6 +2,7 @@
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Tools;
 
@@ -12,14 +13,14 @@ public class FishingTile : IByteSerializable {
     private Vector3 Position => metadata.Position;
     public LiquidType LiquidType => metadata.LiquidType;
     private int FishId { get; set; }
-    private int BoreTime { get; set; } // fishing time minus any rod or buff time reduction
+    public int BarTicks { get; } // how long the client's casting bar runs: the fishing time less the rod's cut
     private int Unknown1 { get; set; }
     private short Unknown2 { get; set; }
 
     public FishingTile(FieldFluidEntity entity, int rodReduceTick) {
         metadata = entity;
         FishId = 10000001; // HAS to be this ID otherwise the fight fishing game will not work
-        BoreTime = 15000 - rodReduceTick;
+        BarTicks = FishingRules.BarTicks(rodReduceTick);
         Unknown1 = 25;
         Unknown2 = 1;
     }
@@ -27,7 +28,7 @@ public class FishingTile : IByteSerializable {
         writer.Write<Vector3B>(Position);
         writer.WriteInt(FishId);
         writer.WriteInt(Unknown1);
-        writer.WriteInt(BoreTime);
+        writer.WriteInt(BarTicks);
         writer.WriteShort(Unknown2);
     }
 }
