@@ -435,6 +435,19 @@ public class MentoringManager : IDisposable {
         return true;
     }
 
+    // For a quest given up after its commit (StoredGift's writeBack): the day's count without the coin, in memory and in
+    // db's transaction, and the mentor's coins taken back. The token itself goes back with the wallet.
+    public bool TakeBackMenteeCoin(GameStorage.Request db, MenteeCoinGrant grant) {
+        if (grant is not { Season: { } season, Count: { } count }) {
+            return true;
+        }
+        GameEventUserValue before = Value(count, count.Long() - grant.Given);
+        session.GameEvent.Set(season.Id, GameEventUserValueType.MentoringMenteeCoinToday, before.Value);
+        return db.SaveGameEventUserValues(session.CharacterId, [before])
+               && (season.Metadata.Data is not ReturnUser { SeasonId: > 0 } returnUser
+                   || db.TakeBackMentorCoins(session.CharacterId, returnUser.SeasonId, grant.Given));
+    }
+
     // Once stored: the token sent, the coins today, and the mentor told of the coins it earned.
     public void MenteeCoinGiven(MenteeCoinGrant grant, CurrencyManager.Added added, long mentorId) {
         session.Currency.NotifyAdded(added);

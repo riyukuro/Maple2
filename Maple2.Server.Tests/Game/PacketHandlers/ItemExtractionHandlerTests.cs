@@ -143,4 +143,26 @@ public class ItemExtractionHandlerTests {
             Assert.That(source.GlamorForges, Is.EqualTo(1));
         });
     }
+
+    // The anvil leaves the bag between its save and the commit: nothing is given, and the rows say so at once. Before,
+    // the stored source kept the lowered forge count until the next session save, so a stop before it kept that for good.
+    [Test]
+    public void Extraction_AnAnvilGoneAtTheCommit_IsWrittenBack() {
+        Start();
+        test.LoseAtCommit(anvil.Uid);
+
+        Extract();
+
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Get(anvil.Uid), Is.Null, "the anvil left at the commit");
+            Assert.That(source.GlamorForges, Is.EqualTo(1));
+            Assert.That(db.GetItem(source.Uid)!.GlamorForges, Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(ResultId), Is.Empty);
+            Assert.That(test.Rows().Where(row => row.ItemId == ResultId && row.OwnerId == test.CharacterId), Is.Empty);
+        });
+    }
+
+    [TearDown]
+    public void TearDown() => TestGameSession.KeepAtCommit();
 }

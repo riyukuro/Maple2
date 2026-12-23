@@ -1358,8 +1358,7 @@ public class DungeonManager {
         // One transaction for the pouch used, the count and the rewards' rows. Before, each had a store of its own, so a
         // crash or a failed write in between lost the rewards with the pouch used.
         StoredGift? gift = StoredGift.Store(session, items, out bool resetRunning, [(pouchUid, 1)],
-            alsoSave: db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
-            undo: () => UndoClear(before, counted));
+            alsoSave: WriteRecords, undo: () => UndoClear(before, counted), writeBack: db => WriteBackRecords(db, record));
         if (gift == null) {
             // A reset being stored refuses it for a moment, which is no failure: the player can use the pouch again.
             logger.Write(resetRunning ? LogEventLevel.Information : LogEventLevel.Error,
@@ -1492,9 +1491,8 @@ public class DungeonManager {
         }
         record.ExtraSubClears++;
         Dictionary<int, DungeonRecord> bought = CopyRecords();
-        if (StoredGift.Store(session, [], tickets,
-                db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
-                undo: () => UndoClear(before, bought)) == null) {
+        if (StoredGift.Store(session, [], tickets, WriteRecords, undo: () => UndoClear(before, bought),
+                writeBack: db => WriteBackRecords(db, record)) == null) {
             session.Send(DungeonRoomPacket.Error(DungeonRoomError.s_dungeonRoom_lack_extra_ticket, rewardId));
             return false;
         }
@@ -1749,6 +1747,15 @@ public class DungeonManager {
         CopyRecord(pair.Value, copy);
         return copy;
     });
+
+    private bool WriteRecords(GameStorage.Request db) =>
+        db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray());
+
+    // After UndoClear, for a store given up after its commit. A record the store made is gone from memory again; its
+    // row is written with nothing counted, as no row reads.
+    private bool WriteBackRecords(GameStorage.Request db, DungeonRecord changed) =>
+        WriteRecords(db) && (Records.ContainsKey(changed.DungeonId)
+            || db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, new DungeonRecord(changed.DungeonId)));
 
     // A refused clear store takes back only what the clear changed: a field still as the clear left it (counted) goes
     // back to its value before the clear; one a reset taken inside the store changed since (a daily or weekly reset

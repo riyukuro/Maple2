@@ -1473,4 +1473,38 @@ public class MentorHandlerTests {
 
         Assert.That(Mentor(test), Is.Empty);
     }
+
+    // The item a mentee's quest uses up leaves the bag between its save and the commit: neither the day's count nor the
+    // mentor's coins stay. Before, both rows kept the coins of a quest that paid none. Coins earned earlier stay.
+    [Test]
+    public void MentorCoins_OfAQuestWhoseItemIsGoneAtTheCommit_AreTakenBack() {
+        Paired();
+        otherTest.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata>()));
+        otherTest.SetTable(new FameTable([], new Dictionary<int, AllianceType>()));
+        otherTest.SetTable(new ChapterBookTable(new Dictionary<int, ChapterBookTable.Entry>()));
+        otherTest.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.AddMentorCoins(other.CharacterId, 1, 30, out _), Is.True);
+        }
+        QuestMetadata data = TestGameSession.QuestData(90000043);
+        Quest quest = otherTest.StartQuest(data with { CompleteReward = data.CompleteReward with { MenteeCoin = 100 } });
+        Item used = otherTest.Store(TestGameSession.Metadata(20000913));
+        Assert.That(other.Item.Inventory.Add(used), Is.True);
+        otherTest.LoseAtCommit(used.Uid);
+
+        try {
+            Assert.That(other.Quest.Complete(quest, bypassConditions: true, consume: [(used.Uid, 1)]), Is.False);
+        } finally {
+            TestGameSession.KeepAtCommit();
+        }
+
+        Assert.That(other.Item.Inventory.Get(used.Uid), Is.Null, "the item left at the commit");
+        Assert.That(other.Currency[CurrencyType.MenteeToken], Is.EqualTo(0));
+        Assert.That(other.GameEvent.Peek(GameEventUserValueType.MentoringMenteeCoinToday, 77), Is.EqualTo("0"));
+        Assert.That(MentorCoinRows().Select(row => row.Coins), Is.EqualTo(new[] { 30L }));
+        using GameStorage.Request stored = test.Storage.Context();
+        Assert.That(stored.GetEventUserValues(other.CharacterId)
+            .Single(value => value.Type == GameEventUserValueType.MentoringMenteeCoinToday).Value, Is.EqualTo("0"));
+        Assert.That(stored.LoadPlayer(otherTest.AccountId, otherTest.CharacterId, 1, 1)!.Currency.MenteeToken, Is.EqualTo(0));
+    }
 }

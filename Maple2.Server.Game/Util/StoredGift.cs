@@ -370,6 +370,13 @@ public sealed class StoredGift {
         }
     }
 
+    // For a caller's writeBack: the bag item as memory has it. One no longer in the bag is stored by where it went.
+    public static bool WriteItemBack(GameSession session, GameStorage.Request db, Item item) {
+        lock (session.Item) {
+            return session.Item.Inventory.Get(item.Uid) != item || db.SaveItems(session.CharacterId, item);
+        }
+    }
+
     // Takes the stored items back: the bag rows to owner 0, the mails deleted with their items.
     private void Withdraw() {
         using GameStorage.Request db = session.GameStorage.Context();

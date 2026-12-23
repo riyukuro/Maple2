@@ -76,7 +76,8 @@ public class ItemExtractionHandler : FieldPacketHandler {
         // next session save.
         StoredGift? gift = StoredGift.Store(session, [resultItem], anvils,
             alsoSave: db => SaveForged(session, db, sourceItem),
-            afterCommit: () => sourceItem.GlamorForges--);
+            afterCommit: () => sourceItem.GlamorForges--,
+            writeBack: db => StoredGift.WriteItemBack(session, db, sourceItem));
         if (gift == null) {
             Logger.Error("Extraction result {ItemId} not stored for {CharacterId}, nothing spent", resultItem.Id, session.CharacterId);
             session.Send(ItemExtractionPacket.Refused());

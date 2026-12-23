@@ -161,6 +161,24 @@ public partial class GameStorage {
             return true;
         }
 
+        // Takes coins of AddMentorCoins off the mentee's pair again, when what paid the mentee's coin was given up after
+        // its commit. A pair that holds fewer is left alone: the mentor took them. False when the write failed.
+        public bool TakeBackMentorCoins(long menteeId, int season, long coins) {
+            if (coins <= 0) {
+                return true;
+            }
+            IQueryable<Model.Mentoring> pair = Context.Mentoring
+                .Where(row => row.MenteeId == menteeId && row.Season == season && row.Accepted && row.MentorCoins >= coins);
+            if (Context.Database.IsRelational()) {
+                pair.ExecuteUpdate(update => update.SetProperty(row => row.MentorCoins, row => row.MentorCoins - coins));
+                return true;
+            }
+            foreach (Model.Mentoring row in pair.AsTracking()) {
+                row.MentorCoins -= coins;
+            }
+            return Context.TrySaveChanges();
+        }
+
         // The mentor's pairs of the season that hold mentor coins, and how many, oldest first.
         public IList<(long Id, long Coins)> GetMentorCoins(long mentorId, int season) {
             return Context.Mentoring.AsNoTracking()

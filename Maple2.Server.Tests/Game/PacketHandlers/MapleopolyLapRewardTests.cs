@@ -265,4 +265,29 @@ public class MapleopolyLapRewardTests {
 
         Assert.That(Held(test.Session, EveryLap), Is.EqualTo(2));
     }
+
+    // The ticket leaves the bag between its save and the commit: nothing is given, and the rows say so at once. Before,
+    // the stored board kept the new position and an open result until the next session save, so a stop before it kept that for good.
+    [Test]
+    public void Mapleopoly_ATicketGoneAtTheCommit_IsWrittenBack() {
+        (TestGameSession test, Item tickets, GameEvent gameEvent) = ItemBoard();
+        // Two rolls would be a full lap of this board at an even throw: the stored number itself is compared.
+        test.Session.GameEvent.Get(GameEventUserValueType.MapleopolyTotalSlotCount, gameEvent.Id, gameEvent.EndTime);
+        test.Session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, 4);
+        test.LoseAtCommit(tickets.Uid);
+
+        List<byte[]> sent = Send(test, 1);
+
+        Assert.Multiple(() => {
+            Assert.That(sent.Single()[2], Is.EqualTo(6), "the client's error answer");
+            Assert.That(test.Session.Item.Inventory.Get(tickets.Uid), Is.Null, "the ticket left at the commit");
+            Assert.That(test.Session.GameEvent.Peek(GameEventUserValueType.MapleopolyTotalSlotCount, EventId), Is.EqualTo("4"));
+            Assert.That(StoredValue(test, GameEventUserValueType.MapleopolyTotalSlotCount), Is.EqualTo("4"));
+            Assert.That(StoredValue(test, GameEventUserValueType.MapleopolyResultPending), Is.EqualTo("0"));
+            Assert.That(Send(test, 3), Is.Empty, "no result to pay");
+        });
+    }
+
+    [TearDown]
+    public void TearDown() => TestGameSession.KeepAtCommit();
 }

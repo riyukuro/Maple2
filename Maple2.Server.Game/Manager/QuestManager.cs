@@ -1313,7 +1313,11 @@ public sealed class QuestManager {
                 }
             // The items are written before the quest: completed by another thread, they may be gone already (reopen is not
             // set then).
-            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed);
+            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed,
+            // A quest item that left the bag between the commit and its take: the open quest, the exp, fame, job, day's
+            // mentee coins and chapter points go back into the rows with the wallet.
+            writeBack: db => session.Mentoring.TakeBackMenteeCoin(db, menteeGrant) && db.SaveQuests(ownerId, [quest])
+                && db.SavePlayer(session.Player) && (!chapterPoints || session.Config.Save(db)));
         if (gift == null) {
             // A stack that left the bag while the quest was marked did not move its count, and the player gets the answer
             // of missing items.
