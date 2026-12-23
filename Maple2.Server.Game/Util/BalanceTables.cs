@@ -99,12 +99,12 @@ public sealed class BalanceTables {
         "FameContentsMissionAttackCount", "GlobalPortalMinLevel", "GuildCreateMinLevel", "GuildCreatePrice", "GuildNameLengthMax",
         "GuildNameLengthMin", "HabiTokenMax", "HomeBankCallCooltime", "HomeDoctorCallCooltime", "HonorTokenMax",
         "IngredientFeeReduceLimit", "InventoryExpandPrice1Row", "ItemBoxMultiOpenMaxCount", "ItemUnLockTime", "KarmaTokenMax",
-        "LuTokenMax", "MaidAffinityMax", "MaidDescLengthMax", "MaidNameLengthMax", "MailExpiryDays", "MenteeTokenMax",
+        "LuTokenMax", "MaidAffinityMax", "MaidDescLengthMax", "MaidNameLengthMax", "MailExpiryDays", "MaxChatLength", "MenteeTokenMax",
         "MentorTokenMax", "MeratAirTaxiPrice", "MeratConsumeChannelChat", "MeratConsumeWorldChat", "MesoMarketBasePrice",
         "MesoMarketProductUnit0", "MesoMarketProductUnit1", "MesoMarketProductUnit2", "MesoMarketProductUnit3",
         "MesoMarketProductUnit4", "MesoMarketProductUnit5", "MesoMarketProductUnit6", "MesoMarketProductUnit7",
         "MesoMarketProductUnit8", "MesoMarketProductUnit9", "NurturingEatMaxCount", "NurturingPlayMaxCount", "PartyRecallMerat",
-        "PetMaxLevel", "QuestRewardSAIgnoreLevel", "ReverseCoinMax", "SellPriceArtifactMax", "SellPriceEliteMax",
+        "PetMaxLevel", "QuestRewardSAIgnoreLevel", "RestExpAcquireRate", "ReverseCoinMax", "SellPriceArtifactMax", "SellPriceEliteMax",
         "SellPriceExcellentMax", "SellPriceLegendaryMax", "SellPriceNormalMax", "SellPriceRareMax", "SkillBookTreeAddTabFeeMerat", "SkillPointLimitLevel1",
         "SkillPointLimitLevel2", "StatPointLimit_cap", "StatPointLimit_dex", "StatPointLimit_hp", "StatPointLimit_int",
         "StatPointLimit_luk", "StatPointLimit_str", "StoreDepositMax", "StoreExpandMaxSlotCount", "StoreExpandPrice1Row",
@@ -118,9 +118,10 @@ public sealed class BalanceTables {
     // how many of them this server has.
     private const string MESO_UNIT = "MesoMarketProductUnit";
 
-    // The server takes a gear score divisor of 0 as not set, and a meso amount of 0 as none: a 0 of these is no number to show.
+    // The server takes a gear score divisor of 0 as not set, a chat line length of 0 as no limit, and a meso amount of 0 as
+    // none: a 0 of these is no number to show.
     private static bool ZeroIsUnset(string key) =>
-        key == "BothHandGearScorePenaltyDiv" || key.StartsWith(MESO_UNIT, StringComparison.Ordinal);
+        key is "BothHandGearScorePenaltyDiv" or "MaxChatLength" || key.StartsWith(MESO_UNIT, StringComparison.Ordinal);
 
     /// <summary>The constants as the client's text: a time in its unit (seconds), a number as it is. A constant without a
     /// row is 0 here as it is in the server's rules.</summary>

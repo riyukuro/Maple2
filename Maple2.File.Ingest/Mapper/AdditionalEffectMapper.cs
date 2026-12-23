@@ -19,6 +19,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     private readonly MotionHide hides;
     private readonly MotionKeepEffects keepEffects;
     private readonly EffectSkillSets skillSets;
+    private readonly EnabledBuffTests enabledTests;
     private readonly FinalStatusRows finals;
     private readonly ClientSpecialAbility specialAbility;
     // The same table for the played levels' own <SpecialAbility> (PlayedAdditionalRows.SpecialAbility), apart so its
@@ -46,6 +47,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         Console.WriteLine($"Additional effect levels with a keep effect: {keepEffects.Count}");
         skillSets = new EffectSkillSets(xmlReader);
         Console.WriteLine($"Additional effect levels with a skill set in the data pack: {skillSets.Count}");
+        enabledTests = new EnabledBuffTests(xmlReader);
+        Console.WriteLine($"Additional effect levels whose buff test counts only switched-on buffs in the data pack: {enabledTests.Count}");
         specialAbility = new ClientSpecialAbility(playedReader, xmlReader);
         if (playedReader != null) {
             playedParser = new AdditionalEffectParser(playedReader);
@@ -133,7 +136,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 packMasks += packMask != 0 ? 1 : 0;
                 masks += mask != 0 ? 1 : 0;
                 changed += mask != packMask ? 1 : 0;
-                AdditionalEffectMetadata metadata = Build(id, data, mask);
+                AdditionalEffectMetadata metadata = Build(id, data, mask, enabledTests.Get(id, data.BasicProperty.level));
                 if (played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Rows.ContainsKey(data.BasicProperty.level)) {
                     short level = data.BasicProperty.level;
                     shared.TryAdd((id, level), metadata);
@@ -144,7 +147,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                     var kept = new HashSet<string>(StringComparer.Ordinal);
                     var unlisted = new HashSet<string>(StringComparer.Ordinal);
                     System.Xml.XmlElement packRow = Serialized(data);
-                    AdditionalEffectMetadata mapped = Build(id, PlayedOnly(entry, level, unread, packRow, kept, written, unlisted), mask, metadata.Status);
+                    AdditionalEffectMetadata mapped = Build(id, PlayedOnly(entry, level, unread, packRow, kept, written, unlisted), mask, entry.OnlyEnabledBuffs.GetValueOrDefault(level), metadata.Status);
                     foreach (string name in kept) {
                         keptBy[name] = keptBy.GetValueOrDefault(name) + 1;
                     }
@@ -257,7 +260,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         }
         var levels = new List<AdditionalEffectMetadata>();
         foreach (AdditionalEffectData data in PlayedOnly(entry)) {
-            AdditionalEffectMetadata metadata = Build(id, data, SkillUseDisableMask(id, data.BasicProperty.level, 0));
+            AdditionalEffectMetadata metadata = Build(id, data, SkillUseDisableMask(id, data.BasicProperty.level, 0),
+                entry.OnlyEnabledBuffs.GetValueOrDefault(data.BasicProperty.level));
             if (abilities != null && entry.SpecialAbilities.TryGetValue(data.BasicProperty.level, out Dictionary<string, int>? rows)) {
                 metadata = metadata with {
                     Status = PlayedAdditionalRows.WithStats(metadata.Status, PlayedAdditionalRows.SpecialAbilityStats(abilities, rows, new List<string>())),
@@ -300,7 +304,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                     if (played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Rows.ContainsKey(data.BasicProperty.level)) {
                         // The played pack's rows leave out class elements the data pack's have empty: read as the
                         // mapped rows are.
-                        legacy.TryAdd((id, data.BasicProperty.level), Build(id, Complete(data), SkillUseDisableMask(id, data.BasicProperty.level, 0)));
+                        legacy.TryAdd((id, data.BasicProperty.level), Build(id, Complete(data), SkillUseDisableMask(id, data.BasicProperty.level, 0),
+                            entry.OnlyEnabledBuffs.GetValueOrDefault(data.BasicProperty.level)));
                     }
                 }
             }
@@ -311,7 +316,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         foreach (((int id, short level), AdditionalEffectMetadata pack) in shared.OrderBy(pair => pair.Key)) {
             PlayedClientAdditionalEffects.Entry entry = played[id];
             AdditionalEffectData data = PlayedOnly(entry, level);
-            AdditionalEffectMetadata mapped = Build(id, data, SkillUseDisableMask(id, level, 0));
+            AdditionalEffectMetadata mapped = Build(id, data, SkillUseDisableMask(id, level, 0), entry.OnlyEnabledBuffs.GetValueOrDefault(level));
             // The stats are the level's <SpecialAbility> rows, as for an effect only the client has (Own); without
             // them every played level with stats compared as a miss.
             if (abilities != null && entry.SpecialAbilities.TryGetValue(level, out Dictionary<string, int>? rows)) {
@@ -428,11 +433,12 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
     }
 
     // status: the level's stats as they are (no final stats added), for a played level built to take parts from.
-    private AdditionalEffectMetadata Build(int id, AdditionalEffectData data, int mask, AdditionalEffectMetadataStatus? status = null) {
+    // onlyEnabled: the level's checkActivateBuff, which the parser drops (EnabledBuffTests, Entry.OnlyEnabledBuffs).
+    private AdditionalEffectMetadata Build(int id, AdditionalEffectData data, int mask, bool onlyEnabled, AdditionalEffectMetadataStatus? status = null) {
         return new AdditionalEffectMetadata(
             Id: id,
             Level: data.BasicProperty.level,
-            Condition: data.beginCondition.Convert(),
+            Condition: EnabledBuffTests.With(data.beginCondition.Convert(), onlyEnabled),
             Property: new AdditionalEffectMetadataProperty(
                 Type: (BuffType) data.BasicProperty.buffType,
                 SubType: (BuffSubType) data.BasicProperty.buffSubType,

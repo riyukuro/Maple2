@@ -136,7 +136,7 @@ public abstract partial class Session {
     }
 
     private void Handle(PoolByteReader packet) {
-        MarkReceived(Environment.TickCount64);
+        MarkPacket(Environment.TickCount64);
 #if DEBUG
         LogRecv(packet.Buffer);
 #endif

@@ -171,8 +171,8 @@ public partial class FieldManager {
     public IEnumerable<FieldSkill> DebugFieldSkills => fieldSkills.Values;
 
     // Whether a region skill the caster placed, of this skill and level, is still in the field.
-    // A region removed within the hit window (SkillHitRules.HitWindowMs) still counts: nearly every region is
-    // removed on the first tick after its last fire, before the client's tags of that fire have met anything.
+    // A region removed within the hit window (SkillHitRules.HitWindowMs) still counts: a region is
+    // removed soon after its last fire (SplashTiming.Linger), before the client's tags of that fire have met anything.
     public bool HasFieldSkill(IActor caster, int skillId, short level) => FieldSkillsOf(caster, skillId, level).Any();
 
     // Whether any region of the caster is in the field or was removed within the hit window.
@@ -1437,7 +1437,7 @@ public partial class FieldManager {
             }
 
             if (metadata.State is { SplashMaxCount: > 0 } state) {
-                foreach (int objectId in RegionsOverLimit(fieldSkills.Values.Select(held => (held.ObjectId, held.Caster.ObjectId, held.Value.Id)),
+                foreach (int objectId in RegionsOverLimit(fieldSkills.Values.Where(held => !held.Spent).Select(held => (held.ObjectId, held.Caster.ObjectId, held.Value.Id)),
                              caster.ObjectId, metadata.Id, state.SplashMaxCount)) {
                     RemoveSkill(objectId);
                 }
@@ -2330,6 +2330,9 @@ public partial class FieldManager {
         if (Players.TryRemove(objectId, out fieldPlayer)) {
             CommitPlot(fieldPlayer.Session);
             fieldPlayer.Session.Ride.LeaveField(this);
+            foreach (FieldPet pet in Pets.Values) {
+                pet.TamerLeft(fieldPlayer);
+            }
             foreach (FieldReactor reactor in fieldReactors.Values) {
                 reactor.Leave(fieldPlayer.Session.CharacterId);
             }
@@ -2474,6 +2477,12 @@ public partial class FieldManager {
         ShadowGaugeRemoved(objectId);
         RemovePassageGate(npc);
         npc.RemoveSummons();
+        // Its regions end with it (FieldSkill.CasterLeft).
+        foreach (FieldSkill region in fieldSkills.Values) {
+            if (region.Caster.ObjectId == objectId) {
+                region.CasterLeft();
+            }
+        }
         // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node, a lifetime): the release goes out before
         // the removal, as at its death (GrabReleaseRules); a dead one sent it at its death.
         if (!npc.IsDead) {
@@ -2646,6 +2655,7 @@ public partial class FieldManager {
         }
         foreach (FieldPet fieldPet in Pets.Values) {
             added.Session.Send(FieldPacket.AddPet(fieldPet));
+            fieldPet.SendTaming(added);
         }
         foreach (FieldReactor reactor in fieldReactors.Values) {
             added.Session.Send(ReactorPacket.Add(reactor.ObjectId, reactor.Name, reactor.Metadata.Id, reactor.Position, reactor.Rotation,

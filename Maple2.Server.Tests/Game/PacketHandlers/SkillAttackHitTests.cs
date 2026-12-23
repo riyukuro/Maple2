@@ -9,12 +9,19 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.VectorMath;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using System.Linq;
+using Maple2.Server.Game.PacketHandlers.Field;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -136,8 +143,23 @@ public class SkillAttackHitTests : TriggerTestBase {
         });
     }
 
+    private ILogEventSink? sink; // takes the handler's lines
+    private int late; // the silence before the packets, in ms
+
+    [TearDown]
+    public void Forget() => (sink, late) = (null, 0);
+
     private void Handle(System.Action<Maple2.PacketLib.Tools.ByteWriter> write) {
-        new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
+        var handler = new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! };
+        if (sink != null) {
+            for (System.Type? type = typeof(SkillHandler); type != null; type = type.BaseType) {
+                type.GetField("Logger", Any | BindingFlags.DeclaredOnly)?.SetValue(handler, new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger());
+            }
+        }
+        Maple2.PacketLib.Tools.ByteReader packet = TestGameSession.Packet(write);
+        // As the field hands it to the handler.
+        var queued = new FieldPacketReader(packet.Buffer, packet.Length, 0) { ArrivedMs = Field.FieldTick, SinceMs = Field.FieldTick - late };
+        handler.Handle(test.Session, new BoundedPacketReader(queued, packet.Length));
     }
 
     private SkillRecord Record => test.Session.Player.ActiveSkills.Get(CastUid)!;
@@ -177,9 +199,9 @@ public class SkillAttackHitTests : TriggerTestBase {
     }
 
     // A wall between the caster at the origin and the npc 100 ahead (-y), or one behind the caster.
-    private void Wall(bool between) {
+    private void Wall(bool between, string entity = "") {
         var bounds = between ? new BoundingBox3(new Vector3(-75, -45, -150), new Vector3(75, -30, 150)) : new BoundingBox3(new Vector3(-75, 30, -150), new Vector3(75, 45, 150));
-        var wall = new FieldBoxColliderEntity(new FieldEntityId(0, 0, string.Empty), 0.5f * (bounds.Min + bounds.Max), Vector3.Zero, 1f, bounds,
+        var wall = new FieldBoxColliderEntity(new FieldEntityId(0, 0, entity), 0.5f * (bounds.Min + bounds.Max with { Z = bounds.Min.Z }), Vector3.Zero, 1f, bounds,
             bounds.Max - bounds.Min, false, false, MapAttribute.grass, 9);
         var map = new FieldAccelerationStructure();
         map.AddEntities(new Dictionary<Vector3S, List<FieldEntity>> { [new Vector3S(0, 0, 0)] = [wall] }, new Vector3S(0, 0, 0), new Vector3S(4, 4, 4), [], 0);
@@ -197,8 +219,12 @@ public class SkillAttackHitTests : TriggerTestBase {
         Cast(Attack(RayTest(true)));
         Wall(between: true);
         Point(npc.ObjectId);
+        var lines = new Lines();
+        sink = lines;
         Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
         Assert.That(Record.Targets, Is.Empty);
+        LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Region hit past"));
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Hits", "SkillId", "Level", "MapId", "Distance", "Owner", "Target", "Kind", "Box" }), "no name");
     }
 
     // A wall behind the caster, or an attack without the ray test, leaves the hit paying.
@@ -247,6 +273,173 @@ public class SkillAttackHitTests : TriggerTestBase {
         Point(npc.ObjectId);
         Target(new Vector3(0, -90, 0), new Vector3(0, -90, 0), -Vector3.UnitY, npc.ObjectId);
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
+    }
+
+    // A cast of an arrow with the ray test on a path that may be curved, its attack point sent. The npc stands 400 ahead,
+    // out of the area's margin from where a wall 30 ahead stops the arrow.
+    private void Shoot(bool curved = false) {
+        Cast(Attack(RayTest(true) with { Collision = new Vector3(50, 50, 50), BounceType = BounceType.Pierce, BounceCount = 3 }) with { MagicPathId = 7, AttackMethodType = 1 }, npcAt: new Vector3(0, -400, 0));
+        var path = (MagicPath) RuntimeHelpers.GetUninitializedObject(typeof(MagicPath)) with {
+            LifeTime = 1, Velocity = 3000, Distance = 400, ControlValue0 = curved ? Vector3.UnitX : Vector3.Zero,
+        };
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [7] = [path] }));
+        Point(npc.ObjectId);
+    }
+
+    // An arrow of 500 a second that pierces, at an npc 2500 ahead.
+    private void ShootFar(MagicPath? change = null) {
+        Cast(Attack(RayTest(false) with { Collision = new Vector3(50, 50, 50), BounceType = BounceType.Pierce, BounceCount = 3 }) with { MagicPathId = 7, AttackMethodType = 1 }, npcAt: new Vector3(0, -2500, 0));
+        MagicPath path = change ?? FarPath;
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [7] = [path] }));
+    }
+
+    private static MagicPath FarPath =>
+        (MagicPath) RuntimeHelpers.GetUninitializedObject(typeof(MagicPath)) with { LifeTime = 6, Velocity = 500, Distance = 3000 };
+
+    // The first packet's own last point was believed: an arrow just fired hit anything its path reaches.
+    [Test]
+    public void AnArrowJustFired_IsNotYetAtAFarNpc() {
+        ShootFar();
+        Point(npc.ObjectId);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets, Is.Empty);
+    }
+
+    // The line stood still for the arrow's whole flight of 4.2 s: its attack point and its hit are handled in one update.
+    [TestCase(4500, true)]
+    [TestCase(300, false)]
+    public void AnArrowOfABurst_CountsFromTheSilenceBeforeIt(int silence, bool pays) {
+        ShootFar();
+        late = silence;
+        Point(npc.ObjectId);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // A curve ends where its target is by then, in the time it began with: a target that dashed takes the arrow along.
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    public void ACurveFollowsATargetThatDashes(bool curved, bool pays) {
+        ShootFar(FarPath with { ControlValue0 = curved ? new Vector3(1, 0.5f, 0) : Vector3.Zero });
+        Field.Players.TryRemove(npc.ObjectId, out _); // the player, listed by the id it had before the test's own
+        npc.Position = new Vector3(0, -300, 0);
+        Point(npc.ObjectId);
+        npc.Position = new Vector3(0, -2500, 0);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // One line for each check that costs hits, refused or only logged: the skill, the map and how far, not whose it is.
+    [TestCase(false, true)]
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    [TestCase(true, false)]
+    public void AnArrowChecksLine_NamesTheSkillAndNoPlayer(bool wall, bool refuse) {
+        bool before = ArrowCheckSetting.Refuse;
+        var lines = new Lines();
+        try {
+            ArrowCheckSetting.Refuse = refuse;
+            if (wall) {
+                Shoot();
+                Wall(between: true);
+            } else {
+                ShootFar();
+                Point(npc.ObjectId);
+            }
+            sink = lines;
+            float z = wall ? 50 : 0;
+            Target(new Vector3(0, wall ? 0 : -2450, z), new Vector3(0, wall ? -390 : -2490, z), -Vector3.UnitY, npc.ObjectId);
+        } finally {
+            ArrowCheckSetting.Refuse = before;
+        }
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(!refuse));
+        LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Arrow check"));
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Check", "Action", "Hits", "SkillId", "Level", "MapId", "Distance", "Last", "Current" }));
+        Assert.That(line.RenderMessage(), Does.StartWith($"Arrow check {(wall ? "Wall" : "Step")} ({(refuse ? "refused" : "logged only")}): 1 hits since the last line, skill {SkillId} level 1 on map {Field.MapId}, "));
+        Assert.That(lines.Events.Count(line => line.MessageTemplate.Text.StartsWith("Target packet hits skipped")), Is.EqualTo(0), "counted once");
+    }
+
+    private sealed class Lines : ILogEventSink {
+        public readonly List<LogEvent> Events = [];
+        public void Emit(LogEvent line) => Events.Add(line);
+    }
+
+    // The client's arrow ends at a wall (magicdata.cpp:1011-1019): a step through one ends there and does not reach the npc.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AnArrowsHitPastAWall_PaysNothing(bool between, bool pays) {
+        Shoot();
+        Wall(between);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // Once a wall stopped the arrow, a step that starts behind that wall hits nothing; it does when the wall is gone.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AStoppedArrowsHitFromBehindTheWall_PaysNothing(bool stands, bool pays) {
+        Shoot();
+        Wall(between: true);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY);
+        Wall(between: stands);
+        Target(new Vector3(0, -380, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // Only logged with MS2_ARROW_CHECKS=log, and on a curved path, whose ray does not run along the step.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AnArrowsHitPastAWall_PaysWithTheCheckOnLogOrOnACurve(bool log, bool curved) {
+        bool before = ArrowCheckSetting.Refuse;
+        try {
+            ArrowCheckSetting.Refuse = !log;
+            Shoot(curved);
+            Wall(between: true);
+            Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+            Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
+        } finally {
+            ArrowCheckSetting.Refuse = before;
+        }
+    }
+
+    // A wall that is a trigger mesh stands only while the map's triggers show it, and for a client on a slow line not at
+    // once: hidden or just shown, a hit past it pays, an arrow's and a region's. A hit that comes in a burst after a silence
+    // may have been made before the wall was shown.
+    [TestCase(false, 60_000, 0, true)]
+    [TestCase(true, 100, 0, true)]
+    [TestCase(true, 60_000, 0, false)]
+    [TestCase(true, 5000, 4000, true)]
+    [TestCase(true, 5000, 0, false)]
+    public void ATriggerMesh_IsAWallOnlyWhileShown(bool shown, int ms, int silence, bool pays) {
+        const string entity = "0123456789abcdef0123456789abcdef";
+        foreach (bool arrow in new[] { true, false }) {
+            if (arrow) {
+                Shoot();
+            } else {
+                Cast(Attack(RayTest(true)));
+                Point(npc.ObjectId);
+            }
+            SetTriggers(new Dictionary<string, int> { [entity] = 3000 }, new Ms2TriggerMesh(1, 3000, shown, false));
+            Field.TriggerObjects.Meshes[3000].ShownTick = Field.FieldTick - ms;
+            Wall(between: true, entity);
+            late = silence;
+            Target(arrow ? new Vector3(0, 0, 50) : Vector3.Zero, arrow ? new Vector3(0, -390, 50) : Vector3.Zero, arrow ? -Vector3.UnitY : Vector3.Zero, npc.ObjectId);
+            Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays), arrow ? "arrow" : "region");
+            late = 0;
+        }
+    }
+
+    // A door or a chest players use, and a thing they carry off, may have no shape at the client any more: never a wall.
+    [TestCase("fieldInteracts")]
+    [TestCase("fieldLiftables")]
+    public void AnObjectPlayersUse_IsNoWall(string list) {
+        const string entity = "0123456789abcdef0123456789abcdef";
+        Shoot();
+        Wall(between: true, entity);
+        FieldInfo field = typeof(FieldManager).GetField(list, Any)!;
+        ((System.Collections.IDictionary) field.GetValue(Field)!)[entity] = RuntimeHelpers.GetUninitializedObject(field.FieldType.GetGenericArguments()[1]);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.True);
     }
 
     // A player's attack point goes to the other players as SkillDamage 0 with the from-server flag off: the original

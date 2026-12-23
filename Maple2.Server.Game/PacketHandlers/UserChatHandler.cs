@@ -538,7 +538,8 @@ public class UserChatHandler : FieldPacketHandler {
     }
 
     // The links of one line that are looked up; what follows stays text. The input box counts a link's text, a name in
-    // brackets, against the length of the line (ChatRestriction.TooLong), so a typed line has far fewer.
+    // brackets, against the length of the line (ChatRestriction.TooLong): a line of 50 or 100 characters has far fewer, one
+    // of a client table with a longer line can have more.
     internal const int MaxLinks = 40;
 
     internal static ICollection<long> LinkedItemUids(GameSession session, string message) {

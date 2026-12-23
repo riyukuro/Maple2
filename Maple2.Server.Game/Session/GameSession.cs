@@ -663,6 +663,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 RequesterId = CharacterId,
             });
             long currentTick = Environment.TickCount64;
+            Buffs.SetCacheCooldowns(configResponse.EffectCooldowns, configResponse.PvpStay, currentTick);
             Buffs.SetCacheBuffs(configResponse.Buffs, currentTick);
             Config.SetCacheSkillCooldowns(configResponse.SkillCooldowns, currentTick);
             Config.SetCachePvpHold(configResponse.PvpHeldCooldowns, configResponse.PvpStay, currentTick);
@@ -2612,14 +2613,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 Buffs = {
                     buffs
                         .Where(buff => buff.EndTick - fieldTick > 0)
-                        .Select(buff => new BuffInfo {
-                            Id = buff.Id,
-                            Level = buff.Level,
-                            MsRemaining = (buff.EndTick - fieldTick).Truncate32(),
-                            Stacks = buff.Stacks,
-                            Enabled = buff.Enabled,
-                            StopTime = stopTime,
-                        }),
+                        .Select(buff => buff.ToCache(fieldTick, stopTime)),
                 },
                 SkillCooldowns = {
                     skillCooldowns
@@ -2638,6 +2632,7 @@ public sealed partial class GameSession : Core.Network.Session {
                     pvpHeld.Values.Select(cooldown => ConfigManager.ToCache(cooldown, fieldTick, stopTime)),
                 },
                 PvpStay = pvpStay,
+                EffectCooldowns = { Buffs.GetSaveCacheCooldowns(fieldTick, stopTime) },
                 DeathInfo = new DeathInfo {
                     Count = Config.DeathCount,
                     MsRemaining = (int) (Config.DeathPenaltyEndTick - fieldTick),

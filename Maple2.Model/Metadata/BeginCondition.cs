@@ -66,7 +66,10 @@ public record BeginConditionTarget(
     // hasNotBuffOwner: only a HasNotBuffIds buff the condition's owner cast fails the test (SkillUtils).
     bool HasNotBuffOwned = false,
     // NpcRanks: the condition holds only for an npc whose class is in the list (SkillUtils). Chosen here, FORK.md.
-    int[]? NpcClasses = null
+    int[]? NpcClasses = null,
+    // checkActivateBuff: a Buff the test names counts only while it is switched on; without it a held one that is
+    // switched off counts too (SkillUtils).
+    bool OnlyEnabledBuffs = false
 ) {
     public record HasBuff(int Id, short Level, bool Owned, int Count, CompareType Compare);
 

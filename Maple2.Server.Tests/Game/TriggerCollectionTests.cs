@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
@@ -7,6 +8,7 @@ using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
@@ -19,9 +21,11 @@ namespace Maple2.Server.Tests.Game;
 public class TriggerCollectionTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static TriggerCollection CollectionOf(params Ms2Trigger[] triggers) {
+    private static TriggerCollection CollectionOf(params Ms2Trigger[] triggers) => CollectionOf(null, triggers);
+
+    private static TriggerCollection CollectionOf(IReadOnlyDictionary<string, int>? entityIds, params Ms2Trigger[] triggers) {
         var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
-        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList()));
+        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList(), entityIds));
         return new TriggerCollection(entities);
     }
 
@@ -45,6 +49,25 @@ public class TriggerCollectionTests {
         Assert.That(triggers.Select(trigger => trigger.Id), Is.EqualTo(Enumerable.Range(1, 9)));
         Assert.That(triggers.Boxes.Keys, Is.EqualTo(new[] { 10 }));
         Assert.That(((IEnumerable) triggers).Cast<ITriggerObject>().Count(), Is.EqualTo(9));
+    }
+
+    // A collider names its map entity by the id's 32 digits, the entity's row holds it as a Guid: a mesh, rope or ladder is
+    // found by it, another trigger or an entity without one is not.
+    [TestCase("0123456789abcdef0123456789abcdef")]
+    [TestCase("0123456789ABCDEF0123456789ABCDEF")]
+    public void AColliderFindsItsTrigger(string id) {
+        const string cubeId = "11111111111111111111111111111111";
+        foreach (Ms2Trigger trigger in new Ms2Trigger[] { new Ms2TriggerMesh(1f, 6, true, false), new Ms2TriggerRope(7, true), new Ms2TriggerLadder(5, true) }) {
+            var cube = new Ms2TriggerCube(3, true);
+            Dictionary<string, int> entities = MapEntityStorage.TriggerEntities();
+            MapEntityStorage.AddTriggerEntity(entities, new Guid(id), trigger);
+            MapEntityStorage.AddTriggerEntity(entities, new Guid(cubeId), cube);
+            TriggerCollection triggers = CollectionOf(entities, trigger, cube);
+
+            Assert.That(triggers.OfEntity(FieldEntityId.FromString(id).Id)?.Id, Is.EqualTo(trigger.TriggerId));
+            Assert.That(triggers.OfEntity(cubeId), Is.Null, "a cube's colliders stay");
+            Assert.That(triggers.OfEntity(string.Empty), Is.Null);
+        }
     }
 
     // The load packet: the count, then each object.

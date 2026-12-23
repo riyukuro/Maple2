@@ -274,6 +274,16 @@ public class SessionResumeTests {
         }
     }
 
+    // States long enough to be compressed one by one. A short one goes out plain when the send worker finds it alone, so
+    // whether short ones ever make a stream depends on how fast that thread is.
+    private static void SendCompressed(CoreSession session, params int[] values) {
+        foreach (int value in values) {
+            byte[] packet = new byte[PacketCompressor.MIN_BYTES];
+            Bytes(State, value).CopyTo(packet, 0);
+            session.Send(packet);
+        }
+    }
+
     private static void Until(Func<bool> condition, Func<string> what) {
         if (!SpinWait.SpinUntil(condition, Wait)) {
             Assert.Fail(what());
@@ -654,13 +664,13 @@ public class SessionResumeTests {
     public void ALostConnection_GivesItsStreamBack() {
         using var client = new Client();
         using HeldSession session = Login(client, compressed: true);
-        Send(session, 1, 2, 3);
+        SendCompressed(session, 1, 2, 3);
         Until(() => client.Got().Length == 3, "the first states came");
         PacketCompressionTests.Output first = session.Stream!;
         Hold(client, session);
         Until(() => first.Closed, "the lost connection's stream is closed");
         var by = (HeldSession) Reconnect(client, session);
-        Send(session, 4, 5);
+        SendCompressed(session, 4, 5);
         Until(() => client.Got().Length == 5, "the later states came");
         Assert.That(session.Stream, Is.SameAs(first));
         Assert.That(by.Stream!.Closed, Is.False);
