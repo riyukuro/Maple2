@@ -206,6 +206,9 @@ public class DungeonFieldManager : FieldManager {
                 // Each end of a Colosseum run is offered to the board (a later run of the room can go further); the
                 // season keeps the best.
                 KeepColosseumRun(seconds);
+                if (DungeonMetadata.Reward.ScoreBonusId > 0) {
+                    DungeonRoomRecord.BoardScore = BoardScore;
+                }
             }
             // Under the missions' lock: a count running on another thread ends before the result, and none starts after it.
             lock (DungeonRoomRecord.MissionLock) {

@@ -227,6 +227,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             Name = ServerTableNames.GLOBAL_FACTOR,
             Table = ParseGlobalFactor(),
         };
+        yield return new ServerTableMetadata {
+            Name = ServerTableNames.DUNGEON_SCORE_BONUS,
+            Table = ParseDungeonScoreBonus(),
+        };
     }
 
     // The features the rows were filtered by (FeatureLevels: the data folder's tables, or the played client's), in name
@@ -3860,6 +3864,24 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         } catch (ArgumentOutOfRangeException) {
             return null;
         }
+    }
+
+    private DungeonScoreBonusTable ParseDungeonScoreBonus() {
+        Maple2.File.IO.Crypto.Common.PackFileEntry? entry = xmlReader.Files.FirstOrDefault(file =>
+            file.Name.Equals("table/Server/DungeonScoreBonus.xml", StringComparison.OrdinalIgnoreCase));
+        return entry == null
+            ? new DungeonScoreBonusTable(new Dictionary<int, DungeonScoreBonusTable.Step[]>())
+            : MapDungeonScoreBonus(xmlReader.GetXmlDocument(entry));
+    }
+
+    public static DungeonScoreBonusTable MapDungeonScoreBonus(XmlDocument document) {
+        return new DungeonScoreBonusTable(document.DocumentElement!.ChildNodes.OfType<XmlElement>()
+            .Where(row => row.Name == "scoreBonus")
+            .GroupBy(row => int.Parse(row.GetAttribute("bonusId")))
+            .ToDictionary(rows => rows.Key, rows => rows.Select(row => new DungeonScoreBonusTable.Step(
+                RequireScore: int.Parse(row.GetAttribute("requireScore")),
+                ItemId: int.Parse(row.GetAttribute("itemId")),
+                Count: int.Parse(row.GetAttribute("count")))).OrderBy(step => step.RequireScore).ToArray()));
     }
 
     private HideAndSeekTable ParseHideAndSeek() {

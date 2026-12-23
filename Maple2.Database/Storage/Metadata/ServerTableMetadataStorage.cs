@@ -43,6 +43,7 @@ public class ServerTableMetadataStorage {
     private readonly Lazy<EnchantLimitTable> enchantLimitTable;
     private readonly Lazy<PromotionTable> promotionTable;
     private readonly Lazy<GlobalFactorTable> globalFactorTable;
+    private readonly Lazy<DungeonScoreBonusTable> dungeonScoreBonusTable;
 
     public InstanceFieldTable InstanceFieldTable => instanceFieldTable.Value;
     public ScriptConditionTable ScriptConditionTable => scriptConditionTable.Value;
@@ -81,6 +82,7 @@ public class ServerTableMetadataStorage {
     public EnchantLimitTable EnchantLimitTable => enchantLimitTable.Value;
     public PromotionTable PromotionTable => promotionTable.Value;
     public GlobalFactorTable GlobalFactorTable => globalFactorTable.Value;
+    public DungeonScoreBonusTable DungeonScoreBonusTable => dungeonScoreBonusTable.Value;
 
     public ServerTableMetadataStorage(MetadataContext context) {
         instanceFieldTable = Retrieve<InstanceFieldTable>(context, ServerTableNames.INSTANCE_FIELD);
@@ -120,6 +122,7 @@ public class ServerTableMetadataStorage {
         enchantLimitTable = Retrieve<EnchantLimitTable>(context, ServerTableNames.ENCHANT_LIMIT);
         promotionTable = Retrieve<PromotionTable>(context, ServerTableNames.PROMOTION);
         globalFactorTable = Retrieve<GlobalFactorTable>(context, ServerTableNames.GLOBAL_FACTOR);
+        dungeonScoreBonusTable = Retrieve<DungeonScoreBonusTable>(context, ServerTableNames.DUNGEON_SCORE_BONUS);
     }
 
     public IEnumerable<GameEvent> GetGameEvents() {

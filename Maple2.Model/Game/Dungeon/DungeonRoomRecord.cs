@@ -24,6 +24,8 @@ public class DungeonRoomRecord {
     // fields and of the packets, and a count is made wholly before the result or not at all.
     public readonly object MissionLock = new();
     public DungeonState State { get; set; } = DungeonState.None;
+    // The points on the score board of the field that cleared the room, for the room's score bonus.
+    public int BoardScore { get; set; }
     // The trigger dungeon variables of this instance (set_dungeon_variable, dungeon_variable). One record is shared
     // by the lobby and every room field of the instance; an id never set reads 0.
     public readonly ConcurrentDictionary<int, int> Variables = new();

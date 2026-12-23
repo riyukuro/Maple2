@@ -1202,6 +1202,11 @@ public class DungeonManager {
                 exp = (int) (rewardMetadata.Exp * rewardMetadata.ExpRate);
             }
             int meso = (int) rewardMetadata.Meso;
+            // The score bonus is part of the clear's meso (chosen here), so the events and the rate below raise it too.
+            if (rewardMetadata.ScoreBonusId > 0
+                && session.ServerTableMetadata.DungeonScoreBonusTable.Entries.TryGetValue(rewardMetadata.ScoreBonusId, out DungeonScoreBonusTable.Step[]? steps)) {
+                meso = (int) Math.Min(meso + DungeonRoomRules.ScoreBonusMeso(steps, Lobby.DungeonRoomRecord.BoardScore), int.MaxValue);
+            }
             // The running DungeonBonusReward events for the room or its group: more exp and meso, the boxes
             // rolled again, the events' own boxes, and the result dialog's event line (DungeonBonusFlag.Event).
             DungeonBonusReward? bonus = EventSaleRules.DungeonBonus(

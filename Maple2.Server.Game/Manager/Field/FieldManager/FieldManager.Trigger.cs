@@ -42,6 +42,9 @@ public partial class FieldManager {
     // Trigger LoadEffects packet, as the client keeps them in its own table by object id.
     public readonly ConcurrentDictionary<int, (string NifPath, bool IsOutline, float Scale, float RotateZ)> NpcEffects = new();
 
+    // The run's points: the 0xE1 board's, else the ScoreBoard widget's (kept after CloseBoard); 0 without a board.
+    public int BoardScore => ScoreBoardScore ?? (Widgets.GetValueOrDefault(ScoreBoardWidget.Type) as ScoreBoardWidget)?.Score ?? 0;
+
     // The score orb (item 90000019) the bonus maps' spawn_item_range drops: its amount goes to the open board.
     public const int ScoreBoardItemId = 90000019;
 
@@ -49,8 +52,8 @@ public partial class FieldManager {
     // npc that dies, and the amount of a picked-up score orb. 80000014_bonus checks score_board_score >= 18000
     // against 8,300 (83 npcs x 100) + 1,500 (its 2001 npc) + 10 x 800 (the orbs) = 17,800. The client shows the
     // points on the 0xE1 board (FieldGameScoreBoardCli). With no 0xE1 board open they go to the open board of
-    // the ScoreBoard widget (02000385_bf); with neither, nothing is added (02000393_bf and 99999908 score kills
-    // but open none) and false.
+    // the ScoreBoard widget (02000385_bf, 02000393_bf, 02000386_bf); with neither, nothing is added (99999908 scores
+    // kills but opens none) and false.
     public bool AddScoreBoardScore(int points) {
         if (points <= 0) {
             return false;

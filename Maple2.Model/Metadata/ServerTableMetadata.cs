@@ -61,4 +61,5 @@ public class ServerTableMetadata {
 [JsonDerivedType(typeof(EnchantLimitTable), typeDiscriminator: "enchantLimit")]
 [JsonDerivedType(typeof(PromotionTable), typeDiscriminator: "promotion")]
 [JsonDerivedType(typeof(GlobalFactorTable), typeDiscriminator: "globalFactor")]
+[JsonDerivedType(typeof(DungeonScoreBonusTable), typeDiscriminator: "dungeonScoreBonus")]
 public abstract record ServerTable;
