@@ -48,23 +48,22 @@ public sealed class WorldLock : IDisposable {
         this.logger = logger;
     }
 
-    // Takes the lock at the World's start, false when another World keeps it for waitSeconds.
-    public bool Take(int waitSeconds = StartWaitSeconds) {
+    // Takes the lock at the World's start; the reason not to start when another World keeps it for waitSeconds.
+    public string? Take(int waitSeconds = StartWaitSeconds) {
         lock (mutex) {
             Open();
             if (TryLock(0)) {
-                return true;
+                return null;
             }
             long? holder = Holder();
             logger.Warning("Another World holds the game database {Database} (MySQL connection {Holder}); waiting up to {Seconds} s for it to end",
                 connection!.Database, holder, waitSeconds);
             if (waitSeconds > 0 && TryLock(waitSeconds)) {
-                return true;
+                return null;
             }
-            logger.Fatal("Another World runs on the game database {Database} (MySQL connection {Holder}): this one does not start. Stop the other one first, or set another GAME_DB_NAME",
-                connection!.Database, Holder());
+            string reason = $"Another World runs on the game database {connection!.Database} (MySQL connection {Holder()}): this one does not start. Stop the other one first, or set another GAME_DB_NAME";
             Close();
-            return false;
+            return reason;
         }
     }
 

@@ -22,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Maple2.Server.World.Login;
+using MySqlConnector;
 using Serilog;
 
 // Force Globalization to en-US because we use periods instead of commas for decimals. CurrentCulture covers only
@@ -120,27 +121,53 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
         .SingleInstance();
 });
 
-WebApplication app = builder.Build();
+// A start that is refused: the reason, then exit code 1. Started outside its own directory the server has no log
+// settings, and so no log; the console says it then.
+void Refuse(string reason, Exception? ex = null) {
+    Log.Fatal(ex, "{Reason}", reason);
+    if (!configRoot.GetSection("Serilog").Exists()) {
+        Console.Error.WriteLine(ex == null ? reason : $"{reason}: {ex.Message}");
+    }
+    Log.CloseAndFlush();
+    Environment.Exit(1);
+}
+
+const string noDatabase = "The database does not answer (DB_IP, DB_PORT, DB_USER, DB_PASSWORD, GAME_DB_NAME in .env)";
+
+// The build already asks the database for its version.
+WebApplication Build() {
+    try {
+        return builder.Build();
+    } catch (Exception ex) {
+        for (Exception? cause = ex; cause != null; cause = cause.InnerException) {
+            if (cause is MySqlException) {
+                Refuse(noDatabase, cause);
+            }
+        }
+        throw;
+    }
+}
+
+WebApplication app = Build();
 
 // Both before anything of the World exists: its start changes rows (every character offline, the resets).
 var gameDb = app.Services.GetAutofacRoot().ResolveNamed<DbContextOptions>(GameDbModule.NAME);
-MigrationCheck migrations;
-WorldLock worldLock;
-using (var context = new Ms2Context(gameDb)) {
+WorldLock worldLock = null!;
+try {
+    using var context = new Ms2Context(gameDb);
     worldLock = new WorldLock(context.Database.GetConnectionString()!, Log.ForContext<WorldLock>());
-    migrations = MigrationCheck.Of(context);
+    MigrationCheck migrations = MigrationCheck.Of(context);
     if (migrations.Newer is { } newer) {
         Log.Error("{Newer}", newer);
     }
     if (migrations.Pending is { } pending) {
-        Log.Fatal("{Pending}", pending);
-        Log.CloseAndFlush();
-        Environment.Exit(1);
+        Refuse(pending);
     }
-}
-if (!worldLock.Take()) {
-    Log.CloseAndFlush();
-    Environment.Exit(1);
+    if (worldLock.Take() is { } taken) {
+        Refuse(taken);
+    }
+} catch (MySqlException ex) {
+    Refuse(noDatabase, ex);
 }
 worldLock.Watch(() => {
     Environment.ExitCode = 1;
@@ -175,8 +202,8 @@ var mapStorage = root.Resolve<MapMetadataStorage>();
 
 using (GameStorage.Request db = gameStorage.Context()) {
     if (!db.InitUgcMap(mapStorage.GetAllUgc())) {
-        Log.Fatal("Failed to initialize UgcMap");
-        return;
+        // Not a return: the World's threads run by now and would keep the process, and with it the lock, for ever.
+        Refuse("Failed to initialize UgcMap");
     }
 }
 

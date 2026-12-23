@@ -52,8 +52,9 @@ After you pull an update:
 
 - **Ingest commits.** After a commit that touches `Maple2.File.Ingest` (FORK marks such changes "needs a re-ingest"),
   run the ingest again before the servers start. The servers stop at start when the metadata database is older than they are.
-- **Migrations.** A commit that adds a migration needs `dotnet ef database update` in `Maple2.Server.World`; see
-  [Database migrations](FORK.md#database-migrations).
+- **Migrations.** A commit that adds a migration needs `dotnet ef database update` in `Maple2.Server.World` (with
+  docker compose: `docker compose --profile ingest run --rm file-ingest`). Until then the World server does not start and
+  names the missing migrations; see [Database migrations](FORK.md#database-migrations).
 
 The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other machines, set `MS2_BIND_IP`
 (`0.0.0.0` for all interfaces) together with upstream's `GAME_IP` and `LOGIN_IP`. Read

@@ -26,7 +26,7 @@ public sealed record MigrationCheck(string? Pending, string? Newer) {
         string[] unknown = database.Except(build, StringComparer.OrdinalIgnoreCase).ToArray();
         return new MigrationCheck(
             pending.Length == 0 ? null
-                : $"The game database lacks {pending.Length} migration(s) of this build: {Names(pending)}. The World does not start. Run `dotnet ef database update` in Maple2.Server.World (or the ingest, which runs it), then start again.",
+                : $"The game database lacks {pending.Length} migration(s) of this build: {Names(pending)}. The World does not start: update the database first. Stop the servers, run `dotnet ef database update` in Maple2.Server.World, then start them again. (The tool: `dotnet tool install --global dotnet-ef`. With docker compose: `docker compose --profile ingest run --rm file-ingest`. A run of the ingest updates it too.)",
             unknown.Length == 0 ? null
                 : $"The game database is newer than this build: it has {unknown.Length} migration(s) this build does not know: {Names(unknown)}. Use the build the database was updated for, or expect errors where the tables differ.");
     }

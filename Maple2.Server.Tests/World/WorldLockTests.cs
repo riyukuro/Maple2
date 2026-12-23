@@ -48,11 +48,11 @@ public class WorldLockTests {
     public void SecondWorld_IsRefused_UntilTheFirstEnds() {
         using WorldLock first = Make();
         using WorldLock second = Make();
-        Assert.That(first.Take(0), Is.True);
-        Assert.That(second.Take(1), Is.False);
+        Assert.That(first.Take(0), Is.Null);
+        Assert.That(second.Take(1), Does.Contain("Another World runs"));
         Assert.That(first.Check(), Is.EqualTo(WorldLock.State.Held));
         first.Dispose();
-        Assert.That(second.Take(5), Is.True, "free with the first one's end");
+        Assert.That(second.Take(5), Is.Null, "free with the first one's end");
     }
 
     // A restart: the start waits for the World before it.
@@ -60,20 +60,20 @@ public class WorldLockTests {
     public void AStart_WaitsForTheWorldThatEnds() {
         using WorldLock first = Make();
         using WorldLock second = Make();
-        Assert.That(first.Take(0), Is.True);
+        Assert.That(first.Take(0), Is.Null);
         var end = new Thread(() => {
             Thread.Sleep(1000);
             first.Dispose();
         });
         end.Start();
-        Assert.That(second.Take(20), Is.True);
+        Assert.That(second.Take(20), Is.Null);
         end.Join();
     }
 
     [Test]
     public void ACutConnection_FreesTheLock_AndTheWorldTakesItAgain() {
         using WorldLock world = Make();
-        Assert.That(world.Take(0), Is.True);
+        Assert.That(world.Take(0), Is.Null);
         long cut = Holder()!.Value;
         Cut(cut);
         Assert.That(Holder(), Is.Null, "free at once");
@@ -86,9 +86,9 @@ public class WorldLockTests {
     public void ACutConnection_WithAnotherWorldSince_IsLost() {
         using WorldLock world = Make();
         using WorldLock other = Make();
-        Assert.That(world.Take(0), Is.True);
+        Assert.That(world.Take(0), Is.Null);
         Cut(Holder()!.Value);
-        Assert.That(other.Take(0), Is.True);
+        Assert.That(other.Take(0), Is.Null);
         Assert.That(world.Check(), Is.EqualTo(WorldLock.State.Lost));
         Assert.That(other.Check(), Is.EqualTo(WorldLock.State.Held));
     }
@@ -97,11 +97,11 @@ public class WorldLockTests {
     public void Watch_TellsTheWorldOnce() {
         using WorldLock world = Make();
         using WorldLock other = Make();
-        Assert.That(world.Take(0), Is.True);
+        Assert.That(world.Take(0), Is.Null);
         using var lost = new CountdownEvent(1);
         world.Watch(() => lost.Signal());
         Cut(Holder()!.Value);
-        Assert.That(other.Take(0), Is.True);
+        Assert.That(other.Take(0), Is.Null);
         Assert.That(lost.Wait(WorldLock.CheckMs * 3), Is.True);
     }
 
@@ -110,7 +110,7 @@ public class WorldLockTests {
     public void AnotherDatabase_HasItsOwnLock() {
         using WorldLock world = Make();
         using WorldLock other = Make(new MySqlConnectionStringBuilder(Connection!) { Database = "mysql" }.ConnectionString);
-        Assert.That(world.Take(0), Is.True);
-        Assert.That(other.Take(0), Is.True);
+        Assert.That(world.Take(0), Is.Null);
+        Assert.That(other.Take(0), Is.Null);
     }
 }
