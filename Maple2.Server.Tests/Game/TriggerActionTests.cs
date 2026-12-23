@@ -273,6 +273,41 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(Updates(), Is.Empty);
     }
 
+    // An effect turned on while it is on goes out again, as the client then starts it again: 51000003_dg's fog script
+    // turns 7010 on every round and never off. An effect turned off while it is off sends nothing.
+    [Test]
+    public void SetEffect_EachOnIsSent() {
+        Start(new Ms2TriggerEffect(601, false), new Ms2TriggerEffect(602, true));
+
+        const string on = """<action name="set_effect" trigger_ids="601,602" visible="1" />""";
+        Action(on);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true), (602, true) }));
+        Action(on);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true), (602, true) }));
+
+        const string off = """<action name="set_effect" trigger_ids="601" visible="0" />""";
+        Action(off);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, false) }));
+        Action(off);
+        Assert.That(Updates(), Is.Empty);
+        Assert.That(Field.TriggerObjects.Effects[601].Visible, Is.False);
+    }
+
+    // A delayed "on" of an effect that is on by then is sent at its time too.
+    [Test]
+    public void SetEffect_DelayedOnIsSentAgain() {
+        Start(new Ms2TriggerEffect(601, false));
+        context.Events.Start();
+
+        Action("""<action name="set_effect" trigger_ids="601" visible="1" start_delay="50" interval="0" />""");
+        Action("""<action name="set_effect" trigger_ids="601" visible="1" />""");
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true) }));
+
+        Thread.Sleep(100);
+        context.Events.InvokeAll();
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true) }));
+    }
+
     // set_actor (6514): visibility and the sequence the actor plays, sent with it; an actor the map lacks sends nothing.
     [Test]
     public void SetActor_VisibleWithSequence() {

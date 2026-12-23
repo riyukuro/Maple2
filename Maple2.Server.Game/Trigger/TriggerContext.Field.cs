@@ -237,8 +237,10 @@ public partial class TriggerContext {
             }
         }
 
+        // Every "on" goes out: the client starts the effect again on each one, also when it is on
+        // (TriggerObjectEffect::vfunc_2, triggeractioncli.cpp:785). An "off" of an effect that is off changes nothing.
         void UpdateEffect(TriggerObjectEffect effect) {
-            if (effect.Visible == visible) {
+            if (!visible && !effect.Visible) {
                 return;
             }
 
