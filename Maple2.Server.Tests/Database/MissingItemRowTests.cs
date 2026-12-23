@@ -200,4 +200,28 @@ public class MissingItemRowTests {
         Assert.That(session.SessionSave(), Is.True, "the save after it");
         Assert.That(Stored(other.Uid), Is.EqualTo(Row(test.CharacterId, 8)));
     }
+
+    // A new run of an event deletes its quests' rows (BeginEventRun) while the session holds them.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void QuestWhoseRowIsGone_IsLeftOutOfASessionSave(bool leaveOut) {
+        test.Start();
+        const int goneId = 91000901;
+        const int keptId = 91000902;
+        Quest gone = test.SetQuest(goneId, QuestState.Started);
+        Quest kept = test.SetQuest(keptId, QuestState.Started);
+        long owner = kept.Metadata.Basic.Account > 0 ? test.AccountId : test.CharacterId;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.DeleteQuest(owner, goneId), Is.True);
+        }
+        kept.CompletionCount = 4;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.LeaveOutGoneRows = leaveOut;
+            Assert.That(db.SaveQuests(owner, [gone, kept]), Is.EqualTo(leaveOut));
+            Assert.That(db.FailedSaves, Is.EqualTo(leaveOut ? 0 : 1));
+        }
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.Quest.AsNoTracking().Any(quest => quest.OwnerId == owner && quest.Id == goneId), Is.False);
+        Assert.That(context.Quest.AsNoTracking().Single(quest => quest.OwnerId == owner && quest.Id == keptId).CompletionCount, Is.EqualTo(leaveOut ? 4 : 0));
+    }
 }

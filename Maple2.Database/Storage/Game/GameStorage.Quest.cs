@@ -2,6 +2,7 @@
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Maple2.Database.Storage;
 
@@ -58,10 +59,43 @@ public partial class GameStorage {
                 models.Add(model);
             }
 
-            return Step(() => {
-                Context.Quest.UpdateRange(models);
-                return Context.TrySaveChanges();
-            });
+            return Step(() => WriteQuests(ownerId, models));
+        }
+
+        // In a session's save (LeaveOutGoneRows) a quest whose row is gone is left out and the others are stored: a new run
+        // of an event drops the rows of its quests (BeginEventRun) while a session may hold them. Written again they would
+        // be the old run's stamps.
+        private bool WriteQuests(long ownerId, List<Model.Quest> models) {
+            int failed = FailedSaves;
+            Context.Quest.UpdateRange(models);
+            if (Context.TrySaveChanges(out DbUpdateConcurrencyException? conflict)) {
+                return true;
+            }
+            if (conflict == null) {
+                return false;
+            }
+            if (!LeaveOutGoneRows) {
+                Logger.LogError(conflict, "Quests of {OwnerId} not saved", ownerId);
+                return false;
+            }
+            // For update: a transaction's plain read may still show a row deleted since the transaction began.
+            HashSet<int> stored = Context.Database.IsRelational()
+                ? Context.Database.SqlQueryRaw<int>("SELECT `Id` AS `Value` FROM `quest` WHERE `OwnerId` = {0} FOR UPDATE", ownerId).ToHashSet()
+                : Context.Quest.AsNoTracking().Where(quest => quest.OwnerId == ownerId).Select(quest => quest.Id).ToHashSet();
+            List<Model.Quest> gone = models.Where(quest => !stored.Contains(quest.Id)).ToList();
+            if (gone.Count == 0) {
+                Logger.LogError(conflict, "Quests of {OwnerId} not saved", ownerId);
+                return false;
+            }
+            foreach (Model.Quest quest in gone) {
+                Context.Entry(quest).State = EntityState.Detached;
+            }
+            Logger.LogWarning("Quests {QuestIds} of {OwnerId}: their rows are gone, left out", string.Join(",", gone.Select(quest => quest.Id)), ownerId);
+            if (Context.ChangeTracker.HasChanges() && !Context.TrySaveChanges()) {
+                return false;
+            }
+            SaveMadeGood(failed);
+            return true;
         }
 
         // The stored accept reward grant of a quest (see Model.QuestAcceptReward): the completion count and the time of
