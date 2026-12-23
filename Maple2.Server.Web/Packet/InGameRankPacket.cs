@@ -27,7 +27,8 @@ public static class InGameRankPacket {
     public static ByteWriter Trophy(IList<TrophyRankInfo> rankInfos) {
         var pWriter = new ByteWriter();
         pWriter.Write<GameRankingType>(GameRankingType.Trophy);
-        pWriter.WriteInt(1); // Mode ?
+        // The client keeps this int as the answer's result (GameRanking::IResponse, gamerankingcli.cpp:1574): 0 on every board.
+        pWriter.WriteInt(0);
         pWriter.WriteUnicodeStringWithLength(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         pWriter.WriteInt(rankInfos.Count);
         foreach (TrophyRankInfo info in rankInfos) {
