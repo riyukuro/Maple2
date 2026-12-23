@@ -177,13 +177,13 @@ public sealed class HomeTraps(HomeFieldManager field) : IUpdatable {
         return true;
     }
 
-    // Whether the damage over time a caster gave the player takes health. Chosen here: the traps' (5% of the full
-    // health a tick from the burn and the bleed) do so only to a participant of the home's match; outside one the
-    // effect shows and nothing is lost.
+    // Whether the damage over time a caster of this home gave the player takes health. Chosen here: the traps' (5% of
+    // the full health a tick from the burn and the bleed) do so only to a participant of the home's match; outside one
+    // the effect shows and nothing is lost, also once the player has left with it (the burn stays on them).
     public bool Hurts(IActor caster, FieldPlayer player) =>
         caster is not (FieldActor or FieldNpc { CubeUid: not 0 }) || InMatch(player);
 
-    private bool InMatch(FieldPlayer player) => field.PvpZone is HomePvpField match && match.IsParticipant(player);
+    private bool InMatch(FieldPlayer player) => player.Field == field && field.PvpZone is HomePvpField match && match.IsParticipant(player);
 
     private List<Vector3> Entries() {
         int version = 0;

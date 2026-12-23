@@ -475,7 +475,7 @@ public class Buff : IUpdatable, IByteSerializable {
         var record = new DotDamageRecord(caster, Owner, dotDamage, Stacks, invokeRate, Id, reflectedDamage) {
             BuffObjectId = ObjectId,
         };
-        if (record.HpAmount < 0 && Owner is FieldPlayer trapped && trapped.Field is HomeFieldManager home && !home.Traps.Hurts(caster, trapped)) {
+        if (record.HpAmount < 0 && Owner is FieldPlayer trapped && caster.Field is HomeFieldManager home && !home.Traps.Hurts(caster, trapped)) {
             return;
         }
         var targetUpdated = new List<BasicAttribute>(3);

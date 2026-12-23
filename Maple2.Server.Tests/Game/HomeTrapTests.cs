@@ -270,6 +270,23 @@ public class HomeTrapTests {
         Assert.That(LostTo(Player), Is.EqualTo(50));
     }
 
+    // The burn stays on a player who leaves the home: it takes nothing there either. A burn from another map's field is
+    // no trap's: it takes its health inside a home too.
+    [Test]
+    public void ATrapsBurn_IsTheSameOutsideTheHome() {
+        FieldActor trap = field.FieldActor;
+        test.EnterMap(TestGameSession.Map(2000001));
+        FieldManager elsewhere = test.Session.Field!;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(elsewhere, 1_000_000L);
+        using var otherField = new FieldActor(elsewhere, 98, elsewhere.Metadata, null!);
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(Player, elsewhere);
+        Assert.That(LostTo(trap), Is.Zero, "a trap's burn, away from the home");
+
+        test.Session.Field = field;
+        typeof(Actor<Player>).GetField("<Field>k__BackingField", Any)!.SetValue(Player, field);
+        Assert.That(LostTo(otherField), Is.EqualTo(50), "another map's burn, in the home");
+    }
+
     private long LostTo(IActor caster) {
         AdditionalEffectMetadata burn = DisabledBuffTests.Effect(1) with {
             Dot = new AdditionalEffectMetadataDot(new AdditionalEffectMetadataDot.DotDamage(AttackType.None, Element.None, UseGrade: false,
