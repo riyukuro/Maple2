@@ -60,12 +60,37 @@ public class NpcHitBoxTests : TriggerTestBase {
         FieldManagerSetUp();
         FieldNpc boss = Spawn(1, new NpcMetadataCollision(new Vector3(1100, 1200, 1800), new Vector3(600, 0, -300)));
         var above = new Prism(new Circle(new Vector2(boss.Position.X - 200, boss.Position.Y), 10), boss.Position.Z + 900, 150);
-        Assert.That(SkillHitRules.Reaches(above, boss), Is.True, "a player 200 beside and 900 above its place");
+        Assert.That(SkillHitRules.Reaches(above, boss, 0), Is.True, "a player 200 beside and 900 above its place");
         Assert.That(SkillUtils.HitHeight(boss), Is.EqualTo(1800));
 
         FieldNpc plain = Spawn(2, null);
         Assert.That(SkillUtils.HitShape(plain), Is.InstanceOf<Prism>().With.Property(nameof(IPrism.Polygon)).InstanceOf<Circle>());
-        Assert.That(SkillHitRules.Reaches(above, plain), Is.False);
+        Assert.That(SkillHitRules.Reaches(above, plain, 0), Is.False);
+    }
+
+    // Recorded (GMS2 npc 23000113): the boss blinks 978 away and the hit the player still aimed at its old place comes 70 ms
+    // after, paid by the original.
+    [Test]
+    public void AnNpcThatJumpedIsHitWhereItStoodForAShortTime() {
+        FieldManagerSetUp();
+        FieldNpc boss = Spawn(1, new NpcMetadataCollision(new Vector3(110, 110, 190), Vector3.Zero));
+        Vector3 old = boss.Position;
+        var area = new Prism(new Circle(new Vector2(old.X, old.Y), 100), old.Z, 150);
+        boss.TrackPlace(1000);
+        boss.Position = old + new Vector3(100, 0, 0);
+        boss.TrackPlace(1050);
+        Assert.That(boss.LeftShape(1050), Is.Null, "a step");
+        boss.Position = old;
+        boss.TrackPlace(1100);
+
+        boss.Position = old + new Vector3(975, -75, 0);
+        Assert.That(SkillHitRules.Reaches(area, boss, 1120), Is.True, "before the next update");
+        boss.TrackPlace(1150);
+        Assert.That(SkillHitRules.Reaches(area, boss, 1220), Is.True);
+        boss.TrackPlace(1200);
+        Assert.That(SkillHitRules.Reaches(area, boss, 1150 + SkillHitRules.JumpKeepMs), Is.True);
+        Assert.That(SkillHitRules.Reaches(area, boss, 1151 + SkillHitRules.JumpKeepMs), Is.False, "too long ago");
+        Assert.That(area.Intersects(SkillUtils.HitShape(boss)), Is.False, "the server's own searches take its place");
     }
 
     private void FieldManagerSetUp() {

@@ -279,18 +279,6 @@ public static class SkillHitRules {
         return d > 180 ? 360 - d : d;
     }
 
-    // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
-    // hit outside it is refused as Outside.
-    public static bool Reaches(Prism area, IActor actor) => area.Intersects(SkillUtils.HitShape(actor));
-
-    // A region's area as the client searches it (FUN_141464d00): the attack's range at the owner's position, turned
-    // to its facing, grown by TargetMargin on every side. reach: the cast's key move reach (SkillUtils.KeyMoveReach),
-    // which the client's search adds to a box or frustum's depth as it does for every PickAttackTargets search.
-    public static Prism RegionArea(SkillMetadataAttack attack, Vector3 position, float facing, float reach = 0) {
-        SkillMetadataRange range = attack.Range;
-        SkillMetadataRange grown = range.Type == SkillRegion.HoleCylinder
-            ? range with {
-                Width = MathF.Max(0, range.Width - TargetMargin),
     // An npc's hit box as the client places it: width by depth and height high (CNpc::BuildCollision,
     // unit_14108e1e0_npcactorandvibrate.cpp:1648), times the model's scale (CBoxCollision::vfunc_3 with GetScale(), the
     // row's model scale, :2103), turned to the npc's facing, at its position moved by the collision's offsets, the depth
@@ -304,6 +292,25 @@ public static class SkillHitRules {
         return new Prism(new Rectangle(center, size.X, size.Y, yaw), position.Z + offset.Z, size.Z);
     }
 
+    // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
+    // hit outside it is refused as Outside.
+    // tick: an npc that just jumped (FieldNpc.LeftShape) is also hit where it stood before; only for the hits a client names.
+    public static bool Reaches(Prism area, IActor actor, long tick) => area.Intersects(SkillUtils.HitShape(actor))
+        || actor is FieldNpc npc && npc.LeftShape(tick) is { } left && area.Intersects(left);
+
+    // How long an npc that jumps (a blink, a pull: more than TargetMargin in one update) is still hit at the place it left.
+    // The client hits what it draws: in the recorded GMS2 packets the original paid hits at the old place up to 185 ms
+    // after the client got the new one, and the server hears of them a round trip later still. Chosen here.
+    public const long JumpKeepMs = 500;
+
+    // A region's area as the client searches it (FUN_141464d00): the attack's range at the owner's position, turned
+    // to its facing, grown by TargetMargin on every side. reach: the cast's key move reach (SkillUtils.KeyMoveReach),
+    // which the client's search adds to a box or frustum's depth as it does for every PickAttackTargets search.
+    public static Prism RegionArea(SkillMetadataAttack attack, Vector3 position, float facing, float reach = 0) {
+        SkillMetadataRange range = attack.Range;
+        SkillMetadataRange grown = range.Type == SkillRegion.HoleCylinder
+            ? range with {
+                Width = MathF.Max(0, range.Width - TargetMargin),
                 EndWidth = range.EndWidth + TargetMargin,
                 Height = range.Height + TargetMargin,
                 RangeAdd = range.RangeAdd + new Vector3(0, 0, TargetMargin),
@@ -722,6 +729,13 @@ public sealed class SkillHitBudget {
     // The cast's tick, or a held skill's last taken attack point packet's.
     public long WindowTick => windowTick;
 
+    // A loop of a held motion the client told with a tick sync, taken or not: its count is what the attack point packets
+    // carry as their iteration (CSkillRecord::m_nSendCount, one more after each sync, skillrecord.cpp:441-450). A charged
+    // skill fires its first attack point only after the loops it was held for, so that one starts at any count up to here.
+    public void CountLoop() => Loops++;
+
+    public int Loops { get; private set; }
+
     public bool TooLate(long tick) => SkillHitRules.TooLate(tick, windowTick);
 
     // The longest flight of the cast's magic paths (SkillHitRules.CastFlightMs), 0 when it has none.
@@ -735,13 +749,6 @@ public sealed class SkillHitBudget {
 
     // What the last taken attack point packet would have been refused for with enforce set; null when nothing.
     public string? Unenforced { get; private set; }
-    // A loop of a held motion the client told with a tick sync, taken or not: its count is what the attack point packets
-    // carry as their iteration (CSkillRecord::m_nSendCount, one more after each sync, skillrecord.cpp:441-450). A charged
-    // skill fires its first attack point only after the loops it was held for, so that one starts at any count up to here.
-    public void CountLoop() => Loops++;
-
-    public int Loops { get; private set; }
-
 
     // maxCount: the most attacks the packet may declare (SkillHitRules.MaxAttacks). intervalMs: the shortest time
     // between two iterations of a held skill (SkillHitRules.HeldInterval), 0 when not known. lag: the session's

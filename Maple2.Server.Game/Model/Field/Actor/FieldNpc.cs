@@ -288,6 +288,25 @@ public class FieldNpc : Actor<Npc> {
             ? SkillHitRules.NpcBox(position, yaw, collision, Value.Metadata.Model.Scale)
             : null;
 
+    private (Vector3 Position, float Yaw)? place; // at the last update
+    private (Vector3 Position, float Yaw, long Tick)? left; // before the last jump
+
+    // Notes a jump: a move of more than SkillHitRules.TargetMargin since the last update.
+    internal void TrackPlace(long tick) {
+        if (place is { } last && Vector3.Distance(last.Position, Position) > SkillHitRules.TargetMargin) {
+            left = (last.Position, last.Yaw, tick);
+        }
+        place = (Position, Rotation.Z);
+    }
+
+    // The hit box where the npc stood before it jumped, for SkillHitRules.JumpKeepMs after it; null when it did not.
+    public IPrism? LeftShape(long tick) {
+        if (place is { } last && Vector3.Distance(last.Position, Position) > SkillHitRules.TargetMargin) {
+            return BoxAt(last.Position, last.Yaw); // jumped since the last update
+        }
+        return left is { } old && tick - old.Tick <= SkillHitRules.JumpKeepMs ? BoxAt(old.Position, old.Yaw) : null;
+    }
+
     public readonly AgentNavigation? Navigation;
     public readonly AnimationSequenceMetadata IdleSequenceMetadata;
     public readonly AnimationSequenceMetadata? JumpSequence;
@@ -559,6 +578,7 @@ public class FieldNpc : Actor<Npc> {
 
         HealthLink?.Share();
         base.Update(tickCount);
+        TrackPlace(tickCount);
         if (IsDead) {
             lastDeadBroadcastTick = tickCount;
         }

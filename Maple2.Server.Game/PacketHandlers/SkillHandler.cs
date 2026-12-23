@@ -513,7 +513,7 @@ public class SkillHandler : FieldPacketHandler {
                     // The caster the range includes is hit wherever the packet says it searched.
                 } else if (packetRefusal != HitRefusal.None) {
                     refusal = packetRefusal;
-                } else if (!SkillHitRules.Reaches(area, actor)) {
+                } else if (!SkillHitRules.Reaches(area, actor, session.Field.FieldTick)) {
                     refusal = HitRefusal.Outside;
                 } else if (sightBoxes != null) {
                     refusal = SightRefusal(session, sightOwner!.Value, actor, sightBoxes, targetUid, record);
