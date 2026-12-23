@@ -23,6 +23,8 @@ public enum ServerExtension {
     // extension command SeamlessChannel right before its Channel request, and keeps its field loaded only when the
     // server it leaves and the one it comes to both say so with the same command. Every other answer, or none, is the
     // original's channel change.
+    // The bit also tells the client that the second flag of a trigger mesh (TriggerObjectMesh.Animate) is whether the
+    // mesh's animations run: never offer it from a server that fills that flag with something else.
     SeamlessChannel = 7,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
