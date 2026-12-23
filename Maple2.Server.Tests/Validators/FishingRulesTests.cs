@@ -1,9 +1,41 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Xml;
+using Maple2.File.IO;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 
 namespace Maple2.Server.Tests.Validators;
 
 public class FishingRulesTests {
+    // The bar's time is the fishing time less the rod's cut (KR rods take off 0 to 7000).
+    [TestCase(0, 15000)]
+    [TestCase(3000, 12000)]
+    [TestCase(7000, 8000)]
+    [TestCase(-1, 15000)]
+    [TestCase(20000, 1)]
+    public void BarIsTheFishingTimeLessTheRodsCut(int cut, int expected) {
+        Assert.That(FishingRules.BarTicks(cut), Is.EqualTo(expected));
+    }
+
+    // Every fish of the data pack has the one fishing time the bar uses (KR 233 rows). Skips without the pack.
+    [Test]
+    public void EveryFishHasTheFishingTimeOfTheBar() {
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Server.m2d"))) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Server.m2d");
+        }
+        using var reader = new M2dReader(Path.Combine(root!, "Server.m2d"));
+        var times = new List<string>();
+        foreach (var file in reader.Files.Where(file => Path.GetFileName(file.Name).Equals("fish.xml", StringComparison.OrdinalIgnoreCase))) {
+            times.AddRange(reader.GetXmlDocument(file).SelectNodes("//*[@fishingTime]")!.OfType<XmlElement>().Select(row => row.GetAttribute("fishingTime")));
+        }
+        Assert.That(times, Is.Not.Empty);
+        Assert.That(times.Distinct(), Is.EqualTo(new[] { FishingRules.FishingTicks.ToString() }));
+    }
+
     // Fishing 0x0073 mode 8 after the mode byte: u8 result.
     [TestCase((byte) 1, true, 20000, 15000, true)] // bite, tick passed
     [TestCase((byte) 1, true, 14500, 15000, true)] // inside the slack

@@ -27,7 +27,7 @@ public class FishingPrepareTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int MapId = 2000001;
     private const float Block = Constant.BlockSize;
-    private const int BoreDuration = 15000;
+    private const int BarTicks = 15000;
     private TestGameSession test = null!;
     private GameSession session => test.Session;
     private Maple2.Model.Game.Item rod = null!;
@@ -53,16 +53,18 @@ public class FishingPrepareTests {
         return new FieldFluidEntity(new FieldEntityId(0, 0, string.Empty), at, default, 1f, LiquidType.water, bounds, 0, false, true, MapAttribute.none);
     }
 
+    private int rodCut;
+
     private void Begin(FishTable table, int rodMastery = 0, params Vector3S[] water) {
         test = new TestGameSession();
         ItemMetadata rodData = TestGameSession.Metadata(32000001, type: 2, slotMax: 1,
             function: new ItemMetadataFunction(ItemFunction.FishingRod, "FishingRod", "1", false));
         test.Register(rodData);
-        test.SetTable(new FishingRodTable(new Dictionary<int, FishingRodTable.Entry> { [1] = new(32000001, rodMastery, 0, 0) }));
+        test.SetTable(new FishingRodTable(new Dictionary<int, FishingRodTable.Entry> { [1] = new(32000001, rodMastery, 0, rodCut) }));
         test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
         test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
         test.SetServerTable(table);
-        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { fisherBoreDuration = BoreDuration });
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { fisherBoreDuration = 10000 }); // KR
         rod = test.Store(rodData);
         test.Start();
         test.EnterMap(TestGameSession.Map(MapId));
@@ -199,19 +201,44 @@ public class FishingPrepareTests {
 
     private static readonly Vector3 TilePosition = Block * new Vector3(2, 0, -1);
 
-    // A fish that never bites still opens the cast (mode 9), with the bite tick past the bore duration: the client's
-    // bar runs out first.
-    [Test]
-    public void Start_AFishThatDoesNotBite_OpensTheCastWithNoBite() {
+    // A fish that never bites still opens the cast (mode 9), with its tick at the end of the bar the tile shows, as in
+    // KMS2 and GMS2 (15000 after the start with no cut, 8000 with a cut of 7000). It came 10 to 20 s after the start.
+    [TestCase(0)]
+    [TestCase(7000)]
+    public void Start_AFishThatDoesNotBite_OpensTheCastWithNoBite(int cut) {
+        rodCut = cut;
         Prepared(Table(Fish(baitProbability: 0)));
 
+        long before = session.Field!.FieldTick;
         Assert.That(session.Fishing.Start(TilePosition), Is.EqualTo(FishingError.none));
+        long after = session.Field.FieldTick;
 
         Assert.That(FishingCommands(), Is.EqualTo(new byte[] { 9 }));
         Assert.That(session.Fishing.Casting, Is.True);
         Assert.That(typeof(FishingManager).GetField("bite", Any)!.GetValue(session.Fishing), Is.False);
         long biteTick = (long) typeof(FishingManager).GetField("biteTick", Any)!.GetValue(session.Fishing)!;
-        Assert.That(biteTick, Is.GreaterThan(session.Field!.FieldTick + BoreDuration));
+        Assert.That(biteTick, Is.InRange(before + BarTicks - cut, after + BarTicks - cut));
+    }
+
+    // A bite comes inside the bar, at 30 to 85 percent of it, whatever the rod takes off. With a cut of 7000 it came
+    // 2 to 3 s into a bar of 8 s, before every bite of KMS2 and GMS2 but one.
+    [TestCase(0, 4500, 12750)]
+    [TestCase(3000, 3600, 10200)]
+    [TestCase(7000, 2400, 6800)]
+    public void Start_ABiteComesInsideTheBar(int cut, int first, int last) {
+        rodCut = cut;
+        Prepared(Table(Fish(baitProbability: 10000)));
+        FieldInfo field = typeof(FishingManager).GetField("biteTick", Any)!;
+        var waits = new List<long>();
+        for (int i = 0; i < 200; i++) {
+            long before = session.Field!.FieldTick;
+            Assert.That(session.Fishing.Start(TilePosition), Is.EqualTo(FishingError.none));
+            long biteTick = (long) field.GetValue(session.Fishing)!;
+            Assert.That(biteTick, Is.InRange(before + first, session.Field.FieldTick + last));
+            waits.Add(biteTick - before);
+            field.SetValue(session.Fishing, before - 1);
+        }
+        Assert.That(waits.Max() - waits.Min(), Is.GreaterThan((last - first) / 2), "spread over the bar");
     }
 
     // A water tile at a spot that has seawater is fished as seawater: a seawater fish is caught there, a water one
