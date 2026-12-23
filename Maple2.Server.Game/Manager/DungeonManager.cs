@@ -633,6 +633,10 @@ public class DungeonManager {
                 session.Send(FieldEntrancePacket.Error(dungeonId, blocking.Value));
                 return;
             }
+            if (GuildRaidError(metadata, Party, Party.Members.Keys) is { } guildError) {
+                session.Send(DungeonRoomPacket.Error(guildError));
+                return;
+            }
         }
 
         // The client's enter buttons: solo only without a minimum user count and not party only, party only up to
@@ -766,8 +770,24 @@ public class DungeonManager {
         if (metadata != null && RefusesEnter(metadata)) {
             return;
         }
+        // A guild raid: the party may have changed since the room was made; the member's own join date counts here.
+        if (metadata != null && GuildRaidError(metadata, Party, [session.CharacterId]) is { } guildError) {
+            session.Send(DungeonRoomPacket.Error(guildError));
+            return;
+        }
 
         MigrateToDungeon();
+    }
+
+    // The guild rules of a guild raid room for this player's party, with the join date of the members given. A GM is held
+    // to neither, as to the user counts.
+    private DungeonRoomError? GuildRaidError(DungeonRoomMetadata metadata, Party party, IEnumerable<long> joinDateOf) {
+        if (metadata.GroupType != DungeonGroupType.guildRaid || GmCheck.IsGm(session.Player.AdminPermissions)) {
+            return null;
+        }
+        return DungeonRoomRules.GuildPartyError(metadata.GroupType, party.Members.Keys, session.Guild.Guild)
+            ?? DungeonRoomRules.GuildJoinDateError(metadata.GroupType, joinDateOf, session.Guild.Guild,
+                WeeklyResetRules.LastStart(DateTime.Now).ToEpochSeconds());
     }
 
     // Sends the refusal and returns true when this player may not enter the room: the gates CreateDungeonRoom checks

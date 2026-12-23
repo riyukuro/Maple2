@@ -206,6 +206,27 @@ public static class DungeonRoomRules {
         return null;
     }
 
+    // A guild raid room is for one guild: every member of the party, offline ones too, is in the guild of the player who
+    // asks (error 25, "all party members must be from the same guild"). Null for any other room.
+    public static DungeonRoomError? GuildPartyError(DungeonGroupType groupType, IEnumerable<long> partyMembers, Guild? guild) {
+        if (groupType != DungeonGroupType.guildRaid) {
+            return null;
+        }
+        return guild != null && partyMembers.All(guild.Members.ContainsKey) ? null : DungeonRoomError.s_room_dungeon_require_guild_partry;
+    }
+
+    // "New guild members cannot participate until the Guild Raid Score is reset" (error 26): a member who joined since
+    // the last reset of the raid scores (scoreReset, epoch seconds; GuildRules.ResetRaids runs at the weekly reset)
+    // waits for the next one. Null for any other room; a member the guild does not have is error 25's.
+    public static DungeonRoomError? GuildJoinDateError(DungeonGroupType groupType, IEnumerable<long> members, Guild? guild, long scoreReset) {
+        if (groupType != DungeonGroupType.guildRaid || guild == null) {
+            return null;
+        }
+        return members.Any(id => guild.Members.TryGetValue(id, out GuildMember? member) && member.JoinTime >= scoreReset)
+            ? DungeonRoomError.s_room_dungeon_require_guild_join_date
+            : null;
+    }
+
     // How many players check_dungeon_lobby_user_count waits for: the members of the room's party who are online now, or
     // stand in the lobby. One when the party is gone or the room was made without one.
     public static int LobbyUserCount(Party? party, IReadOnlySet<long> present) =>
