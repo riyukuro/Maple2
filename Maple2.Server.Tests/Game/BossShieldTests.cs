@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -254,35 +255,71 @@ public class BossShieldTests : NpcCastFixture {
         }
     }
 
-    // A tick that comes while the shield is put on finds it whole. Before, the effect was held for a moment with 0 health,
-    // and that tick broke it: a success with all of the time left.
+    // A shield is whole for everyone who finds it. Before, it was held for a moment with 0 health, and a hit then broke it:
+    // a success with all of the time left.
     [Test]
     public void AShieldIsWholeFromItsFirstMoment() {
-        using var stop = new CancellationTokenSource();
-        Exception? failed = null;
-        var ticks = new Thread(() => {
-            try {
-                while (!stop.IsCancellationRequested) {
-                    Tick(1);
-                }
-            } catch (Exception e) {
-                failed = e;
+        int empty = 0;
+        Meanwhile(2, () => {
+            if (npc.Buffs.EnumerateBuffs().ToArray().Any(buff => buff is { Id: Shield, ShieldHealth: 0 })) {
+                Interlocked.Increment(ref empty);
+            }
+        }, () => {
+            for (int i = 0; i < 20_000; i++) {
+                npc.Buffs.AddBuff(npc, npc, Shield, 1, Field.FieldTick);
+                npc.Buffs.Remove(Shield, npc.ObjectId);
+                test.TakeSent();
             }
         });
-        ticks.Start();
-        try {
-            for (int i = 0; i < 3000; i++) {
-                Assert.That(npc.Buffs.AddBuff(npc, npc, Shield, 1, Field.FieldTick), Is.True);
-                Assert.That((npc.Buffs.HasBuff(Shield), Value("brokenShieldSuccess"), Value("brokenShieldFail")), Is.EqualTo((true, 0, 0)), $"raise {i}");
+        Assert.That(empty, Is.EqualTo(0));
+    }
+
+    // Dots of players tick while shields come and go on another thread. Before, a hit read the list as it changed and failed.
+    // A shield they break (this thread may stand still for long enough) took a hit for each point of its health.
+    [Test]
+    public void TicksWhileShieldsComeAndGoAllHit() {
+        const int threads = 4;
+        long hits = 0;
+        IReadOnlyCollection<Exception> failed = Meanwhile(threads, () => {
+            Tick(1);
+            Interlocked.Increment(ref hits);
+        }, () => {
+            for (int i = 0; i < 5000; i++) {
+                long before = Interlocked.Read(ref hits);
+                npc.Buffs.AddBuff(npc, npc, Shield, 1, Field.FieldTick);
                 npc.Buffs.Remove(Shield, npc.ObjectId);
+                if (Value("brokenShieldSuccess") != 0) {
+                    Assert.That(Interlocked.Read(ref hits) - before, Is.GreaterThanOrEqualTo(1000 - threads), $"raise {i} broken");
+                }
                 Assert.That(Value("remainShieldHP"), Is.EqualTo(0), $"raise {i}");
                 test.TakeSent();
             }
+        });
+        Assert.That(failed, Is.Empty);
+    }
+
+    // Runs one action over and over on other threads until the other one is done; gives the first errors of the former.
+    private static IReadOnlyCollection<Exception> Meanwhile(int threads, Action again, Action run) {
+        var failed = new ConcurrentQueue<Exception>();
+        bool stop = false;
+        Task[] tasks = Enumerable.Range(0, threads).Select(_ => Task.Factory.StartNew(() => {
+            while (!Volatile.Read(ref stop)) {
+                try {
+                    again();
+                } catch (Exception e) when (failed.Count < 5) {
+                    failed.Enqueue(e);
+                } catch (Exception) {
+                    // enough of them
+                }
+            }
+        }, TaskCreationOptions.LongRunning)).ToArray();
+        try {
+            run();
         } finally {
-            stop.Cancel();
-            ticks.Join();
+            Volatile.Write(ref stop, true);
+            Task.WaitAll(tasks);
         }
-        Assert.That(failed, Is.Null);
+        return failed;
     }
 
     private static void Together(int threads, Action<int> run) {
