@@ -65,6 +65,13 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
             session.Disconnect();
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
             Logger.Error(ex, "Failed to login to game for accountId:{AccountId}", accountId);
+            // The World hangs or is down (the token, the guild or the clubs could not be asked): the client's own text for
+            // it. The entry is refused then, not made without them: every later step of it asks the World as well.
+            if (ex is RpcException { StatusCode: StatusCode.Unavailable or StatusCode.DeadlineExceeded }) {
+                session.Send(MigrationPacket.MoveResult(s_move_err_no_server));
+                session.Disconnect();
+                return;
+            }
 #if DEBUG
             session.Send(NoticePacket.MessageBox(new InterfaceText("Invalid token. Are you connecting to the correct server port?")));
 #else

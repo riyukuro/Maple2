@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -59,6 +60,26 @@ public class ResponseKeyRefusalTests {
         bool ended = Ended; // read before TakeSent, which opens the session again
         Assert.Multiple(() => {
             Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.MoveResult }));
+            Assert.That(ended, Is.True);
+        });
+    }
+
+    // A World that hangs at the entry: the client's own text for it, once, and the close.
+    [TestCase(StatusCode.DeadlineExceeded)]
+    [TestCase(StatusCode.Unavailable)]
+    public void AWorldThatDoesNotAnswer_IsNamed(StatusCode status) {
+        test.World.MigrateInFault = new RpcException(new Status(status, "hangs"));
+        test.TakeSent();
+        new ResponseKeyHandler { World = test.World }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteLong(test.AccountId);
+            writer.WriteLong(77);
+            writer.WriteBytes(Guid.NewGuid().ToByteArray());
+        }));
+        bool ended = Ended;
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+                Convert.ToHexString(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_no_server).ToArray()),
+            }));
             Assert.That(ended, Is.True);
         });
     }

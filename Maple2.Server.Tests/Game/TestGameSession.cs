@@ -912,8 +912,12 @@ public sealed class TestGameSession {
 
         // The answer to a login's MigrateIn (the game ResponseKeyHandler): this character, the given map.
         public MigrateInResponse? MigrateInAnswer;
+        public RpcException? MigrateInFault;
 
         public override MigrateInResponse MigrateIn(MigrateInRequest request, CallOptions options) {
+            if (MigrateInFault != null) {
+                throw MigrateInFault;
+            }
             return MigrateInAnswer ?? throw new RpcException(new Status(StatusCode.NotFound, "no MigrateInAnswer set"));
         }
 
