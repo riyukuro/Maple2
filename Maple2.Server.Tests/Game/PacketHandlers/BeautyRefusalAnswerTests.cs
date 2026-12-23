@@ -240,4 +240,19 @@ public class BeautyRefusalAnswerTests {
         Dye(voucher, (hat, new CapAppearance(new EquipColor(new Color(9, 9, 9, 255)))));
         Assert.That(Answers(), Is.EqualTo(Lack));
     }
+
+    // A dye gave a worn hair a plain color in place of its look, without its lengths and places. The entry after it is read
+    // from its own first byte.
+    [Test]
+    public void AHairIsNotDyed_AndTheNextEntryIs() {
+        Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
+        ItemAppearance before = worn.Appearance!;
+        var color = new EquipColor(new Color(9, 9, 9, 255));
+
+        Dye(false, (worn, new ItemAppearance(color)), (hat, new CapAppearance(color)));
+
+        Assert.That(worn.Appearance, Is.SameAs(before));
+        Assert.That(hat.Appearance?.Color, Is.EqualTo(color));
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((4000L, new[] { BeautyError.s_beauty_msg_error_color })));
+    }
 }

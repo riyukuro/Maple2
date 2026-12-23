@@ -731,7 +731,9 @@ public class BeautyHandler : FieldPacketHandler {
             (bool useVoucher, long itemUid, int itemId) = head.Value;
 
             Item? item = session.Item.Equips.Get(itemUid);
-            if (item == null || !BeautyRules.DyeItemMatches(item.Id, itemId)) {
+            // The dye window leaves out hair, faces and makeup: their shops recolor them. A dye would also replace their look
+            // with a plain color, without the sizes and places of a hair or a makeup.
+            if (item == null || !BeautyRules.DyeItemMatches(item.Id, itemId) || item.Type.IsHair || item.Type.IsFace || item.Type.IsDecal) {
                 // Only this entry is refused. The client counts one answer per entry and takes an error
                 // as the answer of one (uiitemcoloringdialog.cpp:939-955, 1044). Its colors are read by the
                 // slot of the item it names, so the next entry starts at its own first byte.
