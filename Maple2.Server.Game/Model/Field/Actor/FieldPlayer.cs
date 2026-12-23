@@ -44,6 +44,7 @@ public class FieldPlayer : Actor<Player> {
     // The positions the client synced in the last second, on foot and on a mount: one window, so that the first
     // positions of either are measured from the last ones of the other.
     public readonly MoveWindow Moves = new();
+    public readonly ClimbWatch Climb = new(); // how much they rise
     public readonly TrophyMoveBudget TrophyMoves = new(); // how much of the synced moves counts for movement trophies
 
     public override StatsManager Stats => Session.Stats;
@@ -1130,6 +1131,17 @@ public class FieldPlayer : Actor<Player> {
     public float MoveBound() {
         float foot = MoveRules.FootMaxDistance(Stats.Values[BasicAttribute.MovementSpeed].Total);
         return Session.Ride?.Ride is not { } ride ? foot : Math.Max(foot, RideSpeed.MaxDistance(ride.Metadata.Speed,
+            Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
+    }
+
+    // How far the player goes in a second, with room (MoveWindow.LongStepFrom): its own way in the state it synced, the
+    // mount's, or the moving map object's it stands on.
+    public float MovePerSecond(StateSync sync) {
+        float foot = MoveRules.FootPerSecond(sync.State, Stats.Values[BasicAttribute.MovementSpeed].Total);
+        if (MoveCheck.OnMapObject(sync)) {
+            foot += MoveRules.CarriedPerSecond;
+        }
+        return Session.Ride?.Ride is not { } ride ? foot : Math.Max(foot, RideSpeed.MaxPerSecond(ride.Metadata.Speed,
             Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
     }
 

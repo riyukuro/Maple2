@@ -32,6 +32,8 @@ public class RecordedMovesDataTests {
 
         public float RideBound(int rideId) =>
             rides.TryGetValue(rideId, out RideMetadata? ride) ? RideSpeed.MaxDistance(ride.Speed, 0, 0) : MoveRules.MaxDistance;
+
+        public float RidePerSecond(int rideId) => rides.TryGetValue(rideId, out RideMetadata? ride) ? RideSpeed.MaxPerSecond(ride.Speed, 0, 0) : 0;
     }
 
     private PackData data = null!;
@@ -77,7 +79,7 @@ public class RecordedMovesDataTests {
     [TestCaseSource(typeof(RecordedMoves), nameof(RecordedMoves.Lines))]
     public void HonestPlayIsNotPutBack(string line) {
         RecordedMoves.Result result = RecordedMoves.Replay(rows, line, data);
-        string summary = $"{set}, {line}: {result.Positions} positions, {result.Held} of them held on an npc, "
+        string summary = $"{set}, {line}: {result.Files} files ({result.FilesLeftOut} left out), {result.Positions} positions, {result.Held} of them held on an npc, "
             + $"{result.OldNumbers} syncs with an old number, {result.BeforeEntry} positions from before a field entry; found: "
             + (result.Found.Count == 0 ? "none" : string.Join(", ", result.Found.GroupBy(found => found.Kind).Select(kind => $"{kind.Key} {kind.Count()}")));
         TestContext.Out.WriteLine(summary + "\n" + string.Join('\n', result.Found.Take(30)));

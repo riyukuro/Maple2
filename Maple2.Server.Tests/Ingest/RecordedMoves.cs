@@ -34,35 +34,52 @@ public static class RecordedMoves {
         float CastDistance(int skillId, short level, byte motion);
         (int Type, float Distance, float Duration)? Push(int skillId, short level, int motion, int attack);
         float RideBound(int rideId);
+        float RidePerSecond(int rideId);
     }
 
     public sealed record Finding(int File, long Time, string Kind, Vector3 From, Vector3 To, int State, bool Ride, float Bound);
 
     public sealed class Result {
-        public int Positions, OldNumbers, BeforeEntry, Held;
+        public int Positions, Files, FilesLeftOut, OldNumbers, BeforeEntry, Held;
         public readonly List<Finding> Found = [];
+        public readonly List<Finding> Logged = [];
     }
 
-    public static Result Replay(IEnumerable<string[]> rows, string line, IData data) {
+    public static Result Replay(IReadOnlyList<string[]> rows, string line, IData data) {
         var result = new Result();
         Func<long, long> delay = Line(line);
         const long start = 10_000_000;
         var window = new MoveWindow();
+        var climb = new ClimbWatch();
         var lag = new LagBudget();
         var clock = new ClockRate(ClockRate.SyncBoundMs);
         int file = 0, ride = 0, state = 0;
         long arrived = 0, numberAt = 0, speed = 100;
         byte number = 0;
         // The entry to a field: this server takes no position until the client answers it. The first one is there, or the
-        // landing the client starts with (state 4, sub state 134).
+        // landing the client starts with (state 4, sub state 134), but for one it sent when the entry was on its way.
         Vector3 entry = default;
         long entryUntil = 0;
         Vector3 position = default;
+        // A file without the original server's packets does not say where the player entered a field.
+        var known = new HashSet<string>();
+        string name = "";
+        foreach (string[] f in rows) {
+            if (f[0] == "F") name = f[1];
+            if (f[0] == "E") known.Add(name);
+        }
+        bool skipped = false;
         foreach (string[] f in rows) {
             if (f[0] == "F") {
+                skipped = !known.Contains(f[1]);
+                result.Files += skipped ? 0 : 1;
+                result.FilesLeftOut += skipped ? 1 : 0;
                 file = Int(f[1]);
-                (window, lag, clock) = (new MoveWindow(), new LagBudget(), new ClockRate(ClockRate.SyncBoundMs));
+                (climb, window, lag, clock) = (new ClimbWatch(), new MoveWindow(), new LagBudget(), new ClockRate(ClockRate.SyncBoundMs));
                 (ride, state, arrived, numberAt, number, speed, entryUntil) = (0, 0, 0, 0, 0, 100, 0);
+                continue;
+            }
+            if (skipped) {
                 continue;
             }
             long sent = long.Parse(f[1], CultureInfo.InvariantCulture);
@@ -78,6 +95,7 @@ public static class RecordedMoves {
                     break;
                 case "E":
                     window = new MoveWindow();
+                    climb = new ClimbWatch();
                     ride = 0;
                     entry = new Vector3(Int(f[4]), Int(f[5]), Int(f[6]));
                     entryUntil = now + 10_000;
@@ -120,7 +138,7 @@ public static class RecordedMoves {
                         int tick = Int(r[0]);
                         position = new Vector3(Int(r[1]), Int(r[2]), Int(r[3]));
                         state = Int(r[4]);
-                        if (now < entryUntil && MoveRules.TooFar(entry, position, 1000) && !(state == (int) ActorState.Land && r[5] == "134")) {
+                        if (now < entryUntil && MoveRules.TooFar(entry, position, 1000) && !(state == (int) ActorState.Land && r[5] == "134" && now > entryUntil - 9_700)) {
                             result.BeforeEntry++;
                             continue;
                         }
@@ -130,11 +148,26 @@ public static class RecordedMoves {
                         if (state is (int) ActorState.Hold or (int) ActorState.GrabTarget && r[7] != "0") {
                             // The npc's place is not in the rows: taken as next to it.
                             window.Carried(tick, position, now);
+                            climb.Clear();
                             result.Held++;
                             continue;
                         }
-                        if (window.Add(tick, position, now, lag, clock.IsFast(now), bound) is { } from) {
+                        float perSecond = MoveRules.FootPerSecond((ActorState) state, speed) + (r[8] != "0" ? MoveRules.CarriedPerSecond : 0);
+                        if (ride != 0 || f[2] == "1") {
+                            perSecond = Math.Max(perSecond, data.RidePerSecond(ride));
+                        }
+                        bool moved = window.MovedByServer(now);
+                        if (window.Add(tick, position, now, lag, clock.IsFast(now), bound, perSecond) is { } from) {
                             result.Found.Add(new Finding(file, sent, "far", from, position, state, f[2] == "1", bound));
+                        }
+                        // The checks that only log (MoveCheck.Watch); the walls are not known here.
+                        if (MoveRules.Climbs((ActorState) state) || ride != 0 || f[2] == "1" || r[8] != "0" || moved) {
+                            climb.Clear();
+                        } else if (climb.Add(tick, position.Z, now) is { } rise) {
+                            result.Logged.Add(new Finding(file, sent, $"climb {rise}", default, position, state, false, 0));
+                        }
+                        if (window.LongStepFrom is { } step) {
+                            result.Logged.Add(new Finding(file, sent, "long step", step, position, state, f[2] == "1", 0));
                         }
                     }
                     break;

@@ -838,6 +838,21 @@ public partial class FieldManager : IField {
         return objectId != 0 && (Npcs.TryGetValue(objectId, out FieldNpc? npc) || Mobs.TryGetValue(objectId, out npc)) && !npc.IsDead ? npc : null;
     }
 
+    // Whether a place lies farther outside the map's box than any place of a map (MoveRules.FarOutside), to a side or above;
+    // below it a player falls, and is returned (EnsurePlayerPosition).
+    public bool FarOutside(Vector3 position) {
+        if (Entities.BoundingBox.Polygon is not { } box) {
+            return false;
+        }
+        Maple2.Tools.Collision.Range x = box.AxisProjection(Vector2.UnitX), y = box.AxisProjection(Vector2.UnitY);
+        float side = Math.Max(Math.Max(x.Min - position.X, position.X - x.Max), Math.Max(y.Min - position.Y, position.Y - y.Max));
+        return !(Math.Max(side, position.Z - Entities.BoundingBox.Height.Max) <= MoveRules.FarOutside);
+    }
+
+    // Whether a wall of the map's collision stands between two places, at the height of a player's body.
+    public bool WallBetween(Vector3 from, Vector3 to) =>
+        Navigation?.Collision is { IsEmpty: false } collision && collision.Blocked(from, to, radius: 10, bodyHeight: 100, step: 50, out _);
+
     public void EnsurePlayerPosition(FieldPlayer player) {
         // A rank duel onlooker is put at the zero point by its own client on Pvp 0x13 false
         // (CPvpRankDuelComponent, SetPosition(Point3::ZERO) with state flag 1): that is where it watches from, not a fall.

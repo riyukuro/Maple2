@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Maple2.Model.Enum;
 
 namespace Maple2.Server.Game.Util;
 
@@ -40,6 +41,41 @@ public static class MoveRules {
     // How far from the npc a player that holds on to it may be: the hold node of a large one stands off its position,
     // and a flying one goes up to 5,400 units a second while the player's positions are on their way.
     public const float HoldReach = 3000f;
+
+    // The room for the client's bursts and rounding.
+    public const float StepSlack = 1.25f;
+
+    // On a named object of the map (a moving platform, a tram) the player goes with it: at most 1,091 units a second in the
+    // recorded play of both clients.
+    public const float CarriedPerSecond = 1100f * StepSlack;
+
+    // A single step this long, and this many times what the player goes in the time between the two positions, is tested
+    // against the map's walls. Steps of casts, hits and grabs are as long.
+    public const float LongStep = 600f;
+    public const float LongStepFactor = 3f;
+
+    // A rise within a second with nothing behind it. A jump rises up to 456 units, a slope 463, a cast 569 in the recorded
+    // play of both clients.
+    public const float ClimbHeight = 900f;
+
+    // Farther outside the map's box than any place of a map: the waiting rooms of 61000007 lie 7,522 units off it.
+    public const float FarOutside = 10000f;
+
+    // The states that move a player up, or place it, themselves.
+    public static bool Climbs(ActorState state) => state is ActorState.JumpTo or ActorState.Ladder or ActorState.Rope or ActorState.Hit
+        or ActorState.Push or ActorState.Swim or ActorState.SwimDash or ActorState.Climb or ActorState.Glide or ActorState.Hold
+        or ActorState.Ride or ActorState.Transform or ActorState.Float or ActorState.GrabTarget or ActorState.Warp;
+
+    // How far a player goes on foot in a second in this state, with the room. A glide is 7 (700 units a second) in the
+    // fastest rows (glidedata.xml), the swim dash 5.4 (swimDashSpeed), a walk or swim 3.5 and less.
+    public static float FootPerSecond(ActorState state, double moveSpeedStat) {
+        float speed = state switch {
+            ActorState.Glide => 700f,
+            ActorState.SwimDash => 540f,
+            _ => 350f,
+        };
+        return FootMaxDistance(moveSpeedStat) / MaxDistance * speed * StepSlack;
+    }
 
     // The client moves a player at its speed times CalcMsiR of the move speed stat (the stat / 100 clipped to
     // 0.07 .. 1.7, RideSpeed.MaxMoveRate): the window's distance grows with the stat above 100, never below
@@ -153,6 +189,16 @@ public sealed class MoveWindow {
         }
     }
 
+    // The place a long step (MoveRules.LongStep) to the last position Add took began at; null for any other.
+    public Vector3? LongStepFrom { get; private set; }
+
+    // Whether a move the server knows of still counts, or its own move of the player has not come back yet.
+    public bool MovedByServer(long now) {
+        lock (mutex) {
+            return now < knownUntil || now < graceUntil || moved != null;
+        }
+    }
+
     // The bound now: the caller's or the highest one of a moment ago, and what the moves the server knows of need beyond
     // the room it has for them.
     private float Bound(float maxDistance, long now) {
@@ -248,10 +294,11 @@ public sealed class MoveWindow {
     // tick: the client's tick of the position. now: the server's clock. lag: the budget for positions that arrive
     // early; with none the client's ticks alone count. clockFast: the client's ticks run fast (ClockRate), so
     // nothing is drawn and the arrivals alone count.
+    // perSecond: how far the player goes in a second (MoveRules.FootPerSecond, a ride's), for LongStepFrom.
     // maxDistance: the bound for this window (a ride's is RideSpeed.MaxDistance), raised by Bound.
-    public Vector3? Add(int tick, Vector3 position, long now, LagBudget? lag = null, bool clockFast = false, float maxDistance = MoveRules.MaxDistance) {
+    public Vector3? Add(int tick, Vector3 position, long now, LagBudget? lag = null, bool clockFast = false, float maxDistance = MoveRules.MaxDistance, float perSecond = 0) {
         lock (mutex) {
-            return AddLocked(tick, position, now, lag, clockFast, maxDistance);
+            return AddLocked(tick, position, now, lag, clockFast, maxDistance, perSecond);
         }
     }
 
@@ -289,13 +336,19 @@ public sealed class MoveWindow {
         return true;
     }
 
-    private Vector3? AddLocked(int tick, Vector3 position, long now, LagBudget? lag, bool clockFast, float maxDistance) {
+    private Vector3? AddLocked(int tick, Vector3 position, long now, LagBudget? lag, bool clockFast, float maxDistance, float perSecond) {
         float bound = Bound(maxDistance, now);
+        Vector3? before = moved == null && now >= graceUntil ? lastPosition : null;
         if (!Settles(tick, position, now, bound)) {
             samples.Clear();
             quiet = null;
             lastPosition = position;
             return null;
+        }
+        LongStepFrom = null;
+        if (before is { } stepFrom && now >= knownUntil && MoveRules.Distance(stepFrom, position) is var way and > MoveRules.LongStep
+            && way > MoveRules.LongStepFactor * perSecond * Math.Max(0, unchecked(tick - lastTick)) / 1000f) {
+            LongStepFrom = stepFrom;
         }
         lastPosition = position;
         // A tick that runs backwards (a time sync answer that was held up sets the client's ticks back) keeps the
@@ -338,5 +391,45 @@ public sealed class MoveWindow {
         }
         samples.Enqueue((tick, position, now));
         return from;
+    }
+}
+
+// How much a player's positions rise within MoveRules.WindowMs of the client's ticks.
+public sealed class ClimbWatch {
+    // More than a client sends in a second (one with each frame at the most): ticks that stand still keep no more.
+    private const int MaxSamples = 512;
+
+    private readonly Queue<(int Tick, float Height)> samples = new();
+    private long nextLog = long.MinValue;
+    private long nextStepLog = long.MinValue;
+
+    // Whether a long step is logged now, once in MoveRules.LogEveryMs.
+    public bool LogsStep(long now) {
+        if (now < nextStepLog) {
+            return false;
+        }
+        nextStepLog = now + MoveRules.LogEveryMs;
+        return true;
+    }
+
+    // Something moves the player up, or it was moved: the next positions count from there.
+    public void Clear() => samples.Clear();
+
+    // Takes a height; the rise when it is more than MoveRules.ClimbHeight, once in MoveRules.LogEveryMs.
+    public float? Add(int tick, float height, long now) {
+        while (samples.Count > 0 && (samples.Count >= MaxSamples || unchecked((uint) (tick - samples.Peek().Tick)) > MoveRules.WindowMs)) {
+            samples.Dequeue();
+        }
+        float lowest = height;
+        foreach ((int _, float before) in samples) {
+            lowest = Math.Min(lowest, before);
+        }
+        samples.Enqueue((tick, height));
+        if (height - lowest <= MoveRules.ClimbHeight || now < nextLog) {
+            return null;
+        }
+        nextLog = now + MoveRules.LogEveryMs;
+        samples.Clear();
+        return height - lowest;
     }
 }
