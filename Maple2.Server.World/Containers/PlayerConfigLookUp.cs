@@ -270,6 +270,9 @@ public class PlayerConfigLookUp {
     // When a run-down timer ends: its stop time (epoch seconds) plus the milliseconds it had left then.
     private static long EndMs(long stopTime, long msRemaining) => stopTime * 1000 + msRemaining;
 
+    // The time since a save. Never under 0: with the clock set back since then nothing runs longer than it had left.
+    private static long AwayMs(long stopTime, long currentTime) => Math.Max(0, currentTime - stopTime) * 1000;
+
     // The order of two ends of one timer: a game-time timer does not run down out of play, so its stop time says
     // nothing and only its time left counts.
     private static long Ends(bool inGameTime, long stopTime, long msRemaining) => inGameTime ? msRemaining : EndMs(stopTime, msRemaining);
@@ -372,11 +375,11 @@ public class PlayerConfigLookUp {
     internal List<EffectCooldownInfo> RetrieveEffectCooldowns(long characterId, long currentTime) {
         LoadIfUnknown(characterId, currentTime);
         return effectCooldowns.GetValueOrDefault(characterId, [])
-            .Select(info => (Info: info, Left: EndMs(info.StopTime, info.MsRemaining) - currentTime * 1000))
+            .Select(info => (Info: info, Left: info.MsRemaining - AwayMs(info.StopTime, currentTime)))
             .Where(entry => entry.Left > 0)
             .Select(entry => new EffectCooldownInfo {
                 EffectId = entry.Info.EffectId,
-                MsRemaining = (int) Math.Min(entry.Left, int.MaxValue),
+                MsRemaining = (int) entry.Left,
                 StopTime = currentTime,
                 PvpHeld = entry.Info.PvpHeld,
             }).ToList();
@@ -398,7 +401,7 @@ public class PlayerConfigLookUp {
             }
 
             if (inGameTime == false) {
-                long msSurpassed = (long) ((currentTime - buffInfo.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+                long msSurpassed = AwayMs(buffInfo.StopTime, currentTime);
                 if (msSurpassed > buffInfo.MsRemaining) {
                     removeBuffs.Add(buffInfo);
                 } else {
@@ -433,7 +436,7 @@ public class PlayerConfigLookUp {
                 continue;
             }
             if (inGameTime == false) {
-                long msSurpassed = (long) ((currentTime - skillCooldownInfo.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+                long msSurpassed = AwayMs(skillCooldownInfo.StopTime, currentTime);
                 // A skill with recharge uses gets one use back each time its cooldown ends; the next one then runs
                 // its length again (the game server's SkillCastRules.SettleRecharge).
                 (long remaining, int charges) = SettleRecharge(skillCooldownInfo.MsRemaining - msSurpassed, skillCooldownInfo.Charges, skillCooldownInfo.RechargeMs);
@@ -469,7 +472,7 @@ public class PlayerConfigLookUp {
             return new DeathInfo();
         }
 
-        long msSurpassed = (long) ((currentTime - death.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+        long msSurpassed = AwayMs(death.StopTime, currentTime);
         if (msSurpassed > death.MsRemaining) {
             deaths.Remove(characterId, out _);
             return new DeathInfo();

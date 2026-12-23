@@ -103,6 +103,24 @@ public class PlayerConfigPersistTests {
         Assert.That(World(store).RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
     }
 
+    // The clock set back by an hour since the save: every timer has what it had left, not an hour more, and runs down
+    // from there.
+    [Test]
+    public void ClockSetBack_LengthensNothing() {
+        var store = new JsonStore();
+        World(store).Save([new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 5000, Enabled = true, Stacks = 1 }],
+            [new SkillCooldownInfo { SkillId = Skill, SkillLevel = 1, MsRemaining = 30000, StopTime = 5000, Charges = 1 }],
+            new DeathInfo { Count = 2, MsRemaining = 20000, StopTime = 5000 }, CharacterId,
+            effects: [new EffectCooldownInfo { EffectId = Buff, MsRemaining = 40000, StopTime = 5000 }]);
+
+        PlayerConfigLookUp restarted = World(store);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1400).Single().MsRemaining, Is.EqualTo(40000));
+        (List<BuffInfo> buffs, List<SkillCooldownInfo> cooldowns, DeathInfo death) = restarted.Retrieve(CharacterId, 1400);
+        Assert.That((buffs.Single().MsRemaining, cooldowns.Single().MsRemaining, death.MsRemaining), Is.EqualTo((60000, 30000, 20000)));
+        (buffs, cooldowns, death) = restarted.Retrieve(CharacterId, 1410);
+        Assert.That((buffs.Single().MsRemaining, cooldowns.Single().MsRemaining, death.MsRemaining), Is.EqualTo((50000, 20000, 10000)));
+    }
+
     // A shield's rest, 0 included; a buff without one has none.
     [TestCase(321)]
     [TestCase(0)]
