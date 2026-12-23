@@ -92,6 +92,11 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // The point a cube skill's tile packets give: one block below the cube (SplashTiming.TilePoint).
     public Vector3 CubePosition { get; init; }
 
+    // The placed cube that casts a home trap's skill, 0 for a map's cube skill: its tile packets name it.
+    public long CubeUid { get; init; }
+    // Who a home trap's attack hits (HomeTraps.Targets) in place of the field's search.
+    public Func<Prism[], int, IEnumerable<IActor>>? OwnTargets { get; init; }
+
     // The point a region's hit on a target at a position comes from and the direction from there to the target, as
     // its packet sends them (the cube's position for a cube skill, else the region's nearest point). The target's
     // damage record takes them (DamageRecord.RegionFire), and the npc's push reads them from there.
@@ -124,7 +129,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
         foreach (DamageRecordTarget target in record.Targets.Values) {
             Field.Broadcast(SkillDamagePacket.Tile(record.SkillId, record.Level,
-                new SkillDamagePacket.RegionTarget(target.ObjectId, target.Position, target.Direction, target.Damage, target.HealthTaken)));
+                new SkillDamagePacket.RegionTarget(target.ObjectId, target.Position, target.Direction, target.Damage, target.HealthTaken), CubeUid));
         }
     }
 
@@ -361,7 +366,8 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     Prism[] prisms = Points
                         .Select(point => attack.GetRegionPrism(point, skillAngle))
                         .ToArray();
-                    IActor[] targets = Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount).ToArray();
+                    IActor[] targets = (OwnTargets?.Invoke(prisms, attack.TargetCount)
+                                        ?? Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount)).ToArray();
                     // if (targets.Length > 0) {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} Targeting: {Count}/{Limit} {Type}",
                     //         NextTick, ObjectId, attack.Point, targets.Length, attack.TargetCount, attack.Range.ApplyTarget);

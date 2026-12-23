@@ -769,6 +769,7 @@ public partial class FieldManager : IField {
         UpdateEach(fieldSpawnPointNpcs.Values);
         UpdateEach(fieldSkills.Values);
         UpdateEach(cubeSkills.Values);
+        UpdateHomeTraps();
         UpdateEach(fieldPortals.Values);
         UpdateEach(fieldReactors.Values);
         UpdateBanners();
@@ -789,7 +790,7 @@ public partial class FieldManager : IField {
 
     // Updates each entity on its own: one that throws is logged (limited like the field's own failures) and, for an
     // npc, its running tasks are dropped; the entities after it still update in this tick.
-    private void UpdateEach<T>(ICollection<T> entities) where T : IUpdatable {
+    protected void UpdateEach<T>(ICollection<T> entities) where T : IUpdatable {
         foreach (T entity in entities) {
             try {
                 entity.Update(FieldTick);
@@ -823,6 +824,9 @@ public partial class FieldManager : IField {
             }
         }
     }
+
+    // A home's trap cubes and the npcs of its cubes.
+    protected virtual void UpdateHomeTraps() { }
 
     protected virtual void UpdateRoomTimer(long tickCount) => RoomTimer?.Update(tickCount);
 

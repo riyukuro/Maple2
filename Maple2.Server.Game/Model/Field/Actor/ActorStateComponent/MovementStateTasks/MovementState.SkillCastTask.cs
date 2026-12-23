@@ -129,7 +129,9 @@ public partial class MovementState {
         castMoveLastTick = -1; // a dash cut short does not go on in this motion
 
         // The npc turns before the cast goes out: the cast and the control entry sent with it carry the new facing.
-        if (task.FacePos != new Vector3(0, 0, 0)) {
+        if (actor.FixedOnCube) {
+            // It keeps the cube's facing.
+        } else if (task.FacePos != new Vector3(0, 0, 0)) {
             actor.Transform.LookTo(Vector3.Normalize(task.FacePos - actor.Position));
         } else if (actor.BattleState.Target is not null && actor.Field.SkillMetadata.TryGet(id, level, out SkillMetadata? metadata) && motion < metadata.Data.Motions.Length) {
             SkillCastFaceTarget(metadata, motion, actor.BattleState.Target, task.FaceTarget);

@@ -41,7 +41,7 @@ public sealed class AgentNavigation {
     // 261 jumping npcs lack Jump_A in their animation table (seq -2 arcs unconditionally on the client).
     public bool CanStepJump {
         get {
-            if (npc is FieldPet || npc.MaidUid != 0 || npc.Value.IsBoss) {
+            if (npc is FieldPet || npc.MaidUid != 0 || npc.CubeUid != 0 || npc.Value.IsBoss) {
                 return false;
             }
             if (npc.Value.Metadata.Basic.Friendly is not (0 or 1)) {
@@ -844,7 +844,7 @@ public sealed class AgentNavigation {
 
         moveArea *= DotRecastHelper.MapRotation.GetRightAxis().Length(); // changing moveArea to navmesh space
         // Placed home maids stay within the owner's active plot; pets and other npcs keep standard navmesh patrol.
-        int maidHomeArea = npc.MaidUid != 0 && field is HomeFieldManager homeField ? homeField.ActiveArea : 0;
+        int maidHomeArea = npc.HomeWalkUid != 0 && field is HomeFieldManager homeField ? homeField.ActiveArea : 0;
         int attempts = maidHomeArea > 0 ? 8 : 1;
         for (int attempt = 0; attempt < attempts; attempt++) {
             DtStatus end = crowd.GetNavMeshQuery().FindRandomPointWithinCircle(startRef, startVec, moveArea, crowd.GetFilter(0), random, out _, out RcVec3f randomPt);
@@ -886,7 +886,7 @@ public sealed class AgentNavigation {
     }
 
     public bool PathTo(Vector3 goal) {
-        if (npc.MaidUid != 0 && field is HomeFieldManager homeField && !HomePlotWalkRules.InPlot(goal, homeField.ActiveArea)) {
+        if (npc.HomeWalkUid != 0 && field is HomeFieldManager homeField && !HomePlotWalkRules.InPlot(goal, homeField.ActiveArea)) {
             return false;
         }
 
