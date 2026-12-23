@@ -314,7 +314,8 @@ public class LabBudgetTests {
 
     [Test]
     public void HandlerStopsAtTheCallbackInstructionBudget() {
-        using var lab = new LabHarness();
+        // The clock stands still: on a busy machine 50000 instructions can take longer than the tick's 2 ms.
+        using var lab = new LabHarness(clock: new FakeTicks());
         lab.PlayOk("function slow() for i = 1, 100000 do end end function fine() for i = 1, 10000 do end end");
         lab.Script.BeginTick();
         Assert.That(lab.Script.CallHandler("fine").Status, Is.EqualTo(LabStatus.Ok));
