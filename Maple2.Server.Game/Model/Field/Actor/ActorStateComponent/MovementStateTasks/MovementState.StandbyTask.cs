@@ -34,7 +34,7 @@ public partial class MovementState {
         Vector3? direction = facePos != default ? AiStandbyFace.Direction(actor.Position, facePos)
             : target is not null ? AiStandbyFace.Direction(actor.Position, target.Position)
             : null;
-        if (direction is not null) {
+        if (direction is not null && !actor.FixedOnCube) {
             actor.Transform.LookTo(direction.Value);
         }
     }

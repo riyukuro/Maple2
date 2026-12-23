@@ -309,7 +309,7 @@ public partial class MovementState {
     // every 200 ms while the npc casts); the client takes each block's rotation as the npc's target yaw
     // (CNpc::ApplySyncBlock SetTargetYaw, unit_14108e1e0_npcactorandvibrate.cpp:883), so the npc turns there too.
     private void FaceTrackUpdate() {
-        if (CastTask is not NpcSkillCastTask { FaceTrackUntil: > 0 } task || actor.Field.FieldTick >= task.FaceTrackUntil
+        if (actor.FixedOnCube || CastTask is not NpcSkillCastTask { FaceTrackUntil: > 0 } task || actor.Field.FieldTick >= task.FaceTrackUntil
             || actor.BattleState.Target is not { IsDead: false } target
             || AiStandbyFace.Direction(actor.Position, target.Position) is not { } direction) {
             return;

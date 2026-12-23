@@ -484,6 +484,9 @@ public class Buff : IUpdatable, IByteSerializable {
         var record = new DotDamageRecord(caster, Owner, dotDamage, Stacks, invokeRate, Id, reflectedDamage) {
             BuffObjectId = ObjectId,
         };
+        if (record.HpAmount < 0 && Owner is FieldPlayer trapped && caster.Field is HomeFieldManager home && !home.Traps.Hurts(caster, trapped)) {
+            return;
+        }
         var targetUpdated = new List<BasicAttribute>(3);
         long healthBefore = Owner.Stats.Values[BasicAttribute.Health].Current;
         // The change this tick made to the holder's health, after the floors (0 for a tick that takes none).
