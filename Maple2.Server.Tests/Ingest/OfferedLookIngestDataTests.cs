@@ -5,8 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Text.Json;
 using System.Xml;
 using M2dXmlGenerator;
+using Maple2.Database.Extensions;
 using Maple2.File.Ingest;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
@@ -64,8 +66,14 @@ public class OfferedLookIngestDataTests {
             .Invoke(new TableMapper(pack, "en", played, null, locale), null)!;
         var mapper = new ItemMapper(pack, "en", false, played);
         mapper.Process();
-        items = mapper.Results.Where(item => item.Customize.Look != null).ToDictionary(item => item.Id);
+        // As the servers read them back from the metadata db's json columns.
+        items = mapper.Results.Where(item => item.Customize.Look != null).ToDictionary(item => item.Id,
+            item => item with { Customize = Stored(item.Customize) });
+        palettes = (ColorPaletteTable) Stored<Table>(palettes);
     }
+
+    private static T Stored<T>(T value) =>
+        JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, PropertyBuilderExtensions.Options), PropertyBuilderExtensions.Options)!;
 
     [OneTimeTearDown]
     public void Close() {
