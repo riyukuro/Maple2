@@ -106,7 +106,7 @@ public sealed class BeautyManager : IDisposable {
     public void AddHair(long uid, bool extended = false) {
         Item? hair = session.Item.GetOutfit(uid);
         if (hair == null || !hair.Type.IsHair) {
-            // The style window stays locked until a beauty packet comes (BeautyHandler.RefuseStyle).
+            // The style window stays locked until a beauty packet comes (BeautyHandler.Refuse).
             session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code));
             return;
         }
