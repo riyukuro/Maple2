@@ -804,9 +804,8 @@ public sealed class NpcScriptManager {
         });
     }
 
-    // Takes the salary and extends the contract, both stored in one transaction. Before, the contract was stored at once
-    // and the salary taken in memory only: a crash before the next session save gave the salary back. False when nothing
-    // was paid; the maid then keeps its contract end.
+    // Takes the salary and extends the contract, both stored in one transaction (at different times before). False when
+    // nothing was paid; the maid then keeps its contract end.
     private bool PaySalary(FieldManager field, Maid maid, MaidTable.Entry salary, long now, int periodDays) {
         long until = maid.ExpiryTime;
         long sends = session.Currency.MesoSends;

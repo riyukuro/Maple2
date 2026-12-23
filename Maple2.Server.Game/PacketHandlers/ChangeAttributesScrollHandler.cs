@@ -216,8 +216,8 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             session.ChangeAttributesScrollItem = null;
             session.Send(ChangeAttributesScrollPacket.SelectItem(item));
         }
-        // The bag is stored with the kept options: traded, mailed or put in the storage before the next session save,
-        // the item alone was written with them, and a crash then gave the scroll and the lock item back.
+        // The kept options, the scroll and the lock item used up are one store: they were written at different times
+        // before.
         session.SavePurchase(session.Item.Inventory.Save);
     }
 
