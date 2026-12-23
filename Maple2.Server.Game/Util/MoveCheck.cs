@@ -27,8 +27,8 @@ public static class MoveCheck {
         for (int i = 0; i < syncs.Length; i++) {
             StateSync sync = syncs[i];
             if (session.Config.SyncClock.Add(ticks[i], now) && player.MoveLog.Count(MoveFinding.FastClock, now) is > 0 and int fastClocks) {
-                logger.Information("Fast clock (log only) on map {MapId}: the position ticks of player object {ObjectId} run ahead of the server's time ({Count} since the last line)",
-                    player.Field.MapId, player.ObjectId, fastClocks);
+                logger.Information("Fast clock (log only) on map {MapId}: the position ticks of character {CharacterId} run ahead of the server's time ({Count} since the last line)",
+                    player.Field.MapId, session.CharacterId, fastClocks);
             }
             // A rank duel's onlooker: its client puts it at the zero point and nothing on the field meets it.
             if (player.Field.IsOnlooker(player)) {
@@ -79,11 +79,11 @@ public static class MoveCheck {
         }
         return false;
 
-        // No names: the object id tells the players of a map apart.
+        // The character's id, not its name.
         void Log(MoveFinding kind, Vector3 from, StateSync sync, float bound) {
             if (player.MoveLog.Count(kind, now) is > 0 and int count) {
-                logger.Information("Move check {Finding} ({Answer}) on map {MapId}: player object {ObjectId} in state {State} on ride {RideId} went {Distance} units from {From} to {To}, bound {Max} ({Count} since the last line)",
-                    kind, Refuses(session) ? "refused" : "log only", player.Field.MapId, player.ObjectId, sync.State, session.Ride?.Ride?.Metadata.Id ?? 0,
+                logger.Information("Move check {Finding} ({Answer}) on map {MapId}: character {CharacterId} in state {State} on ride {RideId} went {Distance} units from {From} to {To}, bound {Max} ({Count} since the last line)",
+                    kind, Refuses(session) ? "refused" : "log only", player.Field.MapId, session.CharacterId, sync.State, session.Ride?.Ride?.Metadata.Id ?? 0,
                     MoveRules.Distance(from, sync.Position), from, sync.Position, bound, count);
             }
         }
@@ -104,13 +104,13 @@ public static class MoveCheck {
         if (MoveRules.Climbs(sync.State) || session.Ride?.Ride != null || OnMapObject(sync) || moved) {
             player.Climb.Clear();
         } else if (player.Climb.Add(tick, sync.Position.Z, now) is { } rise && player.MoveLog.Count(MoveFinding.Climb, now) is > 0 and int climbs) {
-            logger.Information("Climb (log only) on map {MapId}: player object {ObjectId} rose {Rise} units within a second to {To} in state {State} ({Count} since the last line)",
-                player.Field.MapId, player.ObjectId, rise, sync.Position, sync.State, climbs);
+            logger.Information("Climb (log only) on map {MapId}: character {CharacterId} rose {Rise} units within a second to {To} in state {State} ({Count} since the last line)",
+                player.Field.MapId, session.CharacterId, rise, sync.Position, sync.State, climbs);
         }
         if (player.Moves.LongStepFrom is { } from && player.Field.WallBetween(from, sync.Position)
             && player.MoveLog.Count(MoveFinding.ThroughAWall, now) is > 0 and int steps) {
-            logger.Information("Step through a wall (log only) on map {MapId}: player object {ObjectId} went {Distance} units from {From} to {To} in state {State} ({Count} since the last line)",
-                player.Field.MapId, player.ObjectId, MoveRules.Distance(from, sync.Position), from, sync.Position, sync.State, steps);
+            logger.Information("Step through a wall (log only) on map {MapId}: character {CharacterId} went {Distance} units from {From} to {To} in state {State} ({Count} since the last line)",
+                player.Field.MapId, session.CharacterId, MoveRules.Distance(from, sync.Position), from, sync.Position, sync.State, steps);
         }
     }
 

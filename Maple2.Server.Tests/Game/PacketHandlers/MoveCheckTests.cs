@@ -178,9 +178,9 @@ public class MoveCheckTests {
         }
     }
 
-    // A line for the public log: the map, the state and the distance, and no name.
+    // A line for the log: the character's id, the map, the state and the distance, and no name.
     [Test]
-    public void TheLogLine_NamesNobody() {
+    public void TheLogLine_NamesTheIdNotTheName() {
         TestGameSession test = StartWithNpcs();
         var sink = new Lines();
         using Logger logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
@@ -188,8 +188,9 @@ public class MoveCheckTests {
         MoveCheck.Takes(test.Session, [new StateSync { State = ActorState.Walk }], [1000], logger);
         MoveCheck.Takes(test.Session, [new StateSync { State = ActorState.Walk, Position = new Vector3(5000, 0, 0) }], [1100], logger);
         LogEvent line = sink.Events.Single();
-        Assert.That(line.Properties.Keys, Is.SupersetOf(new[] { "Finding", "Answer", "MapId", "State", "Distance", "Count" }));
-        Assert.That(line.Properties.Keys.Any(key => key.Contains("Player") || key.Contains("Character") || key.Contains("Account")), Is.False);
+        Assert.That(line.Properties.Keys, Is.SupersetOf(new[] { "Finding", "Answer", "MapId", "CharacterId", "State", "Distance", "Count" }));
+        Assert.That(line.Properties.Keys.Any(key => key.Contains("Player") || key.Contains("Account")), Is.False);
+        Assert.That(line.Properties["CharacterId"].ToString(), Is.EqualTo(test.Session.CharacterId.ToString()));
         Assert.That(line.Properties["Distance"].ToString(), Is.EqualTo("5000"));
         Assert.That(line.RenderMessage(), Does.Not.Contain("SomeName"));
     }

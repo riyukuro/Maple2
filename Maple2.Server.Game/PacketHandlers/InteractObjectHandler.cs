@@ -116,8 +116,8 @@ public class InteractObjectHandler : FieldPacketHandler {
         }
         InteractRules.EarlyEnd early = InteractRules.EndTiming(session.InteractStartTick, now, castTime);
         if (early != InteractRules.EarlyEnd.None && session.Config.InteractLog.Count(now) is > 0 and int unlogged) {
-            Logger.Information("InteractObject end before its cast (logged only): {Early}, {Elapsed} ms since the start of a {CastTime} ms cast, object {Name} ({InteractId}), {Unlogged} since the last line, {Player}",
-                early, now - session.InteractStartTick, castTime, name, interact.Value.Id, unlogged, session.PlayerName);
+            Logger.Information("InteractObject end before its cast (logged only): {Early}, {Elapsed} ms since the start of a {CastTime} ms cast, object {Name} ({InteractId}), {Unlogged} since the last line, character {CharacterId}",
+                early, now - session.InteractStartTick, castTime, name, interact.Value.Id, unlogged, session.CharacterId);
         }
     }
 

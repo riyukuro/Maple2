@@ -229,8 +229,8 @@ public class SkillHandler : FieldPacketHandler {
             return;
         }
         if (record.Hits.Unenforced is { } unenforced && session.Config.PointLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
-            Logger.Information("Attack point not dropped (log only), {Reason}: AttackPoint={AttackPoint} iteration={Iteration} count={Count} of {Player} ({Unlogged} since the last line): {Record}",
-                unenforced, attackPoint, iterations, count, session.PlayerName, unlogged, record);
+            Logger.Information("Attack point not dropped (log only), {Reason}: AttackPoint={AttackPoint} iteration={Iteration} count={Count} of character {CharacterId} ({Unlogged} since the last line): {Record}",
+                unenforced, attackPoint, iterations, count, session.CharacterId, unlogged, record);
         }
 
         List<List<TargetRecord>>? tags = ReadPointTags(packet, count, record.Attack.Arrow.BounceCount);
@@ -541,8 +541,8 @@ public class SkillHandler : FieldPacketHandler {
             }
             if (!SkillHitRules.RegionOwnerTrusted(impactPosition2, session.Player.Position)
                 && session.Config.RegionLog.Count(session.Field.FieldTick) is > 0 and int unloggedRegions) {
-                Logger.Information("Region owner position {Owner} is {Distance} from the server's {Position}, the area stands at the server's: {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                    impactPosition2, Vector3.Distance(impactPosition2, session.Player.Position), session.Player.Position, unloggedRegions, targetUid, session.PlayerName, record);
+                Logger.Information("Region owner position {Owner} is {Distance} from the server's {Position}, the area stands at the server's: {Unlogged} since the last line, attack {AttackUid} of character {CharacterId}: {Record}",
+                    impactPosition2, Vector3.Distance(impactPosition2, session.Player.Position), session.Player.Position, unloggedRegions, targetUid, session.CharacterId, record);
             }
             float reach = SkillUtils.KeyMoveReach(record.Motion.MotionProperty, record.Attack.Arrow, record.Rotate2Z, record.CastDirection);
             Vector3 centre = SkillHitRules.RegionCentre(impactPosition2, session.Player.Position);
@@ -590,16 +590,16 @@ public class SkillHandler : FieldPacketHandler {
             record.Targets.TryAdd(ids[i], found[i]!);
         }
         if (arrowHits > 0) {
-            // A line per check, without the player's name.
+            // A line per check. The lines of the checks name the character's id, not its name.
             LogGate gate = arrowCheck == HitRefusal.Wall ? session.Config.WallLog : session.Config.StepLog;
             if (gate.Count(session.Field.FieldTick, arrowHits) is > 0 and int unloggedArrows) {
-                Logger.Information("Arrow check {Check} ({Action:l}): {Hits} hits since the last line, skill {SkillId} level {Level} on map {MapId}, {Distance:0} too far, from {Last} to {Current}",
-                    arrowCheck, arrowHolds ? "refused" : "logged only", unloggedArrows, record.SkillId, record.Level, session.Field.MapId, arrowOver, impactPosition, impactPosition2);
+                Logger.Information("Arrow check {Check} ({Action:l}): {Hits} hits since the last line, skill {SkillId} level {Level} of character {CharacterId} on map {MapId}, {Distance:0} too far, from {Last} to {Current}",
+                    arrowCheck, arrowHolds ? "refused" : "logged only", unloggedArrows, record.SkillId, record.Level, session.CharacterId, session.Field.MapId, arrowOver, impactPosition, impactPosition2);
             }
         }
         if (refused > 0 && session.Config.HitLog.Count(session.Field.FieldTick, refused) is > 0 and int unlogged) {
-            Logger.Information("Target packet hits skipped: {Refused} of {Count} ({Reason} last), {Unlogged} since the last line, attack {AttackUid} on map {MapId}: {Record}",
-                refused, count, reason, unlogged, targetUid, session.Field.MapId, record);
+            Logger.Information("Target packet hits skipped: {Refused} of {Count} ({Reason} last), {Unlogged} since the last line, attack {AttackUid} of character {CharacterId} on map {MapId}: {Record}",
+                refused, count, reason, unlogged, targetUid, session.CharacterId, session.Field.MapId, record);
         }
 
         if (session.Field.RankDuel != null) {
@@ -615,9 +615,9 @@ public class SkillHandler : FieldPacketHandler {
             return;
         }
         string others = string.Join("; ", session.Field.Players.Values.Where(player => player != session.Player)
-            .Select(player => $"{player.Value.Character.Name} at {player.Position} hostile {session.Field.PlayerHostile(session.Player, player)}"));
-        Logger.Information("Rank duel hit by {Caster}, skill {SkillId}, attack point {AttackPoint}, apply target {ApplyTarget}: no player in range; impact {Impact}, caster at {Position}; {Others}",
-            session.PlayerName, record.SkillId, record.AttackPoint, record.Attack.Range.ApplyTarget, record.ImpactPosition, session.Player.Position, others);
+            .Select(player => $"character {player.Value.Character.Id} at {player.Position} hostile {session.Field.PlayerHostile(session.Player, player)}"));
+        Logger.Information("Rank duel hit by character {CharacterId}, skill {SkillId}, attack point {AttackPoint}, apply target {ApplyTarget}: no player in range; impact {Impact}, caster at {Position}; {Others}",
+            session.CharacterId, record.SkillId, record.AttackPoint, record.Attack.Range.ApplyTarget, record.ImpactPosition, session.Player.Position, others);
     }
 
     // The rest of Skill 1 2, which the client sends when an arrow of the cast ends where it places a region
@@ -671,8 +671,8 @@ public class SkillHandler : FieldPacketHandler {
         if (far || !record.Hits.TakeRegionPath(attackPoint, path.SendCount, path.Arrow, SkillHitRules.RegionPathRounds(record.Attack, paths), session.Field.FieldTick,
                 SkillHitRules.RegionPathHitCap(record.Attack))) {
             if (session.Config.HitLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
-                Logger.Information("Region path dropped: AttackPoint={AttackPoint} send count {SendCount} arrow {Arrow} at {Position}, past the paths' reach {Far}, {Unlogged} since the last line, {Player}: {Record}",
-                    attackPoint, path.SendCount, path.Arrow, path.Position, far, unlogged, session.PlayerName, record);
+                Logger.Information("Region path dropped: AttackPoint={AttackPoint} send count {SendCount} arrow {Arrow} at {Position}, past the paths' reach {Far}, {Unlogged} since the last line, character {CharacterId}: {Record}",
+                    attackPoint, path.SendCount, path.Arrow, path.Position, far, unlogged, session.CharacterId, record);
             }
             return;
         }
@@ -754,8 +754,8 @@ public class SkillHandler : FieldPacketHandler {
         switch (drop) {
             case SkillHitRules.SightDrop.Blocked:
                 if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
-                    Logger.Information("Region hit past a box collider refused: {Hits} hits since the last line, skill {SkillId} level {Level} on map {MapId}, {Distance:0} away, from {Owner} to {Target}, {Kind:l} {Box}",
-                        unlogged, record.SkillId, record.Level, session.Field.MapId, Vector3.Distance(owner, hit.Position), owner, hit.Position, box!.IsWhiteBox ? "whitebox" : "cube", SkillHitRules.ClientBox(box));
+                    Logger.Information("Region hit past a box collider refused: {Hits} hits since the last line, skill {SkillId} level {Level} of character {CharacterId} on map {MapId}, {Distance:0} away, from {Owner} to {Target}, {Kind:l} {Box}",
+                        unlogged, record.SkillId, record.Level, session.CharacterId, session.Field.MapId, Vector3.Distance(owner, hit.Position), owner, hit.Position, box!.IsWhiteBox ? "whitebox" : "cube", SkillHitRules.ClientBox(box));
                 }
                 return HitRefusal.Behind;
             case SkillHitRules.SightDrop.Overhead:

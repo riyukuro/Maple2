@@ -199,8 +199,8 @@ public sealed class CharacterLimits {
             return false;
         }
         if (log.Count(now) is > 0 and int count) {
-            Serilog.Log.Logger.ForContext<CharacterLimits>().Information("{What:l} dropped by the rate limit: {Player} ({CharacterId}) ({Count} since the last line)",
-                what, session.PlayerName, session.CharacterId, count);
+            Serilog.Log.Logger.ForContext<CharacterLimits>().Information("{What:l} dropped by the rate limit: character {CharacterId} ({Count} since the last line)",
+                what, session.CharacterId, count);
         }
         return true;
     }

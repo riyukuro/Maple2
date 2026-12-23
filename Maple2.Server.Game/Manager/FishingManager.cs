@@ -519,8 +519,8 @@ public class FishingManager {
             fightWins.Dequeue();
         }
         if (fightWinGate.Count(now) > 0) {
-            logger.Information("Reel game won {SinceBite} ms after the bite by {Player} ({CharacterId}): {Wins} in the last hour",
-                sinceBite, session.PlayerName, session.CharacterId, fightWins.Count);
+            logger.Information("Reel game won {SinceBite} ms after the bite by character {CharacterId}: {Wins} in the last hour",
+                sinceBite, session.CharacterId, fightWins.Count);
         }
     }
 

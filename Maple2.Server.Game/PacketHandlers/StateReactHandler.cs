@@ -121,8 +121,8 @@ public class StateReactHandler : FieldPacketHandler {
             return;
         }
         if (session.Config.ReactLog.Count(now) is > 0 and int unlogged) {
-            Logger.Information("StateReact before its cast (logged only): {Elapsed} ms since the last react, a {CastTime} ms cast, reactor {ReactorId} ({ObjectId}), {Unlogged} since the last line, {Player}",
-                now - last, reactor.Metadata.ReactTimeMs, reactor.Metadata.Id, reactor.ObjectId, unlogged, session.PlayerName);
+            Logger.Information("StateReact before its cast (logged only): {Elapsed} ms since the last react, a {CastTime} ms cast, reactor {ReactorId} ({ObjectId}), {Unlogged} since the last line, character {CharacterId}",
+                now - last, reactor.Metadata.ReactTimeMs, reactor.Metadata.Id, reactor.ObjectId, unlogged, session.CharacterId);
         }
     }
 }

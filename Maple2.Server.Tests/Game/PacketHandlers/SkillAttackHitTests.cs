@@ -224,7 +224,7 @@ public class SkillAttackHitTests : TriggerTestBase {
         Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
         Assert.That(Record.Targets, Is.Empty);
         LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Region hit past"));
-        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Hits", "SkillId", "Level", "MapId", "Distance", "Owner", "Target", "Kind", "Box" }), "no name");
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Hits", "SkillId", "Level", "CharacterId", "MapId", "Distance", "Owner", "Target", "Kind", "Box" }), "no name");
     }
 
     // A wall behind the caster, or an attack without the ray test, leaves the hit paying.
@@ -354,8 +354,8 @@ public class SkillAttackHitTests : TriggerTestBase {
         }
         Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(!refuse));
         LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Arrow check"));
-        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Check", "Action", "Hits", "SkillId", "Level", "MapId", "Distance", "Last", "Current" }));
-        Assert.That(line.RenderMessage(), Does.StartWith($"Arrow check {(wall ? "Wall" : "Step")} ({(refuse ? "refused" : "logged only")}): 1 hits since the last line, skill {SkillId} level 1 on map {Field.MapId}, "));
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Check", "Action", "Hits", "SkillId", "Level", "CharacterId", "MapId", "Distance", "Last", "Current" }));
+        Assert.That(line.RenderMessage(), Does.StartWith($"Arrow check {(wall ? "Wall" : "Step")} ({(refuse ? "refused" : "logged only")}): 1 hits since the last line, skill {SkillId} level 1 of character {test.Session.CharacterId} on map {Field.MapId}, "));
         Assert.That(lines.Events.Count(line => line.MessageTemplate.Text.StartsWith("Target packet hits skipped")), Is.EqualTo(0), "counted once");
     }
 

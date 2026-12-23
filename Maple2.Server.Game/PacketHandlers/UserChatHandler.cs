@@ -136,8 +136,8 @@ public class UserChatHandler : FieldPacketHandler {
             ChatRestriction.Result result = session.ChatRestriction.Check(Constants, message, now);
             if (!result.Allowed) {
                 if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
-                    Logger.Information("Chat line dropped by the spam restriction: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
-                        session.PlayerName, session.CharacterId, type, count);
+                    Logger.Information("Chat line dropped by the spam restriction: character {CharacterId}, type {Type} ({Count} since the last line)",
+                        session.CharacterId, type, count);
                 }
                 session.Send(NoticePacket.Message(new InterfaceText(result.Notice, result.Seconds.ToString())));
                 return true;
@@ -157,8 +157,8 @@ public class UserChatHandler : FieldPacketHandler {
         session.Limits.Used(now);
         if (!bucket.TryTake(now, out long waitMs)) {
             if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
-                Log.Logger.ForContext<UserChatHandler>().Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
-                    session.PlayerName, session.CharacterId, type, count);
+                Log.Logger.ForContext<UserChatHandler>().Information("Chat line dropped by the rate limit: character {CharacterId}, type {Type} ({Count} since the last line)",
+                    session.CharacterId, type, count);
             }
             session.Send(NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_addtime, ((waitMs + 999) / 1000).ToString())));
             return true;

@@ -2654,7 +2654,7 @@ public sealed partial class GameSession : Core.Network.Session {
     #endregion
 
     public override string ToString() {
-        return $"GameSession: {Player?.Value?.Character?.Name} ({CharacterId}) [{State}] // Account: {AccountId}, Machine: {MachineId}, Channel: {Player?.Value?.Character?.Channel}, Map: {Player?.Value?.Character?.MapId}]";
+        return $"GameSession: character {CharacterId} [{State}] // Account: {AccountId}, Machine: {MachineId}, Channel: {Player?.Value?.Character?.Channel}, Map: {Player?.Value?.Character?.MapId}]";
     }
 
     // True once Dispose has ended (its last save stored or given up), waiting up to `timeout` for a Dispose that runs
