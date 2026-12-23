@@ -285,6 +285,10 @@ public sealed class StorageManager : IDisposable {
                         ? StorageInventoryPacket.Add(item)
                         : StorageInventoryPacket.Update(item.Uid, item.Amount));
                 }
+                // Joined to a stack again: its row is given up, or it would come back beside the stack.
+                if (withdraw.Amount <= 0) {
+                    session.Item.Inventory.Discard(withdraw);
+                }
             }
         }
     }
@@ -453,7 +457,9 @@ public sealed class StorageManager : IDisposable {
             // Otherwise, we would just do a full remove.
             if (item.Amount > amount) {
                 using GameStorage.Request db = session.GameStorage.Context();
-                removed = db.SplitItem(0, item, amount);
+                // The part is the character's row from the split on (the split writes the stack lowered): a stop before
+                // the bag's save finds it in the bag, not lost at owner 0.
+                removed = db.SplitItem(session.CharacterId, item, amount);
                 if (removed == null) {
                     return false;
                 }
