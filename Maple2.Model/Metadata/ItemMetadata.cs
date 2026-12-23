@@ -101,7 +101,38 @@ public record ItemMetadataProperty(
 
 public record ItemMetadataCustomize(
     int ColorPalette,
-    int DefaultColorIndex);
+    int DefaultColorIndex) {
+    // What the client lets a player set on this item (LookRules). Null in a row ingested before this field existed, and
+    // when the ingest did not read the data of the client that is played: nothing is refused by it then.
+    public ItemMetadataLook? Look { get; init; }
+}
+
+// The <customize> flags and the first slot of an item's model in the client's own data (ItemModelHead::Load,
+// commonfiles/itemdatastruct.cpp:924-957). FreeColor: colors outside the palette may be mixed (customize color="1").
+public record ItemMetadataLook(
+    int ColorPalette,
+    bool FreeColor) {
+    public HairLook? Hair { get; init; }
+    public DecalLook? Decal { get; init; }
+    public CapLook? Cap { get; init; }
+}
+
+// A <scale> of a slot: the ends of its slider and the values a new item is given one of. The values are the client's own
+// also where one lies outside the slider's ends (hair 10200258, makeup 10400128).
+public record LookSize(float Min, float Max, float[] Values);
+
+// Sizes: of the back and the front part (one list: both parts take it). Places: each <custom> of the parts that have one.
+// Movable: the parts can be dragged over the hair.
+public record HairLook(LookSize[] Sizes, LookPlace[] Places, bool Movable);
+
+// Size: null without a <scale>. Places: X and Y of a preset, Z its angle. Movable, Turnable: dragged over the face, turned.
+public record DecalLook(LookSize? Size, Vector3[] Places, bool Movable, bool Turnable);
+
+// TurnMin, TurnMax: the ends of its <userrotation> rows per axis, 0 for an axis without one. Attach: the hat is put
+// anywhere on the hair.
+public record CapLook(LookSize? Size, LookPlace[] Places, Vector3[] Turns, Vector3 TurnMin, Vector3 TurnMax, bool Attach);
+
+public record LookPlace(Vector3 Position, Vector3 Rotation);
 
 public record ItemMetadataLimit(
     Gender Gender,

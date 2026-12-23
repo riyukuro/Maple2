@@ -4,6 +4,7 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Shop;
 using Maple2.Model.Metadata;
@@ -137,7 +138,8 @@ public class BeautyFeePathTests {
             Assert.That(session.Item.Inventory.Get(voucher.Uid)?.Amount, Is.EqualTo(3));
             Assert.That(StoredAmount(voucher.Uid), Is.EqualTo(3));
             Assert.That(StoredFace(NewFace).Count, Is.EqualTo(0));
-            Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.Beauty));
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Beauty),
+                Is.EqualTo(new[] { BeautyPacket.Error(BeautyError.s_beauty_msg_error_code).ToArray() }), "only the error that opens the window again");
         });
     }
 
@@ -292,7 +294,8 @@ public class BeautyFeePathTests {
             Assert.That(session.Item.Equips.Get(EquipSlot.HR)?.Uid, Is.EqualTo(worn.Uid));
             Assert.That(session.Currency.Meso, Is.EqualTo(5000L));
             Assert.That(StoredFace(10200001).Count, Is.EqualTo(0));
-            Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.Beauty));
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Beauty),
+                Is.EqualTo(new[] { BeautyPacket.Error(BeautyError.s_beauty_msg_error_code).ToArray() }), "only the error that opens the window again");
         });
     }
 }
