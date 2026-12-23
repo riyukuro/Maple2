@@ -273,7 +273,7 @@ public class Buff : IUpdatable, IByteSerializable {
     // notifyField is false only in the constructor, before the buff is held: then neither the field nor the
     // holder's sums and stats are told.
     public bool UpdateEnabled(bool notifyField = true) {
-        bool enabled = Metadata.Condition.Check(Caster, Owner, Owner);
+        bool enabled = Metadata.Condition.HoldsFor(Caster, Owner);
         bool suspended = SuspendedOnBattleMount(Owner, Metadata.Condition);
         (bool packet, bool rebuild) = EnabledChanges(Enabled, enabled, Suspended, suspended);
         Enabled = enabled;
