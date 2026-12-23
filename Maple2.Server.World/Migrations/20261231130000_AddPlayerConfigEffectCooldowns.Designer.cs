@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Maple2.Server.World.Migrations
 {
     [DbContext(typeof(Ms2Context))]
-    [Migration("20261231100000_AddPlayerConfigEffectCooldowns")]
+    [Migration("20261231130000_AddPlayerConfigEffectCooldowns")]
     partial class AddPlayerConfigEffectCooldowns
     {
         /// <inheritdoc />
@@ -730,11 +730,11 @@ namespace Maple2.Server.World.Migrations
                     b.Property<long>("DeathStopTime")
                         .HasColumnType("bigint");
 
-                    b.Property<DateTime>("LastModified")
-                        .HasColumnType("datetime(6)");
-
                     b.Property<string>("EffectCooldowns")
                         .HasColumnType("json");
+
+                    b.Property<DateTime>("LastModified")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("PvpHeldCooldowns")
                         .IsRequired()

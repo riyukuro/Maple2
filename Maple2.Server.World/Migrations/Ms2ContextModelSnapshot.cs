@@ -727,11 +727,11 @@ namespace Maple2.Server.World.Migrations
                     b.Property<long>("DeathStopTime")
                         .HasColumnType("bigint");
 
-                    b.Property<DateTime>("LastModified")
-                        .HasColumnType("datetime(6)");
-
                     b.Property<string>("EffectCooldowns")
                         .HasColumnType("json");
+
+                    b.Property<DateTime>("LastModified")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("PvpHeldCooldowns")
                         .IsRequired()
