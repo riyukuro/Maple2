@@ -9,10 +9,14 @@ public static class AiNodeProb {
     /// prob="10" nodes as random: a reflect buff most summons get and a random wait, so the summons do not all act
     /// alike. The ingest gives 100 to a node without prob (75644 of the 75721 KR
     /// values); the rest are 25, 40 (AI_Mason_FR_Lv1 teleport and skill), 33, 10, 34, 60 and 20.
+    /// A teleport and the skill right under it always run: Mason (24120001) teleports (prob 25) and casts the skill under
+    /// it (prob 40) in each phase of his recorded fights, twelve of twelve. Chosen here: the other skill nodes with a
+    /// prob keep their roll (Infernog, Phobos, Deimos, Landevian: too few recorded casts to tell).
     /// </summary>
-    public static int Of(Entry entry) => entry switch {
+    public static int Of(Entry entry, Node parent) => entry switch {
+        TeleportNode => 100,
+        SkillNode when parent is TeleportNode => 100,
         SkillNode node => node.Prob,
-        TeleportNode node => node.Prob,
         StandbyNode node => node.Prob,
         TargetNode node => node.Prob,
         SayNode node => node.Prob,

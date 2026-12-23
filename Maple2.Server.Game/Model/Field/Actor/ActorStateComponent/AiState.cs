@@ -354,7 +354,7 @@ public class AiState {
             LockIndex = entry.LockIndex,
         };
 
-        Process(entry.Node.Entries[index]);
+        Process(entry.Node.Entries[index], entry.Node);
         return true;
     }
 
@@ -588,11 +588,12 @@ public class AiState {
         _ => false,
     };
 
-    private void Process(Entry entry) {
+    // parent: the node the entry stands under (a select's pick, or the next step of a node, a condition or the tree).
+    private void Process(Entry entry, Node parent) {
         if (entry is Node node) {
             actor.AppendDebugMessage($"> Node: {entry.Name}\n");
 
-            if (!AiNodeProb.Runs(AiNodeProb.Of(entry), Random.Shared)) {
+            if (!AiNodeProb.Runs(AiNodeProb.Of(entry, parent), Random.Shared)) {
                 return;
             }
 
@@ -834,7 +835,7 @@ public class AiState {
 
         // The picked child runs once, with its children, and then the select's next sibling (KR
         // AI_GigantikaHead.xml: a select of one summon spot, then RemoveMe).
-        Process(selected.entry);
+        Process(selected.entry, node);
     }
 
     private void ProcessNode(MoveNode node) {
