@@ -57,6 +57,7 @@ public class PartyLookupTests {
 
         public readonly List<Action> VoteTimers = [];
         protected internal override void AfterVoteTime(PartyManager manager, Action expire) => VoteTimers.Add(expire);
+        protected internal override DateTime VoteClock => Now;
 
         protected override void RunRoomTask(Action work) {
             if (Async) {
@@ -1054,7 +1055,59 @@ public class PartyLookupTests {
 
         Assert.That(party.Party.Vote, Is.Null);
         Assert.That(party.Party.Members.ContainsKey(others[1]), Is.True);
+        lookup.Now += PartyManager.KickVoteWait;
         Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+    }
+
+    // A member whose kick vote removed no one waits before the next one; the others may start theirs. Before, one
+    // member could open a vote again as soon as the last one failed.
+    [Test]
+    public void KickVoteAfterAFailedOneWaits() {
+        PartyManager party = Party(4);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+        void Fail() {
+            int id = party.Party.Vote!.Id;
+            foreach (long voter in party.Party.Vote.Voters.ToArray()) {
+                if (party.Party.Vote != null && !party.Party.Vote.Approvals.Contains(voter)) {
+                    party.ReadyCheckReply(voter, id, false);
+                }
+            }
+            Assert.That(party.Party.Vote, Is.Null);
+        }
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        Fail();
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.s_party_err_vote_cooldown));
+        Assert.That(party.VoteKick(others[0], others[2]), Is.EqualTo(PartyError.s_party_err_vote_cooldown), "another target waits too");
+        Assert.That(party.Party.Vote, Is.Null);
+
+        Assert.That(party.VoteKick(others[2], others[1]), Is.EqualTo(PartyError.none), "another member's first vote");
+        Fail();
+
+        lookup.Now += PartyManager.KickVoteWait - TimeSpan.FromSeconds(1);
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.s_party_err_vote_cooldown));
+        lookup.Now += TimeSpan.FromSeconds(1);
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+    }
+
+    // A vote that removed its target leaves no wait: the next one may start at once.
+    [Test]
+    public void KickVoteAfterAPassedOneStartsAtOnce() {
+        PartyManager party = Party(5);
+        long leader = party.Party.LeaderCharacterId;
+        long[] others = party.Party.Members.Keys.Where(id => id != leader).ToArray();
+
+        Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+        int id = party.Party.Vote!.Id;
+        foreach (long voter in party.Party.Vote.Voters.ToArray()) {
+            if (party.Party.Vote != null && voter != others[0]) {
+                party.ReadyCheckReply(voter, id, true);
+            }
+        }
+        Assert.That(party.Party.Members.ContainsKey(others[1]), Is.False);
+
+        Assert.That(party.VoteKick(others[0], others[2]), Is.EqualTo(PartyError.none));
     }
 
     // The same when a voter leaves: it is taken off the kick vote, and a vote left unable to pass ends.

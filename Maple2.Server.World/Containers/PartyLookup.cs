@@ -476,6 +476,9 @@ public class PartyLookup : IDisposable {
         });
     }
 
+    // The clock of the wait between two kick votes (PartyManager.VoteKick). Virtual: the tests' seam.
+    protected internal virtual DateTime VoteClock => DateTime.UtcNow;
+
     // Before a search: each searching group takes its party's members now; a group whose party is gone stops. A
     // leader who went offline without a logout reaching World hands the party over to an online member and the
     // search goes on (rv42 MINOR 7); with no member online the search stops.
