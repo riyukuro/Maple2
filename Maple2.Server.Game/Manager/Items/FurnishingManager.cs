@@ -292,10 +292,8 @@ public class FurnishingManager {
 
     private static UgcMapPackageRules.Stack ToStoredStack(Item item) => ToStack(item) with { Expiry = item.ExpiryTime };
 
-    // The expiry a cube goes back to storage with: its row's. A row of 0 for an item with a lifetime is a cube placed
-    // before the rows kept the expiry; it takes a new item's, as it did then (null).
-    public static long? KeptExpiry(ItemMetadata metadata, long expiryTime) =>
-        expiryTime > 0 || metadata.Life is not { ExpirationDuration: > 0 } and not { ExpirationTimestamp: > 0 } ? expiryTime : null;
+    // The expiry a cube goes back to storage with (Item.KeptExpiry); null for a new item's.
+    public static long? KeptExpiry(ItemMetadata metadata, long expiryTime) => Item.KeptExpiry(metadata, expiryTime);
 
     // A cube storage would take back (RetrieveCube), asked before it leaves the plot.
     public bool CanRetrieve(PlotCube cube) => StorageTakes([RetrievedStack(cube)]);
