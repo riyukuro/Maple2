@@ -338,6 +338,47 @@ public sealed class QuestManager {
     /// </summary>
     /// <param name="take">The bag stacks the start uses up (the scroll that gives the quest), stored taken with the started quest.</param>
     public QuestError Start(int questId, bool bypassRequirements = false, IReadOnlyList<(long Uid, int Amount)>? take = null) {
+        QuestError error = PrepareStart(questId, bypassRequirements, out QuestStart? start);
+        if (start == null) {
+            return error;
+        }
+        if (!bypassRequirements && start.AcceptItems.Count > 0 && !session.Item.Inventory.CanAdd(start.AcceptItems)) {
+            return QuestError.s_quest_error_inventory_full;
+        }
+        return StoreStarts([start], take);
+    }
+
+    /// <summary>
+    /// Starts all of the quests, or none of them when one is refused or their items do not fit the bag together.
+    /// </summary>
+    /// <param name="take">The bag stacks the starts use up (the scroll that gives the quests), stored taken with all of them.</param>
+    public QuestError StartAll(IEnumerable<int> questIds, IReadOnlyList<(long Uid, int Amount)> take) {
+        var starts = new List<QuestStart>();
+        foreach (int questId in questIds.Distinct()) {
+            QuestError error = PrepareStart(questId, false, out QuestStart? start);
+            if (start == null) {
+                return error;
+            }
+            starts.Add(start);
+        }
+        List<Item> acceptItems = starts.SelectMany(start => start.AcceptItems).ToList();
+        if (acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {
+            return QuestError.s_quest_error_inventory_full;
+        }
+        return StoreStarts(starts, take);
+    }
+
+    // A start that was checked and is not stored yet. Held: the quest started again, null for a new one.
+    private sealed record QuestStart(QuestMetadata Metadata, Quest? Held, List<Item> AcceptItems, long OwnerId, int CompletionCount, long AcceptTime) {
+        // The started quest, once written.
+        public Quest? Quest { get; set; }
+        public bool MapCounted { get; set; }
+        // Puts the held quest back as it was.
+        public Action? Restore { get; set; }
+    }
+
+    private QuestError PrepareStart(int questId, bool bypassRequirements, out QuestStart? start) {
+        start = null;
         // A quest already held is started again only when it is completed and its repeat allows it (CanStartAgain),
         // or when it is an event quest held from another run of its term (HeldFromAnotherTerm).
         TryGetQuest(questId, out Quest? held);
@@ -385,92 +426,84 @@ public sealed class QuestManager {
             }
             acceptItems.RemoveAll(item => item.Amount <= 0);
         }
-        long acceptTime = DateTime.Now.ToEpochSeconds();
-        if (!bypassRequirements && acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {
-            return QuestError.s_quest_error_inventory_full;
-        }
+        start = new QuestStart(metadata, held, acceptItems, ownerId, completionCount, DateTime.Now.ToEpochSeconds());
+        return QuestError.none;
+    }
 
-        Quest? quest;
-        bool mapCounted = false;
+    // Stores the starts with their accept items and what they use up, all of it or nothing, and tells the client.
+    private QuestError StoreStarts(List<QuestStart> starts, IReadOnlyList<(long Uid, int Amount)>? take) {
+        List<Item> acceptItems = starts.SelectMany(start => start.AcceptItems).ToList();
         StoredGift? acceptGift = null;
-        if (held != null) {
-            // The stored row is reused: started again with fresh conditions, its completion count kept. The client
-            // takes the Start packet as a new quest in place of the completed one. The times of the last completion
-            // are kept beside the new ones for an abandon.
-            quest = held;
-            // The started row, the grant of the accept items and their rows are stored together: none is there without
-            // the others after a crash, so the items are given once. Not stored: the quest stays completed, nothing given.
-            // The quest is changed, and changed back when it is not stored, under the account lock: a session save
-            // of another thread writes it completed, or started with its items, never started without them.
-            Quest started = quest;
-            Action? restore = null;
-            bool grant = acceptItems.Count > 0;
-            acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
-                (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
-                    SortedDictionary<int, Quest.Condition> conditions) = (started.LastStartTime, started.LastEndTime, started.Track,
-                    started.State, started.StartTime, started.EndTime, started.Conditions);
-                restore = () => (started.LastStartTime, started.LastEndTime, started.Track, started.State, started.StartTime,
-                    started.EndTime, started.Conditions) = (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
-                started.LastStartTime = startTime;
-                started.LastEndTime = endTime;
-                started.Track = true;
-                started.State = QuestState.Started;
-                started.StartTime = acceptTime;
-                started.EndTime = 0;
-                started.Conditions = new SortedDictionary<int, Quest.Condition>();
-                for (int i = 0; i < metadata.Conditions.Length; i++) {
-                    started.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
-                }
-                QuestRules.CountLevelAtStart(started.Conditions.Values, session.Player.Value.Character.Level);
-                mapCounted = CountMapAtStart(started);
-                if (grant) {
-                    db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
-                }
-                return db.SaveQuests(ownerId, [started]);
-            }, undo: () => restore?.Invoke());
-            if (acceptGift == null) {
-                logger.Error("Failed to store the started quest {questId}", metadata.Id);
-                return QuestError.s_quest_error_accept_fail;
-            }
+        bool stored;
+        if (acceptItems.Count == 0 && take == null && starts.All(start => start.Held == null)) {
+            // Without the account lock: a login may start many of these.
+            using GameStorage.Request db = session.GameStorage.Context();
+            stored = starts.All(start => WriteStart(db, start));
         } else {
-            quest = new Quest(metadata) {
-                Track = true,
-                State = QuestState.Started,
-                StartTime = acceptTime,
-            };
-
-            for (int i = 0; i < metadata.Conditions.Length; i++) {
-                quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
-            }
-            QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
-            mapCounted = CountMapAtStart(quest);
-
-            Quest made = quest;
-            quest = null;
-            if (acceptItems.Count == 0 && take == null) {
-                // Without the account lock: a login may start many of these.
-                using GameStorage.Request db = session.GameStorage.Context();
-                quest = db.CreateQuest(ownerId, made);
-            } else {
-                // The quest's row with the grant and the rows of its accept items, as above.
-                Quest? created = null;
-                bool grant = acceptItems.Count > 0;
-                acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
-                    if (grant) {
-                        db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
-                    }
-                    return (created = db.CreateQuest(ownerId, made)) != null;
-                });
-                quest = acceptGift == null ? null : created;
-            }
-            if (quest == null) {
-                logger.Error("Failed to create quest entry {questId}", metadata.Id);
-                return QuestError.s_quest_error_accept_fail;
-            }
-            Add(quest);
+            // The started rows, the grants of the accept items and the items' rows are stored together: none is there
+            // without the others after a crash, so the items are given once. Not stored: a held quest stays completed,
+            // nothing given. A held quest is changed, and changed back when it is not stored, under the account lock: a
+            // session save of another thread writes it completed, or started with its items, never started without them.
+            acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => starts.All(start => WriteStart(db, start)), undo: () => {
+                foreach (QuestStart start in starts) {
+                    start.Restore?.Invoke();
+                }
+            });
+            stored = acceptGift != null;
+        }
+        if (!stored) {
+            logger.Error("Failed to store the started quests {QuestIds}", string.Join(",", starts.Select(start => start.Metadata.Id)));
+            return QuestError.s_quest_error_accept_fail;
+        }
+        foreach (QuestStart start in starts.Where(start => start.Held == null)) {
+            Add(start.Quest!);
         }
         acceptGift?.Hand();
+        foreach (QuestStart start in starts) {
+            Started(start);
+        }
+        return QuestError.none;
+    }
 
+    // Writes the started quest's row (and the grant of its accept items) in db's transaction.
+    private bool WriteStart(GameStorage.Request db, QuestStart start) {
+        // The stored row of a held quest is reused: started again with fresh conditions, its completion count kept. The
+        // client takes the Start packet as a new quest in place of the completed one. The times of the last completion
+        // are kept beside the new ones for an abandon.
+        Quest quest = start.Held ?? new Quest(start.Metadata);
+        if (start.Held != null) {
+            (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
+                SortedDictionary<int, Quest.Condition> conditions) = (quest.LastStartTime, quest.LastEndTime, quest.Track,
+                quest.State, quest.StartTime, quest.EndTime, quest.Conditions);
+            start.Restore = () => (quest.LastStartTime, quest.LastEndTime, quest.Track, quest.State, quest.StartTime,
+                quest.EndTime, quest.Conditions) = (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
+            quest.LastStartTime = startTime;
+            quest.LastEndTime = endTime;
+            quest.EndTime = 0;
+            quest.Conditions = new SortedDictionary<int, Quest.Condition>();
+        }
+        quest.Track = true;
+        quest.State = QuestState.Started;
+        quest.StartTime = start.AcceptTime;
+        for (int i = 0; i < start.Metadata.Conditions.Length; i++) {
+            quest.Conditions.Add(i, new Quest.Condition(start.Metadata.Conditions[i]));
+        }
+        QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
+        start.MapCounted = CountMapAtStart(quest);
+        if (start.AcceptItems.Count > 0) {
+            db.StageQuestAcceptReward(start.OwnerId, start.Metadata.Id, start.CompletionCount, start.AcceptTime);
+        }
+        if (start.Held != null) {
+            start.Quest = quest;
+            return db.SaveQuests(start.OwnerId, [quest]);
+        }
+        start.Quest = db.CreateQuest(start.OwnerId, quest);
+        return start.Quest != null;
+    }
+
+    // What a stored start counts, sends and brings with it.
+    private void Started(QuestStart start) {
+        Quest quest = start.Quest!;
         session.ConditionUpdate(ConditionType.quest_accept, codeLong: quest.Id);
         // Items, meso and worn items held before the quest count from its start, as the client shows them.
         CountHeld(quest, AnyHeld);
@@ -485,10 +518,9 @@ public sealed class QuestManager {
         DirectDispatch(quest, QuestDispatchType.DirectAccept);
         // A field mission (or stamp quest) the start's map count filled completes as the update filling it would:
         // no later update of that condition comes.
-        if (mapCounted && (quest.Metadata.Basic.Type == QuestType.FieldMission || StampQuests().Contains(quest.Id)) && CanComplete(quest)) {
+        if (start.MapCounted && (quest.Metadata.Basic.Type == QuestType.FieldMission || StampQuests().Contains(quest.Id)) && CanComplete(quest)) {
             CompleteAutomatic(quest);
         }
-        return QuestError.none;
     }
 
     /// <summary>
@@ -1092,7 +1124,7 @@ public sealed class QuestManager {
     // stacks' ItemInventory packets come right before the quest's complete packet, for every item_exist quest completed.
     // They are taken in the completion's own store (StoredGift), so the quest is stored completed only with them taken,
     // and the slot they free counts for the reward. Not held in full by stacks that may be taken (locked and expired
-    // ones and the summoned pet are not): refused with the client's text, nothing taken or given, and the quest stays
+    // ones are not): refused with the client's text, nothing taken or given, and the quest stays
     // started with its count as held. bypassConditions (a GM command, a trigger): what the bag holds of them is taken.
     // consume: bag stacks (uid, amount) the completion takes in place of the conditions (completion tickets); the
     // quest's items stay then.
