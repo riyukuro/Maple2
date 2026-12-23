@@ -45,6 +45,20 @@ public class UploadTokenTests {
         }
     }
 
+    // The packet log shows only the length of the address; other design packets are shown as they are.
+    [Test]
+    public void ThePacketLogHidesTheAddress() {
+        const string token = "0123456789abcdef";
+        byte[] endpoint = UgcPacket.SetEndpoint(new Uri("http://127.0.0.1:4000"), token).ToArray();
+        byte[] other = UgcPacket.Error(UgcType.Item, 0).ToArray();
+
+        Assert.Multiple(() => {
+            Assert.That(Maple2.Server.Core.Network.Session.SendText(endpoint, endpoint.Length),
+                Is.EqualTo($"{endpoint.Length} bytes (an upload address: not shown)"));
+            Assert.That(Maple2.Server.Core.Network.Session.SendText(other, other.Length).Replace(" ", ""), Is.EqualTo(Convert.ToHexString(other)));
+        });
+    }
+
     private string NewToken(long account) {
         using GameStorage.Request db = game.Context();
         return db.NewUploadToken(account);

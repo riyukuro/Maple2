@@ -82,6 +82,10 @@ public static class UgcPacket {
         return pWriter;
     }
 
+    // Whether the packet is SetEndpoint's.
+    public static bool IsEndpoint(ReadOnlySpan<byte> packet) =>
+        packet.Length > 2 && (SendOp) (short) (packet[1] << 8 | packet[0]) == SendOp.Ugc && packet[2] == (byte) Command.SetEndpoint;
+
     public static ByteWriter ProfilePicture(Player player) {
         var pWriter = Packet.Of(SendOp.Ugc);
         pWriter.Write<Command>(Command.ProfilePicture);
