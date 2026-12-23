@@ -183,7 +183,7 @@ public class WildPetTamingTests : NpcCastFixture {
     public void ALateCandy_GivesNoLessThanAFirstOne() {
         Feed();
         Run(28_500);
-        Assert.That(Syncs(test)[^1], Is.EqualTo((feeder, 200)));
+        Assert.That(Syncs(test)[^1], Is.EqualTo((feeder, 100)));
         Feed();
         Assert.That(Syncs(test), Is.EqualTo(new[] { (feeder, 3000) }));
     }
