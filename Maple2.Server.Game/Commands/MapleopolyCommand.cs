@@ -12,7 +12,8 @@ namespace Maple2.Server.Game.Commands;
 // Mapleopoly testing: "mapleopoly start [id]" runs an ended board row (BlueMarble) on this channel from now on, for
 // its original length (MapleopolyStartRules), so the board dialog loads and rolls instead of answering the client's
 // cannot-roll error (5). The channel's loaded players get the event's Add. Only this channel runs it; the World does
-// not end it, it stops being active at its end like any event.
+// not end it, it stops being active at its end like any event. The rows that gave the board's ticket while it ran
+// (GameEventTable.BoardCompanions) run with it, but none whose ticket a row of its type gives already.
 public class MapleopolyCommand : GameCommand {
     public MapleopolyCommand(GameSession session) : base(AdminPermissions.Debug, "mapleopoly", "Mapleopoly testing.") {
         AddCommand(new StartCommand(session));
@@ -61,8 +62,16 @@ public class MapleopolyCommand : GameCommand {
         session.RemoveEvent(moved.Id);
         var gameEvent = new GameEvent(moved);
         session.AddEvent(gameEvent);
+        List<GameEventMetadata> companions = MapleopolyStartRules.CompanionsBeside(moved, table.BoardCompanions?.GetValueOrDefault(moved.Id) ?? [],
+            session.Events.Select(running => running.Metadata).Concat(table.Entries.Values));
+        foreach (GameEventMetadata companion in companions) {
+            // As above: the row of an earlier start may still be held.
+            session.RemoveEvent(companion.Id);
+            session.AddEvent(new GameEvent(companion));
+        }
         message = $"Mapleopoly board {moved.Id} runs {moved.StartTime:yyyy-MM-dd HH:mm} to {moved.EndTime:yyyy-MM-dd HH:mm}"
-                  + (gameEvent.IsActive(now) ? "." : ", off now by its days or hours.");
+                  + (gameEvent.IsActive(now) ? "." : ", off now by its days or hours.")
+                  + (companions.Count > 0 ? $" Tickets by event {string.Join(", ", companions.Select(companion => companion.Id))}." : string.Empty);
         return true;
     }
 }

@@ -421,7 +421,7 @@ public sealed class TestGameSession {
 
     // A live event (started three days ago, ending in thirty) of the game server the session asks for its events.
     // Added before Start: the login reads the character's stored user values of it. One added after Start goes
-    // to the started session's server too (its stored user values are not read then).
+    // to the started session's server too (its stored user values are read on the first use of one).
     public GameEvent AddEvent(int id, GameEventType type, GameEventData data, DateTime? start = null, DateTime? end = null) {
         var gameEvent = new GameEvent(new GameEventMetadata(id, type, start ?? DateTime.Now.AddDays(-3), end ?? DateTime.Now.AddDays(30),
             TimeSpan.Zero, TimeSpan.Zero, [], data, string.Empty, string.Empty, string.Empty, string.Empty));
