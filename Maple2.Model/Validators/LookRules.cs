@@ -105,7 +105,7 @@ public static class LookRules {
         bool placed = x == worn?.Position1 && y == worn.Position2 || x == 0f && y == 0f
             || model.Places.Any(place => Near(place.X, x) && Near(place.Y, y))
             || model.Movable && MathF.Abs(x) <= FaceReach + Tolerance && MathF.Abs(y) <= FaceReach + Tolerance;
-        bool sized = size == worn?.Position3 || IsSize(size, model.Size) || model.Movable && IsSqueezed(size, model.Size);
+        bool sized = size == worn?.Position3 || IsSize(size, model.Size) || model.Movable && IsSqueezed(size, model.Size, worn?.Position3);
         return placed && sized
             && (angle == worn?.Position4 || angle == 0f || model.Turnable || model.Places.Any(place => Near(place.Z, angle)));
     }
@@ -132,9 +132,13 @@ public static class LookRules {
             || size.Values.Any(offered => Near(Math.Max(offered, 0f), value)) || size.Values.Length == 0 && Near(value, 1f);
     }
 
-    private static bool IsSqueezed(float value, LookSize? size) {
+    // The squeeze starts from the size the makeup has: one of its own sizes, or the worn one's when that lies outside them (an
+    // old item, or one saved in an earlier squeeze).
+    private static bool IsSqueezed(float value, LookSize? size, float? worn) {
         float smallest = size == null ? 1f : size.Values.Append(size.Min).Min(), largest = size == null ? 1f : size.Values.Append(size.Max).Max();
-        return value >= smallest * MakeupSqueeze - Tolerance && value <= largest + Tolerance && value >= 0f;
+        return value >= 0f && (From(smallest, largest) || worn is { } has && From(has, has));
+
+        bool From(float least, float most) => value >= least * MakeupSqueeze - Tolerance && value <= most + Tolerance;
     }
 
     private static bool IsPreset(Vector3 position, Vector3 rotation, LookPlace[] places) =>

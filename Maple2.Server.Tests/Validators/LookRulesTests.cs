@@ -160,6 +160,20 @@ public class LookRulesTests {
         Assert.That(LookRules.IsPlaceOffered(new DecalAppearance(default, x, y, size, angle), null, makeup), Is.EqualTo(offered));
     }
 
+    // A makeup worn at a size outside its range (an old one, or one saved in an earlier squeeze) is squeezed from that size.
+    [TestCase(0.9f, 0.72f, true, true)]
+    [TestCase(0.9f, 0.8f, true, true)]
+    [TestCase(0.9f, 0.71f, true, false, Description = "smaller than the squeeze makes it")]
+    [TestCase(0.9f, 0.91f, true, false, Description = "larger than it is")]
+    [TestCase(0.9f, 0.72f, false, false, Description = "one that is not dragged has no squeeze")]
+    [TestCase(0.15f, 0.12f, true, true)]
+    [TestCase(0.15f, 0.118f, true, false)]
+    public void AMakeup_IsSqueezedFromTheSizeItHas(float worn, float size, bool movable, bool offered) {
+        ItemMetadata makeup = Item(EquipSlot.FD, new ItemMetadataLook(Own, true) { Decal = new DecalLook(new LookSize(0.18f, 0.45f, [0.2f]), [], movable, false) });
+
+        Assert.That(LookRules.IsPlaceOffered(new DecalAppearance(default, 0.1f, 0.1f, size, 0f), new DecalAppearance(default, 0.1f, 0.1f, worn, 0f), makeup), Is.EqualTo(offered));
+    }
+
     private static bool Cap(CapLook look, CapAppearance cap, CapAppearance? worn = null) =>
         LookRules.IsPlaceOffered(cap, worn, Item(EquipSlot.CP, new ItemMetadataLook(Own, true) { Cap = look }));
 
