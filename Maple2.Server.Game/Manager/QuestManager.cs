@@ -2348,6 +2348,11 @@ public sealed class QuestManager {
                         completed.Add(quest.Id);
                         TryJobAdvance(quest.Id);
                         CompleteChapter(quest.Id);
+                    } else if (JobAdvancedBy(quest.Id) is { } job && session.Achievement.NeverCounted(ConditionType.subjob_change, (long) job)) {
+                        // The quests are rows at once, the job comes with the potion's save: a stop in between gave the
+                        // potion back with the job's quest completed, and the next potion passed it by. The awakening's
+                        // trophy tells it from a character set back to its first job (CatchUpAwakening).
+                        AdvanceJob(job);
                     }
                     if (quest.Id == lastQuest) {
                         lastQuestFound = true;
@@ -2360,10 +2365,11 @@ public sealed class QuestManager {
                     continue;
                 }
 
+                long now = DateTime.Now.ToEpochSeconds();
                 var epicQuest = new Quest(metadata) {
                     State = QuestState.Completed,
-                    StartTime = DateTime.Now.ToEpochSeconds(),
-                    EndTime = DateTime.Now.ToEpochSeconds() + 1,
+                    StartTime = now,
+                    EndTime = QuestRules.EndTimeOutsidePlay(now),
                     CompletionCount = 1,
                     Track = true,
                 };
@@ -2447,10 +2453,11 @@ public sealed class QuestManager {
                 if (!session.QuestMetadata.TryGet(questId, out QuestMetadata? metadata)) {
                     continue;
                 }
+                long now = DateTime.Now.ToEpochSeconds();
                 var newQuest = new Quest(metadata) {
                     State = QuestState.Completed,
-                    StartTime = DateTime.Now.ToEpochSeconds(),
-                    EndTime = DateTime.Now.ToEpochSeconds() + 1,
+                    StartTime = now,
+                    EndTime = QuestRules.EndTimeOutsidePlay(now),
                     CompletionCount = 1,
                     Track = true,
                 };

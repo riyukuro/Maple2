@@ -91,6 +91,30 @@ public class QuestLevelPotionTests {
         });
     }
 
+    // A potion stopped before its save: the job's end quest is a completed row, the job is the old one and the potion is
+    // back. The next potion makes the job change. counted: the awakening was counted, the job was set back since.
+    [TestCase(false, Job.Knight)]
+    [TestCase(true, Job.Newbie)]
+    public void AJobQuestCompletedWithoutItsJob_IsMadeUp(bool counted, Job job) {
+        Login(91000015);
+        PacketHandlers.ProgressionOrderTests.LoadConfig(test, session);
+        typeof(ConfigManager).GetField("skillPoints", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, new SkillPoint());
+        test.SetTable(new ChangeJobTable(new Dictionary<Job, ChangeJobMetadata> {
+            [Job.Newbie] = new(Job.Newbie, Job.Knight, 0, Opener),
+        }));
+        test.AddAchievement(TestGameSession.Trophy(90100000, ConditionType.subjob_change, [1], [(int) Job.Knight]));
+        if (counted) {
+            session.ConditionUpdate(ConditionType.subjob_change, codeLong: (int) Job.Knight);
+        }
+        Assert.That(session.Quest.TryGetQuest(Opener, out var opener), Is.True);
+        opener!.State = QuestState.Completed;
+
+        session.Quest.LevelPotion(69);
+
+        Assert.That(session.Player.Value.Character.Job, Is.EqualTo(job));
+        Assert.That(test.TrophyCounter(90100000), Is.EqualTo(1));
+    }
+
     [Test]
     public void OtherQuestsDoNot() {
         Login(91000015);
