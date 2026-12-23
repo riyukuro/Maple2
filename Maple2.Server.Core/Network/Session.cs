@@ -31,6 +31,9 @@ public abstract partial class Session : IDisposable {
 
     // Send timeout to prevent indefinite blocking (in milliseconds)
     private const int SEND_TIMEOUT_MS = 5000;
+    // The send worker puts what waits in its queue into one write, up to about this much: about eleven full TCP packets,
+    // and little enough that a slow line takes it within the time a write has.
+    private const int WRITE_BYTES = 16 * 1024;
 
     // A client frame starts with a header: its sequence (2 bytes) and the length of the packet after it (4 bytes).
     private const int FRAME_HEADER_SIZE = 6;
@@ -422,7 +425,7 @@ public abstract partial class Session : IDisposable {
         ByteWriter handshake = WriteHello();
         // No encryption for handshake
         using PoolByteWriter packet = sendCipher.WriteHeader(handshake.Buffer, 0, handshake.Length);
-        SendRaw(packet);
+        SendRaw(packet.Buffer, packet.Length);
     }
 
     private async Task WriteRecvPipe(Socket socket, PipeWriter writer) {
@@ -586,12 +589,12 @@ public abstract partial class Session : IDisposable {
         OnSent(packet, length);
     }
 
-    private void SendRaw(ByteWriter packet) {
+    private void SendRaw(byte[] buffer, int length) {
         if (disposed) return;
 
         try {
             // Use async write with timeout to prevent indefinite blocking
-            Task writeTask = networkStream.WriteAsync(packet.Buffer, 0, packet.Length);
+            Task writeTask = networkStream.WriteAsync(buffer, 0, length);
             if (!writeTask.Wait(SEND_TIMEOUT_MS)) {
                 sendFailed = true;
                 Logger.Warning("SendRaw timeout after {Timeout}ms, disconnecting account={AccountId} char={CharacterId}",
@@ -626,21 +629,33 @@ public abstract partial class Session : IDisposable {
         }
     }
 
+    // Nothing is waited for, so no packet goes out later. The socket sends each write at once (Server.Accept): with a write
+    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them.
     private void SendWorker() {
+        byte[] write = [];
         try {
             foreach ((byte[] packet, int length) in sendQueue.GetConsumingEnumerable()) {
                 if (disposed || sendFailed) break;
 
-                // Encrypt outside lock, then send with timeout
-                PoolByteWriter encryptedPacket;
-                lock (sendCipher) {
-                    if (disposed) break;
-                    encryptedPacket = sendCipher.Encrypt(packet, 0, length);
-                }
-                try {
-                    SendRaw(encryptedPacket);
-                } finally {
-                    encryptedPacket.Dispose();
+                int written = 0;
+                (byte[] packet, int length) next = (packet, length);
+                do {
+                    PoolByteWriter encryptedPacket;
+                    lock (sendCipher) {
+                        if (disposed) return;
+                        encryptedPacket = sendCipher.Encrypt(next.packet, 0, next.length);
+                    }
+                    using (encryptedPacket) {
+                        if (write.Length < written + encryptedPacket.Length) {
+                            Array.Resize(ref write, Math.Max(written + encryptedPacket.Length, Math.Min(write.Length * 2 + 1024, 2 * WRITE_BYTES)));
+                        }
+                        Buffer.BlockCopy(encryptedPacket.Buffer, 0, write, written, encryptedPacket.Length);
+                        written += encryptedPacket.Length;
+                    }
+                } while (written < WRITE_BYTES && sendQueue.TryTake(out next));
+                SendRaw(write, written);
+                if (write.Length > 2 * WRITE_BYTES) {
+                    write = [];
                 }
             }
         } catch (Exception ex) {

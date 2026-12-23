@@ -1,0 +1,147 @@
+using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Maple2.PacketLib.Crypto;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using CoreSession = Maple2.Server.Core.Network.Session;
+
+namespace Maple2.Server.Tests.Core;
+
+// How a session's packets reach its socket: what waits together in one write, in order, and nothing waits for more.
+public class SendWriteTests {
+    private const int HeaderSize = 6;
+    private const uint BlockIv = 23;
+
+    private sealed class LinkSession(TcpClient client) : CoreSession(client) {
+        protected override PatchType Type => PatchType.Ignore;
+    }
+
+    // The session's stream: notes the writes, and holds them while Open is not set.
+    private sealed class Writes(Socket socket) : NetworkStream(socket) {
+        public readonly List<int> Sizes = [];
+        public readonly ManualResetEventSlim Open = new(true);
+        public readonly ManualResetEventSlim Held = new();
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) {
+            lock (Sizes) Sizes.Add(count);
+            if (!Open.IsSet) Held.Set();
+            Open.Wait(cancellationToken);
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+    }
+
+    private sealed class Link : IDisposable {
+        public readonly LinkSession Session;
+        public readonly Writes Stream;
+        private readonly TcpClient client = new() { ReceiveTimeout = 10000 };
+        private readonly MapleCipher.Decryptor cipher;
+        private readonly byte[] data = new byte[1 << 20];
+        private int have;
+
+        public Link() {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            client.Connect(IPAddress.Loopback, ((IPEndPoint) listener.LocalEndpoint).Port);
+            TcpClient server = listener.AcceptTcpClient();
+            listener.Stop();
+            Session = new LinkSession(server);
+            Stream = new Writes(server.Client);
+            typeof(CoreSession).GetField("networkStream", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Session, Stream);
+            Session.Start();
+            while (have < HeaderSize || have < HeaderSize + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(2))) Fill();
+            cipher = new MapleCipher.Decryptor(CoreSession.VERSION, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(HeaderSize + 10)), BlockIv);
+            Next(); // the hello is plain, but the cipher goes on with its header
+            lock (Stream.Sizes) Stream.Sizes.Clear();
+        }
+
+        public byte[] Next() {
+            while (true) {
+                int used = cipher.TryDecrypt(new ReadOnlySequence<byte>(data, 0, have), out PoolByteReader packet);
+                if (used > 0) {
+                    using (packet) {
+                        Buffer.BlockCopy(data, used, data, 0, have -= used);
+                        return packet.ReadBytes(packet.Available);
+                    }
+                }
+                Fill();
+            }
+        }
+
+        private void Fill() {
+            int n = client.GetStream().Read(data, have, data.Length - have);
+            Assert.That(n, Is.GreaterThan(0), "the connection is open");
+            have += n;
+        }
+
+        public int[] Sizes() {
+            lock (Stream.Sizes) return Stream.Sizes.ToArray();
+        }
+
+        // Sends the first packet, whose write is held, and the others behind it.
+        public void SendTogether(byte[][] packets) {
+            Stream.Open.Reset();
+            Session.Send(packets[0]);
+            Assert.That(Stream.Held.Wait(10000), Is.True);
+            foreach (byte[] packet in packets[1..]) Session.Send(packet);
+            Stream.Open.Set();
+        }
+
+        public void Dispose() {
+            Stream.Open.Set();
+            client.Dispose();
+            Session.Dispose();
+        }
+    }
+
+    private static byte[] Packet(int number, int length) {
+        byte[] packet = new byte[length];
+        BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort) SendOp.UserSync);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(2), number);
+        return packet;
+    }
+
+    [Test]
+    public void WhatWaits_GoesInOneWrite_InItsOrder() {
+        using var link = new Link();
+        byte[][] packets = Enumerable.Range(0, 100).Select(i => Packet(i, 40 + i)).ToArray();
+        link.SendTogether(packets);
+        foreach (byte[] packet in packets) {
+            Assert.That(link.Next(), Is.EqualTo(packet));
+        }
+        Assert.That(link.Sizes(), Is.EqualTo(new[] { packets[0].Length + HeaderSize, packets[1..].Sum(packet => packet.Length + HeaderSize) }));
+    }
+
+    [Test]
+    public void AWrite_HasALimit() {
+        using var link = new Link();
+        byte[][] packets = Enumerable.Range(0, 100).Select(i => Packet(i, 3_000)).Append(Packet(100, 300_000)).Append(Packet(101, 6)).ToArray();
+        link.SendTogether(packets);
+        foreach (byte[] packet in packets) {
+            Assert.That(link.Next(), Is.EqualTo(packet));
+        }
+        int[] sizes = link.Sizes();
+        Assert.That(sizes.Sum(), Is.EqualTo(packets.Sum(packet => packet.Length + HeaderSize)));
+        Assert.That(sizes.Where(size => size < 300_000).Max(), Is.LessThan(16 * 1024 + 3_000 + HeaderSize));
+        Assert.That(sizes, Has.Length.LessThan(25));
+    }
+
+    [Test]
+    public void APacketAlone_IsNotHeldBack() {
+        using var link = new Link();
+        for (int i = 0; i < 20; i++) {
+            byte[] packet = Packet(i, 30);
+            link.Session.Send(packet);
+            Assert.That(link.Next(), Is.EqualTo(packet)); // before another one is sent
+        }
+        Assert.That(link.Sizes(), Has.Length.EqualTo(20));
+    }
+}

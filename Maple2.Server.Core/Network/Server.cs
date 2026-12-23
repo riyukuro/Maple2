@@ -109,6 +109,10 @@ public abstract class Server<T> : BackgroundService, IHealthCheck where T : Sess
             return;
         }
 
+        // Else a small packet waits until the client acknowledged the one before, up to the time of a round trip. What
+        // waits together goes out in one write (Session.SendWorker), so this makes few more TCP packets.
+        client.NoDelay = true;
+
         var session = context.Resolve<T>(new NamedParameter("tcpClient", client));
         limits.Add(session);
         session.OnPacket += router.OnPacket;

@@ -133,6 +133,17 @@ public class ConnectionLimitTests {
         Assert.That(host.Served(out _), Is.False, "one more");
     }
 
+    // A small packet does not wait for the client's acknowledgement of the one before (Game and Login server take their
+    // connections here).
+    [Test]
+    public void AConnection_SendsSmallPacketsAtOnce() {
+        using var host = new Host();
+        TcpClient? taken = null;
+        host.Create = client => new PlainSession(taken = client);
+        Assert.That(host.Served(out _), Is.True);
+        Assert.That(taken!.NoDelay, Is.True);
+    }
+
     [Test]
     public void ALoginOrAnEnd_MakesRoom() {
         using var host = new Host();
