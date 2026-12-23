@@ -159,7 +159,7 @@ public class ResetSaveTests {
             context.Database.ExecuteSqlRaw("INSERT INTO `server-info` (`Key`, `LastModified`) VALUES ({0}, {1}) ON DUPLICATE KEY UPDATE `LastModified` = VALUES(`LastModified`)",
                 key, DateTime.Now);
             if (key == "DailyReset") {
-                context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeLevelsGained` = DEFAULT WHERE `Id` = {0}", accountId);
+                context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeLevelsGained` = 0 WHERE `Id` = {0}", accountId);
                 context.Database.ExecuteSqlRaw("UPDATE `character-config` SET `InstantRevivalCount` = 0 WHERE `CharacterId` = {0}", characterId);
             }
         }
