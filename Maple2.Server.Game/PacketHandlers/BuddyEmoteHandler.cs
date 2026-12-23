@@ -7,6 +7,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using static Maple2.Model.Error.BuddyEmoteError;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -64,6 +65,11 @@ public class BuddyEmoteHandler : FieldPacketHandler {
         }
         if (!BuddyEmoteRules.InReach(session.Player.Position, receiver.Position)) {
             session.Send(BuddyEmotePacket.Error(s_couple_emotion_failed_teleport_limit_distance));
+            return;
+        }
+
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(BuddyEmotePacket.Error(s_couple_emotion_target_user_wrong_position));
             return;
         }
 

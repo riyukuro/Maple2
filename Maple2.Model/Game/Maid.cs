@@ -29,6 +29,8 @@ public class Maid : IByteSerializable {
     public long CraftStartTime { get; set; }
     public int CraftDuration { get; set; }
 
+    public Maid Copy() => (Maid) MemberwiseClone();
+
     public void WriteTo(IByteWriter writer) {
         writer.WriteByte(); // the maid's mode (CMaid::SetMode)
         writer.WriteLong(); // unknown, 0

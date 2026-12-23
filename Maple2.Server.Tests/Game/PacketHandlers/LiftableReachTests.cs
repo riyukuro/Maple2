@@ -18,7 +18,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 public class LiftableReachTests {
     private const string EntityId = "liftablereachtest0000000000000001";
 
-    private static (TestGameSession Test, FieldLiftable Liftable) Start(Vector3 player, int count = 3, Vector3? at = null) {
+    private static (TestGameSession Test, FieldLiftable Liftable) Start(Vector3 player, int count = 3, Vector3? at = null, int regenTime = 0) {
         var test = new TestGameSession();
         test.Start();
         FieldManager field = test.Session.Field!;
@@ -26,7 +26,7 @@ public class LiftableReachTests {
         if (liftables.GetValue(field) == null) {
             liftables.SetValue(field, System.Activator.CreateInstance(liftables.FieldType));
         }
-        FieldLiftable liftable = field.AddLiftable(EntityId, new Liftable(30000001, count, 0, 60000, 0, "0", "", "0", "0", false,
+        FieldLiftable liftable = field.AddLiftable(EntityId, new Liftable(30000001, count, 0, regenTime, 60000, "0", "", "0", "0", false,
             at ?? new Vector3(1000, 0, 0), Vector3.Zero))!;
         test.Session.Player.Position = player;
         test.Session.HeldCube = null;
@@ -74,6 +74,46 @@ public class LiftableReachTests {
             Assert.That(liftable.State, Is.EqualTo(LiftableState.Removed));
             Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.Liftable, SendOp.SetCraftMode }));
         });
+    }
+
+    private static void SetTick(FieldManager field, long tick) {
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, tick);
+    }
+
+    // An object with two pieces (13 on 02000314: 2 pieces, 90 s). The time to come back runs from the first piece; the
+    // last one taken after it starts it again. Such an object stayed empty for good.
+    [TestCase(1000, 90000)] // taken in time: back 90 s after the first piece
+    [TestCase(90000, 180000)]
+    [TestCase(200000, 290000)]
+    public void TheLastPieceTakenLate_TheObjectStillComesBack(long lastTaken, long back) {
+        (TestGameSession test, FieldLiftable liftable) = Start(new Vector3(900, 0, 0), 2, regenTime: 90000);
+        FieldManager field = test.Session.Field!;
+        long start = field.FieldTick;
+        Pickup(test);
+        test.Session.HeldCube = null;
+
+        SetTick(field, start + lastTaken);
+        Pickup(test);
+        Assert.That((liftable.State, liftable.Count), Is.EqualTo((LiftableState.Removed, 0)));
+        liftable.Update(start + lastTaken);
+        liftable.Update(start + back - 1);
+        Assert.That(liftable.Count, Is.Zero);
+        liftable.Update(start + back);
+
+        Assert.That((liftable.State, liftable.Count), Is.EqualTo((LiftableState.Default, 2)));
+    }
+
+    // One update later than the whole time (a busy field) must not leave it empty.
+    [Test]
+    public void AnUpdateAfterTheTime_BringsTheObjectBack() {
+        (TestGameSession test, FieldLiftable liftable) = Start(new Vector3(900, 0, 0), 1, regenTime: 1000);
+        long start = test.Session.Field!.FieldTick;
+        Pickup(test);
+
+        liftable.Update(start + 1500);
+        liftable.Update(start + 1550);
+
+        Assert.That((liftable.State, liftable.Count), Is.EqualTo((LiftableState.Default, 1)));
     }
 
     // A plot cube on the map liftable's cell (a placed liftable) is another object: the last pickup leaves it.

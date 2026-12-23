@@ -10,6 +10,10 @@ namespace Maple2.Server.Game.Util;
 // The client's npc data has event tags (npcdata.cpp:1507), but the server does not ingest them, so a row with an
 // eventTags condition matches no npc.
 public static class NpcEventDropRules {
+    // The npc property tag of 103 KR rows (Gigantica, Veliche, training dummies): no event gives a drop for the npc. The
+    // client only parses the tag; the rule is the server's, read from its name.
+    public const string NoEventDropTag = "no_event_drop";
+
     public static int[] DropIds(IEnumerable<GameEventMetadata> events, int npcId, short npcLevel, int npcClass, int mapId, DateTime localNow) {
         return events
             .Where(meta => meta.Data is NpcEventDrop drop && Matches(drop, npcId, npcLevel, npcClass, mapId) && new GameEvent(meta).IsActive(localNow))

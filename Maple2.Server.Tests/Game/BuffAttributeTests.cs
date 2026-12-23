@@ -770,6 +770,7 @@ public class BuffAttributeTests {
         typeof(ConfigManager).GetField("session", Any)!.SetValue(config, test.Session);
         typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(config, new Dictionary<int, SkillCooldown>());
         typeof(ConfigManager).GetField("lastCasts", Any)!.SetValue(config, new Dictionary<int, Maple2.Server.Game.Util.SkillCastRules.LastCast>());
+        typeof(Maple2.Server.Game.Session.GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(test.Session, test.Session.Field!.SkillMetadata);
         config.SetSkillCooldown(10200051, endTick: 60000);
         config.SetSkillCooldown(10200052, endTick: 60000);
 
@@ -847,6 +848,28 @@ public class BuffAttributeTests {
             // The caster's buffs as the effect reaches them (IActor.Buffs; FieldActor hides it with a second manager).
             Assert.That(((IActor) Field.FieldActor).Buffs.EnumerateBuffs(given).Any(), Is.EqualTo(caster));
         });
+    }
+
+    // A dead caster gets no buff of its dots; the holder's comes as before. KR 10800081 (30 s, on a monster) gives its
+    // caster 10800082, a heal, every 100 ms.
+    [TestCase(DotTargetType.Caster, 0, 1)]
+    [TestCase(DotTargetType.Owner, 1, 1)]
+    public void DotBuff_NotToADeadCaster(DotTargetType target, int dead, int alive) {
+        Start(MapType.None,
+            Effect(10800081, Plain with { DurationTick = 30000, IntervalTick = 1000 }) with {
+                Dot = new AdditionalEffectMetadataDot(null, new AdditionalEffectMetadataDot.DotBuff(target, 10800082, 1)),
+            },
+            Effect(10800082, Plain) with { Dot = new AdditionalEffectMetadataDot(null, null) });
+        IActor caster = Field.FieldActor;
+        int Given() => (target == DotTargetType.Caster ? caster.Buffs : Buffs).EnumerateBuffs(10800082).Count;
+        void Die(bool value) => typeof(Actor<MapMetadata>).GetField("<IsDead>k__BackingField", Any)!.SetValue(caster, value);
+        Add(10800081, tick: 1000, caster: caster);
+        Die(true);
+        Buffs.Update(1000);
+        Assert.That(Given(), Is.EqualTo(dead));
+        Die(false);
+        Buffs.Update(2000);
+        Assert.That(Given(), Is.EqualTo(alive), "after the revive");
     }
 
     // tickSkill: each proc casts its skills on the holder (owner 1, target 1). 10200183 (KR: tickSkill 10200191 level
@@ -1034,6 +1057,29 @@ public class BuffAttributeTests {
             Assert.That(Buffs.HeldOrJustLost(10200281, later), Is.False, "removed past the slack");
             Assert.That(Buffs.GroupHeldSettled(10, later), Is.False, "none held");
         });
+    }
+
+    // What a buff cuts from a cooldown counts until BuffStateSlackMs after it was lost: the client started the cooldown
+    // with it when it sent the cast before it heard of the loss, or the cast itself took the buff off. Once.
+    [Test]
+    public void RecentCooldownCuts_CountAJustLostBuffOnce() {
+        const int skill = 10200281;
+        Start(MapType.None, Effect(10000061, Plain with { CooldownGroupRates = [new CooldownGroupRate(7, 0.2f)] }) with {
+            InvokeEffect = new AdditionalEffectMetadataInvokeEffect([InvokeEffectType.ReduceCooldown], [3], [0.1f], 0, 0, skill, 0),
+        });
+        long now = Field.FieldTick;
+        long later = now + SkillCastRules.BuffStateSlackMs + 1;
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((0, 0f, 0f)), "never held");
+        Add(10000061, tick: now);
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "held");
+        Buffs.Remove(10000061, Player.ObjectId);
+        Assert.Multiple(() => {
+            Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "just lost");
+            Assert.That(Buffs.RecentCooldownCuts(skill + 1, 0, 8, now), Is.EqualTo((0, 0f, 0f)), "another skill and group");
+            Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, later), Is.EqualTo((0, 0f, 0f)), "past the slack");
+        });
+        Add(10000061, tick: now);
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "held again: not twice");
     }
 
     // Only a move of Enabled is a gain or a loss for that slack: a battle mount suspend alone (Buff.EnabledChanges
@@ -1481,6 +1527,51 @@ public class BuffAttributeTests {
         Assert.That(Only(10000061).Caster, Is.SameAs(other));
     }
 
+    // A proc's cooldown goes to the World with the skill cooldowns and is running again after a channel change: the proc
+    // gives nothing until it is over. One without a cooldown or over is not kept, and the ones a PvP-zone stay holds are.
+    [Test]
+    public void AProcsCooldown_RunsOnAfterAServerMove() {
+        void Session() => Start(MapType.None, Effect(10000061, Plain with { DurationTick = 1000, CooldownTime = 30000 }), Effect(10000062, Plain with { DurationTick = 1000 }));
+        bool Proc(int id, long tick) => Buffs.AddBuff(Player, Player, id, 1, tick, type: EventConditionType.OnOwnerAttackHit);
+        Session();
+        Assert.That(Proc(10000061, 1000) && Proc(10000062, 1000), Is.True);
+        Buffs.CooldownTimes[10000063] = 9000;
+        Buffs.PvpHold.Load([KeyValuePair.Create(10000064, 50000L)], true);
+
+        List<EffectCooldownInfo> saved = Buffs.GetSaveCacheCooldowns(11000, 77);
+        Assert.That(saved.Select(info => (info.EffectId, info.MsRemaining, info.StopTime, info.PvpHeld)),
+            Is.EquivalentTo(new[] { (10000061, 20000, 77L, false), (10000064, 39000, 77L, true) }));
+
+        Session();
+        Buffs.SetCacheCooldowns(saved, true, 100000);
+        Assert.That(Proc(10000061, 119999), Is.False, "still on cooldown");
+        Assert.That(Proc(10000061, 120000), Is.True, "over");
+        (Dictionary<int, long> held, bool stay) = Buffs.PvpHold.Snapshot();
+        Assert.That((held.Single(), stay), Is.EqualTo((KeyValuePair.Create(10000064, 139000L), true)));
+    }
+
+    // A saved shield comes back with what it had left, 0 included (the next hit breaks it); a
+    // save without the value, and a fresh add, give the whole.
+    [TestCase(321, 321)]
+    [TestCase(0, 0)]
+    [TestCase(null, 1200)]
+    public void ARestoredShieldKeepsItsRest(long? saved, long left) {
+        Start(MapType.None, Effect(61100121, Plain with { DurationTick = 30000 }) with { Shield = new AdditionalEffectMetadataShield(1200, 0) });
+
+        var info = new BuffInfo { Id = 61100121, Level = 1, MsRemaining = 5000, Stacks = 1 };
+        if (saved is { } rest) {
+            info.ShieldHealth = rest;
+        }
+        Buffs.SetCacheBuffs([info], 2000);
+        Assert.That(Only(61100121).ShieldHealth, Is.EqualTo(left));
+        BuffInfo again = Only(61100121).ToCache(3000, 77);
+        Assert.That((again.Id, again.MsRemaining, again.StopTime, again.HasShieldHealth, again.ShieldHealth), Is.EqualTo((61100121, 4000, 77L, true, left)));
+
+        Buffs.Remove(61100121, Player.ObjectId);
+        Add(61100121, tick: 3000);
+        Assert.That(Only(61100121).ShieldHealth, Is.EqualTo(1200));
+    }
+
     // A saved buff put back at login or after a server move (SetCacheBuffs) keeps its saved time left: the duration
     // invokes and the debuff reductions were taken when it was first added. KR 10400281 (the priest's, held: 10400182
     // +10000 ms) and a status debuff (44200001, 900 s) under 20% debuff reduction. A fresh add still takes both. Before,
@@ -1605,6 +1696,7 @@ public class BuffAttributeTests {
         typeof(ConfigManager).GetField("session", Any)!.SetValue(config, test.Session);
         typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(config, new Dictionary<int, SkillCooldown>());
         typeof(ConfigManager).GetField("lastCasts", Any)!.SetValue(config, new Dictionary<int, Maple2.Server.Game.Util.SkillCastRules.LastCast>());
+        typeof(Maple2.Server.Game.Session.GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(test.Session, test.Session.Field!.SkillMetadata);
         config.SetSkillCooldown(11100101, endTick: 60000);
 
         Add(11100005);

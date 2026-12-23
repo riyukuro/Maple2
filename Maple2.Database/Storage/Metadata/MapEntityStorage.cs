@@ -72,6 +72,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
             var interacts = new Dictionary<Guid, InteractObject>();
             var triggerModels = new Dictionary<int, TriggerModel>();
             var triggers = new List<Ms2Trigger>();
+            Dictionary<string, int> triggerEntities = TriggerEntities();
             var patrols = new List<MS2PatrolData>();
             foreach (MapEntity entity in context.MapEntity.Where(entity => entity.XBlock == xblock)) {
                 if (ObjectWeaponOf(entity.Block) is { } objectWeapon) {
@@ -131,6 +132,7 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                     case Ms2TriggerActor or Ms2TriggerAgent or Ms2TriggerBox or Ms2TriggerCamera or Ms2TriggerCube or Ms2TriggerEffect or
                         Ms2TriggerLadder or Ms2TriggerMesh or Ms2TriggerRope or Ms2TriggerSkill or Ms2TriggerSound:
                         triggers.Add((Ms2Trigger) entity.Block);
+                        AddTriggerEntity(triggerEntities, entity.Guid, (Ms2Trigger) entity.Block);
                         break;
                     case Ms2Bounding mapBounding:
                         var box = new BoundingBox(
@@ -166,12 +168,21 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
                 BreakableActors = breakableActors,
                 Interacts = interacts,
                 TriggerModels = triggerModels,
-                Trigger = new TriggerStorage(triggers),
+                Trigger = new TriggerStorage(triggers, triggerEntities),
                 Patrols = patrols,
             };
             Cache.AddReplace(xblock, row);
             return row;
         });
+    }
+
+    // The triggers whose show and hide move their entity's colliders, by the entity's id as FieldEntityId writes it.
+    internal static Dictionary<string, int> TriggerEntities() => new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void AddTriggerEntity(Dictionary<string, int> entities, Guid entity, Ms2Trigger trigger) {
+        if (trigger is Ms2TriggerMesh or Ms2TriggerRope or Ms2TriggerLadder) {
+            entities[entity.ToString("N")] = trigger.TriggerId;
+        }
     }
 
     public bool Contains(string xblock) {

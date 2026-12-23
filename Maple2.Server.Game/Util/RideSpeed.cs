@@ -22,7 +22,7 @@ public static class RideSpeed {
     // The farthest the client moves the ride in a second, at the highest move speed rate.
     public static float MaxPerSecond(RideMetadataSpeed speed, double ridingRate, double ridingRunRate) {
         float rate = 1f + MathF.Max(RateAllowance, (float) Math.Max(ridingRate, ridingRunRate));
-        float fastest = Max(speed.WalkSpeed, speed.RunSpeed * rate, speed.RunXSpeed * rate, speed.SwimSpeed * rate);
+        float fastest = Math.Max(Finite(speed.WalkSpeed), Math.Max(Finite(speed.RunSpeed), Math.Max(Finite(speed.RunXSpeed), Finite(speed.SwimSpeed))) * rate);
         return fastest * MaxMoveRate * UnitsPerSpeed;
     }
 
@@ -31,13 +31,6 @@ public static class RideSpeed {
         MathF.Max(MoveRules.MaxDistance,
             MaxPerSecond(speed, ridingRate, ridingRunRate) * MoveRules.WindowMs / 1000f * Slack + InteractRules.ReachSlack);
 
-    private static float Max(params float[] values) {
-        float max = 0f;
-        foreach (float value in values) {
-            if (float.IsFinite(value) && value > max) {
-                max = value;
-            }
-        }
-        return max;
-    }
+    // Each position asks for it: no array.
+    private static float Finite(float speed) => float.IsFinite(speed) ? Math.Max(0, speed) : 0;
 }

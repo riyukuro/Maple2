@@ -36,6 +36,8 @@ public partial class TriggerContext {
     public void GuildVsGameEndGame() {
         DebugLog("[GuildVsGameEndGame]");
         Field.GuildVsGame?.End();
+        // The teams' marks (UserTagSymbol) end with the match; no script takes them away itself.
+        Field.ClearUserTagSymbol();
     }
 
     public void GuildVsGameGiveContribution(int teamId, bool isWin, string description) {

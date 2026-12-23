@@ -363,6 +363,42 @@ public class PlotPurchaseStorageTests(bool mysql) {
         });
     }
 
+    // An expired plot's cubes keep their items' expiry, as a pickup gives them back: the items are not made new, and only
+    // cubes of one expiry share a stack. A row of 0 for an item with a lifetime (from before the rows kept it) takes a
+    // new item's.
+    [Test]
+    public void ExpirySendsEachCubeWithItsOwnExpiry() {
+        Bought();
+        const long soon = 1_900_000_000;
+        const long later = 1_900_086_400;
+        const long made = 1_950_000_000; // the expiry of an item made now
+        long unknown = AddUnknownCube();
+        using (var context = new Ms2Context(plain)) {
+            context.UgcMap.Single(map => map.Id == plotId).ExpiryTime = DateTimeOffset.UtcNow.AddMinutes(-1);
+            foreach ((int x, long expiry) in new[] { (20, soon), (21, later), (22, soon), (23, 0) }) {
+                context.UgcMapCube.Add(new Maple2.Database.Model.UgcMapCube {
+                    UgcMapId = plotId, X = (sbyte) x, Y = 2, Z = 3, ItemId = CubeItemId, ExpiryTime = expiry,
+                });
+            }
+            context.UgcMapCube.Single(cube => cube.Id == unknown).ExpiryTime = soon;
+            context.SaveChanges();
+        }
+        // The cube the buyer placed (Bought) has no expiry either.
+        Item Create(int id) => new(TestGameSession.Metadata(id) with { Life = new ItemMetadataLife(86400, 0) }) { ExpiryTime = made };
+        static DateTime Stored(long expiry) => DateTimeOffset.FromUnixTimeSeconds(expiry).LocalDateTime;
+
+        using (GameStorage.Request db = storage.Context()) {
+            Assert.That(db.ExpirePlot(Info(owner), Create), Is.True);
+        }
+        using var check = new Ms2Context(plain);
+        List<Maple2.Database.Model.Item> rows = check.Item.AsNoTracking().Where(item => item.OwnerId == owner).ToList();
+        Assert.Multiple(() => {
+            Assert.That(rows.Where(row => row.ItemId == CubeItemId).Select(row => (row.ExpiryTime, row.Amount)),
+                Is.EquivalentTo(new[] { (Stored(soon), 2), (Stored(later), 1), (Stored(made), 2) }));
+            Assert.That(rows.Where(row => row.ItemId == UnknownItemId).Select(row => row.ExpiryTime), Is.EqualTo(new[] { Stored(soon) }));
+        });
+    }
+
     [Test]
     public void ForfeitOfAnExpiredPlotGetsNull() {
         using (var context = new Ms2Context(plain)) {

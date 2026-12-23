@@ -139,6 +139,9 @@ public class PlayedNpcFieldsDataTests {
                 string[] codes = List(effect, "codes"), levels = List(effect, "levels");
                 Check("additional effects", string.Join(",", codes.Select((code, i) => $"{code}:{(i < levels.Length ? levels[i] : "?")}")),
                     string.Join(",", npc.Property.Buffs.Select(buff => $"{buff.Id}:{buff.Level}")));
+                string[] rewards = List(effect, "rewardCodes"), rewardLevels = List(effect, "rewardLevels");
+                Check("death buffs", string.Join(",", rewards.Select((code, i) => $"{code}:{(i < rewardLevels.Length ? rewardLevels[i] : "1")}")),
+                    string.Join(",", (npc.Property.RewardBuffs ?? []).Select(buff => $"{buff.Id}:{buff.Level}")));
 
                 XmlElement? drop = environment["dropiteminfo"];
                 Check("global drop boxes", string.Join(",", List(drop, "globalDropBoxId")), string.Join(",", npc.DropInfo.GlobalDropBoxIds));

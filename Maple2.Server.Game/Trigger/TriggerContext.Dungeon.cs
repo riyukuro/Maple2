@@ -292,10 +292,9 @@ public partial class TriggerContext {
             return negate;
         }
 
-        if (negate) {
-            return Field.Players.Values.Count < dungeonField.Size;
-        }
-        return Field.Players.Values.Count >= dungeonField.Size;
+        // Asked at every test, not once when the room is made: a member who is offline, logs out or leaves the party
+        // meanwhile is not waited for.
+        return dungeonField.LobbyComplete() != negate;
     }
 
     // The room's time ran out and was not ended. Without a room timer it stays false.

@@ -82,7 +82,7 @@ public class RemakeConditionTests {
                 writer.WriteByte(0);
             }));
 
-        Assert.That(session.ChangeAttributesItem?.Uid, Is.EqualTo(item.Uid));
+        Assert.That(session.PendingItem.Get(PendingItemResult.OptionKind(pet))?.ItemUid, Is.EqualTo(item.Uid));
         Assert.That(quest.Conditions.Values.Single().Counter, Is.EqualTo(questCount));
         Assert.That(test.TrophyCounter(23200038), Is.EqualTo(trophyCount));
     }

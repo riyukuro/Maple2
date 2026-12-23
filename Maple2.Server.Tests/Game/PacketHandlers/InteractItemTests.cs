@@ -49,6 +49,7 @@ public class InteractItemTests {
 
     // The result codes (13) the end of "ab" sends.
     private List<byte> End() {
+        session.InteractStartTick = session.Field!.FieldTick - 2000; // the row's cast is over
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
             writer.WriteInt(1);

@@ -1,5 +1,6 @@
 ﻿using Grpc.Core;
 using Maple2.Database.Storage;
+using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
@@ -9,6 +10,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -109,6 +111,11 @@ public class GroupChatHandler : FieldPacketHandler {
 
     // The invited player exists and has room for one more chat. Sends the error and returns false otherwise.
     private bool CheckInviteTarget(GameSession session, string targetPlayerName, out long characterId) {
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            characterId = 0;
+            session.Send(GroupChatPacket.Error(GroupChatError.s_err_groupchat_add_member_target, session.PlayerName, targetPlayerName));
+            return false;
+        }
         using (GameStorage.Request db = session.GameStorage.Context()) {
             characterId = db.GetCharacterId(targetPlayerName);
         }
@@ -182,6 +189,9 @@ public class GroupChatHandler : FieldPacketHandler {
         }
         // CGroupChatManager::SendGroupChatMode10 checks the chat restriction before it sends.
         if (UserChatHandler.RefuseBlockedChat(session) || UserChatHandler.RefuseUnusableSticker(session, message)) {
+            return;
+        }
+        if (UserChatHandler.RefuseRate(session, ChatType.Normal, Environment.TickCount64)) {
             return;
         }
 

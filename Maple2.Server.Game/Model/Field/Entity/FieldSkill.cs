@@ -28,7 +28,17 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
     public readonly Vector3[] Points;
     public readonly bool UseDirection;
+    // The end of the region's life; once it is spent, the tick it is taken off the field at (Spend).
     private long endTick;
+    // How long it stands after its last fire (SplashTiming.Linger), and whether it stays when the npc that placed it
+    // leaves the field (the row's independent).
+    private readonly long linger = SplashTiming.LingerMs;
+    private readonly bool independent;
+    // It fires no more and only waits to be taken off the field.
+    public bool Spent { get; private set; }
+    // The time between two fires, and whether the second fire is due with the first (SplashTiming.SecondAtOnce).
+    private readonly int spacing;
+    private bool secondAtOnce;
     public long NextTick { get; private set; }
     // Fires on the field's next update instead of one interval after it is placed.
     public bool FiresAtOnce {
@@ -42,11 +52,16 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // caster's attacks that name it (SplashActiveSkillIds) fire it through Invoke.
     public bool ManualOnly { get; }
     // A region that fires only once something enters it (onlySensingActive): it ends once its fires are spent, or
-    // once its life is over, fires left or not.
+    // once its life is over, fires left or not. A region with a sensor and without that flag also fires when something
+    // enters it, and at its own time (forceTick) when no one came.
     private readonly bool sensing;
-    // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
-    // the region does not move.
-    private Prism[][][]? sensingPrisms;
+    // The first fire's tick the placement packet names: the row's own time, though the sensor may bring it forward. A
+    // player who enters once the region is spent is told of its last fire.
+    private long? ownTick;
+    public long FirstTick => ownTick ?? NextTick;
+    // The region's prisms per motion and attack, made on its first look or fire: a sensing region looks on every field
+    // update, one of many fires fires every 100 ms, and the region does not move.
+    private Prism[][][]? prisms;
     // The skill's sensor (SkillMetadataSensor): the range the region looks in, and its prisms made on the first look.
     private readonly SkillMetadataSensor? sensor;
     private SkillMetadataRange? sensorRange;
@@ -92,6 +107,11 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // The point a cube skill's tile packets give: one block below the cube (SplashTiming.TilePoint).
     public Vector3 CubePosition { get; init; }
 
+    // The placed cube that casts a home trap's skill, 0 for a map's cube skill: its tile packets name it.
+    public long CubeUid { get; init; }
+    // Who a home trap's attack hits (HomeTraps.Targets) in place of the field's search.
+    public Func<Prism[], SkillMetadataAttack, IEnumerable<IActor>>? OwnTargets { get; init; }
+
     // The point a region's hit on a target at a position comes from and the direction from there to the target, as
     // its packet sends them (the cube's position for a cube skill, else the region's nearest point). The target's
     // damage record takes them (DamageRecord.RegionFire), and the npc's push reads them from there.
@@ -124,7 +144,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
         foreach (DamageRecordTarget target in record.Targets.Values) {
             Field.Broadcast(SkillDamagePacket.Tile(record.SkillId, record.Level,
-                new SkillDamagePacket.RegionTarget(target.ObjectId, target.Position, target.Direction, target.Damage, target.HealthTaken)));
+                new SkillDamagePacket.RegionTarget(target.ObjectId, target.Position, target.Direction, target.Damage, target.HealthTaken), CubeUid));
         }
     }
 
@@ -133,6 +153,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
+        spacing = interval > 0 ? interval : SplashTiming.FireStep;
         FireCount = int.MaxValue;
         NextTick = Field.FieldTick + interval;
     }
@@ -142,6 +163,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
+        spacing = interval > 0 ? interval : SplashTiming.FireStep;
         FireCount = fireCount;
         NextTick = Field.FieldTick + interval;
     }
@@ -153,17 +175,16 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = splash.Interval;
+        spacing = SplashTiming.Spacing(splash.Interval);
+        secondAtOnce = SplashTiming.SecondAtOnce(splash.ImmediateActive, splash.Interval, fireCount);
         FireCount = fireCount;
         UseDirection = splash.UseDirection;
+        linger = SplashTiming.Linger(splash.RemoveDelay);
+        independent = splash.Independent;
 
         long baseTick = Field.FieldTick;
-        if (splash.ImmediateActive) {
-            NextTick = baseTick;
-            endTick = baseTick + splash.RemoveDelay + (FireCount - 1) * splash.Interval;
-        } else {
-            NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
-            endTick = baseTick + splash.Delay + splash.RemoveDelay + FireCount * splash.Interval;
-        }
+        NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
+        endTick = baseTick + SplashTiming.LastFire(splash.ImmediateActive, splash.Delay, splash.Interval, fireCount) + splash.RemoveDelay;
         if (splash.OnlySensingActive) {
             FireCount = Math.Max(1, fireCount);
             sensor = value.Data.Sensor;
@@ -172,6 +193,16 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
             if (sensor is { ForceInvokeByInterval: true } && splash.Interval > 0) {
                 forceTick = baseTick + SplashTiming.ForcedFire(sensor.StartDelay, splash.Delay, splash.Interval);
             }
+            Active = false;
+            sensing = true;
+        } else if (value.Data.Sensor != null && !splash.ImmediateActive) {
+            // In both games' packets such a region fires as soon as someone comes: 50100161 (delay 99999000) after 0.7 to
+            // 0.8 s (4 of 4), 50100864 (the same delay) 4 times of 8 and 50002219/50002207 (delay 300000) 4 of 4, each on
+            // a target; 50100730 (delay 23000) and 60300013 (15000) fire at their own time when no one does.
+            sensor = value.Data.Sensor;
+            ownTick = NextTick;
+            forceTick = Math.Max(NextTick, baseTick + sensor.StartDelay);
+            NextTick = baseTick + sensor.StartDelay;
             Active = false;
             sensing = true;
         }
@@ -188,10 +219,32 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         }
     }
 
+    // The npc that placed the region left the field: the region fires no more and goes LingerMs later. In packets no
+    // region fires after its npc was taken away, though it still does while the npc lies dead: an area 99999731 (240
+    // fires) stops with its npc after 159, eight areas of 60200012 (delay up to 4500) go with their npc before they
+    // fire. Chosen here: a region of an independent row stays (KR 50003121, 50003241, 50003242 and 90000603; no
+    // packets show one).
+    public void CasterLeft() {
+        if (independent) {
+            return;
+        }
+        long gone = Field.FieldTick + SplashTiming.LingerMs;
+        Spend(Spent ? Math.Min(endTick, gone) : gone);
+    }
+
+    // The region fires no more and is taken off the field after the tick.
+    private void Spend(long removeAfter) {
+        Spent = true;
+        ownTick ??= Field.FieldTick;
+        FireCount = 0;
+        NextTick = long.MaxValue;
+        endTick = removeAfter;
+    }
+
     // Fires a region that fires only when made to, once, unless it is gone or its invoke cool time has not passed.
     public bool Invoke() {
         long now = Field.FieldTick;
-        if (!ManualOnly || !SplashTiming.CanInvoke(now, endTick, nextInvokeTick)) {
+        if (!ManualOnly || Spent || !SplashTiming.CanInvoke(now, endTick, nextInvokeTick)) {
             return false;
         }
         nextInvokeTick = now + invokeCoolTick;
@@ -218,8 +271,8 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 goto activated;
             }
             if (tickCount > endTick) {
-                FireCount = 0;
-                NextTick = long.MaxValue;
+                // No one came: it goes now.
+                Spend(tickCount - 1);
                 return;
             }
             if (sensor != null) {
@@ -239,13 +292,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 NextTick = tickCount + 1;
                 return;
             }
-            sensingPrisms ??= SensingPrisms();
+            prisms ??= RegionPrisms();
             SkillMetadataMotion[] motions = Value.Data.Motions;
             for (int m = 0; m < motions.Length; m++) {
                 SkillMetadataAttack[] attacks = motions[m].Attacks;
                 for (int a = 0; a < attacks.Length; a++) {
                     SkillMetadataAttack attack = attacks[a];
-                    if (Field.GetTargets(Caster, sensingPrisms[m][a], attack.Range, attack.TargetCount).Any()) {
+                    if (Field.GetTargets(Caster, prisms[m][a], attack.Range, attack.TargetCount).Any()) {
                         Active = true;
                         // Its fires follow every Interval from the one that found the target.
                         NextTick = tickCount;
@@ -264,42 +317,42 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         // A sensing region's fires end with its life, fires left or not: Mesla Coil 10600262 (30 fires, 15 s) found
         // at 14 s fires twice more, not 30 times.
         if (sensing && tickCount > endTick && !owed) {
-            FireCount = 0;
-            NextTick = long.MaxValue;
+            Spend(tickCount - 1);
             return;
         }
         owed = false;
         Fire();
-        if (Interval == 0) {
+        if (Interval == 0 && FireCount == int.MaxValue) {
             FireCount = 0;
-            NextTick = long.MaxValue;
+        } else if (secondAtOnce) {
+            // NextTick stays: the second fire goes out on the field's next update.
+            secondAtOnce = false;
+            FireCount--;
         } else {
             if (FireCount != int.MaxValue) {
                 FireCount--;
             }
 
-            NextTick += Interval;
+            bool hitch = FireCount != int.MaxValue && tickCount - NextTick < SplashTiming.HitchMs;
+            NextTick += spacing;
             // Fires owed from ticks the field did not run (an empty field stops its updates) are dropped, not sent
             // one per frame when it runs again: KMS2 sends a map region's fires at least 500 ms apart. Chosen here:
             // the region keeps its rhythm, and a region of a few fires spends the dropped ones, so it ends when it
             // would have.
-            if (NextTick <= tickCount) {
-                long missed = (tickCount - NextTick) / Interval + 1;
-                NextTick += missed * Interval;
+            if (NextTick <= tickCount && hitch) {
+                NextTick = tickCount + spacing;
+            } else if (NextTick <= tickCount) {
+                long missed = (tickCount - NextTick) / spacing + 1;
+                NextTick += missed * spacing;
                 if (FireCount != int.MaxValue) {
                     FireCount -= (int) Math.Min(missed, FireCount);
                 }
             }
-
-            if (FireCount <= 0) {
-                NextTick = long.MaxValue;
-            }
         }
 
-        // A sensing region is removed once its fires are spent (in KMS2 and GMS2 packets 0.2 to 0.3 s after its
-        // last fire), not left until its life ends.
-        if (sensing && NextTick == long.MaxValue) {
-            endTick = Math.Min(endTick, tickCount);
+        // Its last fire is out: it stands a little longer, a sensing region too, whatever is left of its life.
+        if (FireCount <= 0) {
+            Spend(tickCount + linger);
         }
     }
 
@@ -320,7 +373,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         return Points.Select(point => range.GetPrism(point + range.RangeOffset, skillAngle + range.RotateZDegree, range.ApplyTarget, placed: false)).ToArray();
     }
 
-    private Prism[][][] SensingPrisms() {
+    private Prism[][][] RegionPrisms() {
         float skillAngle = UseDirection ? Rotation.Z : 0;
         return Value.Data.Motions
             .Select(motion => motion.Attacks
@@ -357,11 +410,10 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                            && NpcProjectileRules.Swept(attack.Arrow, paths)) {
                     FirePiercing(record, attack, damage, paths);
                 } else {
-                    float skillAngle = UseDirection ? Rotation.Z : 0;
-                    Prism[] prisms = Points
-                        .Select(point => attack.GetRegionPrism(point, skillAngle))
-                        .ToArray();
-                    IActor[] targets = Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount).ToArray();
+                    prisms ??= RegionPrisms();
+                    Prism[] area = prisms[i][j];
+                    IActor[] targets = (OwnTargets?.Invoke(area, attack)
+                                        ?? Field.GetTargets(Caster, area, attack.Range, attack.TargetCount)).ToArray();
                     // if (targets.Length > 0) {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} Targeting: {Count}/{Limit} {Type}",
                     //         NextTick, ObjectId, attack.Point, targets.Length, attack.TargetCount, attack.Range.ApplyTarget);
@@ -373,14 +425,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} has {Count}/{Limit} {Type}",
                     //         NextTick, ObjectId, attack.Point, 0, attack.TargetCount, attack.Range.ApplyTarget);
                     //     logger.Debug("{Range}", attack.Range);
-                    //     foreach (Prism prism in prisms) {
+                    //     foreach (Prism prism in area) {
                     //         logger.Debug("- {Prism}", prism);
                     //     }
                     // }
 
                     AddTags(i, j, FireTags(bounce: false, targetRecords.Count));
                     if (Caster is not FieldPlayer) {
-                        Field.VibrateRegion(damage, prisms);
+                        Field.VibrateRegion(damage, area);
                     }
                     foreach (IActor target in targets) {
                         target.ApplyDamage(Caster, damage, attack);

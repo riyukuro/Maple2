@@ -29,6 +29,18 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
                || motion.TryHandleDeferred(session, reader);
     }
 
+    // The ask is read on the receive thread, before the Channel request behind it is queued for the field thread.
+    public override void Handle(GameSession session, IByteReader packet) {
+        if (packet.Available < 1 || packet.Peek<ExtensionCommand>() != ExtensionCommand.SeamlessChannel) {
+            base.Handle(session, packet);
+            return;
+        }
+        packet.Read<ExtensionCommand>();
+        if (session.Extensions.Has(ServerExtension.SeamlessChannel) && packet.Available == 6) {
+            session.AskSeamless(packet.ReadShort(), packet.ReadInt());
+        }
+    }
+
     // The channel list of a game connection (the minimap's and system menu's): a World that does not answer within
     // ChannelsDeadline leaves the lists as they are.
     protected override ChannelsResponse? Channels(GameSession session) {
@@ -64,9 +76,8 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
             if (record == null) {
                 return;
             }
-            if (!ride && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)
-                && !session.Player.Moves.Near(record.Position, Environment.TickCount64,
-                    MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total))) {
+            if (MoveCheck.Refuses(session)
+                && !session.Player.Moves.Near(record.Position, Environment.TickCount64, session.Player.MoveBound())) {
                 // The record itself is refused when it comes (UserSyncHandler), and the player is put back then.
                 return;
             }

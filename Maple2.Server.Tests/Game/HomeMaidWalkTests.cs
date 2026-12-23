@@ -181,7 +181,7 @@ public class HomeMaidWalkTests {
     }
 
     // 25x25-spanning flat navmesh at map Z = 150 (navmesh Y = 1.5), covering [-3700, +3700] in X/Y.
-    private static Navigation Home25x25Navigation() {
+    internal static Navigation Home25x25Navigation() {
         var option = new DtNavMeshCreateParams {
             verts = [0, 0, 0, 0, 0, 740, 740, 0, 740, 740, 0, 0],
             vertCount = 4,

@@ -39,6 +39,40 @@ public static partial class ClientPriceConstants {
         return ClientCaps.Contains(key);
     }
 
+    // Limits and rates the client applies from its own table and the server pack has no rows for outside KR and CN
+    // (LimitsFromClient): with the global data set the server refused names, chat lines and VIP goods the client's
+    // windows allow, and gave rates and places they do not show. Read from the client: Client::Constants,
+    // constantsblocks.cpp:929-1210.
+    // Not here, though the global tables differ: characterMaxLevel (99 in the pack's NA row; the level features up to
+    // 99 are on there), BeautyStyleMaxSlotCount and BeautyStyleExpandSlotCount1time (the client's 0 closes the
+    // extension in its own window, and the server's saved style list would shrink with it), and the keys no server
+    // code reads (AdditionalExpMaxRate, DailyMissionRequireLevel, LapenShardOpenQuestID, TooltipLabelMaxWidth,
+    // UGCInfoDetailViewPage, DiscordAppID and the UserTrigger caps).
+    private static readonly HashSet<string> ClientLimits = new(StringComparer.OrdinalIgnoreCase) {
+        "GuildNameLengthMax", "ClubNameLengthMax",
+        "UgcNameLengthMax", "UgcTagLengthMax",
+        "MaidNameLengthMax", "MaidDescLengthMax",
+        "MaxChatLength",
+        "HonorTokenMax",
+        "UGCShopSaleDay",
+        "VIPServicePeriodLimitDay",
+        "StoreExpandMaxSlotCount",
+        "bagSlotTabSkinCount",
+        "RestExpAcquireRate",
+        "DungeonSeasonRankMinLevel",
+    };
+
+    public static bool IsClientLimit(string key) {
+        return ClientLimits.Contains(key);
+    }
+
+    // Whether the client's ClientLimits rows win for this locale. The server pack's rows are the KR ones and it has rows
+    // of its own for CN, so those two keep them: the KR limits are the played KR client's, while the KR rows of the data
+    // folder's client table are another build's (150 outfit places, 144 storage slots). Any other locale has none there.
+    public static bool LimitsFromClient(string locale) {
+        return !string.Equals(locale, "KR", StringComparison.OrdinalIgnoreCase) && !string.Equals(locale, "CN", StringComparison.OrdinalIgnoreCase);
+    }
+
     // Rewards the client's PvP result dialog shows from its own table (UIPvPResultDialog::FUN_141344210 reads the
     // item and the rank's count; the team dialog reads only pvpBtiRewardItem and takes its count from Pvp 0x6e, which
     // the server fills from these rows): the server must give what the dialog showed.
@@ -89,11 +123,12 @@ public static partial class ClientPriceConstants {
         return result;
     }
 
-    // The price, cooltime, cap and reward constants whose client value differs from the server's (or that the server pack has no row for).
-    public static List<Override> Differences(IReadOnlyDictionary<string, string> server, IReadOnlyDictionary<string, string> client) {
+    // The price, cooltime, cap and reward constants whose client value differs from the server's (or that the server pack has no row for);
+    // limits: the ClientLimits too (LimitsFromClient).
+    public static List<Override> Differences(IReadOnlyDictionary<string, string> server, IReadOnlyDictionary<string, string> client, bool limits = false) {
         var result = new List<Override>();
         foreach ((string key, string clientValue) in client.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)) {
-            if (!IsPrice(key) && !IsClientCooltime(key) && !IsClientCap(key) && !IsClientReward(key)) {
+            if (!IsPrice(key) && !IsClientCooltime(key) && !IsClientCap(key) && !IsClientReward(key) && !(limits && IsClientLimit(key))) {
                 continue;
             }
             server.TryGetValue(key, out string? serverValue);

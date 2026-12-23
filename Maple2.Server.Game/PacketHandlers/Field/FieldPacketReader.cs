@@ -1,4 +1,5 @@
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Network;
 
 namespace Maple2.Server.Game.PacketHandlers.Field;
 
@@ -7,12 +8,25 @@ namespace Maple2.Server.Game.PacketHandlers.Field;
 public sealed class FieldPacketReader : ByteReader {
     public int PacketLength { get; }
 
+    // When the packet came (Environment.TickCount64, FieldManager.FieldTick's time), and the earliest time it can have been
+    // made at (Session.ReceivedSince). The field may handle it later, with others that came after it.
+    public long ArrivedMs { get; init; } = Environment.TickCount64;
+    public long SinceMs { get; init; } = Environment.TickCount64;
+
     public FieldPacketReader(byte[] buffer, int packetLength, int offset) : base(buffer, offset) {
         PacketLength = packetLength;
     }
 }
 
 public static class PacketReaderExtensions {
+    // When the packet came and the earliest time it can have been made at; now for one that did not wait for the field.
+    public static (long Arrived, long Since) Times(this IByteReader packet, long now) {
+        if (packet is BoundedPacketReader bounded) {
+            packet = bounded.Inner;
+        }
+        return packet is FieldPacketReader field ? (field.ArrivedMs, field.SinceMs) : (now, now);
+    }
+
     // Bytes of the packet that are not read yet.
     public static int Remaining(this IByteReader packet) {
         return packet is FieldPacketReader field ? field.PacketLength - field.Position : packet.Available;

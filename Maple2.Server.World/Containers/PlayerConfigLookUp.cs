@@ -42,6 +42,9 @@ public class PlayerConfigLookUp {
     private readonly ConcurrentDictionary<long, DeathInfo> deaths;
     // The town cooldowns held through a PvP-zone stay (the game server's PvpCooldownHold) and whether the stay runs.
     private readonly ConcurrentDictionary<long, (ConcurrentDictionary<int, SkillCooldownInfo> Held, bool Stay)> pvpHolds = [];
+    // The proc cooldowns, those of a PvP-zone stay among them (PvpHeld). They run down in real time: no effect with a
+    // cooldown has useInGameTime.
+    private readonly ConcurrentDictionary<long, List<EffectCooldownInfo>> effectCooldowns = [];
     // A save and a first read from the store of one character never interleave. Striped: a fixed set of locks by
     // character id, so the World keeps no lock per character it has seen.
     private const int LockStripes = 64;
@@ -85,13 +88,13 @@ public class PlayerConfigLookUp {
     }
 
     public void Save(List<BuffInfo> saveBuffs, List<SkillCooldownInfo> skillCooldownInfos, DeathInfo death, long characterId,
-                     List<SkillCooldownInfo>? pvpHeld = null, bool pvpStay = false) {
+                     List<SkillCooldownInfo>? pvpHeld = null, bool pvpStay = false, List<EffectCooldownInfo>? effects = null) {
         bool write;
         lock (LockOf(characterId)) {
-            Keep(saveBuffs, skillCooldownInfos, death, characterId, pvpHeld ?? [], pvpStay);
+            Keep(saveBuffs, skillCooldownInfos, death, characterId, pvpHeld ?? [], pvpStay, effects ?? []);
             write = store != null && !unread.ContainsKey(characterId);
             if (write) {
-                pendingWrites[characterId] = ToSave(saveBuffs, skillCooldownInfos, death, pvpHeld ?? [], pvpStay);
+                pendingWrites[characterId] = ToSave(saveBuffs, skillCooldownInfos, death, pvpHeld ?? [], pvpStay, effects);
             }
         }
         if (write) {
@@ -138,7 +141,7 @@ public class PlayerConfigLookUp {
         SpinWait.SpinUntil(() => pendingWrites.IsEmpty && Volatile.Read(ref writerRunning) == 0, timeout);
 
     private void Keep(IEnumerable<BuffInfo> saveBuffs, IEnumerable<SkillCooldownInfo> skillCooldownInfos, DeathInfo? death, long characterId,
-                      IEnumerable<SkillCooldownInfo> pvpHeld, bool pvpStay) {
+                      IEnumerable<SkillCooldownInfo> pvpHeld, bool pvpStay, IEnumerable<EffectCooldownInfo> effects) {
         var newBuffList = new ConcurrentDictionary<int, BuffInfo>();
         foreach (BuffInfo buff in saveBuffs) {
             newBuffList.TryAdd(buff.Id, buff);
@@ -158,6 +161,7 @@ public class PlayerConfigLookUp {
             held.TryAdd(info.SkillId, info);
         }
         pvpHolds[characterId] = (held, pvpStay);
+        effectCooldowns[characterId] = effects.ToList();
 
         // Save death (a save without one has none)
         deaths[characterId] = death ?? new DeathInfo();
@@ -201,7 +205,7 @@ public class PlayerConfigLookUp {
             var storedDeath = new DeathInfo { Count = save.DeathCount, MsRemaining = save.DeathMsRemaining, StopTime = save.DeathStopTime };
             if (!wasUnread || !skillCooldowns.ContainsKey(characterId)) {
                 Keep(save.Buffs.Select(ToInfo), save.SkillCooldowns.Select(ToInfo), storedDeath, characterId,
-                    save.PvpHeldCooldowns.Select(ToInfo), save.PvpStay);
+                    save.PvpHeldCooldowns.Select(ToInfo), save.PvpStay, save.EffectCooldowns.Select(ToInfo));
                 return;
             }
             // The character played on from the memory copy while its row was unread: what the session holds now
@@ -209,7 +213,7 @@ public class PlayerConfigLookUp {
             MergeStored(characterId, save, storedDeath, currentTime);
             (ConcurrentDictionary<int, SkillCooldownInfo> Held, bool Stay) hold = pvpHolds.GetValueOrDefault(characterId, ([], false));
             pendingWrites[characterId] = ToSave(buffs.GetValueOrDefault(characterId)?.Values ?? [], skillCooldowns[characterId].Values,
-                deaths.GetValueOrDefault(characterId), hold.Held.Values, hold.Stay);
+                deaths.GetValueOrDefault(characterId), hold.Held.Values, hold.Stay, effectCooldowns.GetValueOrDefault(characterId));
         }
         StartWriter();
     }
@@ -231,6 +235,10 @@ public class PlayerConfigLookUp {
         MergeCooldowns(skillCooldowns.GetOrAdd(characterId, _ => []), save.SkillCooldowns);
         (ConcurrentDictionary<int, SkillCooldownInfo> Held, bool Stay) hold = pvpHolds.GetOrAdd(characterId, _ => ([], false));
         MergeCooldowns(hold.Held, save.PvpHeldCooldowns);
+        effectCooldowns[characterId] = effectCooldowns.GetValueOrDefault(characterId, []).Concat(save.EffectCooldowns.Select(ToInfo))
+            .GroupBy(info => (info.EffectId, info.PvpHeld))
+            .Select(copies => copies.MaxBy(info => EndMs(info.StopTime, info.MsRemaining))!)
+            .ToList();
 
         long nowMs = currentTime * 1000;
         DeathInfo? death = deaths.GetValueOrDefault(characterId);
@@ -262,12 +270,15 @@ public class PlayerConfigLookUp {
     // When a run-down timer ends: its stop time (epoch seconds) plus the milliseconds it had left then.
     private static long EndMs(long stopTime, long msRemaining) => stopTime * 1000 + msRemaining;
 
+    // The time since a save. Never under 0: with the clock set back since then nothing runs longer than it had left.
+    private static long AwayMs(long stopTime, long currentTime) => Math.Max(0, currentTime - stopTime) * 1000;
+
     // The order of two ends of one timer: a game-time timer does not run down out of play, so its stop time says
     // nothing and only its time left counts.
     private static long Ends(bool inGameTime, long stopTime, long msRemaining) => inGameTime ? msRemaining : EndMs(stopTime, msRemaining);
 
     internal static PlayerConfigSave ToSave(IEnumerable<BuffInfo> saveBuffs, IEnumerable<SkillCooldownInfo> skillCooldownInfos, DeathInfo? death,
-                                            IEnumerable<SkillCooldownInfo> pvpHeld, bool pvpStay) => new() {
+                                            IEnumerable<SkillCooldownInfo> pvpHeld, bool pvpStay, IEnumerable<EffectCooldownInfo>? effects = null) => new() {
         Buffs = saveBuffs.Select(buff => new PlayerConfigBuff {
             Id = buff.Id,
             Level = buff.Level,
@@ -275,10 +286,17 @@ public class PlayerConfigLookUp {
             StopTime = buff.StopTime,
             Enabled = buff.Enabled,
             Stacks = buff.Stacks,
+            ShieldHealth = buff.HasShieldHealth ? buff.ShieldHealth : null,
         }).ToList(),
         SkillCooldowns = skillCooldownInfos.Select(ToCooldown).ToList(),
         PvpHeldCooldowns = pvpHeld.Select(ToCooldown).ToList(),
         PvpStay = pvpStay,
+        EffectCooldowns = (effects ?? []).Select(info => new PlayerConfigEffectCooldown {
+            EffectId = info.EffectId,
+            MsRemaining = info.MsRemaining,
+            StopTime = info.StopTime,
+            PvpHeld = info.PvpHeld,
+        }).ToList(),
         DeathCount = death?.Count ?? 0,
         DeathMsRemaining = death?.MsRemaining ?? 0,
         DeathStopTime = death?.StopTime ?? 0,
@@ -294,13 +312,26 @@ public class PlayerConfigLookUp {
         RechargeMs = info.RechargeMs,
     };
 
-    private static BuffInfo ToInfo(PlayerConfigBuff buff) => new() {
-        Id = buff.Id,
-        Level = buff.Level,
-        MsRemaining = buff.MsRemaining,
-        StopTime = buff.StopTime,
-        Enabled = buff.Enabled,
-        Stacks = buff.Stacks,
+    private static BuffInfo ToInfo(PlayerConfigBuff buff) {
+        var info = new BuffInfo {
+            Id = buff.Id,
+            Level = buff.Level,
+            MsRemaining = buff.MsRemaining,
+            StopTime = buff.StopTime,
+            Enabled = buff.Enabled,
+            Stacks = buff.Stacks,
+        };
+        if (buff.ShieldHealth is { } shield) {
+            info.ShieldHealth = shield;
+        }
+        return info;
+    }
+
+    private static EffectCooldownInfo ToInfo(PlayerConfigEffectCooldown cooldown) => new() {
+        EffectId = cooldown.EffectId,
+        MsRemaining = cooldown.MsRemaining,
+        StopTime = cooldown.StopTime,
+        PvpHeld = cooldown.PvpHeld,
     };
 
     private static SkillCooldownInfo ToInfo(PlayerConfigCooldown cooldown) => new() {
@@ -337,6 +368,23 @@ public class PlayerConfigLookUp {
         return (SettleCooldowns(hold.Held, currentTime), hold.Stay);
     }
 
+    // The proc cooldowns still running after the time away, held ones of a PvP-zone stay among them.
+    public List<EffectCooldownInfo> RetrieveEffectCooldowns(long characterId) =>
+        RetrieveEffectCooldowns(characterId, DateTime.Now.ToEpochSeconds());
+
+    internal List<EffectCooldownInfo> RetrieveEffectCooldowns(long characterId, long currentTime) {
+        LoadIfUnknown(characterId, currentTime);
+        return effectCooldowns.GetValueOrDefault(characterId, [])
+            .Select(info => (Info: info, Left: info.MsRemaining - AwayMs(info.StopTime, currentTime)))
+            .Where(entry => entry.Left > 0)
+            .Select(entry => new EffectCooldownInfo {
+                EffectId = entry.Info.EffectId,
+                MsRemaining = (int) entry.Left,
+                StopTime = currentTime,
+                PvpHeld = entry.Info.PvpHeld,
+            }).ToList();
+    }
+
     private List<BuffInfo> RetrieveBuffs(long characterId, long currentTime) {
         if (!buffs.TryGetValue(characterId, out ConcurrentDictionary<int, BuffInfo>? list)) {
             return [];
@@ -353,7 +401,7 @@ public class PlayerConfigLookUp {
             }
 
             if (inGameTime == false) {
-                long msSurpassed = (long) ((currentTime - buffInfo.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+                long msSurpassed = AwayMs(buffInfo.StopTime, currentTime);
                 if (msSurpassed > buffInfo.MsRemaining) {
                     removeBuffs.Add(buffInfo);
                 } else {
@@ -388,7 +436,7 @@ public class PlayerConfigLookUp {
                 continue;
             }
             if (inGameTime == false) {
-                long msSurpassed = (long) ((currentTime - skillCooldownInfo.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+                long msSurpassed = AwayMs(skillCooldownInfo.StopTime, currentTime);
                 // A skill with recharge uses gets one use back each time its cooldown ends; the next one then runs
                 // its length again (the game server's SkillCastRules.SettleRecharge).
                 (long remaining, int charges) = SettleRecharge(skillCooldownInfo.MsRemaining - msSurpassed, skillCooldownInfo.Charges, skillCooldownInfo.RechargeMs);
@@ -424,7 +472,7 @@ public class PlayerConfigLookUp {
             return new DeathInfo();
         }
 
-        long msSurpassed = (long) ((currentTime - death.StopTime) * TimeSpan.FromSeconds(1).TotalMilliseconds);
+        long msSurpassed = AwayMs(death.StopTime, currentTime);
         if (msSurpassed > death.MsRemaining) {
             deaths.Remove(characterId, out _);
             return new DeathInfo();

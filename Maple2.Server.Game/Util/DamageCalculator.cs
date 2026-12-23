@@ -6,7 +6,6 @@ using Maple2.Server.Core.Formulas;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
-using Maple2.Server.Game.Packets;
 
 namespace Maple2.Server.Game.Util;
 
@@ -32,17 +31,20 @@ public static class DamageCalculator {
     internal static double NpcAttackRoll(double roll) => 1 - Constant.NpcAttackDamageSpread * roll;
 
     // A shield takes a hit up to its value: what is left of the shield, what is left of the hit, and whether the
-    // shield broke (the hit was larger than the shield).
+    // shield broke (nothing of it is left: the comments of the boss AI files say the effect goes when its health is 0).
     // A hit of no damage (none, negative or not a number) leaves the shield as it is.
     public static (long ShieldLeft, double DamageLeft, bool Broken) AbsorbShield(long shield, double damage) {
         if (!(damage > 0)) {
             return (shield, 0, false);
         }
-        if (shield >= damage) {
+        if (shield - (long) damage > 0) {
             return (shield - (long) damage, 0, false);
         }
-        return (0, damage - shield, true);
+        return (0, Math.Max(0, damage - shield), true);
     }
+
+    // What is left of the damage after the shields the target holds (BuffManager.ThroughShields).
+    public static double ThroughShields(IActor target, double damage) => target.Buffs.ThroughShields(damage);
 
     // The target's reduction of a hit's range type (item option and buff lines "Melee Reduction" 37 and "Ranged
     // Damage Reduction" 38), none for a hit of neither.
@@ -393,18 +395,9 @@ public static class DamageCalculator {
         // broke every shield and came out as long.MinValue. The top bound keeps the cast to long in range.
         attackDamage = double.IsNaN(attackDamage) ? 1 : Math.Clamp(attackDamage, 1, MaxHit);
 
-        // Apply any shields
-        foreach (Buff buff in BuffManager.Shields(target.Buffs.EnumerateBuffs())) {
-            (long shieldLeft, double damageLeft, bool broken) = AbsorbShield(buff.ShieldHealth, attackDamage);
-            if (!broken) {
-                buff.ShieldHealth = shieldLeft;
-                // The client reads the shield value only with the shield flag set.
-                target.Field.Broadcast(BuffPacket.Update(buff, BuffFlag.UpdateBuff | BuffFlag.UpdateShield));
-                return (DamageType.Block, 0);
-            }
-
-            attackDamage = damageLeft;
-            target.Buffs.Remove(buff.Id, buff.Caster.ObjectId);
+        attackDamage = ThroughShields(target, attackDamage);
+        if (attackDamage <= 0) {
+            return (DamageType.Block, 0);
         }
 
         return (damageType, (long) Math.Max(1, attackDamage));

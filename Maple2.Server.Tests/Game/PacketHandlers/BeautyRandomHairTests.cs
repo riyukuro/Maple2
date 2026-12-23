@@ -1,11 +1,16 @@
 using System.Collections.Generic;
+using System.Linq;
+using Maple2.Database.Context;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Shop;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -229,5 +234,98 @@ public class BeautyRandomHairTests {
         }));
         Assert.That(session.Beauty.HasPreviousHair, Is.False);
         Assert.That(session.Item.Inventory.Filter(item => item.Id == coupon), Has.Count.EqualTo(1));
+    }
+    // "Keep the old hair" with a random pick waiting, in a shop with a return coupon.
+    private void StartReturn(int coupon) {
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(coupon));
+        Item worn = test.Store(TestGameSession.Metadata(10200002, EquipSlot.HR), 1, ItemGroup.Outfit, EquipSlot.HR);
+        test.SetTable(new ItemOptionPickTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOptionPickTable.Option>>()));
+        test.SetTable(new ItemOptionConstantTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOptionConstant>>()));
+        test.SetTable(new ItemOptionStaticTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOption>>()));
+        test.SetTable(new ItemOptionRandomTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOption>>()));
+        test.Start();
+        test.EnterMap(TestGameSession.Map(2000062));
+        session.Beauty = new BeautyManager(session);
+        session.Beauty.SavePreviousHair(worn);
+        var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 0, fee, fee, true, false, coupon, 0,
+            ItemTag.None, [], []), []) {
+            Type = BeautyShopType.Random,
+        };
+        test.TakeSent();
+    }
+
+    private void KeepOldHair() => new BeautyHandler {
+        ItemMetadata = session.ItemMetadata, TableMetadata = test.TableMetadata, NpcMetadata = null!,
+        ServerTableMetadata = test.ServerTableMetadata,
+    }.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(12);
+        writer.WriteByte(0);
+    }));
+
+    private long[] Rows(int itemId) {
+        using var context = new Ms2Context(test.Options);
+        return context.Item.AsNoTracking().Where(row => row.ItemId == itemId && row.OwnerId == test.CharacterId).Select(row => row.Id).ToArray();
+    }
+
+    // The coupon and the hair put back are stored in one transaction, before the coupon is in the bag.
+    [Test]
+    public void TheReturnCoupon_IsStoredWithTheHairPutBack() {
+        const int coupon = 20300200;
+        StartReturn(coupon);
+        long? hairRow = null;
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) == SendOp.ItemInventory && hairRow == null) {
+                using var context = new Ms2Context(test.Options);
+                long worn = session.Item.Equips.Get(EquipSlot.HR)!.Uid;
+                hairRow = context.Item.AsNoTracking().Single(row => row.Id == worn).Slot;
+            }
+        };
+
+        KeepOldHair();
+        test.OnSend = null;
+
+        Assert.Multiple(() => {
+            Assert.That(hairRow, Is.EqualTo((long) EquipSlot.HR), "the hair is stored worn when the coupon arrives");
+            Assert.That(session.Item.Inventory.Find(coupon).Select(item => item.Uid), Is.EqualTo(Rows(coupon)));
+            Assert.That(Rows(coupon), Has.Length.EqualTo(1));
+        });
+    }
+
+    // The old hair's copy is not stored, so the player keeps the new hair: no coupon. Before, it came all the same.
+    [Test]
+    public void AHairNotPutBack_GivesNoCoupon() {
+        const int coupon = 20300200;
+        StartReturn(coupon);
+        test.FailSave = TestGameSession.NewItem(10200002);
+
+        KeepOldHair();
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Find(coupon), Is.Empty);
+            Assert.That(Rows(coupon), Is.Empty);
+            Assert.That(test.TakeSent().Select(System.Convert.ToHexString),
+                Is.EqualTo(new[] { System.Convert.ToHexString(BeautyPacket.RandomHairResult(0, false).ToArray()) }));
+        });
+    }
+
+    // The coupon's store is refused: it is given alone, once, and is a row.
+    [Test]
+    public void AReturnCouponWhoseStoreIsRefused_IsGivenOnce() {
+        const int coupon = 20300200;
+        StartReturn(coupon);
+        bool refused = false;
+        test.FailSave = context => !refused && (refused = TestGameSession.NewItem(coupon)(context));
+
+        KeepOldHair();
+        test.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.True);
+            Assert.That(session.Item.Inventory.Find(coupon).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(Rows(coupon), Has.Length.EqualTo(1));
+        });
     }
 }

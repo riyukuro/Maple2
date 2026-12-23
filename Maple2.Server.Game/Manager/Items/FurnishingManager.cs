@@ -259,10 +259,14 @@ public class FurnishingManager {
         }
     }
 
-    public long AddCube(Item item) {
+    public long AddCube(Item item) => AddCube(item, null, out _);
+
+    // As AddCube(HeldCube, db, created), for an item made by its caller (a furniture design, which keeps its look).
+    public long AddCube(Item item, GameStorage.Request? db, out bool created) {
+        created = false;
         lock (session.Item) {
             int count = storage.Count;
-            long itemUid = AddStorage(item);
+            long itemUid = AddStorage(item, item.Template, keepExpiry: false, db, out created);
             if (itemUid == 0) {
                 return 0;
             }
@@ -292,10 +296,8 @@ public class FurnishingManager {
 
     private static UgcMapPackageRules.Stack ToStoredStack(Item item) => ToStack(item) with { Expiry = item.ExpiryTime };
 
-    // The expiry a cube goes back to storage with: its row's. A row of 0 for an item with a lifetime is a cube placed
-    // before the rows kept the expiry; it takes a new item's, as it did then (null).
-    public static long? KeptExpiry(ItemMetadata metadata, long expiryTime) =>
-        expiryTime > 0 || metadata.Life is not { ExpirationDuration: > 0 } and not { ExpirationTimestamp: > 0 } ? expiryTime : null;
+    // The expiry a cube goes back to storage with (Item.KeptExpiry); null for a new item's.
+    public static long? KeptExpiry(ItemMetadata metadata, long expiryTime) => Item.KeptExpiry(metadata, expiryTime);
 
     // A cube storage would take back (RetrieveCube), asked before it leaves the plot.
     public bool CanRetrieve(PlotCube cube) => StorageTakes([RetrievedStack(cube)]);
@@ -725,7 +727,8 @@ public class FurnishingManager {
 
             int previousAmount = stored.Amount;
             stored.Amount += amount;
-            if (keepExpiry) {
+            // An emptied row takes the end time of the piece that joins it: a new maid kept the end time of the last one.
+            if (keepExpiry || previousAmount == 0) {
                 stored.ExpiryTime = item.ExpiryTime;
             }
             if (previousAmount == 0) {

@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
@@ -290,5 +292,130 @@ public class DailyLoginMailTests {
 
         Assert.That(Mails(test), Has.Length.EqualTo(1));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The Mapleopoly ticket's two rows (DefaultMapleopolyBoard.Companions), as rows that start after the login.
+    private static GameEvent LoginRow() => LateRow(EventId, GameEventType.DailyLoginReward, new DailyLoginReward(MailText, [new RewardItem(Ticket, 1, 2)]));
+
+    private static GameEvent PlayRow() => LateRow(EventId, GameEventType.DTReward, new DTReward([
+        new DTReward.Entry(StartDuration: 0, EndDuration: 1, MailContentId: MailText, Item: new RewardItem(Ticket, 1, 1)),
+        new DTReward.Entry(StartDuration: 0, EndDuration: 600, MailContentId: MailText, Item: new RewardItem(Ticket, 1, 1)),
+    ]));
+
+    private static GameEvent LateRow(int id, GameEventType type, GameEventData data) => new(new GameEventMetadata(id, type,
+        DateTime.Today.AddDays(-1), DateTime.Today.AddDays(30), TimeSpan.Zero, TimeSpan.Zero, [], data,
+        string.Empty, string.Empty, string.Empty, string.Empty));
+
+    // A session with no event at its login; `earlier` is the same account and its data, on another channel or relogged.
+    private static TestGameSession Channel(TestGameSession? earlier = null) {
+        TestGameSession test = earlier == null ? new TestGameSession() : new TestGameSession(earlier.Options, accountId: earlier.AccountId);
+        test.Register(TestGameSession.Metadata(Ticket));
+        return test;
+    }
+
+    private static int AccountMails(TestGameSession test) {
+        using var context = new Ms2Context(test.Options);
+        return context.Mail.Count();
+    }
+
+    private static void RunSteps(GameSession session, int count = 3) {
+        for (int step = 1; step <= count; step++) {
+            session.GameEvent.Update(step * 1000);
+        }
+    }
+
+    // Two channels that started the event on their own (a GM start): the second gives no mail for the day the first
+    // gave. Before, an event that came on after the login found no stored mark, and each channel gave one.
+    [Test]
+    public void DailyLoginReward_EventStartedAfterTheLogin_OneMailOverTwoChannels() {
+        TestGameSession first = Channel();
+        first.Start();
+        first.Session.AddEvent(LoginRow());
+        RunSteps(first.Session);
+        Assert.That(AccountMails(first), Is.EqualTo(1));
+
+        TestGameSession second = Channel(first);
+        second.Start();
+        second.Session.AddEvent(LoginRow());
+        RunSteps(second.Session);
+        Assert.That(AccountMails(first), Is.EqualTo(1));
+        Assert.That(first.Errors.Concat(second.Errors), Is.Empty);
+    }
+
+    // The same after a relog on a channel that runs the event already.
+    [Test]
+    public void DailyLoginReward_Relog_NoSecondMail() {
+        TestGameSession first = Channel();
+        first.Start();
+        first.Session.AddEvent(LoginRow());
+        RunSteps(first.Session);
+
+        TestGameSession again = Channel(first);
+        again.AddEvent(EventId, GameEventType.DailyLoginReward, LoginRow().Metadata.Data);
+        again.Start();
+        RunSteps(again.Session);
+        Assert.That(AccountMails(first), Is.EqualTo(1));
+    }
+
+    // Yesterday's mark does not hold back today's mail, and the next day has its own.
+    [Test]
+    public void DailyLoginReward_EventStartedAfterTheLogin_EachDayHasItsMail() {
+        TestGameSession test = Channel();
+        StoreAccountMark(test, GameEventManager.DtRewardExpiry(DateTime.Now.AddDays(-1)));
+        GameSession session = test.Start();
+        DateTime now = DateTime.Now;
+        session.GameEvent.Clock = () => now;
+        session.AddEvent(LoginRow());
+        RunSteps(session);
+        Assert.That(AccountMails(test), Is.EqualTo(1));
+
+        now = now.AddDays(1);
+        session.GameEvent.Update(100_000);
+        session.GameEvent.Update(101_000);
+        Assert.That(AccountMails(test), Is.EqualTo(2));
+    }
+
+    // The mailbox has no upper count on the server: a crowded one gets the day's mail once.
+    [Test]
+    public void DailyLoginReward_CrowdedMailbox_OneMail() {
+        TestGameSession test = Channel();
+        const int held = 300;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            for (int i = 0; i < held; i++) {
+                Assert.That(db.CreateMail(new Mail { ReceiverId = test.CharacterId, Type = MailType.System }), Is.Not.Null);
+            }
+        }
+        test.Start();
+        test.Session.AddEvent(LoginRow());
+        RunSteps(test.Session);
+        Assert.That(AccountMails(test), Is.EqualTo(held + 1));
+    }
+
+    // The play-time row given on another channel or before a relog is not given again, and its count goes on.
+    [Test]
+    public void DtReward_EventStartedAfterTheLogin_GoesOnFromTheStoredRow() {
+        TestGameSession test = Channel();
+        long today = GameEventManager.DtRewardExpiry(DateTime.Now);
+        using (var context = new Ms2Context(test.Options)) {
+            foreach ((GameEventUserValueType type, string value) in new[] {
+                         (GameEventUserValueType.DTRewardRewardIndex, "1"), (GameEventUserValueType.DTRewardCurrentTime, "300"),
+                     }) {
+                context.GameEventUserValue.Add(new Maple2.Database.Model.GameEventUserValue {
+                    CharacterId = test.CharacterId, EventId = EventId, Type = type, Value = value, ExpirationTime = today,
+                });
+            }
+            context.SaveChanges();
+        }
+        GameSession session = test.Start();
+        session.AddEvent(PlayRow());
+        test.TakeSent();
+        RunSteps(session);
+        Assert.Multiple(() => {
+            Assert.That(AccountMails(test), Is.EqualTo(0));
+            Assert.That(session.GameEvent.Peek(GameEventUserValueType.DTRewardRewardIndex, EventId), Is.EqualTo("1"));
+            Assert.That(int.Parse(session.GameEvent.Peek(GameEventUserValueType.DTRewardCurrentTime, EventId)!), Is.GreaterThanOrEqualTo(300));
+            // The client gets the values read, as at the login.
+            Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == Maple2.Server.Core.Constants.SendOp.GameEventUserValue), Is.GreaterThanOrEqualTo(2));
+        });
     }
 }

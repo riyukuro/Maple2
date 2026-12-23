@@ -31,6 +31,15 @@ public class HomeFieldManager : FieldManager {
         return true;
     }
 
+    private HomeTraps[]? traps;
+    // What the home's trap and npc cubes do. Made on first use: a field built without its constructor (the tests) has none.
+    public HomeTraps Traps => LazyInitializer.EnsureInitialized(ref traps, () => [new HomeTraps(this)])[0];
+
+    protected override void UpdateHomeTraps() {
+        _ = Traps;
+        UpdateEach(traps!);
+    }
+
     public HomeSurvey? HomeSurvey { get; private set; }
 
     // The PvP control dialog's last choices in this home (HomeAction 14, 1), shown when the owner opens it again. Kept

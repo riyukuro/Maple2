@@ -58,4 +58,21 @@ public class FurnishingStorageDeleteTests {
             Assert.That(test.TakeSent(), Is.Empty);
         });
     }
+
+    // A new maid takes the emptied row of the same maid: with her own end time, not the last one's.
+    [Test]
+    public void AMaidItem_InTheEmptiedRow_TakesItsOwnEndTime() {
+        (GameSession session, long uid) = Start();
+        Item stored = session.Item.Furnishing.GetItem(MaidCube)!;
+        stored.ExpiryTime = 1000;
+        stored.Amount = 0;
+        var maid = new Item(TestGameSession.Metadata(MaidCube) with {
+            Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false, 3),
+            Install = new ItemMetadataInstall(true, 0, 0, false, MapAttribute.none),
+        }) { ExpiryTime = 5000 };
+
+        Assert.That(session.Item.Furnishing.AddStorage(maid), Is.EqualTo(uid));
+
+        Assert.That((stored.Amount, stored.ExpiryTime), Is.EqualTo((1, 5000L)));
+    }
 }

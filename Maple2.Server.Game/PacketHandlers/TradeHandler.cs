@@ -123,8 +123,8 @@ public class TradeHandler : FieldPacketHandler {
             return false;
         }
         if (session.Limits.TradeLog.Count(now) is > 0 and int count) {
-            Serilog.Log.Logger.ForContext<TradeHandler>().Information("Trade request dropped by the rate limit: {Player} ({CharacterId}) ({Count} since the last line)",
-                session.PlayerName, session.CharacterId, count);
+            Serilog.Log.Logger.ForContext<TradeHandler>().Information("Trade request dropped by the rate limit: character {CharacterId} ({Count} since the last line)",
+                session.CharacterId, count);
         }
         session.Send(TradePacket.AlreadyRequest());
         return true;

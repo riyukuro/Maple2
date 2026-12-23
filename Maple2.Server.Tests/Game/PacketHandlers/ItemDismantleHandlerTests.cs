@@ -241,6 +241,26 @@ public class ItemDismantleHandlerTests {
         Assert.That(session.DismantleStaging.Any(staged => staged.Uid == gear.Uid), Is.True);
     }
 
+    // One reward that cannot be written: the item is kept. Before, the broken items were stored first and the rewards
+    // after them, so what was not written was lost.
+    [Test]
+    public void Confirm_ARewardNotStored_KeepsTheItem() {
+        GameSession session = Login(rarity: 3);
+        long owner = test.Row(gear.Uid)!.OwnerId;
+        Stage(session);
+        test.TakeSent();
+        test.FailSave = TestGameSession.NewItem(Onyx);
+
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(3)));
+        test.FailSave = null;
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemDismantlePacket.Error(4)) }));
+        Assert.That(session.Item.Inventory.Get(gear.Uid), Is.Not.Null);
+        Assert.That(test.Row(gear.Uid)!.OwnerId, Is.EqualTo(owner));
+        Assert.That(session.Item.Inventory.Find(Onyx), Is.Empty);
+        Assert.That(session.DismantleStaging.Any(staged => staged.Uid == gear.Uid), Is.True);
+    }
+
     // A staged item cannot be staged again after an earlier slot was emptied: the duplicate check stopped at the
     // first empty slot, so the second stage took slot 0 and the preview counted the item twice.
     [Test]

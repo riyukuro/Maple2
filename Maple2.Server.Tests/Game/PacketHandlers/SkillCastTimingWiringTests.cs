@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -19,11 +20,14 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // What a cast's check asks of the cooldown and of the last cast's motion (SkillCastCheck, SkillHandler.HandleCancel).
 // The client's cast check asks the cooldown of every skill (CSkillSystem::FUN_14176a530 calls FUN_141765fe0,
 // skillslot.cpp:3129-3145) but a later motion of the cast (stateskill.cpp:2977), and the item, the full pool and the
-// cooldown of every item skill (:3109-3146), useItem or a targetItem's takesItem. The skill ids are made up; the timing
-// checks run log only here (CastCheckSetting), so a timing refusal shows as a counted log line (ConfigManager.CastLog).
+// cooldown of every item skill (:3109-3146), useItem or a targetItem's takesItem. The skill ids are made up.
+[NonParallelizable]
 public class SkillCastTimingWiringTests : TriggerTestBase {
     private const int SkillId = 90000955;
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    [TearDown]
+    public void ResetMode() => CastCheckSetting.Mode = CastCheckSetting.Default;
 
     private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change) {
         Start();
@@ -45,7 +49,7 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
     }
 
     private static SkillMetadata Cooldown(SkillMetadata skill, float seconds) =>
-        skill with { Data = skill.Data with { Condition = skill.Data.Condition with { CooldownTime = seconds } } };
+        skill with { Data = skill.Data with { Condition = skill.Data.Condition with { CooldownTime = seconds, CooldownShownInUi = true } } };
 
     private void Handle(System.Action<Maple2.PacketLib.Tools.ByteWriter> write) {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
@@ -72,9 +76,10 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         return record != null && record.MotionPoint == motionPoint ? record : null;
     }
 
-    // Whether a timing check found the cast early (log only: LogGate counted it).
-    private bool TimingFlagged() =>
-        (long) typeof(LogGate).GetField("nextLog", Any)!.GetValue(test.Session.Config.CastLog)! != long.MinValue;
+    // Whether a timing check found the cast early: LogGate counted it as refused or, log only, as not refused.
+    private bool TimingFlagged() => Counted(test.Session.Config.CastRefusedLog) || Counted(test.Session.Config.CastLog);
+
+    private static bool Counted(LogGate gate) => (long) typeof(LogGate).GetField("nextLog", Any)!.GetValue(gate)! != long.MinValue;
 
     // A skill outside the job trees with a cooldown (a shard's, a ride's): before, only a job skill's cooldown was
     // checked, so it could be cast again at once.
@@ -83,8 +88,44 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         SetUpSkill(skill => Cooldown(skill, 30));
         Assert.That(Cast(5, 0), Is.Not.Null);
         Assert.That(TimingFlagged(), Is.False);
-        Cast(6, 100);
-        Assert.That(TimingFlagged(), Is.True);
+        Assert.That(Cast(6, 100), Is.Null);
+        Assert.That(Counted(test.Session.Config.CastRefusedLog), Is.True);
+        Assert.That(Counted(test.Session.Config.CastLog), Is.False);
+    }
+
+    // The default refuses a cast on its cooldown and takes one that only comes before the last motion's end; log takes
+    // both, enforce neither. The refused cast is answered with SkillUseFailed and starts nothing.
+    [TestCase(CastCheckMode.LogOnly, false, false)]
+    [TestCase(CastCheckSetting.Default, true, false)]
+    [TestCase(CastCheckMode.Enforce, true, true)]
+    public void ModeSaysWhichEarlyCastIsRefused(CastCheckMode mode, bool cooldown, bool motion) {
+        CastCheckSetting.Mode = mode;
+        SetUpSkill(skill => Cooldown(skill, 30));
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 100), cooldown ? Is.Null : Is.Not.Null, "on its cooldown");
+        Assert.That(test.TakeSentOps().Contains(SendOp.SkillUseFailed), Is.EqualTo(cooldown));
+
+        SetUpSkill(skill => skill);
+        typeof(ConfigManager).GetField("lastMotion", Any)!.SetValue(test.Session.Config,
+            new SkillCastRules.LastMotion(SkillId, 9f, 9f, 1f, 100, Field.FieldTick, (int) Field.FieldTick));
+        Assert.That(Cast(7, 100), motion ? Is.Null : Is.Not.Null, "in the last motion");
+    }
+
+    // A cooldown not shown in the UI runs at the cast motion's speed in the client (MyPC::FUN_141525ff0): at attack speed
+    // 150 a 10 s one is over after 6.7 s. Before, it was held to 9.5 s.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void CooldownNotShown_EndsAtTheMotionsSpeed(bool shown, bool taken) {
+        SetUpSkill(skill => {
+            SkillMetadata cast = Cooldown(skill, 10);
+            return cast with { Data = cast.Data with { Condition = cast.Data.Condition with { CooldownShownInUi = shown } } };
+        });
+        Stat speed = test.Session.Player.Stats.Values[BasicAttribute.AttackSpeed];
+        speed.AddTotal(150 - speed.Total);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 6700);
+        Assert.That(Cast(6, 0), taken ? Is.Not.Null : Is.Null);
     }
 
     // A later motion of the cast starts and asks no cooldown.
@@ -129,6 +170,107 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         lastMotion.SetValue(test.Session.Config, new SkillCastRules.LastMotion(SkillId, 1f, 1f, 1f, 100, Field.FieldTick, (int) Field.FieldTick));
         CancelCast(7);
         Assert.That(lastMotion.GetValue(test.Session.Config), Is.Null, "before any attack point");
+    }
+
+    private void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+
+    // The ticks come from the client. One that sends an old tick with each cast that is on time by its arrival made the
+    // next cast on time by its ticks at once: two casts for each cooldown, for as long as it liked.
+    [Test]
+    public void OldTicks_GiveNoSecondCastInACooldown() {
+        SetUpSkill(skill => Cooldown(skill, 6));
+        test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
+        long start = Field.FieldTick;
+        test.Session.Config.CastClock.Start((int) start, start);
+        const long seconds = 120;
+        int casts = 0;
+        long uid = 100, now = start + 10_000;
+        // Never a step back in the ticks, which would count as clock trouble.
+        for (; now < start + 10_000 + seconds * 1000; now += 6000) {
+            SetTick(now);
+            casts += Cast(uid++, -4900) != null ? 1 : 0;
+            SetTick(now += 750);
+            casts += Cast(uid++, 0) != null ? 1 : 0;
+        }
+        // One per 5.5 s (the slack), the held-up time once, and the lag budget (2 s, and 1 s back in 10 s).
+        Assert.That(casts, Is.LessThanOrEqualTo((seconds * 1000 + SkillCastRules.HeldUpMs + LagBudget.CapacityMs + seconds * 100) / 5500 + 1));
+    }
+
+    // The line holds a cast up for 3 s; the next one arrives on time by its ticks and is taken, as before.
+    [Test]
+    public void CastAfterAHeldUpOne_IsTaken() {
+        SetUpSkill(skill => Cooldown(skill, 6));
+        long start = Field.FieldTick;
+        test.Session.Config.CastClock.Start((int) start, start);
+        SetTick(start + 10_000);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        SetTick(start + 19_000);
+        Assert.That(Cast(6, -3000), Is.Not.Null, "sent at 16 s, held up for 3 s");
+        SetTick(start + 22_000);
+        Assert.That(Cast(7, 0), Is.Not.Null, "sent at 22 s");
+        Assert.That(TimingFlagged(), Is.False);
+    }
+
+    // The client starts a cooldown with the cast's first motion only (MyPC::FUN_141525ff0): measured from the later one,
+    // the next honest cast came 3 s too early.
+    [Test]
+    public void LaterMotionOfTheCast_StartsNoCooldown() {
+        SetUpSkill(skill => Cooldown(skill, 8));
+        long start = Field.FieldTick;
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        SetTick(start + 3000);
+        Assert.That(Cast(5, 0, motionPoint: 1), Is.Not.Null);
+        SetTick(start + 8000);
+        Assert.That(Cast(6, 0), Is.Not.Null);
+        Assert.That(TimingFlagged(), Is.False);
+    }
+
+    // The cooldowns kept over a relog or a channel change were only shown to the client: the first cast of each skill in
+    // the new session was checked against nothing.
+    [Test]
+    public void CooldownOfTheLastSession_HoldsTheFirstCast() {
+        SetUpSkill(skill => Cooldown(skill, 60));
+        long start = Field.FieldTick;
+        test.Session.Config.SetCacheSkillCooldowns([new Maple2.Server.World.Service.SkillCooldownInfo { SkillId = SkillId, SkillLevel = 1, MsRemaining = 40_000 }], start);
+        SetTick(start + 1000);
+        Assert.That(Cast(5, 0), Is.Null);
+        SetTick(start + 40_000);
+        Assert.That(Cast(6, 0), Is.Not.Null);
+    }
+
+    // The client keeps a cooldown under its group and its skill: a reset sent with group 0 ended nothing there for a
+    // skill of a group.
+    [Test]
+    public void ResetOfAGroupsSkill_NamesTheGroup() {
+        SetUpSkill(skill => Cooldown(skill, 30) with { State = skill.State with { CooldownGroupId = 7 } });
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        test.Session.Config.SetSkillCooldown(SkillId);
+        (int skillId, int group, int end, int _) = SentCooldown();
+        Assert.That((skillId, group, end), Is.EqualTo((SkillId, 7, 0)));
+        Assert.That(Cast(6, 0), Is.Not.Null);
+    }
+
+    // The server ends a cooldown while a cast of the skill is on its way: the client's new cooldown is ended by that, the
+    // server's runs, and the next cast would be refused. The client is told the cooldown of the cast, by the cast's tick.
+    [Test]
+    public void CastThatCrossesAReset_TellsTheClientItsCooldown() {
+        SetUpSkill(skill => Cooldown(skill, 30));
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 0), Is.Null);
+        test.Session.Config.SetSkillCooldown(SkillId);
+        test.TakeSent();
+        Assert.That(Cast(7, -200), Is.Not.Null);
+        (int skillId, int _, int end, int _) = SentCooldown();
+        Assert.That((skillId, end), Is.EqualTo((SkillId, (int) Field.FieldTick - 200 + 30_000)));
+    }
+
+    // The one cooldown sent since the last look.
+    private (int SkillId, int Group, int End, int Uses) SentCooldown() {
+        byte[] packet = test.TakeSent().Single(sent => System.BitConverter.ToUInt16(sent, 0) == (ushort) SendOp.SkillCooldown);
+        Assert.That(packet[2], Is.EqualTo(1));
+        return (System.BitConverter.ToInt32(packet, 3), System.BitConverter.ToInt32(packet, 7), System.BitConverter.ToInt32(packet, 11), System.BitConverter.ToInt32(packet, 15));
     }
 
     private void CancelCast(long uid) {

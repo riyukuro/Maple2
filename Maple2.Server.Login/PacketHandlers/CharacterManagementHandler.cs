@@ -147,7 +147,10 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 return;
             }
 
+            // The ended session saved the character once more: where it enters comes from that save. Read again also when
+            // there was no session left to end: one that ended by itself since the read above saved it too.
             EndGameSession(session);
+            character = db.GetCharacter(characterId, session.AccountId) ?? character;
 
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -216,13 +219,13 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
     // channel's Disconnect cuts the session, and the cut runs its Dispose and its save), so the entry of this
     // character loads what it saved. A record that went offline in between is not found: nothing to end.
     // onlyCharacterId (a delete's character): the session is ended only while it plays that character.
-    private void EndGameSession(LoginSession session, string action = "picked", long onlyCharacterId = 0) {
+    private bool EndGameSession(LoginSession session, string action = "picked", long onlyCharacterId = 0) {
         PlayerInfoResponse online = World.AccountInfo(new PlayerInfoRequest { AccountId = session.AccountId });
         if (online is not { CharacterId: > 0 } || online.Channel == -1) {
-            return;
+            return false;
         }
         if (onlyCharacterId != 0 && online.CharacterId != onlyCharacterId) {
-            return;
+            return false;
         }
 
         Logger.Information("Account {AccountId} {Action} a character while {CharacterId} is in game on channel {Channel}: ending that session",
@@ -232,6 +235,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound) {
             Logger.Information("Character {CharacterId} went offline before the disconnect", online.CharacterId);
         }
+        return true;
     }
 
     // The forced rename of the login scene: the client sends it from the name input it opens for a character whose
@@ -495,7 +499,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             return false;
         }
 
-        if (db.GetAllMail(characterId).Any(mail => mail.ReadTime == 0)) {
+        if (db.HasUnreadMail(characterId, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
             session.Send(DeleteRefused(characterId, character.DeleteTime, s_char_err_unread_mail));
             return false;
         }

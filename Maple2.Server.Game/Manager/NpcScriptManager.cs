@@ -774,6 +774,7 @@ public sealed class NpcScriptManager {
         int mood = scriptFunction.MaidMoodIncrease;
         int exp = scriptFunction.MaidClosenessIncrease;
         IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
+        SendMaidRewards(maid.Copy(), mood, exp, exps, constants.MaidAffinityMax);
         field.Scheduler.Schedule(() => {
             if (!MaidRules.StillPlaced(field.GetMaid(maidUid), maid) || maid.OwnerId != session.AccountId) {
                 return; // removed meanwhile: nothing was taken
@@ -795,8 +796,8 @@ public sealed class NpcScriptManager {
                     session.ConditionUpdate(ConditionType.maid_affinity, counter: maid.Level); // 23500014, the level reached
                 }
             }
-            if (salary != null) {
-                changed |= MaidRules.Pay(maid, () => TakeSalary(salary), now, constants.PeriodOfMaidEmployment);
+            if (salary != null && PaySalary(field, maid, salary, now, constants.PeriodOfMaidEmployment)) {
+                return; // stored and shown with the changes above
             }
             if (changed) {
                 field.SaveMaid(maid);
@@ -804,15 +805,63 @@ public sealed class NpcScriptManager {
         });
     }
 
-    // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it.
+    // The mood and closeness lines of the reward box. The page that shows them is sent right after its function, before
+    // the field thread changes the maid, so they are worked out on a copy: what the maid gains, nothing at the end of
+    // a scale. The rank of a rank up is read from the field's maid, so the talker gets that maid first.
+    private void SendMaidRewards(Maid copy, int mood, int exp, IReadOnlyDictionary<int, int> exps, int affinityMax) {
+        int oldMood = copy.Mood;
+        if (mood != 0 && MaidRules.AddMood(copy, mood)) {
+            session.Send(NpcTalkPacket.MaidMood(copy.Mood - oldMood));
+        }
+        if (exp == 0 || MaidRules.IsAffinityLevelAtMax(copy, affinityMax, exps.Count)) {
+            return;
+        }
+        bool gradeUp = MaidRules.AddExp(copy, exp, exps, affinityMax);
+        if (gradeUp) {
+            session.Send(FieldMaidPacket.Add(copy));
+        }
+        session.Send(NpcTalkPacket.MaidAffinity(exp, gradeUp));
+    }
+
+    // Takes the salary and extends the contract, both stored in one transaction (at different times before). False when
+    // nothing was paid; the maid then keeps its contract end.
+    private bool PaySalary(FieldManager field, Maid maid, MaidTable.Entry salary, long now, int periodDays) {
+        long until = maid.ExpiryTime;
+        long sends = session.Currency.MesoSends;
+        if (!MaidRules.Pay(maid, () => TakeSalary(salary), now, periodDays)) {
+            return false;
+        }
+        bool mesos = salary.SalaryType == 0;
+        if (!session.TrySavePurchase(db => db.SaveMaid(maid), undo: () => {
+                maid.ExpiryTime = until;
+                if (mesos) {
+                    session.Currency.ReturnHeldMeso(salary.Salary, sends);
+                } else {
+                    session.Currency.ReturnMeret(salary.Salary);
+                }
+            })) {
+            logger.Warning("Salary of maid {MaidUid} not stored, nothing paid", maid.Uid);
+            return false;
+        }
+        if (mesos) {
+            session.Currency.NotifyMeso();
+        } else {
+            session.Currency.NotifyMeretTaken(salary.Salary);
+        }
+        field.ShowMaid(maid);
+        return true;
+    }
+
+    // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it. Taken in
+    // memory, nothing sent (PaySalary).
     private bool TakeSalary(MaidTable.Entry salary) {
         if (session.State is SessionState.Disconnected) {
             return false;
         }
         if (salary.SalaryType == 0) {
-            return session.Currency.TryTakeMeso(salary.Salary);
+            return session.Currency.TryTakeMeso(salary.Salary, notify: false);
         }
-        return session.Currency.TryTakeMeret(salary.Salary);
+        return session.Currency.TryTakeMeret(salary.Salary, notify: false);
     }
 
     #region EnchantTalk

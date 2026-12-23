@@ -35,7 +35,7 @@ public sealed partial class GameSession {
 
     // Not one that left for another server or the character select, not one that never came in, and not one whose client
     // could not prove that it is the one.
-    protected override bool Holdable => entered && resumeProof.Ready && !preMigrationSaved && !packetsClosed && Extensions.Has(ServerExtension.SessionResume);
+    protected override bool Holdable => entered && resumeProof.Ready && !preMigrationSaved && !packetsClosed && !ending && Extensions.Has(ServerExtension.SessionResume);
 
     // At the end of the entry: the client reconnects only with these three.
     private void SendResumeOptions() {

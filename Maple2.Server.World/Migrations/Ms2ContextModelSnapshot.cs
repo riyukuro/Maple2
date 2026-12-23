@@ -727,6 +727,9 @@ namespace Maple2.Server.World.Migrations
                     b.Property<long>("DeathStopTime")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("EffectCooldowns")
+                        .HasColumnType("json");
+
                     b.Property<DateTime>("LastModified")
                         .HasColumnType("datetime(6)");
 
@@ -1862,6 +1865,39 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("nurturing-daily", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.PendingItemResult", b =>
+                {
+                    b.Property<long>("CharacterId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.Property<string>("BasicOption")
+                        .IsRequired()
+                        .HasColumnType("json");
+
+                    b.Property<int>("CrystalId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ItemId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ItemUid")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Rarity")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SpecialOption")
+                        .IsRequired()
+                        .HasColumnType("json");
+
+                    b.HasKey("CharacterId", "Kind");
+
+                    b.ToTable("pending-item-result", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.PetConfig", b =>
                 {
                     b.Property<long>("ItemUid")
@@ -2686,6 +2722,21 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("ugd-report", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.UploadToken", b =>
+                {
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("AccountId");
+
+                    b.ToTable("upload-token", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.WeddingHall", b =>
                 {
                     b.Property<long>("Id")
@@ -3120,6 +3171,15 @@ namespace Maple2.Server.World.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.PendingItemResult", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Character", null)
+                        .WithMany()
+                        .HasForeignKey("CharacterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.PetConfig", b =>
                 {
                     b.HasOne("Maple2.Database.Model.Item", null)
@@ -3254,6 +3314,15 @@ namespace Maple2.Server.World.Migrations
                     b.HasOne("Maple2.Database.Model.UgdPublished", null)
                         .WithMany()
                         .HasForeignKey("PublishedId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UploadToken", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

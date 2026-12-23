@@ -81,6 +81,13 @@ public class FieldNpc : Actor<Npc> {
 
     // The uid of the maid this npc is (FieldMaidPacket), 0 for other npcs.
     public long MaidUid { get; init; }
+    // The home cube the npc stands on (HomeTraps: a turret, a training dummy, the mushroom), 0 for any other npc.
+    public long CubeUid { get; init; }
+    // The cube of an npc that walks inside the home's plot: a maid's, or that of a cube's npc that can walk.
+    public long HomeWalkUid => MaidUid != 0 ? MaidUid : Value.Metadata.Action.WalkSpeed > 0 ? CubeUid : 0;
+    // A cube's npc that cannot walk stays on its cube and faces as the cube does. KMS2 sends every turret's casts at
+    // the cube's rotation, though their AI asks for faceTarget 1; their npc data has rotationDisabled.
+    public bool FixedOnCube => CubeUid != 0 && HomeWalkUid == 0;
     // Spawned by a player's item (ItemUseHandler), not by the field: a boss gauge never counts it.
     public bool PlayerSummon { get; init; }
 
@@ -292,8 +299,14 @@ public class FieldNpc : Actor<Npc> {
 
     private IPrism HitShapeAt(Vector3 position, float yaw) =>
         !IsCorpse && Value.Metadata.Property.Collision is { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision
-            ? SkillHitRules.NpcBox(position, yaw, collision, Value.Metadata.Model.Scale)
+            ? SkillHitRules.NpcBox(position, yaw, collision, ModelScale * TamedScale)
             : CapsuleAt(position);
+
+    private float ModelScale => Value.Metadata.Model.Scale > 0 ? Value.Metadata.Model.Scale : 1;
+
+    // How much larger a wild pet is for being tamed (FieldPet): now, and as a client may still draw it.
+    protected virtual float TamedScale => 1;
+    protected virtual float DrawnTamedScale(long tick) => 1;
 
     // Written by the field's update and read by the packet handlers of its players, so each is one object, never changed.
     private sealed record Place(Vector3 Position, float Yaw, long Tick);
@@ -336,8 +349,8 @@ public class FieldNpc : Actor<Npc> {
     // The other places and shapes the client may draw the npc with and so name a hit on, none of them known here for sure.
     // Only for the hits a client names (SkillHitRules.HitPlaces); the server's own searches take HitShape alone.
     // - where it stood before it jumped (LeftShape);
-    // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a pet without an owner, which the client
-    //   draws so while it is tamed (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
+    // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a wild pet that is being tamed or was a
+    //   moment ago (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
     // - at each height an animation of its model lifts it to (SkillHitRules.Lifts): the client's animation runs apart from
     //   the server's, so any of them counts;
     // - on its capsule when the data sinks the box under the ground (21421527: 1,000 down). The original named hits on
@@ -352,8 +365,8 @@ public class FieldNpc : Actor<Npc> {
             yield break;
         }
 
-        float model = Value.Metadata.Model.Scale > 0 ? Value.Metadata.Model.Scale : 1;
-        float grown = Buffs.GrownScale(tick) * (this is FieldPet { OwnerId: 0 } ? 2 : 1);
+        float model = ModelScale;
+        float grown = Buffs.GrownScale(tick) * DrawnTamedScale(tick);
         float yaw = Rotation.Z;
         if (grown > 1) {
             yield return (position, SkillHitRules.NpcBox(position, yaw, collision, model * grown));
@@ -423,13 +436,17 @@ public class FieldNpc : Actor<Npc> {
     public bool IsScriptMarker => NpcTargetRules.IsScriptMarker(Value.Metadata.Model.Name,
         Value.Metadata.Basic.HasPropertyTag("big_hp_bar") || Value.Metadata.Basic.HasPropertyTag("always_display_hp_bar"));
     // KeepAlive: an npc whose health another server keeps (the world champion, WorldChampionSync) is not killed here.
-    public bool NoDie => this is not FieldPet && (KeepAlive || Value.Metadata.Basic.HasPropertyTag("no_die"));
+    // Nor does one of a home's cubes, which goes with its cube only (the turrets have 11 health and no death data).
+    public bool NoDie => this is not FieldPet && (KeepAlive || CubeUid != 0 || Value.Metadata.Basic.HasPropertyTag("no_die"));
     // An npc with the always_full_hp property tag (training dummies, the Archeon cannons and the airship Balrog's Magic Burster, all no_die too) loses no health to hits or
     // dot ticks; the damage still counts as its dealers'. The client only parses the tag (npcdata.cpp
     // Unk_ParsePropertyTag), so the rule is the server's, read from its name.
     public bool AlwaysFullHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("always_full_hp");
     // An npc with the immune_debuff property tag (the airship Balrog's crimson parts) takes no debuff (BuffManager.AddBuff).
     public bool ImmuneDebuff => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("immune_debuff");
+    // The no_regen_hp property tag (81 KR rows: gates, doors, eggs, portals, some bosses): out of battle the npc stays
+    // at the health it was left with. The client only parses the tag; the rule is the server's, read from its name.
+    public bool NoRegenHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("no_regen_hp");
     public bool KeepAlive { get; set; }
     // The health an AI MinimumHp node holds the npc at against damage (NpcTargetRules.FloorChange); 0 for none.
     // The AI MinimumHp node's percent (0 for none). The floor follows the npc's current full health, so a later
@@ -782,6 +799,12 @@ public class FieldNpc : Actor<Npc> {
             hasBeenBattling = false;
         }
 
+        // A turret or a dummy on its cube has nowhere to walk back to.
+        if (hasBeenBattling && FixedOnCube) {
+            hasBeenBattling = false;
+            AiState.ResetBattleCooltimes();
+        }
+
         // A monster that gave up on its target looks for targets again once its walk home ended or stopped (it was
         // put idle, or the walk could not start). A walk still queued behind the battle's endAni (Down_A) has not
         // stopped: before, the npc took its target back during the animation and never walked home.
@@ -829,10 +852,10 @@ public class FieldNpc : Actor<Npc> {
         // If an idle or emoting home maid is stranded outside a shrunk plot or inside a newly placed
         // cube (or over a removed raised floor), relocate her to a walkable cell on this tick instead
         // of waiting for the next walk roll. Lock-free cached snapshot, zero allocation.
-        if (MaidUid != 0 && Field is HomeFieldManager idleHomeField && MovementState.State != ActorState.Walk
+        if (HomeWalkUid != 0 && Field is HomeFieldManager idleHomeField && MovementState.State != ActorState.Walk
             && idleHomeField.TryGetWalkSpace(out int idleArea, out int idleHeight, out var idleCubes)
-            && !HomePlotWalkRules.IsWalkablePosition(Position, idleArea, idleHeight, idleCubes, MaidUid)) {
-            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, idleArea, idleHeight, idleCubes, MaidUid);
+            && !HomePlotWalkRules.IsWalkablePosition(Position, idleArea, idleHeight, idleCubes, HomeWalkUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, idleArea, idleHeight, idleCubes, HomeWalkUid);
             SendControl = true;
         }
 
@@ -876,7 +899,7 @@ public class FieldNpc : Actor<Npc> {
 
     // A monster (not an escort or ally, not a maid) off its patrol. A patrolling monster keeps its route: its legs may
     // fly between parts (PatrolLeg).
-    private bool MayResetHome => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Patrol is null;
+    private bool MayResetHome => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && CubeUid == 0 && Patrol is null;
 
     // Such a monster on the ground, on a part of the mesh with no path to its spawn (in the air its position is on the
     // arc, not on the mesh).
@@ -901,6 +924,8 @@ public class FieldNpc : Actor<Npc> {
     /// battle starts it over. At full health the fight is over: the earlier damage no longer counts for the kill's
     /// loot, exp and quest credit. Not a dead npc or a linked member (its health is the link's), nor a summoned pet.
     /// A summon that took over its summoner's health regains up to that health (ReturnHealth).
+    /// An npc with the no_regen_hp tag (NoRegenHp) takes no step: it keeps its health, and its dealers until something
+    /// else (its AI, a buff) has brought it back to full health.
     /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the step or
     /// after it, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
@@ -938,8 +963,12 @@ public class FieldNpc : Actor<Npc> {
                 return;
             }
 
-            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             lastRegenTick = tickCount;
+            if (NoRegenHp) {
+                return;
+            }
+
+            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             if (health.Current >= full) {
                 regenPending = false;
@@ -1016,7 +1045,7 @@ public class FieldNpc : Actor<Npc> {
                 return MovementState.TryEmote(sequence.Name, true);
             case not null when routineName.StartsWith("Walk_"):
             case not null when routineName.StartsWith("Run_"):
-                if (MaidUid != 0 && Field is HomeFieldManager homeField) {
+                if (HomeWalkUid != 0 && Field is HomeFieldManager homeField) {
                     return NextHomeMaidWalk(tickCount, homeField, sequence.Name);
                 }
                 return MovementState.TryMoveTo(Navigation?.GetRandomPatrolPoint() ?? Position, false, sequence.Name);
@@ -1036,12 +1065,12 @@ public class FieldNpc : Actor<Npc> {
         if (!homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
             return Stand(tickCount);
         }
-        if (!HomePlotWalkRules.IsWalkablePosition(Position, area, height, cubes, MaidUid)) {
-            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, area, height, cubes, MaidUid);
+        if (!HomePlotWalkRules.IsWalkablePosition(Position, area, height, cubes, HomeWalkUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, area, height, cubes, HomeWalkUid);
             SendControl = true;
             return Stand(tickCount);
         }
-        if (HomePlotWalkRules.PlanWalk(Position, Origin, Value.Metadata.Action.MoveArea, area, height, cubes, MaidUid, Random.Shared) is { Count: >= 2 } path) {
+        if (HomePlotWalkRules.PlanWalk(Position, Origin, Value.Metadata.Action.MoveArea, area, height, cubes, HomeWalkUid, Random.Shared) is { Count: >= 2 } path) {
             return MovementState.TryMoveAlongPath(path, false, sequenceName);
         }
         return Stand(tickCount);
@@ -1507,7 +1536,7 @@ public class FieldNpc : Actor<Npc> {
             return;
         }
         base.ApplyDamage(caster, damage, attack);
-        if (!IsDead && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit) && hit.Damage.Any(entry => entry.Amount != 0)) {
+        if (!IsDead && !FixedOnCube && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit) && hit.Damage.Any(entry => entry.Amount != 0)) {
             // Only a hit that took health moves the npc (PCBase::vfunc_107, 0x141674020, returns on a total damage of 0):
             // not a miss, a block, an attack without damage or a constDamageByTargetHP target already there. Applied by
             // the field thread in Update.
@@ -1517,6 +1546,9 @@ public class FieldNpc : Actor<Npc> {
 
     // A dot tick that took health, of an effect with that hitImmuneBreak: a hit without a push, from where the npc stands.
     public void QueueDotHit(int hitImmuneBreak) {
+        if (FixedOnCube) {
+            return;
+        }
         MovementState.QueueHit(new NpcControlRules.HitSource(Position, null, Transform.FrontAxis), NpcControlRules.DotHit(hitImmuneBreak));
     }
 
@@ -1685,8 +1717,7 @@ public class FieldNpc : Actor<Npc> {
         // The running NpcEventDrop rows this npc matches: their drop boxes once for each dealer, not again for a world
         // boss kill's extra drops.
         NpcMetadataBasic basic = Value.Metadata.Basic;
-        int[] eventDropIds = NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
-            basic.Level, basic.Class, Field.MapId, DateTime.Now);
+        int[] eventDropIds = EventDropIds();
         foreach (FieldPlayer player in CreditedPlayers()) {
             // One dealer's rewards that throw do not take the other dealers' away.
             try {
@@ -1697,6 +1728,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         void RewardDealer(FieldPlayer player) {
+            GiveRewardBuffs(player);
             DropGlobalLoot(player);
             DropIndividualLoot(player);
             DropIndividualLoot(player, eventDropIds);
@@ -1723,6 +1755,36 @@ public class FieldNpc : Actor<Npc> {
                 player.Session.ConditionUpdate(ConditionType.npc_race, codeString: race);
             }
             UpdateSpawner(player);
+        }
+    }
+
+    // The drop boxes of the running events this npc matches; none for one with the no_event_drop tag.
+    internal int[] EventDropIds() {
+        NpcMetadataBasic basic = Value.Metadata.Basic;
+        return basic.HasPropertyTag(NpcEventDropRules.NoEventDropTag) ? []
+            : NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
+                basic.Level, basic.Class, Field.MapId, DateTime.Now);
+    }
+
+    // The npc data's additionalEffect rewardCodes: every living dealer gets each once, in the order of the list, cast by
+    // itself (the npc is gone). The client only loads the list. Chosen here: the dealers, as for the kill's exp and drops.
+    // Not everybody near: in the one room that has the list (02100001_bf) the second code takes the other kinds' stacks
+    // away, so a kill would undo the work of a bystander who gathers another kind. That second code lasts a second and
+    // keeps its end when it is given again (resetCondition 1), so it takes them once more by itself for each kill: kills
+    // of the kinds A, B and A within the second left stacks of both.
+    private void GiveRewardBuffs(FieldPlayer player) {
+        if (player.IsDead || Value.Metadata.Property?.RewardBuffs is not { Length: > 0 } buffs) {
+            return;
+        }
+        foreach (NpcMetadataBuff buff in buffs) {
+            if (!Field.SkillMetadata.TryGetEffect(buff.Id, (short) buff.Level, out _)) {
+                continue;
+            }
+            bool held = player.Buffs.HasBuff(buff.Id);
+            player.Buffs.AddBuff(player, player, buff.Id, (short) buff.Level, Field.FieldTick);
+            if (held) {
+                player.Buffs.CancelAgain(buff.Id);
+            }
         }
     }
 

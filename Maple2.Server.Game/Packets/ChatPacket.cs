@@ -11,33 +11,10 @@ public static class ChatPacket {
     // The byte after the chat type: the sender is a GM. Every receiver but the sender then sees the name and
     // the text in the client's GM chat colour (white by default). It is set from the sender's account.
     // channel: see UserChatHandler.LineChannel.
-    public static ByteWriter Message(Player player, ChatType type, string message, int channel = 0) {
-        var pWriter = Packet.Of(SendOp.UserChat);
-        pWriter.WriteLong(player.Account.Id);
-        pWriter.WriteLong(player.Character.Id);
-        pWriter.WriteUnicodeString(player.Character.Name);
-        pWriter.WriteBool(false);
-        pWriter.WriteUnicodeString(message);
-        pWriter.Write<ChatType>(type);
-        pWriter.WriteBool(AdminLevel.IsGm(player.Account.AdminPermissions));
-        pWriter.WriteInt(channel);
-
-        switch (type) {
-            case ChatType.WhisperFrom:
-                pWriter.WriteUnicodeString();
-                break;
-            case ChatType.Super:
-            case ChatType.Wedding:
-                pWriter.WriteInt();
-                break;
-            case ChatType.Club:
-                pWriter.WriteLong();
-                break;
-        }
-
-        pWriter.WriteBool(false);
-
-        return pWriter;
+    // superChatId and clubId: the own field of a super or wedding line and of a club line.
+    public static ByteWriter Message(Player player, ChatType type, string message, int channel = 0, int superChatId = 0, long clubId = 0) {
+        return Message(player.Account.Id, player.Character.Id, player.Character.Name, type, message, superChatId, clubId,
+            AdminLevel.IsGm(player.Account.AdminPermissions), channel);
     }
 
     public static ByteWriter Message(long accountId, long characterId, string characterName, ChatType type, string message, int superChatId = 0, long clubId = 0, bool gm = false, int channel = 0) {

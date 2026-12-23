@@ -4,6 +4,8 @@ using System.CommandLine;
 using System.CommandLine.IO;
 using System.Linq;
 using System.Reflection;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
@@ -13,6 +15,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.Commands;
 
@@ -29,6 +32,8 @@ public class ResetCooldownCommandTests {
         typeof(ConfigManager).GetField("session", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, session);
         typeof(ConfigManager).GetField("skillCooldowns", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, new Dictionary<int, SkillCooldown>());
         typeof(ConfigManager).GetField("lastCasts", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, new Dictionary<int, SkillCastRules.LastCast>());
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        typeof(GameSession).GetField("<SkillMetadata>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, skills);
         test.TakeSent();
     }
 

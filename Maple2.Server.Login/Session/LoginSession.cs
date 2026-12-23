@@ -271,6 +271,18 @@ public class LoginSession : Core.Network.Session {
         Send(CharacterListPacket.EndList(characters.Any(character => IsRenameDue(character.Name))));
     }
 
+    // The token of this login's upload address (GameStorage.NewUploadToken); null when it could not be stored: the
+    // login goes on with the plain address.
+    public string? NewUploadToken() {
+        try {
+            using GameStorage.Request db = GameStorage.Context();
+            return db.NewUploadToken(AccountId);
+        } catch (Exception ex) {
+            Logger.Error(ex, "No upload token stored for account {AccountId}", AccountId);
+            return null;
+        }
+    }
+
     private List<GameEvent> BurningLevelupEvents() {
         return Server.GetEvents().Where(gameEvent => gameEvent.Metadata.Data is BurningLevelup).ToList();
     }
