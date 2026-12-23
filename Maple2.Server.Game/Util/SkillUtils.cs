@@ -185,10 +185,12 @@ public static class SkillUtils {
         if (condition.PvpZone != PvpZoneApply.Everywhere && !PvpZoneHolds(condition.PvpZone, owner.Field.Metadata.Property.Type)) {
             return false;
         }
+        // The chance holds for every caster: 39 npc skills and 25 npc and pet effects give an effect with one below 1.
+        // Rolled for players only, an npc gave it on each hit.
+        if (!SkillCastRules.ProcHolds(condition.Probability, probabilityFactor, Random.Shared.NextDouble())) {
+            return false;
+        }
         if (caster is FieldPlayer player) {
-            if (!SkillCastRules.ProcHolds(condition.Probability, probabilityFactor, Random.Shared.NextDouble())) {
-                return false;
-            }
             if (!FieldHolds(condition, caster.Field) || !PlayerHolds(condition, player, owner)) {
                 return false;
             }
