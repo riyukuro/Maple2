@@ -504,8 +504,36 @@ public class ItemBoxHandlerTests {
             Assert.That(Held(session, BoxId), Is.EqualTo(2));
             Assert.That(test.Row(box.Uid)!.Amount, Is.EqualTo(2));
             Assert.That(Held(session, RewardA) + Held(session, RewardB), Is.Zero);
-            Assert.That(test.TakeSentOps(), Has.No.Member(SendOp.ItemScript));
-        });    // A box that gives mesos: the box taken and the wallet with them are one store, and no item row is made for them.
+            // The capsule machine waits for its answer, here an empty one; no other box has the packet.
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemScript).Select(Convert.ToHexString),
+                Is.EqualTo(function == ItemFunction.OpenGachaBox ? new[] { Hex(ItemScriptPacket.Gacha([])) } : []));
+        });
+    }
+
+    // An open that throws on its second box: the first one is opened, stored and counted, and the dialog gets its
+    // answer. Before, no answer went out, and the next open's count held the first box too.
+    [Test]
+    public void AnOpenThatThrows_IsAnsweredWithTheBoxesOpened() {
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 4);
+        int given = 0;
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) == SendOp.ItemInventory && Held(session, RewardA) == 3 && given++ == 0) {
+                test.SetServerTable(new IndividualDropItemTable(null!));
+            }
+        };
+
+        Assert.DoesNotThrow(() => MultiOpen(session, 3));
+        test.OnSend = null;
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemBox).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(ItemBoxPacket.Open(BoxId, 1, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail)) }));
+            Assert.That(Held(session, BoxId), Is.EqualTo(3));
+            Assert.That(session.ItemBox.BoxCount, Is.Zero);
+        });
+    }
+
+    // A box that gives mesos: the box taken and the wallet with them are one store, and no item row is made for them.
     // Before, the mesos came in memory after the store, so a crash before the next session save lost them.
     [TestCase(false)]
     [TestCase(true)]
@@ -527,8 +555,7 @@ public class ItemBoxHandlerTests {
             Assert.That(test.StoredMeso(), Is.EqualTo(before + gained), "stored with the box");
             Assert.That(context.Item.Count(row => row.ItemId == mesos), Is.Zero);
             Assert.That(Held(session, BoxId), Is.EqualTo(fails ? 2 : 1));
-        })
-
+        });
     }
 
     // The client opens ten capsules only with ten in the bag, locked ones counted; nine are not opened one by one up
@@ -546,7 +573,7 @@ public class ItemBoxHandlerTests {
             Assert.That(Held(session, BoxId), Is.EqualTo(held + locked - opened));
             Assert.That(Held(session, RewardA), Is.EqualTo(3 * opened));
             if (opened == 0) {
-                Assert.That(test.TakeSent(), Is.Empty);
+                Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
             }
         });
     }
@@ -557,7 +584,7 @@ public class ItemBoxHandlerTests {
 
         Use(session, "");
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
         Assert.That(Held(session, BoxId), Is.EqualTo(1));
     }
 

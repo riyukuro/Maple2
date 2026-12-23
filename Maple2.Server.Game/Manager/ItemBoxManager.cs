@@ -58,10 +58,18 @@ public class ItemBoxManager {
     // Each box opened counts for the openItemBox condition, with the box's item id as the code (quest 80020127
     // lists the Lucky Box 20302745).
     private ItemBoxError Counted(Item item, Func<ItemBoxError> open) {
-        int before = BoxCount;
-        ItemBoxError error = open();
-        if (BoxCount > before) {
-            session.ConditionUpdate(ConditionType.openItemBox, counter: BoxCount - before, codeLong: item.Id);
+        BoxCount = 0;
+        ItemBoxError error;
+        try {
+            error = open();
+        } catch (Exception ex) {
+            // The boxes opened before it are stored and count below, and the caller answers: the multi-open dialog waits
+            // for its answer. Before, no answer went out, and the next open's count held these boxes too.
+            logger.Error(ex, "Item box {ItemId} of {CharacterId} threw after {Count} opened", item.Id, session.CharacterId, BoxCount);
+            error = ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
+        }
+        if (BoxCount > 0) {
+            session.ConditionUpdate(ConditionType.openItemBox, counter: BoxCount, codeLong: item.Id);
         }
         return error;
     }
@@ -532,6 +540,18 @@ public class ItemBoxManager {
     public const string CapsuleMachineFeature = "GachaCapsuleMachine";
 
     private ItemBoxError OpenGachaBox(Item item, int gachaInfoId, int machineId, int count) {
+        var totalItems = new List<Item>();
+        try {
+            return OpenGachaBox(item, gachaInfoId, machineId, count, totalItems);
+        } finally {
+            // Each use is answered: the client's machine has started and waits for this packet
+            // (UIItemGachaBoxDialog::vfunc_79). The capsules opened before a stop show their items; an open that gave
+            // nothing answers with an empty list. Before, a refused one left the machine rolling.
+            session.Send(ItemScriptPacket.Gacha(totalItems));
+        }
+    }
+
+    private ItemBoxError OpenGachaBox(Item item, int gachaInfoId, int machineId, int count, List<Item> totalItems) {
         if (session.Field is null) return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
         if (machineId != 0 && session.ServerTableMetadata.FeatureTable.IsOn(CapsuleMachineFeature)
                            && session.Item.Inventory.Find(machineId).Sum(machine => machine.Amount) < count) {
@@ -559,7 +579,6 @@ public class ItemBoxManager {
             return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
         }
 
-        var totalItems = new List<Item>();
         var ingredient = new ItemComponent(item.Id, item.Rarity, 1, ItemTag.None);
         ItemBoxError error = ItemBoxError.ok;
         for (int startCount = 0; startCount < count; startCount++) {
@@ -582,11 +601,6 @@ public class ItemBoxManager {
             totalItems.AddRange(shown);
             Give(item, gift);
             BoxCount++;
-        }
-
-        // The capsules opened before a stop still show their items.
-        if (totalItems.Count > 0 || error == ItemBoxError.ok) {
-            session.Send(ItemScriptPacket.Gacha(totalItems));
         }
         return error;
     }
