@@ -180,6 +180,15 @@ public class PartyHandler : FieldPacketHandler {
         }
     }
 
+    // The party of one that a join replaced on the World goes without a packet: the client's Load of the joined party
+    // replaces it (OnPartyInfo).
+    private static void SetJoinedParty(GameSession session, PartyInfo joined) {
+        if (session.Party.Party != null && session.Party.Party.Id != joined.Id) {
+            session.Party.RemoveParty();
+        }
+        session.Party.SetParty(joined, joinNotify: true);
+    }
+
     private void HandleInviteResponse(GameSession session, IByteReader packet) {
         string name = packet.ReadUnicodeString();
         PartyInviteResponse response = (PartyInviteResponse) packet.ReadByte();
@@ -209,11 +218,7 @@ public class PartyHandler : FieldPacketHandler {
         }
 
         if (response == PartyInviteResponse.Accept) {
-            // The party of one World replaced goes without a packet: the client's Load replaces it (OnPartyInfo).
-            if (session.Party.Party != null && session.Party.Party.Id != partyResponse.Party.Id) {
-                session.Party.RemoveParty();
-            }
-            session.Party.SetParty(partyResponse.Party, joinNotify: true);
+            SetJoinedParty(session, partyResponse.Party);
         }
     }
 
@@ -321,7 +326,9 @@ public class PartyHandler : FieldPacketHandler {
         string leaderName = packet.ReadUnicodeString();
         long partySearchId = packet.ReadLong();
 
-        if (session.Party.Party != null) {
+        // Alone in an own party (a listing of one, or an invite no one took) the client offers the join, and World
+        // replaces that party once it is made.
+        if (session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -343,7 +350,7 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
-        session.Party.SetParty(response.Party, joinNotify: true);
+        SetJoinedParty(session, response.Party);
     }
 
     // UIMessenger::FUN_141a17bc0 (uimessenger.cpp:2502, join as a dungeon helper) and
@@ -360,7 +367,7 @@ public class PartyHandler : FieldPacketHandler {
         int partyId = packet.ReadInt();
         int roomId = packet.ReadInt();
 
-        if (session.Party.Party != null) {
+        if (session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -393,7 +400,7 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
-        session.Party.SetParty(response.Party, joinNotify: true);
+        SetJoinedParty(session, response.Party);
     }
 
     // StateRecall with no scroll: the player agreed to pay PartyRecallMerat merets instead.

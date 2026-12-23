@@ -45,6 +45,7 @@ public class PartyServiceTests {
 
     private TestGameSession test = null!;
     private FakeChannel channel = null!;
+    private FakeChannel otherChannel = null!;
     private PlayerInfoLookup playerLookup = null!;
     private PartySearchLookup partySearch = null!;
     private PartyLookup lookup = null!;
@@ -52,6 +53,7 @@ public class PartyServiceTests {
     private const long Leader = 2001;
     private const long Guest = 2002;
     private const long Third = 2003;
+    private const long Fourth = 2004;
 
     private static PlayerInfo Info(long characterId, string name) {
         return new PlayerInfo(new CharacterInfo(characterId + 100, characterId, name, "", "", Gender.Male, Job.Newbie, 60), "",
@@ -74,11 +76,14 @@ public class PartyServiceTests {
         var channels = new ChannelClientLookup();
         channel = new FakeChannel();
         AddChannel(channels, 1, channel);
+        otherChannel = new FakeChannel();
+        AddChannel(channels, 2, otherChannel);
         playerLookup = new PlayerInfoLookup(test.Storage, channels);
         var cache = (ConcurrentDictionary<long, PlayerInfo>) typeof(PlayerInfoLookup).GetField("cache", Any)!.GetValue(playerLookup)!;
         cache[Leader] = Info(Leader, "Leader");
         cache[Guest] = Info(Guest, "Guest");
         cache[Third] = Info(Third, "Third");
+        cache[Fourth] = Info(Fourth, "Fourth");
         partySearch = new PartySearchLookup(channels);
         lookup = new PartyLookup(channels, playerLookup, partySearch, test.ServerTableMetadata);
         world = new WorldService(null!, null!, channels, playerLookup, null!, lookup, partySearch, null!, null!, null!, null!, null!, null!,
@@ -360,5 +365,106 @@ public class PartyServiceTests {
 
         Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.EqualTo((int) PartyError.s_party_err_cannot_invite));
         Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Guest), Is.False);
+    }
+
+    private PartyResponse JoinListing(int partyId, long characterId) {
+        Assert.That(partySearch.TryGetByPartyId(partyId, out PartySearchManager? listing), Is.True);
+        return Call(characterId, request => request.JoinByPartySearch = new PartyRequest.Types.JoinByPartySearch {
+            PartyId = partyId,
+            PartySearchId = listing!.PartySearch.Id,
+        });
+    }
+
+    private void OnChannel(long characterId, int channelId) {
+        Assert.That(playerLookup.TryGet(characterId, out PlayerInfo? info), Is.True);
+        info!.Channel = (short) channelId;
+    }
+
+    // A joiner on another channel, alone in an own party with a listing: the members on both channels hear the new
+    // member, and the own party goes without a "party disbanded" for the joiner.
+    [Test]
+    public void ListingJoin_FromAPartyOfOneOnAnotherChannel() {
+        OnChannel(Guest, 2);
+        OnChannel(Third, 2);
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Third).Error, Is.Zero);
+        Assert.That(Respond(partyId, Third, PartyInviteResponse.Accept).Error, Is.Zero);
+        Assert.That(world.PartySearch(new PartySearchRequest {
+            PartyId = partyId,
+            Create = new PartySearchRequest.Types.Create { Name = "open", Size = 4, NoApproval = true, RequestorId = Leader },
+        }, null!).GetAwaiter().GetResult().Error, Is.Zero);
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        Assert.That(world.PartySearch(new PartySearchRequest {
+            PartyId = own,
+            Create = new PartySearchRequest.Types.Create { Name = "own", Size = 4, RequestorId = Guest },
+        }, null!).GetAwaiter().GetResult().Error, Is.Zero);
+        otherChannel.Requests.Clear();
+
+        PartyResponse joined = JoinListing(partyId, Guest);
+
+        Assert.That(joined.Error, Is.Zero);
+        Assert.That(joined.Party.Members.Select(member => member.CharacterId), Is.EquivalentTo(new[] { Leader, Guest, Third }));
+        Assert.That(channel.Requests.Single(request => request.AddMember != null).ReceiverIds, Is.EqualTo(new[] { Leader }));
+        ChannelPartyRequest told = otherChannel.Requests.Single(request => request.AddMember != null);
+        Assert.That((told.ReceiverIds.Single(), told.AddMember.CharacterId), Is.EqualTo((Third, Guest)));
+        Assert.That(otherChannel.Requests.Any(request => request.Disband is { Notify: true }), Is.False);
+        Assert.That(lookup.TryGet(own, out _), Is.False);
+        Assert.That(partySearch.TryGetByPartyId(own, out _), Is.False);
+    }
+
+    // The leader accepts a request (the normal invite by name) of a joiner who kept an own party: it is replaced then.
+    [Test]
+    public void ListingJoin_WithApproval_ReplacesThePartyAtTheAccept() {
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        int partyId = Create();
+        Assert.That(List(partyId).Error, Is.Zero);
+
+        PartyResponse asked = JoinListing(partyId, Guest);
+        Assert.That((asked.Error, asked.LeaderName), Is.EqualTo(((int) PartyError.s_party_request_invite, "Leader")));
+        Assert.That(lookup.TryGet(own, out _), Is.True);
+
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+        Assert.That(lookup.TryGet(own, out _), Is.True);
+        Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.Zero);
+        Assert.That(lookup.TryGet(own, out _), Is.False);
+    }
+
+    // The leader goes while the join waits for its step: alone, the party is gone and the join is refused; in a party
+    // of three a member takes over and the join is made (a party of two ends when one leaves). The refused joiner keeps
+    // the own party.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ListingJoin_WhileTheLeaderLeaves(bool withMembers) {
+        int own = Call(Guest, request => request.Create = new PartyRequest.Types.Create()).Party.Id;
+        int partyId = Create();
+        if (withMembers) {
+            foreach (long member in new[] { Third, Fourth }) {
+                Assert.That(Invite(partyId, Leader, member).Error, Is.Zero);
+                Assert.That(Respond(partyId, member, PartyInviteResponse.Accept).Error, Is.Zero);
+            }
+        }
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager), Is.True);
+        manager!.Party.Search = new Maple2.Model.Game.Party.PartySearch(77, "open", 4) { LeaderName = "leader", PartyId = partyId, NoApproval = true };
+
+        PartyResponse? joined = null;
+        var join = new System.Threading.Thread(() => joined = Call(Guest, request => request.JoinByPartySearch = new PartyRequest.Types.JoinByPartySearch {
+            PartyId = partyId,
+            PartySearchId = 77,
+        }));
+        lookup.DungeonMatchStep(() => {
+            join.Start();
+            System.Threading.SpinWait.SpinUntil(() => (join.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000);
+            OnChannel(Leader, -1);
+            Assert.That(manager.Leave(Leader), Is.EqualTo(PartyError.none));
+        });
+        Assert.That(join.Join(5000), Is.True);
+
+        int now = lookup.TryGetByCharacter(Guest, out PartyManager? held) ? held!.Party.Id : 0;
+        if (withMembers) {
+            Assert.That((joined!.Error, now), Is.EqualTo((0, partyId)));
+            Assert.That(joined.Party.LeaderCharacterId, Is.AnyOf(Third, Fourth));
+        } else {
+            Assert.That((joined!.Error, now), Is.EqualTo(((int) PartyError.s_party_err_not_found, own)));
+        }
     }
 }

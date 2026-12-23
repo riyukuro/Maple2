@@ -367,12 +367,40 @@ public class PartyLookup : IDisposable {
         }, targets);
     }
 
-    // Party 39/43 (r63): a player with no party joins through a notice's chat link, as an ordinary member.
+    // The party a join takes the player out of: 0 for none, their own party of one (the client counts it as no party
+    // and offers both joins from it: CPartyManager::IsInParty is more than one member), or an error for a party with
+    // others in it and for the party joined itself.
+    private PartyError OwnParty(PlayerInfo joiner, int joinedPartyId, out int replacing) {
+        replacing = 0;
+        if (!TryGetByCharacter(joiner.CharacterId, out PartyManager? own)) {
+            return PartyError.none;
+        }
+        if (own.Party.Members.Count > 1 || own.Party.Id == joinedPartyId) {
+            return PartyError.s_party_err_already;
+        }
+        replacing = own.Party.Id;
+        return PartyError.none;
+    }
+
+    // Joins, then ends the party of one the player had, with its listing, recruit and match search. It goes without a
+    // Disband packet, as on an accepted invite: the client's Load of the joined party replaces it. A refused join
+    // leaves it as it was. Runs in a step (DungeonMatchStep).
+    public PartyError JoinReplacing(PartyManager manager, PlayerInfo joiner, int replacing) {
+        PartyError joined = manager.Join(joiner, replacing: replacing);
+        if (joined == PartyError.none && replacing != 0) {
+            Disband(replacing);
+        }
+        return joined;
+    }
+
+    // Party 39/43 (r63): a player with no party, or alone in one, joins through a notice's chat link, as an ordinary
+    // member.
     // A link of the other kind than the recruit (a member link to a helper recruit, which skips the helper reward
     // check, or an old link after the party recruited anew) is not found.
     public PartyError JoinDungeonRecruit(PlayerInfo joiner, int partyId, int roomId, DungeonRecruitKind kind = DungeonRecruitKind.Member) => DungeonMatchStep(() => {
-        if (TryGetByCharacter(joiner.CharacterId, out _)) {
-            return PartyError.s_party_err_already;
+        PartyError own = OwnParty(joiner, partyId, out int replacing);
+        if (own != PartyError.none) {
+            return own;
         }
         if (!TryGet(partyId, out PartyManager? manager)) {
             return PartyError.s_party_err_not_found;
@@ -385,7 +413,7 @@ public class PartyLookup : IDisposable {
             return PartyError.s_party_err_dungeon_match_another;
         }
         PartyError refused = DungeonRecruitRules.RefusesJoin(joiner, recruit.Room, manager.Party.Members.Count);
-        return refused != PartyError.none ? refused : manager.Join(joiner);
+        return refused != PartyError.none ? refused : JoinReplacing(manager, joiner, replacing);
     });
 
     // Party 0x17 (PartyManager::SendPartyMode23, partymanager.cpp:774-796): the party finder's Join. A listing that
@@ -393,10 +421,13 @@ public class PartyLookup : IDisposable {
     // (OnPartyInviteSent, partymanager.cpp:1434: a messenger line with an "Invite to Party" link, texttohtml.cpp:670)
     // and the joiner gets result 0x20 with the leader's name (partymanager.cpp:1401). The leader accepts by the link,
     // which is the normal invite by name; the joiner accepts or declines that invite. A listing gone, changed or full
-    // meanwhile keeps its own error. LeaderName: the leader the request went to, for the joiner's 0x20.
+    // meanwhile keeps its own error. A joiner alone in a party keeps it until the join is made: here for a listing
+    // without approval, at the accept of the leader's invite for one with it. LeaderName: the leader the request went
+    // to, for the joiner's 0x20.
     public (PartyError Error, string LeaderName) JoinPartySearch(PlayerInfo joiner, int partyId, long partySearchId) => DungeonMatchStep(() => {
-        if (TryGetByCharacter(joiner.CharacterId, out _)) {
-            return (PartyError.s_party_err_already, "");
+        PartyError own = OwnParty(joiner, partyId, out int replacing);
+        if (own != PartyError.none) {
+            return (own, "");
         }
         if (!TryGet(partyId, out PartyManager? manager)) {
             return (PartyError.s_party_err_not_found, "");
@@ -412,7 +443,7 @@ public class PartyLookup : IDisposable {
             return (PartyError.s_party_err_full_limit_player, "");
         }
         if (search.NoApproval) {
-            return (manager.Join(joiner), "");
+            return (JoinReplacing(manager, joiner, replacing), "");
         }
         if (!manager.Party.Members.TryGetValue(manager.Party.LeaderCharacterId, out PartyMember? leader) || !leader.Info.Online) {
             return (PartyError.s_party_err_wrong_recruit, "");

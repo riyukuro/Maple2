@@ -141,11 +141,7 @@ public partial class WorldService {
                     }
                     replacing = own.Party.Id;
                 }
-                PartyError joined = manager.Join(info, replacing: replacing);
-                if (joined == PartyError.none && replacing != 0) {
-                    partyLookup.Disband(replacing);
-                }
-                return joined;
+                return partyLookup.JoinReplacing(manager, info, replacing);
             });
             if (error != PartyError.none) {
                 return new PartyResponse { Error = (int) error };

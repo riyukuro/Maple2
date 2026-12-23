@@ -650,7 +650,7 @@ public class PartyLookupTests {
     public void AJoinerInAPartyIsRefused() {
         PartyManager party = Party(1);
         Recruit(Leader(party), []);
-        PartyManager other = Party(1);
+        PartyManager other = Party(2);
         Assert.That(lookup.JoinDungeonRecruit(Leader(other), party.Party.Id, RecruitRoom.Id), Is.EqualTo(PartyError.s_party_err_already));
         Assert.That(party.Party.Members, Has.Count.EqualTo(1));
     }
@@ -1237,7 +1237,7 @@ public class PartyLookupTests {
     public void AJoinerInAPartyIsRefusedByTheListing() {
         PartyManager party = Party(1);
         PartySearch search = List(party, 4, noApproval: false);
-        PartyManager other = Party(1);
+        PartyManager other = Party(2);
         Assert.That(lookup.JoinPartySearch(Leader(other), party.Party.Id, search.Id).Error, Is.EqualTo(PartyError.s_party_err_already));
         Assert.That(lookup.JoinRequests, Is.Empty);
     }
@@ -1255,5 +1255,169 @@ public class PartyLookupTests {
             Assert.That(System.Convert.ToHexString(Maple2.Server.Game.Packets.PartyPacket.JoinRequest("Asker").ToArray()),
                 Is.EqualTo(op + "2C" + Hex("Asker")));
         });
+    }
+
+    // A player alone in a party (a listing, a recruit, or a party whose others left) counts as one with no party in the
+    // client (CPartyManager::IsInParty is more than one member), which offers them both joins. The own party goes with
+    // its listing, recruit and match search. Before, both joins were refused as already in a party.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AJoinFromAPartyOfOneReplacesIt(bool finder) {
+        PartyManager party = Party(2);
+        PartyManager own = Party(1);
+        PlayerInfo joiner = Leader(own);
+        Assert.That(partySearch.Create(own.Party, "own", false, 4, out long ownListing), Is.EqualTo(PartySearchError.none));
+        Recruit(joiner, []);
+        Assert.That(lookup.DungeonRecruits.Get(own.Party.Id), Is.Not.Null);
+
+        PartyError error;
+        if (finder) {
+            Assert.That(partySearch.Create(party.Party, "open", true, 10, out long listing), Is.EqualTo(PartySearchError.none));
+            error = lookup.JoinPartySearch(joiner, party.Party.Id, listing).Error;
+        } else {
+            Recruit(Leader(party), []);
+            error = lookup.JoinDungeonRecruit(joiner, party.Party.Id, RecruitRoom.Id);
+        }
+
+        Assert.That(error, Is.EqualTo(PartyError.none));
+        Assert.That(party.Party.Members.ContainsKey(joiner.CharacterId), Is.True);
+        Assert.That(lookup.TryGet(own.Party.Id, out _), Is.False);
+        Assert.That(lookup.TryGetByCharacter(joiner.CharacterId, out PartyManager? now) ? now!.Party.Id : 0, Is.EqualTo(party.Party.Id));
+        Assert.That(partySearch.TryGet(ownListing, out _), Is.False);
+        Assert.That(lookup.DungeonRecruits.Get(own.Party.Id), Is.Null);
+    }
+
+    [Test]
+    public void AJoinFromASearchingPartyOfOneEndsItsSearch() {
+        PartyManager party = Party(2);
+        PartySearch search = List(party, 4, noApproval: true);
+        PartyManager own = Party(1);
+        Assert.That(Start(own, new DungeonMatchRoom(100, 1, 4, false)).Outcome, Is.EqualTo(DungeonMatchOutcome.Searching));
+
+        Assert.That(lookup.JoinPartySearch(Leader(own), party.Party.Id, search.Id).Error, Is.EqualTo(PartyError.none));
+
+        Assert.That(lookup.DungeonMatch.IsSearching(own.Party.Id), Is.False);
+        Assert.That(lookup.TryGet(own.Party.Id, out _), Is.False);
+    }
+
+    // A refused join costs nothing: the own party stays with its listing.
+    [TestCase("gone", PartyError.s_party_err_not_found)]
+    [TestCase("changed", PartyError.s_party_err_wrong_recruit)]
+    [TestCase("closed", PartyError.s_party_err_invalid_recruit)]
+    [TestCase("full", PartyError.s_party_err_full_limit_player)]
+    [TestCase("leader offline", PartyError.s_party_err_wrong_recruit)]
+    [TestCase("own", PartyError.s_party_err_already)]
+    public void ARefusedListingJoinKeepsThePartyOfOne(string why, PartyError expected) {
+        PartyManager party = Party(2);
+        PartySearch search = List(party, why == "full" ? 2 : 4, noApproval: why != "leader offline");
+        PartyManager own = Party(1);
+        Assert.That(partySearch.Create(own.Party, "own", true, 4, out long ownListing), Is.EqualTo(PartySearchError.none));
+        int partyId = party.Party.Id;
+        long searchId = search.Id;
+        switch (why) {
+            case "gone":
+                Assert.That(lookup.Disband(partyId), Is.EqualTo(PartyError.none));
+                break;
+            case "changed":
+                searchId++;
+                break;
+            case "closed":
+                party.Party.Search = null;
+                break;
+            case "leader offline":
+                Leader(party).Channel = -1;
+                break;
+            case "own":
+                (partyId, searchId) = (own.Party.Id, ownListing);
+                break;
+        }
+
+        Assert.That(lookup.JoinPartySearch(Leader(own), partyId, searchId).Error, Is.EqualTo(expected));
+
+        Assert.That(lookup.TryGetByCharacter(Leader(own).CharacterId, out PartyManager? kept) ? kept!.Party.Id : 0, Is.EqualTo(own.Party.Id));
+        Assert.That(partySearch.TryGet(ownListing, out _), Is.True);
+        Assert.That(lookup.JoinRequests, Is.Empty);
+    }
+
+    [Test]
+    public void ARefusedRecruitJoinKeepsThePartyOfOne() {
+        PartyManager party = Party(2);
+        Recruit(Leader(party), [], new DungeonRecruitRoom(200, 50, 0, 4));
+        PartyManager own = Party(1);
+        PlayerInfo joiner = Leader(own);
+
+        Assert.That(lookup.JoinDungeonRecruit(joiner, party.Party.Id, 201), Is.Not.EqualTo(PartyError.none), "another room");
+        Assert.That(lookup.JoinDungeonRecruit(joiner, 999999, 200), Is.EqualTo(PartyError.s_party_err_not_found));
+        Assert.That(lookup.JoinDungeonRecruit(joiner, own.Party.Id, 200), Is.EqualTo(PartyError.s_party_err_already), "the own party");
+        Assert.That(party.Join(Player()), Is.EqualTo(PartyError.none));
+        Assert.That(party.Join(Player()), Is.EqualTo(PartyError.none));
+        Assert.That(lookup.JoinDungeonRecruit(joiner, party.Party.Id, 200), Is.Not.EqualTo(PartyError.none), "full");
+
+        Assert.That(lookup.TryGetByCharacter(joiner.CharacterId, out PartyManager? kept) ? kept!.Party.Id : 0, Is.EqualTo(own.Party.Id));
+        Assert.That(party.Party.Members.ContainsKey(joiner.CharacterId), Is.False);
+    }
+
+    // A listing with approval: the joiner's own party and its listing stay while the leader has not answered.
+    [Test]
+    public void AJoinThatWaitsForTheLeaderKeepsThePartyOfOne() {
+        PartyManager party = Party(2);
+        PartySearch search = List(party, 4, noApproval: false);
+        PartyManager own = Party(1);
+        Assert.That(partySearch.Create(own.Party, "own", true, 4, out long ownListing), Is.EqualTo(PartySearchError.none));
+
+        Assert.That(lookup.JoinPartySearch(Leader(own), party.Party.Id, search.Id).Error, Is.EqualTo(PartyError.s_party_request_invite));
+
+        Assert.That(lookup.JoinRequests, Is.EqualTo(new[] { (Leader(party).CharacterId, Leader(own).Name) }));
+        Assert.That(lookup.TryGetByCharacter(Leader(own).CharacterId, out PartyManager? kept) ? kept!.Party.Id : 0, Is.EqualTo(own.Party.Id));
+        Assert.That(partySearch.TryGet(ownListing, out _), Is.True);
+    }
+
+    // Both threads wait for the step, so the joins run one right after the other in either order.
+    private void AtOnce(params Action[] joins) {
+        Thread[] threads = joins.Select(join => new Thread(() => join())).ToArray();
+        lookup.DungeonMatchStep(() => {
+            foreach (Thread thread in threads) {
+                thread.Start();
+                SpinWait.SpinUntil(() => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000);
+            }
+        });
+        Assert.That(threads.All(thread => thread.Join(5000)), Is.True);
+    }
+
+    // Two players for the last place: one joins, the other keeps their own party.
+    [Test]
+    public void TwoJoinsForTheLastPlace_OneKeepsItsParty() {
+        PartyManager party = Party(2);
+        PartySearch search = List(party, 3, noApproval: true);
+        PartyManager[] own = [Party(1), Party(1)];
+        PlayerInfo[] joiners = own.Select(Leader).ToArray();
+        var errors = new PartyError[2];
+
+        AtOnce(() => errors[0] = lookup.JoinPartySearch(joiners[0], party.Party.Id, search.Id).Error,
+            () => errors[1] = lookup.JoinPartySearch(joiners[1], party.Party.Id, search.Id).Error);
+
+        Assert.That(errors.Count(error => error == PartyError.none), Is.EqualTo(1));
+        Assert.That(party.Party.Members, Has.Count.EqualTo(3));
+        int refused = errors[0] == PartyError.none ? 1 : 0;
+        Assert.That(party.Party.Members.ContainsKey(joiners[refused].CharacterId), Is.False);
+        Assert.That(lookup.TryGetByCharacter(joiners[refused].CharacterId, out PartyManager? kept) ? kept!.Party.Id : 0, Is.EqualTo(own[refused].Party.Id));
+        Assert.That(lookup.TryGet(own[1 - refused].Party.Id, out _), Is.False);
+    }
+
+    // One player's two joins at once: into one party only.
+    [Test]
+    public void TwoJoinsOfOnePlayer_JoinOneParty() {
+        PartyManager[] parties = [Party(1), Party(1)];
+        PartySearch[] searches = parties.Select(party => List(party, 4, noApproval: true)).ToArray();
+        PartyManager own = Party(1);
+        PlayerInfo joiner = Leader(own);
+        var errors = new PartyError[2];
+
+        AtOnce(() => errors[0] = lookup.JoinPartySearch(joiner, parties[0].Party.Id, searches[0].Id).Error,
+            () => errors[1] = lookup.JoinPartySearch(joiner, parties[1].Party.Id, searches[1].Id).Error);
+
+        Assert.That(errors, Is.EquivalentTo(new[] { PartyError.none, PartyError.s_party_err_already }));
+        Assert.That(parties.Count(party => party.Party.Members.ContainsKey(joiner.CharacterId)), Is.EqualTo(1));
+        Assert.That(lookup.TryGet(own.Party.Id, out _), Is.False);
     }
 }
