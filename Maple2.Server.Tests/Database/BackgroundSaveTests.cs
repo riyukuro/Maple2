@@ -823,6 +823,38 @@ public class BackgroundSaveTests {
         Assert.That(stop.IsCompletedSuccessfully, Is.True);
     }
 
+    // SaveSoon while another save is still being written: the field's thread does not wait for that write, and the save
+    // comes after it.
+    [Test]
+    public void SaveSoon_DuringAWrite_DoesNotHoldTheField() {
+        session.Currency.Meso = 100;
+        session.TimedSaveOnField(field);
+        WriteBegins();
+        session.Currency.Meso = 150;
+        session.SaveSoon();
+
+        var longest = TimeSpan.Zero;
+        long end = Environment.TickCount64 + 2500;
+        while (Environment.TickCount64 < end) {
+            var turn = System.Diagnostics.Stopwatch.StartNew();
+            field.Scheduler.InvokeAll();
+            longest = turn.Elapsed > longest ? turn.Elapsed : longest;
+            Thread.Sleep(20);
+        }
+        Assert.That(longest, Is.LessThan(TimeSpan.FromSeconds(1)));
+        Assert.That(writesBegun, Is.EqualTo(1));
+
+        mayWrite.Set();
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.EqualTo(100));
+        Assert.That(SpinWait.SpinUntil(() => {
+            field.Scheduler.InvokeAll();
+            return Volatile.Read(ref writesBegun) > 1;
+        }, Long), Is.True, "no save after the write");
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.EqualTo(150));
+    }
+
     // SaveSoon: calls made together share one save, about a second later; one whose session left the field makes none.
     [TestCase(false, 1)]
     [TestCase(true, 0)]

@@ -91,9 +91,11 @@ public sealed class StoredPay {
         }
     }
 
+    // In memory alone, with a save asked for soon after: what it is for is stored already or is not done again.
     public void AddUnstored() {
         AddWallet();
         AddGains();
+        session.SaveSoon();
     }
 
     private void AddWallet() {

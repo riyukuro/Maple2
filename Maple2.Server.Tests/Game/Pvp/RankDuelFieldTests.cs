@@ -14,6 +14,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
 using Microsoft.EntityFrameworkCore;
@@ -384,6 +385,9 @@ public class RankDuelFieldTests {
 
         Assert.That((Stored(duel.A).Rating, Stored(duel.B).Rating), Is.EqualTo((1030, 990)));
         Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))));
+        // The pay is in memory alone: it is saved soon, not with the next timed save.
+        Assert.That(typeof(GameSession).GetField("saveSoonField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(duel.A.Session), Is.Not.Null, "no save asked for");
+        Assert.That(typeof(GameSession).GetField("saveSoonField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(duel.B.Session), Is.Not.Null, "no save asked for");
     }
 
     // The shared store stopped at its commit. before: nothing of it is stored, so the records are saved alone and the

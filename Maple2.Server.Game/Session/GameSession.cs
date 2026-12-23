@@ -3184,7 +3184,8 @@ public sealed partial class GameSession : Core.Network.Session {
 
     // A timed save about 1 s from now, for progress in memory that cannot be earned again (what a quest done once
     // counted). One waits at a time, so quests completed together share it. A move saves on its own: none is made once
-    // the session left the field. One that is not stored is left to the next timed save.
+    // the session left the field. One that is not stored is left to the next timed save. While another save is still
+    // being written it waits another second: its copy would hold the field's thread until that write ends.
     internal void SaveSoon() {
         FieldManager? field = Field;
         if (field == null || Interlocked.Exchange(ref saveSoonField, field) == field) {
@@ -3193,6 +3194,10 @@ public sealed partial class GameSession : Core.Network.Session {
         field.Scheduler.Schedule(() => {
             Interlocked.CompareExchange(ref saveSoonField, null, field);
             if (!TimedSaveDue(field)) {
+                return;
+            }
+            if (SavePending()) {
+                SaveSoon();
                 return;
             }
             SaveThen(tries: 1, TimeSpan.Zero, cutUnknown: true, result => {
