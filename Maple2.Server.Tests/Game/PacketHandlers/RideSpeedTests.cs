@@ -74,7 +74,7 @@ public class RideSpeedTests {
         TestGameSession test = Start(new RideMetadataSpeed(5.25f, 8f, 10f, 3.5f));
         Sync(test, 0, 1000);
         Sync(test, (short) distance, 1500);
-        Assert.That(test.Session.Player.RideMoves.Fast, Is.EqualTo(fast));
+        Assert.That(test.Session.Player.Moves.Fast, Is.EqualTo(fast));
     }
 
     [Test]

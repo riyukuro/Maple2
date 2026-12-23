@@ -832,10 +832,10 @@ public partial class FieldManager : IField {
     // that is checked itself, and any other state is checked as before. The npc must be alive: a client whose hold target
     // is dead leaves the hold (StateHold::vfunc_3, stateholddata.cpp, IsDead -> fallback state) and a hold never starts on a
     // dead actor (WorldService::FindNearestActor, worldservice_1.cpp:5143), while a dead npc stays in the field until removed.
-    public bool IsHeldOnNpc(FieldPlayer player) {
-        int held = player.StateActorId;
-        return player.State == ActorState.Hold && held != 0
-            && (Npcs.TryGetValue(held, out FieldNpc? npc) || Mobs.TryGetValue(held, out npc)) && npc is { IsDead: false };
+    public bool IsHeldOnNpc(FieldPlayer player) => player.State == ActorState.Hold && LivingNpc(player.StateActorId) != null;
+
+    public FieldNpc? LivingNpc(int objectId) {
+        return objectId != 0 && (Npcs.TryGetValue(objectId, out FieldNpc? npc) || Mobs.TryGetValue(objectId, out npc)) && !npc.IsDead ? npc : null;
     }
 
     public void EnsurePlayerPosition(FieldPlayer player) {

@@ -16,12 +16,30 @@ public static class MoveRules {
     // After the server moves the player itself, positions are not measured for this long: the client still sends
     // from the old place for a moment.
     public const long ServerMoveGraceMs = 2000;
+    // Positions from the place before the server's move are known as such for this long: a line that stood still for some
+    // seconds brings them after the grace time.
+    public const long OldPlaceMs = 10000;
     // A player's fast moves are logged once in this long, with their count.
     public const long LogEveryMs = 10000;
 
     // With MS2_MOVE_CHECKS=enforce a player is sent back at most once in this long (MoveWindow.PullBackDue); the
     // positions in between are measured from the place sent back to all the same (MoveWindow.PulledBack).
     public const long PullBackEveryMs = 500;
+
+    // The most a client goes on foot in a second at movement speed 100, with room for positions sent in bursts.
+    public const float WalkPerSecond = 350f * 1.25f;
+    // What MaxDistance leaves for anything but the walk: moves the server knows of (MoveWindow.Allow) raise the bound
+    // only by what they need beyond it.
+    public const float KnownMoveRoom = MaxDistance - WalkPerSecond;
+    // A move the server knows of counts for this long on top of its own time: until the client has heard of it, has
+    // moved, and the last of its positions has come and left the window.
+    public const long KnownMoveMs = ServerMoveGraceMs + WindowMs;
+    // A higher bound (a faster ride, a speed buff) holds this long after it is gone: the client hears of the end
+    // later, and the window still has positions from before.
+    public const long BoundHoldMs = KnownMoveMs;
+    // How far from the npc a player that holds on to it may be: the hold node of a large one stands off its position,
+    // and a flying one goes up to 5,400 units a second while the player's positions are on their way.
+    public const float HoldReach = 3000f;
 
     // The client moves a player at its speed times CalcMsiR of the move speed stat (the stat / 100 clipped to
     // 0.07 .. 1.7, RideSpeed.MaxMoveRate): the window's distance grows with the stat above 100, never below
@@ -31,10 +49,17 @@ public static class MoveRules {
         return (float) (MaxDistance * rate);
     }
 
-    // The height is not counted: a fall is faster than any move on the ground.
-    public static bool TooFar(Vector3 from, Vector3 to, float maxDistance = MaxDistance) {
-        return Vector2.Distance(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y)) > maxDistance;
+    // How far a push moves the player at most (PC::vfunc_107, pc.cpp): the push's distance, but for type 4, which goes
+    // all the way to the point of the hit.
+    public static float PushDistance(int type, float distance, float toHitPoint) {
+        float push = float.IsFinite(distance) ? Math.Max(0, distance) : 0;
+        return type == 4 && float.IsFinite(toHitPoint) ? Math.Max(push, toHitPoint) : push;
     }
+
+    // The height is not counted: a fall is faster than any move on the ground.
+    public static float Distance(Vector3 from, Vector3 to) => Vector2.Distance(new Vector2(from.X, from.Y), new Vector2(to.X, to.Y));
+
+    public static bool TooFar(Vector3 from, Vector3 to, float maxDistance = MaxDistance) => Distance(from, to) > maxDistance;
 
     // After a quiet time (no position for longer than the window) the next position is measured from the last
     // one, with the bound of the time between them: maxDistance for each WindowMs. The time is the larger of
@@ -96,13 +121,84 @@ public sealed class MoveWindow {
 
     private long lastPullBack = long.MinValue;
 
-    // The server moved the player: the positions kept are of the old place.
-    public void ServerMoved(long now) {
+    // The moves the server knows of that have not run out yet, summed: how far they move the player.
+    private float known;
+    private long knownUntil = long.MinValue;
+    private float highest; // the highest bound within MoveRules.BoundHoldMs
+    private long highestUntil = long.MinValue;
+
+    // A move the server knows of (a push of a hit it sent, the way of a skill it took). forMs: how long the move itself lasts.
+    public void Allow(float distance, long now, long forMs = 0) {
+        if (!(distance > 0) || !float.IsFinite(distance)) {
+            return;
+        }
+        lock (mutex) {
+            known = (now < knownUntil ? known : 0) + distance;
+            knownUntil = Math.Max(knownUntil, now + Math.Max(0, forMs) + MoveRules.KnownMoveMs);
+        }
+    }
+
+    // A position the server can place without the client's word (next to the npc the player holds on to): the ones
+    // after it are measured from there.
+    public void Carried(int tick, Vector3 position, long now) {
+        lock (mutex) {
+            samples.Clear();
+            quiet = null;
+            samples.Enqueue((tick, position, now));
+            moved = null;
+            graceUntil = long.MinValue;
+            lastPosition = position;
+            lastTick = tick;
+            lastNow = now;
+        }
+    }
+
+    // The bound now: the caller's or the highest one of a moment ago, and what the moves the server knows of need beyond
+    // the room it has for them.
+    private float Bound(float maxDistance, long now) {
+        if (maxDistance >= highest || now >= highestUntil) {
+            highest = maxDistance;
+            highestUntil = now + MoveRules.BoundHoldMs;
+        }
+        return now < knownUntil ? highest + Math.Max(0, known - MoveRules.KnownMoveRoom) : highest;
+    }
+
+    // Where the server moved the player to and when, until its positions come from there, and the last position before.
+    private (Vector3 To, long Now)? moved;
+    private Vector3? movedFrom;
+    private Vector3? lastPosition;
+
+    // The server moved the player: the positions kept are of the old place. to: where, when known: the client's next
+    // positions are from the old place or from there, however late they come (Settles).
+    public void ServerMoved(long now, Vector3? to = null) {
         lock (mutex) {
             samples.Clear();
             quiet = null;
             graceUntil = now + MoveRules.ServerMoveGraceMs;
+            movedFrom = lastPosition;
+            moved = to is { } place ? (place, now) : null;
         }
+    }
+
+    // After a server move with a known place. False: the position is not measured, as it is still one from the old place
+    // (held up on the line for up to MoveRules.OldPlaceMs) or within the grace time. True: it is measured from the new
+    // place on, which is also where a player that went anywhere else is put back to.
+    private bool Settles(int tick, Vector3 position, long now, float bound) {
+        if (moved is not { } move) {
+            return now >= graceUntil;
+        }
+        float walk = MoveRules.QuietMaxDistance(bound, now - move.Now, 0, true);
+        float toNew = MoveRules.Distance(move.To, position);
+        float toOld = movedFrom is { } old ? MoveRules.Distance(old, position) : float.MaxValue;
+        bool there = toNew <= toOld && toNew <= walk;
+        if (!there && (now < graceUntil || toOld <= walk && now - move.Now < MoveRules.OldPlaceMs)) {
+            return false;
+        }
+        moved = null;
+        graceUntil = long.MinValue;
+        samples.Clear();
+        quiet = (tick, move.To, move.Now);
+        return true;
     }
 
     // MS2_MOVE_CHECKS=enforce refused a position and puts the player back at back: the next position is measured
@@ -114,6 +210,8 @@ public sealed class MoveWindow {
         lock (mutex) {
             samples.Clear();
             quiet = (lastTick, back, now);
+            moved = null;
+            lastPosition = back;
             graceUntil = long.MinValue;
         }
     }
@@ -150,7 +248,7 @@ public sealed class MoveWindow {
     // tick: the client's tick of the position. now: the server's clock. lag: the budget for positions that arrive
     // early; with none the client's ticks alone count. clockFast: the client's ticks run fast (ClockRate), so
     // nothing is drawn and the arrivals alone count.
-    // maxDistance: the bound for this window (a ride's is RideSpeed.MaxDistance).
+    // maxDistance: the bound for this window (a ride's is RideSpeed.MaxDistance), raised by Bound.
     public Vector3? Add(int tick, Vector3 position, long now, LagBudget? lag = null, bool clockFast = false, float maxDistance = MoveRules.MaxDistance) {
         lock (mutex) {
             return AddLocked(tick, position, now, lag, clockFast, maxDistance);
@@ -161,14 +259,14 @@ public sealed class MoveWindow {
     // (ExtensionCommand.RemoteMotion), which is measured itself when it comes in its sync.
     public bool Near(Vector3 position, long now, float maxDistance = MoveRules.MaxDistance) {
         lock (mutex) {
-            if (now < graceUntil) {
+            if (now < graceUntil || moved != null) {
                 return true;
             }
             if (samples.Count > 0) {
-                return !MoveRules.TooFar(samples.Peek().Position, position, maxDistance);
+                return !MoveRules.TooFar(samples.Peek().Position, position, Bound(maxDistance, now));
             }
             return quiet is not { } last
-                || !MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(maxDistance, now - last.Now, 0, true));
+                || !MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(Bound(maxDistance, now), now - last.Now, 0, true));
         }
     }
 
@@ -192,11 +290,14 @@ public sealed class MoveWindow {
     }
 
     private Vector3? AddLocked(int tick, Vector3 position, long now, LagBudget? lag, bool clockFast, float maxDistance) {
-        if (now < graceUntil) {
+        float bound = Bound(maxDistance, now);
+        if (!Settles(tick, position, now, bound)) {
             samples.Clear();
             quiet = null;
+            lastPosition = position;
             return null;
         }
+        lastPosition = position;
         // A tick that runs backwards (a time sync answer that was held up sets the client's ticks back) keeps the
         // window: the positions in it are moved back with the ticks, so that this one lies after the last one by
         // the time between their arrivals.
@@ -219,11 +320,15 @@ public sealed class MoveWindow {
 
         Vector3? from = null;
         if (samples.Count > 0) {
-            if (MoveRules.TooFar(samples.Peek().Position, position, maxDistance)) {
+            // Positions held up for longer than the lag budget gives arrive within the window with ticks over a longer
+            // time: the bound is that time's, as after a quiet time. The ticks are the server's time over the session
+            // (ClockRate); once they run fast the arrivals alone count.
+            int span = clockFast || lag == null ? 0 : unchecked(tick - samples.Peek().Tick);
+            if (MoveRules.TooFar(samples.Peek().Position, position, bound * Math.Max(1f, span / (float) MoveRules.WindowMs))) {
                 from = samples.Peek().Position;
             }
         } else if (quiet is { } last
-                   && MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(maxDistance, now - last.Now, unchecked(tick - last.Tick), clockFast))) {
+                   && MoveRules.TooFar(last.Position, position, MoveRules.QuietMaxDistance(bound, now - last.Now, unchecked(tick - last.Tick), clockFast))) {
             from = last.Position;
         }
         quiet = null;

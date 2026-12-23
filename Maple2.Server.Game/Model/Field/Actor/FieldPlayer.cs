@@ -41,8 +41,9 @@ public class FieldPlayer : Actor<Player> {
     // Sent back to LastGroundPosition and not yet seen inside the bounding box: a sync still out of the box is from
     // before the move, not a new fall.
     public bool FallReturnSent;
-    public readonly MoveWindow Moves = new(); // the positions the client synced in the last second
-    public readonly MoveWindow RideMoves = new(); // the same for its RideSync positions, by the ride's speed
+    // The positions the client synced in the last second, on foot and on a mount: one window, so that the first
+    // positions of either are measured from the last ones of the other.
+    public readonly MoveWindow Moves = new();
     public readonly TrophyMoveBudget TrophyMoves = new(); // how much of the synced moves counts for movement trophies
 
     public override StatsManager Stats => Session.Stats;
@@ -689,6 +690,11 @@ public class FieldPlayer : Actor<Player> {
         }
         long healthBefore = Stats.Values[BasicAttribute.Health].Current;
         base.ApplyDamage(caster, damage, attack);
+        // The client moves the player by the hit's push (PC::vfunc_107), whatever it does with it: known to the move check.
+        if (SuperArmorRules.PushOn(attack.Damage.Push, Field.Metadata.Property.Type) is { } push) {
+            float toHitPoint = Vector3.Distance(Position, damage.Position);
+            Moves.Allow(MoveRules.PushDistance(push.Type, push.Distance, toHitPoint), Environment.TickCount64, (long) (push.Duration * 1000));
+        }
         // One line per hit between rank duelists: what each hit did (the damage type shows a miss, a block or an
         // invincible hit) and the health it took.
         if (caster is FieldPlayer duelist && Field.RankDuel != null && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit)) {
@@ -1119,10 +1125,27 @@ public class FieldPlayer : Actor<Player> {
 
     public override void KeyframeEvent(string keyName) { }
 
+    // How far the player may go in MoveRules.WindowMs: on foot, or as fast as the mount it is on. A passenger goes at the
+    // mount's speed too.
+    public float MoveBound() {
+        float foot = MoveRules.FootMaxDistance(Stats.Values[BasicAttribute.MovementSpeed].Total);
+        return Session.Ride?.Ride is not { } ride ? foot : Math.Max(foot, RideSpeed.MaxDistance(ride.Metadata.Speed,
+            Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
+    }
+
+    // Takes a synced position into the move check (MoveWindow.Add): the place to go back to when it is too far.
+    public Vector3? CheckMove(StateSync sync, int tick, long now, bool clockFast, float maxDistance) {
+        // Holding on to an npc, or in its grab, the client syncs a node of the npc, which goes as fast as the npc.
+        if (Field.LivingNpc(AiTargetState.ActorOf(sync)) is { } npc && !MoveRules.TooFar(npc.Position, sync.Position, MoveRules.HoldReach)) {
+            Moves.Carried(tick, sync.Position, now);
+            return null;
+        }
+        return Moves.Add(tick, sync.Position, now, Session.Config.MoveLag, clockFast, maxDistance);
+    }
+
     // The server moves the player itself (PortalPacket.MoveByPortal): the moves it checks start again.
-    public void ServerMoved(long now) {
-        Moves.ServerMoved(now);
-        RideMoves.ServerMoved(now);
+    public void ServerMoved(long now, Vector3? to = null) {
+        Moves.ServerMoved(now, to);
         TrophyMoves.ServerMoved(now);
     }
 
@@ -1224,6 +1247,8 @@ public class FieldPlayer : Actor<Player> {
             return false;
         }
         PayCastStats(spiritCost, staminaCost);
+        // The way the cast moves its caster (movedistance): known to the move check.
+        Moves.Allow(record.Motion.MotionProperty.MoveDistance, Environment.TickCount64);
         if (hpToConsume > 0) {
             ConsumeHp(hpToConsume);
         }

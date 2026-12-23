@@ -36,13 +36,11 @@ public class RideSyncHandler : FieldPacketHandler {
 
         // As UserSync: a move further than the ride goes in that time is only logged (RideSpeed, MoveWindow).
         Ride ride = session.Ride.Ride;
-        float maxDistance = RideSpeed.MaxDistance(ride.Metadata.Speed,
-            session.Player.Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(),
-            session.Player.Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier());
+        float maxDistance = session.Player.MoveBound();
         long now = Environment.TickCount64;
         for (int i = 0; i < stateSyncs.Length; i++) {
-            if (session.Player.RideMoves.Add(ticks[i], stateSyncs[i].Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance) is { } from
-                && session.Player.RideMoves.CountFast(now) is > 0 and int count) {
+            if (session.Player.CheckMove(stateSyncs[i], ticks[i], now, session.Config.SyncClock.IsFast(now), maxDistance) is { } from
+                && session.Player.Moves.CountFast(now) is > 0 and int count) {
                 Logger.Information("Fast ride: player {Player} ({CharacterId}) on ride {RideId} from {From} to {To} beyond {Max} ({Count} since the last line)",
                     session.PlayerName, session.CharacterId, ride.Metadata.Id, from, stateSyncs[i].Position, maxDistance, count);
             }
