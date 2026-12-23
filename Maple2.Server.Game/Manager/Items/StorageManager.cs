@@ -280,14 +280,21 @@ public sealed class StorageManager : IDisposable {
                 if (transfer && heldBinding != null) {
                     withdraw.Transfer?.RestoreBinding(heldBinding);
                 }
-                foreach ((Item item, int _) in items.Add(withdraw, true)) {
+                IList<(Item Item, int Added)> result = items.Add(withdraw, true);
+                // Written at once, in one save: a part split off a stack is the character's row by now, and the
+                // storage's close alone would store the stack whole again beside it. Joined to a stack again, its row
+                // is given up.
+                bool usedUp = withdraw.Amount <= 0;
+                using (GameStorage.Request db = session.GameStorage.Context()) {
+                    if (!db.SaveItems(session.AccountId, result.Select(entry => entry.Item).ToArray(), usedUp ? [withdraw] : []) && usedUp) {
+                        // Left to the bag's next save.
+                        session.Item.Inventory.Discard(withdraw);
+                    }
+                }
+                foreach ((Item item, int _) in result) {
                     session.Send(withdraw.Uid == item.Uid
                         ? StorageInventoryPacket.Add(item)
                         : StorageInventoryPacket.Update(item.Uid, item.Amount));
-                }
-                // Joined to a stack again: its row is given up, or it would come back beside the stack.
-                if (withdraw.Amount <= 0) {
-                    session.Item.Inventory.Discard(withdraw);
                 }
             }
         }

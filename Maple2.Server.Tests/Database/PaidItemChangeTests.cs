@@ -447,6 +447,27 @@ public class PaidItemChangeTests {
         });
     }
 
+    // A part the bag does not take goes back into the storage with its row: the storage's close alone would store the
+    // stack whole again beside the character's part.
+    [Test]
+    public void APartTheBagRefuses_IsTheStoragesAgain() {
+        Login(mysql: false);
+        Item stack = session.Item.Inventory.Find(StackId).Single();
+        storage.Deposit(stack.Uid, 0, 10);
+        SaveBag();
+        long uid = StoredStack();
+        FieldManager? field = session.Field;
+        session.Field = null;
+
+        storage.Withdraw(uid, 0, 4);
+        session.Field = field;
+
+        var whole = new[] { (test.AccountId, 10) };
+        Assert.That(Stacks().Where(row => row.Owner != 0), Is.EqualTo(whole), "at once");
+        storage.Dispose();
+        Assert.That(Stacks().Where(row => row.Owner != 0), Is.EqualTo(whole), "after the storage's close");
+    }
+
     // The database rows of the stack, as (owner, amount).
     private List<(long Owner, int Amount)> Stacks() {
         using var context = new Ms2Context(test.Options);
