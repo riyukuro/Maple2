@@ -72,8 +72,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // a packet handled after it would change state no save stores (FieldManager.ProcessPackets drops it).
     internal bool MigrationSaved => preMigrationSaved;
     // Every packet after that save is dropped, also those of handlers that run on the receive thread; and every
-    // packet once the session closes (ClosePackets) or a store of it ended unknown, which ends it (EndAfterHandler).
-    public override bool DropsPackets => preMigrationSaved || packetsClosed || storeUnknown;
+    // packet once the session closes (ClosePackets), a store of it ended unknown, which ends it (EndAfterHandler), or a
+    // handler ended it (CutAfterHandler).
+    public override bool DropsPackets => preMigrationSaved || packetsClosed || storeUnknown || ending;
     // The ops only the login server's handlers take (Maple2.Server.Login/PacketHandlers). The client sends ServerEnter on
     // each game server enter too (b0 00, language 0).
     public static readonly IReadOnlySet<RecvOp> LoginServerOps = new HashSet<RecvOp> {
@@ -2940,6 +2941,15 @@ public sealed partial class GameSession : Core.Network.Session {
         Logger.Error("{Where}: the commit threw and whether it was kept cannot be read; nothing more of this session is stored and it is ended, the next login loads what the database holds AccountId={AccountId} CharacterId={CharacterId}",
             where, AccountId, CharacterId);
         Send(answer);
+        EndAfterHandler();
+    }
+
+    private volatile bool ending;
+
+    // CutAfterSend for a handler: the session handles nothing more, and it is closed on another thread. The client is
+    // given half a second to read the last packet, and no field stands still for that.
+    internal void CutAfterHandler() {
+        ending = true;
         EndAfterHandler();
     }
 

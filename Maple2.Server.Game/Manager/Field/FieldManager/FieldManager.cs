@@ -554,31 +554,45 @@ public partial class FieldManager : IField {
     /// </summary>
     public int FieldTickInt => FieldTick.Truncate32();
 
+    // Takes a packet for the next batch. The lock is only held for the list, never while a handler runs: a receive
+    // thread does not wait for the field here.
     public void QueuePacket(FieldPacketHandler handler, GameSession session, ByteReader reader) {
         lock (queuedPackets) {
             queuedPackets.Add((handler, session, reader));
         }
     }
 
+    // Held while a batch of packets runs. Made on first use (a field built without its constructor, as the tests make one).
+    internal object PacketBatchGate => LazyInitializer.EnsureInitialized(ref packetBatchGate);
+    private object? packetBatchGate;
+    private List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? packetBatch;
+
     // Runs action between two packet batches: a batch ProcessPackets runs ends first (up to timeout; false then, and
     // action is not run). On the field thread inside a batch it runs at once (the lock is its own).
     internal bool AfterPacketBatch(TimeSpan timeout, Action action) {
-        if (!Monitor.TryEnter(queuedPackets, timeout)) {
+        if (!Monitor.TryEnter(PacketBatchGate, timeout)) {
             return false;
         }
         try {
             action();
         } finally {
-            Monitor.Exit(queuedPackets);
+            Monitor.Exit(PacketBatchGate);
         }
         return true;
     }
 
     private void ProcessPackets() {
-        lock (queuedPackets) {
+        lock (PacketBatchGate) {
+            List<(FieldPacketHandler handler, GameSession session, ByteReader reader)> batch = packetBatch ??= [];
+            // Taken out first: what arrives while the handlers run is for the next batch.
+            lock (queuedPackets) {
+                batch.AddRange(queuedPackets);
+                queuedPackets.Clear();
+            }
+
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
-            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in queuedPackets) {
+            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
                 // the end, in order, so the field's thread never waits for either itself.
                 if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()) {
@@ -611,9 +625,12 @@ public partial class FieldManager : IField {
                 }
             }
 
-            queuedPackets.Clear();
+            batch.Clear();
             if (held != null) {
-                queuedPackets.AddRange(held);
+                // Before what came meanwhile.
+                lock (queuedPackets) {
+                    queuedPackets.InsertRange(0, held);
+                }
             }
         }
     }
