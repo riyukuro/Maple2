@@ -30,7 +30,11 @@ public class EnchantCostTests {
     private const int Bludgeon = 13000001;
     private const int Earring = 11200001;
 
-    [TestCase(Clothes, 60, 3, 0, 0, 0)]
+    // Rarity 1 to 3 has no row there and cost nothing: it takes rarity 4's.
+    [TestCase(Clothes, 60, 1, 636, 2, 16)]
+    [TestCase(Clothes, 60, 2, 636, 2, 16)]
+    [TestCase(Clothes, 60, 3, 636, 2, 16)]
+    [TestCase(Bludgeon, 70, 3, 1272, 4, 32)]
     [TestCase(Clothes, 60, 4, 636, 2, 16)]
     [TestCase(Clothes, 60, 5, 910, 3, 19)]
     [TestCase(Clothes, 70, 5, 1272, 8, 96)]

@@ -16,6 +16,11 @@ public static class Enchant {
     private static float[] LV_70_ENCHANT_CHAOS_ONYX_MULTIPLIER = [1, 1, 1, 1.333f, 1.333f, 2.25f, 2.25f, 2.25f, 2.25f, 8f, 8f, 12f, 12f, 16f, 16f];
     private static float[] CHAOS_ONYX_RARITY_MULTIPLIER = [0, 0, 1.237f, 1.5548f, 1.9216f, 2.3115f, 2.7794f];
 
+    // The materials have no row for rarity 1 to 3 above level 50, so an enchant there was free: rarity 4 is the floor.
+    private static int CostRarity(Item item) {
+        return item.Metadata.Limit.Level > 50 ? Math.Max(4, item.Rarity) : item.Rarity;
+    }
+
     public static List<IngredientInfo> GetEnchantCost(Item item) {
         List<IngredientInfo> costs = [];
         IngredientInfo onyx = GetOnyxCost(item);
@@ -45,12 +50,7 @@ public static class Enchant {
             cost = cost * ONYX_RARITY_MULTIPLIER[item.Rarity];
             cost = Math.Max(1, Math.Floor(cost));
         } else {
-            switch (item.Rarity) {
-                case 1:
-                case 2:
-                case 3:
-                    // not supported?
-                    break;
+            switch (CostRarity(item)) {
                 case 4:
                     cost = 636;
                     break;
@@ -92,12 +92,7 @@ public static class Enchant {
             cost = cost * CRYSTAL_FRAGMENT_RARITY_MULTIPLIER[item.Rarity];
             cost = Math.Max(1, Math.Floor(cost));
         } else {
-            switch (item.Rarity) {
-                case 1:
-                case 2:
-                case 3:
-                    // not supported?
-                    break;
+            switch (CostRarity(item)) {
                 case 4:
                     cost = 16;
                     break;
@@ -141,11 +136,7 @@ public static class Enchant {
             cost = cost * CHAOS_ONYX_RARITY_MULTIPLIER[item.Rarity];
             cost = Math.Floor(cost);
         } else {
-            switch (item.Rarity) {
-                case 1:
-                case 2:
-                case 3:
-                    break;
+            switch (CostRarity(item)) {
                 case 4:
                     cost = 2;
                     break;
