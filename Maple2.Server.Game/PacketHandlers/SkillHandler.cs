@@ -231,6 +231,10 @@ public class SkillHandler : FieldPacketHandler {
                 SkillHitRules.MaxAttacks(record.Attack.TargetCount, record.Attack.Arrow.NonTarget == SkillTargetType.Owner),
                 session.Config.HeldInterval(record.Motion.MotionProperty, record.CastUid), session.Config.Lag, CastCheckSetting.Enforce);
         if (!taken) {
+            if (session.Config.PointDroppedLog.Count(session.Field.FieldTick) is > 0 and int dropped) {
+                Logger.Information("Attack point dropped, skill {SkillId} of {Player}: AttackPoint={AttackPoint} iteration={Iteration} count={Count} ({Dropped} since the last line)",
+                    record.SkillId, session.PlayerName, attackPoint, iterations, count, dropped);
+            }
             Logger.Debug("Attack point dropped: AttackPoint={AttackPoint} iteration={Iteration} count={Count} at {Position}: {Record}",
                 attackPoint, iterations, count, position, record);
             return;

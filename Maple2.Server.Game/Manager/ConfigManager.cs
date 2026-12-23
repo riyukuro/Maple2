@@ -62,11 +62,12 @@ public class ConfigManager {
     public StunWatch StunWatch => LazyInitializer.EnsureInitialized(ref stunWatch)!; // which of its stuns the client has heard of
     public readonly ClockRate SyncClock = new(ClockRate.SyncBoundMs);
     // The log-only lines of the cast checks and the lines of the casts their timing refused; the log-only lines of the
-    // attack point checks; the lines of the target packet hits skipped; the arrow hits further than the arrow flew, and
+    // attack point checks and the lines of the points dropped; the lines of the target packet hits skipped; the arrow hits further than the arrow flew, and
     // those behind a wall.
     public readonly LogGate CastLog = new();
     public readonly LogGate CastRefusedLog = new();
     public readonly LogGate PointLog = new();
+    public readonly LogGate PointDroppedLog = new();
     public readonly LogGate HitLog = new();
     public readonly LogGate StepLog = new();
     public readonly LogGate WallLog = new();
