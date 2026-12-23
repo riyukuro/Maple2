@@ -1133,16 +1133,6 @@ public class FieldPlayer : Actor<Player> {
             Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
     }
 
-    // Takes a synced position into the move check (MoveWindow.Add): the place to go back to when it is too far.
-    public Vector3? CheckMove(StateSync sync, int tick, long now, bool clockFast, float maxDistance) {
-        // Holding on to an npc, or in its grab, the client syncs a node of the npc, which goes as fast as the npc.
-        if (Field.LivingNpc(AiTargetState.ActorOf(sync)) is { } npc && !MoveRules.TooFar(npc.Position, sync.Position, MoveRules.HoldReach)) {
-            Moves.Carried(tick, sync.Position, now);
-            return null;
-        }
-        return Moves.Add(tick, sync.Position, now, Session.Config.MoveLag, clockFast, maxDistance);
-    }
-
     // The server moves the player itself (PortalPacket.MoveByPortal): the moves it checks start again.
     public void ServerMoved(long now, Vector3? to = null) {
         Moves.ServerMoved(now, to);

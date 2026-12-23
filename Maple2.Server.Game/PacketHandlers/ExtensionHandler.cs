@@ -64,7 +64,7 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
             if (record == null) {
                 return;
             }
-            if (!ride && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)
+            if (MoveCheck.Refuses(session)
                 && !session.Player.Moves.Near(record.Position, Environment.TickCount64, session.Player.MoveBound())) {
                 // The record itself is refused when it comes (UserSyncHandler), and the player is put back then.
                 return;

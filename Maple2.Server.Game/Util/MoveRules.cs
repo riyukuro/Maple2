@@ -22,7 +22,7 @@ public static class MoveRules {
     // A player's fast moves are logged once in this long, with their count.
     public const long LogEveryMs = 10000;
 
-    // With MS2_MOVE_CHECKS=enforce a player is sent back at most once in this long (MoveWindow.PullBackDue); the
+    // While moves are refused a player is sent back at most once in this long (MoveWindow.PullBackDue); the
     // positions in between are measured from the place sent back to all the same (MoveWindow.PulledBack).
     public const long PullBackEveryMs = 500;
 
@@ -72,14 +72,14 @@ public static class MoveRules {
 }
 
 // Whether a fast move is only logged or also refused: the position is not passed on to the other players and the
-// player is put back where the window started (PortalPacket.MoveByPortal). Rides only log either way.
+// player is put back where the window started (PortalPacket.MoveByPortal).
 public enum MoveCheckMode {
     LogOnly,
     Enforce,
 }
 
 public static class MoveCheckSetting {
-    // Environment variable: "enforce" refuses; anything else, or unset, only logs.
+    // Environment variable: "log" (or off, 0, false) only logs; "enforce", anything else, or unset refuses.
     public const string Option = "MS2_MOVE_CHECKS";
 
     // Set once from the environment; the tests set it for a handler test of the enforce path.
@@ -88,7 +88,7 @@ public static class MoveCheckSetting {
     public static bool Enforce => Mode == MoveCheckMode.Enforce;
 
     public static MoveCheckMode Parse(string? value) {
-        return string.Equals(value?.Trim(), "enforce", StringComparison.OrdinalIgnoreCase) ? MoveCheckMode.Enforce : MoveCheckMode.LogOnly;
+        return value?.Trim().ToLowerInvariant() is "log" or "off" or "0" or "false" ? MoveCheckMode.LogOnly : MoveCheckMode.Enforce;
     }
 }
 
@@ -201,7 +201,7 @@ public sealed class MoveWindow {
         return true;
     }
 
-    // MS2_MOVE_CHECKS=enforce refused a position and puts the player back at back: the next position is measured
+    // The check refused a position and puts the player back at back: the next position is measured
     // from back (as after a quiet time, from the last tick taken), with no grace time. A client that does not
     // follow the pull-back has its positions found fast again and not passed on; the honest client's positions
     // written before it got the move are dropped by their sync number (SyncNumberRules). Called after the
