@@ -235,18 +235,30 @@ public class DungeonResultTests {
     }
 
     // The party bool after the room id: the window shows its leave-party button only when it is set
-    // (uidungeonrewarddialog.cpp:562, :637). Set on a clear and on a fail of a player in a party.
-    [TestCase(true, true)]
-    [TestCase(true, false)]
-    [TestCase(false, true)]
-    [TestCase(false, false)]
-    public void Result_NamesTheParty(bool clear, bool inParty) {
+    // (uidungeonrewarddialog.cpp:562, :637). Set on a clear and on a fail of a player in a party; a party of one is none
+    // to the client, which shows none to leave.
+    [TestCase(true, 2)]
+    [TestCase(true, 1)]
+    [TestCase(true, 0)]
+    [TestCase(false, 2)]
+    [TestCase(false, 1)]
+    [TestCase(false, 0)]
+    public void Result_NamesTheParty(bool clear, int members) {
+        bool inParty = members > 1;
         var test = new TestGameSession();
         GameSession session = StartInRoom(test, 10);
-        if (inParty) {
+        if (members > 0) {
             session.Party = new PartyManager(test.World, session);
+            var party = new Party(1, test.AccountId, test.CharacterId, "leader");
+            for (int i = 0; i < members; i++) {
+                long id = test.CharacterId + i;
+                party.Members[id] = new PartyMember {
+                    PartyId = 1,
+                    Info = new PlayerInfo(new CharacterInfo(test.AccountId + i, id, "member" + i, "", "", Gender.Male, Job.Newbie, 60), "", new AchievementInfo(), []),
+                };
+            }
             typeof(PartyManager).GetField("<Party>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(session.Party, new Party(1, test.AccountId, test.CharacterId, "leader"));
+                .SetValue(session.Party, party);
         }
 
         if (clear) {
