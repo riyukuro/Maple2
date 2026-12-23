@@ -8,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
@@ -24,11 +25,15 @@ public class ItemEnchantKrRulesTests {
         return metadata with { Property = metadata.Property with { Tag = tag } };
     }
 
-    private GameSession Login(int rarity, ItemEnchant enchant, int gearId = 11400001, int level = 50, int copies = 0, bool fullBag = false) {
+    private GameSession Login(int rarity, ItemEnchant enchant, int gearId = 11400001, int level = 50, int copies = 0, bool fullBag = false, int dearId = 0) {
         test = new TestGameSession();
         ItemMetadata gearMetadata = TestGameSession.Metadata(gearId, EquipSlot.CL, type: 1);
         gearMetadata = gearMetadata with { Limit = gearMetadata.Limit with { Level = level } };
         gear = test.Store(gearMetadata);
+        if (dearId > 0) {
+            ItemMetadata dearMetadata = TestGameSession.Metadata(dearId, EquipSlot.CL, type: 1);
+            dear = test.Store(dearMetadata with { Limit = dearMetadata.Limit with { Level = 70 } });
+        }
         List<Item> stored = Enumerable.Range(0, copies).Select(_ => test.Store(gearMetadata)).ToList();
         // With a full bag the stacks are of rarity 2, which a refund stack (rarity 1) does not join.
         int materialRarity = fullBag ? 2 : 1;
@@ -60,6 +65,7 @@ public class ItemEnchantKrRulesTests {
     }
 
     private List<long> copyUids = [];
+    private Item dear = null!;
 
     private static int Held(GameSession session, ItemTag tag) => session.Item.Inventory.Find(tag).Sum(item => item.Amount);
 
@@ -127,7 +133,7 @@ public class ItemEnchantKrRulesTests {
         Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(30000));
     }
 
-    // A Peachy try takes the item's own price and its exp is paid back at that price: a tenth of what the tries took.
+    // A Peachy try takes the item's own price, and a tenth of what the tries took comes back.
     [TestCase(1)]
     [TestCase(3)]
     public void Ophelia_PaysBackNewPeachyExpAtTheItemsPrice(int tries) {
@@ -141,18 +147,83 @@ public class ItemEnchantKrRulesTests {
         }
         int spent = 30000 - Held(session, ItemTag.Onix);
         Assert.That(spent, Is.EqualTo(tries * price[ItemTag.Onix]));
-        Assert.That((item.Enchant!.EnchantExp, item.Enchant.ItemPriceExp), Is.EqualTo((tries * 2500, tries * 2500)));
+        Assert.That((item.Enchant!.EnchantExp, item.Enchant.Spent), Is.EqualTo((tries * 2500, new PeachySpent(tries * 2500,
+            tries * price[ItemTag.Onix], tries * price[ItemTag.ChaosOnix], tries * price[ItemTag.CrystalPiece]))));
 
         int cost = Maple2.Server.Core.Formulas.Enchant.GetEnchantCost(item).Single(c => c.Tag == ItemTag.Onix).Amount;
         Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
         Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
 
         Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(30000 - spent - cost + spent / 10));
-        Assert.That((item.Enchant.EnchantExp, item.Enchant.ItemPriceExp), Is.EqualTo((0, 0)));
+        Assert.That((item.Enchant.EnchantExp, item.Enchant.Spent), Is.EqualTo((0, default(PeachySpent))));
+    }
+
+    // Exp made on a cheap item and moved to a dear one by an upgrade scroll gives back a tenth of what the cheap item's
+    // tries took, not of the dear item's price.
+    [Test]
+    public void Ophelia_ExpMovedToADearerItemPaysBackWhatWasSpent() {
+        GameSession session = Login(1, new ItemEnchant(enchants: 6), gearId: 11600001, level: 20, dearId: 15000001);
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        for (int i = 0; i < 3; i++) {
+            Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+        }
+        ItemTag[] tags = [ItemTag.Onix, ItemTag.ChaosOnix, ItemTag.CrystalPiece];
+        Dictionary<ItemTag, int> spent = tags.ToDictionary(tag => tag, tag => 30000 - Held(session, tag));
+
+        Item target = session.Item.Inventory.Get(gear.Uid)!;
+        Item reward = session.Item.Inventory.Get(dear.Uid)!;
+        reward.Rarity = 6;
+        ItemExchangeScroll.CarryUpgrade(test.ServerTableMetadata.EnchantOptionTable, target, reward);
+        Assert.That((reward.Enchant!.EnchantExp, reward.Enchant.Spent), Is.EqualTo((7500, target.Enchant!.Spent)));
+        Assert.That(Maple2.Server.Core.Formulas.Enchant.GetPeachyCost(reward, 6).Single(c => c.Tag == ItemTag.Onix).Amount,
+            Is.GreaterThan(10 * spent[ItemTag.Onix]), "the dear item's price would give back more than was spent");
+
+        Dictionary<ItemTag, int> cost = Maple2.Server.Core.Formulas.Enchant.GetEnchantCost(reward).ToDictionary(c => c.Tag, c => c.Amount);
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, dear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(dear.Uid), Is.True);
+
+        Assert.Multiple(() => {
+            foreach (ItemTag tag in tags) {
+                Assert.That(Held(session, tag), Is.EqualTo(30000 - spent[tag] - cost.GetValueOrDefault(tag) + spent[tag] / 10), $"{tag}");
+            }
+            Assert.That((reward.Enchant!.EnchantExp, reward.Enchant.Spent), Is.EqualTo((0, default(PeachySpent))));
+        });
+    }
+
+    // Fragments paid for in mesos were not taken from the bag: they are not among the spent materials.
+    [Test]
+    public void Peachy_FragmentsPaidInMesosAreNotSpent() {
+        GameSession session = Login(4, new ItemEnchant(enchants: 6));
+        Assert.That(session.Item.Inventory.Consume([new IngredientInfo(ItemTag.CrystalPiece, 29995)]), Is.True);
+        session.Currency.Meso = 1_000_000;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+
+        PeachySpent spent = session.Item.Inventory.Get(gear.Uid)!.Enchant!.Spent;
+        Assert.That(session.Currency.Meso, Is.LessThan(1_000_000));
+        Assert.That((spent.Exp, spent.Onyx, spent.Crystal), Is.EqualTo((2500, 30000 - Held(session, ItemTag.Onix), 5)));
+    }
+
+    // A forced try takes nothing and gives nothing back; it clears the exp with its record.
+    [TestCase(EnchantType.Ophelia)]
+    [TestCase(EnchantType.Peachy)]
+    public void Force_ClearsTheExpAndWhatWasSpent(EnchantType type) {
+        GameSession session = Login(4, new ItemEnchant(enchants: 6, enchantExp: 5000));
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Peachy, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
+        Assert.That(session.Item.Inventory.Get(gear.Uid)!.Enchant!.Spent.Exp, Is.EqualTo(2500));
+        int onyx = Held(session, ItemTag.Onix);
+
+        Assert.That(session.ItemEnchant.StageItem(type, gear.Uid), Is.True);
+        Assert.That(session.ItemEnchant.Enchant(gear.Uid, force: true), Is.True);
+
+        ItemEnchant enchant = session.Item.Inventory.Get(gear.Uid)!.Enchant!;
+        Assert.That((enchant.Enchants, enchant.EnchantExp, enchant.Spent), Is.EqualTo((7, 0, default(PeachySpent))));
+        Assert.That(Held(session, ItemTag.Onix), Is.EqualTo(onyx));
     }
 
     // Exp made while every item cost the same (a stored item has only its total) and exp made since, on one item:
-    // each part comes back at the price it was paid at, also after a save.
+    // the old part comes back at the one price of that time, the new one by what it took, also after a save.
     [Test]
     public void Ophelia_PaysBackOldAndNewExpEachAtItsPrice() {
         GameSession session = Login(4, new ItemEnchant(enchants: 6, enchantExp: 5000), gearId: 11600001);
@@ -165,9 +236,9 @@ public class ItemEnchantKrRulesTests {
         }
         using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
             ItemEnchant stored = db.GetItem(gear.Uid)!.Enchant!;
-            Assert.That((stored.EnchantExp, stored.ItemPriceExp), Is.EqualTo((7500, 2500)));
+            Assert.That((stored.EnchantExp, stored.OlderExp, stored.Spent.Exp, stored.Spent.Onyx), Is.EqualTo((7500, 5000, 2500, spent)));
             ItemEnchant copy = stored.Clone();
-            Assert.That((copy.EnchantExp, copy.ItemPriceExp), Is.EqualTo((7500, 2500)));
+            Assert.That((copy.EnchantExp, copy.Spent), Is.EqualTo((7500, stored.Spent)));
         }
 
         int cost = Maple2.Server.Core.Formulas.Enchant.GetEnchantCost(item).Single(c => c.Tag == ItemTag.Onix).Amount;

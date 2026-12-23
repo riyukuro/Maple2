@@ -354,7 +354,8 @@ public class ItemEnchantManager {
 
         long sends = session.Currency.MesoSends;
         long fee = 0;
-        IReadOnlyList<(long Uid, int Amount)>? take = force ? [] : PlanMaterial(out fee);
+        List<IngredientInfo> materials = [];
+        IReadOnlyList<(long Uid, int Amount)>? take = force ? [] : PlanMaterial(out fee, out materials);
         // The fee is taken in one step, so a spend elsewhere cannot leave it unpaid; given back when nothing is stored.
         if (take == null || fee > 0 && (!LimitBreakRules.CanPay(session.Currency.Meso, fee) || !session.Currency.TryTakeMeso(fee, notify: false))) {
             session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
@@ -394,7 +395,7 @@ public class ItemEnchantManager {
                 if (enchant.EnchantExp > 0) {
                     if (force) {
                         enchant.EnchantExp = 0;
-                    } else if (ExpRefund(enchants, enchant.EnchantExp) is { } made) {
+                    } else if (ExpRefund(enchants, enchant) is { } made) {
                         refund = made;
                         enchant.EnchantExp = 0;
                     } else {
@@ -415,7 +416,7 @@ public class ItemEnchantManager {
                 }
                 break;
             case EnchantType.Peachy:
-                enchant.AddPeachyExp(force ? MaxExp : GainExp[enchants]);
+                enchant.AddPeachyExp(force ? MaxExp : GainExp[enchants], materials);
                 if (enchant.EnchantExp >= MaxExp) {
                     enchant.EnchantExp = 0;
                     ApplyEnchantStats();
@@ -497,15 +498,11 @@ public class ItemEnchantManager {
 
     // The stacks an exp pays back, as new items without rows (the try stores them with the cleared exp); null when one
     // cannot be made.
-    private List<Item>? ExpRefund(int enchants, int exp) {
+    private List<Item>? ExpRefund(int enchants, ItemEnchant enchant) {
         var refund = new List<Item>();
-        // Each part of the exp comes back at the price its tries were paid at: the item's own, or for exp made before
-        // items had their own, the one price of that time.
-        int priced = upgradeItem!.Enchant!.ItemPriceExp;
-        List<IngredientInfo> itemPrice = Core.Formulas.Enchant.GetPeachyCost(upgradeItem, enchants);
-        List<IngredientInfo> fixedPrice = Core.Formulas.Enchant.GetPeachyFixedCost(enchants);
-        foreach ((IngredientInfo ingredient, IngredientInfo before) in itemPrice.Zip(fixedPrice)) {
-            int amount = ItemEnchantRules.ExpPayback(priced, exp - priced, GainExp[enchants], ingredient.Amount, before.Amount);
+        // A tenth of what the tries took, never of the item's price now: the exp may have come from a cheaper item.
+        foreach (IngredientInfo ingredient in Core.Formulas.Enchant.GetPeachyFixedCost(enchants)) {
+            int amount = ItemEnchantRules.ExpPayback(enchant.Spent.Of(ingredient.Tag), enchant.OlderExp, GainExp[enchants], ingredient.Amount);
             if (amount <= 0 || !TagItemIds.TryGetValue(ingredient.Tag, out int id) ||
                 !session.ItemMetadata.TryGet(id, out ItemMetadata? metadata)) {
                 continue;
@@ -521,9 +518,11 @@ public class ItemEnchantManager {
         return refund;
     }
 
-    // The bag stacks this try uses up and the meso fee, or null when the charges, a copy or a catalyst is missing.
-    private IReadOnlyList<(long Uid, int Amount)>? PlanMaterial(out long fee) {
+    // The bag stacks this try uses up, the meso fee and the materials among the stacks (without those the fee pays), or
+    // null when the charges, a copy or a catalyst is missing.
+    private IReadOnlyList<(long Uid, int Amount)>? PlanMaterial(out long fee, out List<IngredientInfo> consume) {
         fee = 0;
+        consume = new List<IngredientInfo>(catalysts.Count);
         if (upgradeItem?.Enchant == null) {
             return null;
         }
@@ -544,7 +543,6 @@ public class ItemEnchantManager {
             }
 
             // Missing Crystal Fragments are paid in mesos, as the client's ingredient list shows (s_itemenchant_fee).
-            List<IngredientInfo> consume = new(catalysts.Count);
             foreach (IngredientInfo catalyst in catalysts) {
                 int amount = catalyst.Amount;
                 if (catalyst.Tag == ItemTag.CrystalPiece) {

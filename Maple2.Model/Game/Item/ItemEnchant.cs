@@ -4,6 +4,16 @@ using Maple2.Tools;
 
 namespace Maple2.Model.Game;
 
+// What the Peachy tries of an item's current exp really took from the bag, and the exp they made.
+public readonly record struct PeachySpent(int Exp, int Onyx, int ChaosOnyx, int Crystal) {
+    public int Of(ItemTag tag) => tag switch {
+        ItemTag.Onix => Onyx,
+        ItemTag.ChaosOnix => ChaosOnyx,
+        ItemTag.CrystalPiece => Crystal,
+        _ => 0,
+    };
+}
+
 public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     public static readonly ItemEnchant Default = new ItemEnchant();
 
@@ -13,12 +23,16 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
         get => enchantExp;
         set {
             enchantExp = value;
-            ItemPriceExp = Math.Clamp(ItemPriceExp, 0, Math.Max(0, value));
+            if (value <= 0) {
+                Spent = default;
+            }
         }
     }
-    // The part of EnchantExp made by tries at the item's own Peachy price. The rest is older: it was made while every
-    // item cost the same, and is paid back at that price. Server only, never sent.
-    public int ItemPriceExp { get; private set; }
+    // The materials spent on EnchantExp, cleared with it. They are kept as amounts and not worked out from the item at
+    // the payback: the exp can move to a dearer item (an exchange scroll), and a sale takes less. Exp beyond Spent.Exp
+    // is older than this record: it was made while every item cost the same. Server only, never sent.
+    public PeachySpent Spent { get; private set; }
+    public int OlderExp => Math.Max(0, EnchantExp - Spent.Exp);
     // Enchant based peachy charges, otherwise always require 10 charges
     public byte EnchantCharges { get; set; }
     public int Charges { get; set; }
@@ -26,9 +40,9 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     public readonly Dictionary<BasicAttribute, BasicOption> BasicOptions;
 
     public ItemEnchant(int enchants = 0, int enchantExp = 0, byte enchantCharges = 1, int charges = 0,
-                       Dictionary<BasicAttribute, BasicOption>? basicOptions = null, int itemPriceExp = 0) {
+                       Dictionary<BasicAttribute, BasicOption>? basicOptions = null, PeachySpent spent = default) {
         Enchants = enchants;
-        ItemPriceExp = itemPriceExp;
+        Spent = spent;
         EnchantExp = enchantExp;
         EnchantCharges = enchantCharges;
         Charges = charges;
@@ -36,14 +50,16 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
     }
 
     public ItemEnchant Clone() {
-        return new ItemEnchant(Enchants, EnchantExp, EnchantCharges, Charges, new Dictionary<BasicAttribute, BasicOption>(BasicOptions), ItemPriceExp);
+        return new ItemEnchant(Enchants, EnchantExp, EnchantCharges, Charges, new Dictionary<BasicAttribute, BasicOption>(BasicOptions), Spent);
     }
 
-    // The exp of one Peachy try, paid at the item's own price.
-    public void AddPeachyExp(int gain) {
-        int priced = ItemPriceExp + gain;
+    // The exp of one Peachy try and the materials it took.
+    public void AddPeachyExp(int gain, IReadOnlyCollection<IngredientInfo> taken) {
         EnchantExp += gain;
-        ItemPriceExp = priced;
+        Spent = new PeachySpent(Spent.Exp + gain, Spent.Onyx + Taken(ItemTag.Onix), Spent.ChaosOnyx + Taken(ItemTag.ChaosOnix),
+            Spent.Crystal + Taken(ItemTag.CrystalPiece));
+
+        int Taken(ItemTag tag) => taken.Where(material => material.Tag == tag).Sum(material => material.Amount);
     }
 
     public void WriteTo(IByteWriter writer) {
