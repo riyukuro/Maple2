@@ -658,6 +658,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
         FieldPlayer player = test.Session.Player;
         typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(player, Log.ForContext<Player>());
         typeof(FieldPlayer).GetField("regenClock", Any)!.SetValue(player, new RegenClock());
+        // A few recorded hits land on the player: one that cannot be evaded takes health, names its dealer and tells the world.
+        typeof(Actor<Player>).GetField("DamageDealers", Any)!.SetValue(player, new ConcurrentDictionary<int, DamageRecordTarget>());
+        typeof(FieldPlayer).GetField("healthSync", Any)!.SetValue(player, new HealthSyncClock());
         typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(player, self == 0 ? 900 : self);
         foreach (BasicAttribute attribute in new[] { BasicAttribute.Health, BasicAttribute.Spirit, BasicAttribute.Stamina }) {
             player.Stats.Values[attribute].AddTotal(1_000_000_000);
