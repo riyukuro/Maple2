@@ -93,7 +93,8 @@ public class WorldServer : ILoginGate {
         StartWorldEvents();
         StartWorldBossEvents();
         ScheduleGameEvents();
-        FieldPlotExpiryCheck();
+        // Not at once: a Game server that ran before this start is told of a plot taken back only once it has registered.
+        scheduler.Schedule(FieldPlotExpiryCheck, PlotRetryDelay);
         scheduler.ScheduleRepeated(SweepUnownedItems, TimeSpan.FromDays(1));
         scheduler.ScheduleRepeated(() => this.clubLookup.ExpireStaged(DateTime.Now), TimeSpan.FromMinutes(1));
         thread = new Thread(Loop);
