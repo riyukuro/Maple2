@@ -222,6 +222,21 @@ public class SkillTargetShapeTests {
         Assert.That(budget.TakeStep(1, At(2000), At(2050), 1800, Fast).Over, Is.EqualTo(0), "it can be there by now");
     }
 
+    // The time such a step misses does not fit a long: where the conversion wraps (.NET 8) the whole step was taken, and with
+    // log the arrow had no limit after it.
+    [TestCase(1e18f)]
+    [TestCase(1e30f)]
+    [TestCase(float.MaxValue)]
+    public void AStepLongerThanAnyMapIsLost(float far) {
+        foreach (bool refuse in new[] { true, false }) {
+            SkillHitBudget budget = Declared(1);
+            Assert.That(budget.TakeStep(1, At(0), At(far), 0, Fast, new ArrowLag(), refuse).Lost, Is.True);
+            Assert.That(budget.TakeStep(1, At(0), At(3000), 0, Fast, null, refuse).Over, Is.EqualTo(2700).Within(0.1f), "and the next one is held as before");
+        }
+        SkillHitBudget there = Declared(2);
+        Assert.That(there.TakeStep(2, At(-far), At(far), 0, Fast, new ArrowLag()).Lost, Is.True);
+    }
+
     // With log the arrow goes on from where the client put it; the step still says where it would have ended.
     [Test]
     public void WithLogTheArrowGoesOnAsTheClientPutIt() {

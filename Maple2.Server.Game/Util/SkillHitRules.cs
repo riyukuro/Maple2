@@ -878,6 +878,9 @@ public sealed class SkillHitBudget {
     // of its chain fly before it.
     public readonly record struct ArrowShot(long Since, Vector3 Position, Vector3 Owner, Vector3? Target = null, int Link = 0);
 
+    // Longer than any map (chosen here).
+    private const float MaxWay = 1e6f;
+
     private sealed class Attack(byte attackPoint, int targetId, long since, ArrowShot? shot) {
         public readonly byte AttackPoint = attackPoint;
         public readonly int TargetId = targetId;
@@ -1075,6 +1078,10 @@ public sealed class SkillHitBudget {
             toLast = MathF.Min(MathF.Min(Vector3.Distance(last, cast), Vector3.Distance(last, shot.Position)), SkillHitRules.DistanceToLine(last, shot.Owner, owner));
         }
         float length = Vector3.Distance(last, current);
+        // Points so far apart that a float does not hold the way: no arrow's, and the sums below would not hold either.
+        if (flight.Speed > 0 && toLast + length is not < MaxWay) {
+            return new ArrowStep(last, MaxWay, true);
+        }
         float left = float.PositiveInfinity;
         if (flight.Speed > 0) {
             left = SkillHitRules.ArrowLimit(flight.Speed, tick - attack.Since) + flight.Slack + (attack.Shot?.Link ?? 0) * SkillHitRules.TargetMargin - attack.Flown;
