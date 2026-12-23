@@ -55,8 +55,12 @@ internal class Quest {
             Track = Track,
         };
 
-        for (int i = 0; i < Conditions.Count; i++) {
-            quest.Conditions.Add(i, Conditions[i].Convert(metadata.Conditions[i]));
+        // The quest's conditions as its data has them now, each with its stored counter: a condition added to the data since
+        // starts at 0, and one no longer in it is left out.
+        for (int i = 0; i < metadata.Conditions.Length; i++) {
+            quest.Conditions.Add(i, Conditions.TryGetValue(i, out QuestCondition? stored)
+                ? stored.Convert(metadata.Conditions[i])
+                : new Maple2.Model.Game.Quest.Condition(metadata.Conditions[i]));
         }
 
         return quest;
