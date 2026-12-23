@@ -1365,6 +1365,8 @@ public sealed class TestGameSession {
         typeof(FieldManager).GetField("fieldFunctionInteracts", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldFunctionInteract>());
         typeof(FieldManager).GetField("fieldItems", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldItem>());
         typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
+        // A leaving player's fed pets are looked for among these.
+        typeof(FieldManager).GetField("<Pets>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldPet>());
         typeof(FieldManager).GetField("fieldInstruments", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldInstrument>());
         // The maids of the placed cubes (none): a removed cube asks for its maid.
         System.Reflection.FieldInfo maids = typeof(FieldManager).GetField("maids", Any)!;

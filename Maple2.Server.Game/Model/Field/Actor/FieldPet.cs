@@ -370,14 +370,17 @@ public sealed class FieldPet : FieldNpc {
     // A fed wild pet grows hungry again (PetRules.FallenTaming): one step at once after the first feed, then one a
     // second. It ends too when its tamer dies, leaves the field or goes past TamingPetValidDistance.
     private void UpdateTaming(long tickCount) {
-        if (tamer is not { } fedBy || IsDead) {
-            return;
-        }
-        if (TamerGone(fedBy)) {
-            EndTaming();
+        if (tamer == null) {
             return;
         }
         lock (tamingLock) {
+            if (tamer is not { } fedBy || IsDead) {
+                return;
+            }
+            if (TamerGone(fedBy)) {
+                EndTaming();
+                return;
+            }
             if (tickCount < nextTamingFallTick) {
                 return;
             }
@@ -400,11 +403,22 @@ public sealed class FieldPet : FieldNpc {
         if (fedBy is not FieldPlayer player) {
             return false;
         }
-        if (player.IsDead || !Field.Players.ContainsKey(player.ObjectId)) {
+        // A player who left and came back is another FieldPlayer with the same object id.
+        if (player.IsDead || !Field.Players.TryGetValue(player.ObjectId, out FieldPlayer? present) || present != player) {
             return true;
         }
         float range = Constants.TamingPetValidDistance;
         return range > 0 && Vector2.DistanceSquared(new Vector2(player.Position.X, player.Position.Y), new Vector2(Position.X, Position.Y)) > range * range;
+    }
+
+    // A player left the field: the pet they fed is hungry again at once. A field without players updates no pet, so the
+    // next one to enter would find it still fed.
+    internal void TamerLeft(FieldPlayer player) {
+        lock (tamingLock) {
+            if (tamer == player && !IsDead) {
+                EndTaming();
+            }
+        }
     }
 
     // The wild pet is hungry again: no points and no tamer, which takes its size and its taming effects back. The

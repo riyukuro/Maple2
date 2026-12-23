@@ -2325,6 +2325,9 @@ public partial class FieldManager {
         if (Players.TryRemove(objectId, out fieldPlayer)) {
             CommitPlot(fieldPlayer.Session);
             fieldPlayer.Session.Ride.LeaveField(this);
+            foreach (FieldPet pet in Pets.Values) {
+                pet.TamerLeft(fieldPlayer);
+            }
             foreach (FieldReactor reactor in fieldReactors.Values) {
                 reactor.Leave(fieldPlayer.Session.CharacterId);
             }

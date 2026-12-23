@@ -7,7 +7,9 @@ using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
@@ -226,6 +228,43 @@ public class WildPetTamingTests : NpcCastFixture {
         Assert.Multiple(() => {
             Assert.That(Syncs(other), Is.EqualTo(new[] { (0, 0) }));
             Assert.That((pet.TamerId, pet.TamingPoint, pet.BattleState.TargetId), Is.EqualTo((0, 0, 0)));
+        });
+    }
+
+    // A field without players updates no pet: the leave itself ends the feeding, or the next one to enter would be sent a
+    // pet that is still fed.
+    [Test]
+    public void ATamerWhoLeaves_EndsTheFeedingAtOnce() {
+        FieldEntryTests.Complete(Field);
+        typeof(FieldManager).GetField("<Rps>k__BackingField", Any)!.SetValue(Field, new RpsMatchTable());
+        typeof(FieldManager).GetField("<CoupleDance>k__BackingField", Any)!.SetValue(Field, new CoupleDanceMatchTable());
+        test.Session.Ride = new RideManager(test.Session);
+        TestGameSession other = Another(77, -100);
+        other.Session.Ride = new RideManager(other.Session);
+        Feed();
+        other.TakeSent();
+        Assert.That(Field.RemovePlayer(77, out _), Is.True);
+        Assert.That((pet.TamerId, pet.TamingPoint), Is.EqualTo((feeder, 3000)), "another player's leave");
+        Field.Players[77] = other.Session.Player;
+
+        Assert.That(Field.RemovePlayer(feeder, out _), Is.True);
+        Assert.Multiple(() => {
+            Assert.That((pet.TamerId, pet.TamingPoint), Is.EqualTo((0, 0)));
+            Assert.That(Syncs(other), Is.EqualTo(new[] { (0, 0) }));
+        });
+    }
+
+    // A player keeps the object id from map to map, but each entry makes a new FieldPlayer.
+    [Test]
+    public void ATamerWhoComesBack_FindsAHungryPet() {
+        Feed();
+        Run(600);
+        Field.Players.TryRemove(feeder, out _);
+        TestGameSession back = Another(feeder, 100);
+        Run(100);
+        Assert.Multiple(() => {
+            Assert.That(Syncs(back), Is.EqualTo(new[] { (0, 0) }));
+            Assert.That(pet.TamerId, Is.EqualTo(0));
         });
     }
 
