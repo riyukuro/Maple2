@@ -78,6 +78,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
     private readonly Dictionary<string, int> notes = new();
     private readonly Dictionary<string, int> wire = new(); // target packets by the form the client wrote and what the data says of the attack
     private long now;
+    private CultureInfo culture = CultureInfo.InvariantCulture;
 
     [OneTimeSetUp]
     public void Load() {
@@ -116,9 +117,17 @@ public class RecordedHitsDataTests : TriggerTestBase {
         }
     }
 
+    [SetUp]
+    public void ReadNumbersAsWritten() {
+        culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+    }
+
+    [TearDown]
+    public void RestoreCulture() => CultureInfo.CurrentCulture = culture;
+
     [Test]
     public void TheServerTakesTheHitsTheOriginalTook() {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         notes.Clear();
         handler = null!;
         string[] lines = System.IO.File.ReadAllLines(recording);
@@ -191,6 +200,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
         Assert.That(hits, Is.GreaterThan(0));
         // What is left in the GMS2 set: 11 hits for nothing on objects the recording never added, and 2 on targets that moved.
         Assert.That(refusedPaid, Is.LessThanOrEqualTo(set == "kms2" ? 0 : 13), summary);
+        Assert.That(refused, Is.LessThanOrEqualTo(set == "kms2" ? 0 : 196), summary);
     }
 
     // Where the recording puts the player and the npcs; false for a line of another kind.
@@ -238,7 +248,6 @@ public class RecordedHitsDataTests : TriggerTestBase {
     // where the original server last had it; it may have walked on since, so the place it had next counts too.
     [Test]
     public void TheServersRegionsReachTheNpcsTheOriginalsReached() {
-        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         notes.Clear();
         handler = null!;
         string[][] lines = System.IO.File.ReadLines(recording).Select(line => line.Split('\t')).ToArray();
@@ -373,6 +382,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
         // What is left in the GMS2 set: 76 hits on two dummies in the first 3 ms they stood there (their box is 1000 under
         // the ground and no region hits them later), and npcs on the move or within a unit of the area's edge.
         Assert.That(wrong, Is.LessThanOrEqualTo(set == "kms2" ? 0 : 130), summary);
+        Assert.That(missed, Is.LessThanOrEqualTo(set == "kms2" ? 4 : 639), summary);
     }
 
     private static Vector3 At(string[] f, int i) => new(float.Parse(f[i]), float.Parse(f[i + 1]), float.Parse(f[i + 2]));
