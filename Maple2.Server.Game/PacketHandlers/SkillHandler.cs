@@ -388,8 +388,9 @@ public class SkillHandler : FieldPacketHandler {
             : new SkillHitBudget.ArrowFlight(SkillHitRules.ArrowSpeed(paths), slack, record.CastPosition, session.Player.Position);
     }
 
-    private static List<FieldBoxColliderEntity> StepWalls(GameSession session, Vector3 from, Vector3 to) =>
-        SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field.TriggerObjects, session.Field.FieldTick);
+    // since: the earliest time the packet can have been made at, when a trigger's wall may not have stood yet.
+    private static List<FieldBoxColliderEntity> StepWalls(GameSession session, Vector3 from, Vector3 to, long since) =>
+        SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field.TriggerObjects, since);
 
     // Declares each tag's attack and arrow: the arrow index is m_n84, the first tag's Unknown and a linked tag's
     // Index (a linked bounce carries 0, stateskill.cpp:2777-2781), so a region path finds its arrow's key.
@@ -483,6 +484,7 @@ public class SkillHandler : FieldPacketHandler {
         // off the area, or any object of a packet whose area is off, is skipped (SkillHitRules.TargetMargin and the
         // others). The step ends where the arrow can have flown to since it was fired (TakeStep) and at a wall.
         HitRefusal packetRefusal = HitRefusal.None;
+        (long arrived, long since) = packet.Times(session.Field.FieldTick);
         Prism area;
         // What the arrow checks leave of the step, with their refusal (Step, Wall; None: all of it) and whether it holds or
         // is only logged, and how far the step went past it.
@@ -500,7 +502,7 @@ public class SkillHandler : FieldPacketHandler {
             if (packetRefusal == HitRefusal.None) {
                 // The magics of a magicControl cast fly around a guide the player moves: logged only, no retail run has one.
                 bool refuseStep = ArrowCheckSetting.Refuse && magicGuide == null;
-                SkillHitBudget.ArrowStep step = record.Hits.TakeStep(targetUid, impactPosition, impactPosition2, packet.Times(session.Field.FieldTick).Arrived,
+                SkillHitBudget.ArrowStep step = record.Hits.TakeStep(targetUid, impactPosition, impactPosition2, arrived,
                     Flight(session, record, paths, targetUid), magicGuide == null ? session.Config.ArrowLag : null, refuseStep);
                 Vector3 end = step.End;
                 if (step.Over > 0) {
@@ -514,10 +516,10 @@ public class SkillHandler : FieldPacketHandler {
                     Vector3 stop = end;
                     bool past = false;
                     if (record.Hits.StoppedAt(targetUid) is { } stood) {
-                        wall = SkillHitRules.StepBlocker(stood, impactPosition, StepWalls(session, stood, impactPosition));
+                        wall = SkillHitRules.StepBlocker(stood, impactPosition, StepWalls(session, stood, impactPosition, since));
                         past = wall != null;
                     }
-                    wall ??= SkillHitRules.StepBlocker(impactPosition, end, StepWalls(session, impactPosition, end), out stop);
+                    wall ??= SkillHitRules.StepBlocker(impactPosition, end, StepWalls(session, impactPosition, end, since), out stop);
                     bool refuseWall = refuseStep && !SkillHitRules.Curved(paths);
                     // A wall that is only logged does not hide a step that is cut.
                     if (wall != null && (refuseWall || !arrowHolds)) {
@@ -556,7 +558,7 @@ public class SkillHandler : FieldPacketHandler {
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
                 found.Where(actor => actor != null && actor != record.Caster).SelectMany(actor => SkillHitRules.HitPlaces(actor!, session.Field.FieldTick)))
-                .Standing(session.Field.TriggerObjects, session.Field.FieldTick)
+                .Standing(session.Field.TriggerObjects, since)
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.

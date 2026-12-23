@@ -403,11 +403,14 @@ public class SkillAttackHitTests : TriggerTestBase {
     }
 
     // A wall that is a trigger mesh stands only while the map's triggers show it, and for a client on a slow line not at
-    // once: hidden or just shown, a hit past it pays, an arrow's and a region's.
-    [TestCase(false, 60_000, true)]
-    [TestCase(true, 100, true)]
-    [TestCase(true, 60_000, false)]
-    public void ATriggerMesh_IsAWallOnlyWhileShown(bool shown, int ms, bool pays) {
+    // once: hidden or just shown, a hit past it pays, an arrow's and a region's. A hit that comes in a burst after a silence
+    // may have been made before the wall was shown.
+    [TestCase(false, 60_000, 0, true)]
+    [TestCase(true, 100, 0, true)]
+    [TestCase(true, 60_000, 0, false)]
+    [TestCase(true, 5000, 4000, true)]
+    [TestCase(true, 5000, 0, false)]
+    public void ATriggerMesh_IsAWallOnlyWhileShown(bool shown, int ms, int silence, bool pays) {
         const string entity = "0123456789abcdef0123456789abcdef";
         foreach (bool arrow in new[] { true, false }) {
             if (arrow) {
@@ -419,8 +422,10 @@ public class SkillAttackHitTests : TriggerTestBase {
             SetTriggers(new Dictionary<string, int> { [entity] = 3000 }, new Ms2TriggerMesh(1, 3000, shown, false));
             Field.TriggerObjects.Meshes[3000].ShownTick = Field.FieldTick - ms;
             Wall(between: true, entity);
+            late = silence;
             Target(arrow ? new Vector3(0, 0, 50) : Vector3.Zero, arrow ? new Vector3(0, -390, 50) : Vector3.Zero, arrow ? -Vector3.UnitY : Vector3.Zero, npc.ObjectId);
             Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays), arrow ? "arrow" : "region");
+            late = 0;
         }
     }
 

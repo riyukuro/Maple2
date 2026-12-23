@@ -707,7 +707,8 @@ public static class SkillHitRules {
     public const long MeshShownMs = 2000;
 
     // Leaves out the colliders the map's triggers have hidden, or shown only now: the client moves the shapes of a hidden
-    // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746).
+    // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746). tick: when
+    // the ray can have been cast at the earliest.
     public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, TriggerCollection? triggers, long tick) {
         if (triggers == null) {
             return boxes;
