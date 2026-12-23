@@ -127,6 +127,26 @@ public class PetRulesTests {
         Assert.That(PetRules.Pacified(before, after, max), Is.EqualTo(expected));
     }
 
+    [TestCase(0, 1000, 3000)] // the first 1000 point candy, as the original server played it
+    [TestCase(0, 2000, 3000)]
+    [TestCase(0, 9000, 9000)]
+    [TestCase(0, 0, 0)] // a trap has no points
+    [TestCase(2900, 0, 2900)]
+    [TestCase(2900, 1000, 3900)]
+    [TestCase(9500, 1000, 10000)]
+    public void Fed_TheFirstCandyGives3000(int before, int skillPoint, int expected) {
+        Assert.That(PetRules.Fed(before, skillPoint, 10000), Is.EqualTo(expected));
+    }
+
+    [TestCase(3000, 2900)]
+    [TestCase(100, 0)]
+    [TestCase(50, 0)]
+    [TestCase(9999, 9899)]
+    [TestCase(10000, 10000)] // full: held for the trap
+    public void FallenTaming_TakesOneStep_ButNotFromAFullGauge(int point, int expected) {
+        Assert.That(PetRules.FallenTaming(point, 10000), Is.EqualTo(expected));
+    }
+
     // The item a wild pet spawns as and is caught as, among the items that name the pet (Property.PetId): many pets have
     // more than one (61000002 the Slime and its 61020002 variant), and 90000794 asks for the caught 61000002.
     [TestCase(61000002, new[] { 61000002, 61020002 }, 61000002)]

@@ -129,4 +129,28 @@ public static class PetRules {
     public static bool Pacified(int pointBefore, int pointAfter, int maxPoint) {
         return pointBefore < maxPoint && pointAfter >= maxPoint;
     }
+
+    // A wild pet's taming points as the original server played them (KMS2, seven feeds of the 1000 point candy
+    // 63000000): the first candy on a hungry pet brought it to 3000, though the hit counts 1000, and the points then
+    // fell by 100 a second (174 steps, all of 100, 1.01 s apart in the middle) until they were gone, 30 s later. No
+    // table holds either number (TamingPetEscapeRate is 0).
+    // STILL-OPEN: no pet was fed twice there, nor with the 2000 point candy: a later feed adds the points of its skill,
+    // and a skill worth more than 3000 gives its own on the first.
+    public const int FirstFeedPoint = 3000;
+    public const int TamingFallPoint = 100;
+    public const int TamingFallMs = 1000;
+
+    public static int Fed(int pointBefore, int skillPoint, int maxPoint) {
+        if (skillPoint <= 0) {
+            return pointBefore;
+        }
+        int point = pointBefore <= 0 ? Math.Max(FirstFeedPoint, skillPoint) : pointBefore + skillPoint;
+        return Math.Min(point, maxPoint);
+    }
+
+    // The points after one second. A full gauge is held: a docile pet waits for its trap, which needs the full gauge.
+    // STILL-OPEN: how long the original server held it (no play shows a full gauge; TamingPetEscapeTime is 300).
+    public static int FallenTaming(int point, int maxPoint) {
+        return point >= maxPoint ? point : Math.Max(0, point - TamingFallPoint);
+    }
 }

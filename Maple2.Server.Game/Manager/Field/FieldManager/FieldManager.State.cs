@@ -2641,6 +2641,7 @@ public partial class FieldManager {
         }
         foreach (FieldPet fieldPet in Pets.Values) {
             added.Session.Send(FieldPacket.AddPet(fieldPet));
+            fieldPet.SendTaming(added);
         }
         foreach (FieldReactor reactor in fieldReactors.Values) {
             added.Session.Send(ReactorPacket.Add(reactor.ObjectId, reactor.Name, reactor.Metadata.Id, reactor.Position, reactor.Rotation,
