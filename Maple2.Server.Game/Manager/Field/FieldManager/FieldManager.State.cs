@@ -777,6 +777,7 @@ public partial class FieldManager {
 
     public FieldInteract? AddInteract(string entityId, InteractObject interact) {
         if (!TableMetadata.InteractObjectTable.Entries.TryGetValue(interact.InteractId, out InteractObjectMetadata? metadata)) {
+            logger.Warning("Map {MapId}: interact object {EntityId} not made, interactobject.xml has no row {InteractId}", MapId, entityId, interact.InteractId);
             return null;
         }
         IInteractObject interactObject = interact switch {
