@@ -373,6 +373,9 @@ public class SkillHandler : FieldPacketHandler {
         return tags;
     }
 
+    private static List<FieldBoxColliderEntity> StepWalls(GameSession session, Vector3 from, Vector3 to) =>
+        SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field.TriggerObjects, session.Field.FieldTick);
+
     // Declares each tag's attack and arrow: the arrow index is m_n84, the first tag's Unknown and a linked tag's
     // Index (a linked bounce carries 0, stateskill.cpp:2777-2781), so a region path finds its arrow's key.
     public static void DeclarePointTags(SkillHitBudget hits, byte attackPoint, int iterations, IEnumerable<List<TargetRecord>> tags, long tick = 0) {
@@ -481,15 +484,33 @@ public class SkillHandler : FieldPacketHandler {
                 Logger.Information("Arrow step {Over} further than its path flies in the time ({Action}): from {Last} to {Current}, taken to {End}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
                     step.Over, !refuseStep ? "logged only" : step.Lost ? "refused" : "cut", impactPosition, impactPosition2, step.End, unloggedSteps, targetUid, session.PlayerName, record);
             }
-            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, step.End, direction);
-            // The client stops an arrow with rayPhysxTest short of a wall (SkillHitRules.StepBlocker); a step through one
-            // is logged only, its hits pay.
-            if (packetRefusal == HitRefusal.None && record.Attack.Arrow.RayPhysXTest
-                && SkillHitRules.StepBlocker(impactPosition, impactPosition2, SkillHitRules.StepBoxes(session.Field.AccelerationStructure, impactPosition, impactPosition2)) is { } wall
-                && session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unloggedWalls) {
-                Logger.Information("Arrow step through a box collider the client's ray stops at (logged only): from {Last} to {Current}, {Kind} {Box} {Min}-{Max}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                    impactPosition, impactPosition2, wall.IsWhiteBox ? "whitebox" : "cube", wall.Id, wall.Bounds.Min, wall.Bounds.Max, unloggedWalls, targetUid, session.PlayerName, record);
+            // The client stops an arrow with rayPhysxTest short of a wall (SkillHitRules.StepBlocker), where it ends: the
+            // step ends there too, and a later one that starts past that wall hits nothing.
+            // The ray runs along the arrow's direction, which on a curved path is not the step's: logged only there.
+            Vector3 end = step.End;
+            if (packetRefusal == HitRefusal.None && record.Attack.Arrow.RayPhysXTest) {
+                Vector3? stoppedAt = record.Hits.StoppedAt(targetUid);
+                FieldBoxColliderEntity? wall = null;
+                if (stoppedAt is { } stood) {
+                    wall = SkillHitRules.StepBlocker(stood, impactPosition, StepWalls(session, stood, impactPosition));
+                }
+                bool past = wall != null;
+                Vector3 stop = stoppedAt ?? end;
+                wall ??= SkillHitRules.StepBlocker(impactPosition, end, StepWalls(session, impactPosition, end), out stop);
+                if (wall != null) {
+                    bool refuseWall = refuseStep && !SkillHitRules.Curved(paths);
+                    if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unloggedWalls) {
+                        Logger.Information("Arrow step through a box collider the client's ray stops at ({Action}): from {Last} to {Current}, {Kind} {Box} {Box2}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
+                            !refuseWall ? "logged only" : past ? "refused" : "cut", impactPosition, end, wall.IsWhiteBox ? "whitebox" : "cube", wall.Id, SkillHitRules.ClientBox(wall), unloggedWalls, targetUid, session.PlayerName, record);
+                    }
+                    if (refuseWall) {
+                        record.Hits.StopArrow(targetUid, stop);
+                        end = stop;
+                        packetRefusal = past ? HitRefusal.Wall : HitRefusal.None;
+                    }
+                }
             }
+            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, end, direction);
         } else {
             if (!SkillHitRules.AnyFacing(record.Attack.Range) && !SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
                 packetRefusal = HitRefusal.Facing;

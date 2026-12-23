@@ -179,6 +179,18 @@ public class SightBlockerTests {
         });
     }
 
+    // The step ends 5 short of the nearest box on its way, whatever the order they come in, as the client's ray does.
+    [Test]
+    public void AnArrowStep_EndsShortOfTheNearestBox() {
+        var from = new Vector3(0, 0, 50);
+        FieldBoxColliderEntity behind = Box(new Vector3(450, -500, -150), new Vector3(550, 500, 300));
+        Assert.That(SkillHitRules.StepBlocker(from, new Vector3(600, 0, 50), [behind, Floor, Wall], out Vector3 stop), Is.SameAs(Wall));
+        Assert.That(stop.X, Is.EqualTo(250 + SkillHitRules.StepWallMargin - SkillHitRules.StepWallStop).Within(0.1f));
+        Assert.That((stop.Y, stop.Z), Is.EqualTo((0f, 50f)));
+        Assert.That(SkillHitRules.StepBlocker(from, new Vector3(200, 0, 50), [Wall], out stop), Is.Null);
+        Assert.That(stop, Is.EqualTo(new Vector3(200, 0, 50)), "nothing on the way");
+    }
+
     [Test]
     public void AnArrowStep_IntoTheFloorPastTheMargin_IsFound() {
         var from = new Vector3(0, 0, 50);

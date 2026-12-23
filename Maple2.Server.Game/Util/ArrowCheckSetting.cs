@@ -1,7 +1,7 @@
 namespace Maple2.Server.Game.Util;
 
 // Whether the arrow checks refuse or only log: how far an arrow may have flown since the server last heard of it
-// (SkillHitBudget.TakeStep).
+// (SkillHitBudget.TakeStep), and the wall it ends at (SkillHitRules.StepBlocker).
 public static class ArrowCheckSetting {
     // Environment variable: "log" (or "off", "0", "false") only logs what would be refused; anything else, or unset, refuses.
     public const string Option = "MS2_ARROW_CHECKS";

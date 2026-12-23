@@ -265,11 +265,12 @@ public static class SkillHitRules {
     // the way. Chosen here.
     public const float CurvedSpeed = 2f;
 
+    // Whether one of the paths bends at control points.
+    public static bool Curved(IReadOnlyList<MagicPath>? paths) =>
+        paths?.Any(path => path.ControlValue0 != Vector3.Zero || path.ControlValue1 != Vector3.Zero) == true;
+
     // The fastest an arrow of these paths flies, 0 when no path moves.
-    public static float ArrowSpeed(IReadOnlyList<MagicPath>? paths) {
-        bool curved = paths?.Any(path => path.ControlValue0 != Vector3.Zero || path.ControlValue1 != Vector3.Zero) == true;
-        return Velocity(paths) * (curved ? CurvedSpeed : DeflectedSpeed);
-    }
+    public static float ArrowSpeed(IReadOnlyList<MagicPath>? paths) => Velocity(paths) * (Curved(paths) ? CurvedSpeed : DeflectedSpeed);
 
     // How far an arrow of this speed can have flown in this time between two arrivals.
     public static float ArrowLimit(float speed, long ms) => speed * (Math.Max(0, ms) + StepArrivalAllowanceMs) / 1000f + TargetMargin;
@@ -593,14 +594,26 @@ public static class SkillHitRules {
     // The client moves an arrow with rayPhysxTest frame by frame (CMagic::FUN_14145ec50, magicdata.cpp:1011-1019): a
     // PhysX ray (groups 0x201) from the arrow's point along its direction over the frame's step and 1 more stops it 5
     // short of what it hits, and the arrow goes no further. A target packet's step (m_ptLast to m_ptCurrent, :1961) is
-    // one frame's, so an honest step never enters a box the ray tests. The first box collider (in a group the ray tests,
-    // not fluid, turned only by quarter turns, not holding the step's start) the step passes more than StepWallMargin
-    // into. Not strict: the client's ray runs along the arrow's direction, which on a curved path is not the step's.
+    // one frame's, so an honest step never enters a box the ray tests. The first box collider on the way (in a group the
+    // ray tests, not fluid, turned only by quarter turns, not holding the step's start) the step passes more than
+    // StepWallMargin into. Not strict: the client's ray runs along the arrow's direction, which on a curved path is not
+    // the step's.
     public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, IEnumerable<FieldBoxColliderEntity> boxes) {
+        return StepBlocker(last, current, boxes, out _);
+    }
+
+    // How far from what it hit the client stops an arrow.
+    public const float StepWallStop = 5f;
+
+    // stop: where the step ends short of the box; its current point without one.
+    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, IEnumerable<FieldBoxColliderEntity> boxes, out Vector3 stop) {
+        stop = current;
         Vector3 delta = current - last;
         if (delta.LengthSquared() <= 0) {
             return null;
         }
+        FieldBoxColliderEntity? first = null;
+        float at = float.PositiveInfinity;
         var margin = new Vector3(StepWallMargin);
         foreach (FieldBoxColliderEntity box in boxes) {
             BoundingBox3 bounds = ClientBox(box);
@@ -611,11 +624,16 @@ public static class SkillHitRules {
                 continue;
             }
             Vector3 min = bounds.Min + margin, max = bounds.Max - margin;
-            if (min.X < max.X && min.Y < max.Y && min.Z < max.Z && SegmentCrosses(last, delta, min, max)) {
-                return box;
+            if (min.X < max.X && min.Y < max.Y && min.Z < max.Z && SegmentCrosses(last, delta, min, max, out float enter) && enter < at) {
+                first = box;
+                at = enter;
             }
         }
-        return null;
+        if (first != null) {
+            float length = delta.Length();
+            stop = last + delta * (MathF.Max(0, at * length - StepWallStop) / length);
+        }
+        return first;
     }
 
     // The map's box colliders near an arrow's step; none when the field has no map data, or when a point is not finite
@@ -647,9 +665,10 @@ public static class SkillHitRules {
 
     public static bool Finite(Vector3 point) => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
 
-    // Whether the segment from start over delta passes through the inside of the box.
-    private static bool SegmentCrosses(Vector3 start, Vector3 delta, Vector3 min, Vector3 max) {
-        float enter = 0, leave = 1;
+    // Whether the segment from start over delta passes through the inside of the box; enter is the part of it before.
+    private static bool SegmentCrosses(Vector3 start, Vector3 delta, Vector3 min, Vector3 max, out float enter) {
+        enter = 0;
+        float leave = 1;
         for (int axis = 0; axis < 3; axis++) {
             float p = axis switch { 0 => start.X, 1 => start.Y, _ => start.Z };
             float d = axis switch { 0 => delta.X, 1 => delta.Y, _ => delta.Z };
@@ -751,6 +770,7 @@ public enum HitRefusal {
     NoActor, // no actor the range takes (FieldManager.FindTargets)
     Facing, // a region packet's facing far from the cast's and the player's
     Reach, // an arrow packet's point further from the cast than its paths fly
+    Wall, // an arrow packet's step starts past the box collider the arrow was stopped at (SkillHitRules.StepBlocker)
     Step, // an arrow packet's step starts further from the arrow's last point than it can have flown
     Outside, // the object stands outside the attack's area (SkillHitRules.RegionArea, ArrowArea)
     Behind, // a region's hit past a box collider its line of sight stops at (SkillHitRules.SightTest)
@@ -794,6 +814,7 @@ public sealed class SkillHitBudget {
         public bool Returned;
         public Vector3? Point; // where the arrow's last taken step ended
         public long PointTick = tick; // when it came, the attack's declaration before
+        public Vector3? Stopped; // where a wall stopped the arrow
         public Dictionary<int, (int Hits, long DueTick)>? Repierced; // per object: hits taken, the next one's time
     }
 
@@ -986,6 +1007,16 @@ public sealed class SkillHitBudget {
         attack.PointTick = tick;
         return new ArrowStep(end, MathF.Max(0, over), false);
     }
+
+    // Ends the arrow's flight at the point, short of a wall: its next steps are measured and tested from there.
+    public void StopArrow(long attackUid, Vector3 point) {
+        if (attacks.TryGetValue(attackUid, out Attack? attack)) {
+            attack.Point = attack.Stopped = point;
+        }
+    }
+
+    // Where a wall stopped the arrow, null when none did.
+    public Vector3? StoppedAt(long attackUid) => attacks.TryGetValue(attackUid, out Attack? attack) ? attack.Stopped : null;
 
     // One hit of a target packet the attack's uid took (TakeTarget): objectId with the number the client sent with
     // it. A taken hit counts whether or not the field finds its object, as the client counted it.

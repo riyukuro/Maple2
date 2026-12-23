@@ -14,6 +14,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -249,20 +250,75 @@ public class SkillAttackHitTests : TriggerTestBase {
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
     }
 
+    // A cast of an arrow with the ray test on a path that may be curved, its attack point sent. The npc stands 400 ahead,
+    // out of the area's margin from where a wall 30 ahead stops the arrow.
+    private void Shoot(bool curved = false) {
+        Cast(Attack(RayTest(true) with { Collision = new Vector3(50, 50, 50), BounceType = BounceType.Pierce, BounceCount = 3 }) with { MagicPathId = 7, AttackMethodType = 1 }, npcAt: new Vector3(0, -400, 0));
+        var path = (MagicPath) RuntimeHelpers.GetUninitializedObject(typeof(MagicPath)) with {
+            LifeTime = 1, Velocity = 3000, Distance = 400, ControlValue0 = curved ? Vector3.UnitX : Vector3.Zero,
+        };
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [7] = [path] }));
+        Point(npc.ObjectId);
+    }
+
+    // The client's arrow ends at a wall (magicdata.cpp:1011-1019): a step through one ends there and does not reach the npc.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AnArrowsHitPastAWall_PaysNothing(bool between, bool pays) {
+        Shoot();
+        Wall(between);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // Once a wall stopped the arrow, a step that starts behind that wall hits nothing; it does when the wall is gone.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AStoppedArrowsHitFromBehindTheWall_PaysNothing(bool stands, bool pays) {
+        Shoot();
+        Wall(between: true);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY);
+        Wall(between: stands);
+        Target(new Vector3(0, -380, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // Only logged with MS2_ARROW_CHECKS=log, and on a curved path, whose ray does not run along the step.
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public void AnArrowsHitPastAWall_PaysWithTheCheckOnLogOrOnACurve(bool log, bool curved) {
+        bool before = ArrowCheckSetting.Refuse;
+        try {
+            ArrowCheckSetting.Refuse = !log;
+            Shoot(curved);
+            Wall(between: true);
+            Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+            Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
+        } finally {
+            ArrowCheckSetting.Refuse = before;
+        }
+    }
+
     // A wall that is a trigger mesh stands only while the map's triggers show it, and for a client on a slow line not at
-    // once: hidden or just shown, a region's hit past it pays.
+    // once: hidden or just shown, a hit past it pays, an arrow's and a region's.
     [TestCase(false, 60_000, true)]
     [TestCase(true, 100, true)]
     [TestCase(true, 60_000, false)]
     public void ATriggerMesh_IsAWallOnlyWhileShown(bool shown, int ms, bool pays) {
         const string entity = "0123456789abcdef0123456789abcdef";
-        Cast(Attack(RayTest(true)));
-        Point(npc.ObjectId);
-        SetTriggers(new Dictionary<string, int> { [entity] = 3000 }, new Ms2TriggerMesh(1, 3000, shown, false));
-        Field.TriggerObjects.Meshes[3000].ShownTick = Field.FieldTick - ms;
-        Wall(between: true, entity);
-        Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
-        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+        foreach (bool arrow in new[] { true, false }) {
+            if (arrow) {
+                Shoot();
+            } else {
+                Cast(Attack(RayTest(true)));
+                Point(npc.ObjectId);
+            }
+            SetTriggers(new Dictionary<string, int> { [entity] = 3000 }, new Ms2TriggerMesh(1, 3000, shown, false));
+            Field.TriggerObjects.Meshes[3000].ShownTick = Field.FieldTick - ms;
+            Wall(between: true, entity);
+            Target(arrow ? new Vector3(0, 0, 50) : Vector3.Zero, arrow ? new Vector3(0, -390, 50) : Vector3.Zero, arrow ? -Vector3.UnitY : Vector3.Zero, npc.ObjectId);
+            Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays), arrow ? "arrow" : "region");
+        }
     }
 
     // A player's attack point goes to the other players as SkillDamage 0 with the from-server flag off: the original
