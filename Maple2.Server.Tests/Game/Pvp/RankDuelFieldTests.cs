@@ -60,8 +60,8 @@ public class RankDuelFieldTests {
 
     // A, B and a bystander (C) in A's field, which is made a rank duel field for A and B.
     // beforeStart runs on A and B before their login (the events they are to see).
-    private static Duel Start(int season = 90, Action<TestGameSession>? beforeStart = null) {
-        var a = new TestGameSession();
+    private static Duel Start(int season = 90, Action<TestGameSession>? beforeStart = null, DbContextOptions? database = null) {
+        var a = new TestGameSession(database);
         beforeStart?.Invoke(a);
         a.Start();
         var b = new TestGameSession(a.Options);
@@ -383,6 +383,21 @@ public class RankDuelFieldTests {
         duel.Field.RankDuel!.Death(duel.PlayerB);
 
         Assert.That((Stored(duel.A).Rating, Stored(duel.B).Rating), Is.EqualTo((1030, 990)));
+        Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))));
+    }
+
+    // The shared store stopped at its commit. before: nothing of it is stored, so the records are saved alone and the
+    // pay is in memory, for the next session save; after: all of it is stored, and paid once.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Result_WhoseCommitIsStopped_CountsAndPaysOnce(bool kept) {
+        Duel duel = Start(database: ScratchDatabase.Options());
+        Fight(duel);
+        WinRound(duel, duel.PlayerB);
+
+        ScratchDatabase.WithCommitStopped(kept, () => duel.Field.RankDuel!.Death(duel.PlayerB));
+
+        Assert.That((Stored(duel.A), Stored(duel.B)), Is.EqualTo(kept ? ((1030, 10L, 600L), (990, 10L, 200L)) : ((1030, 0L, 0L), (990, 0L, 0L))));
         Assert.That((InMemory(duel.A), InMemory(duel.B)), Is.EqualTo(((10L, 600L), (10L, 200L))));
     }
 

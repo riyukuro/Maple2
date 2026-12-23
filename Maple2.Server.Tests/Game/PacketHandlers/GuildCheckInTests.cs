@@ -24,8 +24,10 @@ public class GuildCheckInTests {
     private GuildMember self = null!;
 
     [SetUp]
-    public void SetUp() {
-        test = new TestGameSession();
+    public void SetUp() => Login();
+
+    private void Login(DbContextOptions? database = null) {
+        test = new TestGameSession(database);
         test.Register(TestGameSession.Metadata(Constant.GuildCoinId));
         test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.guildUserExp] = new(1, 1) }));
         test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> { [1] = new Dictionary<int, long> { [1] = 100 } },
@@ -94,6 +96,22 @@ public class GuildCheckInTests {
         CheckIn();
 
         Assert.That(InMemory(), Is.EqualTo((200L, 20)));
+    }
+
+    // The pay's store stopped at its commit. before: neither is stored, both are given in memory as for a refused one;
+    // after: both are stored, and given once.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AStopAtTheCommit_GivesThemOnce(bool kept) {
+        DbContextOptions database = ScratchDatabase.Options();
+        self.Dispose();
+        Login(database);
+        (long, int)? crash = null;
+        test.World.OnRelease = () => crash ??= Stored();
+
+        ScratchDatabase.WithCommitStopped(kept, CheckIn);
+
+        Assert.That((crash, InMemory()), Is.EqualTo((((long, int)?) (kept ? (200L, 20) : (0L, 0)), (200L, 20))));
     }
 
     // A check-in the World refuses pays nothing.

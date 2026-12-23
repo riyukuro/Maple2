@@ -160,6 +160,37 @@ public class DarkStreamRunCountTests {
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.ExpUp).And.Contain(SendOp.Meso).And.Contain(SendOp.CurrencyToken));
     }
 
+    // The run's store stopped at its commit. before: neither the count nor the pay is stored or given (the count
+    // stays taken in memory, as for any refused store), and the next run pays its own; after: both are stored, and given
+    // once.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AStopAtTheCommit_PaysOnceWithTheCount(bool kept) {
+        test = new TestGameSession(ScratchDatabase.Options());
+        GameSession session = Enter(rewardCount: 3);
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long> { [1] = 100000 }));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetServerTable(new ConstantsTable(HabiTokenMax: 1000));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        (int, long, long) Stored() => (StoredTotalClears(session), test.StoredCharacter().Exp, test.StoredMeso());
+        (long, long) InMemory() => (session.Player.Value.Character.Exp, session.Currency.Meso);
+        bool Take() {
+            var pay = new StoredPay(session);
+            pay.Exp(300, ExpMessageCode.s_msg_take_exp);
+            pay.Mesos(700);
+            return session.Dungeon.TakeDarkStreamRun(session.Field, now, pay);
+        }
+        int before = StoredTotalClears(session);
+
+        ScratchDatabase.WithCommitStopped(kept, () => Assert.That(Take(), Is.EqualTo(kept)));
+
+        if (!kept) {
+            Assert.That((Stored(), InMemory()), Is.EqualTo(((before, 0L, 0L), (0L, 0L))));
+            Assert.That(Take(), Is.True);
+        }
+        Assert.That((Stored(), InMemory()), Is.EqualTo(((before + (kept ? 1 : 2), 300L, 700L), (300L, 700L))));
+    }
+
     // Two mesos of one pay: the client shows each as the difference to the balance it holds.
     [Test]
     public void APaysMesos_AreToldOneByOne() {
