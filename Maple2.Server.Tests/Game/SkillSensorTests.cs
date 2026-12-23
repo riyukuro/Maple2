@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
@@ -9,6 +10,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Server.Game.Packets;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -76,10 +78,11 @@ public class SkillSensorTests {
 
     private void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
 
-    private FieldSkill Place(SkillMetadata skill, int delay = 0, int interval = 10_000, int removeDelay = 0, int fireCount = 1) {
+    private FieldSkill Place(SkillMetadata skill, int delay = 0, int interval = 10_000, int removeDelay = 0, int fireCount = 1,
+                             bool only = true, bool immediate = false) {
         SetTick(1_000);
         var splash = new SkillEffectMetadataSplash(Interval: interval, Delay: delay, RemoveDelay: removeDelay, UseDirection: true,
-            ImmediateActive: false, NonTargetActive: false, OnlySensingActive: true, DependOnCasterState: false, Independent: false, Chain: null);
+            ImmediateActive: immediate, NonTargetActive: false, OnlySensingActive: only, DependOnCasterState: false, Independent: false, Chain: null);
         return new FieldSkill(Field, 905, Caster, skill, fireCount, splash, Vector3.Zero) { Position = Vector3.Zero };
     }
 
@@ -213,5 +216,41 @@ public class SkillSensorTests {
             Assert.That(region.Active, Is.False);
             Assert.That(region.Enabled, Is.False);
         });
+    }
+
+    // 50100161 (delay 99999000, no onlySensingActive) fires in packets 0.7 to 0.8 s after it is placed, on a target.
+    [Test]
+    public void ASensorBringsAnyRegionsFireForward() {
+        FieldPlayer other = AddPlayer(2, 5_000);
+        FieldSkill region = Place(Skill(Sensor(Cylinder(115, ApplyTargetType.Friendly))), delay: 99_999_000, interval: 0, only: false);
+        Update(region, 1_015);
+        Assert.That(region.FireCount, Is.EqualTo(1), "no one there");
+
+        other.Position = new Vector3(50, 0, 0);
+        Update(region, 1_750);
+        Assert.That(region.FireCount, Is.EqualTo(0), "fired on the look that found someone");
+        SetTick(1_765);
+        Assert.That(region.Enabled, Is.False, "and is gone, its fire spent");
+    }
+
+    // 50100730 (delay 23000) fires in packets at 23 s when no one came, and its placement packet names that time.
+    [Test]
+    public void ARegionWithASensorStillFiresAtItsOwnTime() {
+        FieldSkill region = Place(Skill(Sensor(Cylinder(115, ApplyTargetType.Hostile))), delay: 23_000, interval: 0, only: false);
+        byte[] packet = RegionSkillPacket.Add(region).ToArray();
+        Assert.That(BitConverter.ToInt32(packet, 11), Is.EqualTo(24_000));
+        Update(region, 1_015);
+        Update(region, 23_999);
+        Assert.That(region.FireCount, Is.EqualTo(1));
+        Update(region, 24_000);
+        Assert.That(region.FireCount, Is.EqualTo(0));
+    }
+
+    // 40214002 (immediateActive, delay 1500) fires when it is placed, whoever is there (6 of 6 in packets).
+    [Test]
+    public void AnImmediateRegionDoesNotWaitForItsSensor() {
+        FieldSkill region = Place(Skill(Sensor(Cylinder(115, ApplyTargetType.Hostile))), delay: 1_500, interval: 0, only: false, immediate: true);
+        Update(region, 1_000);
+        Assert.That(region.FireCount, Is.EqualTo(0));
     }
 }

@@ -45,8 +45,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // caster's attacks that name it (SplashActiveSkillIds) fire it through Invoke.
     public bool ManualOnly { get; }
     // A region that fires only once something enters it (onlySensingActive): it ends once its fires are spent, or
-    // once its life is over, fires left or not.
+    // once its life is over, fires left or not. A region with a sensor and without that flag also fires when something
+    // enters it, and at its own time (forceTick) when no one came.
     private readonly bool sensing;
+    // The first fire's tick the placement packet names: the row's own time, though the sensor may bring it forward.
+    private readonly long? ownTick;
+    public long FirstTick => ownTick ?? NextTick;
     // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
     // the region does not move.
     private Prism[][][]? sensingPrisms;
@@ -174,6 +178,16 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
             if (sensor is { ForceInvokeByInterval: true } && splash.Interval > 0) {
                 forceTick = baseTick + SplashTiming.ForcedFire(sensor.StartDelay, splash.Delay, splash.Interval);
             }
+            Active = false;
+            sensing = true;
+        } else if (value.Data.Sensor != null && !splash.ImmediateActive) {
+            // In both games' packets such a region fires as soon as someone comes: 50100161 (delay 99999000) after 0.7 to
+            // 0.8 s (4 of 4), 50100864 (the same delay) 4 times of 8 and 50002219/50002207 (delay 300000) 4 of 4, each on
+            // a target; 50100730 (delay 23000) and 60300013 (15000) fire at their own time when no one does.
+            sensor = value.Data.Sensor;
+            ownTick = NextTick;
+            forceTick = Math.Max(NextTick, baseTick + sensor.StartDelay);
+            NextTick = baseTick + sensor.StartDelay;
             Active = false;
             sensing = true;
         }
