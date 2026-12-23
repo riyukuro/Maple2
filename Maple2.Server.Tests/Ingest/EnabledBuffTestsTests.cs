@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Xml;
 using M2dXmlGenerator;
 using Maple2.File.Ingest.Helpers;
@@ -49,6 +50,13 @@ public class EnabledBuffTestsTests {
 
         Assert.That(Enumerable.Range(1, 5).Select(level => tests.Get(11000332, (short) level)), Is.EqualTo(new[] { true, false, false, false, false }));
         Assert.That((tests.Count, tests.Get(1, 1)), Is.EqualTo((1, false)));
+    }
+
+    // A table from before the flag has no such value: its tests count every held buff, as before it.
+    [Test]
+    public void ATableWithoutTheFlag_CountsEveryHeldBuff() {
+        var test = JsonSerializer.Deserialize<BeginConditionTarget>("""{"Buff":[{"Id":11000241,"Level":0,"Owned":false,"Count":0,"Compare":0}]}""")!;
+        Assert.That((test.Buff.Single().Id, test.OnlyEnabledBuffs), Is.EqualTo((11000241, false)));
     }
 
     [Test]
