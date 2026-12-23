@@ -126,6 +126,9 @@ public abstract class DatabaseRequest<TContext> : IDisposable
     // that writes several things in one transaction compares it before and after, and does not commit a part.
     public int FailedSaves { get; private set; }
 
+    // A save that failed and was then made good (its rows are stored) no longer counts.
+    protected void SaveMadeGood(int failedBefore) => FailedSaves = failedBefore;
+
     protected DatabaseRequest(TContext context, ILogger logger) {
         Context = context;
         Logger = logger;

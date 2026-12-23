@@ -171,6 +171,7 @@ public partial class GameSession {
             if (PcBang != null && PcBang.On) {
                 PcBang.Fold(DateTime.Now);
             }
+            db.LeaveOutGoneRows = true; // as SaveRows
             db.BeginCopy();
             if (!db.SavePlayer(Player)) {
                 Logger.Error("Save: player not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);

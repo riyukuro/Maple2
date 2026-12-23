@@ -24,6 +24,23 @@ public static class DbContextExtensions {
         }
     }
 
+    // As TrySaveChanges, and conflict is the error when a row to change was not there as expected (gone, or changed
+    // since): not printed, the caller deals with it.
+    public static bool TrySaveChanges(this DbContext context, out DbUpdateConcurrencyException? conflict) {
+        conflict = null;
+        try {
+            context.SaveChanges();
+            return true;
+        } catch (DbUpdateConcurrencyException ex) {
+            conflict = ex;
+            return false;
+        } catch (Exception ex) {
+            Console.WriteLine($"> Failed {context.ContextId}");
+            Console.WriteLine(ex);
+            return false;
+        }
+    }
+
     internal static void DisplayStates(this IEnumerable<EntityEntry> entries) {
         foreach (EntityEntry entry in entries) {
             Console.WriteLine($"Entity: {entry.Entity.GetType().Name}, State: {entry.State.ToString()} ");

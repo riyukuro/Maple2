@@ -1435,7 +1435,7 @@ public class InventoryManager {
             if (discarded.Length > 0 && db.SaveItems(0, discarded)) {
                 long[] emptied = discarded.Where(item => item.Amount == 0).Select(item => item.Uid).Distinct().ToArray();
                 db.AfterCommit(() => {
-                    // Emptied stacks (merged away) are deleted, not left at owner 0 until the next world start. Once the
+                    // Emptied stacks (merged away) are deleted, not left at owner 0 for the sweep of unowned rows. Once the
                     // owner-0 writes are committed, with a request of its own: a failed delete (a deadlock rolls back
                     // the whole transaction it runs in) leaves the rows at owner 0 and cannot touch the save.
                     // A failure is logged by the delete.

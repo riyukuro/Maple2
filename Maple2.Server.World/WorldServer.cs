@@ -79,10 +79,10 @@ public class WorldServer : ILoginGate {
         string? maintenanceMessage = Environment.GetEnvironmentVariable("MAINTENANCE_MESSAGE");
         maintenance = string.IsNullOrWhiteSpace(maintenanceMessage) ? null : maintenanceMessage;
 
-        // World initialization: set all characters offline and cleanup unowned items
+        // World initialization: set all characters offline and clean up. Game servers of before this start may still run
+        // (they register again within seconds), so nothing they can hold is deleted here.
         using GameStorage.Request db = gameStorage.Context();
         db.SetAllCharacterToOffline();
-        db.DeleteUnownedItems();
         db.DeleteStagedClubs();
         // Mannequin items on cubes that no longer exist are logged; mailing the bound ones back is opt-in.
         db.ReturnOrphanedDollItems(mail: Environment.GetEnvironmentVariable("MAIL_ORPHANED_DOLL_ITEMS") == "1");
@@ -94,12 +94,23 @@ public class WorldServer : ILoginGate {
         StartWorldBossEvents();
         ScheduleGameEvents();
         FieldPlotExpiryCheck();
+        scheduler.ScheduleRepeated(SweepUnownedItems, TimeSpan.FromDays(1));
         scheduler.ScheduleRepeated(() => this.clubLookup.ExpireStaged(DateTime.Now), TimeSpan.FromMinutes(1));
         thread = new Thread(Loop);
         thread.Start();
 
         heartbeatThread = new Thread(Heartbeat);
         heartbeatThread.Start();
+    }
+
+    // A sweep that fails is logged; the next one takes its rows.
+    private void SweepUnownedItems() {
+        try {
+            using GameStorage.Request db = gameStorage.Context();
+            db.SweepUnownedItems(DateTime.Now);
+        } catch (Exception ex) {
+            logger.Error(ex, "Item rows without an owner not swept");
+        }
     }
 
     private void Heartbeat() {

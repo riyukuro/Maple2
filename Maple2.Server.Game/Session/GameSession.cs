@@ -3566,6 +3566,7 @@ public sealed partial class GameSession : Core.Network.Session {
     internal void SaveAlone(string what, Func<GameStorage.Request, bool> write) {
         try {
             using GameStorage.Request db = GameStorage.Context();
+            db.LeaveOutGoneRows = true;
             db.BeginTransaction();
             if (!HoldsSession(db)) {
                 return;
@@ -3588,6 +3589,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
     private bool SaveRows(TimeSpan resetWait) {
         using GameStorage.Request db = gameStorage.Context();
+        db.LeaveOutGoneRows = true; // one item whose row is gone does not keep the rest from being stored
         using var tokens = new RowTokens(Player);
         // A reset stored since the session's state was read is taken first, so the rows written hold it.
         BeginWithResets(db, resetWait);
