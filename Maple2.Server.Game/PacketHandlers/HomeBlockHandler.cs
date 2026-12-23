@@ -76,7 +76,9 @@ public class HomeBlockHandler : FieldPacketHandler {
         if (visitor?.Field is HomeFieldManager home && home.OwnerId == session.AccountId) {
             visitor.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
             visitor.ReturnField();
+            return;
         }
+        HomeVisitors.MoveOutElsewhere(session, entry.AccountId);
     }
 
     private static void HandleRemove(GameSession session, IByteReader packet) {

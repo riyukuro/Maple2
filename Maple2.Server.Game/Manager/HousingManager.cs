@@ -125,17 +125,16 @@ public class HousingManager {
 
         // A home set to private keeps no visitors: they leave the way a kicked visitor does. The owner can
         // change the setting from any map, so the home is looked up when the owner is not standing in it.
+        if (!HomeOpenRules.IsPrivate(passcode)) {
+            return;
+        }
         HomeFieldManager? home = session.Field is HomeFieldManager here && here.OwnerId == session.AccountId
             ? here
             : session.FieldFactory.FindHome(session.AccountId);
         if (home != null) {
-            foreach (FieldPlayer visitor in home.Players.Values) {
-                if (!HomeOpenRules.MovesOut(passcode, session.AccountId, visitor.Session.AccountId)) {
-                    continue;
-                }
-                visitor.Session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-                visitor.Session.ReturnField();
-            }
+            HomeVisitors.MoveOut(home, 0);
+        } else {
+            HomeVisitors.MoveOutElsewhere(session, 0);
         }
     }
 
