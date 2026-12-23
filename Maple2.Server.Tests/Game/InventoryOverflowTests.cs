@@ -1,8 +1,10 @@
+using System;
 using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -87,6 +89,25 @@ public class InventoryOverflowTests {
             Assert.That(held, Has.Length.EqualTo(150));
             Assert.That(mailed, Has.Length.EqualTo(6));
             Assert.That(held.Concat(mailed), Is.EquivalentTo(uids));
+        });
+    }
+
+    // The mail holds what was the player's before, so it is still there long after the usual mail time has passed.
+    [Test]
+    public void TheOverflowMail_DoesNotRunOutWithTheMailTime() {
+        (TestGameSession test, _) = OutfitsUpToPlace156(count: 156);
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MailExpiryDays = 30 });
+
+        GameSession session = test.Start();
+
+        long inYears = DateTimeOffset.UtcNow.AddYears(5).ToUnixTimeSeconds();
+        using GameStorage.Request check = test.Storage.Context();
+        Mail[] mails = check.GetAllMail(session.CharacterId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(mails, Has.Length.EqualTo(6));
+            Assert.That(mails.Where(mail => MailRules.IsExpired(mail, inYears)), Is.Empty);
+            // The client lists no mail without an end.
+            Assert.That(mails.Select(mail => mail.ExpiryTime), Is.All.GreaterThan(0));
         });
     }
 
