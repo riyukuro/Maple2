@@ -517,6 +517,7 @@ public sealed class TestGameSession {
         // The moves the client synced: a server move (MoveByPortal) starts them again.
         typeof(FieldPlayer).GetField(nameof(FieldPlayer.Moves), Any)!.SetValue(fieldPlayer, new MoveWindow());
         typeof(FieldPlayer).GetField(nameof(FieldPlayer.Climb), Any)!.SetValue(fieldPlayer, new ClimbWatch());
+        typeof(FieldPlayer).GetField(nameof(FieldPlayer.StunLog), Any)!.SetValue(fieldPlayer, new LogGate());
         typeof(FieldPlayer).GetField(nameof(FieldPlayer.TrophyMoves), Any)!.SetValue(fieldPlayer, new TrophyMoveBudget());
         Set(session, nameof(GameSession.Player), fieldPlayer);
         // The objects and cubes whose interaction the session began.

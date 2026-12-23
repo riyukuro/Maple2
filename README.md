@@ -121,7 +121,7 @@ Servers:
 | `LOGIN_TRIES_PER_ADDRESS` | World | `60` | Wrong password tries taken from one address in 5 minutes, over both logins (dialog and ticket). `0` turns this limit off; the limits per account (10 from one address, 60 from all) stay. |
 | `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours by a first login with a new id. `0` turns the limit off. |
 | `TEST_ACCOUNTS` | World, Login | off | **For test servers only.** `true` makes every new account a GM with 9,999,999 merets, gives new characters 999,999,999 mesos, and takes logins with an empty id or password. The servers warn at start while it is on. |
-| `PLAYER_STUN_REFUSES` | Game | off | `1` refuses a skill cast, an item use or a ride request from a player the server holds a stun effect on. Off, these are only logged. |
+| `PLAYER_STUN_REFUSES` | Game | casts | Not set, a skill cast from a player the server holds a stun effect on is refused (not a skill without a motion or an item's); an item use or a ride request is only logged. `1` refuses those two as well, `0` or `log` only logs all three. |
 | `SKILL_GATE_LOG` | Game | off | `1` logs a cast the client's own checks would have stopped, by the state its client last reported. Nothing is refused. |
 | `CHANNEL_CAPACITY` | all | `200` | Players per channel. It sets the server list's traffic bar and when a login is refused as a full server (GM accounts pass). |
 | `MAINTENANCE_MESSAGE` | World | unset | Turns maintenance on at start with this text. Logins are refused with it (GM accounts pass). The GM command `maintenance` changes it while the server runs. |

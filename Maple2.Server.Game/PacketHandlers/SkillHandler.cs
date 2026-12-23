@@ -132,8 +132,8 @@ public class SkillHandler : FieldPacketHandler {
         record.CastPosition = record.Position;
         record.Hits.Open(startTick);
         SkillCooldown? blocking = null;
-        // A cast while stunned is logged, and refused only with the switch on (PlayerControlRules).
-        if (PlayerControlRules.Stunned(session.Player, "Skill", skillId, motionPoint)
+        // A cast while stunned is logged and refused (PlayerControlRules).
+        if (PlayerControlRules.CastRefused(session.Player, record, serverTick)
             || !SkillCastCheck.Allowed(session, record, startTick, serverTick, out blocking) || !session.Player.SkillCastConsume(record)) {
             // Nothing was paid. The client ends the cast and takes the cooldown from this answer
             // (CSceneStateGame::OnSkillUseFailed, mode 5).

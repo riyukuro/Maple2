@@ -168,6 +168,13 @@ public sealed class ClockRate {
         }
     }
 
+    // How long a tick that arrives now was held up by the line, 0 when it cannot be the time it was sent at (Holds).
+    public long HeldUp(int tick, long now, long lateMs) {
+        lock (mutex) {
+            return Holds(tick, now, lateMs) ? Math.Max(0, offset + (now - lastNow - unchecked(tick - lastTick)) - Math.Min(floor, windowMin)) : 0;
+        }
+    }
+
     // Takes a tick the client sent and the server's time at its arrival. True when this tick starts a fast time
     // (once for the time; to be logged).
     public bool Add(int tick, long now) {

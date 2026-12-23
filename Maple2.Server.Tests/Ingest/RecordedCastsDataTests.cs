@@ -307,6 +307,97 @@ public class RecordedCastsDataTests : TriggerTestBase {
         Assert.That(refusals.Where(entry => entry.Key.StartsWith("cast ") && !(entry.Key == "cast recharge" && line == "stalls of 5 s")), Is.Empty, summary);
     }
 
+    // The same casts against the stuns the original server put on the player (PlayerControlRules.Refuses): from when to
+    // when each ran by its ticks (or until it took it off), and the state the client last reported before the cast.
+    [TestCase("none")]
+    [TestCase("500 ms")]
+    [TestCase("stalls of 1.5 s")]
+    [TestCase("stalls of 3 s")]
+    public void NoHonestCastIsRefusedForAStun(string line) {
+        Func<long, long> delay = Line(line);
+        int stuns = 0, casts = 0, during = 0, refused = 0, reported = 0;
+        var gates = new Dictionary<string, int>();
+        var rows = new StringBuilder();
+        foreach (string[][] file in Files()) {
+            string[]? first = file.FirstOrDefault(f => f[0] == "T");
+            if (first == null) {
+                continue;
+            }
+            int lead = unchecked(int.Parse(first[3]) - (int) long.Parse(first[1]));
+            var held = new Dictionary<int, int>();
+            var ran = new List<(int Id, int Stun, long Start, long End)>();
+            foreach (string[] f in file.Where(f => f[0] == "B")) {
+                int key = int.Parse(f[3]);
+                long t = long.Parse(f[1]);
+                if (held.Remove(key, out int index)) {
+                    ran[index] = ran[index] with { End = Math.Min(ran[index].End, t) };
+                }
+                if (f[2] == "1" || f[8] == "0" || !effects.TryGetValue((int.Parse(f[5]), short.Parse(f[6])), out AdditionalEffectMetadata? effect) || effect.Property.Stun == 0) {
+                    continue;
+                }
+                int start = unchecked((int) long.Parse(f[9])), end = unchecked((int) long.Parse(f[10]));
+                held[key] = ran.Count;
+                ran.Add((effect.Id, effect.Property.Stun, unchecked(start - lead), end > start ? unchecked(end - lead) : long.MaxValue));
+            }
+            stuns += ran.Count;
+            long arrived = 0;
+            int state = 0;
+            var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+            clock.Start(int.Parse(first[3]), long.Parse(first[1]));
+            foreach (string[] f in file) {
+                if (f[0] == "M") {
+                    state = int.Parse(f[4]);
+                    if (state == (int) ActorState.Stun) reported++;
+                }
+                if (f[0] != "C" || !f[2].StartsWith("00")) {
+                    continue;
+                }
+                casts++;
+                long t = long.Parse(f[1]);
+                long now = arrived = Math.Max(arrived, t + delay(t));
+                byte[] sent = Convert.FromHexString(f[2]);
+                int castTick = BitConverter.ToInt32(sent, 9);
+                long heldUp = clock.HeldUp(castTick, now, SkillCastRules.HeldUpMs);
+                clock.Add(castTick, now);
+                SkillMetadata? skill = Skill(BitConverter.ToInt32(sent, 13), BitConverter.ToInt16(sent, 17));
+                // Why the client-only gates stay a log (SkillGateWatch): counted, not asserted.
+                foreach (string gate in skill == null ? [] : SkillGateWatch.Gates((ActorState) state, skill)) {
+                    gates[gate] = gates.GetValueOrDefault(gate) + 1;
+                }
+                if (!ran.Any(stun => stun.Start <= now && stun.End > now)) {
+                    continue;
+                }
+                during++;
+                (int Id, int Stun, long Start, long End)[] on = ran.Where(stun => stun.Start <= now && stun.End > now).ToArray();
+                var control = new PlayerControlRules.Held(on[0].Id, on[0].Stun, 0, 0, 0, on.Min(stun => stun.Start), on.Max(stun => stun.End));
+                // A skill the data does not hold counts as one a stun stops.
+                bool stops = skill == null || PlayerControlRules.StunStops(skill);
+                bool refuses = PlayerControlRules.Refuses(control, stops, state == (int) ActorState.Stun, now, heldUp);
+                if (refuses) refused++;
+                rows.Append($"{(refuses ? "refused" : "taken")}\t{t}\t{f[2][..Math.Min(40, f[2].Length)]}\tstun {control.StunId} {control.Stun} held {now - control.StunTick} left {control.StunEndTick - now} state {state}\n");
+            }
+        }
+        string summary = $"{set}, {line}: {stuns} stuns, {reported} syncs in the stun state, {casts} casts, {during} while a stun ran, {refused} refused; client-only gates met: "
+            + (gates.Count == 0 ? "none" : string.Join(", ", gates.Select(gate => $"{gate.Key} {gate.Value}"))) + "\n";
+        TestContext.Out.WriteLine(summary + rows);
+        if (Environment.GetEnvironmentVariable("MS2_RECORDED_CASTS_OUT") is { Length: > 0 } output) {
+            System.IO.File.WriteAllText(Path.Combine(output, $"recorded-stuns-{set}-{line.Replace(' ', '-')}.txt"), summary + rows);
+        }
+        Assert.That(refused, Is.Zero, summary + rows);
+    }
+
+    private IEnumerable<string[][]> Files() {
+        var file = new List<string[]>();
+        foreach (string[] f in lines) {
+            if (f[0] == "F" && file.Count > 0) {
+                yield return file.ToArray();
+                file.Clear();
+            }
+            file.Add(f);
+        }
+        yield return file.ToArray();
+    }
+
     private SkillMetadata? Skill(int id, short level) {
         if (skills.TryGetValue((id, level), out SkillMetadata? known)) {
             return known;

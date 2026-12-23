@@ -17,7 +17,7 @@ namespace Maple2.Server.Tests.Game.Util;
 
 // A player's crowd control as the server holds it: the effects that control the player, the stun sub state the
 // client takes for each stun value (AdditionalCliList::FUN_1409713b0), and the watch on requests a stunned player
-// sends, which logs them and refuses them only with the switch on.
+// sends, which logs them and refuses the casts by default, the others with the switch on.
 public class PlayerControlRulesTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -70,6 +70,17 @@ public class PlayerControlRulesTests {
     }
 
     [Test]
+    public void TheStunSettingRefusesCastsUnlessItNamesAnotherMode() {
+        Assert.That(PlayerControlRules.ParseStun(null), Is.EqualTo(PlayerControlRules.StunMode.Casts));
+        Assert.That(PlayerControlRules.ParseStun(""), Is.EqualTo(PlayerControlRules.StunMode.Casts));
+        foreach (string log in new[] { "0", "log", " Off ", "false" }) {
+            Assert.That(PlayerControlRules.ParseStun(log), Is.EqualTo(PlayerControlRules.StunMode.LogOnly), log);
+        }
+        Assert.That(PlayerControlRules.ParseStun("1"), Is.EqualTo(PlayerControlRules.StunMode.All));
+        Assert.That(PlayerControlRules.ParseStun("True"), Is.EqualTo(PlayerControlRules.StunMode.All));
+    }
+
+    [Test]
     public void TheSwitchIsOffUnlessSet() {
         Assert.That(PlayerControlRules.Switch(null), Is.False);
         Assert.That(PlayerControlRules.Switch(""), Is.False);
@@ -83,15 +94,60 @@ public class PlayerControlRulesTests {
     public void OnlyAHeldStunWithTheSwitchOnRefuses() {
         var stunned = new PlayerControlRules.Held(10300268, 3, 0, 0, 0);
         var free = new PlayerControlRules.Held(0, 0, 50002106, 60071071, 50001401);
-        Assert.That(PlayerControlRules.Refuses(stunned, false), Is.False);
-        Assert.That(PlayerControlRules.Refuses(stunned, true), Is.True);
-        Assert.That(PlayerControlRules.Refuses(free, true), Is.False);
+        Assert.That(PlayerControlRules.Refuses(stunned, false, true, 5000), Is.False);
+        Assert.That(PlayerControlRules.Refuses(stunned, true, true, 5000), Is.True);
+        Assert.That(PlayerControlRules.Refuses(free, true, true, 5000), Is.False);
+    }
+
+    // A client that did not report the stun yet may not have heard of it for StunHeardMs; near its end either may
+    // have ended first.
+    [TestCase(false, 12_000, false)]
+    [TestCase(false, 12_001, true)]
+    [TestCase(true, 10_001, true)]
+    [TestCase(true, 14_499, true)]
+    [TestCase(true, 14_500, false)]
+    [TestCase(false, 14_500, false)]
+    public void AStunRefusesOnlyWhenTheClientKnowsOfIt(bool reported, long tick, bool refused) {
+        var stunned = new PlayerControlRules.Held(10300268, 3, 0, 0, 0, 10_000, 15_000);
+        Assert.That(PlayerControlRules.Refuses(stunned, true, reported, tick), Is.EqualTo(refused));
+    }
+
+    // A cast the line held up is judged by when it was sent: here before the client can have heard of the stun.
+    [Test]
+    public void ACastSentBeforeTheStunWasHeardOfIsTaken() {
+        var stunned = new PlayerControlRules.Held(10300268, 3, 0, 0, 0, 10_000, 20_000);
+        Assert.That(PlayerControlRules.Refuses(stunned, true, false, 13_000), Is.True);
+        Assert.That(PlayerControlRules.Refuses(stunned, true, false, 13_000, 3_000), Is.False);
+        Assert.That(PlayerControlRules.Refuses(stunned, true, true, 13_000, 3_000), Is.True);
+
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        clock.Start(500, 0);
+        clock.Add(8_500, 8_000);
+        Assert.That(clock.HeldUp(10_500, 13_000, 5_000), Is.EqualTo(3_000));
+        Assert.That(clock.HeldUp(13_500, 13_000, 5_000), Is.Zero);
+        Assert.That(clock.HeldUp(7_000, 13_000, 5_000), Is.Zero, "too old to be the time it was sent at");
+    }
+
+    // A skill without a motion changes no state in the client, and an item use is not tested for a stun there.
+    [TestCase("Attack_A", false, true)]
+    [TestCase("", false, false)]
+    [TestCase("Attack_A", true, false)]
+    public void AStunStopsOnlyASkillWithAMotionThatIsNoItemUse(string sequence, bool useItem, bool stops) {
+        SkillMetadata skill = QuestConditionWiringTests.CastSkill(90000941);
+        skill = skill with {
+            Data = skill.Data with {
+                Motions = [new SkillMetadataMotion(new SkillMetadataMotionProperty(sequence, 1, 0, false), [], new Dictionary<string, byte>())],
+                Consume = skill.Data.Consume with { UseItem = useItem },
+            },
+        };
+        Assert.That(PlayerControlRules.StunStops(skill), Is.EqualTo(stops));
+        Assert.That(PlayerControlRules.StunStops(skill with { Data = skill.Data with { Motions = [] } }), Is.False);
     }
 
     [Test]
     public void TheQueryShowsTheStateAndTheStunSubState() {
         string[] lines = PlayerControlRules.Describe("Tester", ActorState.Stun, ActorSubState.Stun_Freezing,
-            new PlayerControlRules.Held(10300268, 3, 0, 0, 50001401), false).ToArray();
+            new PlayerControlRules.Held(10300268, 3, 0, 0, 50001401), PlayerControlRules.StunMode.LogOnly).ToArray();
         Assert.That(lines[0], Is.EqualTo("Tester: state Stun (0x12), sub Stun_Freezing (0x41)"));
         Assert.That(lines[1], Does.Contain("10300268").And.Contain("Stun_Freezing 0x41").And.Contain("0x12"));
         Assert.That(lines[2], Is.EqualTo("confusion: none"));
@@ -99,8 +155,8 @@ public class PlayerControlRulesTests {
         Assert.That(lines[5], Does.Contain("off"));
     }
 
-    // On a player in a field: a held freeze makes a request stunned (logged), refused only with the switch on; the
-    // state the client reports alone is logged and never refused; no stun, nothing.
+    // On a player in a field: a held freeze makes a request stunned (logged), refused with the switch on once the client
+    // reported the stun; the state the client reports alone is logged and never refused; no stun, nothing.
     [Test]
     public void ARequestWhileStunned() {
         var test = new TestGameSession();
@@ -121,8 +177,10 @@ public class PlayerControlRulesTests {
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.False);
         player.State = ActorState.Idle;
 
-        player.Buffs.AddBuff(player, player, Freeze.Id, Freeze.Level, 1000);
+        player.Buffs.AddBuff(player, player, Freeze.Id, Freeze.Level, field.FieldTick);
         Assert.That(player.Buffs.EnumerateBuffs(Freeze.Id), Has.Count.EqualTo(1));
+        Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.False, "the client may not know yet");
+        player.State = ActorState.Stun;
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: false), Is.False);
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.True);
         Assert.That(PlayerControlRules.Stunned(player, "Skill", true, 10000001, 0), Is.True);

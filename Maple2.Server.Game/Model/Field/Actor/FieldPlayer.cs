@@ -46,6 +46,7 @@ public class FieldPlayer : Actor<Player> {
     public readonly MoveWindow Moves = new();
     public readonly ClimbWatch Climb = new(); // how much they rise
     public readonly MoveLog MoveLog = new();
+    public readonly LogGate StunLog = new(); // its requests while stunned (PlayerControlRules)
     public readonly TrophyMoveBudget TrophyMoves = new(); // how much of the synced moves counts for movement trophies
 
     public override StatsManager Stats => Session.Stats;
