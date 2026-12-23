@@ -16,6 +16,7 @@ using Maple2.File.IO;
 using Maple2.File.Parser.Tools;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
@@ -564,6 +565,41 @@ public class NpcDataRulesTests : TriggerTestBase {
         }
         TestContext.Out.WriteLine($"{all.Count} rows: {tagged.Count} with no_regen_hp");
         Assert.That(tagged, Is.SupersetOf(new[] { 24000201, 24000208, 24000209, 24000210, 24000211, 24000214, 24000215, 21450035 }));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
+    // A running event that gives every npc of the field a drop box.
+    private void UseEventDrop() => test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata> {
+        [280001] = new(280001, GameEventType.NpcEventDrop, DateTime.Now.AddDays(-1), DateTime.Now.AddDays(1), TimeSpan.Zero, TimeSpan.Zero, [],
+            new NpcEventDrop(0, 0, 0, 0, [], true, [700000001], 0), "", "", "", ""),
+    }));
+
+    // An npc with the no_event_drop tag gives no event's drop box; one without the tag does.
+    [Test]
+    public void NoEventDrop_GivesNoEventBox() {
+        Spawn(KeepWindowNpc());
+        UseEventDrop();
+        Assert.That(npc.EventDropIds(), Is.EqualTo(new[] { 700000001 }), "without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "no_event_drop"));
+        Assert.That(npc.EventDropIds(), Is.Empty, "with the tag");
+    }
+
+    [Test]
+    public void NoEventDrop_EveryRow_GivesNoEventBox() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        UseEventDrop();
+        int tagged = 0;
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool has = row.Basic.HasPropertyTag("no_event_drop");
+            if (has) tagged++;
+            if ((npc.EventDropIds().Length == 0) != has) failures.Add($"{row.Id}");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged} with no_event_drop");
+        Assert.That(tagged, Is.GreaterThan(0));
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
 

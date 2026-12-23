@@ -1596,8 +1596,7 @@ public class FieldNpc : Actor<Npc> {
         // The running NpcEventDrop rows this npc matches: their drop boxes once for each dealer, not again for a world
         // boss kill's extra drops.
         NpcMetadataBasic basic = Value.Metadata.Basic;
-        int[] eventDropIds = NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
-            basic.Level, basic.Class, Field.MapId, DateTime.Now);
+        int[] eventDropIds = EventDropIds();
         foreach (FieldPlayer player in CreditedPlayers()) {
             // One dealer's rewards that throw do not take the other dealers' away.
             try {
@@ -1636,6 +1635,14 @@ public class FieldNpc : Actor<Npc> {
             }
             UpdateSpawner(player);
         }
+    }
+
+    // The drop boxes of the running events this npc matches; none for one with the no_event_drop tag.
+    internal int[] EventDropIds() {
+        NpcMetadataBasic basic = Value.Metadata.Basic;
+        return basic.HasPropertyTag(NpcEventDropRules.NoEventDropTag) ? []
+            : NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
+                basic.Level, basic.Class, Field.MapId, DateTime.Now);
     }
 
     // The npc data's additionalEffect rewardCodes: every living dealer gets each once, in the order of the list, cast by
