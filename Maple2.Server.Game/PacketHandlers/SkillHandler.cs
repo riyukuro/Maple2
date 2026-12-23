@@ -390,7 +390,7 @@ public class SkillHandler : FieldPacketHandler {
 
     // since: the earliest time the packet can have been made at, when a trigger's wall may not have stood yet.
     private static List<FieldBoxColliderEntity> StepWalls(GameSession session, Vector3 from, Vector3 to, long since) =>
-        SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field.TriggerObjects, since);
+        SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field, since);
 
     // Declares each tag's attack and arrow: the arrow index is m_n84, the first tag's Unknown and a linked tag's
     // Index (a linked bounce carries 0, stateskill.cpp:2777-2781), so a region path finds its arrow's key.
@@ -558,7 +558,7 @@ public class SkillHandler : FieldPacketHandler {
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
                 found.Where(actor => actor != null && actor != record.Caster).SelectMany(actor => SkillHitRules.HitPlaces(actor!, session.Field.FieldTick)))
-                .Standing(session.Field.TriggerObjects, since)
+                .Standing(session.Field, since)
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.

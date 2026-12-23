@@ -1371,6 +1371,8 @@ public sealed class TestGameSession {
         maids.SetValue(field, Activator.CreateInstance(maids.FieldType));
         // The billboards and the field's queue of delayed steps (a removed object leaves through it).
         typeof(FieldManager).GetField("fieldAdBalloons", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldChests", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldInteract>());
+        typeof(FieldManager).GetField("fieldLiftables", Any)!.SetValue(field, new ConcurrentDictionary<string, FieldLiftable>());
         var scheduler = new Maple2.Tools.Scheduler.EventQueue(Log.Logger);
         scheduler.Start();
         typeof(FieldManager).GetField(nameof(FieldManager.Scheduler), Any)!.SetValue(field, scheduler);

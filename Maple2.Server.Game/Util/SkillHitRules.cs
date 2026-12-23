@@ -708,13 +708,18 @@ public static class SkillHitRules {
 
     // Leaves out the colliders the map's triggers have hidden, or shown only now: the client moves the shapes of a hidden
     // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746). tick: when
-    // the ray can have been cast at the earliest.
-    public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, TriggerCollection? triggers, long tick) {
-        if (triggers == null) {
+    // the ray can have been cast at the earliest. An object players use or carry off is never a wall here: the server does
+    // not know whether the client still has its shape.
+    public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, FieldManager? field, long tick) {
+        if (field == null) {
             return boxes;
         }
         for (int i = boxes.Count - 1; i >= 0; i--) {
-            if (triggers.OfEntity(boxes[i].Id.Id) is { } shown && (!shown.Visible || tick - shown.ShownTick < MeshShownMs)) {
+            string id = boxes[i].Id.Id;
+            bool standing = field.TriggerObjects?.OfEntity(id) is { } shown
+                ? shown.Visible && tick - shown.ShownTick >= MeshShownMs
+                : !field.TryGetInteract(id, out _) && !field.TryGetLiftable(id, out _);
+            if (!standing) {
                 boxes.RemoveAt(i);
             }
         }

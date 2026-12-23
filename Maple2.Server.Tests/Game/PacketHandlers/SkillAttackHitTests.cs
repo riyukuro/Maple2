@@ -429,6 +429,19 @@ public class SkillAttackHitTests : TriggerTestBase {
         }
     }
 
+    // A door or a chest players use, and a thing they carry off, may have no shape at the client any more: never a wall.
+    [TestCase("fieldInteracts")]
+    [TestCase("fieldLiftables")]
+    public void AnObjectPlayersUse_IsNoWall(string list) {
+        const string entity = "0123456789abcdef0123456789abcdef";
+        Shoot();
+        Wall(between: true, entity);
+        FieldInfo field = typeof(FieldManager).GetField(list, Any)!;
+        ((System.Collections.IDictionary) field.GetValue(Field)!)[entity] = RuntimeHelpers.GetUninitializedObject(field.FieldType.GetGenericArguments()[1]);
+        Target(new Vector3(0, 0, 50), new Vector3(0, -390, 50), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.True);
+    }
+
     // A player's attack point goes to the other players as SkillDamage 0 with the from-server flag off: the original
     // server sends 0 for another player's cast (1 for an npc's), and with 1 the client builds the hit's magic models
     // even with no cast of that uid and starts them on the server clock (CSceneStateGame::FUN_14171c1d0).
