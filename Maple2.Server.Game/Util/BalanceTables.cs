@@ -194,9 +194,9 @@ public sealed class BalanceTables {
         yield return (Section.Gemstone, sources.Gemstone.Entries
             .Select(entry => ((long) entry.Key, entry.Value.Ingredients.Select(ingredient => (long) ingredient.Amount)
                 .Prepend(entry.Value.NextItemId).ToArray())).ToList());
-        // lapenshard: lapenshards needed, mesos, then each ingredient's tag and count
+        // lapenshard: lapenshards needed, mesos, then each ingredient's tag (the client's number) and count
         yield return (Section.Lapenshard, sources.Lapenshard.Entries
-            .Select(entry => ((long) entry.Key, entry.Value.Ingredients.SelectMany(ingredient => new[] { (long) ingredient.ItemTag, ingredient.Amount })
+            .Select(entry => ((long) entry.Key, entry.Value.Ingredients.SelectMany(ingredient => new[] { (long) ItemTagMap.ToClient(ingredient.ItemTag), ingredient.Amount })
                 .Prepend(entry.Value.Meso).Prepend(entry.Value.RequireCount).ToArray())).ToList());
         // recipe: level, mastery, mesos, mastery reward, high and normal rate limits, then the ingredients and the rewards, each
         // as a count and the amounts

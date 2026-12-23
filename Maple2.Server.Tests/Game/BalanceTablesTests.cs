@@ -30,7 +30,7 @@ public class BalanceTablesTests {
             [40000001] = new(1, 40000002, [new GemstoneUpgradeTable.Ingredient(ItemTag.None, 7, 40100001)]),
         }),
         new LapenshardUpgradeTable(new Dictionary<int, LapenshardUpgradeTable.Entry> {
-            [41000001] = new(1, 1, 41000002, 3, [new LapenshardUpgradeTable.Ingredient((ItemTag) 93, 25)], 90000),
+            [41000001] = new(1, 1, 41000002, 3, [new LapenshardUpgradeTable.Ingredient(ItemTag.RedCrystal, 25)], 90000),
         }),
         new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry> {
             [10] = new(10, default, false, 4, 1200, [], 15, 0, 6, 8, 9, [new ItemComponent(1, 1, 11, ItemTag.None), new ItemComponent(2, 1, 12, ItemTag.None)],
