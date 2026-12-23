@@ -40,6 +40,17 @@ public class ProgressRulesTests {
         Assert.That(counted, Is.InRange(ProgressChecks.JumpBurst + 38, ProgressChecks.JumpBurst + 40));
     }
 
+    // An emote key pressed four times a second for a minute, and the emotes a line held back for 5 s at that rate.
+    [Test]
+    public void EmotesAtTheRateOfAHand_AllCount() {
+        GameSession session = new TestGameSession().Start();
+        var checks = new ProgressChecks();
+        Assert.Multiple(() => {
+            Assert.That(Enumerable.Range(0, 240).Count(i => checks.TakeEmote(session, 1_000_000 + i * 250)), Is.EqualTo(240));
+            Assert.That(Enumerable.Range(0, 20).Count(_ => checks.TakeEmote(session, 1_070_000)), Is.EqualTo(20));
+        });
+    }
+
     // Emotes: the four in 5 s of the retail runs count; cheers: both kinds of the concert dialog, each held for 2 s by
     // the client, count for ten minutes.
     [Test]

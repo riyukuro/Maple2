@@ -41,9 +41,11 @@ public sealed class ProgressChecks {
     // The most jumps in the retail runs are 8 in 1 s, 18 in 5 s, 25 in 10 s and 67 in 60 s.
     public const int JumpBurst = 40;
     public const long JumpRefillMs = 250;
-    // The most emotes in the retail runs are 4 in 5 s and 5 in 60 s, the closest two 1.1 s apart.
-    public const int EmoteBurst = 10;
-    public const long EmoteRefillMs = 500;
+    // The client has no wait between two emotes: a key pressed again starts the next one at once (stateskill.cpp:1906).
+    // So the rate is a hand's on the key, not that of the retail runs (at most 4 in 5 s). The burst is for packets a
+    // slow line held back.
+    public const int EmoteBurst = 20;
+    public const long EmoteRefillMs = 250;
     // The concert dialog holds the fireworks and the cheer emotes back for 2 s each (UIMusicConcertDialog), so both
     // together come once a second. The burst is for packets a slow line held back.
     public const int CheerBurst = 10;
