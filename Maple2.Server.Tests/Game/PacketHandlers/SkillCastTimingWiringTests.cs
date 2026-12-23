@@ -225,6 +225,19 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(TimingFlagged(), Is.False);
     }
 
+    // The cooldowns kept over a relog or a channel change were only shown to the client: the first cast of each skill in
+    // the new session was checked against nothing.
+    [Test]
+    public void CooldownOfTheLastSession_HoldsTheFirstCast() {
+        SetUpSkill(skill => Cooldown(skill, 60));
+        long start = Field.FieldTick;
+        test.Session.Config.SetCacheSkillCooldowns([new Maple2.Server.World.Service.SkillCooldownInfo { SkillId = SkillId, SkillLevel = 1, MsRemaining = 40_000 }], start);
+        SetTick(start + 1000);
+        Assert.That(Cast(5, 0), Is.Null);
+        SetTick(start + 40_000);
+        Assert.That(Cast(6, 0), Is.Not.Null);
+    }
+
     private void CancelCast(long uid) {
         Handle(writer => {
             writer.WriteByte(4);

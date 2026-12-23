@@ -14,6 +14,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
 using Maple2.Server.Game.Util;
+using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Manager;
 
@@ -45,7 +46,7 @@ public class ConfigManager {
     public readonly PvpCooldownHold<SkillCooldown> PvpHold = NewPvpHold();
     private readonly IDictionary<int, SkillCastRules.LastCast> lastCasts;
     // The last town casts of those skills, put back with them: a job skill's cooldown is checked on its last cast
-    // (CastTimingRefusal). Not kept over a session move, like lastCasts.
+    // (CastTimingRefusal). Over a session move both are made again from the cooldowns kept (LastCastOf).
     private readonly PvpCooldownHold<SkillCastRules.LastCast> pvpCastHold = new(CastHoldEnd);
     // The recharge uses a held repeat took at a tick sync (TakeSyncRechargeUse): the cast tick and server tick of
     // the last one of each skill, for the skill's gap. Cleared with lastCasts; made at the first such use.
@@ -259,7 +260,12 @@ public class ConfigManager {
     public void SetCacheSkillCooldowns(IList<SkillCooldownInfo> cooldowns, long currentTick) {
         lock (skillCooldowns) {
             foreach (SkillCooldownInfo cooldown in cooldowns) {
-                skillCooldowns[cooldown.SkillId] = FromCache(cooldown, currentTick, CooldownGroupOf);
+                SkillCooldown kept = FromCache(cooldown, currentTick, CooldownGroupOf);
+                skillCooldowns[cooldown.SkillId] = kept;
+                // The client gets the same end (LoadSkillCooldowns), so its next cast of the skill waits for it too.
+                if (LastCastOf(kept, currentTick) is { } cast) {
+                    lastCasts[kept.SkillId] = cast;
+                }
             }
         }
     }
@@ -267,8 +273,16 @@ public class ConfigManager {
     // The PvP-zone hold the cache kept; none after a World restart (an empty list, no stay).
     public void SetCachePvpHold(IList<SkillCooldownInfo> held, bool stay, long currentTick) {
         PvpHold.Load(held.Select(cooldown => FromCache(cooldown, currentTick, CooldownGroupOf)), cooldown => cooldown.SkillId, stay);
-        pvpCastHold.Load([], cast => cast.SkillId, stay);
+        pvpCastHold.Load(held.Select(cooldown => LastCastOf(FromCache(cooldown, currentTick, CooldownGroupOf), currentTick)).OfType<SkillCastRules.LastCast>(),
+            cast => cast.SkillId, stay);
     }
+
+    // A cooldown that ran when the player left the last session (a relog, another channel, a dungeon's server), as a cast
+    // now with the time that is left; null when none is left, or for recharge uses (their record is checked itself).
+    // Without it the first cast of each skill in a new session was checked against nothing.
+    public static SkillCastRules.LastCast? LastCastOf(SkillCooldown cooldown, long tick) =>
+        cooldown.RechargeMs > 0 || cooldown.EndTick <= tick ? null
+            : new SkillCastRules.LastCast(cooldown.SkillId, cooldown.GroupId, cooldown.EndTick - tick, tick, tick.Truncate32());
 
     // The hold of the town cooldowns: a skill with recharge uses compares its uses out first.
     public static PvpCooldownHold<SkillCooldown> NewPvpHold() =>
