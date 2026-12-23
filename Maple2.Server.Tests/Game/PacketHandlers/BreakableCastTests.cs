@@ -199,7 +199,7 @@ public class BreakableCastTests {
     }
 
     // A region's hit is measured from the region, with a cast's margin (1050 and 600), wherever the player stands.
-    // Before, a region broke a box anywhere on the map.
+    // Past the reach of every point the box stays.
     [TestCase(1600f, 0f, ExpectedResult = true)]
     [TestCase(1600f, 9000f, ExpectedResult = true)]
     [TestCase(5000f, 0f, ExpectedResult = false)]

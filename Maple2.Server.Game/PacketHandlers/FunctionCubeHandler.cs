@@ -108,7 +108,7 @@ public class FunctionCubeHandler : FieldPacketHandler {
     // Whether the character reaches the cube: with the action key up to OtherReach, with a skill hit up to
     // SkillHitReach. The client tests a cube against the areas of its own magics only (CMagic::FUN_141462490,
     // magicdata.cpp:1594), so past the action key's reach there is a cast of the player whose magic may still land, or
-    // a region of the player. Before, the byte alone gave the longer reach.
+    // a region of the player.
     private static bool InUseReach(GameSession session, FieldFunctionInteract fieldInteract, byte via) {
         if (InteractRules.InReach(session.Player.Position, fieldInteract.Position, InteractRules.OtherReach)) {
             return true;

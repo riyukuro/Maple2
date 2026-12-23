@@ -255,7 +255,7 @@ public class HomeShrinkAndFurnitureReachTests {
     }
 
     // Past the action key's reach a skill hit needs a skill: a cast of the last seconds or a region of the player.
-    // Before, the packet's byte alone was enough. Within the action key's reach nothing is asked.
+    // Within the action key's reach nothing is asked.
     [TestCase(2150f, false, false, false)]
     [TestCase(2150f, true, false, true)]
     [TestCase(2150f, false, true, true)]

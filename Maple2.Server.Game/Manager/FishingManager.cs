@@ -486,7 +486,7 @@ public class FishingManager {
         // KMS2 order: mastery, the catch, the items, the tile again, then exp and conditions.
         success = FishingRules.IsCatch(success, bite, session.Field.FieldTick, biteTick);
         if (success && fishFightGame) {
-            // The game itself runs on the client, which reports only its result: the server can tell its shortest time.
+            // The client runs the game and reports a win only at its end, so a win has a shortest time.
             long sinceBite = session.Field.FieldTick - biteTick;
             if (FishingRules.IsFightTooShort(session.Field.FieldTick, biteTick)
                 && session.Progress.Refuses(session, ProgressCheck.FishingTime, $"a reel game won {sinceBite} ms after the bite")) {
@@ -511,7 +511,7 @@ public class FishingManager {
         return FishingError.none;
     }
 
-    // The wins of the last hour, for the log: a result made up at the right time shows in their number only.
+    // The wins of the last hour, for the log.
     private void LogFightWin(long sinceBite) {
         long now = Environment.TickCount64;
         fightWins.Enqueue(now);
