@@ -577,7 +577,7 @@ public class SkillHandler : FieldPacketHandler {
                         continue;
                     }
                 } else if (sightBoxes != null) {
-                    refusal = SightRefusal(session, sightOwner!.Value, actor, area, sightBoxes, targetUid, record);
+                    refusal = SightRefusal(session, sightOwner!.Value, actor, area, sightBoxes, record);
                 }
             }
             if (refusal != HitRefusal.None) {
@@ -736,7 +736,7 @@ public class SkillHandler : FieldPacketHandler {
     // (SkillHitRules.SightTest, magicdata.cpp:1781-1799), so it never sends one past a wall or straight above or below
     // the owner: such a hit is refused. The server's test leans toward keeping, so an honest hit is not refused where
     // the server lacks the client's collision parts.
-    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, Prism area, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
+    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, Prism area, List<FieldBoxColliderEntity> boxes, SkillRecord record) {
         // In sight at any place the area reaches it at.
         var drop = SkillHitRules.SightDrop.None;
         FieldBoxColliderEntity? box = null;
@@ -752,8 +752,8 @@ public class SkillHandler : FieldPacketHandler {
         switch (drop) {
             case SkillHitRules.SightDrop.Blocked:
                 if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
-                    Logger.Information("Region hit past a box collider refused: {Kind} {Box} {Min}-{Max}, owner {Owner}, target {Target}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                        box!.IsWhiteBox ? "whitebox" : "cube", box.Id, box.Bounds.Min, box.Bounds.Max, owner, hit.Position, unlogged, targetUid, session.PlayerName, record);
+                    Logger.Information("Region hit past a box collider refused: {Hits} hits since the last line, skill {SkillId} level {Level} on map {MapId}, {Distance:0} away, from {Owner} to {Target}, {Kind:l} {Box}",
+                        unlogged, record.SkillId, record.Level, session.Field.MapId, Vector3.Distance(owner, hit.Position), owner, hit.Position, box!.IsWhiteBox ? "whitebox" : "cube", SkillHitRules.ClientBox(box));
                 }
                 return HitRefusal.Behind;
             case SkillHitRules.SightDrop.Overhead:

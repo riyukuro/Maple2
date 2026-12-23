@@ -219,8 +219,12 @@ public class SkillAttackHitTests : TriggerTestBase {
         Cast(Attack(RayTest(true)));
         Wall(between: true);
         Point(npc.ObjectId);
+        var lines = new Lines();
+        sink = lines;
         Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
         Assert.That(Record.Targets, Is.Empty);
+        LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Region hit past"));
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Hits", "SkillId", "Level", "MapId", "Distance", "Owner", "Target", "Kind", "Box" }), "no name");
     }
 
     // A wall behind the caster, or an attack without the ray test, leaves the hit paying.
