@@ -82,6 +82,26 @@ public class ProgressRulesTests {
         });
     }
 
+    // A flood of refused requests makes one line's text, in both modes.
+    [TestCase(ProgressCheckMode.Refuse)]
+    [TestCase(ProgressCheckMode.LogOnly)]
+    public void AReason_IsMadeOnlyForALine(ProgressCheckMode set) {
+        GameSession session = new TestGameSession().Start();
+        var checks = new ProgressChecks();
+        int made = 0;
+        string Part() => $"part {++made}";
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = set;
+        try {
+            for (int i = 0; i < 100; i++) {
+                Assert.That(checks.Refuses(session, ProgressCheck.TalkReach, $"reason {Part()}"), Is.EqualTo(set == ProgressCheckMode.Refuse));
+            }
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
+        Assert.That(made, Is.EqualTo(1));
+    }
+
     [Test]
     public void LogOnly_CountsEverything() {
         GameSession session = new TestGameSession().Start();

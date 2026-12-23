@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
 using Serilog;
@@ -70,12 +71,41 @@ public sealed class ProgressChecks {
     // A request the check found wrong: logs it (one line in LogGate.EveryMs for each check, with the count since the
     // last one) and returns whether the caller refuses it. Under "log" the caller goes on as if nothing was found.
     // GMs are checked as every player is.
-    public bool Refuses(GameSession session, ProgressCheck check, string reason) {
+    // An interpolated reason is made only for a request that gets a line.
+    public bool Refuses(GameSession session, ProgressCheck check, [InterpolatedStringHandlerArgument("", nameof(check))] ref Reason reason) {
+        return Refuses(session, check, reason.Count, reason.Count > 0 ? reason.Text() : "");
+    }
+
+    public bool Refuses(GameSession session, ProgressCheck check, string reason) => Refuses(session, check, ToLog(check), reason);
+
+    // How many requests the line of this one stands for; 0 when it gets none.
+    private int ToLog(ProgressCheck check) => gates.GetOrAdd(check, static _ => new LogGate()).Count(Environment.TickCount64);
+
+    private static bool Refuses(GameSession session, ProgressCheck check, int count, string reason) {
         bool refuse = ProgressCheckSetting.Mode == ProgressCheckMode.Refuse;
-        if (gates.GetOrAdd(check, _ => new LogGate()).Count(Environment.TickCount64) is > 0 and int count) {
+        if (count > 0) {
             Log.Logger.ForContext<ProgressChecks>().Information("{Check} {Result}: {Reason}, {Player} ({CharacterId}) on map {MapId} ({Count} since the last line)",
                 check, refuse ? "refused" : "not refused (log only)", reason, session.PlayerName, session.CharacterId, session.Field?.MapId ?? 0, count);
         }
         return refuse;
+    }
+
+    // The text of an interpolated reason: its parts are read and joined only when the request gets a log line.
+    [InterpolatedStringHandler]
+    public ref struct Reason {
+        internal readonly int Count;
+        private DefaultInterpolatedStringHandler text;
+
+        public Reason(int literalLength, int formattedCount, ProgressChecks checks, ProgressCheck check, out bool logs) {
+            Count = checks.ToLog(check);
+            logs = Count > 0;
+            text = logs ? new DefaultInterpolatedStringHandler(literalLength, formattedCount) : default;
+        }
+
+        public void AppendLiteral(string value) => text.AppendLiteral(value);
+
+        public void AppendFormatted<T>(T value, string? format = null) => text.AppendFormatted(value, format);
+
+        internal string Text() => text.ToStringAndClear();
     }
 }

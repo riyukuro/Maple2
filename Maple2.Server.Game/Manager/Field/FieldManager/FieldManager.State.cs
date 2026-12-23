@@ -177,8 +177,17 @@ public partial class FieldManager {
 
     // Whether any region of the caster is in the field or was removed within the hit window.
     public bool HasAnyFieldSkill(IActor caster) {
-        return fieldSkills.Values.Any(skill => skill.Caster == caster)
-            || removedSkills.Values.Any(removed => removed.Skill.Caster == caster && !SkillHitRules.TooLate(FieldTick, removed.RemovedTick));
+        foreach ((_, FieldSkill skill) in fieldSkills) {
+            if (skill.Caster == caster) {
+                return true;
+            }
+        }
+        foreach ((_, (FieldSkill skill, long removedTick)) in removedSkills) {
+            if (skill.Caster == caster && !SkillHitRules.TooLate(FieldTick, removedTick)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // The regions HasFieldSkill counts, those in the field first.

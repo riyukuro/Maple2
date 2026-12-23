@@ -106,9 +106,13 @@ public class BreakableHandler : FieldPacketHandler {
             if (region.Value.Data.Motions.ElementAtOrDefault(motionPoint)?.Attacks.ElementAtOrDefault(attackPoint) is not { } attack) {
                 continue;
             }
-            Vector3[] points = region.Points.Length > 0 ? region.Points : [region.Position];
-            if (points.Any(point => !TooFar(field, breakable, attack, point, point))) {
+            if (region.Points.Length == 0 && !TooFar(field, breakable, attack, region.Position, region.Position)) {
                 return true;
+            }
+            foreach (Vector3 point in region.Points) {
+                if (!TooFar(field, breakable, attack, point, point)) {
+                    return true;
+                }
             }
         }
         return false;
