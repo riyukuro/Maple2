@@ -259,7 +259,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     private IEnumerable<StoredSkillMetadata> MapSkills() {
         List<long> magicPaths = [];
         List<long> cubeMagicPaths = [];
-        int clientAdded = 0, clientUnmatched = 0, clientSkills = 0, clientNotBuffOwned = 0;
+        int clientAdded = 0, clientUnmatched = 0, clientSkills = 0, clientRowsChanged = 0;
         int playedLevelsAdded = 0, playedSkillsAdded = 0, playedLevelsOfPackSkills = 0, playedLevelsOfItemSkills = 0;
         var packIds = new HashSet<int>();
         foreach ((int id, string name, SkillData data) in parser.Parse()) {
@@ -333,8 +333,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 }
             }
 
-            // The played client's effects of a level or attack that the data pack's rows lack (PlayedClientActionAdditionals).
-            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientNotBuffOwned);
+            // The played client's effects of a level or attack on the data pack's rows, with those the rows lack
+            // (PlayedClientActionAdditionals.Merge).
+            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientRowsChanged);
 
             var property = new SkillMetadataProperty(
                 Type: (SkillType) data.basic.kinds.type,
@@ -405,7 +406,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             if (levels.Count == 0) {
                 continue;
             }
-            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientNotBuffOwned);
+            AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientRowsChanged);
             playedSkillsAdded++;
             playedLevelsAdded += levels.Count;
             yield return new StoredSkillMetadata(
@@ -420,7 +421,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
         if (clientEffects.Count > 0) {
             Console.WriteLine($"Skill effects added from the played client's skill data: {clientAdded} in {clientSkills} skills ({clientUnmatched} attack effects with no attack of their point)");
-            Console.WriteLine($"Effect buff tests given hasNotBuffOwner from the played client's skill data: {clientNotBuffOwned}");
+            Console.WriteLine($"Skill effect rows given the played client's level, link, chance or buff tests: {clientRowsChanged}");
         }
         if (clientSplashActive.Count > 0) {
             Console.WriteLine($"Skill attacks whose played splash skills to fire have another point: {splashActivePointMismatches} (left out)");
@@ -466,19 +467,19 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
     }
 
-    // The played client's effects of a level or attack that the data pack's rows lack (PlayedClientActionAdditionals).
+    // The played client's effects of a level or attack on the data pack's rows, with those the rows lack
+    // (PlayedClientActionAdditionals.Merge).
     private void AddClientEffects(int id, Dictionary<short, SkillMetadataLevel> levels, ref int clientAdded, ref int clientUnmatched,
-            ref int clientSkills, ref int clientNotBuffOwned) {
+            ref int clientSkills, ref int clientRowsChanged) {
         bool clientAddedHere = false;
         foreach (short value in levels.Keys.ToArray()) {
             if (!clientEffects.TryGetValue((id, value), out PlayedClientActionAdditionals.LevelUses? uses)) {
                 continue;
             }
-            levels[value] = PlayedClientActionAdditionals.MarkNotBuffOwned(levels[value], uses, out int marked);
-            clientNotBuffOwned += marked;
             levels[value] = PlayedClientActionAdditionals.Merge(levels[value], uses, (effectId, level) => packEffects.Contains((effectId, level)),
-                out int added, out int unmatched);
+                out int added, out int changed, out int unmatched);
             clientAdded += added;
+            clientRowsChanged += changed;
             clientUnmatched += unmatched;
             clientAddedHere |= added > 0;
         }

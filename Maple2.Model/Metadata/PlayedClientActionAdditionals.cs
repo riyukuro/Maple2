@@ -7,7 +7,7 @@ namespace Maple2.Model.Metadata;
 // The effects the played client's skill data (skilldata/<nnn>.xml) gives a skill's level and its attacks: the
 // <actionAdditional> rows of a <level> and of each <motion>'s <attack>, which the client loads into the skill's
 // SkillActionAdditional list (m_vAdditional). The data pack's skill/ data gives most of them as conditionSkill rows
-// with the same effect id and level; the ingest adds the ones it does not (SkillMapper).
+// with the same effect id; the ingest gives those the client's values and adds the ones the pack lacks (SkillMapper).
 // The beginCondition is read as the client reads it (SkillBeginCondition::Load): probability, allowBattleRidingState,
 // onlyBattleRidingState and useTargetCountFactor, and the first <caster> and <target> with their buff test
 // (SkillHasBuffCondition::Load: one hasBuffID, hasBuffCount, hasBuffOwner, hasNotBuffID and hasNotBuffOwner). A row
@@ -63,40 +63,100 @@ public static class PlayedClientActionAdditionals {
         return result;
     }
 
-    // The level with the client's uses its rows lack added: to the level's own effects, and to the attack at the same
-    // place of the same motion (to its on-damage effects for a dependOnDamageCount use), or, when the attack there has
-    // another point, to the motion's first attack with the use's point. A use is added only for an effect id and level
-    // none of the level's rows give, anywhere in the level (an effect the data pack gives on one attack is not added
-    // to another), and only for one the effect table holds (the client data also names effects that are in no effect
-    // file). Unmatched counts the attack uses whose motion has no attack with their point.
-    public static SkillMetadataLevel Merge(SkillMetadataLevel level, LevelUses uses, Func<int, short, bool> effectExists, out int added, out int unmatched) {
-        HashSet<(int, short)> given = level.Skills
-            .Concat(level.Motions.SelectMany(motion => motion.Attacks).SelectMany(attack => attack.Skills.Concat(attack.SkillsOnDamage)))
-            .SelectMany(effect => effect.Skills).Select(skill => (skill.Id, skill.Level)).ToHashSet();
-        Use[] Missing(IEnumerable<Use> candidates) => candidates.Where(use => effectExists(use.EffectId, use.Level) && given.Add((use.EffectId, use.Level))).ToArray();
+    // The level with the client's uses on its rows: on the level's own effects, and on the attack at the same place of the
+    // same motion (on its on-damage effects for a dependOnDamageCount use), or, when the attack there has another point,
+    // on the motion's first attack with the use's point. There a row takes the values of its use (WithUse), and a use
+    // with no row is added, as the client keeps every <actionAdditional> of an <attack> or <level> as its own entry of
+    // m_vAdditional (SkillAttackData::Load, SkillLevelData::Load): the same effect on two attacks, or twice on one with
+    // another buff test, is two rows. A row pairs with the first use left of its effect id and level, else (once those
+    // are paired) with the first left of its id. A level is taken and a use added only where the effect table holds it
+    // (the client data also names effects that are in no effect file). Changed counts the rows that took other values,
+    // unmatched the attack uses whose motion has no attack with their point.
+    public static SkillMetadataLevel Merge(SkillMetadataLevel level, LevelUses uses, Func<int, short, bool> effectExists, out int added, out int changed, out int unmatched) {
+        int extra = 0, taken = 0;
+        SkillEffectMetadata[] Rows(SkillEffectMetadata[] rows, IEnumerable<Use> rowUses) {
+            List<Use> left = rowUses.ToList();
+            if (left.Count == 0) {
+                return rows;
+            }
+            var result = (SkillEffectMetadata[]) rows.Clone();
+            var paired = new bool[rows.Length];
+            foreach (bool sameLevel in new[] { true, false }) {
+                for (int i = 0; i < rows.Length; i++) {
+                    if (paired[i] || rows[i] is not { Splash: null, Condition: not null, Skills: [var effect] }) {
+                        continue;
+                    }
+                    int index = left.FindIndex(use => use.EffectId == effect.Id && (!sameLevel || use.Level == effect.Level));
+                    if (index < 0) {
+                        continue;
+                    }
+                    paired[i] = true;
+                    result[i] = WithUse(rows[i], left[index], effectExists);
+                    taken += ReferenceEquals(result[i], rows[i]) ? 0 : 1;
+                    left.RemoveAt(index);
+                }
+            }
+            SkillEffectMetadata[] missing = left.Where(use => effectExists(use.EffectId, use.Level)).Select(ToEffect).ToArray();
+            extra += missing.Length;
+            return missing.Length == 0 ? result : [.. result, .. missing];
+        }
 
-        Use[] own = Missing(uses.Level);
-        int count = own.Length;
-        Dictionary<(int, int), List<Use>> placed = Place(level, uses, out int unplaced);
-        SkillMetadataMotion[] motions = level.Motions.Select((motion, motionIndex) => motion with {
-            Attacks = motion.Attacks.Select((attack, attackIndex) => {
-                if (!placed.TryGetValue((motionIndex, attackIndex), out List<Use>? attackUses)) {
-                    return attack;
-                }
-                Use[] extra = Missing(attackUses);
-                if (extra.Length == 0) {
-                    return attack;
-                }
-                count += extra.Length;
-                return attack with {
-                    Skills = [.. attack.Skills, .. extra.Where(use => !use.OnDamage).Select(ToEffect)],
-                    SkillsOnDamage = [.. attack.SkillsOnDamage, .. extra.Where(use => use.OnDamage).Select(ToEffect)],
-                };
+        Dictionary<(int, int), List<Use>> placed = Place(level, uses, out unmatched);
+        SkillMetadataLevel merged = level with {
+            Skills = Rows(level.Skills, uses.Level),
+            Motions = level.Motions.Select((motion, motionIndex) => motion with {
+                Attacks = motion.Attacks.Select((attack, attackIndex) => !placed.TryGetValue((motionIndex, attackIndex), out List<Use>? attackUses) ? attack
+                    : attack with {
+                        Skills = Rows(attack.Skills, attackUses.Where(use => !use.OnDamage)),
+                        SkillsOnDamage = Rows(attack.SkillsOnDamage, attackUses.Where(use => use.OnDamage)),
+                    }).ToArray(),
             }).ToArray(),
-        }).ToArray();
-        added = count;
-        unmatched = unplaced;
-        return count == 0 ? level : level with { Skills = [.. level.Skills, .. own.Select(ToEffect)], Motions = motions };
+        };
+        added = extra;
+        changed = taken;
+        return extra + taken == 0 ? level : merged;
+    }
+
+    // The row with what the client reads of its use (SkillActionAdditional::Load): the effect's level and linked skill,
+    // whom it goes to, its stacks, and of its beginCondition the probability, useTargetCountFactor, the battle ride
+    // flags and the caster's and target's buff tests. The rest of the condition, which the client does not read, stays
+    // the data pack's. The same row where nothing differs.
+    private static SkillEffectMetadata WithUse(SkillEffectMetadata row, Use use, Func<int, short, bool> effectExists) {
+        SkillEffectMetadata.Skill effect = row.Skills[0];
+        if (effect.Level != use.Level && effectExists(use.EffectId, use.Level)) {
+            effect = effect with { Level = use.Level };
+        }
+        effect = effect with { LinkId = use.LinkSkillId };
+        SkillEffectMetadataCondition pack = row.Condition!, client = ToEffect(use).Condition!;
+        SkillEffectMetadataCondition condition = pack with {
+            Owner = client.Owner,
+            Target = client.Target,
+            OverlapCount = client.OverlapCount,
+            Condition = pack.Condition with {
+                Probability = client.Condition.Probability,
+                UseTargetCountFactor = client.Condition.UseTargetCountFactor,
+                AllowOnBattleMount = client.Condition.AllowOnBattleMount,
+                OnlyOnBattleMount = client.Condition.OnlyOnBattleMount,
+                Caster = WithTest(pack.Condition.Caster, client.Condition.Caster),
+                Target = WithTest(pack.Condition.Target, client.Condition.Target),
+            },
+        };
+        return condition == pack && effect == row.Skills[0] ? row : row with { Skills = [effect], Condition = condition };
+    }
+
+    // The client's test, or the data pack's where the two test the same; the pack's buff level and count compare
+    // (hasBuffLevel, hasBuffCountCompare), which the client does not read, stay on a test of the same buff.
+    private static BeginConditionTarget? WithTest(BeginConditionTarget? pack, BeginConditionTarget? client) {
+        static (int, int, bool, int, bool) Tested(BeginConditionTarget? test) {
+            BeginConditionTarget.HasBuff? buff = test?.Buff.FirstOrDefault();
+            return (buff?.Id ?? 0, buff?.Count ?? 0, buff?.Owned ?? false, test?.HasNotBuffIds.FirstOrDefault() ?? 0, test?.HasNotBuffOwned ?? false);
+        }
+        if (Tested(pack) == Tested(client)) {
+            return pack;
+        }
+        return client is { Buff: [var tested] } && pack?.Buff.FirstOrDefault(buff => buff.Id == tested.Id) is { } same
+            ? client with { Buff = [same with { Count = tested.Count, Owned = tested.Owned }] }
+            : client;
     }
 
     // The pack attack each client attack's uses go to, in the client's attack order: the attack at the same place of the
@@ -120,71 +180,6 @@ public static class PlayedClientActionAdditionals {
             list.AddRange(attackUses.Uses);
         }
         return placed;
-    }
-
-    // The level with hasNotBuffOwner taken over onto the data pack's own rows, which do not give it (the parser's
-    // condition has no such field), row by row: the level's uses go to the level's rows, and an attack's uses to the
-    // rows of the pack attack they are placed on (Place; a dependOnDamageCount use to the on-damage rows). There the
-    // n-th use of an effect id and level is the n-th row giving that id and level, and that row's <target> or
-    // <caster> test gets HasNotBuffOwned when the use's same test has hasNotBuffOwner for a hasNotBuffID the row's test
-    // also tests. Marked counts the tests changed. Uses beyond the rows giving their id and level mark nothing (the
-    // client's later use has no pack row of its own; Merge does not add it either, as the id is given). KR: the
-    // actionAdditional rows of 10300222..10300226 (hasNotBuffID 10300227), one use per attack row, so none is left.
-    public static SkillMetadataLevel MarkNotBuffOwned(SkillMetadataLevel level, LevelUses uses, out int marked) {
-        static bool Owned(BuffTest? test) => test is { HasNotBuffOwner: true, HasNotBuffId: not 0 };
-        bool any = uses.Level.Concat(uses.Attacks.Values.SelectMany(attack => attack.Uses)).Any(use => Owned(use.TargetTest) || Owned(use.CasterTest));
-        if (!any) {
-            marked = 0;
-            return level;
-        }
-
-        int count = 0;
-        BeginConditionTarget? Mark(BeginConditionTarget? test, BuffTest? useTest) {
-            if (test == null || test.HasNotBuffOwned || !Owned(useTest) || !test.HasNotBuffIds.Contains(useTest!.Value.HasNotBuffId)) {
-                return test;
-            }
-            count++;
-            return test with { HasNotBuffOwned = true };
-        }
-        // Each row paired with the first use left that gives one of its effect ids and levels, in order.
-        SkillEffectMetadata[] MarkRows(SkillEffectMetadata[] rows, IEnumerable<Use> rowUses) {
-            List<Use> left = rowUses.ToList();
-            return rows.Select(effect => {
-                int index = left.FindIndex(use => effect.Skills.Any(skill => skill.Id == use.EffectId && skill.Level == use.Level));
-                if (index < 0) {
-                    return effect;
-                }
-                Use use = left[index];
-                left.RemoveAt(index);
-                if (effect.Condition is not { } condition) {
-                    return effect;
-                }
-                BeginConditionTarget? target = Mark(condition.Condition.Target, use.TargetTest);
-                BeginConditionTarget? caster = Mark(condition.Condition.Caster, use.CasterTest);
-                if (ReferenceEquals(target, condition.Condition.Target) && ReferenceEquals(caster, condition.Condition.Caster)) {
-                    return effect;
-                }
-                return effect with { Condition = condition with { Condition = condition.Condition with { Target = target, Caster = caster } } };
-            }).ToArray();
-        }
-
-        Dictionary<(int, int), List<Use>> placed = Place(level, uses, out _);
-        SkillMetadataLevel result = level with {
-            Skills = MarkRows(level.Skills, uses.Level),
-            Motions = level.Motions.Select((motion, motionIndex) => motion with {
-                Attacks = motion.Attacks.Select((attack, attackIndex) => {
-                    if (!placed.TryGetValue((motionIndex, attackIndex), out List<Use>? attackUses)) {
-                        return attack;
-                    }
-                    return attack with {
-                        Skills = MarkRows(attack.Skills, attackUses.Where(use => !use.OnDamage)),
-                        SkillsOnDamage = MarkRows(attack.SkillsOnDamage, attackUses.Where(use => use.OnDamage)),
-                    };
-                }).ToArray(),
-            }).ToArray(),
-        };
-        marked = count;
-        return count == 0 ? level : result;
     }
 
     // The effect row the server applies for a use, as the ingest makes one of a conditionSkill (TriggerSkill.Convert).
