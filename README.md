@@ -151,6 +151,8 @@ Servers:
 - Wrong passwords and new accounts are limited per address. If every player reaches the server with one address (a proxy,
   Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`, and raise
   `MAX_CONNECTIONS_PER_IP` and `MAX_WAITING_PER_IP`.
+- Web counts uploads, ranking requests, mentee searches and ticket logins per address, and reads no forwarded header. Behind a
+  proxy all players share one count (60, 120, 10 and 30 a minute): publish Web directly, or use a proxy that keeps the client's address.
 - Login and Game close a connection that does not log in, and limit the open ones (`LOGIN_WAIT_SECONDS`, `MAX_CONNECTIONS`).
   The defaults fit most servers; raise `MAX_CONNECTIONS` for more than 3000 players on one server process.
 - Give the servers time to stop: a Game server stores every player's last save first, normally in seconds, for up to 130 s when
