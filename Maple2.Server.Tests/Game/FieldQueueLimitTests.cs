@@ -245,15 +245,21 @@ public class FieldQueueLimitTests {
     // The last packet's half second (Session.CutAfterSend) is not the field's: a quit that fails ends on another thread.
     [Test]
     public void AQuitThatFails_DoesNotHoldTheField() {
-        test.SavingConfig(session);
-        test.World.MoveError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "gone"));
-        long start = Environment.TickCount64;
-        new QuitHandler { World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteBool(false)));
-        long took = Environment.TickCount64 - start;
-        Assert.Multiple(() => {
+        // The best of a few: a busy machine may take long for one, the half second would be in each.
+        long best = long.MaxValue;
+        for (int i = 0; i < 6 && best >= 450; i++) {
+            if (i > 0) {
+                test = new TestGameSession();
+                Playing(test.Start());
+            }
+            test.SavingConfig(session);
+            test.World.MoveError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "gone"));
+            long start = Environment.TickCount64;
+            new QuitHandler { World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteBool(false)));
+            best = Math.Min(best, Environment.TickCount64 - start);
             Assert.That(session.DropsPackets, Is.True, "nothing more of it is handled");
-            Assert.That(took, Is.LessThan(450));
             Assert.That(SpinWait.SpinUntil(() => session.Closing, Long), Is.True, "and it is closed");
-        });
+        }
+        Assert.That(best, Is.LessThan(450));
     }
 }

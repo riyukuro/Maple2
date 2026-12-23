@@ -228,7 +228,8 @@ public class PacketBudgetTests {
         }
         int handled = handler.Handled.Count;
         typeof(Session).GetField("disconnecting", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(session, 1);
-        while (session.PacketBudget.Take(Kind.Request, Environment.TickCount64, true, out _) == Verdict.Handle) { }
+        // What came back meanwhile.
+        for (int i = 0; i < 10_000 && session.PacketBudget.Take(Kind.Request, Environment.TickCount64, true, out _) == Verdict.Handle; i++) { }
         send(-1);
         Assert.That(handler.Handled, Has.Count.EqualTo(handled));
     }
