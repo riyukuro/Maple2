@@ -134,7 +134,7 @@ public class AbuseLimitsTests {
         Assert.That(CastCheckSetting.Parse("cooldown"), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse(" Cooldown "), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse("enforce"), Is.EqualTo(CastCheckMode.Enforce));
-        Assert.That(CastCheckSetting.Parse("cool"), Is.EqualTo(CastCheckMode.LogOnly));
+        Assert.That(CastCheckSetting.Parse("cool"), Is.EqualTo(CastCheckSetting.Default));
 
         const string cooldown = "cooldown 3000 ms, 1200 ms since the last cast";
         const string recharge = "recharge, no use ready";

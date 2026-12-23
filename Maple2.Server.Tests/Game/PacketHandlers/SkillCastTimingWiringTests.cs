@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -19,11 +20,14 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // What a cast's check asks of the cooldown and of the last cast's motion (SkillCastCheck, SkillHandler.HandleCancel).
 // The client's cast check asks the cooldown of every skill (CSkillSystem::FUN_14176a530 calls FUN_141765fe0,
 // skillslot.cpp:3129-3145) but a later motion of the cast (stateskill.cpp:2977), and the item, the full pool and the
-// cooldown of every item skill (:3109-3146), useItem or a targetItem's takesItem. The skill ids are made up; the timing
-// checks run log only here (CastCheckSetting), so a timing refusal shows as a counted log line (ConfigManager.CastLog).
+// cooldown of every item skill (:3109-3146), useItem or a targetItem's takesItem. The skill ids are made up.
+[NonParallelizable]
 public class SkillCastTimingWiringTests : TriggerTestBase {
     private const int SkillId = 90000955;
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    [TearDown]
+    public void ResetMode() => CastCheckSetting.Mode = CastCheckSetting.Default;
 
     private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change) {
         Start();
@@ -72,9 +76,10 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         return record != null && record.MotionPoint == motionPoint ? record : null;
     }
 
-    // Whether a timing check found the cast early (log only: LogGate counted it).
-    private bool TimingFlagged() =>
-        (long) typeof(LogGate).GetField("nextLog", Any)!.GetValue(test.Session.Config.CastLog)! != long.MinValue;
+    // Whether a timing check found the cast early: LogGate counted it as refused or, log only, as not refused.
+    private bool TimingFlagged() => Counted(test.Session.Config.CastRefusedLog) || Counted(test.Session.Config.CastLog);
+
+    private static bool Counted(LogGate gate) => (long) typeof(LogGate).GetField("nextLog", Any)!.GetValue(gate)! != long.MinValue;
 
     // A skill outside the job trees with a cooldown (a shard's, a ride's): before, only a job skill's cooldown was
     // checked, so it could be cast again at once.
@@ -83,8 +88,44 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         SetUpSkill(skill => Cooldown(skill, 30));
         Assert.That(Cast(5, 0), Is.Not.Null);
         Assert.That(TimingFlagged(), Is.False);
-        Cast(6, 100);
-        Assert.That(TimingFlagged(), Is.True);
+        Assert.That(Cast(6, 100), Is.Null);
+        Assert.That(Counted(test.Session.Config.CastRefusedLog), Is.True);
+        Assert.That(Counted(test.Session.Config.CastLog), Is.False);
+    }
+
+    // The default refuses a cast on its cooldown and takes one that only comes before the last motion's end; log takes
+    // both, enforce neither. The refused cast is answered with SkillUseFailed and starts nothing.
+    [TestCase(CastCheckMode.LogOnly, false, false)]
+    [TestCase(CastCheckSetting.Default, true, false)]
+    [TestCase(CastCheckMode.Enforce, true, true)]
+    public void ModeSaysWhichEarlyCastIsRefused(CastCheckMode mode, bool cooldown, bool motion) {
+        CastCheckSetting.Mode = mode;
+        SetUpSkill(skill => Cooldown(skill, 30));
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 100), cooldown ? Is.Null : Is.Not.Null, "on its cooldown");
+        Assert.That(test.TakeSentOps().Contains(SendOp.SkillUseFailed), Is.EqualTo(cooldown));
+
+        SetUpSkill(skill => skill);
+        typeof(ConfigManager).GetField("lastMotion", Any)!.SetValue(test.Session.Config,
+            new SkillCastRules.LastMotion(SkillId, 9f, 9f, 1f, 100, Field.FieldTick, (int) Field.FieldTick));
+        Assert.That(Cast(7, 100), motion ? Is.Null : Is.Not.Null, "in the last motion");
+    }
+
+    // A cooldown not shown in the UI runs at the cast motion's speed in the client (MyPC::FUN_141525ff0): at attack speed
+    // 150 a 10 s one is over after 6.7 s. Before, it was held to 9.5 s.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void CooldownNotShown_EndsAtTheMotionsSpeed(bool shown, bool taken) {
+        SetUpSkill(skill => {
+            SkillMetadata cast = Cooldown(skill, 10);
+            return cast with { Data = cast.Data with { Condition = cast.Data.Condition with { CooldownShownInUi = shown } } };
+        });
+        Stat speed = test.Session.Player.Stats.Values[BasicAttribute.AttackSpeed];
+        speed.AddTotal(150 - speed.Total);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 6700);
+        Assert.That(Cast(6, 0), taken ? Is.Not.Null : Is.Null);
     }
 
     // A later motion of the cast starts and asks no cooldown.

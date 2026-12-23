@@ -56,9 +56,11 @@ public class ConfigManager {
     public readonly LagBudget ItemCooldownLag = new(); // item skill uses that arrive early by a held earlier use
     public readonly ClockRate CastClock = new(ClockRate.CastBoundMs, ClockRate.CastBackMs);
     public readonly ClockRate SyncClock = new(ClockRate.SyncBoundMs);
-    // The log-only lines of the cast checks and of the attack point checks; the lines of the target packet hits skipped;
-    // the arrow hits further than the arrow flew, and those behind a wall.
+    // The log-only lines of the cast checks and the lines of the casts their timing refused; the log-only lines of the
+    // attack point checks; the lines of the target packet hits skipped; the arrow hits further than the arrow flew, and
+    // those behind a wall.
     public readonly LogGate CastLog = new();
+    public readonly LogGate CastRefusedLog = new();
     public readonly LogGate PointLog = new();
     public readonly LogGate HitLog = new();
     public readonly LogGate StepLog = new();
@@ -457,7 +459,13 @@ public class ConfigManager {
             if (fullMs >= 1000 && cooldownMs < 1000) {
                 cooldownMs = 0;
             }
-            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, AttackSpeed, motion.SequenceSpeed, motion.MoveType);
+            // The client starts a cooldown that is not shown at the motion's speed and reduces it by nothing
+            // (SkillCastRules.RequiredGap), so nothing lengthens it either.
+            bool shown = skill.Data.Condition.CooldownShownInUi;
+            if (!shown) {
+                cooldownMs = Math.Min(cooldownMs, fullMs);
+            }
+            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, AttackSpeed, motion.SequenceSpeed, motion.MoveType, shown);
         }
     }
 

@@ -215,20 +215,25 @@ public static class SkillCastRules {
 
     // The last accepted cast of a skill: the cooldown it started and when, by the server's clock and by the
     // tick the client sent with the cast.
-    public readonly record struct LastCast(int SkillId, int GroupId, long CooldownMs, long ServerTick, int CastTick, long AttackSpeed = 100, float SequenceSpeed = 1f, int MoveType = 0);
+    public readonly record struct LastCast(int SkillId, int GroupId, long CooldownMs, long ServerTick, int CastTick, long AttackSpeed = 100, float SequenceSpeed = 1f, int MoveType = 0,
+        bool CooldownShown = true);
 
     // The shortest time after a cast at which the next one is taken. The client starts the cooldown of a skill whose
     // cooldown is not shown in the UI (beginCondition useCoolDownShowUI 0) at cooldown / the cast motion's speed
     // (MyPC::FUN_141525ff0 with StateSkill::GetMotionSpeedScale: the motion's own speed x the attack speed, the
     // motion's own speed alone for move type 3) and applies no cooldown reduction to it; a shown cooldown runs in
-    // full. The flag is not ingested. Chosen here: a cooldown under 1 s stands in for it (in the KR data the skills
-    // with a cooldown under 1 s have the flag 0 but for four with 0.4 s, which are only taken sooner by this), and
-    // the cast is taken from ShortCooldownShare of that time on, at the motion speed of MotionSpeed.
-    public static long RequiredGap(long cooldownMs, long attackSpeed = 100, float sequenceSpeed = 1f, int moveType = 0) {
+    // full. Chosen here: a cooldown under 1 s counts as not shown whatever its flag (in the KR data the skills with
+    // one have the flag 0 but for four with 0.4 s, which are only taken sooner by this), and the cast is taken from
+    // ShortCooldownShare of that time on, at the motion speed of MotionSpeed. A longer one that is not shown (KR
+    // 11100102 to 11100105: 10 s, 6.7 s in the client at attack speed 150) has the slack of a shown one after that time.
+    public static long RequiredGap(long cooldownMs, long attackSpeed = 100, float sequenceSpeed = 1f, int moveType = 0, bool shown = true) {
         if (cooldownMs <= 0) {
             return 0;
         }
-        return cooldownMs >= 1000 ? cooldownMs - JobCooldownSlackMs : (long) (cooldownMs * ShortCooldownShare / MotionSpeed(sequenceSpeed, attackSpeed, moveType));
+        if (cooldownMs < 1000) {
+            return (long) (cooldownMs * ShortCooldownShare / MotionSpeed(sequenceSpeed, attackSpeed, moveType));
+        }
+        return (shown ? cooldownMs : (long) (cooldownMs / MotionSpeed(sequenceSpeed, attackSpeed, moveType))) - JobCooldownSlackMs;
     }
 
     // A cast that comes too early by the arrivals, with a tick further back than a held-up time sync explains.
@@ -261,7 +266,7 @@ public static class SkillCastRules {
             if (last.SkillId != skillId && (groupId == 0 || last.GroupId != groupId)) {
                 continue;
             }
-            long required = RequiredGap(last.CooldownMs, Math.Max(last.AttackSpeed, attackSpeed), last.SequenceSpeed, last.MoveType);
+            long required = RequiredGap(last.CooldownMs, Math.Max(last.AttackSpeed, attackSpeed), last.SequenceSpeed, last.MoveType, last.CooldownShown);
             shortfall = Math.Max(shortfall, ArrivalShortfall(castTick, last.CastTick, serverTick, last.ServerTick, required));
         }
         return shortfall;

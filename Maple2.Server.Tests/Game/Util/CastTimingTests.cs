@@ -68,11 +68,14 @@ public class CastTimingTests {
     }
 
     [Test]
-    public void SettingIsEnforceOnlyWhenNamed() {
-        Assert.That(CastCheckSetting.Parse(null), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse(""), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse("log"), Is.EqualTo(CastCheckMode.LogOnly));
-        Assert.That(CastCheckSetting.Parse("1"), Is.EqualTo(CastCheckMode.LogOnly));
+    public void SettingRefusesCooldownsUnlessItNamesAnotherMode() {
+        foreach (string? unset in new[] { null, "", " ", "1", "unknown" }) {
+            Assert.That(CastCheckSetting.Parse(unset), Is.EqualTo(CastCheckMode.Cooldown), $"'{unset}'");
+        }
+        foreach (string log in new[] { "log", " Log ", "off", "0", "false" }) {
+            Assert.That(CastCheckSetting.Parse(log), Is.EqualTo(CastCheckMode.LogOnly), log);
+        }
+        Assert.That(CastCheckSetting.Parse("cooldown"), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse("enforce"), Is.EqualTo(CastCheckMode.Enforce));
         Assert.That(CastCheckSetting.Parse(" Enforce "), Is.EqualTo(CastCheckMode.Enforce));
     }

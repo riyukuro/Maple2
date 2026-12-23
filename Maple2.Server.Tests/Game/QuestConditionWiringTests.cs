@@ -311,6 +311,7 @@ public class QuestConditionWiringTests : TriggerTestBase {
         typeof(ConfigManager).GetField(nameof(ConfigManager.Lag), Any)!.SetValue(config, new LagBudget());
         typeof(ConfigManager).GetField(nameof(ConfigManager.ItemCooldownLag), Any)!.SetValue(config, new LagBudget());
         typeof(ConfigManager).GetField(nameof(ConfigManager.CastLog), Any)!.SetValue(config, new LogGate());
+        typeof(ConfigManager).GetField(nameof(ConfigManager.CastRefusedLog), Any)!.SetValue(config, new LogGate());
         test.Session.Ride = new RideManager(test.Session);
         // No rig for the player here: the cast plays no sequence.
         test.Session.Animation = new AnimationManager((IActor) test.Session.Player);

@@ -234,7 +234,9 @@ public static class SkillCastCheck {
             return true;
         }
         if (CastCheckSetting.RefusesCast(CastCheckSetting.Mode, early)) {
-            Logger.Debug("Cast refused, skill {SkillId}, {Reason}", record.SkillId, early);
+            if (session.Config.CastRefusedLog.Count(tick) is > 0 and int refused) {
+                Logger.Information("Cast refused (timing), skill {SkillId} of {Player}, {Reason} ({Count} since the last line)", record.SkillId, session.PlayerName, early, refused);
+            }
             return false;
         }
         if (session.Config.CastLog.Count(tick) is > 0 and int unlogged) {
