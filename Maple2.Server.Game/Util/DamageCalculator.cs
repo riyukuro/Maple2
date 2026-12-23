@@ -6,7 +6,6 @@ using Maple2.Server.Core.Formulas;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
-using Maple2.Server.Game.Packets;
 
 namespace Maple2.Server.Game.Util;
 
@@ -44,24 +43,8 @@ public static class DamageCalculator {
         return (0, Math.Max(0, damage - shield), true);
     }
 
-    // The shields a target holds take the damage, in the order held: what is left of it goes on to the health (0 when
-    // the shields took it all). Each one that takes a part shows its new value, a broken one 0 before it goes.
-    public static double ThroughShields(IActor target, double damage) {
-        foreach (Buff buff in BuffManager.Shields(target.Buffs.EnumerateBuffs())) {
-            if (!(damage > 0)) {
-                return 0;
-            }
-            (buff.ShieldHealth, damage, bool broken) = AbsorbShield(buff.ShieldHealth, damage);
-            // The client reads the shield value only with the shield flag set.
-            target.Field.Broadcast(BuffPacket.Update(buff, BuffFlag.UpdateBuff | BuffFlag.UpdateShield));
-            if (broken) {
-                target.Buffs.EndShield(buff, broken: true);
-            } else {
-                target.Buffs.ShieldHit();
-            }
-        }
-        return damage;
-    }
+    // What is left of the damage after the shields the target holds (BuffManager.ThroughShields).
+    public static double ThroughShields(IActor target, double damage) => target.Buffs.ThroughShields(damage);
 
     // The target's reduction of a hit's range type (item option and buff lines "Melee Reduction" 37 and "Ranged
     // Damage Reduction" 38), none for a hit of neither.

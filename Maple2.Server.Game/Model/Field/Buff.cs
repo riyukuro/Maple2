@@ -32,6 +32,8 @@ public class Buff : IUpdatable, IByteSerializable {
     public int ProcCount { get; private set; }
     public int Stacks { get; private set; }
     public long ShieldHealth { get; set; }
+    // The shield was broken or its time is over; the buff goes right after (BuffManager.WriteShieldEnd).
+    public bool ShieldEnded { get; set; }
     // The effect of a reflect with a rate (ReflectRecord.HasShare): its dot ticks deal the reflected damage held
     // here, then none until another reflected hit.
     public bool Reflected { get; private set; }
@@ -252,7 +254,7 @@ public class Buff : IUpdatable, IByteSerializable {
         // A disabled buff has no proc due, so its timer ends it as well.
         if (canExpire && (!canProc || !Enabled) && tickCount > EndTick) {
             if (Metadata.Shield != null) {
-                Owner.Buffs.EndShield(this, broken: false);
+                Owner.Buffs.ExpireShield(this);
             } else {
                 Owner.Buffs.Remove(Id, Caster.ObjectId);
             }

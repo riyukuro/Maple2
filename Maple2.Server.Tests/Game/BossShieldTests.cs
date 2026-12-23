@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
@@ -213,5 +215,81 @@ public class BossShieldTests : NpcCastFixture {
         Assert.That(player.Buffs.AddBuff(player, player, OtherShield, 1, Field.FieldTick), Is.True);
         Assert.That(new DotDamageRecord(npc, player, Dot(600), effectId: Breaker).HpAmount, Is.EqualTo(-100));
         Assert.That(player.Buffs.HasBuff(OtherShield), Is.False);
+    }
+
+    // The players' hits come on other threads than the end of the shield's time: broken just before, the end that was on
+    // its way changes nothing. Before, the boss had a success and a fail, and its AI asks for the fail first.
+    [Test]
+    public void TheTimeOfABrokenShieldChangesNothing() {
+        Raise();
+        Pass(100);
+        Buff held = Held;
+        Tick(1300);
+        Pass(14901);
+        test.TakeSent();
+        held.Update(Field.FieldTick);
+        Assert.That(Result(), Is.EqualTo((0, 1, 0, 14900)));
+        Assert.That(Sent(SendOp.Buff, out _), Is.EqualTo(0), "no second remove");
+    }
+
+    // The ticks of eight players at the same moment: each takes its part, the shield breaks once, and what it did not take
+    // goes to the health. Before, two of them took the same health of the shield, or each broke it.
+    [Test]
+    public void TicksAtTheSameMomentEachTakeTheirPart() {
+        const int players = 8;
+        for (int round = 0; round < 300; round++) {
+            Raise();
+            Buff held = Held;
+            long left = 0;
+            Together(players, _ => {
+                for (int i = 0; i < 10; i++) {
+                    Interlocked.Add(ref left, -Tick(9).HpAmount);
+                }
+            });
+            Assert.That((held.ShieldHealth, left, Result()), Is.EqualTo((280L, 0L, (280, 0, 0, 0))), $"round {round}");
+            Together(players, _ => Interlocked.Add(ref left, -Tick(40).HpAmount));
+            Assert.That((left, Result()), Is.EqualTo((40L, (0, 1, 0, 15000))), $"round {round}");
+            Assert.That(npc.Buffs.HasBuff(Shield), Is.False, $"round {round}");
+            test.TakeSent();
+        }
+    }
+
+    // A tick that comes while the shield is put on finds it whole. Before, the effect was held for a moment with 0 health,
+    // and that tick broke it: a success with all of the time left.
+    [Test]
+    public void AShieldIsWholeFromItsFirstMoment() {
+        using var stop = new CancellationTokenSource();
+        Exception? failed = null;
+        var ticks = new Thread(() => {
+            try {
+                while (!stop.IsCancellationRequested) {
+                    Tick(1);
+                }
+            } catch (Exception e) {
+                failed = e;
+            }
+        });
+        ticks.Start();
+        try {
+            for (int i = 0; i < 3000; i++) {
+                Assert.That(npc.Buffs.AddBuff(npc, npc, Shield, 1, Field.FieldTick), Is.True);
+                Assert.That((npc.Buffs.HasBuff(Shield), Value("brokenShieldSuccess"), Value("brokenShieldFail")), Is.EqualTo((true, 0, 0)), $"raise {i}");
+                npc.Buffs.Remove(Shield, npc.ObjectId);
+                Assert.That(Value("remainShieldHP"), Is.EqualTo(0), $"raise {i}");
+                test.TakeSent();
+            }
+        } finally {
+            stop.Cancel();
+            ticks.Join();
+        }
+        Assert.That(failed, Is.Null);
+    }
+
+    private static void Together(int threads, Action<int> run) {
+        using var start = new Barrier(threads);
+        Task.WaitAll(Enumerable.Range(0, threads).Select(i => Task.Factory.StartNew(() => {
+            start.SignalAndWait();
+            run(i);
+        }, TaskCreationOptions.LongRunning)).ToArray());
     }
 }
