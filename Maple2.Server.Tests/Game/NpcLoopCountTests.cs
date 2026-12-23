@@ -125,15 +125,46 @@ public class NpcLoopCountTests : NpcCastFixture {
         });
     }
 
-    // A sequence without both loop keys has nothing to repeat: six recorded casts of such motions took one pass.
-    [Test]
-    public void LoopCount_WithoutLoopKeys_PlaysOnce() {
-        var keys = new Dictionary<string, (string Name, float Time)[]> { ["Magic_Wide_01_A"] = [("loopstart", 0.02f), ("p0", 0.3f), ("end", 0.5f)] };
-        Played cast = Play(50100051, keys, Looped(Skill(50100051, ("Magic_Wide_01_A", "p0")), 5));
+    // A sequence without both loop keys has no loop to play: each pass takes 100 ms after the end key and fires the
+    // motion's attacks again, keyed ones and keyless ones. Retail: 60200007 (loopCount 1, p0 0.95 s, end 1 s) hit twice
+    // and was followed after 1.13 s; 70000561 (loopCount 30, no p0 key, end 0.333 s) hit 31 times in 3.4 s.
+    [TestCase(0, 1000, 1)]
+    [TestCase(1, 1100, 2)]
+    [TestCase(5, 1500, 6)]
+    public void LoopCount_WithoutLoopKeys_PassesAfterTheEndKey(int count, int length, int hits) {
+        var keys = new Dictionary<string, (string Name, float Time)[]> { ["Magic_Wide_01_A"] = [("p0", 0.95f), ("end", 1f)] };
+        Played cast = Play(60200007, keys, Looped(Skill(60200007, ("Magic_Wide_01_A", "p0")), count));
 
         Assert.Multiple(() => {
-            Assert.That(cast.Length, Is.EqualTo(500).Within(2 * Step));
-            Assert.That(cast.Hits, Has.Count.EqualTo(1));
+            Assert.That(cast.Length, Is.EqualTo(length).Within(2 * Step));
+            Assert.That(cast.Hits, Has.Count.EqualTo(hits));
+            Assert.That(cast.Hits[0], Is.EqualTo(950).Within(2 * Step));
+        });
+    }
+
+    [TestCase(Step)]
+    [TestCase(100)]
+    [TestCase(1000)]
+    public void LoopCount_WithoutLoopKeys_HitsOfAKeylessPoint(int step) {
+        var keys = new Dictionary<string, (string Name, float Time)[]> { ["Idle_A"] = [("p4", 0.01f), ("p3", 0.1f), ("end", 0.3333f)] };
+        Played cast = Play(70000561, keys, Looped(Skill(70000561, ("Idle_A", "p0")), 30), step);
+
+        Assert.Multiple(() => {
+            Assert.That(cast.Hits, Has.Count.EqualTo(31));
+            Assert.That(cast.Length, step == 1000 ? Is.EqualTo(4000) : Is.EqualTo(3380).Within(60));
+            Assert.That(cast.Hits[0], Is.EqualTo(Math.Max(step, 367)).Within(40));
+        });
+    }
+
+    // The passes of a first motion come before its second one starts, and the second one has none of them.
+    [Test]
+    public void LoopCount_WithoutLoopKeys_ThenTheNextMotion() {
+        var keys = new Dictionary<string, (string Name, float Time)[]> { ["Magic_Wide_01_A"] = [("p0", 0.2f), ("end", 0.5f)], ["Attack_01_D"] = [("end", 1.1f)] };
+        Played cast = Play(50100504, keys, Looped(Skill(50100504, ("Magic_Wide_01_A", "p0"), ("Attack_01_D", "")), 3, 0));
+
+        Assert.Multiple(() => {
+            Assert.That(cast.Length, Is.EqualTo(500 + 300 + 1100).Within(4 * Step));
+            Assert.That(cast.Hits, Has.Count.EqualTo(4));
         });
     }
 
@@ -191,6 +222,39 @@ public class NpcLoopCountTests : NpcCastFixture {
 
         NpcTask next = Cast(40057011);
         Assert.That(Hits(4000), Is.EqualTo(6));
+        Assert.That(next.IsDone, Is.True);
+    }
+
+    // The same for a cast that ends between the passes after its end key.
+    [TestCase("stun")]
+    [TestCase("cancel")]
+    [TestCase("death")]
+    public void LoopCount_WithoutLoopKeys_ACastCutShort_LeavesNoPassBehind(string how) {
+        var keys = new Dictionary<string, (string Name, float Time)[]> { ["Magic_Wide_01_A"] = [("p0", 0.2f), ("end", 0.5f)] };
+        StartCaster(Rig, keys, Looped(Skill(50100051, ("Magic_Wide_01_A", "p0")), 5));
+        test.Session.Player.Position = new Vector3(950, 0, 0);
+        NpcTask task = Cast(50100051);
+        int before = Hits(750);
+        switch (how) {
+            case "stun":
+                npc.MovementState.SetStunned(true);
+                break;
+            case "cancel":
+                task.Cancel();
+                break;
+            default:
+                typeof(Actor<Maple2.Model.Game.Npc>).GetProperty("IsDead", Any)!.SetValue(npc, true);
+                break;
+        }
+        int after = Hits(3000);
+        Assert.That((before, after), Is.EqualTo((3, 0)));
+        if (how == "death") {
+            return;
+        }
+        npc.MovementState.SetStunned(false);
+
+        NpcTask next = Cast(50100051);
+        Assert.That(Hits(2000), Is.EqualTo(6));
         Assert.That(next.IsDone, Is.True);
     }
 

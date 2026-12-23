@@ -48,11 +48,10 @@ public partial class MovementState {
 
         switch (keyName) {
             case "end":
-                int motionCount = castSkill.Metadata.Data.Motions.Length;
-                byte motion = castSkill.MotionPoint;
-
-                if (CastTask is NpcSkillCastTask task && motion + 1 < motionCount) {
-                    SkillCast(task, castSkill!.SkillId, castSkill!.Level, 0, (byte) (motion + 1));
+                if (CastTask is NpcSkillCastTask task) {
+                    if (!WaitsAfterEnd(task, castSkill)) {
+                        NextMotion(task, castSkill);
+                    }
                     return;
                 }
 
@@ -81,6 +80,67 @@ public partial class MovementState {
             default:
                 break;
         }
+    }
+
+    // The time of one pass of a loopCount on a sequence without a loop.
+    public const int END_PASS_MS = 100;
+
+    // Whether the motion goes on after its sequence's end key:
+    // - A dash whose move1 key comes after the end key runs to move1. The client takes the dash's time from move0 to
+    //   move1 whatever the end key says (StateSkill::TextKeyEvent, stateskill.cpp:962-972). Retail: Dr. Pippy
+    //   24000615's 60048011 (Attack_02_Y, end 0.8 s, move1 1.447 s) moved its full 650 units and was followed after
+    //   1.50 s. A dash whose move1 comes with the end key makes its last step in the same update.
+    // - A loopCount on a sequence without loopstart and loopend takes END_PASS_MS for each pass, and each one fires the
+    //   motion's attacks again. Retail: Asimov 29000278's 70000561 (loopCount 30, end 0.333 s) hit 31 times, 0.1 s
+    //   apart, and was followed after 3.41 s; Mason 24120001's 60200007 (loopCount 1, p0 0.95 s, end 1 s) hit twice and
+    //   was followed after 1.13 s.
+    private bool WaitsAfterEnd(NpcSkillCastTask task, SkillRecord cast) {
+        if (task.AfterEnd) {
+            return true;
+        }
+        SkillMetadataMotionProperty motion = cast.Motion.MotionProperty;
+        if (motion.LoopCount > 0 && actor.Animation.Current is { Repeat.end: 0 }) {
+            task.EndPasses = motion.LoopCount;
+            task.NextEndPassTick = actor.Field.FieldTick + END_PASS_MS;
+        } else {
+            task.EndPasses = 0;
+        }
+        task.AfterEnd = task.EndPasses > 0 || DashRuns;
+        return task.AfterEnd;
+    }
+
+    private bool DashRuns => castMoveLastTick is >= 0 and < 1;
+
+    // The rest of a motion after its end key: its passes that are due, then the next motion once the dash is over too.
+    private void AfterEndUpdate(long tickCount) {
+        if (castSkill is not { } cast || CastTask is not NpcSkillCastTask { AfterEnd: true } task) {
+            return;
+        }
+        while (task.EndPasses > 0 && tickCount >= task.NextEndPassTick) {
+            task.EndPasses--;
+            task.NextEndPassTick += END_PASS_MS;
+            List<IActor> targets = CastTargets();
+            for (byte attack = 0; attack < cast.Motion.Attacks.Length; attack++) {
+                actor.SkillState.SkillCastAttack(cast, attack, targets);
+                if (CastTask != task) {
+                    return; // an attack ended the cast (the npc died, ...)
+                }
+            }
+        }
+        if (task.EndPasses > 0 || DashRuns) {
+            return;
+        }
+        task.AfterEnd = false;
+        NextMotion(task, cast);
+    }
+
+    // The motion is over: the skill's next one starts, or the cast ends.
+    private void NextMotion(NpcSkillCastTask task, SkillRecord cast) {
+        if (cast.MotionPoint + 1 < cast.Metadata.Data.Motions.Length) {
+            SkillCast(task, cast.SkillId, cast.Level, 0, (byte) (cast.MotionPoint + 1));
+            return;
+        }
+        task.Completed();
     }
 
     // The attacks of the motion that fire at a key of its sequence, by their place in the motion: the attack named by
@@ -222,6 +282,7 @@ public partial class MovementState {
     private void StateSkillCastUpdate(long tickCount, long tickDelta) {
         FaceTrackUpdate();
         StateSkillCastMoveUpdate(tickCount, tickDelta, (float) tickDelta / 1000);
+        AfterEndUpdate(tickCount);
         NoRigMotionUpdate(tickCount);
     }
 
@@ -240,11 +301,7 @@ public partial class MovementState {
         if (CastTask != task) {
             return; // an attack ended the cast (the npc died, ...)
         }
-        if (cast.MotionPoint + 1 < cast.Metadata.Data.Motions.Length) {
-            SkillCast(task, cast.SkillId, cast.Level, 0, (byte) (cast.MotionPoint + 1));
-            return;
-        }
-        task.Completed();
+        NextMotion(task, cast);
     }
 
     // faceTarget 3 with a faceTargetTick: the casting npc keeps facing its battle target until the tick runs out

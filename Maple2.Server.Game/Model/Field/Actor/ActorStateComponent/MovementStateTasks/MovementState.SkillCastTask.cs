@@ -25,6 +25,11 @@ public partial class MovementState {
         // A motion of a model with no animation row (SkillCastRules.CastStart.NoRig): the field tick its attacks fire at and
         // the next motion starts or the cast ends (0: none waiting).
         public long NoRigEndTick;
+        // What the running motion still does after its end key (MovementState.WaitsAfterEnd): the passes left of a
+        // loopCount on a sequence without a loop, the field tick of the next one, and whether the motion waits at all.
+        public bool AfterEnd;
+        public int EndPasses;
+        public long NextEndPassTick;
 
         public NpcSkillCastTask(TaskState queue, MovementState movement, int id, short level, int faceTarget, Vector3 facePos, long uid, int faceTargetTick = 0) : base(queue, NpcTaskPriority.BattleAction) {
             this.movement = movement;
@@ -44,6 +49,7 @@ public partial class MovementState {
             movement.castSkill = null;
             movement.CastTask = null;
             NoRigEndTick = 0;
+            AfterEnd = false;
             movement.Idle();
             movement.actor.AppendDebugMessage((isCompleted ? "Finished" : "Canceled") + " cast\n");
         }
@@ -120,6 +126,7 @@ public partial class MovementState {
         }
 
         Velocity = new Vector3(0, 0, 0);
+        castMoveLastTick = -1; // a dash cut short does not go on in this motion
 
         // The npc turns before the cast goes out: the cast and the control entry sent with it carry the new facing.
         if (task.FacePos != new Vector3(0, 0, 0)) {
