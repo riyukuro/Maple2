@@ -120,6 +120,17 @@ public sealed class TestGameSession {
     private ItemStatsCalculator stats = null!;
     private FieldPlayer fieldPlayer = null!;
 
+    // A scratch database made from the model alone (EnsureCreated) counts accounts and characters both from 1, the
+    // server's migrations from two ranges that never meet. A mail to an account goes to the first character that loads on
+    // it (BindAccountMailsToCharacter), so a new account with the number of an earlier test's character took over that
+    // one's mails. Set once for each database; one that counts from there already is left as it is.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> idsApart = new();
+    private static void AccountIdsApart(Ms2Context context) {
+        if (context.Database.IsMySql() && idsApart.TryAdd(context.Database.GetConnectionString() ?? string.Empty, true)) {
+            context.Database.ExecuteSqlRaw("ALTER TABLE `account` AUTO_INCREMENT = 10000000000");
+        }
+    }
+
     // accountId: a character of that account (made by an earlier session on the same options) instead of a new account.
     public TestGameSession(DbContextOptions? options = null, Gender gender = Gender.Male, long accountId = 0) {
         sendQueue = NewSendQueue();
@@ -207,6 +218,9 @@ public sealed class TestGameSession {
             AccountId = accountId;
         } else {
             using var context = new Ms2Context(Options);
+            if (options != null) {
+                AccountIdsApart(context);
+            }
             Maple2.Database.Model.Account account = new Account { Username = name };
             // In the in-memory store the account's id differs from the character's (both would be 1), so the rows
             // an account owns (its storage) are not mixed up with the character's.
