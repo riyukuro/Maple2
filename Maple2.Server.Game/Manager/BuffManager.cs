@@ -394,7 +394,7 @@ public class BuffManager : IUpdatable {
         if (enabledMoved && buff.Enabled) {
             NoteGained(buff);
         } else if (enabledMoved) {
-            lostTicks[buff.Id] = Actor.Field.FieldTick;
+            NoteLost(buff);
         }
         if (HasStatus(buff.Metadata)) {
             Actor.Stats.Refresh();
@@ -486,6 +486,41 @@ public class BuffManager : IUpdatable {
         }
         return CopyFromHandler(EnumerateBuffs).Any(buff => buff.Enabled && buff.Metadata.Property.Group == group);
     }
+    // The enabled buffs that cut cooldowns and were lost within the slack, with no other of their id held since: the
+    // client started a cast's cooldown with them when it sent the cast before it heard of the loss (or the cast itself
+    // took the buff off).
+    private readonly List<(Buff Buff, long Tick)> lostCooldownBuffs = [];
+
+    private void NoteLost(Buff buff, bool enabled = true) {
+        long tick = Actor.Field.FieldTick;
+        lostTicks[buff.Id] = tick;
+        if (!enabled || Actor is not FieldPlayer || buff.Metadata.InvokeEffect == null && buff.Metadata.Property.CooldownGroupRates is not { Length: > 0 }) {
+            return;
+        }
+        lock (lostCooldownBuffs) {
+            lostCooldownBuffs.RemoveAll(lost => !SkillCastRules.ChangedWithinSlack(lost.Tick, tick));
+            lostCooldownBuffs.Add((buff, tick));
+        }
+    }
+
+    // What the buffs held, and those just lost, cut from a skill's cooldown: flat seconds and rate of the cooldown
+    // invokes, and the cooldown group's rate (SkillCastRules.CooldownMs).
+    public (int InvokeSeconds, float InvokeRate, float GroupRate) RecentCooldownCuts(int skillId, int skillGroup, int cooldownGroup, long tick) {
+        (int seconds, float rate) = GetInvokeValues(InvokeEffectType.ReduceCooldown, skillId, skillGroup);
+        float groupRate = CooldownGroupRate(cooldownGroup);
+        List<Buff> lost;
+        lock (lostCooldownBuffs) {
+            if (lostCooldownBuffs.Count == 0) {
+                return (seconds, rate, groupRate);
+            }
+            lost = lostCooldownBuffs.Where(entry => SkillCastRules.ChangedWithinSlack(entry.Tick, tick)).Select(entry => entry.Buff)
+                .DistinctBy(buff => (buff.Id, buff.Caster.ObjectId)).ToList();
+        }
+        lost.RemoveAll(buff => HoldsEnabled(buff.Id));
+        (int lostSeconds, float lostRate) = SumInvokes(lost.Select(buff => (buff.Metadata.InvokeEffect, buff.Stacks)), InvokeEffectType.ReduceCooldown, skillId, skillGroup);
+        return (seconds + lostSeconds, rate + lostRate, groupRate + SkillCastRules.GroupReduceRate(lost.Select(buff => buff.Metadata.Property.CooldownGroupRates), cooldownGroup));
+    }
+
     private void NoteGained(Buff buff) {
         if (buff.Metadata.Property.Group > 0) {
             groupGainTicks[buff.Metadata.Property.Group] = Actor.Field.FieldTick;
@@ -1093,7 +1128,7 @@ public class BuffManager : IUpdatable {
             if (Actor is FieldPlayer setHolder) {
                 setHolder.Session.SkillSets.Remove(buff.Metadata.Property.SkillSetId);
             }
-            lostTicks[buff.Id] = Actor.Field.FieldTick;
+            NoteLost(buff, buff.Enabled);
             if (broadcast) {
                 Actor.Field.Broadcast(BuffPacket.Remove(buff));
             }

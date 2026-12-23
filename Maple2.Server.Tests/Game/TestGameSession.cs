@@ -572,6 +572,8 @@ public sealed class TestGameSession {
         session.Mastery = new MasteryManager(session);
         session.Stats = Uninitialized<StatsManager>();
         typeof(StatsManager).GetField("<Values>k__BackingField", Any)!.SetValue(session.Stats, new Stats(new Dictionary<BasicAttribute, long>(), 0));
+        typeof(StatsManager).GetField("attackSpeed", Any)!.SetValue(session.Stats, new RecentHighest());
+        typeof(StatsManager).GetField("reduceCooldown", Any)!.SetValue(session.Stats, new RecentHighest());
         session.Dungeon = new DungeonManager(session);
         session.Housing = new HousingManager(session, TableMetadata);
         session.Item = new ItemManager(db, session, stats);

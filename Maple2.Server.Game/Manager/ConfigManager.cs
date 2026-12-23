@@ -336,11 +336,13 @@ public class ConfigManager {
     }
 
     // The cooldown the client starts for a cast of the skill now (SkillCastRules.CooldownMs).
+    // A reduction the player lost a moment ago counts too: the client may not have known when it sent the cast.
     private long CooldownMs(SkillMetadata skill) {
-        (int invokeSeconds, float invokeRate) = session.Player.Buffs.GetInvokeValues(InvokeEffectType.ReduceCooldown, skill.Id, skill.Property.SkillGroup);
-        return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown,
-            session.Player.Buffs.CooldownGroupRate(skill.State.CooldownGroupId),
-            session.Player.Stats.Values[SpecialAttribute.ReduceCooldown].Multiplier(), invokeSeconds, invokeRate);
+        long tick = session.Field?.FieldTick ?? Environment.TickCount64;
+        (int invokeSeconds, float invokeRate, float groupRate) =
+            session.Player.Buffs.RecentCooldownCuts(skill.Id, skill.Property.SkillGroup, skill.State.CooldownGroupId, tick);
+        return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown, groupRate,
+            session.Player.Stats.RecentReduceCooldown(tick) / 1000.0, invokeSeconds, invokeRate);
     }
 
     // Takes the length the client would start a recharge cooldown at now when it is shorter than the kept one
@@ -471,7 +473,7 @@ public class ConfigManager {
         }
     }
 
-    private long AttackSpeed => session.Player.Stats.Values[BasicAttribute.AttackSpeed].Total;
+    private long AttackSpeed => session.Player.Stats.RecentAttackSpeed(session.Field?.FieldTick ?? Environment.TickCount64);
 
     // Keeps an accepted cast's motion for the next cast. A cast whose motion has no sequence on the player's rig
     // leaves the last kept motion as it is.

@@ -353,6 +353,26 @@ public class CastTimingTests {
     }
 
     [Test]
+    public void RecentHighestKeepsAHigherValueForTheSlack() {
+        const long slack = SkillCastRules.BuffStateSlackMs;
+        var recent = new RecentHighest();
+        Assert.That(recent.Highest(0), Is.EqualTo(long.MinValue), "none set");
+        recent.Set(150, 0);
+        recent.Set(130, 10_000);
+        recent.Set(100, 10_500);
+        Assert.That(recent.Highest(10_000 + slack), Is.EqualTo(150));
+        Assert.That(recent.Highest(10_001 + slack), Is.EqualTo(130));
+        Assert.That(recent.Highest(10_501 + slack), Is.EqualTo(100));
+        // Set again to the same value: the time a value ended does not move.
+        recent.Set(150, 20_000);
+        recent.Set(100, 21_000);
+        recent.Set(100, 22_000);
+        Assert.That(recent.Highest(21_001 + slack), Is.EqualTo(100));
+        recent.Set(200, 22_100);
+        Assert.That(recent.Highest(22_100), Is.EqualTo(200), "a raise counts at once");
+    }
+
+    [Test]
     public void LogGateHoldsALineToOneInTenSeconds() {
         var gate = new LogGate();
         Assert.That(gate.Count(-5000), Is.EqualTo(1));

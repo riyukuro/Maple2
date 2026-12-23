@@ -1058,6 +1058,29 @@ public class BuffAttributeTests {
         });
     }
 
+    // What a buff cuts from a cooldown counts until BuffStateSlackMs after it was lost: the client started the cooldown
+    // with it when it sent the cast before it heard of the loss, or the cast itself took the buff off. Once.
+    [Test]
+    public void RecentCooldownCuts_CountAJustLostBuffOnce() {
+        const int skill = 10200281;
+        Start(MapType.None, Effect(10000061, Plain with { CooldownGroupRates = [new CooldownGroupRate(7, 0.2f)] }) with {
+            InvokeEffect = new AdditionalEffectMetadataInvokeEffect([InvokeEffectType.ReduceCooldown], [3], [0.1f], 0, 0, skill, 0),
+        });
+        long now = Field.FieldTick;
+        long later = now + SkillCastRules.BuffStateSlackMs + 1;
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((0, 0f, 0f)), "never held");
+        Add(10000061, tick: now);
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "held");
+        Buffs.Remove(10000061, Player.ObjectId);
+        Assert.Multiple(() => {
+            Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "just lost");
+            Assert.That(Buffs.RecentCooldownCuts(skill + 1, 0, 8, now), Is.EqualTo((0, 0f, 0f)), "another skill and group");
+            Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, later), Is.EqualTo((0, 0f, 0f)), "past the slack");
+        });
+        Add(10000061, tick: now);
+        Assert.That(Buffs.RecentCooldownCuts(skill, 0, 7, now), Is.EqualTo((3, 0.1f, 0.2f)), "held again: not twice");
+    }
+
     // Only a move of Enabled is a gain or a loss for that slack: a battle mount suspend alone (Buff.EnabledChanges
     // rebuilds the sums without a packet) stamps neither tick.
     [Test]

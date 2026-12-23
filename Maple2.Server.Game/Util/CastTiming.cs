@@ -206,6 +206,39 @@ public sealed class ClockRate {
     }
 }
 
+// A stat a cast's timing is measured by, with what it was a moment ago: the client learns of a change by packet, so a
+// cast it sent before that packet came was timed by the value before. The highest one in force within the slack counts
+// (SkillCastRules.BuffStateSlackMs), as a higher attack speed or cooldown reduction only shortens the time asked for.
+public sealed class RecentHighest {
+    private readonly object mutex = new();
+    private readonly List<(long Value, long EndedAt)> ended = [];
+    private long current = long.MinValue;
+
+    // The value from now on.
+    public void Set(long value, long now) {
+        lock (mutex) {
+            if (value < current) {
+                ended.Add((current, now));
+            }
+            current = value;
+            ended.RemoveAll(old => old.Value <= value || !SkillCastRules.ChangedWithinSlack(old.EndedAt, now));
+        }
+    }
+
+    // long.MinValue when none was set.
+    public long Highest(long now) {
+        lock (mutex) {
+            long highest = current;
+            foreach ((long value, long endedAt) in ended) {
+                if (value > highest && SkillCastRules.ChangedWithinSlack(endedAt, now)) {
+                    highest = value;
+                }
+            }
+            return highest;
+        }
+    }
+}
+
 // Holds a log line that can come with every packet to one per EveryMs (chosen here).
 public sealed class LogGate {
     public const long EveryMs = 10000;
