@@ -278,7 +278,8 @@ public class WebController : ControllerBase {
         // The client's retry (up to 3 tries 500 ms apart, UploadPendingUgc) of a file the server already stored, its
         // answer lost: the same bytes are answered with the stored file's key, and nothing is written.
         if (refusal is UploadTaken or ProfileTooSoon) {
-            string? key = StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
+            string? key = refusal == UploadTaken ? TakenKey(type, characterId, resource!, fileBytes)
+                : StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
             if (key != null) {
                 Log.Logger.Information("Upload repeated: {Key}", key);
                 return Results.Text($"0,{key}");
@@ -477,10 +478,58 @@ public class WebController : ControllerBase {
     // Stores a resource's file and answers its key ("0,<key>", CSoapClient::UploadUgcFile reads code and text); null when
     // the part could not be taken. The file is written under a name of its own first, then one save takes the part and
     // names the path, then the file gets its real name. So a write that fails has taken nothing, a save that fails leaves
-    // the resource as it was and no file, and the client's next try (up to 3, UploadPendingUgc) can still store it.
+    // the resource as it was and no file, and the client's next try (up to 3, UploadPendingUgc) can still store it. A
+    // server that stops between the save and the rename leaves the part taken without its file: TakenKey stores the next
+    // try's. The name of its own is the same for each try, so that try writes over what the stopped one left.
     private IResult? StoreResource(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
+        lock (UploadLock(resource.Id)) {
+            return StoreResourceLocked(type, target, resource, now, fileBytes);
+        }
+    }
+
+    // One upload of a resource at a time: a second one that finds the part taken also finds the file in its place. A
+    // fixed set of locks; two resources that share one only wait for each other.
+    private static readonly object[] UploadLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+
+    private static object UploadLock(long resourceId) => UploadLocks[(int) ((ulong) resourceId % (ulong) UploadLocks.Length)];
+
+    // The key for an upload whose part is taken, null when it stays refused: the stored file's when it holds the same
+    // bytes, and also when the part has no file at all, which is stored now. A file that is there is never replaced.
+    // The row is read again: a part that was not taken after all (its save failed) stays the next try's to take.
+    private string? TakenKey(UgcType type, long characterId, UgcResource resource, byte[] fileBytes) {
+        lock (UploadLock(resource.Id)) {
+            string? key = StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
+            if (key != null || FileTypeRefusal(type, fileBytes) != null || Target(type, characterId, resource, "") is not { } target) {
+                return key;
+            }
+            string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder), file = Path.Combine(folder, target.File);
+            if (System.IO.File.Exists(file)) {
+                return null;
+            }
+            using (WebStorage.Request db = webStorage.Context()) {
+                if (db.GetUgc(resource.Id) is not { } row || (row.UploadedParts & UgcRules.UploadPart(type)) == 0) {
+                    return null;
+                }
+            }
+            try {
+                Directory.CreateDirectory(folder);
+                System.IO.File.WriteAllBytes(WrittenName(file), fileBytes);
+                System.IO.File.Move(WrittenName(file), file);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                Log.Error(ex, "Failed storing upload: {Path}", folder);
+                DeleteWritten(WrittenName(file));
+                return null;
+            }
+            Log.Logger.Warning("Upload {Key}: its part was taken without a file, stored now", target.Key);
+            return target.Key;
+        }
+    }
+
+    private static string WrittenName(string file) => $"{file}.tmp";
+
+    private IResult? StoreResourceLocked(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
         string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder);
-        string written = Path.Combine(folder, $"{Guid.NewGuid()}.tmp");
+        string written = WrittenName(Path.Combine(folder, target.File));
         byte part = UgcRules.UploadPart(type);
         bool taken = false;
         try {

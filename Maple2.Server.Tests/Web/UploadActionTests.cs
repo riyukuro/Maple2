@@ -158,6 +158,39 @@ public class UploadActionTests {
         Assert.That(Row(id), Is.EqualTo((key, UgcRules.UploadFile)));
     }
 
+    // The server stopped after the save that took the part with its path and before the file got its name: the row names a
+    // file that is not there, beside it lies what was written. The client's next try is the way back: it stores the file.
+    [Test]
+    public async Task APartTakenWithoutItsFile_TakesTheNextTry() {
+        long id;
+        using (WebStorage.Request db = web.Context()) {
+            id = db.CreateUgc(UgcType.LayoutBlueprint, Owner, 0, DateTime.UtcNow.AddMinutes(5))!.Id;
+        }
+        folder = Path.Combine(Paths.WEB_DATA_DIR, "blueprint", id.ToString());
+        Assume.That(Directory.Exists(folder), Is.False);
+        string file = Path.Combine(folder, $"{id}.png"), key = $"blueprint/ms2/01/{id}/{id}.png";
+        Directory.CreateDirectory(folder);
+        System.IO.File.WriteAllBytes($"{file}.tmp", Png[..9]);
+        using (WebStorage.Request db = web.Context()) {
+            Assert.That(db.TakeUpload(id, UgcRules.UploadFile, DateTime.UtcNow, key), Is.True);
+        }
+
+        // Still only a file of the upload's kind.
+        byte[] text = [.. "no picture"u8];
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, text.Length, text)), Is.EqualTo((400, WebController.UploadTaken)));
+        Assert.That(System.IO.File.Exists(file), Is.False);
+
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, Png.Length, Png)), Is.EqualTo((200, $"0,{key}")));
+        Assert.That(System.IO.File.ReadAllBytes(file), Is.EqualTo(Png));
+        Assert.That(Directory.GetFiles(folder), Is.EqualTo(new[] { file }));
+        Assert.That(Row(id), Is.EqualTo((key, UgcRules.UploadFile)));
+
+        // It is there now: another file does not replace it.
+        byte[] other = [.. Png.Take(8), 9, 9, 9];
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, other.Length, other)), Is.EqualTo((400, WebController.UploadTaken)));
+        Assert.That(System.IO.File.ReadAllBytes(file), Is.EqualTo(Png));
+    }
+
     // Fails the save of the given number, counted from when FailOn is set; 0 fails none.
     private sealed class SaveFault : SaveChangesInterceptor {
         private int failOn, saves;
