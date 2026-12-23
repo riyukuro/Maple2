@@ -284,19 +284,30 @@ public static class SkillHitRules {
     // row's model scale, :2103), turned to the npc's facing, at its position moved by the collision's offsets, the depth
     // offset ahead of it and none of them scaled (CNpc::vfunc_51, :2215, through GameObject::vfunc_50, gameobject.cpp:1031).
     // Not known here: the lift of the playing animation (m_unk_108), a scale a buff changes, and the boxes on the model's
-    // nodes an npc with <nodeCollisions> is hit on instead (its whole box stands for them, chosen here).
+    // nodes an npc with <nodeCollisions> is hit on instead (its whole box stands for them, chosen here). Not done either:
+    // the box of an npc bound to another object stands at that object (m_nF20, :2217), and a dead npc with a corpse that
+    // can be hit turns its corpse box by the dead animation's rotation (CNpc::vfunc_50, :2180; FieldNpc.HitShape keeps
+    // the capsule for it).
     public static IPrism NpcBox(Vector3 position, float yaw, NpcMetadataCollision collision, float scale) {
-        (float sin, float cos) = MathF.SinCos(yaw * MathF.PI / 180);
-        Vector3 offset = collision.Offset, size = collision.Dimensions * (scale > 0 ? scale : 1);
-        var center = new Vector2(position.X - cos * offset.X + sin * offset.Y, position.Y - sin * offset.X - cos * offset.Y);
-        return new Prism(new Rectangle(center, size.X, size.Y, yaw), position.Z + offset.Z, size.Z);
+        Vector3 size = collision.Dimensions * (scale > 0 ? scale : 1);
+        Vector3 at = position + SkillUtils.TurnOffset(collision.Offset, yaw);
+        return new Prism(new Rectangle(new Vector2(at.X, at.Y), size.X, size.Y, yaw), at.Z, size.Z);
     }
 
     // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
     // hit outside it is refused as Outside.
     // tick: an npc that just jumped (FieldNpc.LeftShape) is also hit where it stood before; only for the hits a client names.
     public static bool Reaches(Prism area, IActor actor, long tick) => area.Intersects(SkillUtils.HitShape(actor))
-        || actor is FieldNpc npc && npc.LeftShape(tick) is { } left && area.Intersects(left);
+        || actor is FieldNpc npc && npc.LeftShape(tick, out _) is { } left && area.Intersects(left);
+
+    // The places Reaches tests an actor at, for the line of sight: its position and hit box, and those an npc that just
+    // jumped left.
+    public static IEnumerable<(Vector3 Position, IPolygon? Shape)> HitPlaces(IActor actor, long tick) {
+        yield return (actor.Position, SkillUtils.HitShape(actor).Polygon);
+        if (actor is FieldNpc npc && npc.LeftShape(tick, out Vector3 place) is { } left) {
+            yield return (place, left.Polygon);
+        }
+    }
 
     // How long an npc that jumps (a blink, a pull: more than TargetMargin in one update) is still hit at the place it left.
     // The client hits what it draws: in the recorded GMS2 packets the original paid hits at the old place up to 185 ms
@@ -467,29 +478,27 @@ public static class SkillHitRules {
     // point, flattened to the owner's height, is not blocked; a point straight above or below the owner (flattened
     // length 0) is dropped too (:1793). The hit's point is the centre of the target's collision part nearest the magic
     // (FUN_141467100, magicdata.cpp:2420), the target's position when it has no parts. The server has neither the parts
-    // nor a PhysX scene, so it leans toward keeping: a hit counts as blocked only when the ray to the target's position
-    // and the ray to the point of its shape's circle nearest the owner are both blocked (none when the owner stands in
-    // that circle, where a part may be), and as dropped overhead only when its position is straight above or below
-    // and it has no circle. That lean is not strict: a part outside the circle, or off the line to the position, may
-    // see past a wall's edge where both rays are blocked, so a hit refused as blocked can still be one the client keeps.
-    public static SightDrop SightTest(Vector3 owner, Vector3 position, float radius, IReadOnlyCollection<FieldBoxColliderEntity> boxes, out FieldBoxColliderEntity? blocker) {
+    // nor a PhysX scene, so it leans toward keeping: a hit counts as blocked only when the rays to the target's position,
+    // to the middle of its hit box (SkillUtils.HitShape; an npc's may stand off its position) and to the box's point
+    // nearest the owner are all blocked (none when the owner stands in the box, where a part may be), and as dropped
+    // overhead only when its position is straight above or below and it has no box. That lean is not strict: a part
+    // elsewhere may see past a wall's edge where these rays are blocked, so a hit refused as blocked can still be one the
+    // client keeps.
+    public static SightDrop SightTest(Vector3 owner, Vector3 position, IPolygon? shape, IReadOnlyCollection<FieldBoxColliderEntity> boxes, out FieldBoxColliderEntity? blocker) {
         blocker = null;
-        var away = new Vector2(position.X - owner.X, position.Y - owner.Y);
-        float distance = away.Length();
-        if (radius > 0 && distance <= radius) {
+        var from = new Vector2(owner.X, owner.Y);
+        if (shape != null && shape.Contains(from)) {
             return SightDrop.None;
         }
-        if (distance <= 0) {
+        if (shape == null && from == new Vector2(position.X, position.Y)) {
             return SightDrop.Overhead;
         }
         if (SightBlocker(owner, position, boxes) is not { } box) {
             return SightDrop.None;
         }
-        if (radius > 0) {
-            Vector2 near = new Vector2(position.X, position.Y) - away * (radius / distance);
-            if (SightBlocker(owner, new Vector3(near, position.Z), boxes) == null) {
-                return SightDrop.None;
-            }
+        if (shape != null && (SightBlocker(owner, new Vector3(shape.Center(), position.Z), boxes) == null
+                || SightBlocker(owner, new Vector3(shape.Nearest(from), position.Z), boxes) == null)) {
+            return SightDrop.None;
         }
         blocker = box;
         return SightDrop.Blocked;
@@ -519,18 +528,25 @@ public static class SkillHitRules {
         return null;
     }
 
-    // The map's box colliders near the rays from the owner to the targets (positions, with their shape's radius), in
-    // one query for a packet; none when the field has no map data.
-    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, float Radius)> targets) {
+    // The map's box colliders near the rays from the owner to the targets (HitPlaces), in one query for a packet; none
+    // when the field has no map data.
+    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, IPolygon? Shape)> targets) {
         var boxes = new List<FieldBoxColliderEntity>();
         if (map == null) {
             return boxes;
         }
         Vector3 min = owner, max = owner;
-        foreach ((Vector3 position, float radius) in targets) {
-            var reach = new Vector3(radius, radius, 0);
-            min = Vector3.Min(min, position with { Z = owner.Z } - reach);
-            max = Vector3.Max(max, position with { Z = owner.Z } + reach);
+        // The points SightTest sends its rays to.
+        void Hold(Vector2 point) {
+            min = Vector3.Min(min, new Vector3(point, owner.Z));
+            max = Vector3.Max(max, new Vector3(point, owner.Z));
+        }
+        foreach ((Vector3 position, IPolygon? shape) in targets) {
+            Hold(new Vector2(position.X, position.Y));
+            if (shape != null) {
+                Hold(shape.Center());
+                Hold(shape.Nearest(new Vector2(owner.X, owner.Y)));
+            }
         }
         var pad = new Vector3(1, 1, FieldAccelerationStructure.BLOCK_SIZE);
         map.QueryBox(min - pad, max + pad, entity => {

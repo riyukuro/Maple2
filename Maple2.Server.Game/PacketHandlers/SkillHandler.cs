@@ -505,7 +505,7 @@ public class SkillHandler : FieldPacketHandler {
         HitRefusal reason = HitRefusal.None;
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
-                found.Where(actor => actor != null && actor != record.Caster).Select(actor => (actor!.Position, SightRadius(actor))))
+                found.Where(actor => actor != null && actor != record.Caster).SelectMany(actor => SkillHitRules.HitPlaces(actor!, session.Field.FieldTick)))
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.
@@ -667,14 +667,21 @@ public class SkillHandler : FieldPacketHandler {
         session.Animation.TryPlaySequence(motion.SequenceName, motion.SequenceSpeed, AnimationType.Skill, record.Metadata);
     }
 
-    private static float SightRadius(IActor actor) => actor.Shape.Polygon is Circle circle ? circle.Radius : 0;
-
     // The client keeps a region hit of an attack with rayPhysxTest only when its line of sight from the owner reaches it
     // (SkillHitRules.SightTest, magicdata.cpp:1781-1799), so it never sends one past a wall or straight above or below
     // the owner: such a hit is refused. The server's test leans toward keeping, so an honest hit is not refused where
     // the server lacks the client's collision parts.
     private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
-        switch (SkillHitRules.SightTest(owner, hit.Position, SightRadius(hit), boxes, out FieldBoxColliderEntity? box)) {
+        // In sight at either place an npc that just jumped is hit at.
+        var drop = SkillHitRules.SightDrop.None;
+        FieldBoxColliderEntity? box = null;
+        foreach ((Vector3 place, IPolygon? shape) in SkillHitRules.HitPlaces(hit, session.Field!.FieldTick)) {
+            drop = SkillHitRules.SightTest(owner, place, shape, boxes, out box);
+            if (drop == SkillHitRules.SightDrop.None) {
+                return HitRefusal.None;
+            }
+        }
+        switch (drop) {
             case SkillHitRules.SightDrop.Blocked:
                 if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unlogged) {
                     Logger.Information("Region hit past a box collider refused: {Kind} {Box} {Min}-{Max}, owner {Owner}, target {Target}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",

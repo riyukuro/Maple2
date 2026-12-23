@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Maple2.Model.Enum;
@@ -79,7 +80,7 @@ public class NpcHitBoxTests : TriggerTestBase {
         boss.TrackPlace(1000);
         boss.Position = old + new Vector3(100, 0, 0);
         boss.TrackPlace(1050);
-        Assert.That(boss.LeftShape(1050), Is.Null, "a step");
+        Assert.That(boss.LeftShape(1050, out _), Is.Null, "a step");
         boss.Position = old;
         boss.TrackPlace(1100);
 
@@ -91,6 +92,43 @@ public class NpcHitBoxTests : TriggerTestBase {
         Assert.That(SkillHitRules.Reaches(area, boss, 1150 + SkillHitRules.JumpKeepMs), Is.True);
         Assert.That(SkillHitRules.Reaches(area, boss, 1151 + SkillHitRules.JumpKeepMs), Is.False, "too long ago");
         Assert.That(area.Intersects(SkillUtils.HitShape(boss)), Is.False, "the server's own searches take its place");
+    }
+
+    // An npc without a box jumps too: its capsule stands at the place it left.
+    [Test]
+    public void AnNpcWithoutABoxThatJumpedIsHitOnItsCapsuleThere() {
+        FieldManagerSetUp();
+        FieldNpc npc = Spawn(1, null);
+        Vector3 old = npc.Position;
+        var area = new Prism(new Circle(new Vector2(old.X, old.Y), 100), old.Z, 150);
+        npc.TrackPlace(1000);
+        npc.Position = old + new Vector3(900, 0, 0);
+        npc.TrackPlace(1050);
+        Assert.That(SkillHitRules.Reaches(area, npc, 1100), Is.True);
+        Assert.That(SkillHitRules.HitPlaces(npc, 1100).Select(at => at.Position), Is.EqualTo(new[] { npc.Position, old }));
+        Assert.That(SkillHitRules.HitPlaces(npc, 1100).All(at => at.Shape is Circle), Is.True);
+        Assert.That(SkillHitRules.Reaches(area, npc, 1051 + SkillHitRules.JumpKeepMs), Is.False);
+    }
+
+    // The search puts its targets in order by their boxes, which may stand far from their places
+    // (CBaseCollision::TestShape, basecollision.cpp:518-665).
+    [Test]
+    public void TheOrderOfTheTargetsIsByTheirBoxes() {
+        FieldManagerSetUp();
+        // Facing 0 looks along -y: the box stands from 260 to 340 ahead of the npc and 100 to each side.
+        FieldNpc boss = Spawn(1, new NpcMetadataCollision(new Vector3(200, 80, 100), new Vector3(0, 300, 0)));
+        boss.Position = Vector3.Zero;
+        FieldNpc plain = Spawn(2, null); // a capsule of radius 1
+        plain.Position = new Vector3(0, -200, 0);
+        var ahead = new TargetSort(3, new Vector3(0, 100, 0), 0);
+        Assert.Multiple(() => {
+            Assert.That(RangeTargetSelect.Measured(boss, SkillRegion.Box, ahead).Forward, Is.EqualTo(400).Within(1e-2));
+            Assert.That(RangeTargetSelect.Measured(boss, SkillRegion.HoleCylinder, ahead).Distance, Is.EqualTo(400).Within(1e-2));
+            Assert.That(RangeTargetSelect.Measured(boss, SkillRegion.Cylinder, ahead).Distance, Is.EqualTo(360 * 360).Within(1));
+            Assert.That(RangeTargetSelect.Measured(boss, SkillRegion.Cylinder, ahead with { Origin = new Vector3(90, -290, 0) }).Distance, Is.Zero, "inside");
+            Assert.That(RangeTargetSelect.Measured(boss, SkillRegion.Box, ahead with { Direction = 5 }).Facing, Is.EqualTo(1).Within(1e-3), "by its place");
+            Assert.That(RangeTargetSelect.Apply(null, plain, [boss, plain], SkillRegion.Box, ahead), Is.EqualTo(new IActor[] { plain, boss }));
+        });
     }
 
     private void FieldManagerSetUp() {

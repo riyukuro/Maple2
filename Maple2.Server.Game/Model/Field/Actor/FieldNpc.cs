@@ -272,39 +272,56 @@ public class FieldNpc : Actor<Npc> {
             Field.RemoveNpc(summon.ObjectId);
         }
     }
-    public override IPrism Shape => new Prism(
-        new Circle(new Vector2(Position.X, Position.Y), Value.Metadata.Property.Capsule.Radius),
-        Position.Z,
+    public override IPrism Shape => CapsuleAt(Position);
+
+    private IPrism CapsuleAt(Vector3 position) => new Prism(
+        new Circle(new Vector2(position.X, position.Y), Value.Metadata.Property.Capsule.Radius),
+        position.Z,
         Value.Metadata.Property.Capsule.Height
     );
 
     // What a skill's area hits the npc on (SkillUtils.HitShape): SkillHitRules.NpcBox of its data's <collision>.
     // The capsule (Shape) is how it stands and walks: bosses have one of 1 or 10 there. A corpse, and an npc without a
     // box (the client hits none), keep the capsule (chosen here).
-    public IPrism HitShape => BoxAt(Position, Rotation.Z) ?? Shape;
+    public IPrism HitShape => HitShapeAt(Position, Rotation.Z);
 
-    private IPrism? BoxAt(Vector3 position, float yaw) =>
+    private IPrism HitShapeAt(Vector3 position, float yaw) =>
         !IsCorpse && Value.Metadata.Property.Collision is { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision
             ? SkillHitRules.NpcBox(position, yaw, collision, Value.Metadata.Model.Scale)
-            : null;
+            : CapsuleAt(position);
 
-    private (Vector3 Position, float Yaw)? place; // at the last update
-    private (Vector3 Position, float Yaw, long Tick)? left; // before the last jump
+    // Written by the field's update and read by the packet handlers of its players, so each is one object, never changed.
+    private sealed record Place(Vector3 Position, float Yaw, long Tick);
+    private volatile Place? place; // at the last update it had moved or turned by
+    private volatile Place? left; // before the last jump, with the jump's tick
 
     // Notes a jump: a move of more than SkillHitRules.TargetMargin since the last update.
     internal void TrackPlace(long tick) {
-        if (place is { } last && Vector3.Distance(last.Position, Position) > SkillHitRules.TargetMargin) {
-            left = (last.Position, last.Yaw, tick);
+        Vector3 position = Position;
+        float yaw = Rotation.Z;
+        Place? last = place;
+        if (last != null && last.Position == position && last.Yaw == yaw) {
+            return;
         }
-        place = (Position, Rotation.Z);
+        if (last != null && Vector3.Distance(last.Position, position) > SkillHitRules.TargetMargin) {
+            left = last with { Tick = tick };
+        }
+        place = new Place(position, yaw, tick);
     }
 
-    // The hit box where the npc stood before it jumped, for SkillHitRules.JumpKeepMs after it; null when it did not.
-    public IPrism? LeftShape(long tick) {
-        if (place is { } last && Vector3.Distance(last.Position, Position) > SkillHitRules.TargetMargin) {
-            return BoxAt(last.Position, last.Yaw); // jumped since the last update
+    // What the npc is hit on (HitShape) where it stood before it jumped, and that place, for SkillHitRules.JumpKeepMs
+    // after it; null when it did not.
+    public IPrism? LeftShape(long tick, out Vector3 position) {
+        Place? old = place;
+        if (old == null || Vector3.Distance(old.Position, Position) <= SkillHitRules.TargetMargin) { // else jumped since the last update
+            old = left;
+            if (old == null || tick - old.Tick > SkillHitRules.JumpKeepMs) {
+                position = default;
+                return null;
+            }
         }
-        return left is { } old && tick - old.Tick <= SkillHitRules.JumpKeepMs ? BoxAt(old.Position, old.Yaw) : null;
+        position = old.Position;
+        return HitShapeAt(old.Position, old.Yaw);
     }
 
     public readonly AgentNavigation? Navigation;

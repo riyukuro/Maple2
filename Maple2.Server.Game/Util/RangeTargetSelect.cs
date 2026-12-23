@@ -72,21 +72,24 @@ public static class RangeTargetSelect {
         }
     }
 
-    // What the search measures for the direction order (CBaseCollision::TestShape and Detect): for a box or frustum
-    // the target's signed offset along the search's right axis (Side, kept signed for directions 1 and 2) and its
-    // offset along the facing (Forward), both from planes through the search's origin; for a cylinder the squared
-    // distance from its center to the target's shape, for a hole cylinder the distance from its center to the target,
-    // on the plane; for directions 5 and 6 the cosine between the facing and the way to the target.
+    // What the search measures for the direction order (CBaseCollision::TestShape, basecollision.cpp:518-665, and
+    // Detect), against the target's hit box (SkillUtils.HitShape), which an npc's offsets may put far from its position:
+    // for a box or frustum the signed offset of the box's middle along the search's right axis (Side, kept signed for
+    // directions 1 and 2) and its offset along the facing (Forward), both from planes through the search's origin; for a
+    // cylinder the squared distance from its center to the box (0 inside), for a hole cylinder the distance from its
+    // center to the box's middle, on the plane; for directions 5 and 6 the cosine between the facing and the way to the
+    // target's position.
     public readonly record struct Measure(float Side, float Forward, float Distance, float Facing);
 
     public static Measure Measured(IActor target, SkillRegion shape, TargetSort sort) {
         float radians = sort.Degrees * MathF.PI / 180;
         var forward = new Vector2(MathF.Sin(radians), -MathF.Cos(radians));
         var right = new Vector2(-MathF.Cos(radians), -MathF.Sin(radians));
-        Vector2 offset = new Vector2(target.Position.X, target.Position.Y) - new Vector2(sort.Origin.X, sort.Origin.Y);
+        var origin = new Vector2(sort.Origin.X, sort.Origin.Y);
         float side = 0, ahead = 0, distance = 0, facing = 0;
         switch (shape) {
             case SkillRegion.Box or SkillRegion.Frustum when sort.Direction is 1 or 2 or 3 or 4:
+                Vector2 offset = SkillUtils.HitShape(target).Polygon.Center() - origin;
                 side = Vector2.Dot(right, offset);
                 ahead = MathF.Abs(Vector2.Dot(forward, offset));
                 if (sort.Direction is 3 or 4) {
@@ -94,17 +97,16 @@ public static class RangeTargetSelect {
                 }
                 break;
             case SkillRegion.Cylinder:
-                float radius = target.Shape.Polygon is Circle circle ? circle.Radius : 0;
-                float gap = MathF.Max(0, offset.Length() - radius);
-                distance = gap * gap;
+                distance = Vector2.DistanceSquared(SkillUtils.HitShape(target).Polygon.Nearest(origin), origin);
                 break;
             case SkillRegion.HoleCylinder:
-                distance = offset.Length();
+                distance = Vector2.Distance(SkillUtils.HitShape(target).Polygon.Center(), origin);
                 break;
         }
         if (sort.Direction is 5 or 6) {
-            float length = offset.Length();
-            facing = length > 1e-6f ? Vector2.Dot(forward, offset / length) : 0;
+            Vector2 way = new Vector2(target.Position.X, target.Position.Y) - origin;
+            float length = way.Length();
+            facing = length > 1e-6f ? Vector2.Dot(forward, way / length) : 0;
         }
         return new Measure(side, ahead, distance, facing);
     }
