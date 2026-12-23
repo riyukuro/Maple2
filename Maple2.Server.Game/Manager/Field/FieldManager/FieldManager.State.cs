@@ -775,9 +775,14 @@ public partial class FieldManager {
         return fieldLiftable;
     }
 
+    private static readonly ConcurrentDictionary<(int MapId, int InteractId), byte> missingInteracts = new();
+
     public FieldInteract? AddInteract(string entityId, InteractObject interact) {
         if (!TableMetadata.InteractObjectTable.Entries.TryGetValue(interact.InteractId, out InteractObjectMetadata? metadata)) {
-            logger.Warning("Map {MapId}: interact object {EntityId} not made, interactobject.xml has no row {InteractId}", MapId, entityId, interact.InteractId);
+            // Once for a map and id: a map is made again for every channel, room and dungeon run.
+            if (missingInteracts.TryAdd((MapId, interact.InteractId), 0)) {
+                logger.Warning("Map {MapId}: interact object {EntityId} not made, interactobject.xml has no row {InteractId}", MapId, entityId, interact.InteractId);
+            }
             return null;
         }
         IInteractObject interactObject = interact switch {
