@@ -452,20 +452,36 @@ public class InventoryManager {
         }
     }
 
+    // The token wallet a currency item adds to; null for the others (mesos, merets, orbs, guild funds).
+    public static CurrencyType? TokenOf(int itemId) => itemId switch {
+        90000006 => CurrencyType.ValorToken,
+        90000013 => CurrencyType.Rue,
+        90000014 => CurrencyType.HaviFruit,
+        90000017 => CurrencyType.Treva,
+        90000022 => CurrencyType.ReverseCoin,
+        90000023 => CurrencyType.MentorToken,
+        90000024 => CurrencyType.MenteeToken,
+        90000025 => CurrencyType.StarPoint,
+        90000027 => CurrencyType.MesoToken,
+        _ => null,
+    };
+
+    // Merets, event merets and red merets all add to the merets.
+    // 90000011: // Meret (Secondary) and 90000015: // GameMeret (Secondary) add nothing.
+    public static bool IsMeret(int itemId) => itemId is 90000004 or 90000016 or 90000020;
+
     private void AddCurrency(Item add) {
+        if (TokenOf(add.Id) is { } token) {
+            session.Currency.Change(token, add.Amount);
+            return;
+        }
+        if (IsMeret(add.Id)) {
+            session.Currency.ChangeMeret(add.Amount);
+            return;
+        }
         switch (add.Id) {
             case 90000001 or 90000002 or 90000003:
                 session.Currency.ChangeMeso(add.Amount);
-                break;
-            // case 90000011: // Meret (Secondary)
-            // case 90000015: // GameMeret (Secondary)
-            case 90000016: // EventMeret (Secondary)
-            case 90000020: // RedMeret
-            case 90000004: // Meret
-                session.Currency.ChangeMeret(add.Amount);
-                break;
-            case 90000006: // ValorToken
-                session.Currency.Change(CurrencyType.ValorToken, add.Amount);
                 break;
             case 90000008: // ExperienceOrb
                 // No orb reaches here from a design lab's own room (its drops and pickups are closed), so it pays there too.
@@ -479,18 +495,6 @@ public class InventoryManager {
                 session.Stats.Values[BasicAttribute.Stamina].Add(add.Amount);
                 session.Send(StatsPacket.Update(session.Player, BasicAttribute.Stamina));
                 break;
-            case 90000013: // Rue
-                session.Currency.Change(CurrencyType.Rue, add.Amount);
-                break;
-            case 90000014: // HaviFruit
-                session.Currency.Change(CurrencyType.HaviFruit, add.Amount);
-                break;
-            case 90000017: // Treva
-                session.Currency.Change(CurrencyType.Treva, add.Amount);
-                break;
-            case 90000027: // MesoToken
-                session.Currency.Change(CurrencyType.MesoToken, add.Amount);
-                break;
             // case 90000005: // DungeonKey
             // case 90000007: // Karma
             // case 90000012: // Unknown (BookIcon)
@@ -498,18 +502,6 @@ public class InventoryManager {
             // case 90000019: // DistinctPaul
             case 90000021: // GuildFunds: the guild's fund, added by the World (none without a guild)
                 session.Guild.AddExpFund(0, add.Amount);
-                break;
-            case 90000022: // ReverseCoin
-                session.Currency.Change(CurrencyType.ReverseCoin, add.Amount);
-                break;
-            case 90000023: // MentorPoint
-                session.Currency.Change(CurrencyType.MentorToken, add.Amount);
-                break;
-            case 90000024: // MenteePoint
-                session.Currency.Change(CurrencyType.MenteeToken, add.Amount);
-                break;
-            case 90000025: // StarPoint
-                session.Currency.Change(CurrencyType.StarPoint, add.Amount);
                 break;
                 // case 90000026: // Unknown (Blank)
         }

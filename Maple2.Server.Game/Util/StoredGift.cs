@@ -2,6 +2,8 @@ using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Serilog;
@@ -25,6 +27,12 @@ public sealed class StoredGift {
     // The stored row (or mail attachment) of each item the caller gave.
     private readonly Dictionary<Item, Item> rows = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Item, Item> given = new(ReferenceEqualityComparer.Instance);
+    // What Hand does, in the order the items were given: the bag's rows, and the currency items, which get no row.
+    private readonly List<Item> toHand = [];
+    // The packets of the currency items (mesos, merets, tokens) added to the wallets in the transaction.
+    private readonly Dictionary<Item, Action> walletPackets = new(ReferenceEqualityComparer.Instance);
+    // Takes those gains back when nothing was stored.
+    private Action? takeBack;
 
     private StoredGift(GameSession session) {
         this.session = session;
@@ -45,20 +53,35 @@ public sealed class StoredGift {
             IReadOnlyList<(long Uid, int Amount)>? take = null, Func<GameStorage.Request, bool>? alsoSave = null,
             Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null) {
         var gift = new StoredGift(session);
-        List<(long Uid, int Amount)> plan = Manager.Items.InventoryManager.MergeTake(take ?? []);
+        List<(long Uid, int Amount)> plan = InventoryManager.MergeTake(take ?? []);
         HashSet<Item> toBag = gift.FitsBag(items, plan);
         bool taken = true;
         var held = new List<int>();
+        void PutBack() {
+            gift.TakeWalletsBack();
+            undo?.Invoke();
+        }
         bool stored = session.TrySavePurchase(db => {
             // The items first: a gift that cannot be written leaves the take unwritten on any store.
             foreach (Item item in items) {
                 bool fits = toBag.Contains(item);
+                if (fits && item.IsCurrency()) {
+                    gift.AddCurrency(item);
+                    continue;
+                }
                 if (!Write(session, db, item, fits, gift.bag, gift.mails)) {
                     return false;
                 }
                 Item row = fits ? gift.bag[^1] : gift.mails[^1].Items[^1];
                 gift.rows[item] = row;
                 gift.given[row] = item;
+                if (fits) {
+                    gift.toHand.Add(row);
+                }
+            }
+            // The wallets with what the currency items gave.
+            if (gift.takeBack != null && !db.SaveCurrency(session.Player)) {
+                return false;
             }
             if (!session.Item.Inventory.SaveTaken(db, plan) || alsoSave != null && !alsoSave(db)) {
                 return false;
@@ -78,12 +101,12 @@ public sealed class StoredGift {
                     afterCommit?.Invoke();
                 } else {
                     // First, as a withdrawal that throws (the database gone) would skip it.
-                    undo?.Invoke();
+                    PutBack();
                     gift.Withdraw();
                 }
             });
             return true;
-        }, refused ?? (() => false), undo ?? (() => { }), out resetRunning);
+        }, refused ?? (() => false), PutBack, out resetRunning);
         if (!stored || !taken) {
             return null;
         }
@@ -100,7 +123,32 @@ public sealed class StoredGift {
         return gift != null;
     }
 
+    // A currency item gets no row of its own: a wallet's (mesos, merets, a token) is added to it here, in the
+    // transaction, and an orb or the guild's funds are given by Hand as they are. Before, it had a row like any other
+    // item, which Hand used up before it added to the wallet and stored that: three writes, and a session that ended
+    // between them left the row in the bag, where nothing turns it into its currency.
+    private void AddCurrency(Item item) {
+        toHand.Add(item);
+        CurrencyManager currency = session.Currency;
+        if (InventoryManager.TokenOf(item.Id) is { } token) {
+            CurrencyManager.Added added = currency.AddUnsent(token, item.Amount);
+            walletPackets[item] = () => currency.NotifyAdded(added);
+            takeBack += () => currency.TakeBackAdded(added);
+        } else if (item.IsMeso() || InventoryManager.IsMeret(item.Id)) {
+            (long Meso, long Meret, long GameMeret) added = currency.AddUnsent(item.IsMeso() ? item.Amount : 0, item.IsMeso() ? 0 : item.Amount, 0);
+            walletPackets[item] = () => currency.NotifyAdded(added);
+            takeBack += () => currency.TakeBackAdded(added);
+        }
+    }
+
+    private void TakeWalletsBack() {
+        Action? added = takeBack;
+        takeBack = null;
+        added?.Invoke();
+    }
+
     // The stored row of an item given to Store: its uid is the one the player's client gets, unless it joins a stack.
+    // A currency item has none.
     public Item Row(Item item) => rows[item];
 
     // Puts the stored items into the bag and notices the mails. onAdded: called with each item that holds the gift (the
@@ -110,11 +158,19 @@ public sealed class StoredGift {
 
     // Hand that also names the item as the caller gave it to Store, and whether it went by mail.
     public void HandEach(Action<Item, Item, bool>? onGiven) {
-        bool currency = false;
-        foreach (Item row in bag) {
+        bool medals = false;
+        foreach (Item row in toHand) {
+            medals |= row.Type.IsMedal;
             Item source = given.GetValueOrDefault(row, row);
             try {
-                currency |= row.IsCurrency();
+                if (walletPackets.TryGetValue(row, out Action? send)) {
+                    send();
+                    continue;
+                }
+                if (row.Uid == 0) {
+                    session.Item.Inventory.Add(row, true);
+                    continue;
+                }
                 if (session.Item.Inventory.Add(row, true, commit: true, onGiven == null ? null : holder => onGiven(source, holder, false))) {
                     continue;
                 }
@@ -128,8 +184,7 @@ public sealed class StoredGift {
             }
         }
         foreach (Mail mail in mails) {
-            // The mail is stored: a World that is down, or a caller's notice that throws, skips neither the other mails
-            // nor the wallet's save below.
+            // The mail is stored: a World that is down, or a caller's notice that throws, does not skip the other mails.
             try {
                 foreach (Item item in mail.Items) {
                     onGiven?.Invoke(given.GetValueOrDefault(item, item), item, true);
@@ -139,11 +194,12 @@ public sealed class StoredGift {
                 Logger.Warning(ex, "Stored mail {MailId} of {CharacterId} not noticed; the mailbox shows it", mail.Id, session.CharacterId);
             }
         }
+        toHand.Clear();
         bag.Clear();
         mails.Clear();
-        // A currency item used its row up and added to the wallet in memory.
-        if (currency) {
-            session.SavePurchase();
+        // A medal item used its row up and is in the survival inventory in memory only.
+        if (medals) {
+            session.SavePurchase(session.Survival.Save);
         }
     }
 

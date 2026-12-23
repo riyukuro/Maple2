@@ -505,7 +505,30 @@ public class ItemBoxHandlerTests {
             Assert.That(test.Row(box.Uid)!.Amount, Is.EqualTo(2));
             Assert.That(Held(session, RewardA) + Held(session, RewardB), Is.Zero);
             Assert.That(test.TakeSentOps(), Has.No.Member(SendOp.ItemScript));
-        });
+        });    // A box that gives mesos: the box taken and the wallet with them are one store, and no item row is made for them.
+    // Before, the mesos came in memory after the store, so a crash before the next session save lost them.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ABoxOfMesos_IsStoredWithTheWallet(bool fails) {
+        const int mesos = 90000001;
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 2, rewardA: mesos);
+        long before = session.Currency.Meso;
+        if (fails) {
+            test.FailSave = TestGameSession.NewItem(RewardB);
+        }
+
+        Use(session);
+        test.FailSave = null;
+
+        int gained = fails ? 0 : 3;
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(before + gained));
+            Assert.That(test.StoredMeso(), Is.EqualTo(before + gained), "stored with the box");
+            Assert.That(context.Item.Count(row => row.ItemId == mesos), Is.Zero);
+            Assert.That(Held(session, BoxId), Is.EqualTo(fails ? 2 : 1));
+        })
+
     }
 
     // The client opens ten capsules only with ten in the bag, locked ones counted; nine are not opened one by one up
