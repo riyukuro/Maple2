@@ -725,7 +725,8 @@ public class FurnishingManager {
 
             int previousAmount = stored.Amount;
             stored.Amount += amount;
-            if (keepExpiry) {
+            // An emptied row takes the end time of the piece that joins it: a new maid kept the end time of the last one.
+            if (keepExpiry || previousAmount == 0) {
                 stored.ExpiryTime = item.ExpiryTime;
             }
             if (previousAmount == 0) {

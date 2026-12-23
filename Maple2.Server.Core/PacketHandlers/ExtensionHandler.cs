@@ -35,6 +35,11 @@ public abstract class ExtensionHandler<T> : PacketHandler<T> where T : Session {
                     session.OnResumeKey(packet.ReadBytes(ResumeProof.KEY_SIZE));
                 }
                 return;
+            case ExtensionCommand.BalanceTables:
+                if (session.Extensions.Has(ServerExtension.BalanceTables)) {
+                    session.OnBalanceAsk();
+                }
+                return;
         }
     }
 

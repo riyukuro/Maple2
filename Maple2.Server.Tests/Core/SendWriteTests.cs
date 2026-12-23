@@ -23,6 +23,9 @@ public class SendWriteTests {
 
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;
+        // One the worker cannot send.
+        public void QueueNothing() =>
+            ((System.Collections.Concurrent.BlockingCollection<(byte[], int)>) typeof(CoreSession).GetField("sendQueue", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(this)!).Add((null!, 5));
     }
 
     // The session's stream: notes the writes, and holds them while Open is not set.
@@ -30,11 +33,13 @@ public class SendWriteTests {
         public readonly List<int> Sizes = [];
         public readonly ManualResetEventSlim Open = new(true);
         public readonly ManualResetEventSlim Held = new();
+        public volatile bool Fails;
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) {
             lock (Sizes) Sizes.Add(count);
             if (!Open.IsSet) Held.Set();
             Open.Wait(cancellationToken);
+            if (Fails) throw new System.IO.IOException("no connection");
             return base.WriteAsync(buffer, offset, count, cancellationToken);
         }
     }
@@ -143,5 +148,72 @@ public class SendWriteTests {
             Assert.That(link.Next(), Is.EqualTo(packet)); // before another one is sent
         }
         Assert.That(link.Sizes(), Has.Length.EqualTo(20));
+    }
+
+    // The last packet tells the player why the session ends: it still arrives behind what waited before it.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheLastPacketBeforeTheEnd_Arrives(bool reset) {
+        using var link = new Link();
+        byte[][] packets = Enumerable.Range(0, 60).Select(i => Packet(i, 1000)).Append(Packet(60, 40)).ToArray();
+        link.Stream.Open.Reset();
+        foreach (byte[] packet in packets) link.Session.Send(packet);
+        Assert.That(link.Stream.Held.Wait(10000), Is.True);
+        var closing = new Thread(() => {
+            if (reset) link.Session.CutAfterSend();
+            else link.Session.Disconnect();
+        });
+        closing.Start();
+        Assert.That(closing.Join(100), Is.False, "the close waits for the write");
+        link.Stream.Open.Set();
+        foreach (byte[] packet in packets) {
+            Assert.That(link.Next(), Is.EqualTo(packet));
+        }
+        Assert.That(closing.Join(10000), Is.True);
+    }
+
+    // A client that reads slower than the server sends, but takes a little now and then, so no write times out.
+    [Test]
+    public void AClientThatFallsTooFarBehind_IsClosed() {
+        using var link = new Link();
+        link.Stream.Open.Reset();
+        byte[] packet = Packet(0, 64 * 1024);
+        int fits = CoreSession.MAX_WAITING_BYTES / packet.Length;
+        link.Session.Send(packet); // in the write that is held
+        Assert.That(link.Stream.Held.Wait(10000), Is.True);
+        for (int i = 0; i < fits; i++) link.Session.Send(packet);
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 300), Is.False, "what fits waits");
+        link.Session.Send(packet);
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 10000), Is.True);
+    }
+
+    // What was sent no longer counts.
+    [Test]
+    public void AClientThatKeepsUp_StaysHoweverMuchItGets() {
+        using var link = new Link();
+        byte[] packet = Packet(0, 64 * 1024);
+        for (int i = 0; i < 3 * CoreSession.MAX_WAITING_BYTES / packet.Length; i++) {
+            link.Session.Send(packet);
+            link.Next();
+        }
+        Assert.That(link.Session.Closed, Is.False);
+    }
+
+    // The worker itself closes the session then: it does not wait for its own end.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AWorkerThatCannotSend_EndsTheSessionAtOnce(bool write) {
+        using var link = new Link();
+        link.Session.Send(Packet(0, 40));
+        link.Next();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        if (write) {
+            link.Stream.Fails = true;
+            link.Session.Send(Packet(1, 40));
+        } else {
+            link.Session.QueueNothing();
+        }
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 10000), Is.True);
+        Assert.That(watch.ElapsedMilliseconds, Is.LessThan(1500));
     }
 }
