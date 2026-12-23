@@ -3571,8 +3571,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return document;
     }
 
-    // The played client's table/questmaskportal.xml (else the data pack's): the table masks CheckPortal tries after a
-    // portal's own mask. A data set without the file (the GMS2 and NA packs) gets no rows.
     // The trap and npc cubes of the object data. With a played client its row of a cube wins, as for the function cubes
     // (FunctionCubeMapper.PlayedCubesWin).
     private CubeTrapTable ParseCubeTrapTable() {
@@ -3604,6 +3602,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
         };
     }
 
+    // The played client's table/questmaskportal.xml (else the data pack's): the table masks CheckPortal tries after a
+    // portal's own mask. A data set without the file (the GMS2 and NA packs) gets no rows.
     private QuestMaskPortalTable ParseQuestMaskPortalTable() {
         XmlDocument? document = QuestMaskDocument(TableNames.QUEST_MASK_PORTAL);
         QuestMaskPortalTable table = document == null ? QuestMaskPortalTable.Empty : QuestMaskPortals(document);
