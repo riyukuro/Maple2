@@ -344,7 +344,7 @@ UpdateDatabase(metadataContext, new AdditionalEffectMapper(xmlReader, playedRead
 using (var npcModelReader = new M2dReader(Path.Combine(ms2Root, "Resource/Model/Npc.m2d"))) {
     UpdateDatabase(metadataContext, new AnimationMapper(xmlReader, npcModelReader));
 }
-UpdateDatabase(metadataContext, new PetMapper(xmlReader));
+UpdateDatabase(metadataContext, new PetMapper(xmlReader, playedReader));
 var mapMapper = new MapMapper(xmlReader, language, playedReader);
 UpdateDatabase(metadataContext, mapMapper);
 UpdateDatabase(metadataContext, new UgcMapMapper(xmlReader));
