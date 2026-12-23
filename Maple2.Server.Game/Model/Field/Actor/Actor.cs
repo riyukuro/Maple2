@@ -95,13 +95,15 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
             return;
         }
 
+        // A skill's hit on someone else (AddBuff's onHit); an effect a cast gives its own caster is not held off.
+        bool onHit = type == EventConditionType.Activate && effect.Condition.Target == SkillTargetType.Target && owner.ObjectId != caster.ObjectId;
         if (effect.Condition.RandomCast) {
             int index = Random.Shared.Next(effect.Skills.Length);
             SkillEffectMetadata.Skill picked = effect.Skills[index];
-            owner.Buffs.AddBuff(caster, owner, picked.Id, SkillCastRules.LinkedLevel(caster, picked), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type);
+            owner.Buffs.AddBuff(caster, owner, picked.Id, SkillCastRules.LinkedLevel(caster, picked), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type, onHit: onHit);
         } else {
             foreach (SkillEffectMetadata.Skill skill in effect.Skills) {
-                owner.Buffs.AddBuff(caster, owner, skill.Id, SkillCastRules.LinkedLevel(caster, skill), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type);
+                owner.Buffs.AddBuff(caster, owner, skill.Id, SkillCastRules.LinkedLevel(caster, skill), startTick, stacks: effect.Condition.OverlapCount, notifyField: notifyField, type: type, onHit: onHit);
             }
         }
     }
