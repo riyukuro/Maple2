@@ -118,7 +118,7 @@ public class SightBlockerTests {
     [Test]
     public void AFieldWithoutMapData_HasNoBoxes() {
         Assert.Multiple(() => {
-            Assert.That(SkillHitRules.SightBoxes(null, Caster, [(Target, Round(600, 50))]), Is.Empty);
+            Assert.That(SkillHitRules.SightBoxes(null, Caster, [(Target, new Prism(Round(600, 50), 0, 100))]), Is.Empty);
             Assert.That(SkillHitRules.StepBoxes(null, Caster, Target), Is.Empty);
         });
     }

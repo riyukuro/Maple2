@@ -86,6 +86,12 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
         return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Hide.TryGetValue(level, out bool hide) ? hide : hides.Get(id, level);
     }
 
+    // How much larger the level draws its holder per stack: the played client's level's <Motion scale> (0 where its
+    // level has none); the data pack's <MotionProperty scale> for a level the client does not have.
+    private float Scale(int id, short level, float pack) {
+        return played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? entry) && entry.Scale.TryGetValue(level, out float scale) ? scale : pack;
+    }
+
     // The level's keep effect: the played client's level's <Motion keepEffect> (none where its level has none), as the
     // client plays its own; the data pack's <MotionProperty keepEffect> for a level the client does not have. The
     // client's own effects 40600060 and 40600070 (not in the data pack) change it by level.
@@ -473,7 +479,8 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 KeepEffect: KeepEffect(id, data.BasicProperty.level),
                 SkillSetId: SkillSetId(id, data.BasicProperty.level),
                 // The parser reads a list; the client one unsigned (additionalactionadditional.cpp:1086), and no row holds more than one.
-                ItemSlotDisable: data.BasicProperty.itemSlotDisable is { Length: > 0 } slots ? slots[0] : 0),
+                ItemSlotDisable: data.BasicProperty.itemSlotDisable is { Length: > 0 } slots ? slots[0] : 0,
+                Scale: Scale(id, data.BasicProperty.level, data.MotionProperty.scale)),
             Consume: new AdditionalEffectMetadataConsume(
                 HpRate: data.ConsumeProperty.hpRate,
                 SpRate: data.ConsumeProperty.spRate),

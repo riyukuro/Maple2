@@ -312,16 +312,60 @@ public class FieldNpc : Actor<Npc> {
     // What the npc is hit on (HitShape) where it stood before it jumped, and that place, for SkillHitRules.JumpKeepMs
     // after it; null when it did not.
     public IPrism? LeftShape(long tick, out Vector3 position) {
+        Place? old = LeftPlace(tick);
+        position = old?.Position ?? default;
+        return old == null ? null : HitShapeAt(old.Position, old.Yaw);
+    }
+
+    private Place? LeftPlace(long tick) {
         Place? old = place;
-        if (old == null || Vector3.Distance(old.Position, Position) <= SkillHitRules.TargetMargin) { // else jumped since the last update
-            old = left;
-            if (old == null || tick - old.Tick > SkillHitRules.JumpKeepMs) {
-                position = default;
-                return null;
+        if (old != null && Vector3.Distance(old.Position, Position) > SkillHitRules.TargetMargin) { // jumped since the last update
+            return old;
+        }
+        old = left;
+        return old == null || tick - old.Tick > SkillHitRules.JumpKeepMs ? null : old;
+    }
+
+    private float[]? lifts; // of its model, read on the first hit that needs them
+
+    // The other places and shapes the client may draw the npc with and so name a hit on, none of them known here for sure.
+    // Only for the hits a client names (SkillHitRules.HitPlaces); the server's own searches take HitShape alone.
+    // - where it stood before it jumped (LeftShape);
+    // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a pet without an owner, which the client
+    //   draws so while it is tamed (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
+    // - at each height an animation of its model lifts it to (SkillHitRules.Lifts): the client's animation runs apart from
+    //   the server's, so any of them counts;
+    // - on its capsule when the data sinks the box under the ground (21421527: 1,000 down). The original named hits on
+    //   such an npc in the first moment it stood there, before the client had moved the box.
+    public IEnumerable<(Vector3 Position, IPrism Shape)> DrawnShapes(long tick) {
+        Vector3 position = Position;
+        Place? old = LeftPlace(tick);
+        if (old != null) {
+            yield return (old.Position, HitShapeAt(old.Position, old.Yaw));
+        }
+        if (IsCorpse || Value.Metadata.Property.Collision is not { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision) {
+            yield break;
+        }
+
+        float model = Value.Metadata.Model.Scale > 0 ? Value.Metadata.Model.Scale : 1;
+        float grown = Buffs.GrownScale(tick) * (this is FieldPet { OwnerId: 0 } ? 2 : 1);
+        float yaw = Rotation.Z;
+        if (grown > 1) {
+            yield return (position, SkillHitRules.NpcBox(position, yaw, collision, model * grown));
+            if (old != null) {
+                yield return (old.Position, SkillHitRules.NpcBox(old.Position, old.Yaw, collision, model * grown));
             }
         }
-        position = old.Position;
-        return HitShapeAt(old.Position, old.Yaw);
+        foreach (float lift in lifts ??= SkillHitRules.Lifts(Animation.RigMetadata)) {
+            var up = new Vector3(0, 0, lift);
+            yield return (position + up, SkillHitRules.NpcBox(position + up, yaw, collision, model * grown));
+            if (old != null) {
+                yield return (old.Position + up, SkillHitRules.NpcBox(old.Position + up, old.Yaw, collision, model * grown));
+            }
+        }
+        if (collision.Offset.Z + collision.Dimensions.Z * model < -SkillHitRules.TargetMargin) {
+            yield return (position, CapsuleAt(position));
+        }
     }
 
     public readonly AgentNavigation? Navigation;

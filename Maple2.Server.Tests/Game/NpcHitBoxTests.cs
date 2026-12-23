@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Util;
@@ -106,7 +109,7 @@ public class NpcHitBoxTests : TriggerTestBase {
         npc.TrackPlace(1050);
         Assert.That(SkillHitRules.Reaches(area, npc, 1100), Is.True);
         Assert.That(SkillHitRules.HitPlaces(npc, 1100).Select(at => at.Position), Is.EqualTo(new[] { npc.Position, old }));
-        Assert.That(SkillHitRules.HitPlaces(npc, 1100).All(at => at.Shape is Circle), Is.True);
+        Assert.That(SkillHitRules.HitPlaces(npc, 1100).All(at => at.Shape.Polygon is Circle), Is.True);
         Assert.That(SkillHitRules.Reaches(area, npc, 1051 + SkillHitRules.JumpKeepMs), Is.False);
     }
 
@@ -130,6 +133,115 @@ public class NpcHitBoxTests : TriggerTestBase {
             Assert.That(RangeTargetSelect.Apply(null, plain, [boss, plain], SkillRegion.Box, ahead), Is.EqualTo(new IActor[] { plain, boss }));
         });
     }
+
+    private static Buff Growing(float scale, int stacks = 1, bool enabled = true) =>
+        DisabledBuffTests.Held(DisabledBuffTests.Effect(1, property: DisabledBuffTests.Property with { Scale = scale }), enabled, stacks);
+
+    // AdditionalCliList::GetScaleMultiplier (additionalcli_2.cpp:475): 1 and the scale of each stack, of an enabled buff.
+    [Test]
+    public void ABuffDrawsItsHolderLargerPerStack() {
+        Assert.Multiple(() => {
+            Assert.That(BuffManager.GrownScale([]), Is.EqualTo(1));
+            Assert.That(BuffManager.GrownScale([Growing(0)]), Is.EqualTo(1), "a row without a scale");
+            Assert.That(BuffManager.GrownScale([Growing(0.5f, 5)]), Is.EqualTo(3.5f));
+            Assert.That(BuffManager.GrownScale([Growing(1.5f, enabled: false)]), Is.EqualTo(1), "disabled");
+            Assert.That(BuffManager.GrownScale([Growing(-0.7f)]), Is.EqualTo(1), "smaller: hit as before");
+            Assert.That(BuffManager.GrownScale([Growing(1), Growing(0.3f)]), Is.EqualTo(2), "the largest");
+        });
+    }
+
+    [Test]
+    public void AGrownNpcIsHitOnItsLargerBox_AndForAMomentAfter() {
+        FieldManagerSetUp();
+        FieldNpc boss = Spawn(1, new NpcMetadataCollision(new Vector3(200, 200, 200), Vector3.Zero));
+        Prism beside = Beside(boss, 300);
+        Assert.That(SkillHitRules.Reaches(beside, boss, 1000), Is.False);
+
+        boss.Buffs.TrackScale([Growing(1.5f)], 1000); // 250 to each side
+        Assert.That(SkillHitRules.Reaches(Beside(boss, 230), boss, 1000), Is.True);
+        Assert.That(SkillHitRules.Reaches(beside, boss, 1000), Is.False, "past the larger box");
+        boss.Buffs.TrackScale([Growing(0.5f, 5)], 1050); // 350
+        Assert.That(SkillHitRules.Reaches(beside, boss, 1050), Is.True);
+        Assert.That(beside.Intersects(SkillUtils.HitShape(boss)), Is.False, "the server's own searches take its data's box");
+
+        boss.Buffs.TrackScale([Growing(1.5f)], 1100);
+        long last = 1050 + BuffManager.GrownKeepMs;
+        Assert.That(SkillHitRules.Reaches(beside, boss, last), Is.True, "the larger one of a moment ago");
+        Assert.That(SkillHitRules.Reaches(beside, boss, last + 1), Is.False);
+        Assert.That(SkillHitRules.Reaches(Beside(boss, 230), boss, last + 1), Is.True, "the one it has now");
+        boss.Buffs.TrackScale([], last + 50);
+        Assert.That(SkillHitRules.Reaches(Beside(boss, 230), boss, last + 50), Is.False, "none any more");
+    }
+
+    // PCBase::vfunc_52 scales a player the same way: its 70 by 70 by 150 box.
+    [Test]
+    public void AGrownPlayerIsHitOnItsLargerBox() {
+        FieldManagerSetUp();
+        FieldPlayer player = test.Session.Player;
+        Prism beside = Beside(player, 80);
+        Assert.That(SkillHitRules.Reaches(beside, player, 1000), Is.False);
+        player.Buffs.TrackScale([Growing(1.5f)], 1000); // 87.5
+        Assert.That(SkillHitRules.Reaches(beside, player, 1000), Is.True);
+        Assert.That(beside.Intersects(SkillUtils.HitShape(player)), Is.False);
+    }
+
+    // Npc 21421527: a box of 1 by 1 by 1, 1,000 under the ground, over a capsule. The original named hits on it.
+    [Test]
+    public void AnNpcWithItsBoxUnderTheGroundIsHitOnItsCapsule() {
+        FieldManagerSetUp();
+        FieldNpc sunk = Spawn(1, new NpcMetadataCollision(Vector3.One, new Vector3(0, 0, -1000)));
+        Prism at = Beside(sunk, 0);
+        Assert.That(SkillHitRules.Reaches(at, sunk, 0), Is.True);
+        Assert.That(at.Intersects(SkillUtils.HitShape(sunk)), Is.False, "the server's own searches take the box, as before");
+
+        FieldNpc low = Spawn(2, new NpcMetadataCollision(Vector3.One, new Vector3(0, 0, -100)));
+        Assert.That(SkillHitRules.Reaches(at, low, 0), Is.False, "within the margin of the hit check: its box alone");
+    }
+
+    // The client moves the box up by the playing animation's text key (animationcallbackmanager.cpp:277).
+    [Test]
+    public void TheLiftsOfAModelAreItsHeightKeys() {
+        AnimationSequenceMetadata Sequence(short id, params string[] keys) => new($"S{id}", id, 1, keys.Select(key => new AnimationKey(key, 0)).ToList());
+        var model = new AnimationMetadata("m", new Dictionary<string, AnimationSequenceMetadata> {
+            ["a"] = Sequence(1, "start", "HeightFromGround_450", "end"),
+            ["b"] = Sequence(2, "HeightFromGround_62.5", "HeightFromGround_450", "HeightFromGround_0", "HeightFromGround_x"),
+        });
+        Assert.That(SkillHitRules.Lifts(model), Is.EqualTo(new[] { 62.5f, 450f }));
+        Assert.That(SkillHitRules.Lifts(null), Is.Empty);
+    }
+
+    [Test]
+    public void AnNpcIsHitAtEachHeightItsModelIsLiftedTo() {
+        FieldManagerSetUp();
+        FieldNpc flyer = Spawn(1, new NpcMetadataCollision(new Vector3(100, 100, 100), Vector3.Zero));
+        var above = new Prism(new Circle(new Vector2(flyer.Position.X, flyer.Position.Y), 10), flyer.Position.Z + 480, 20);
+        Assert.That(SkillHitRules.Reaches(above, flyer, 0), Is.False, "a model without a lift");
+        typeof(FieldNpc).GetField("lifts", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(flyer, new[] { 450f });
+        Assert.That(SkillHitRules.Reaches(above, flyer, 0), Is.True);
+        Assert.That(SkillHitRules.HitPlaces(flyer, 0).Select(at => at.Position.Z - flyer.Position.Z), Is.EqualTo(new[] { 0f, 450f }));
+    }
+
+    // CPet::vfunc_52 (unit_140b0f4c0_petactor.cpp:346): a pet that is being tamed is drawn twice as large.
+    [Test]
+    public void AWildPetIsHitOnTwiceItsBox() {
+        FieldManagerSetUp();
+        NpcMetadata row = AiStateTests.Npc(3);
+        NpcMetadata metadata = row with {
+            Property = row.Property with { Capsule = new NpcMetadataCapsule(1, 1), Collision = new NpcMetadataCollision(new Vector3(100, 100, 100), Vector3.Zero) },
+        };
+        var petMetadata = (PetMetadata) RuntimeHelpers.GetUninitializedObject(typeof(PetMetadata)) with {
+            Id = 3, NpcId = 3, Distance = new PetMetadataDistance(3000, 300, 5000), Effect = [],
+        };
+        var pet = new FieldPet(Field, 950, Field.Navigation.AddAgent(metadata, new Vector3(0, -100, 0)), new Npc(metadata, null),
+            new Item(TestGameSession.Metadata(30000071)), petMetadata, string.Empty) { Origin = Vector3.Zero };
+        Assert.That(SkillHitRules.Reaches(Beside(pet, 80), pet, 0), Is.True);
+        Assert.That(SkillHitRules.Reaches(Beside(pet, 120), pet, 0), Is.False);
+        Assert.That(Beside(pet, 80).Intersects(SkillUtils.HitShape(pet)), Is.False);
+    }
+
+    // A small area on the ground to the side of an actor, without any margin.
+    private static Prism Beside(IActor actor, float x) =>
+        new(new Circle(new Vector2(actor.Position.X + x, actor.Position.Y), 5), actor.Position.Z, 50);
 
     private void FieldManagerSetUp() {
         Start();

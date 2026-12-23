@@ -520,7 +520,7 @@ public class SkillHandler : FieldPacketHandler {
                 } else if (!SkillHitRules.Reaches(area, actor, session.Field.FieldTick)) {
                     refusal = HitRefusal.Outside;
                 } else if (sightBoxes != null) {
-                    refusal = SightRefusal(session, sightOwner!.Value, actor, sightBoxes, targetUid, record);
+                    refusal = SightRefusal(session, sightOwner!.Value, actor, area, sightBoxes, targetUid, record);
                 }
             }
             if (refusal != HitRefusal.None) {
@@ -671,12 +671,15 @@ public class SkillHandler : FieldPacketHandler {
     // (SkillHitRules.SightTest, magicdata.cpp:1781-1799), so it never sends one past a wall or straight above or below
     // the owner: such a hit is refused. The server's test leans toward keeping, so an honest hit is not refused where
     // the server lacks the client's collision parts.
-    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
-        // In sight at either place an npc that just jumped is hit at.
+    private HitRefusal SightRefusal(GameSession session, Vector3 owner, IActor hit, Prism area, List<FieldBoxColliderEntity> boxes, long targetUid, SkillRecord record) {
+        // In sight at any place the area reaches it at.
         var drop = SkillHitRules.SightDrop.None;
         FieldBoxColliderEntity? box = null;
-        foreach ((Vector3 place, IPolygon? shape) in SkillHitRules.HitPlaces(hit, session.Field!.FieldTick)) {
-            drop = SkillHitRules.SightTest(owner, place, shape, boxes, out box);
+        foreach ((Vector3 place, IPrism shape) in SkillHitRules.HitPlaces(hit, session.Field!.FieldTick)) {
+            if (!area.Intersects(shape)) {
+                continue;
+            }
+            drop = SkillHitRules.SightTest(owner, place, shape.Polygon, boxes, out box);
             if (drop == SkillHitRules.SightDrop.None) {
                 return HitRefusal.None;
             }

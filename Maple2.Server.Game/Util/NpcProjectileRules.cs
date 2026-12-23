@@ -219,10 +219,11 @@ public static class NpcProjectileRules {
     public const float PlayerHeight = 150f;
     private const float PitchEpsilon = 1.1920929e-07f;
 
-    public static IPrism PlayerBox(Vector3 position, float yaw, RideMetadataCollision? ride = null, float pitch = 0) {
-        float width = ride == null ? PlayerWidth : ride.Width * ride.Scale;
-        float depth = ride == null ? PlayerWidth : ride.Depth * ride.Scale;
-        float height = ride == null ? PlayerHeight : ride.Height * ride.Scale;
+    // grown: how much larger buffs draw a player on foot (BuffManager.GrownScale), for the hits a client names only.
+    public static IPrism PlayerBox(Vector3 position, float yaw, RideMetadataCollision? ride = null, float pitch = 0, float grown = 1) {
+        float width = ride == null ? PlayerWidth * grown : ride.Width * ride.Scale;
+        float depth = ride == null ? PlayerWidth * grown : ride.Depth * ride.Scale;
+        float height = ride == null ? PlayerHeight * grown : ride.Height * ride.Scale;
         if (pitch > -PitchEpsilon && pitch < PitchEpsilon) {
             return new Prism(new Rectangle(new Vector2(position.X, position.Y), width, depth, yaw), position.Z, height);
         }

@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System.Globalization;
+using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
@@ -283,9 +284,10 @@ public static class SkillHitRules {
     // unit_14108e1e0_npcactorandvibrate.cpp:1648), times the model's scale (CBoxCollision::vfunc_3 with GetScale(), the
     // row's model scale, :2103), turned to the npc's facing, at its position moved by the collision's offsets, the depth
     // offset ahead of it and none of them scaled (CNpc::vfunc_51, :2215, through GameObject::vfunc_50, gameobject.cpp:1031).
-    // Not known here: the lift of the playing animation (m_unk_108), a scale a buff changes, and the boxes on the model's
-    // nodes an npc with <nodeCollisions> is hit on instead (its whole box stands for them, chosen here). Not done either:
-    // the box of an npc bound to another object stands at that object (m_nF20, :2217), and a dead npc with a corpse that
+    // The lift of the playing animation (m_unk_108) and a scale a buff changes are left out here and tried for the hits a
+    // client names (FieldNpc.DrawnShapes). Not known: the boxes on the model's nodes an npc with <nodeCollisions> is hit on
+    // instead (its whole box stands for them, chosen here). The box of an npc bound to another object stands at that object
+    // (m_nF20, :2217), but only a FieldAddNpc or NpcRide packet binds one and this server never sends either so. A dead npc with a corpse that
     // can be hit turns its corpse box by the dead animation's rotation (CNpc::vfunc_50, :2180; FieldNpc.HitShape keeps
     // the capsule for it).
     public static IPrism NpcBox(Vector3 position, float yaw, NpcMetadataCollision collision, float scale) {
@@ -296,18 +298,41 @@ public static class SkillHitRules {
 
     // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
     // hit outside it is refused as Outside.
-    // tick: an npc that just jumped (FieldNpc.LeftShape) is also hit where it stood before; only for the hits a client names.
-    public static bool Reaches(Prism area, IActor actor, long tick) => area.Intersects(SkillUtils.HitShape(actor))
-        || actor is FieldNpc npc && npc.LeftShape(tick, out _) is { } left && area.Intersects(left);
+    // tick: also on the shapes the client may draw it with instead (HitPlaces); only for the hits a client names.
+    public static bool Reaches(Prism area, IActor actor, long tick) {
+        if (area.Intersects(SkillUtils.HitShape(actor))) {
+            return true;
+        }
+        foreach ((_, IPrism shape) in HitPlaces(actor, tick)) {
+            if (area.Intersects(shape)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-    // The places Reaches tests an actor at, for the line of sight: its position and hit box, and those an npc that just
-    // jumped left.
-    public static IEnumerable<(Vector3 Position, IPolygon? Shape)> HitPlaces(IActor actor, long tick) {
-        yield return (actor.Position, SkillUtils.HitShape(actor).Polygon);
-        if (actor is FieldNpc npc && npc.LeftShape(tick, out Vector3 place) is { } left) {
-            yield return (place, left.Polygon);
+    // The places and shapes a hit a client names is tested on: the actor's position and hit box, an npc's others
+    // (FieldNpc.DrawnShapes) and the box of a player on foot as large as its buffs draw it.
+    public static IEnumerable<(Vector3 Position, IPrism Shape)> HitPlaces(IActor actor, long tick) {
+        yield return (actor.Position, SkillUtils.HitShape(actor));
+        if (actor is FieldNpc npc) {
+            foreach ((Vector3 Position, IPrism Shape) drawn in npc.DrawnShapes(tick)) {
+                yield return drawn;
+            }
+        } else if (actor is FieldPlayer player && player.Buffs.GrownScale(tick) is var grown and > 1 && SkillUtils.RideBox(player) == null) {
+            yield return (player.Position, NpcProjectileRules.PlayerBox(player.Position, player.Rotation.Z, grown: grown));
         }
     }
+
+    // The heights the animations of a model lift it to: the client reads a text key "HeightFromGround_<height>" of the
+    // playing animation (Unk_AnimTable::AddTextToItem, animationcallbackmanager.cpp:277) and moves the hit box up by it.
+    public static float[] Lifts(AnimationMetadata? model) => model == null ? [] : model.Sequences.Values
+        .SelectMany(sequence => sequence.Keys)
+        .Where(key => key.Name.StartsWith(LiftKey, StringComparison.Ordinal))
+        .Select(key => float.TryParse(key.Name.AsSpan(LiftKey.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out float height) ? height : 0)
+        .Where(height => height != 0 && float.IsFinite(height)).Distinct().Order().ToArray();
+
+    private const string LiftKey = "HeightFromGround_";
 
     // How long an npc that jumps (a blink, a pull: more than TargetMargin in one update) is still hit at the place it left.
     // The client hits what it draws: in the recorded GMS2 packets the original paid hits at the old place up to 185 ms
@@ -530,7 +555,7 @@ public static class SkillHitRules {
 
     // The map's box colliders near the rays from the owner to the targets (HitPlaces), in one query for a packet; none
     // when the field has no map data.
-    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, IPolygon? Shape)> targets) {
+    public static List<FieldBoxColliderEntity> SightBoxes(FieldAccelerationStructure? map, Vector3 owner, IEnumerable<(Vector3 Position, IPrism Shape)> targets) {
         var boxes = new List<FieldBoxColliderEntity>();
         if (map == null) {
             return boxes;
@@ -541,12 +566,10 @@ public static class SkillHitRules {
             min = Vector3.Min(min, new Vector3(point, owner.Z));
             max = Vector3.Max(max, new Vector3(point, owner.Z));
         }
-        foreach ((Vector3 position, IPolygon? shape) in targets) {
+        foreach ((Vector3 position, IPrism shape) in targets) {
             Hold(new Vector2(position.X, position.Y));
-            if (shape != null) {
-                Hold(shape.Center());
-                Hold(shape.Nearest(new Vector2(owner.X, owner.Y)));
-            }
+            Hold(shape.Polygon.Center());
+            Hold(shape.Polygon.Nearest(new Vector2(owner.X, owner.Y)));
         }
         var pad = new Vector3(1, 1, FieldAccelerationStructure.BLOCK_SIZE);
         map.QueryBox(min - pad, max + pad, entity => {
