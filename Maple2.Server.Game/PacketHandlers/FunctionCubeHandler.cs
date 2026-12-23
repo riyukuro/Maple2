@@ -105,6 +105,23 @@ public class FunctionCubeHandler : FieldPacketHandler {
     // sets m_bLike, functioncubeobject.cpp:541, read by FUN_141236a60 at :489).
     private const byte UseBySkillHit = 2;
 
+    // Whether the character reaches the cube: with the action key up to OtherReach, with a skill hit up to
+    // SkillHitReach. The client tests a cube against the areas of its own magics only (CMagic::FUN_141462490,
+    // magicdata.cpp:1594), so past the action key's reach there is a cast of the player whose magic may still land, or
+    // a region of the player. Before, the byte alone gave the longer reach.
+    private static bool InUseReach(GameSession session, FieldFunctionInteract fieldInteract, byte via) {
+        if (InteractRules.InReach(session.Player.Position, fieldInteract.Position, InteractRules.OtherReach)) {
+            return true;
+        }
+        if (via != UseBySkillHit || session.Field == null
+            || !InteractRules.InReach(session.Player.Position, fieldInteract.Position, InteractRules.SkillHitReach)) {
+            return false;
+        }
+        return session.Player.ActiveSkills.HasRecent(session.Field.FieldTick) || session.Field.HasAnyFieldSkill(session.Player)
+            || !session.Progress.Refuses(session, ProgressCheck.CubeSkill,
+                $"cube {fieldInteract.InteractCube.Id} hit by a skill at {fieldInteract.Position} from {session.Player.Position} with no cast or region");
+    }
+
     // A home's PvP cube (ControlType PVP: 50400174 the console, which only the owner can use, 50400175 and 50400176
     // with team 1 and 2, which anyone can; CFunctionCubeObject::vfunc_8 sends the use of each). The client reads the
     // cube's team and does nothing with it, and has no match rule: the owner's use opens the PvP control dialog with
@@ -113,8 +130,7 @@ public class FunctionCubeHandler : FieldPacketHandler {
         if (session.Field is not HomeFieldManager home || !HomeEditRules.OwnsPlot(home.OwnerId, session.AccountId)) {
             return;
         }
-        float reach = via == UseBySkillHit ? InteractRules.SkillHitReach : InteractRules.OtherReach;
-        if (!InteractRules.InReach(session.Player.Position, fieldInteract.Position, reach)) {
+        if (!InUseReach(session, fieldInteract, via)) {
             return;
         }
         if (!home.StopPvp()) {
@@ -169,8 +185,7 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 // area; a use from across the map toggled any furniture or switch of the field and counted for the
                 // controller condition each time. A release is not checked: a player moved away from their seat
                 // (a home shrink's safe move) still gets up from it.
-                float reach = via == UseBySkillHit ? InteractRules.SkillHitReach : InteractRules.OtherReach;
-                if (isInDefaultState && !InteractRules.InReach(session.Player.Position, fieldInteract.Position, reach)) {
+                if (isInDefaultState && !InUseReach(session, fieldInteract, via)) {
                     return;
                 }
                 long tick = Environment.TickCount64;

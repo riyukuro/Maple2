@@ -60,6 +60,16 @@ public class SkillQueue {
         return null;
     }
 
+    // Whether any cast of the player may still land something at tick.
+    public bool HasRecent(long tick) {
+        for (LinkedListNode<(SkillRecord Cast, long AddTick, long KeepMs)>? node = recent.Last; node != null; node = node.Previous) {
+            if (Live(node.Value, tick)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The cast a magic's packet names (a target or region path packet): one of the pending three, or a recent one still
     // within its keep time. The client sends these when its magic meets something or ends (CMagic, magicdata.cpp:1846,
     // 1956, 2402), with the cast's id, after the player may have cast three times more.

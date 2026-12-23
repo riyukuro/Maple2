@@ -32,6 +32,7 @@ public enum ProgressCheck {
     StorageReach,
     PickupHeight,
     RegionBreak,
+    CubeSkill,
 }
 
 // A session's progress checks: one log gate for each, so a flood of one kind does not hide another.

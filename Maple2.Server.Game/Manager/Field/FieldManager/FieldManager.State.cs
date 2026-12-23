@@ -175,6 +175,12 @@ public partial class FieldManager {
     // removed on the first tick after its last fire, before the client's tags of that fire have met anything.
     public bool HasFieldSkill(IActor caster, int skillId, short level) => FieldSkillsOf(caster, skillId, level).Any();
 
+    // Whether any region of the caster is in the field or was removed within the hit window.
+    public bool HasAnyFieldSkill(IActor caster) {
+        return fieldSkills.Values.Any(skill => skill.Caster == caster)
+            || removedSkills.Values.Any(removed => removed.Skill.Caster == caster && !SkillHitRules.TooLate(FieldTick, removed.RemovedTick));
+    }
+
     // The regions HasFieldSkill counts, those in the field first.
     public IEnumerable<FieldSkill> FieldSkillsOf(IActor caster, int skillId, short level) {
         bool Matches(FieldSkill skill) => skill.Caster == caster && skill.Value.Id == skillId && skill.Value.Level == level;
