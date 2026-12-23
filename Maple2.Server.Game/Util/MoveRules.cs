@@ -561,9 +561,10 @@ public sealed class MoveWindow {
         Vector3? from = null;
         if (samples.Count > 0) {
             // Positions held up for longer than the lag budget gives arrive within the window with ticks over a longer
-            // time: the bound is that time's, as after a quiet time. The ticks are the server's time over the session
-            // (ClockRate); once they run fast the arrivals alone count, with the silence before them.
-            long span = lag == null ? 0 : clockFast ? now < gapUntil ? gap : 0 : unchecked(tick - samples.Peek().Tick);
+            // time: the bound is that time's, as after a quiet time, but no more than the silence before them. Ticks set
+            // ahead without one give nothing.
+            long held = lag != null && now < gapUntil ? gap : 0;
+            long span = clockFast ? held : Math.Min(unchecked(tick - samples.Peek().Tick), MoveRules.WindowMs + held);
             if (MoveRules.TooFar(samples.Peek().Position, position, bound * Math.Max(1f, span / (float) MoveRules.WindowMs))) {
                 from = samples.Peek().Position;
             }
