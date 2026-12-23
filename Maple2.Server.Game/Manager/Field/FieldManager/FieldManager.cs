@@ -554,34 +554,95 @@ public partial class FieldManager : IField {
     /// </summary>
     public int FieldTickInt => FieldTick.Truncate32();
 
+    // Takes a packet for the next batch. The lock is only held for the list, never while a handler runs: a receive
+    // thread does not wait for the field here.
     public void QueuePacket(FieldPacketHandler handler, GameSession session, ByteReader reader) {
         lock (queuedPackets) {
-            queuedPackets.Add((handler, session, reader));
+            // A field that has ended handles nothing more.
+            if (!packetsEnded) {
+                session.QueuedForField.Add(FieldQueueLimit.Size(reader));
+                queuedPackets.Add((handler, session, reader));
+                return;
+            }
+        }
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // The packet waits no more: it was handled or is dropped.
+    private static void PacketDone(GameSession session, ByteReader reader) {
+        session.QueuedForField.Remove(FieldQueueLimit.Size(reader));
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // After the field's thread has ended: what still waits is dropped, and what comes later too.
+    private void EndPackets() {
+        // A field built without its constructor, as the tests make one.
+        if (queuedPackets is null) {
+            return;
+        }
+        lock (PacketBatchGate) {
+            lock (queuedPackets) {
+                packetsEnded = true;
+                foreach ((FieldPacketHandler _, GameSession session, ByteReader reader) in queuedPackets) {
+                    PacketDone(session, reader);
+                }
+                queuedPackets.Clear();
+            }
         }
     }
+
+    // Held while a batch of packets runs. Made on first use (a field built without its constructor, as the tests make one).
+    internal object PacketBatchGate => LazyInitializer.EnsureInitialized(ref packetBatchGate);
+    private object? packetBatchGate;
+    private bool packetsEnded;
+    // A number for each update that runs packets, of all fields (FieldQueueCount.TakeShare).
+    private static long packetUpdates;
+    private List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? packetBatch;
 
     // Runs action between two packet batches: a batch ProcessPackets runs ends first (up to timeout; false then, and
     // action is not run). On the field thread inside a batch it runs at once (the lock is its own).
     internal bool AfterPacketBatch(TimeSpan timeout, Action action) {
-        if (!Monitor.TryEnter(queuedPackets, timeout)) {
+        if (!Monitor.TryEnter(PacketBatchGate, timeout)) {
             return false;
         }
         try {
             action();
         } finally {
-            Monitor.Exit(queuedPackets);
+            Monitor.Exit(PacketBatchGate);
         }
         return true;
     }
 
+    // The look at a save that is written also runs its end and what waited for it (GameSession.SavePending), which may
+    // throw. Thrown out of the batch, the next update would handle all of it a second time.
+    private bool HoldsPackets(GameSession session) {
+        try {
+            return session.HoldsPackets();
+        } catch (Exception ex) {
+            (logger ?? Log.Logger).Error(ex, "The end of a save failed for account ID {AccountId}", session.AccountId);
+            return false;
+        }
+    }
+
     private void ProcessPackets() {
-        lock (queuedPackets) {
+        lock (PacketBatchGate) {
+            List<(FieldPacketHandler handler, GameSession session, ByteReader reader)> batch = packetBatch ??= [];
+            // Taken out first: what arrives while the handlers run is for the next batch.
+            lock (queuedPackets) {
+                batch.AddRange(queuedPackets);
+                queuedPackets.Clear();
+            }
+
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
-            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in queuedPackets) {
+            long update = Interlocked.Increment(ref packetUpdates);
+            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
-                // the end, in order, so the field's thread never waits for either itself.
-                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()) {
+                // the end, in order, so the field's thread never waits for either itself. And past its share of this
+                // update (FieldQueueLimit.PerUpdate), for the next one; not when the player left for another field in this
+                // batch: the rest would be handled here beside what that field handles.
+                if (waiting?.Contains(packet.session) == true || HoldsPackets(packet.session)
+                    || !packet.session.QueuedForField.TakeShare(update) && packet.session.Field == this && PacketBudget.Enforce) {
                     (held ??= []).Add(packet);
                     (waiting ??= []).Add(packet.session);
                     continue;
@@ -607,13 +668,16 @@ public partial class FieldManager : IField {
                         logger.Error(ex, "Error processing handler {Handler} for account ID {AccountId}. Packet: {Packet}", packet.handler.OpCode, packet.session.AccountId, packet.ToString());
                     }
                 } finally {
-                    ArrayPool<byte>.Shared.Return(packet.reader.Buffer);
+                    PacketDone(packet.session, packet.reader);
                 }
             }
 
-            queuedPackets.Clear();
+            batch.Clear();
             if (held != null) {
-                queuedPackets.AddRange(held);
+                // Before what came meanwhile.
+                lock (queuedPackets) {
+                    queuedPackets.InsertRange(0, held);
+                }
             }
         }
     }
@@ -1495,6 +1559,7 @@ public partial class FieldManager : IField {
 
             dummyNpc.SetPatrolData(patrolData);
             dummyNpc.MovementState.CleanupPatrolData(player);
+            player.ServerLeads();
             player.Session.Send(FollowNpcPacket.FollowNpc(dummyNpc.ObjectId));
         }
     }
@@ -1731,6 +1796,7 @@ public partial class FieldManager : IField {
         }
         // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
+        EndPackets();
         cancel.Dispose();
         // The lab's script state and all it made go with the room. A failure there must not stop the rest of the
         // dispose (or the thread that disposes fields).

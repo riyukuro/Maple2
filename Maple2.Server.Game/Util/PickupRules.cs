@@ -13,6 +13,7 @@ namespace Maple2.Server.Game.Util;
 /// from the server's position by a base plus a random distance (CDropItem::SetState, dropitem.cpp:430-540): an npc's
 /// dropDistanceBase + dropDistanceRandom (KR rows at most 580 together), an interact object's dropDistance + 100 (at most 300),
 /// the money tree 150 + 200, else 50 + 100. The drop then falls to the ground, so its height is the client's own.
+/// Only a picker far above the drop is out of reach by its height (<see cref="HeightInReach"/>).
 /// </summary>
 public static class PickupRules {
     // The client's fallback when the constant is not loaded (the KR row).
@@ -56,5 +57,19 @@ public static class PickupRules {
     public static bool InReach(Vector3 picker, Vector3 drop, float reach) {
         var flat = new Vector2(picker.X - drop.X, picker.Y - drop.Y);
         return float.IsFinite(flat.X) && float.IsFinite(flat.Y) && flat.Length() <= reach;
+    }
+
+    /// <summary>Whether the picker is not too high over the drop. The client measures its range in space from the place
+    /// the drop landed at (dropitem.cpp:789), and a drop lands at most a little above the server's position, so a picker
+    /// further above it than the reach is refused. How far below the server's position the drop fell is the client's own
+    /// (a drop of an npc in the air lies on the ground far below), so a picker below the drop is not tested.</summary>
+    public static bool HeightInReach(Vector3 picker, Vector3 drop, float reach) => picker.Z - drop.Z <= reach;
+
+    /// <summary>The test of both pickup requests. True when the picker is in reach; a picker too high over the drop is
+    /// only logged under MS2_PROGRESS_CHECKS=log.</summary>
+    public static bool Reaches(GameSession session, Vector3 picker, Vector3 drop, float reach) {
+        return InReach(picker, drop, reach)
+            && (HeightInReach(picker, drop, reach)
+                || !session.Progress.Refuses(session, ProgressCheck.PickupHeight, $"pickup from {picker.Z - drop.Z:F0} above the drop at {drop}"));
     }
 }

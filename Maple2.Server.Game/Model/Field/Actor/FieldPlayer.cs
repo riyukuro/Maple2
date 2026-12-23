@@ -1145,8 +1145,15 @@ public class FieldPlayer : Actor<Player> {
             Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
     }
 
+    // How often the server moved the player itself, or had it walk a path, on this field (NpcPlace).
+    public int ServerMoves { get; private set; }
+
+    // The server has the player walk behind an npc (FollowNpc). The client walks there itself, so its moves are checked on.
+    public void ServerLeads() => ServerMoves++;
+
     // The server moves the player itself (PortalPacket.MoveByPortal): the moves it checks start again.
     public void ServerMoved(long now, Vector3? to = null) {
+        ServerMoves++;
         Moves.ServerMoved(now, to);
         TrophyMoves.ServerMoved(now);
     }

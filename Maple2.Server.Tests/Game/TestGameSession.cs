@@ -453,6 +453,7 @@ public sealed class TestGameSession {
         GC.SuppressFinalize(session);
         Type core = typeof(Maple2.Server.Core.Network.Session);
         core.GetField("sendQueue", Any)!.SetValue(session, sendQueue);
+        core.GetField("DropLog", Any)!.SetValue(session, new Maple2.Server.Core.Network.DropLogLimiter());
         core.GetField("lastSentPackets", Any)!.SetValue(session, new ConcurrentDictionary<SendOp, byte[]>());
         core.GetField(nameof(Maple2.Server.Core.Network.Session.UnhandledOps), Any)!.SetValue(session, new Maple2.Server.Core.Network.UnhandledOpLog());
         core.GetField("Logger", Any)!.SetValue(session, new LoggerConfiguration().WriteTo.Sink(new ErrorSink(Errors)).CreateLogger());
@@ -462,6 +463,8 @@ public sealed class TestGameSession {
         typeof(GameSession).GetField(nameof(GameSession.Recalls), Any)!.SetValue(session, new PendingRecall?[3]);
         // The home invites this player sent and that wait for an answer (HomeHandler).
         typeof(GameSession).GetField($"<{nameof(GameSession.HomeInvites)}>k__BackingField", Any)!.SetValue(session, new Maple2.Server.Game.Util.HomeInviteTracker());
+        // The progress checks' rates and log gates.
+        typeof(GameSession).GetField(nameof(GameSession.Progress), Any)!.SetValue(session, new ProgressChecks());
         // The session's own timed tasks (a party that is asked for again): kept, and run only by a test that asks.
         typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(session, new Maple2.Tools.Scheduler.EventQueue(Log.Logger));
         Set(session, nameof(GameSession.CharacterId), CharacterId);

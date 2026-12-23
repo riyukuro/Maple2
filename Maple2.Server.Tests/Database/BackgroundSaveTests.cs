@@ -457,6 +457,43 @@ public class BackgroundSaveTests {
 
     private const int Elsewhere = 2000062;
 
+    // The batch looks at a save that was written and runs its end. When that throws, the batch goes on: thrown out of it,
+    // the next update handled every packet of the batch again, those of the other players too.
+    [Test]
+    public void AThrowAtTheEndOfASave_NoPacketIsHandledTwice() {
+        GameSession other = Playing(new TestGameSession());
+        var recorder = new Recorder();
+        FieldInfo thread = typeof(FieldManager).GetField("thread", Any)!;
+        object? before = thread.GetValue(field);
+        thread.SetValue(field, Thread.CurrentThread);
+        try {
+            bool threw = false;
+            session.BeforeFollow = () => {
+                session.BeforeFollow = null;
+                threw = true;
+                throw new InvalidOperationException("test");
+            };
+            session.TimedSaveOnField(field);
+            WriteBegins();
+            mayWrite.Set();
+            Queue(recorder, session);
+            for (int i = 0; i < 500 && !threw; i++) {
+                recorder.Handled.Clear();
+                Queue(recorder, other);
+                Assert.DoesNotThrow(ProcessPackets);
+                Thread.Sleep(10);
+            }
+            Assert.That(threw, Is.True);
+            ProcessPackets();
+            Assert.Multiple(() => {
+                Assert.That(recorder.Handled.Count(handled => handled == other), Is.EqualTo(1));
+                Assert.That(recorder.Handled.Count(handled => handled == session), Is.EqualTo(1));
+            });
+        } finally {
+            thread.SetValue(field, before);
+        }
+    }
+
     // The close of a move runs on a thread of its own.
     private void Closed() => Assert.That(session.WaitDisposed(Long), Is.True, "the close did not end");
 

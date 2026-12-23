@@ -89,12 +89,17 @@ public class FieldNpc : Actor<Npc> {
 
     // Whether a player at this place may talk to the npc: within its talk reach, or anywhere for an npc with the
     // ignore_talk_distance property tag (the client's IsInTalkRange; KR: the colosseum MCs).
-    public bool InTalkRange(Vector3 player, int talkableDistance) {
+    public bool InTalkRange(Vector3 player, int talkableDistance, float margin = 0f) {
+        return InTalkRangeOf(Position, player, talkableDistance, margin);
+    }
+
+    // The same for the npc standing at another place, with a margin on top of the reach.
+    public bool InTalkRangeOf(Vector3 place, Vector3 player, int talkableDistance, float margin) {
         if (Value.Metadata.Basic.HasPropertyTag(IgnoreTalkDistanceTag)) {
             return true;
         }
         float radius = Value.Metadata.Property?.Capsule?.Radius ?? 0f;
-        return InteractRules.InReach(player, Position, InteractRules.TalkReach(talkableDistance, radius));
+        return InteractRules.InReach(player, place, InteractRules.TalkReach(talkableDistance, radius) + margin);
     }
 
     public const string IgnoreTalkDistanceTag = "ignore_talk_distance";

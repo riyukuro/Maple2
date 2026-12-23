@@ -6,6 +6,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -74,6 +75,11 @@ public class BuddyHandler : FieldPacketHandler {
         string name = packet.ReadUnicodeString();
         string message = packet.ReadUnicodeString();
         if (MemoBanned(message)) {
+            session.Send(BuddyPacket.Invite(error: BuddyError.s_buddy_err_unknown));
+            return;
+        }
+
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
             session.Send(BuddyPacket.Invite(error: BuddyError.s_buddy_err_unknown));
             return;
         }
