@@ -967,6 +967,16 @@ public class BuffManager : IUpdatable {
         }
     }
 
+    // A held effect given again takes away once more what it cancels. AddBuff leaves this out for an effect that keeps its
+    // end (resetCondition 1), as nothing of it starts again; the caller asks for it where each giving counts by itself.
+    public void CancelAgain(int id) {
+        foreach (Buff buff in EnumerateBuffs(id)) {
+            if (buff.Metadata.Update.Cancel != null && buff.Metadata.Property.DelayTick <= 0) {
+                CancelBuffs(buff, buff.Metadata.Update.Cancel);
+            }
+        }
+    }
+
     private void CancelBuffs(Buff buff, AdditionalEffectMetadataUpdate.CancelEffect cancel) {
         (int buffId, int casterId)[] buffsToRemove = EnumerateBuffs()
             .Where(held => held != buff && Buff.Cancels(cancel, buff.Caster.ObjectId, held.Id, held.Metadata.Property.Category, held.Caster.ObjectId))

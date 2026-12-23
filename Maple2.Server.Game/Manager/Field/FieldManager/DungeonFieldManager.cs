@@ -37,6 +37,27 @@ public class DungeonFieldManager : FieldManager {
     }
 
     /// <summary>
+    /// Whether everybody the lobby waits for stands in it (DungeonRoomRules.LobbyComplete), from the party of a player
+    /// who stands in the field. While the only ones here have a party the World server has not answered for, or not whole
+    /// (PartyManager.ReloadPending), it is not known who is missing: the lobby then waits for as many players as the room
+    /// was made for.
+    /// </summary>
+    public bool LobbyComplete() {
+        ICollection<FieldPlayer> players = Players.Values;
+        HashSet<long> present = players.Select(player => player.Value.Character.Id).ToHashSet();
+        if (PartyId == 0) {
+            return DungeonRoomRules.LobbyComplete(null, present);
+        }
+
+        PartyManager[] parties = players.Select(player => player.Session.Party).OfType<PartyManager>().ToArray();
+        Party? party = parties.FirstOrDefault(manager => manager.Id == PartyId && !manager.ReloadPending)?.Party;
+        if (party == null && parties.Any(manager => manager.ReloadPending)) {
+            return present.Count >= Math.Max(1, Size);
+        }
+        return DungeonRoomRules.LobbyComplete(party, present);
+    }
+
+    /// <summary>
     /// The room timer of a dungeon room (DungeonRoom timerType, durationTick): none for timerType none or no duration.
     /// </summary>
     public static RoomTimerType? RoomTimerTypeOf(DungeonTimerType timerType, int durationTick) {
