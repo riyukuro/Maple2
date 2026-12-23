@@ -2143,24 +2143,34 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private ColorPaletteTable ParseColorPaletteTable() {
         var results = new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>>();
-        foreach ((int id, ColorPalette palette) in tables.Parser("colorpalette.xml").ParseColorPalette()) {
-            foreach (ColorPalette.Color color in palette.color) {
-                var entry = new ColorPaletteTable.Entry(
-                    Primary: ParseColor(color.ch0),
-                    Secondary: ParseColor(color.ch1),
-                    Tertiary: ParseColor(color.ch2),
-                    AchieveId: color.achieveID,
-                    AchieveGrade: color.achieveGrade);
-                if (!results.ContainsKey(id)) {
-                    results.Add(id, new Dictionary<int, ColorPaletteTable.Entry> {
-                        {color.colorSN, entry},
+        TableParser source = tables.Parser("colorpalette.xml");
+        Add(source.ParseColorPalette());
+        // A region with a table/<region>/colorpalette_achieve.xml loads it after the base file: its palettes replace the
+        // base file's of the same id (NA: 2, 3, 4, 5 and 10) and it adds the trophy palette 100000000.
+        if (tables.HasFile("colorpalette.xml", $"table/{FeatureLocaleFilter.Locale.ToLowerInvariant()}/colorpalette_achieve.xml")) {
+            Add(source.ParseColorPaletteAchieve());
+        }
+        return new ColorPaletteTable(results) { ClientRows = tables.ClientRows("colorpalette.xml") };
+
+        void Add(IEnumerable<(int Id, ColorPalette Palette)> palettes) {
+            foreach ((int id, ColorPalette palette) in palettes) {
+                var rows = new Dictionary<int, ColorPaletteTable.Entry>();
+                foreach (ColorPalette.Color color in palette.color) {
+                    rows.Add(color.colorSN, new ColorPaletteTable.Entry(
+                        Primary: ParseColor(color.ch0),
+                        Secondary: ParseColor(color.ch1),
+                        Tertiary: ParseColor(color.ch2),
+                        AchieveId: color.achieveID,
+                        AchieveGrade: color.achieveGrade) {
+                        EyePrimary = color.ch0_eye.IsEmpty ? null : ParseColor(color.ch0_eye),
+                        EyeTertiary = color.ch2_eye.IsEmpty ? null : ParseColor(color.ch2_eye),
                     });
-                } else {
-                    (results[id] as Dictionary<int, ColorPaletteTable.Entry>)!.Add(color.colorSN, entry);
+                }
+                if (rows.Count > 0) {
+                    results[id] = rows;
                 }
             }
         }
-        return new ColorPaletteTable(results);
     }
 
     private Color ParseColor(System.Drawing.Color color) {

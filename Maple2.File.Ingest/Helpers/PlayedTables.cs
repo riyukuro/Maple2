@@ -1,5 +1,6 @@
 using System.Xml;
 using System.Xml.Serialization;
+using M2dXmlGenerator;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
 using Maple2.File.Parser;
@@ -80,6 +81,16 @@ public sealed class PlayedTables {
         }
         return playedParser ??= PackTables.NewParser(played!, language, M2dXmlGenerator.FeatureLocaleFilter.Locale);
     }
+
+    // Whether the client that Parser(file) reads also has the file at this path.
+    public bool HasFile(string file, string path) =>
+        (FromPlayed(file) ? played! : pack).Files.Any(entry => entry.Name.Equals(path, StringComparison.OrdinalIgnoreCase));
+
+    // Whether the rows Parser(file) reads are the ones the player's client shows: the played client's own, or the pack's
+    // when the pack is of the client's region. A pack of another region can hold other values.
+    public bool ClientRows(string file) => FromPlayed(file) || PackIsClients;
+
+    public static bool PackIsClients => string.Equals(FeatureLocaleFilter.Locale, PackTables.Locale, StringComparison.OrdinalIgnoreCase);
 
     // The same file as a document.
     public XmlDocument Document(string file) {
