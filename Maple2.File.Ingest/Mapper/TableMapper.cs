@@ -997,11 +997,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         var results = new Dictionary<long, IReadOnlyList<MagicPath>>();
         foreach (MagicType type in root.type) {
             long id = type.id;
-            // Dropping duplicates for now (60073021, 50000303, 5009, 5101)
-            if (results.ContainsKey(id)) {
-                continue;
-            }
-
+            // An id listed twice (60073021, 50000303, 5009, 5101): the last row stays, as in the client (magicdata.cpp:302).
             List<MagicPath> moves = type.move.Select(move => new MagicPath(
                 Align: move.align,
                 AlignHeight: move.alignCubeHeight,
