@@ -111,6 +111,7 @@ public class LoginSession : Core.Network.Session {
     // token: the take's, which the release passes back (0 when not taken).
     private bool AcquireLock(long accountId, out long token, int maxRetries = 3) {
         token = 0;
+        long mine = AccountLockToken.New();
         int retryCount = 0;
         const int backoffMs = 500;
 
@@ -119,12 +120,17 @@ public class LoginSession : Core.Network.Session {
             try {
                 response = World.AcquireLock(new LockRequest {
                     AccountId = accountId,
+                    Token = mine,
                 });
             } catch (RpcException ex) when (ChannelRegisterRules.WorldGone(ex.StatusCode)) {
                 // A world that is down (stopped before this server) holds no locks and grants none, one that does not
                 // answer in time is not asked again. The character list is read without the lock, as after the
                 // retries below; a throw here would end the login.
                 Logger.Warning("World unavailable ({Status}); lock for account {AccountId} not taken", ex.StatusCode, accountId);
+                if (ex.StatusCode == StatusCode.DeadlineExceeded) {
+                    // It may still carry the ask out once it goes on, and nobody would give that lock back.
+                    AccountLockToken.GiveBack(World, accountId, mine);
+                }
                 return false;
             }
 
@@ -153,6 +159,9 @@ public class LoginSession : Core.Network.Session {
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
             // The world keeps its locks in memory: a world that is down (stopped before this server) holds none.
             Logger.Warning("World unavailable; lock for account {AccountId} not released", accountId);
+        } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
+            Logger.Warning("World not answering; lock for account {AccountId} given back later", accountId);
+            AccountLockToken.GiveBack(World, accountId, token);
         } catch (RpcException ex) {
             Logger.Error(ex, "Failed to release lock for account {AccountId}", accountId);
         }

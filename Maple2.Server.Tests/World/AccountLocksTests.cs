@@ -61,6 +61,63 @@ public class AccountLocksTests {
         });
     }
 
+    // The asker names the take's token itself: an ask whose answer never came is given back whether the World carried
+    // it out before the release or carries it out after it. Before, the late ask left a lock nobody gave back.
+    [Test]
+    public void AnUnansweredTake_IsGivenBack_BeforeOrAfterItIsCarriedOut() {
+        long before = locks.Take(Account, token: 11);
+        bool freed = locks.Release(Account, 11);
+        long free = locks.Take(Account, token: 12);
+        locks.Release(Account, 12);
+
+        bool early = locks.Release(Account, 13);
+        long late = locks.Take(Account, token: 13);
+        long next = locks.Take(Account, token: 14);
+
+        Assert.Multiple(() => {
+            Assert.That(before, Is.EqualTo(11));
+            Assert.That(freed, Is.True);
+            Assert.That(free, Is.EqualTo(12));
+            Assert.That(early, Is.False);
+            Assert.That(late, Is.Zero, "the token was given back before the ask came in");
+            Assert.That(next, Is.EqualTo(14), "nothing is held by the late ask");
+        });
+    }
+
+    // Naming a token gives no way past a held lock, nor does one given back for another account.
+    [Test]
+    public void ANamedToken_ChangesNothingForAHeldLock() {
+        locks.Take(Account, token: 11);
+        Assert.Multiple(() => {
+            Assert.That(locks.Take(Account, token: 12), Is.Zero);
+            Assert.That(locks.Take(Account, token: 11), Is.Zero, "the same ask twice is no second holder");
+            Assert.That(locks.Release(Account, 12), Is.False);
+            Assert.That(locks.Take(Account), Is.Zero, "still held");
+            Assert.That(locks.Take(Account + 1, token: 12), Is.EqualTo(12), "spent for the other account only");
+        });
+    }
+
+    // Asks and releases of one token at once, in any order: the lock is free after both.
+    [Test]
+    public void ATakeRacingItsOwnRelease_LeavesNothingHeld() {
+        for (int round = 1; round <= 500; round++) {
+            long token = round;
+            using var start = new Barrier(2);
+            Task take = Task.Run(() => {
+                start.SignalAndWait();
+                locks.Take(Account, token);
+            });
+            Task release = Task.Run(() => {
+                start.SignalAndWait();
+                locks.Release(Account, token);
+            });
+            Task.WaitAll(take, release);
+            long next = locks.Take(Account, token: 100_000 + round);
+            Assert.That(next, Is.Not.Zero, $"round {round}");
+            locks.Release(Account, next);
+        }
+    }
+
     // Many takes of one expired lock at once: one of them gets it.
     [Test]
     public void RacingTakesOfAnExpiredLock_GiveItToOne() {

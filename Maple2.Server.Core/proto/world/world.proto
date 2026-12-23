@@ -1033,6 +1033,7 @@ message DeathInfo {
 }
 
 // token: the release names the take it ends (0 = none), so a release after an expired take cannot end a newer holder's lock.
+// On a take, the asker's own token for it (0: the World makes one), so an ask that got no answer can be given back.
 message LockRequest {
   int64 accountId = 1;
   int64 token = 2;
