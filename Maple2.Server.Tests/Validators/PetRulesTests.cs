@@ -133,6 +133,8 @@ public class PetRulesTests {
     [TestCase(0, 0, 0)] // a trap has no points
     [TestCase(2900, 0, 2900)]
     [TestCase(2900, 1000, 3900)]
+    [TestCase(100, 1000, 3000)] // no less than a first candy a second later
+    [TestCase(2100, 1000, 3100)]
     [TestCase(9500, 1000, 10000)]
     public void Fed_TheFirstCandyGives3000(int before, int skillPoint, int expected) {
         Assert.That(PetRules.Fed(before, skillPoint, 10000), Is.EqualTo(expected));

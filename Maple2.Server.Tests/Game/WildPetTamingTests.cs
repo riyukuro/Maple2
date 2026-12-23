@@ -176,6 +176,16 @@ public class WildPetTamingTests : NpcCastFixture {
         test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
     }
 
+    // A candy just before the pet is hungry leaves it as fed as one just after.
+    [Test]
+    public void ALateCandy_GivesNoLessThanAFirstOne() {
+        Feed();
+        Run(28_500);
+        Assert.That(Syncs(test)[^1], Is.EqualTo((feeder, 200)));
+        Feed();
+        Assert.That(Syncs(test), Is.EqualTo(new[] { (feeder, 3000) }));
+    }
+
     // Each way a fed pet loses its tamer: one sync of tamer 0 and points 0, with a full gauge too.
     [TestCase("out of range")]
     [TestCase("left the field")]
