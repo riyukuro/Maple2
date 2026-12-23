@@ -2026,16 +2026,29 @@ public sealed class QuestManager {
     //  - the levels of exp stored with a quest;
     //  - the awakening of a character whose end quest is completed;
     //  - the trophies and the started quests that count quests done once.
+    // A step that fails is logged and left out: it must not keep the player out of the field.
     public void CatchUpProgress() {
         if (caughtUp || session.Field == null || session.Field.NoRewards) {
             return;
         }
         caughtUp = true;
-        session.Exp.TakeStoredLevels();
-        CatchUpAwakening();
+        CatchUpStep("levels", session.Exp.TakeStoredLevels);
+        CatchUpStep("awakening", CatchUpAwakening);
         foreach (ConditionType type in CompletionTypes) {
-            session.Achievement.CatchUp(type, (condition, accountWide) => CompletedOnce(condition, accountWide));
+            CatchUpStep(type.ToString(), () => session.Achievement.CatchUp(type, (condition, accountWide) => CompletedOnce(condition, accountWide)));
         }
+        CatchUpStep("quests", CatchUpQuests);
+    }
+
+    private void CatchUpStep(string name, Action step) {
+        try {
+            step();
+        } catch (Exception ex) {
+            logger.Error(ex, "Login catch-up of {CharacterId}: {Step} not made up", session.CharacterId, name);
+        }
+    }
+
+    private void CatchUpQuests() {
         foreach (Quest quest in characterValues.Values.Concat(accountValues.Values).ToList()) {
             // A field mission counts only in its field and a mentoring mission from its day on.
             if (quest.State != QuestState.Started || quest.Metadata.Basic.Type is QuestType.FieldMission or QuestType.MentoringMission) {

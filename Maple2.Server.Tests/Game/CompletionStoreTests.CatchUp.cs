@@ -1,3 +1,4 @@
+using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -128,6 +129,26 @@ public partial class CompletionStoreTests {
 
         Assert.That(test.TrophyCounter(ManyTrophy), Is.Null);
         Assert.That(test.TrophyCounter(accountTrophy), Is.EqualTo(1));
+    }
+
+    // The catch-up runs while the player enters the field: a trophy row that cannot be made is left out, and the rest
+    // of it and the entry go on.
+    [Test]
+    public void AStepThatFails_LeavesTheOthers() {
+        Login(TestGameSession.Trophy(ClearTrophy, ConditionType.quest_clear, [1], [Other]));
+        Completed(Data(Other));
+        QuestMetadata counting = Data(Counting, conditions: new ConditionMetadata(ConditionType.quest_clear, 1, new ConditionMetadata.Parameters(Integers: [Other]), null));
+        test.Register(counting);
+        Quest held = test.StartQuest(counting);
+        held.StartTime = 100;
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Achievement>().Any();
+
+        Assert.DoesNotThrow(() => session.Quest.CatchUpProgress());
+        test.FailSave = null;
+        test.Errors.Clear();
+
+        Assert.That(test.TrophyCounter(ClearTrophy), Is.Null);
+        Assert.That(held.Conditions[0].Counter, Is.EqualTo(1));
     }
 
     // A started quest that asks for another quest: only one completed after its start counts.
