@@ -91,6 +91,26 @@ public class DungeonRewardPouchTests {
         Assert.That(Prizes(session), Is.EqualTo(5));
     }
 
+    // The roll of its boxes throws: the pouch and the count are kept. Before, the count was raised first and stayed.
+    [Test]
+    public void ARollThatThrows_KeepsThePouchAndTheCount() {
+        GameSession session = Start();
+        IndividualDropItemTable table = test.ServerTableMetadata.IndividualDropItemTable;
+        test.SetServerTable(new IndividualDropItemTable(null!));
+
+        try {
+            Use(session);
+        } catch (NullReferenceException) {
+            // The table without rows.
+        }
+        test.SetServerTable(table);
+
+        Assert.That(session.Item.Inventory.Get(pouch.Uid)!.Amount, Is.EqualTo(2));
+        Assert.That(session.Dungeon.Records.TryGetValue(Union, out DungeonRecord? record) ? record.UnionClears : 0, Is.Zero);
+        Use(session);
+        Assert.That(Prizes(session), Is.EqualTo(5), "the next try opens it");
+    }
+
     // Its prizes cannot be written: the pouch and the count are kept. Before, both were stored as used first.
     [Test]
     public void PrizesNotStored_KeepThePouchAndTheCount() {
