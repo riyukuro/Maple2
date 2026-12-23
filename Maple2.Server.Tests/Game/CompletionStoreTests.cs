@@ -33,9 +33,12 @@ public partial class CompletionStoreTests {
     protected GameSession session => test.Session;
     protected Quest quest = null!;
     protected int fame;
+    // What the database holds before the login.
+    private Action? beforeStart;
 
     [TearDown]
     public void TearDown() {
+        beforeStart = null;
         if (test != null) {
             test.FailSave = null;
         }
@@ -63,6 +66,7 @@ public partial class CompletionStoreTests {
         test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
         test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
         test.AddAchievement(trophies);
+        beforeStart?.Invoke();
         test.Start();
         ProgressionOrderTests.LoadConfig(test, session);
         typeof(ConfigManager).GetField("skillPoints", Any)!.SetValue(session.Config, new SkillPoint());

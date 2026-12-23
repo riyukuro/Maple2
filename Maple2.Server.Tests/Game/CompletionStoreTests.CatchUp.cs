@@ -166,6 +166,34 @@ public partial class CompletionStoreTests {
         Assert.That(held.Conditions[0].Counter, Is.EqualTo(counter));
     }
 
+    // A started quest whose last count the catch-up fills is not completed by it: it stays with the player to hand in, and
+    // the items it asks for stay in the bag.
+    [Test]
+    public void AStartedQuestFilledUp_IsNotCompleted_AndTakesNoItems() {
+        const int item = 30000901;
+        beforeStart = () => test.Store(TestGameSession.Metadata(item, slotMax: 99), 5);
+        Login();
+        Completed(Data(Other));
+        QuestMetadata counting = Data(Counting, conditions: [
+            new ConditionMetadata(ConditionType.quest_clear, 1, new ConditionMetadata.Parameters(Integers: [Other]), null),
+            new ConditionMetadata(ConditionType.item_exist, 5, new ConditionMetadata.Parameters(Integers: [item]), null),
+        ]);
+        test.Register(counting);
+        Quest held = test.StartQuest(counting);
+        held.StartTime = 100;
+        held.Conditions[1].Counter = 5;
+        test.TakeSent();
+
+        session.Quest.CatchUpProgress();
+
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.CanComplete(held), Is.True, "filled");
+            Assert.That((held.State, held.CompletionCount), Is.EqualTo((QuestState.Started, 0)));
+            Assert.That(session.Item.Inventory.Find(item).Sum(stack => stack.Amount), Is.EqualTo(5));
+            Assert.That(test.TakeSentOps(), Does.Contain(SendOp.Quest).And.Not.Contain(SendOp.ItemInventory));
+        });
+    }
+
     // The catch-up runs while the player enters the field: a trophy row that cannot be made is left out, and the rest
     // of it and the entry go on.
     [Test]
