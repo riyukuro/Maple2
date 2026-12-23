@@ -59,9 +59,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // player who enters once the region is spent is told of its last fire.
     private long? ownTick;
     public long FirstTick => ownTick ?? NextTick;
-    // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
-    // the region does not move.
-    private Prism[][][]? sensingPrisms;
+    // The region's prisms per motion and attack, made on its first look or fire: a sensing region looks on every field
+    // update, one of many fires fires every 100 ms, and the region does not move.
+    private Prism[][][]? prisms;
     // The skill's sensor (SkillMetadataSensor): the range the region looks in, and its prisms made on the first look.
     private readonly SkillMetadataSensor? sensor;
     private SkillMetadataRange? sensorRange;
@@ -287,13 +287,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 NextTick = tickCount + 1;
                 return;
             }
-            sensingPrisms ??= SensingPrisms();
+            prisms ??= RegionPrisms();
             SkillMetadataMotion[] motions = Value.Data.Motions;
             for (int m = 0; m < motions.Length; m++) {
                 SkillMetadataAttack[] attacks = motions[m].Attacks;
                 for (int a = 0; a < attacks.Length; a++) {
                     SkillMetadataAttack attack = attacks[a];
-                    if (Field.GetTargets(Caster, sensingPrisms[m][a], attack.Range, attack.TargetCount).Any()) {
+                    if (Field.GetTargets(Caster, prisms[m][a], attack.Range, attack.TargetCount).Any()) {
                         Active = true;
                         // Its fires follow every Interval from the one that found the target.
                         NextTick = tickCount;
@@ -368,7 +368,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         return Points.Select(point => range.GetPrism(point + range.RangeOffset, skillAngle + range.RotateZDegree, range.ApplyTarget, placed: false)).ToArray();
     }
 
-    private Prism[][][] SensingPrisms() {
+    private Prism[][][] RegionPrisms() {
         float skillAngle = UseDirection ? Rotation.Z : 0;
         return Value.Data.Motions
             .Select(motion => motion.Attacks
@@ -405,11 +405,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                            && NpcProjectileRules.Swept(attack.Arrow, paths)) {
                     FirePiercing(record, attack, damage, paths);
                 } else {
-                    float skillAngle = UseDirection ? Rotation.Z : 0;
-                    Prism[] prisms = Points
-                        .Select(point => attack.GetRegionPrism(point, skillAngle))
-                        .ToArray();
-                    IActor[] targets = Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount).ToArray();
+                    prisms ??= RegionPrisms();
+                    Prism[] area = prisms[i][j];
+                    IActor[] targets = Field.GetTargets(Caster, area, attack.Range, attack.TargetCount).ToArray();
                     // if (targets.Length > 0) {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} Targeting: {Count}/{Limit} {Type}",
                     //         NextTick, ObjectId, attack.Point, targets.Length, attack.TargetCount, attack.Range.ApplyTarget);
@@ -421,14 +419,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} has {Count}/{Limit} {Type}",
                     //         NextTick, ObjectId, attack.Point, 0, attack.TargetCount, attack.Range.ApplyTarget);
                     //     logger.Debug("{Range}", attack.Range);
-                    //     foreach (Prism prism in prisms) {
+                    //     foreach (Prism prism in area) {
                     //         logger.Debug("- {Prism}", prism);
                     //     }
                     // }
 
                     AddTags(i, j, FireTags(bounce: false, targetRecords.Count));
                     if (Caster is not FieldPlayer) {
-                        Field.VibrateRegion(damage, prisms);
+                        Field.VibrateRegion(damage, area);
                     }
                     foreach (IActor target in targets) {
                         target.ApplyDamage(Caster, damage, attack);

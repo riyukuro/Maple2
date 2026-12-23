@@ -160,4 +160,31 @@ public class RegionEndTests : NpcCastFixture {
         List<long> fires = RunTo(600);
         Assert.That(region.FirstTick, Is.EqualTo(Placed + fires.Single()));
     }
+
+    // The area does not move, so its shapes are made once: with many points a fire that builds them again allocates
+    // over 100 bytes for each.
+    [Test]
+    public void AFireDoesNotBuildItsShapesAgain() {
+        StartCaster(["Idle_A"], AreaSkill());
+        Vector3[] points = Enumerable.Range(0, 500).Select(i => Away + new Vector3(i * 150, 0, 0)).ToArray();
+        var splash = new SkillEffectMetadataSplash(Interval: 100, Delay: 0, RemoveDelay: 0, UseDirection: false,
+            ImmediateActive: false, NonTargetActive: false, OnlySensingActive: false, DependOnCasterState: false, Independent: false, Chain: null);
+        var region = new FieldSkill(Field, 905, npc, AreaSkill(), 100, splash, points) { Position = Away };
+        void Fire(int i) {
+            typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Placed + i * 100);
+            region.Update(Placed + i * 100);
+        }
+        for (int i = 1; i <= 5; i++) {
+            Fire(i);
+        }
+        test.TakeSent();
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 6; i <= 25; i++) {
+            Fire(i);
+        }
+        long each = (GC.GetAllocatedBytesForCurrentThread() - start) / 20;
+        TestContext.Out.WriteLine($"{each} bytes a fire");
+        Assert.That(region.FireCount, Is.EqualTo(75));
+        Assert.That(each, Is.LessThan(500 * 100));
+    }
 }
