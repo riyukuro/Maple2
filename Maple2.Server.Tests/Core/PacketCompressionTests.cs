@@ -209,6 +209,7 @@ public class PacketCompressionTests {
     public void PacketsWithASecretStayOutOfTheStream() {
         Assert.Multiple(() => {
             Assert.That(PacketCompressor.Takes(MigrationPacket.GameToGame(new IPEndPoint(IPAddress.Loopback, 1), 1234, 2000062).ToArray()), Is.False);
+            Assert.That(PacketCompressor.Takes(Packet(SendOp.LoginToGame, 40, 1)), Is.False);
             Assert.That(PacketCompressor.Takes(MigrationPacket.GameToLogin(new IPEndPoint(IPAddress.Loopback, 1), 1234).ToArray()), Is.False);
             Assert.That(PacketCompressor.Takes(Packet(SendOp.NewsNotification, 40, 1)), Is.False);
             Assert.That(PacketCompressor.Takes(Packet(SendOp.Reconnect, 40, 1)), Is.False);
