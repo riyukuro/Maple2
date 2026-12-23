@@ -753,6 +753,49 @@ public class ShopHandlerTests {
         });
     }
 
+    // The sold item's row is gone (a World start deleted the rows at owner 0). Nobody else had it: bought back all the
+    // same. It may have had another owner since: the entry goes away with the price kept. Before, each try was refused.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BuyBack_OfAnItemWhoseRowIsGone(bool otherOwner) {
+        if (Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB") is { } connection) {
+            storeOptions = new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options;
+        }
+        GameSession session = Login();
+        Sell(session, bagItem.Uid, 5);
+        int entryId = BitConverter.ToInt32(test.TakeSent()[1], 5);
+        SaveShop(session);
+        long mesos = session.Currency.Meso;
+        if (otherOwner) {
+            using GameStorage.Request db = test.Storage.Context();
+            Assume.That(db.SaveItems(7_400_000_000_030, db.GetItem(bagItem.Uid)!), Is.True);
+        }
+        using (var context = new Maple2.Database.Context.Ms2Context(test.Options)) {
+            context.Item.Remove(context.Item.AsTracking().Single(row => row.Id == bagItem.Uid));
+            context.SaveChanges();
+        }
+
+        BuyBack(session, entryId);
+
+        List<string> sent = test.TakeSent().Select(Convert.ToHexString).ToList();
+        Assert.Multiple(() => {
+            Assert.That(sent[0], Is.EqualTo(Hex(ShopPacket.RemoveBuyBackItem(entryId))));
+            Assert.That(session.Currency.Meso, Is.EqualTo(otherOwner ? mesos : mesos - 350));
+            // The in-memory store has no rollback: it keeps the wallet written before the item.
+            if (storeOptions != null || !otherOwner) {
+                Assert.That(StoredMeso(), Is.EqualTo(otherOwner ? mesos : mesos - 350));
+            }
+            Assert.That(session.Item.Inventory.Find(20000003).Sum(item => item.Amount), Is.EqualTo(otherOwner ? 0 : 5));
+            Assert.That(ItemOwner(bagItem.Uid), otherOwner ? Is.Null : Is.EqualTo(test.CharacterId));
+            if (otherOwner) {
+                Assert.That(sent.Skip(1), Is.EqualTo(new[] { Hex(ShopPacket.Error(ShopError.s_err_invalid_item, BuyBackCommand)) }));
+            }
+        });
+        // The entry is gone either way.
+        BuyBack(session, entryId);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ShopPacket.Error(ShopError.s_err_invalid_item, BuyBackCommand)) }));
+    }
+
     // The session save of the shop and the wallet: the buy-back entries' rows go to owner 0.
     private void SaveShop(GameSession session) {
         using (GameStorage.Request db = test.Storage.Context()) {

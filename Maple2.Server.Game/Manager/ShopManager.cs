@@ -811,8 +811,25 @@ public sealed class ShopManager {
         // is kept. A store that fails lists the entry again and gives the mesos back, as they were (nothing was sent).
         // Before, the bag's own write came first and the wallet was stored after, so a crash in between kept the item
         // with the mesos unpaid.
+        // A row that is gone and cannot be written again (GameStorage's LeaveOutGoneRows) never can: the entry goes too,
+        // with the price given back, instead of being refused each time.
         Item item = buyBackItem.Item;
-        if (!session.TrySavePurchase(db => db.SaveItems(session.CharacterId, item))) {
+        bool gone = false;
+        if (!session.TrySavePurchase(db => {
+                bool saved = db.SaveItems(session.CharacterId, item);
+                gone = db.GoneItems.Contains(item.Uid);
+                return saved;
+            }, refused: () => gone, out _)) {
+            if (gone) {
+                lock (session.Item) {
+                    session.Currency.ReturnHeldMeso(buyBackItem.Price, sends);
+                }
+                logger.Error("Buy back of item {Uid} ({ItemId} x{Amount}) for {CharacterId}: its row is gone, the entry is taken off and the price {Price} kept",
+                    item.Uid, item.Id, item.Amount, session.CharacterId, buyBackItem.Price);
+                session.Send(ShopPacket.RemoveBuyBackItem(id));
+                session.Send(ShopPacket.Error(ShopError.s_err_invalid_item, BuyBackCommand));
+                return;
+            }
             lock (session.Item) {
                 buyBackItems[id] = buyBackItem;
                 session.Currency.ReturnHeldMeso(buyBackItem.Price, sends);
