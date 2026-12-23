@@ -85,6 +85,24 @@ public class PlayerConfigPersistTests {
         Assert.That(held, Is.Empty);
     }
 
+    // The proc cooldowns with those a PvP-zone stay holds: they run down while the player is away, and a save replaces them.
+    [Test]
+    public void Restart_KeepsProcCooldowns() {
+        var store = new JsonStore();
+        EffectCooldownInfo Running(int id, int ms, bool held = false) => new() { EffectId = id, MsRemaining = ms, StopTime = 1000, PvpHeld = held };
+        World(store).Save([], [], new DeathInfo(), CharacterId,
+            effects: [Running(Buff, 60000), Running(Buff + 1, 5000), Running(Buff, 90000, held: true)]);
+
+        PlayerConfigLookUp restarted = World(store);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1010).Select(c => (c.EffectId, c.MsRemaining, c.StopTime, c.PvpHeld)),
+            Is.EquivalentTo(new[] { (Buff, 50000, 1010L, false), (Buff, 80000, 1010L, true) }));
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1020).Select(c => c.MsRemaining), Is.EquivalentTo(new[] { 40000, 70000 }), "a second read");
+
+        restarted.Save([], [], new DeathInfo(), CharacterId);
+        Assert.That(restarted.RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
+        Assert.That(World(store).RetrieveEffectCooldowns(CharacterId, 1020), Is.Empty);
+    }
+
     [Test]
     public void Restart_InGameTimeEntries_DoNotRunDown() {
         var store = new JsonStore();

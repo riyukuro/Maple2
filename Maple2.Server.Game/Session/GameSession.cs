@@ -663,6 +663,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 RequesterId = CharacterId,
             });
             long currentTick = Environment.TickCount64;
+            Buffs.SetCacheCooldowns(configResponse.EffectCooldowns, configResponse.PvpStay, currentTick);
             Buffs.SetCacheBuffs(configResponse.Buffs, currentTick);
             Config.SetCacheSkillCooldowns(configResponse.SkillCooldowns, currentTick);
             Config.SetCachePvpHold(configResponse.PvpHeldCooldowns, configResponse.PvpStay, currentTick);
@@ -2638,6 +2639,7 @@ public sealed partial class GameSession : Core.Network.Session {
                     pvpHeld.Values.Select(cooldown => ConfigManager.ToCache(cooldown, fieldTick, stopTime)),
                 },
                 PvpStay = pvpStay,
+                EffectCooldowns = { Buffs.GetSaveCacheCooldowns(fieldTick, stopTime) },
                 DeathInfo = new DeathInfo {
                     Count = Config.DeathCount,
                     MsRemaining = (int) (Config.DeathPenaltyEndTick - fieldTick),

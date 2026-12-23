@@ -1481,6 +1481,29 @@ public class BuffAttributeTests {
         Assert.That(Only(10000061).Caster, Is.SameAs(other));
     }
 
+    // A proc's cooldown goes to the World with the skill cooldowns and is running again after a channel change: the proc
+    // gives nothing until it is over. One without a cooldown or over is not kept, and the ones a PvP-zone stay holds are.
+    [Test]
+    public void AProcsCooldown_RunsOnAfterAServerMove() {
+        void Session() => Start(MapType.None, Effect(10000061, Plain with { DurationTick = 1000, CooldownTime = 30000 }), Effect(10000062, Plain with { DurationTick = 1000 }));
+        bool Proc(int id, long tick) => Buffs.AddBuff(Player, Player, id, 1, tick, type: EventConditionType.OnOwnerAttackHit);
+        Session();
+        Assert.That(Proc(10000061, 1000) && Proc(10000062, 1000), Is.True);
+        Buffs.CooldownTimes[10000063] = 9000;
+        Buffs.PvpHold.Load([KeyValuePair.Create(10000064, 50000L)], true);
+
+        List<EffectCooldownInfo> saved = Buffs.GetSaveCacheCooldowns(11000, 77);
+        Assert.That(saved.Select(info => (info.EffectId, info.MsRemaining, info.StopTime, info.PvpHeld)),
+            Is.EquivalentTo(new[] { (10000061, 20000, 77L, false), (10000064, 39000, 77L, true) }));
+
+        Session();
+        Buffs.SetCacheCooldowns(saved, true, 100000);
+        Assert.That(Proc(10000061, 119999), Is.False, "still on cooldown");
+        Assert.That(Proc(10000061, 120000), Is.True, "over");
+        (Dictionary<int, long> held, bool stay) = Buffs.PvpHold.Snapshot();
+        Assert.That((held.Single(), stay), Is.EqualTo((KeyValuePair.Create(10000064, 139000L), true)));
+    }
+
     // A saved buff put back at login or after a server move (SetCacheBuffs) keeps its saved time left: the duration
     // invokes and the debuff reductions were taken when it was first added. KR 10400281 (the priest's, held: 10400182
     // +10000 ms) and a status debuff (44200001, 900 s) under 20% debuff reduction. A fresh add still takes both. Before,

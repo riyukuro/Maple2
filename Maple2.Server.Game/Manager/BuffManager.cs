@@ -27,11 +27,12 @@ public class BuffManager : IUpdatable {
     #endregion
     public IActor Actor { get; private set; }
     private readonly ConcurrentDictionary<int, List<Buff>> buffs = [];
-    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new(); // TODO: Cache this
+    // The end of the cooldown of each effect a proc gave the actor (AddBuff with an event type), by effect id. The World
+    // keeps it with the skill cooldowns over a channel change, a dungeon entry and a relog (SetCacheCooldowns).
+    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new();
     // The end of the cooldown of each effect a caster's hits gave the actor (AddBuff's onHit), by effect id and caster.
     private readonly ConcurrentDictionary<(int Id, int CasterId), long> hitCooldownTimes = new();
-    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept in the session only, as
-    // CooldownTimes is).
+    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept as CooldownTimes is).
     public PvpCooldownHold<long> PvpHold { get; } = new((endTick, _) => endTick);
     public ReflectRecord? Reflect;
     // The field tick a buff of each id was last lost (removed, or its begin condition turned it off), and the one a
@@ -1007,6 +1008,26 @@ public class BuffManager : IUpdatable {
 
     public void RemoveItemBuffs(Item item) {
         Remove(ItemEffectIds(item).Select(id => (id, Actor.ObjectId)).ToArray());
+    }
+
+    // The proc cooldowns still running and the ones held for the way out of a PvP zone, as the World keeps them.
+    public List<EffectCooldownInfo> GetSaveCacheCooldowns(long currentTick, long stopTime) {
+        return CooldownTimes.Select(cooldown => (cooldown.Key, cooldown.Value, false))
+            .Concat(PvpHold.Snapshot().Held.Select(cooldown => (cooldown.Key, cooldown.Value, true)))
+            .Where(cooldown => cooldown.Item2 > currentTick)
+            .Select(cooldown => new EffectCooldownInfo {
+                EffectId = cooldown.Item1,
+                MsRemaining = (int) Math.Min(cooldown.Item2 - currentTick, int.MaxValue),
+                StopTime = stopTime,
+                PvpHeld = cooldown.Item3,
+            }).ToList();
+    }
+
+    public void SetCacheCooldowns(IList<EffectCooldownInfo> cooldowns, bool pvpStay, long currentTick) {
+        foreach (EffectCooldownInfo info in cooldowns.Where(info => !info.PvpHeld)) {
+            CooldownTimes[info.EffectId] = currentTick + info.MsRemaining;
+        }
+        PvpHold.Load(cooldowns.Where(info => info.PvpHeld).Select(info => KeyValuePair.Create(info.EffectId, currentTick + info.MsRemaining)), pvpStay);
     }
 
     public void SetCacheBuffs(IList<BuffInfo> cacheBuffs, long currentTick) {

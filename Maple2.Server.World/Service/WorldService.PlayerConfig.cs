@@ -43,12 +43,13 @@ public partial class WorldService {
             DeathInfo = death,
             PvpHeldCooldowns = { pvpHeld.Select(c => c.Clone()) },
             PvpStay = pvpStay,
+            EffectCooldowns = { playerConfigLookUp.RetrieveEffectCooldowns(requesterId) },
         };
     }
 
     private PlayerConfigResponse Save(PlayerConfigRequest.Types.Save save, long requesterId) {
         playerConfigLookUp.Save(save.Buffs.ToList(), save.SkillCooldowns.ToList(), save.DeathInfo, requesterId,
-            save.PvpHeldCooldowns.ToList(), save.PvpStay);
+            save.PvpHeldCooldowns.ToList(), save.PvpStay, save.EffectCooldowns.ToList());
         return new PlayerConfigResponse();
     }
 }

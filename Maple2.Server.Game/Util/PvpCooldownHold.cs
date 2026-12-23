@@ -90,11 +90,14 @@ public sealed class PvpCooldownHold<T> {
     }
 
     // The hold kept over a session move or a relog (the World's player config cache).
-    public void Load(IEnumerable<T> cooldowns, Func<T, int> idOf, bool inStay) {
+    public void Load(IEnumerable<T> cooldowns, Func<T, int> idOf, bool inStay) =>
+        Load(cooldowns.Select(cooldown => KeyValuePair.Create(idOf(cooldown), cooldown)), inStay);
+
+    public void Load(IEnumerable<KeyValuePair<int, T>> cooldowns, bool inStay) {
         lock (guard) {
             held.Clear();
-            foreach (T cooldown in cooldowns) {
-                held[idOf(cooldown)] = cooldown;
+            foreach ((int id, T cooldown) in cooldowns) {
+                held[id] = cooldown;
             }
             this.inStay = inStay;
         }
