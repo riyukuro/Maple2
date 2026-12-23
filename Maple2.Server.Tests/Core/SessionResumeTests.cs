@@ -95,7 +95,7 @@ public class SessionResumeTests {
         public bool AnswersPing = true;
         public int CountError;
         public readonly List<int> States = [];
-        public readonly List<SendOp> Ops = [];
+        private readonly List<SendOp> ops = [];
 
         public CoreSession Connect(Func<TcpClient, CoreSession> make) {
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -144,6 +144,10 @@ public class SessionResumeTests {
             lock (gate) return States.ToArray();
         }
 
+        public SendOp[] Ops() {
+            lock (gate) return ops.ToArray();
+        }
+
         public void Drop() {
             tcp.LingerState = new LingerOption(true, 0);
             tcp.Close();
@@ -187,7 +191,7 @@ public class SessionResumeTests {
         private void Take(PoolByteReader packet) {
             Received++;
             var op = packet.Read<SendOp>();
-            Ops.Add(op);
+            ops.Add(op);
             if (packet.Available < 4) return;
             int value = packet.ReadInt();
             switch (op) {
@@ -426,7 +430,7 @@ public class SessionResumeTests {
         });
 
         static int TimeSyncs(Client client) {
-            lock (client.Ops) return client.Ops.Count(op => op == SendOp.ResponseTimeSync);
+            return client.Ops().Count(op => op == SendOp.ResponseTimeSync);
         }
     }
 
@@ -490,7 +494,7 @@ public class SessionResumeTests {
         byte[] large = new byte[70 * 1024];
         BinaryPrimitives.WriteUInt16LittleEndian(large, (ushort) State);
         session.Send(large);
-        Until(() => client.Ops.Contains(SendOp.Ping), "asked");
+        Until(() => client.Ops().Contains(SendOp.Ping), "asked");
         client.Send(1);
         Until(() => session.Got().Length == 2, "goes on");
         client.Drop();
@@ -506,7 +510,7 @@ public class SessionResumeTests {
             Send(session, i);
         }
         Until(() => client.Got().Length == 2000, "all came");
-        Assert.That(client.Ops.Distinct(), Is.EqualTo(new[] { State }), "no packet of the connection's own");
+        Assert.That(client.Ops().Distinct(), Is.EqualTo(new[] { State }), "no packet of the connection's own");
         client.Drop();
         Until(() => session.Closed, "closed");
         Assert.That(session.HeldCount, Is.Zero);
