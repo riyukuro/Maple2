@@ -585,7 +585,10 @@ public class PaidItemChangeTests {
 
         Assert.That(before, Is.Not.Null);
         Assert.That(before!.Where(row => row.Owner == test.CharacterId).Sum(row => row.Amount), Is.EqualTo(10));
-        Assert.That(Stacks().Where(row => row.Owner == test.CharacterId), Is.EqualTo(new[] { (test.CharacterId, 6) }));
+        // By the row: the listed part's owner is the listing, and the in-memory store's first listing id is the test character's id.
+        using var context = new Ms2Context(test.Options);
+        var rest = context.Item.AsNoTracking().Single(row => row.Id == stack.Uid);
+        Assert.That((rest.OwnerId, rest.Amount), Is.EqualTo((test.CharacterId, 6)));
     }
 
     // Another connection does not see the open transaction's rows on MySQL; the in-memory store shows them, so there
