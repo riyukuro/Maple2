@@ -1,9 +1,16 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Maple2.Model.Enum;
+using Maple2.Model.Common;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
+using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -332,5 +339,25 @@ public class SkillTargetShapeTests {
             Assert.That(SkillHitRules.BreakableTooFar(far, nan, nan, attack, null, null), Is.True, "breakable");
             Assert.That(SkillHitRules.BreakableTooFar(Vector3.Zero, Vector3.Zero, Vector3.Zero, attack, null, null), Is.False);
         });
+    }
+
+    // An arrow's hit looks for walls each time: only boxes its ray meets, and nothing is allocated for it.
+    [Test]
+    public void TheBoxesOfAStep_AreThoseItsRayMeets_AndCostNoMemory() {
+        static FieldBoxColliderEntity Box(string id, ushort group, bool fluid) => new(new FieldEntityId(0, 0, id), Vector3.Zero, Vector3.Zero, 1f,
+            new BoundingBox3(new Vector3(-75, -75, 0), new Vector3(75, 75, 150)), new Vector3(150, 150, 150), false, fluid, MapAttribute.grass, group);
+        var map = new FieldAccelerationStructure();
+        map.AddEntities(new Dictionary<Vector3S, List<FieldEntity>> {
+            [new Vector3S(0, 0, 0)] = [Box("wall", 9, false), Box("whitebox", 7, false), Box("water", 0, true), Box("prop", 0, false)],
+        }, new Vector3S(0, 0, 0), new Vector3S(4, 4, 4), [], 0);
+        Vector3 from = new(0, -200, 50), to = new(0, 200, 50);
+        Assert.That(SkillHitRules.StepBoxes(map, from, to).Select(box => box.Id.Id).Distinct(), Is.EquivalentTo(new[] { "wall", "prop" }));
+
+        SkillHitRules.StepBlocker(from, to, SkillHitRules.StepBoxes(map, from, to).Standing(null, 0));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++) {
+            SkillHitRules.StepBlocker(from, to, SkillHitRules.StepBoxes(map, from, to).Standing(null, 0));
+        }
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero);
     }
 }

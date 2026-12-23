@@ -598,7 +598,7 @@ public static class SkillHitRules {
     // ray tests, not fluid, turned only by quarter turns, not holding the step's start) the step passes more than
     // StepWallMargin into. Not strict: the client's ray runs along the arrow's direction, which on a curved path is not
     // the step's.
-    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, IEnumerable<FieldBoxColliderEntity> boxes) {
+    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, List<FieldBoxColliderEntity> boxes) {
         return StepBlocker(last, current, boxes, out _);
     }
 
@@ -606,7 +606,7 @@ public static class SkillHitRules {
     public const float StepWallStop = 5f;
 
     // stop: where the step ends short of the box; its current point without one.
-    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, IEnumerable<FieldBoxColliderEntity> boxes, out Vector3 stop) {
+    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, List<FieldBoxColliderEntity> boxes, out Vector3 stop) {
         stop = current;
         Vector3 delta = current - last;
         if (delta.LengthSquared() <= 0) {
@@ -637,20 +637,25 @@ public static class SkillHitRules {
     }
 
     // The map's box colliders near an arrow's step; none when the field has no map data, or when a point is not finite
-    // (a NaN passes the reach check).
+    // (a NaN passes the reach check). The list is the thread's own and holds until its next call: an arrow hits often.
     public static List<FieldBoxColliderEntity> StepBoxes(FieldAccelerationStructure? map, Vector3 last, Vector3 current) {
-        var boxes = new List<FieldBoxColliderEntity>();
+        List<FieldBoxColliderEntity> boxes = stepBoxes ??= [];
+        boxes.Clear();
         if (map == null || !Finite(last) || !Finite(current)) {
             return boxes;
         }
         var pad = new Vector3(FieldAccelerationStructure.BLOCK_SIZE);
-        map.QueryBox(Vector3.Min(last, current) - pad, Vector3.Max(last, current) + pad, entity => {
-            if (entity is FieldBoxColliderEntity box) {
-                boxes.Add(box);
-            }
-        });
+        map.QueryBox(Vector3.Min(last, current) - pad, Vector3.Max(last, current) + pad, AddStepBox);
         return boxes;
     }
+
+    [ThreadStatic] private static List<FieldBoxColliderEntity>? stepBoxes;
+    private static readonly Action<FieldEntity> AddStepBox = entity => {
+        // Only what StepBlocker tests.
+        if (entity is FieldBoxColliderEntity { IsFluid: false } box && SightGroup(box.CollisionGroup)) {
+            stepBoxes!.Add(box);
+        }
+    };
 
     // How long a shown trigger mesh is not yet a wall: a client on a slow line hears of it later (the most a session's lag
     // allowance holds).
@@ -659,7 +664,14 @@ public static class SkillHitRules {
     // Leaves out the colliders the map's triggers have hidden, or shown only now: the client moves the shapes of a hidden
     // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746).
     public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, TriggerCollection? triggers, long tick) {
-        boxes.RemoveAll(box => triggers?.OfEntity(box.Id.Id) is { } shown && (!shown.Visible || tick - shown.ShownTick < MeshShownMs));
+        if (triggers == null) {
+            return boxes;
+        }
+        for (int i = boxes.Count - 1; i >= 0; i--) {
+            if (triggers.OfEntity(boxes[i].Id.Id) is { } shown && (!shown.Visible || tick - shown.ShownTick < MeshShownMs)) {
+                boxes.RemoveAt(i);
+            }
+        }
         return boxes;
     }
 
