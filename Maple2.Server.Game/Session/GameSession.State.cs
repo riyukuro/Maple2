@@ -57,6 +57,8 @@ public partial class GameSession {
     // The guide of this player's last magicControl cast (SkillMagicControlGuide), apart from GuideObject: the client
     // keeps it in its own guide slot (PC::GetGuide(2), stateskill.cpp:557) beside a fishing or construction guide.
     public FieldGuideObject? MagicGuide;
+    // The checks on what counts for the player's progress (MS2_PROGRESS_CHECKS).
+    public readonly ProgressChecks Progress = new();
     public HeldCube? HeldCube;
 
     public LiftupWeapon? HeldLiftup;
