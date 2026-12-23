@@ -858,7 +858,7 @@ public class BuffAttributeTests {
             Effect(10800081, Plain with { DurationTick = 30000, IntervalTick = 1000 }) with {
                 Dot = new AdditionalEffectMetadataDot(null, new AdditionalEffectMetadataDot.DotBuff(target, 10800082, 1)),
             },
-            Effect(10800082, Plain));
+            Effect(10800082, Plain) with { Dot = new AdditionalEffectMetadataDot(null, null) });
         IActor caster = Field.FieldActor;
         int Given() => (target == DotTargetType.Caster ? caster.Buffs : Buffs).EnumerateBuffs(10800082).Count;
         void Die(bool value) => typeof(Actor<MapMetadata>).GetField("<IsDead>k__BackingField", Any)!.SetValue(caster, value);
