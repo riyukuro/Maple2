@@ -139,6 +139,23 @@ public static partial class PlayedClientSkills {
             ForceInvokeByInterval: Number(sensor, "sensorForceInvokeByInterval") != 0);
     }
 
+    // A data pack level's sensor with what the client reads of its skill's basic/sensor (BuildSensor): the shape, the
+    // delays, sensorForceInvokeByInterval and the buff fields (10600292: range 300 and no start delay for the pack's 225
+    // and 2000 ms). includeCaster, applyTarget and castTarget stay the pack's, as an attack's range does (WithShape). The
+    // pack's sensor where the client's skill has none.
+    public static SkillMetadataSensor? WithSensor(SkillMetadataSensor? pack, XmlElement skill) {
+        if (BuildSensor(Child(Child(skill, "basic"), "sensor")) is not { } client) {
+            return pack;
+        }
+        return pack == null ? client : client with {
+            Range = client.Range with {
+                IncludeCaster = pack.Range.IncludeCaster,
+                ApplyTarget = pack.Range.ApplyTarget,
+                CastTarget = pack.Range.CastTarget,
+            },
+        };
+    }
+
     // Of a data pack skill's level values (in order), the one a level the pack lacks takes the rest from: the highest
     // below it, else the lowest above it; none when the pack has no level.
     public static short? NearestLevel(IReadOnlyList<short> packValues, short value) {

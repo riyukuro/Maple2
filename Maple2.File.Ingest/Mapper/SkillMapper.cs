@@ -311,7 +311,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                         SkillLevels: level.upgrade.skillLevels,
                         QuestIds: level.upgrade.questIDs),
                     OnlyManualActiveSplash: level.splashManualActiveProperty?.onlyManualActiveSplash == true,
-                    Sensor: ConvertSensor(level.sensorProperty)
+                    Sensor: Sensor(id, ConvertSensor(level.sensorProperty))
                 ));
 
             // The played client's levels of the skill that the data pack lacks (PlayedClientSkills.BuildLevel), with
@@ -959,6 +959,11 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             IgnoreNpcClasses: region.applyTargetIgnoreNpcRanks.Length > 0 ? region.applyTargetIgnoreNpcRanks : null,
             HasNotBuffId: region.targetHasNotBuffID
         );
+    }
+
+    // The sensor with the played client's values, where the client has the skill (PlayedClientSkills.WithSensor).
+    private SkillMetadataSensor? Sensor(int id, SkillMetadataSensor? pack) {
+        return playedSkills.TryGetValue(id, out var playedSkill) ? Take("sensor", pack, PlayedClientSkills.WithSensor(pack, playedSkill.Skill)) : pack;
     }
 
     // The level's sensorProperty (SkillMetadataSensor), none when it gives no shape. The client's sensor loads its buff

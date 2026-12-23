@@ -197,7 +197,8 @@ public class SkillRuleDataTests {
 
     // sensorProperty (Unk_SkillSensor::LoadElement, skillleveldata.cpp:168-181; SkillSensorTests): every level with a
     // sensor shape stores it with its delays, force flag and buff filters, a level without one stores none, and every
-    // region that fires only when something enters it and has a sensor in the pack has it stored. The played client's
+    // region that fires only when something enters it and has a sensor in the pack has it stored. A skill the played client
+    // gives a sensor has the client's shape, delays, force flag and buff filters on every level. The played client's
     // npc skill 44110061 (basic/sensor, not in the pack) keeps its sensor when the played client is given.
     [Test]
     public void EverySensor_IsStored() {
@@ -218,7 +219,14 @@ public class SkillRuleDataTests {
                 rows++;
                 sensed.Add(group.Key.Id);
             }
-            if (!values.Contains(stored)) {
+            if (data.Played.TryGetValue(group.Key.Id, out var client) && PlayedClientSkills.WithSensor(null, client.Skill) is { } sensor) {
+                SkillMetadataSensor own = level.Sensor! with {
+                    Range = level.Sensor.Range with { IncludeCaster = sensor.Range.IncludeCaster, ApplyTarget = sensor.Range.ApplyTarget, CastTarget = sensor.Range.CastTarget },
+                };
+                if (own != sensor) {
+                    failures.Add($"{group.Key.Id} level {group.Key.value}: stored {stored}, the client's {Stored(sensor)}");
+                }
+            } else if (!values.Contains(stored)) {
                 failures.Add($"{group.Key.Id} level {group.Key.value}: stored {stored}, the pack's {string.Join(" / ", values)}");
             }
         }
